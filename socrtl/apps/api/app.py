@@ -1,0 +1,884 @@
+"""REST API (FastAPI; OpenAPI at /openapi.json, docs at /docs).
+
+Read-only over the normalized model. The GUI and any other client talk to this; nobody
+sends raw RTL. Edit endpoints (semantic operations only) are added in later phases.
+
+All object identifiers are passed as *query parameters* (paths contain ``[0]`` and ``.``),
+all graph endpoints take ``max_nodes`` (default 500) so a client can never pull the whole
+design. Errors: unknown object -> 404 with a suggestion; invalid request -> 422.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import asdict
+from pathlib import Path
+from threading import RLock
+from typing import Annotated, Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import socrtl
+from socrtl.model.persistence import SnapshotStore
+from socrtl.model.schema import Severity
+from socrtl.services.check_service import filter_findings, sort_for_display
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.connection_service import propose_draw, rank_candidates
+from socrtl.services.interface_service import find_links
+from socrtl.services.ip_service import IPCatalog, IPError
+from socrtl.services.project_service import load_project
+from socrtl.services.query_service import DEFAULT_MAX_NODES, QueryError, QueryService
+from socrtl.services.query_service.portgroups import GROUPS, port_group
+from socrtl.services.query_service.schematic import SchGraph, scope_graph
+from socrtl.services.transformation_service import Operation, TransformationEngine
+from socrtl.services.validation_service import (
+    ChangeSetError,
+    apply_change_set,
+    change_history,
+    revert_change_set,
+    load_change_set,
+    validate_plan,
+    write_change_set,
+)
+
+STATIC_DIR = Path(__file__).parent / "static"
+class ExportBody(BaseModel):
+    include_patch: bool = True
+    include_provenance: bool = True
+    top_strategy: str = "GENERATED_WRAPPER"
+    closure_mode: str | None = None
+    include_binds: bool = False
+    selection: list[str] = []
+    selection_set: str | None = None
+    mode: str = "SELECTION"
+    materialization: str = "COPY"
+    output_directory: str = ""
+    wrapper_name: str | None = None
+    boundary_actions: dict[str, dict[str, str]] = {}
+    boundary_reviewed: bool = False
+    baseline_snapshot_id: str | None = None
+    baseline_directory: str | None = None
+    overwrite_policy: str = "FAIL"
+    snapshot: str | None = None
+
+class FilelistBody(BaseModel):
+    top_strategy: str | None = None
+    include_binds: bool = False
+    selection: list[str] = []
+    selection_set: str | None = None
+    output_format: str = "F_FILELIST"
+    closure_mode: str = "COMPILATION"
+    path_style: str = "RELATIVE"
+    wrapper_name: str | None = None
+    boundary_actions: dict[str, dict[str, str]] = {}
+    boundary_reviewed: bool = False
+    snapshot: str | None = None
+
+
+class ImpactBody(BaseModel):
+    paths: list[str]
+    snapshot: str | None = None
+
+
+class BulkBody(BaseModel):
+    name: str
+    paths: list[str]
+    query: str | None = None
+
+
+class SetBody(BaseModel):
+    name: str
+    entries: list[str]
+    snapshot: str | None = None
+
+
+PLAN_ID = re.compile(r"^plan-[0-9a-f]{16}$")
+
+# module level: FastAPI resolves postponed annotations against module globals
+Snap = Annotated[str | None, Query(description="Snapshot id (default: latest)")]
+
+
+class EditRequest(BaseModel):
+    operations: list[Operation]
+    snapshot: str | None = None
+    validate_plan: bool = True
+    accept_new_findings: bool = False  # new error findings are accepted (listed, not blocking): e.g. a net left floating
+
+
+class DrawRequest(BaseModel):
+    from_pin: str
+    to_pin: str
+    net_name: str | None = None
+    bits: str | None = None
+    new_pin: dict[str, Any] | None = None  # {name, width} when one end is the "+ new pin" placeholder
+    scope: str | None = None  # the instance whose schematic the wire was drawn in
+    snapshot: str | None = None
+
+
+class ApplyRequest(BaseModel):
+    plan_id: str
+    confirm: bool = False
+
+
+class Summary(BaseModel):
+    snapshot_id: str
+    project: str
+    top: str
+    status: str
+    compile_pass: bool
+    created_at: str
+    counts: dict[str, int]
+    issues: dict[str, int]
+    version: str
+
+
+class SourceRef(BaseModel):
+    object: str
+    rel_path: str
+    start_line: int
+    start_col: int
+    end_line: int
+    end_col: int
+    origin: str
+    text: str
+    stale: bool
+
+
+class FileText(BaseModel):
+    rel_path: str
+    text: str
+    language: str
+    stale: bool
+    origin: str
+    writable: bool
+
+
+class PortGroupDetail(BaseModel):
+    group: str
+    ports: list[dict[str, Any]]
+
+
+class InstanceDetail(BaseModel):
+    path: str
+    name: str
+    definition: str
+    definition_kind: str
+    parameters: dict[str, str]
+    children: int
+    port_count: int
+    is_top: bool
+    port_groups: list[PortGroupDetail]
+    issues: dict[str, int]
+    source: SourceRef | None
+
+
+def create_app(db_path: str | Path | None = None, project: str | Path | None = None,
+               changes_dir: str | Path | None = None, ip_catalogs: list[str | Path] | None = None) -> FastAPI:
+    app = FastAPI(title="SoC Builder API", version=socrtl.__version__,
+                  description="Compiler-backed SoC query/check API over immutable design snapshots.")
+    lock = RLock()
+    cache: dict[tuple[str, str], QueryService] = {}
+    explicit = Path(db_path) if db_path else None
+    explicit_project = Path(project) if project else None
+    explicit_changes = Path(changes_dir) if changes_dir else None
+    explicit_catalogs = [Path(c) for c in (ip_catalogs or [])]
+
+    def db() -> Path:
+        from socrtl.apps.cli.dbpath import resolve_db
+        p = resolve_db(explicit)
+        if not p.exists():
+            raise HTTPException(503, f"database not found: {p} (run 'compile' first)")
+        return p
+
+    def svc(snapshot: str | None = None) -> QueryService:
+        path = db()
+        with lock:
+            store = SnapshotStore(path)
+            try:
+                sid = snapshot or store.latest_snapshot_id()
+                if sid is None:
+                    raise HTTPException(404, "no snapshots in the database")
+                key = (str(path), sid)
+                if key not in cache:
+                    cache[key] = QueryService.from_store(store, sid)
+                return cache[key]
+            except QueryError as exc:
+                raise HTTPException(404, str(exc)) from exc
+            finally:
+                store.close()
+
+    def guard(fn):
+        try:
+            return fn()
+        except QueryError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(404, f"unknown object {exc}") from exc
+
+    @app.get("/api/health", tags=["meta"])
+    def health() -> dict[str, Any]:
+        return {"ok": True, "version": socrtl.__version__}
+
+    @app.get("/api/snapshots", tags=["meta"])
+    def snapshots() -> list[dict[str, str]]:
+        with SnapshotStore(db()) as s:
+            return s.list_snapshots()
+
+    @app.get("/api/summary", response_model=Summary, tags=["meta"])
+    def summary(snapshot: Snap = None) -> Summary:
+        q = svc(snapshot)
+        m = q.model
+        issues: dict[str, int] = {"error": 0, "warning": 0, "note": 0}
+        for f in m.check_findings:
+            issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
+        return Summary(
+            snapshot_id=m.snapshot_id, project=m.project.name, top=m.project.top,
+            status=m.compilation.status.value, compile_pass=m.compilation.status.value == "ok",
+            created_at=m.compilation.created_at,
+            counts={"instances": len(m.instances), "endpoints": len(m.endpoints),
+                    "edges": len(m.edges), "findings": len(m.check_findings),
+                    "errors": m.error_count, "warnings": m.warning_count},
+            issues=issues, version=socrtl.__version__)
+
+    @app.get("/api/hierarchy", tags=["query"])
+    def hierarchy(root: str | None = None, depth: Annotated[int, Query(ge=0, le=64)] = 3,
+                  group: bool = True, snapshot: Snap = None) -> list[dict]:
+        return guard(lambda: svc(snapshot).hierarchy(depth=depth, root=root, group_replicated=group))
+
+    @app.get("/api/children", tags=["query"])
+    def children(path: str, snapshot: Snap = None) -> list[dict]:
+        q = svc(snapshot)
+        return guard(lambda: [{"path": c.path, "name": c.name, "definition": c.definition_name,
+                               "children": len(q._children.get(c.id, ()))}
+                              for c in q.list_children(path)])
+
+    @app.get("/api/instance", response_model=InstanceDetail, tags=["query"])
+    def instance(path: str, snapshot: Snap = None) -> InstanceDetail:
+        q = svc(snapshot)
+
+        def build() -> InstanceDetail:
+            info = q.get_instance(path)
+            ports = q.list_ports(path)
+            buckets: dict[str, list[dict[str, Any]]] = {g: [] for g in GROUPS}
+            for p in ports:
+                buckets[port_group(p.name, p.direction)].append(p.model_dump())
+            issues: dict[str, int] = {}
+            for f in q.model.check_findings:
+                ip = f.instance_path or ""
+                if ip == path or ip.startswith(path + "."):
+                    issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
+            try:
+                s = q.get_source(info.instance.id)
+                src = SourceRef(object=path, rel_path=s.rel_path, start_line=s.start_line,
+                                start_col=s.start_col, end_line=s.end_line, end_col=s.end_col,
+                                origin=s.origin.value, text=s.text, stale=s.stale)
+            except Exception:  # noqa: BLE001 - source is optional for display
+                src = None
+            return InstanceDetail(
+                path=path, name=info.instance.name, definition=info.definition.name,
+                definition_kind=info.definition.kind.value, parameters=info.parameters,
+                children=info.children, port_count=info.ports, is_top=info.instance.is_top,
+                port_groups=[PortGroupDetail(group=g, ports=buckets[g]) for g in GROUPS if buckets[g]],
+                issues=issues, source=src)
+
+        return guard(build)
+
+    @app.get("/api/endpoint", tags=["query"])
+    def endpoint(path: str, snapshot: Snap = None) -> dict[str, Any]:
+        info = guard(lambda: svc(snapshot).get_endpoint(path))
+        return {"endpoint": info.endpoint.model_dump(mode="json"),
+                "summary": info.summary.model_dump(mode="json") if info.summary else None,
+                "instance": info.instance_path}
+
+    @app.get("/api/graph", response_model=SchGraph, tags=["schematic"])
+    def graph(scope: str, expand: str = "", max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
+              group: bool = True, detail: bool = False, snapshot: Snap = None) -> SchGraph:
+        """`detail=true`: every port as a pin with its exact bit range, every wire unbundled."""
+        q = svc(snapshot)
+        exp = tuple(x for x in expand.split(",") if x)
+        return guard(lambda: scope_graph(q.model, scope, exp, max_nodes, group, detail))
+
+    @app.get("/api/trace", tags=["query"])
+    def trace(endpoint: str, direction: str = "both", depth: Annotated[int, Query(ge=0, le=64)] = 10,
+              max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
+              collapse: bool = False, resolved: bool = False, bits: str | None = None,
+              snapshot: Snap = None) -> dict[str, Any]:
+        rng = None
+        if bits:
+            try:
+                if ":" in bits:
+                    hi, lo = (int(x) for x in bits.split(":"))
+                    rng = (lo, hi - lo + 1)
+                else:
+                    rng = (int(bits), 1)
+            except ValueError:
+                raise HTTPException(422, "bits must be 'msb:lsb' or 'bit'") from None
+        t = guard(lambda: svc(snapshot).trace_connectivity(
+            endpoint, direction=direction, max_depth=depth, max_nodes=max_nodes,
+            preserve_hierarchy=not resolved, collapse_passthrough=collapse, bits=rng))
+        return t.model_dump(mode="json")
+
+    @app.get("/api/drivers", tags=["query"])
+    def drivers(endpoint: str, resolved: bool = False, snapshot: Snap = None) -> list[dict]:
+        return [h.model_dump() for h in guard(lambda: svc(snapshot).find_drivers(endpoint, None, resolved))]
+
+    @app.get("/api/loads", tags=["query"])
+    def loads(endpoint: str, resolved: bool = False, snapshot: Snap = None) -> list[dict]:
+        return [h.model_dump() for h in guard(lambda: svc(snapshot).find_loads(endpoint, None, resolved))]
+
+    @app.get("/api/path", tags=["query"])
+    def path(src: str, dst: str, snapshot: Snap = None) -> dict[str, Any]:
+        """Shortest connection path. ``src`` / ``dst`` may be patterns (glob ``*`` ``**`` ``?``, regex ``re:...`` or
+        ``/.../``): then every matching pair is searched and the answer is ``{"paths": [...], ...}`` (see /api/paths)."""
+        from socrtl.services.pattern import PatternError, is_pattern
+
+        if is_pattern(src) or is_pattern(dst):
+            try:
+                return guard(lambda: svc(snapshot).find_paths(src, dst))
+            except PatternError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        return guard(lambda: svc(snapshot).get_connection_path(src, dst)).model_dump(mode="json")
+
+    @app.get("/api/paths", tags=["query"])
+    def paths(src: str, dst: str, max_paths: Annotated[int, Query(ge=1, le=2000)] = 200,
+              snapshot: Snap = None) -> dict[str, Any]:
+        """Path finder over patterns: shortest path for every (source, destination) pair matching ``src`` / ``dst``."""
+        from socrtl.services.pattern import PatternError
+
+        try:
+            return guard(lambda: svc(snapshot).find_paths(src, dst, max_paths=max_paths))
+        except PatternError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/definitions", tags=["query"])
+    def definitions(snapshot: Snap = None) -> list[dict[str, Any]]:
+        """Every definition (module / entity / black box) with its instance count, port count and source location."""
+        q = svc(snapshot)
+        m = q.model
+        count: dict[str, int] = {}
+        for i in m.instances:
+            count[i.definition_id] = count.get(i.definition_id, 0) + 1
+        nports: dict[str, int] = {}
+        for pt in m.ports:
+            nports[pt.definition_id] = nports.get(pt.definition_id, 0) + 1
+        regions = {r.id: r for r in m.regions}
+        files = {f.id: f.rel_path for f in m.files}
+        issues: dict[str, int] = {}
+        inst_def = {i.path: i.definition_id for i in m.instances}
+        for f in m.check_findings:
+            did = inst_def.get(f.instance_path or "")
+            if did:
+                issues[did] = issues.get(did, 0) + 1
+        out = []
+        for d in m.definitions:
+            r = regions.get(d.region_id) if d.region_id else None
+            out.append({"name": d.name, "kind": d.kind.value, "language": d.language.value, "library": d.library,
+                        "elaborated": d.elaborated, "instances": count.get(d.id, 0), "ports": nports.get(d.id, 0),
+                        "issues": issues.get(d.id, 0), "representative": d.representative_instance,
+                        "file": files.get(r.file_id) if r else None, "line": r.start_line if r else None})
+        return sorted(out, key=lambda x: (-x["instances"], x["name"]))
+
+    @app.get("/api/snapshots/diff", tags=["meta"])
+    def snapshots_diff(a: str, b: str, limit: Annotated[int, Query(ge=1, le=5000)] = 500) -> dict[str, Any]:
+        """What changed from snapshot ``a`` to snapshot ``b`` (ECO review): hierarchy, ports, connections, parameters,
+        files and findings. Lists are sorted and capped at ``limit``."""
+        from socrtl.services.validation_service.diff import diff_snapshots
+
+        with SnapshotStore(db()) as st:
+            ids = {x["snapshot_id"] for x in st.list_snapshots()}
+            for sid in (a, b):
+                if sid not in ids:
+                    raise HTTPException(404, f"unknown snapshot '{sid}'")
+            ma, mb = st.load(a), st.load(b)
+        d = diff_snapshots(ma, mb)
+
+        def cap(xs):
+            xs = sorted(xs, key=str)
+            return xs[:limit]
+        return {
+            "a": a, "b": b, "summary": d.summary(),
+            "instances_added": cap(d.instances_added), "instances_removed": cap(d.instances_removed),
+            "definitions_added": cap(d.definitions_added), "definitions_removed": cap(d.definitions_removed),
+            "ports_added": [f"{m}.{n}" for m, n in cap(d.ports_added)],
+            "ports_removed": [f"{m}.{n}" for m, n in cap(d.ports_removed)],
+            "ports_changed": [{"port": f"{k[0]}.{k[1]}", "old": f"{v[0][0]} {v[0][1]}b", "new": f"{v[1][0]} {v[1][1]}b"}
+                              for k, v in sorted(d.ports_changed.items())[:limit]],
+            "connections_changed": [{"port": k, "old": (v[0][1] if v[0] and v[0][0] else None),
+                                     "new": (v[1][1] if v[1] and v[1][0] else None)}
+                                    for k, v in sorted(d.connections_changed.items())[:limit]],
+            "parameters_changed": [{"parameter": f"{k[0]}.{k[1]}", "old": v[0], "new": v[1]}
+                                   for k, v in sorted(d.parameters_changed.items(), key=lambda kv: str(kv[0]))[:limit]],
+            "signals_added": [f"{m}.{n}" for m, n in cap(d.signals_added)],
+            "signals_removed": [f"{m}.{n}" for m, n in cap(d.signals_removed)],
+            "files_changed": cap(d.files_changed),
+            "findings_added": [{"check": v[0], "endpoint": v[1], "severity": v[2]} for v in cap(d.findings_added.values())],
+            "findings_removed": [{"check": v[0], "endpoint": v[1], "severity": v[2]} for v in cap(d.findings_removed.values())],
+        }
+
+    @app.get("/api/source", response_model=SourceRef, tags=["source"])
+    def source(object: str, snapshot: Snap = None) -> SourceRef:
+        s = guard(lambda: svc(snapshot).get_source(object))
+        return SourceRef(object=object, rel_path=s.rel_path, start_line=s.start_line,
+                         start_col=s.start_col, end_line=s.end_line, end_col=s.end_col,
+                         origin=s.origin.value, text=s.text, stale=s.stale)
+
+    @app.get("/api/file", response_model=FileText, tags=["source"])
+    def file(rel_path: str, snapshot: Snap = None) -> FileText:
+        """Full text of one *compiled* source file (only files of the snapshot are served)."""
+        import hashlib
+
+        q = svc(snapshot)
+        f = next((x for x in q.model.files if x.rel_path == rel_path), None)
+        if f is None:
+            raise HTTPException(404, f"'{rel_path}' is not a file of this snapshot")
+        data = Path(f.path).read_bytes()
+        return FileText(rel_path=f.rel_path, text=data.decode("utf-8", "replace"),
+                        language="vhdl" if f.rel_path.lower().endswith((".vhd", ".vhdl")) else "systemverilog", stale=hashlib.sha256(data).hexdigest() != f.sha256,
+                        origin=f.origin.value, writable=f.writable)
+
+    @app.get("/api/files", tags=["source"])
+    def files(snapshot: Snap = None) -> list[dict[str, Any]]:
+        """The compiled source files of the snapshot (Explorer)."""
+        q = svc(snapshot)
+        return [{"rel_path": f.rel_path, "origin": f.origin.value, "writable": f.writable, "size_bytes": f.size_bytes,
+                 "language": "vhdl" if f.rel_path.lower().endswith((".vhd", ".vhdl")) else "systemverilog"}
+                for f in sorted(q.model.files, key=lambda x: x.rel_path)]
+
+    @app.get("/api/symbol", tags=["source"])
+    def symbol(rel_path: str, line: Annotated[int, Query(ge=1)], col: Annotated[int, Query(ge=1)],
+               snapshot: Snap = None) -> dict[str, Any]:
+        """Editor navigation from the compiled model: the symbol at (line, col) of a compiled file, its declaration
+        (go to definition), every reference, and whether a safe rename exists. 404 = no recorded symbol there."""
+        from socrtl.services.navigation_service import symbol_at
+
+        r = symbol_at(svc(snapshot).model, rel_path, line, col)
+        if r is None:
+            raise HTTPException(404, f"no compiled symbol at {rel_path}:{line}:{col}")
+        return r
+
+    @app.get("/api/search", tags=["query"])
+    def search(q: str, limit: Annotated[int, Query(ge=1, le=20000)] = 3000, snapshot: Snap = None) -> dict[str, Any]:
+        """Pattern search (kind:port name:scan_* scope:... dir:input state:open width:1 def:module), grouped by hierarchy group."""
+        from socrtl.services.search_service import SearchError, run_search
+
+        try:
+            return run_search(svc(snapshot).model, q, limit)
+        except SearchError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/search/impact", tags=["query"])
+    def search_impact(b: ImpactBody) -> dict[str, Any]:
+        """Which RTL statements the selected ports come from, and how many elaborated objects each one drives."""
+        from socrtl.services.search_service import SearchError, template_impact
+
+        try:
+            return template_impact(svc(b.snapshot).model, b.paths)
+        except SearchError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/bulk_selections", tags=["query"])
+    def bulk_selections() -> list[dict[str, Any]]:
+        with SnapshotStore(db()) as st:
+            return st.list_artifacts("bulk_selection")
+
+    @app.post("/api/bulk_selections", tags=["query"])
+    def bulk_selection_save(b: BulkBody) -> dict[str, Any]:
+        import re as _re
+
+        if not _re.match(r"^[A-Za-z0-9_.-]{1,64}$", b.name) or not b.paths:
+            raise HTTPException(422, "give a name (letters, digits, _ . -) and at least one object")
+        with SnapshotStore(db()) as st:
+            st.put_artifact("bulk_selection", b.name, {"paths": b.paths, "query": b.query})
+        return {"name": b.name, "count": len(b.paths)}
+
+    @app.get("/api/stale", tags=["source"])
+    def stale(snapshot: Snap = None) -> dict[str, Any]:
+        """IDE sync: compiled files whose bytes on disk differ from the snapshot (edited outside the GUI)."""
+        import hashlib
+
+        q = svc(snapshot)
+        changed = []
+        for f in q.model.files:
+            p = Path(f.path)
+            if not p.is_file():
+                changed.append({"rel_path": f.rel_path, "state": "missing"})
+            elif hashlib.sha256(p.read_bytes()).hexdigest() != f.sha256:
+                changed.append({"rel_path": f.rel_path, "state": "changed"})
+        return {"snapshot_id": q.model.snapshot_id, "changed": changed}
+
+    @app.get("/api/findings", tags=["checks"])
+    def findings(severity: str | None = None, instance: str | None = None,
+                 check: str | None = None, snapshot: Snap = None) -> list[dict]:
+        sev = None
+        if severity:
+            try:
+                sev = Severity(severity.lower())
+            except ValueError:
+                raise HTTPException(422, "severity must be note, warning or error") from None
+        q = svc(snapshot)
+        shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, None, check))
+        return [f.model_dump(mode="json") for f in shown]
+
+    @app.get("/api/interfaces", tags=["interfaces"])
+    def interfaces(instance: str | None = None, protocol: str | None = None,
+                   snapshot: Snap = None) -> list[dict[str, Any]]:
+        q = svc(snapshot)
+        inst = {i.id: i.path for i in q.model.instances}
+        out = []
+        for g in q.model.interface_groups:
+            p = inst[g.instance_id]
+            if instance and not (p == instance or p.startswith(instance + ".")):
+                continue
+            if protocol and g.protocol.lower() != protocol.lower():
+                continue
+            d = g.model_dump(mode="json")
+            d["instance_path"] = p
+            out.append(d)
+        return out
+
+    @app.get("/api/interface_links", tags=["interfaces"])
+    def interface_links(snapshot: Snap = None) -> list[dict[str, Any]]:
+        """Connected interface pairs with the compatibility table (protocol, roles, widths, members)."""
+        q = svc(snapshot)
+        return [{"source": l.a.id, "target": l.b.id, "protocol": l.a.protocol, "status": l.status,
+                 "connected_members": len(l.connected),
+                 "rows": [{"check": r.check, "left": r.left, "right": r.right, "status": r.status,
+                           "detail": r.detail} for r in l.rows]}
+                for l in find_links(q.model)]
+
+    @app.get("/api/references", tags=["query"])
+    def references(object: str, snapshot: Snap = None) -> dict[str, list[str]]:
+        return guard(lambda: svc(snapshot).find_references(object))
+
+    # ------------------------------------------------------------------ connection assistance
+    @app.get("/api/candidates", tags=["connect"])
+    def candidates(port: str, limit: Annotated[int, Query(ge=1, le=200)] = 20, promote: bool = True,
+                   q: str | None = None, snapshot: Snap = None) -> dict[str, Any]:
+        """Ranked, *advisory* sources for an instance input port, each with its reasons.
+        Nothing is connected: a chosen candidate is turned into a plan via POST /api/edit/plan."""
+        try:
+            res = rank_candidates(svc(snapshot).model, port, limit=limit, include_promotion=promote, q=q)
+        except KeyError:
+            raise HTTPException(404, f"unknown port '{port}'") from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return asdict(res)
+
+    # ------------------------------------------------------------------ IP catalog
+    def ip_catalog() -> IPCatalog:
+        roots: list[Path] = list(explicit_catalogs)
+        if not roots and os.environ.get("SOCBUILDER_IP_PATH"):
+            roots = [Path(p) for p in os.environ["SOCBUILDER_IP_PATH"].split(os.pathsep) if p]
+        if not roots:
+            with SnapshotStore(db()) as store:
+                sid = store.latest_snapshot_id()
+                if sid is not None:
+                    try:
+                        roots = list(project_for(store.load(sid)).ip_catalogs)
+                    except HTTPException:
+                        roots = []
+        return IPCatalog.scan(roots)
+
+    def ip_summary(lm) -> dict[str, Any]:
+        m = lm.manifest
+        return {"name": m.ip.name, "version": m.ip.version, "vendor": m.ip.vendor, "module": m.module,
+                "description": m.ip.description, "interfaces": [i.protocol or i.kind for i in m.interfaces],
+                "parameters": [p.name for p in m.parameters]}
+
+    @app.get("/api/ip", tags=["ip"])
+    def ip_list(search: str | None = None) -> dict[str, Any]:
+        """The IP catalog (newest version first) and any manifests that could not be loaded."""
+        cat = ip_catalog()
+        rows = cat.search(search) if search else cat.list()
+        return {"ips": [ip_summary(r) for r in rows],
+                "problems": [{"path": p.path, "message": p.message} for p in cat.problems]}
+
+    @app.get("/api/ip/{name}", tags=["ip"])
+    def ip_get(name: str, version: str | None = None) -> dict[str, Any]:
+        cat = ip_catalog()
+        try:
+            lm = cat.get(name, version)
+        except IPError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"manifest": lm.manifest.model_dump(mode="json"), "versions": cat.versions(name)}
+
+    @app.post("/api/connect/propose", tags=["connect"])
+    def connect_propose(req: DrawRequest) -> dict[str, Any]:
+        """A wire drawn from one pin to another -> the semantic operations that realise it (nothing is
+        changed: send them to /api/edit/plan to preview and validate)."""
+        q = svc(req.snapshot)
+        try:
+            return propose_draw(q.model, req.from_pin, req.to_pin, req.net_name, req.bits, req.new_pin, req.scope)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    # ------------------------------------------------------------------ safe editing
+    def changes_root() -> Path:
+        return explicit_changes or (db().resolve().parent / "changes")
+
+    def project_for(base) -> Any:
+        cands = [explicit_project] if explicit_project else (
+            [Path(os.environ["SOCBUILDER_PROJECT"])] if os.environ.get("SOCBUILDER_PROJECT") else
+            [Path(base.project.root_dir) / "project.yaml"])
+        for c in cands:
+            if c is not None and Path(c).is_file():
+                return load_project(c)
+        raise HTTPException(503, "cannot find project.yaml of the design (start the server with --project)")
+
+    def plan_dir(plan_id: str) -> Path:
+        if not PLAN_ID.match(plan_id):
+            raise HTTPException(422, "invalid plan id")
+        return changes_root() / plan_id
+
+    @app.post("/api/edit/plan", tags=["edit"])
+    def edit_plan(req: EditRequest) -> dict[str, Any]:
+        """Semantic operations -> atomic plan -> (optionally) validation in a temporary workspace.
+        Nothing in the project is modified. The change set is stored for review/apply."""
+        with lock, SnapshotStore(db()) as store:
+            sid = req.snapshot or store.latest_snapshot_id()
+            if sid is None:
+                raise HTTPException(404, "no snapshots in the database")
+            if not store.exists(sid):
+                raise HTTPException(404, f"unknown snapshot {sid}")
+            base = store.load(sid)
+            project = project_for(base)
+            plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan(list(req.operations))
+            if plan.status == "PLANNED" and req.validate_plan:
+                plan.validation = validate_plan(plan, base, project, accept_new_findings=req.accept_new_findings)
+                plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+                if plan.validation.accepted_findings:
+                    plan.report["accepted_findings"] = plan.validation.accepted_findings
+            write_change_set(plan, plan_dir(plan.plan_id))
+            return plan.model_dump(mode="json")
+
+    @app.get("/api/edit/plans/{plan_id}", tags=["edit"])
+    def edit_plan_get(plan_id: str) -> dict[str, Any]:
+        try:
+            return load_change_set(plan_dir(plan_id)).model_dump(mode="json")
+        except ChangeSetError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/edit/apply", tags=["edit"])
+    def edit_apply(req: ApplyRequest) -> dict[str, Any]:
+        """The ONLY endpoint that writes project files: needs an explicit confirmation and a
+        VALIDATED change set whose base files are unchanged. Recompile afterwards."""
+        if not req.confirm:
+            raise HTTPException(400, "not applied: send confirm=true after reviewing the patch")
+        try:
+            plan = load_change_set(plan_dir(req.plan_id))
+        except ChangeSetError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        with lock, SnapshotStore(db()) as store:
+            if not store.exists(plan.base_snapshot):
+                raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
+            project = project_for(store.load(plan.base_snapshot))
+            try:
+                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id))
+            except ChangeSetError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True}
+
+    @app.post("/api/edit/revert", tags=["edit"])
+    def edit_revert(req: ApplyRequest) -> dict[str, Any]:
+        """Undo an applied change set (original bytes restored, created files deleted). Refuses if a file was edited
+        after the apply. Recompile afterwards."""
+        if not req.confirm:
+            raise HTTPException(400, "not reverted: send confirm=true")
+        with lock:
+            try:
+                files = revert_change_set(plan_dir(req.plan_id))
+            except ChangeSetError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return {"reverted": True, "files": files, "plan_id": req.plan_id, "recompile_required": True}
+
+    @app.get("/api/edit/history", tags=["edit"])
+    def edit_history() -> list[dict[str, Any]]:
+        """Change sets applied (and reverted) through this server, newest first."""
+        return change_history(changes_root())
+
+    @app.post("/api/recompile", tags=["edit"])
+    def recompile() -> dict[str, Any]:
+        """Compile the project's current files into the database (after an apply)."""
+        with lock, SnapshotStore(db()) as store:
+            latest = store.latest_snapshot_id()
+            if latest is None:
+                raise HTTPException(404, "no snapshots in the database")
+            project = project_for(store.load(latest))
+            out = CompilationManager(store).compile_project(project)
+            cache.clear()
+            m = out.model
+            return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value,
+                    "errors": m.error_count, "findings": len(m.check_findings), "reused": bool(getattr(out, "reused", False))}
+
+    # ------------------------------------------------------------------ export / filelist
+    from socrtl.services.export_service import (
+        SetError, load_set, save_plan, save_set, ClosureMode, ExportError, ExportMode, ExportRequest, FilelistRequest, explain_closure_source, find_source,
+        filelist_text, load_baseline, load_context, plan_export, resolve_closure, run_export, selection_from)
+
+    def export_ctx(snapshot: str | None):
+        try:
+            return load_context(db(), snapshot, explicit_project or (Path(os.environ["SOCBUILDER_PROJECT"]) if os.environ.get("SOCBUILDER_PROJECT") else None))
+        except ExportError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    def resolve_sel(model, entries: list[str], set_name: str | None, whole: bool = False):
+        try:
+            if set_name:
+                with SnapshotStore(db()) as st:
+                    return load_set(st, model, set_name)
+            return selection_from(model, entries, whole)
+        except (SetError, ValueError, Exception) as exc:  # SelectionError is a plain Exception
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(422, str(exc)) from exc
+
+    def export_request(b: ExportBody, model) -> ExportRequest:
+        try:
+            return ExportRequest(snapshot_id=model.snapshot_id, mode=ExportMode(b.mode), output_directory=b.output_directory,
+                                 materialization=b.materialization, wrapper_name=b.wrapper_name, boundary_actions=b.boundary_actions,
+                                 boundary_reviewed=b.boundary_reviewed, baseline_snapshot_id=b.baseline_snapshot_id,
+                                 baseline_directory=b.baseline_directory, overwrite_policy=b.overwrite_policy, include_verification=b.include_binds,
+                                 include_patch=b.include_patch, include_provenance=b.include_provenance,
+                                 wrapper_strategy=b.top_strategy, closure_mode=b.closure_mode)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    ARTIFACTS = ("export.yaml", "export.lock.json", "filelists/export.f", "changes.patch", "validation.json")
+
+    def read_artifacts(*dirs: Path) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for d in dirs:
+            for n in ARTIFACTS:
+                p = d / n
+                if n not in out and p.is_file():
+                    out[n] = p.read_text(encoding="utf-8", errors="replace")
+        return out
+
+    def export_go(b: ExportBody, write: bool, scratch: bool = False) -> dict[str, Any]:
+        with lock:
+            model, graph = export_ctx(b.snapshot)
+            req = export_request(b, model)
+            if req.mode in (ExportMode.SELECTION, ExportMode.STANDALONE) and not b.selection and not b.selection_set:
+                raise HTTPException(422, f"mode {req.mode.value} needs a selection")
+            sel = resolve_sel(model, b.selection, b.selection_set, whole=req.mode in (ExportMode.FULL, ExportMode.CHANGED))
+            base = None
+            if req.mode == ExportMode.CHANGED:
+                if not b.baseline_snapshot_id:
+                    raise HTTPException(422, "CHANGED needs baseline_snapshot_id")
+                with SnapshotStore(db()) as st:
+                    base = st.load(b.baseline_snapshot_id)
+            files: dict[str, str] = {}
+            try:
+                if scratch:  # validate: build + validate in a throw-away directory, publish nothing
+                    import shutil
+                    import tempfile
+                    tmp = Path(tempfile.mkdtemp(prefix="socb-validate-"))
+                    try:
+                        plan, v = run_export(model, graph, req.model_copy(update={"output_directory": str(tmp / "out"), "overwrite_policy": "REPLACE"}), sel, base)
+                        files = read_artifacts(tmp / "out", tmp / "out.failed")
+                    finally:
+                        shutil.rmtree(tmp, ignore_errors=True)
+                    plan = plan.model_copy(update={"request": plan.request.model_copy(update={"output_directory": b.output_directory})})
+                elif write:
+                    if not req.output_directory:
+                        raise HTTPException(422, "output_directory is required")
+                    plan, v = run_export(model, graph, req, sel, base)
+                    files = read_artifacts(Path(req.output_directory), Path(req.output_directory + ".failed"))
+                else:
+                    planned = plan_export(model, graph, req, sel, base)
+                    plan, v, files = planned.plan, None, dict(planned.contents)
+            except ExportError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if not scratch:
+                with SnapshotStore(db()) as st:
+                    save_plan(st, plan)
+            return {"plan": plan.model_dump(mode="json"), "validation": v.model_dump(mode="json") if v else None, "files": files}
+
+    @app.post("/api/export/plan", tags=["export"])
+    def export_plan(b: ExportBody) -> dict[str, Any]:
+        """Plan an export (nothing is written)."""
+        return export_go(b, False)
+
+    @app.post("/api/export/run", tags=["export"])
+    def export_run(b: ExportBody) -> dict[str, Any]:
+        """Materialise into output_directory (atomic), validate by compiling the exported tree."""
+        return export_go(b, True)
+
+    @app.post("/api/export/validate", tags=["export"])
+    def export_validate(b: ExportBody) -> dict[str, Any]:
+        """Build and validate the export in a temporary directory (nothing is published)."""
+        return export_go(b, True, scratch=True)
+
+    @app.post("/api/filelist", tags=["export"])
+    def filelist(b: FilelistBody) -> dict[str, Any]:
+        with lock:
+            model, graph = export_ctx(b.snapshot)
+            sel = resolve_sel(model, b.selection, b.selection_set)
+            try:
+                req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id, closure_mode=ClosureMode(b.closure_mode),
+                                      output_format=b.output_format, path_style=b.path_style, wrapper_name=b.wrapper_name,
+                                      boundary_actions=b.boundary_actions, boundary_reviewed=b.boundary_reviewed, include_verification_binds=b.include_binds,
+                                      top_strategy=b.top_strategy or ("GENERATED_WRAPPER" if len(sel.object_paths) > 1 else "EXISTING_COMMON_PARENT"))
+                plan, text, closure = filelist_text(model, graph, sel, req, return_closure=True)
+            except (ValueError, ExportError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            by = {s.source_id: s for s in graph.sources}
+            unit_path = {u.source_id: u.path for u in plan.compilation_units}
+            rows = [{"path": by[c.source_id].path.logical, "kind": "header" if by[c.source_id].role == "header" else "source",
+                     "reason": c.reason.value, "chain": c.chain}
+                    for c in [*closure.sources, *closure.headers] if c.source_id in by]
+            return {"plan": plan.model_dump(mode="json"), "text": text, "rows": rows, "unresolved": [u.model_dump(mode="json") for u in closure.unresolved],
+                    "notes": closure.notes, "unit_paths": unit_path}
+
+    @app.get("/api/selection_sets", tags=["export"])
+    def selection_sets() -> list[dict[str, Any]]:
+        with SnapshotStore(db()) as st:
+            return st.list_artifacts("selection_set")
+
+    @app.post("/api/selection_sets", tags=["export"])
+    def selection_set_save(b: SetBody) -> dict[str, Any]:
+        with lock:
+            model, _ = export_ctx(b.snapshot)
+            try:
+                with SnapshotStore(db()) as st:
+                    sel = save_set(st, model, b.name, b.entries)
+            except Exception as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return {"name": b.name, "instances": sel.object_paths}
+
+    @app.delete("/api/selection_sets/{name}", tags=["export"])
+    def selection_set_delete(name: str) -> dict[str, Any]:
+        with SnapshotStore(db()) as st:
+            if not st.delete_artifact("selection_set", name):
+                raise HTTPException(404, f"no selection set {name!r}")
+        return {"deleted": name}
+
+    @app.get("/api/export/plans", tags=["export"])
+    def export_plans() -> list[dict[str, Any]]:
+        with SnapshotStore(db()) as st:
+            return st.list_artifacts("export_plan")
+
+    @app.get("/api/export/explain", tags=["export"])
+    def export_explain(file: str, select: Annotated[list[str], Query()] = [], snapshot: Snap = None) -> dict[str, Any]:  # noqa: B006
+        with lock:
+            model, graph = export_ctx(snapshot)
+            sel = resolve_sel(model, select, None)
+            closure = resolve_closure(model, graph, sel, ClosureMode.COMPILATION)
+            src = find_source(graph, file)
+            if src is None:
+                raise HTTPException(404, f"no source matching {file!r}")
+            chain = explain_closure_source(closure, src.source_id)
+            return {"file": src.path.logical, "included": bool(chain), "chain": chain}
+
+    if STATIC_DIR.is_dir() and (STATIC_DIR / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+        @app.get("/", include_in_schema=False)
+        def index() -> FileResponse:
+            return FileResponse(STATIC_DIR / "index.html")
+
+    return app

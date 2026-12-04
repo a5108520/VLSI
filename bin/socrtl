@@ -1,0 +1,11 @@
+#!/bin/sh
+# socbuilder launcher: works from any shell (csh, tcsh, bash) with no activation and no alias.
+# It runs the repo venv interpreter directly, which also avoids "Permission denied" on noexec mounts.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(dirname "$HERE")"
+PY="$ROOT/.tools/venv/bin/python"
+if [ ! -x "$PY" ] && [ ! -f "$PY" ]; then
+    echo "socbuilder: no virtualenv at $ROOT/.tools/venv - run: bash $ROOT/install.sh" >&2
+    exit 1
+fi
+exec "$PY" -m socrtl.apps.cli.main "$@"

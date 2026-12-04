@@ -1,0 +1,2562 @@
+{
+  "$defs": {
+    "CheckFinding": {
+      "additionalProperties": false,
+      "description": "Populated by the check engine (Phase D); the table exists so the schema is stable.",
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "check_id": {
+          "title": "Check Id",
+          "type": "string"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column"
+        },
+        "endpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endpoint Id"
+        },
+        "endpoint_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endpoint Path"
+        },
+        "evidence": {
+          "additionalProperties": true,
+          "title": "Evidence",
+          "type": "object"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "fingerprint": {
+          "description": "Stable across unrelated edits: built from check id + instance + endpoint + a content discriminator, never from line numbers or generated ids.",
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "instance_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Id"
+        },
+        "instance_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Path"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "suggested_actions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Actions",
+          "type": "array"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "check_id",
+        "severity",
+        "category",
+        "title",
+        "message",
+        "fingerprint"
+      ],
+      "title": "CheckFinding",
+      "type": "object"
+    },
+    "Compilation": {
+      "additionalProperties": false,
+      "description": "One compilation == one immutable design snapshot.",
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "frontends": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "frontend name -> version",
+          "title": "Frontends",
+          "type": "object"
+        },
+        "input_hash": {
+          "title": "Input Hash",
+          "type": "string"
+        },
+        "snapshot_id": {
+          "title": "Snapshot Id",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotStatus"
+        },
+        "tool_version": {
+          "title": "Tool Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "status",
+        "tool_version",
+        "frontends",
+        "input_hash",
+        "created_at"
+      ],
+      "title": "Compilation",
+      "type": "object"
+    },
+    "ConnectivityEdge": {
+      "additionalProperties": false,
+      "description": "Value flows source -> target over a *contiguous bit range*.\n\nOne row describes ``source[source_lsb +: width] -> target[target_lsb +: width]``;\na bus is never expanded to one row per bit. ``width``/``*_lsb`` are None\nonly when ``mapping == UNKNOWN`` (dependency known, bit mapping not\nresolved - never guessed).",
+      "properties": {
+        "binding_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "PortConnection / assignment that created the edge.",
+          "title": "Binding Id"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EdgeKind"
+        },
+        "layer": {
+          "$ref": "#/$defs/EdgeLayer",
+          "default": "HIERARCHICAL"
+        },
+        "mapping": {
+          "$ref": "#/$defs/MappingKind",
+          "default": "DIRECT"
+        },
+        "path_edges": {
+          "default": [],
+          "description": "RESOLVED layer only: the hierarchical edge ids this edge collapses, in order.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Path Edges",
+          "type": "array"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_lsb": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Lsb"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        },
+        "target_lsb": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Lsb"
+        },
+        "target_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Target bits driven; differs from width for extension (more) and replication (width * count). None means 'same as width'.",
+          "title": "Target Width"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Source bits consumed.",
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source_id",
+        "target_id"
+      ],
+      "title": "ConnectivityEdge",
+      "type": "object"
+    },
+    "DataType": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "signed": {
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "width",
+        "signed"
+      ],
+      "title": "DataType",
+      "type": "object"
+    },
+    "DeclarationSyntax": {
+      "additionalProperties": false,
+      "properties": {
+        "declarators": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DeclaratorSyntax"
+          },
+          "title": "Declarators",
+          "type": "array"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "statement_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Statement Region Id"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "DeclarationSyntax",
+      "type": "object"
+    },
+    "DeclaratorSyntax": {
+      "additionalProperties": false,
+      "properties": {
+        "has_initializer": {
+          "default": false,
+          "title": "Has Initializer",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "DeclaratorSyntax",
+      "type": "object"
+    },
+    "Definition": {
+      "additionalProperties": false,
+      "properties": {
+        "elaborated": {
+          "description": "False if no elaborated instance exists, in which case ports/parameters/signals are NOT populated.",
+          "title": "Elaborated",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DefinitionKind"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "library": {
+          "default": "work",
+          "title": "Library",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "representative_instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Representative Instance"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "language",
+        "elaborated"
+      ],
+      "title": "Definition",
+      "type": "object"
+    },
+    "DefinitionKind": {
+      "enum": [
+        "SV_MODULE",
+        "SV_INTERFACE",
+        "SV_PACKAGE",
+        "VHDL_ENTITY",
+        "VHDL_ARCHITECTURE",
+        "BLACKBOX"
+      ],
+      "title": "DefinitionKind",
+      "type": "string"
+    },
+    "DefinitionSyntax": {
+      "additionalProperties": false,
+      "description": "Source anchors of a module definition (region ids, so origin/hash policy applies).",
+      "properties": {
+        "close_paren_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Close Paren Region Id"
+        },
+        "declarations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DeclarationSyntax"
+          },
+          "title": "Declarations",
+          "type": "array"
+        },
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "endmodule_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endmodule Region Id"
+        },
+        "has_uninstantiated_generate": {
+          "default": false,
+          "description": "A generate branch exists that no instance elaborates: textual references there are invisible, so rename must refuse.",
+          "title": "Has Uninstantiated Generate",
+          "type": "boolean"
+        },
+        "header_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Header Region Id"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name Region Id"
+        },
+        "open_paren_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Paren Region Id"
+        },
+        "port_items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PortSyntaxItem"
+          },
+          "title": "Port Items",
+          "type": "array"
+        },
+        "ports_style": {
+          "default": "none",
+          "title": "Ports Style",
+          "type": "string"
+        },
+        "semi_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semi Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id"
+      ],
+      "title": "DefinitionSyntax",
+      "type": "object"
+    },
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "location_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "file:line:col fallback when no region exists.",
+          "title": "Location Text"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "stage": {
+          "$ref": "#/$defs/DiagnosticStage"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "stage",
+        "code",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    },
+    "DiagnosticStage": {
+      "enum": [
+        "project",
+        "parse",
+        "elaborate",
+        "normalize"
+      ],
+      "title": "DiagnosticStage",
+      "type": "string"
+    },
+    "EdgeKind": {
+      "description": "Structural, source-faithful connectivity. (Resolved driver->load\nrelations are a *layer* of the same edge table, see EdgeLayer.)",
+      "enum": [
+        "PORT_BINDING",
+        "CONTINUOUS_ASSIGNMENT",
+        "PROCEDURAL_ASSIGNMENT",
+        "ALIAS",
+        "CONSTANT_DRIVE",
+        "INTERFACE_BINDING",
+        "MODPORT_BINDING",
+        "BIDIRECTIONAL"
+      ],
+      "title": "EdgeKind",
+      "type": "string"
+    },
+    "EdgeLayer": {
+      "enum": [
+        "HIERARCHICAL",
+        "RESOLVED"
+      ],
+      "title": "EdgeLayer",
+      "type": "string"
+    },
+    "Endpoint": {
+      "additionalProperties": false,
+      "description": "One electrical object in one elaborated instance: a port, net, variable,\ninterface instance/member, or a constant driving a binding.\n\nID is ``ep:<hierarchical path>`` (constants: ``ep:const:<binding id>``).\nA port and the net inside the module that carries it are ONE endpoint\n(kind PORT), which is what ``u_gpu.scan_mode`` means to an engineer.\n\nBit ranges: ``width`` is the total bit count; offsets used by edges are\n0-based from the least significant bit. ``msb``/``lsb`` are the declared\npacked range (for index <-> offset translation); ``descending`` is False\nfor ascending ranges such as ``[0:7]`` whose selects are never resolved\nto a DIRECT mapping.",
+      "properties": {
+        "constant_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Constant Value"
+        },
+        "data_type_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data Type Id"
+        },
+        "descending": {
+          "default": true,
+          "title": "Descending",
+          "type": "boolean"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortDirection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EndpointKind"
+        },
+        "lsb": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lsb"
+        },
+        "modport": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Modport"
+        },
+        "msb": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Msb"
+        },
+        "name": {
+          "description": "Name relative to the owning instance.",
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "port_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Definition-level Port, for PORT endpoints.",
+          "title": "Port Id"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "unpacked": {
+          "default": false,
+          "description": "Has unpacked dimensions / is not a flat bit vector.",
+          "title": "Unpacked",
+          "type": "boolean"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "kind",
+        "name",
+        "path"
+      ],
+      "title": "Endpoint",
+      "type": "object"
+    },
+    "EndpointConnectivitySummary": {
+      "additionalProperties": false,
+      "description": "Precomputed per-endpoint facts that checks and the GUI read cheaply.",
+      "properties": {
+        "driven_ranges": {
+          "description": "Merged [lsb, lsb+width) ranges covered by known-range incoming edges.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Driven Ranges",
+          "type": "array"
+        },
+        "endpoint_id": {
+          "title": "Endpoint Id",
+          "type": "string"
+        },
+        "fully_driven": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "True/False when decidable from known ranges; None if unknown edges exist.",
+          "title": "Fully Driven"
+        },
+        "has_const_in": {
+          "title": "Has Const In",
+          "type": "boolean"
+        },
+        "has_unknown_in": {
+          "title": "Has Unknown In",
+          "type": "boolean"
+        },
+        "in_edges": {
+          "title": "In Edges",
+          "type": "integer"
+        },
+        "out_edges": {
+          "title": "Out Edges",
+          "type": "integer"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width"
+        }
+      },
+      "required": [
+        "endpoint_id",
+        "width",
+        "in_edges",
+        "out_edges",
+        "driven_ranges",
+        "has_unknown_in",
+        "has_const_in",
+        "fully_driven"
+      ],
+      "title": "EndpointConnectivitySummary",
+      "type": "object"
+    },
+    "EndpointKind": {
+      "enum": [
+        "PORT",
+        "NET",
+        "VARIABLE",
+        "INTERFACE_INSTANCE",
+        "INTERFACE_MEMBER",
+        "CONSTANT"
+      ],
+      "title": "EndpointKind",
+      "type": "string"
+    },
+    "Expression": {
+      "additionalProperties": false,
+      "description": "One node of an expression tree. Roots are owned by a port binding\n(``owner_id`` = PortConnection id) or an assignment; children are linked by\n``ExpressionOperand`` rows. ``dependencies`` are the endpoints the subtree reads\n(block-local variables excluded).",
+      "properties": {
+        "const": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Const"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "dependencies": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "endpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endpoint Id"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "implicit": {
+          "default": false,
+          "title": "Implicit",
+          "type": "boolean"
+        },
+        "index_lo": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Index Lo"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "op": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Op"
+        },
+        "owner_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Id"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "connection | source | target (roots only)",
+          "title": "Role"
+        },
+        "sel_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sel Width"
+        },
+        "signed": {
+          "default": false,
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "Expression",
+      "type": "object"
+    },
+    "ExpressionOperand": {
+      "additionalProperties": false,
+      "properties": {
+        "expression_id": {
+          "title": "Expression Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "operand_id": {
+          "title": "Operand Id",
+          "type": "string"
+        },
+        "ordinal": {
+          "title": "Ordinal",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "expression_id",
+        "ordinal",
+        "operand_id"
+      ],
+      "title": "ExpressionOperand",
+      "type": "object"
+    },
+    "Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "definition_name": {
+          "title": "Definition Name",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "is_top": {
+          "default": false,
+          "title": "Is Top",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "parameter_values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Parameter Values",
+          "type": "object"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parent Id"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "name",
+        "parent_id",
+        "definition_id",
+        "definition_name"
+      ],
+      "title": "Instance",
+      "type": "object"
+    },
+    "InstanceParameter": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "name",
+        "value"
+      ],
+      "title": "InstanceParameter",
+      "type": "object"
+    },
+    "InstanceSyntax": {
+      "additionalProperties": false,
+      "description": "Source anchors of one instantiation, as region ids (so origin/hash/ambiguity policy\napplies): what an edit may touch and what a finding should point at.",
+      "properties": {
+        "close_paren_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Close Paren Region Id"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "instances_in_statement": {
+          "default": 1,
+          "title": "Instances In Statement",
+          "type": "integer"
+        },
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SyntaxItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "module_name_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Module Name Region Id"
+        },
+        "name_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name Region Id"
+        },
+        "open_paren_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Paren Region Id"
+        },
+        "param_block_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Param Block Region Id"
+        },
+        "param_items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ParamSyntaxItem"
+          },
+          "title": "Param Items",
+          "type": "array"
+        },
+        "statement_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Statement Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id"
+      ],
+      "title": "InstanceSyntax",
+      "type": "object"
+    },
+    "InterfaceGroup": {
+      "additionalProperties": false,
+      "description": "A logical interface of one instance. It *references* endpoints; it is not a second\nconnectivity representation: connections between groups are derived from the endpoint graph.\n\n``source`` records which metadata produced it, in priority order:\nSV_INTERFACE > IP_MANIFEST > USER_DEFINED > INFERRED (naming rules).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "kind": {
+          "default": "bus",
+          "title": "Kind",
+          "type": "string"
+        },
+        "members": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/InterfaceMember"
+          },
+          "title": "Members",
+          "type": "array"
+        },
+        "missing_required": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Required",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "polarity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Polarity"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prefix"
+        },
+        "protocol": {
+          "title": "Protocol",
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "name",
+        "protocol",
+        "source"
+      ],
+      "title": "InterfaceGroup",
+      "type": "object"
+    },
+    "InterfaceMember": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortDirection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "endpoint_id": {
+          "title": "Endpoint Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "port_name": {
+          "title": "Port Name",
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "endpoint_id",
+        "port_name"
+      ],
+      "title": "InterfaceMember",
+      "type": "object"
+    },
+    "Language": {
+      "enum": [
+        "systemverilog",
+        "verilog",
+        "vhdl"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "MappingKind": {
+      "enum": [
+        "DIRECT",
+        "REVERSED",
+        "TRUNCATED",
+        "ZERO_EXTENDED",
+        "SIGN_EXTENDED",
+        "REPLICATED",
+        "CONCATENATED",
+        "CAST",
+        "UNKNOWN"
+      ],
+      "title": "MappingKind",
+      "type": "string"
+    },
+    "ParamSyntaxItem": {
+      "additionalProperties": false,
+      "properties": {
+        "close_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Close Region Id"
+        },
+        "item_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Region Id"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "open_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Region Id"
+        },
+        "ordinal": {
+          "default": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ParamSyntaxItem",
+      "type": "object"
+    },
+    "Parameter": {
+      "additionalProperties": false,
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "is_local": {
+          "title": "Is Local",
+          "type": "boolean"
+        },
+        "is_port": {
+          "title": "Is Port",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "type_text": {
+          "title": "Type Text",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Resolved value in the representative instance.",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id",
+        "name",
+        "type_text",
+        "value",
+        "is_local",
+        "is_port"
+      ],
+      "title": "Parameter",
+      "type": "object"
+    },
+    "Port": {
+      "additionalProperties": false,
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/PortDirection"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "signal_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signal Id"
+        },
+        "type_text": {
+          "title": "Type Text",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id",
+        "name",
+        "direction",
+        "type_text",
+        "width",
+        "index"
+      ],
+      "title": "Port",
+      "type": "object"
+    },
+    "PortConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortDirection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expression_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None for an unconnected / explicitly empty port.",
+          "title": "Expression Id"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "implicit": {
+          "description": "True for .* / .name style connections with no explicit expression text of their own.",
+          "title": "Implicit",
+          "type": "boolean"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "port_endpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The instance-qualified PORT endpoint this binds.",
+          "title": "Port Endpoint Id"
+        },
+        "port_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Port Id"
+        },
+        "port_name": {
+          "title": "Port Name",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "port_name",
+        "port_id",
+        "direction",
+        "expression_id",
+        "implicit"
+      ],
+      "title": "PortConnection",
+      "type": "object"
+    },
+    "PortDirection": {
+      "enum": [
+        "input",
+        "output",
+        "inout",
+        "ref",
+        "interface"
+      ],
+      "title": "PortDirection",
+      "type": "string"
+    },
+    "PortSyntaxItem": {
+      "additionalProperties": false,
+      "properties": {
+        "comma_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comma Region Id"
+        },
+        "declarator_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Declarator Region Id"
+        },
+        "item_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Region Id"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "ordinal": {
+          "title": "Ordinal",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "ordinal"
+      ],
+      "title": "PortSyntaxItem",
+      "type": "object"
+    },
+    "Process": {
+      "additionalProperties": false,
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProcessKind"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id",
+        "kind",
+        "index"
+      ],
+      "title": "Process",
+      "type": "object"
+    },
+    "ProcessKind": {
+      "enum": [
+        "always",
+        "always_comb",
+        "always_ff",
+        "always_latch",
+        "initial",
+        "final",
+        "continuous_assign"
+      ],
+      "title": "ProcessKind",
+      "type": "string"
+    },
+    "Project": {
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "additionalProperties": true,
+          "description": "Resolved project configuration (root-relative paths).",
+          "title": "Config",
+          "type": "object"
+        },
+        "manifest_sha256": {
+          "title": "Manifest Sha256",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "root_dir": {
+          "title": "Root Dir",
+          "type": "string"
+        },
+        "top": {
+          "title": "Top",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "top",
+        "root_dir",
+        "manifest_sha256",
+        "config"
+      ],
+      "title": "Project",
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "description": "A textual reference to a net/variable/port. ``definition_id`` is the definition whose\ntext contains it; ``target_*`` is the definition + local name it refers to. ``hierarchical``\nmeans it reaches into a different definition (an upward/downward name reference).",
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "endpoint_path": {
+          "title": "Endpoint Path",
+          "type": "string"
+        },
+        "hierarchical": {
+          "default": false,
+          "title": "Hierarchical",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "target_definition_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Definition Id"
+        },
+        "target_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Name"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id",
+        "endpoint_path"
+      ],
+      "title": "Reference",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "note",
+        "warning",
+        "error",
+        "fatal"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "Signal": {
+      "additionalProperties": false,
+      "properties": {
+        "definition_id": {
+          "title": "Definition Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SignalKind"
+        },
+        "name": {
+          "description": "Scope-relative name, e.g. 'g[0].tmp' in generates.",
+          "title": "Name",
+          "type": "string"
+        },
+        "port_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port Id"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "type_text": {
+          "title": "Type Text",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width"
+        }
+      },
+      "required": [
+        "id",
+        "definition_id",
+        "name",
+        "kind",
+        "type_text",
+        "width"
+      ],
+      "title": "Signal",
+      "type": "object"
+    },
+    "SignalKind": {
+      "enum": [
+        "net",
+        "variable"
+      ],
+      "title": "SignalKind",
+      "type": "string"
+    },
+    "SnapshotStatus": {
+      "enum": [
+        "ok",
+        "failed"
+      ],
+      "title": "SnapshotStatus",
+      "type": "string"
+    },
+    "SourceFile": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes_match_compiler_text": {
+          "description": "False if the compiler's view of the text differs from the bytes on disk (e.g. non-UTF-8 content); offsets are then untrustworthy and the file must not be edited.",
+          "title": "Bytes Match Compiler Text",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Language"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "origin": {
+          "$ref": "#/$defs/SourceOrigin"
+        },
+        "path": {
+          "description": "Absolute path at compile time (posix separators).",
+          "title": "Path",
+          "type": "string"
+        },
+        "rel_path": {
+          "title": "Rel Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file bytes compiled.",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "writable": {
+          "title": "Writable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "rel_path",
+        "sha256",
+        "size_bytes",
+        "origin",
+        "writable",
+        "bytes_match_compiler_text"
+      ],
+      "title": "SourceFile",
+      "type": "object"
+    },
+    "SourceOrigin": {
+      "enum": [
+        "DIRECT_SOURCE",
+        "INCLUDED_SOURCE",
+        "MACRO_EXPANSION",
+        "GENERATED_SOURCE",
+        "VENDOR_SOURCE"
+      ],
+      "title": "SourceOrigin",
+      "type": "string"
+    },
+    "SourceRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "end_byte": {
+          "title": "End Byte",
+          "type": "integer"
+        },
+        "end_col": {
+          "title": "End Col",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "file_id": {
+          "title": "File Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "macro_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Macro Name"
+        },
+        "origin": {
+          "$ref": "#/$defs/SourceOrigin"
+        },
+        "source_sha256": {
+          "title": "Source Sha256",
+          "type": "string"
+        },
+        "start_byte": {
+          "title": "Start Byte",
+          "type": "integer"
+        },
+        "start_col": {
+          "title": "Start Col",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "file_id",
+        "start_byte",
+        "end_byte",
+        "start_line",
+        "start_col",
+        "end_line",
+        "end_col",
+        "origin",
+        "source_sha256"
+      ],
+      "title": "SourceRegion",
+      "type": "object"
+    },
+    "SyntaxItem": {
+      "additionalProperties": false,
+      "properties": {
+        "close_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Close Region Id"
+        },
+        "item_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Region Id"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "open_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Region Id"
+        },
+        "ordinal": {
+          "default": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "SyntaxItem",
+      "type": "object"
+    }
+  },
+  "$id": "https://socrtl.dev/schemas/design-model.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "check_findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CheckFinding"
+      },
+      "title": "Check Findings",
+      "type": "array"
+    },
+    "compilation": {
+      "$ref": "#/$defs/Compilation"
+    },
+    "data_types": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DataType"
+      },
+      "title": "Data Types",
+      "type": "array"
+    },
+    "definition_syntax": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DefinitionSyntax"
+      },
+      "title": "Definition Syntax",
+      "type": "array"
+    },
+    "definitions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Definition"
+      },
+      "title": "Definitions",
+      "type": "array"
+    },
+    "diagnostics": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "edges": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConnectivityEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "endpoint_summaries": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EndpointConnectivitySummary"
+      },
+      "title": "Endpoint Summaries",
+      "type": "array"
+    },
+    "endpoints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Endpoint"
+      },
+      "title": "Endpoints",
+      "type": "array"
+    },
+    "expression_operands": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExpressionOperand"
+      },
+      "title": "Expression Operands",
+      "type": "array"
+    },
+    "expressions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Expression"
+      },
+      "title": "Expressions",
+      "type": "array"
+    },
+    "files": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SourceFile"
+      },
+      "title": "Files",
+      "type": "array"
+    },
+    "instance_parameters": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/InstanceParameter"
+      },
+      "title": "Instance Parameters",
+      "type": "array"
+    },
+    "instance_syntax": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/InstanceSyntax"
+      },
+      "title": "Instance Syntax",
+      "type": "array"
+    },
+    "instances": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Instance"
+      },
+      "title": "Instances",
+      "type": "array"
+    },
+    "interface_groups": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/InterfaceGroup"
+      },
+      "title": "Interface Groups",
+      "type": "array"
+    },
+    "parameters": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Parameter"
+      },
+      "title": "Parameters",
+      "type": "array"
+    },
+    "port_connections": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PortConnection"
+      },
+      "title": "Port Connections",
+      "type": "array"
+    },
+    "ports": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Port"
+      },
+      "title": "Ports",
+      "type": "array"
+    },
+    "processes": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Process"
+      },
+      "title": "Processes",
+      "type": "array"
+    },
+    "project": {
+      "$ref": "#/$defs/Project"
+    },
+    "references": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Reference"
+      },
+      "title": "References",
+      "type": "array"
+    },
+    "regions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SourceRegion"
+      },
+      "title": "Regions",
+      "type": "array"
+    },
+    "resolved_edges": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConnectivityEdge"
+      },
+      "title": "Resolved Edges",
+      "type": "array"
+    },
+    "signals": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Signal"
+      },
+      "title": "Signals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project",
+    "compilation"
+  ],
+  "title": "socrtl design model (one immutable snapshot)",
+  "type": "object"
+}

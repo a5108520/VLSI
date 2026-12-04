@@ -1,0 +1,43 @@
+import { defineConfig } from "@playwright/test";
+
+// Drives the real servers + real browser. Required env:
+//   E2E_PYTHON   python with socrtl installed
+//   E2E_DB       compiled soc_v1 database          E2E_DB2   compiled axi_soc database
+//   E2E_DB3 / E2E_PROJECT3  private writable copy for the editing test (e2e/prepare_connect_db.py)
+//   E2E_PYTHONPATH (optional)  repo root when socrtl is not pip-installed
+// Browser: the system Edge/Chrome via `channel` (no browser download needed).
+const port = Number(process.env.E2E_PORT ?? 8799);
+const port2 = Number(process.env.E2E_PORT2 ?? 8798);
+const port3 = Number(process.env.E2E_PORT3 ?? 8797);
+const port4 = Number(process.env.E2E_PORT4 ?? 8796);
+const port5 = Number(process.env.E2E_PORT5 ?? 8795);
+const port6 = Number(process.env.E2E_PORT6 ?? 8794);   // soc_v1_rs (deep fan-out demo), only when E2E_DB6 is set
+const port7 = Number(process.env.E2E_PORT7 ?? 8793);   // fresh soc_v1 for the schematic-edit test, only when E2E_DB7 is set
+const port8 = Number(process.env.E2E_PORT8 ?? 8792);   // fresh soc_v1 for the restructure test, only when E2E_DB8 is set
+const server = (p: number, db: string | undefined, project?: string, catalog?: string) => ({
+  command: `"${process.env.E2E_PYTHON}" -m socrtl.apps.cli.main serve --port ${p} --db "${db}"${project ? ` --project "${project}"` : ""}${catalog ? ` --catalog "${catalog}"` : ""}`,
+  url: `http://127.0.0.1:${p}/api/health`,
+  reuseExistingServer: false,
+  timeout: 60_000,
+  env: { PYTHONPATH: process.env.E2E_PYTHONPATH ?? "", PATH: process.env.PATH ?? "" },
+});
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 60_000,
+  retries: 0,
+  workers: 1,
+  use: {
+    baseURL: `http://127.0.0.1:${port}`,
+    channel: process.env.E2E_CHANNEL ?? "msedge",
+    headless: true,
+    viewport: { width: 1600, height: 950 },
+    screenshot: "off",
+  },
+  webServer: [server(port, process.env.E2E_DB), server(port2, process.env.E2E_DB2),
+    server(port3, process.env.E2E_DB3, process.env.E2E_PROJECT3),
+    server(port4, process.env.E2E_DB4, process.env.E2E_PROJECT4),
+    server(port5, process.env.E2E_DB5, process.env.E2E_PROJECT5, process.env.E2E_CATALOG5),
+    ...(process.env.E2E_DB6 ? [server(port6, process.env.E2E_DB6, process.env.E2E_PROJECT6)] : []),
+    ...(process.env.E2E_DB7 ? [server(port7, process.env.E2E_DB7, process.env.E2E_PROJECT7)] : []),
+    ...(process.env.E2E_DB8 ? [server(port8, process.env.E2E_DB8, process.env.E2E_PROJECT8)] : [])],
+});

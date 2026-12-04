@@ -1,0 +1,21 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+# VHDL worker image for hosts whose glibc is too old for the GHDL wheels (e.g. glibc 2.28).
+# NOT TESTED by the authors: build it where you can, then see README "VHDL" -> SOCRTL_GHDL_WORKER_CMD.
+#
+#   apptainer build ghdl-worker.sif containers/ghdl-worker.def
+#   export SOCRTL_GHDL_WORKER_CMD="apptainer exec --bind /design03 $PWD/ghdl-worker.sif /opt/venv/bin/python"
+#
+# Ubuntu 24.04 has glibc 2.39 and GNAT 13 (libgnat-13.so), which is what the pyghdl 6.x wheel needs. The image holds only
+# what the compile worker needs (pydantic + pyGHDL); socrtl itself is taken from the host through PYTHONPATH.
+
+%post
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates curl libgnat-13
+    python3 -m venv /opt/venv
+    /opt/venv/bin/pip install pydantic pyTooling pyVHDLModel
+    /opt/venv/bin/pip install https://github.com/ghdl/ghdl/releases/download/v6.1.0/pyghdl-6.1.0-cp312-cp312-manylinux_2_38_x86_64.whl
+
+%test
+    /opt/venv/bin/python -c "from pyGHDL import libghdl; print(libghdl.ghdlVersion())"

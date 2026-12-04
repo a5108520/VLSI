@@ -1,0 +1,15 @@
+schema_version: "1.0"
+ip: {name: timer, version: 1.0.0, vendor: acme, description: Free-running timer with overflow interrupt}
+module: timer_top
+files: [rtl/timer_top.sv]
+parameters:
+  - {name: WIDTH, default: 16, min: 8, max: 64}
+ports:
+  - {name: clk, direction: input, role: clock}
+  - {name: rst_n, direction: input, role: reset}
+  - {name: enable, direction: input}
+  - {name: irq, direction: output, role: interrupt}
+required_connections:
+  - {port: clk, kind: clock}
+  - {port: rst_n, kind: reset, polarity: active_low}
+  - {port: enable, kind: signal, tie: "1'b1"}

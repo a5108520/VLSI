@@ -1,0 +1,11 @@
+schema_version: "1.0"
+
+project:
+  name: gpu_subsystem
+  top: gpu_top
+
+sources:
+  - language: systemverilog
+    files:
+      - rtl/gpc_top.sv
+      - rtl/gpu_top.sv

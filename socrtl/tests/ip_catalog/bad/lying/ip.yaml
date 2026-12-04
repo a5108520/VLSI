@@ -1,0 +1,17 @@
+schema_version: "1.0"
+ip: {name: liar, version: 1.0.0}
+module: timer_top
+files: [rtl/timer_top.sv]
+parameters:
+  - {name: WIDTH, default: 32}
+  - {name: DEPTH, default: 4}
+ports:
+  - {name: clk, direction: input}
+  - {name: rst_n, direction: output}
+  - {name: enable, direction: input, width: 4}
+  - {name: nothere, direction: input}
+  - {name: irq, direction: output}
+interfaces:
+  - {name: bus, protocol: APB, role: slave, prefix: s_apb_}
+required_connections:
+  - {port: irq, kind: interrupt}

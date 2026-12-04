@@ -1,0 +1,190 @@
+"""VHDL through GHDL (libghdl): hierarchy, generics, generate, connectivity, checks, build graph, explicit refusals."""
+
+from __future__ import annotations
+
+import warnings
+
+import pytest
+from fastapi.testclient import TestClient
+
+from socrtl.apps.api import create_app
+from socrtl.frontends.ghdl import GhdlFrontend
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+pytestmark = pytest.mark.skipif(not GhdlFrontend.available(), reason="pyGHDL (libghdl) is not installed")
+
+
+def build(design, tmp_path, name="vhdl_soc", edit=None):
+    root = design(name)
+    if edit:
+        edit(root)
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir(exist_ok=True)
+    with SnapshotStore(db) as st:
+        out = CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    return root, db, out.model
+
+
+def client(root, db, tmp_path):
+    return TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
+
+
+def test_hierarchy_generics_and_generate_are_elaborated(design, tmp_path):
+    _, _, m = build(design, tmp_path)
+    paths = sorted(i.path for i in m.instances)
+    assert paths == ["top", "top.g_arr[0].u_arr", "top.g_arr[1].u_arr", "top.g_if.u_wide", "top.u_hi", "top.u_lo"]
+    assert {d.name: (d.kind.value, d.language.value) for d in m.definitions} == {
+        "leaf": ("VHDL_ENTITY", "vhdl"), "top": ("VHDL_ENTITY", "vhdl")}
+    top = next(i for i in m.instances if i.path == "top")
+    assert top.parameter_values == {"n": "2", "wide": "True"}            # N comes from soc_pkg.N_LEAF
+    width = {e.path: e.width for e in m.endpoints}
+    assert width["top.d_in"] == 16 and width["top.u_lo.din"] == 8 and width["top.u_lo.r"] == 8
+    assert width["top.u_lo.flag"] == 1
+
+
+def test_generics_of_the_project_override_the_top(design, tmp_path):
+    def edit(root):
+        y = root / "project.yaml"
+        y.write_text(y.read_text() + "parameters:\n  N: \"3\"\n  WIDE: \"false\"\n")
+
+    _, _, m = build(design, tmp_path, edit=edit)
+    paths = sorted(i.path for i in m.instances)
+    assert [p for p in paths if "g_arr" in p] == [f"top.g_arr[{i}].u_arr" for i in range(3)]
+    assert not any("g_if" in p for p in paths)                           # if-generate with WIDE=false
+
+
+def test_connectivity_slices_constants_and_processes(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    t = c.get("/api/trace", params={"endpoint": "top.d_in", "direction": "loads", "depth": 6}).json()
+    edges = {(e["source"], e["target"]) for e in t["edges"]}
+    assert ("top.d_in", "top.u_lo.din") in edges and ("top.d_in", "top.u_hi.din") in edges
+    lo = [e for e in t["edges"] if e["target"] == "top.u_lo.din"][0]
+    hi = [e for e in t["edges"] if e["target"] == "top.u_hi.din"][0]
+    assert (lo["source_lsb"], lo["width"]) == (0, 8) and (hi["source_lsb"], hi["width"]) == (8, 8)
+    # the register behind the port, then the output, then the concatenation into q_out
+    d = c.get("/api/trace", params={"endpoint": "top.q_out", "direction": "drivers", "depth": 8}).json()
+    srcs = {e["source"] for e in d["edges"]}
+    assert "top.u_hi.dout" in srcs and "top.u_lo.dout" in srcs
+    assert "top.u_lo.r" in {e["source"] for e in d["edges"]} | {e["target"] for e in d["edges"]}
+
+
+def test_checks_run_on_vhdl_without_false_multiple_drivers(design, tmp_path):
+    root, db, m = build(design, tmp_path)
+    ids = [f.check_id for f in m.check_findings]
+    assert "CONN004" not in ids                      # a process / a conditional assignment is ONE driver
+    assert ids.count("CONN002") == 8                 # the `open` outputs
+    f = next(x for x in m.check_findings if x.check_id == "CONN002")
+    assert f.file and f.file.endswith(".vhd") and f.line
+
+
+def test_ghdl_errors_are_diagnostics_with_locations(design, tmp_path):
+    def edit(root):
+        f = root / "rtl/top.vhd"
+        f.write_text(f.read_text().replace("en => go, sel => \"11\"", "sel => \"11\""))  # a mandatory input left out
+
+    _, _, m = build(design, tmp_path, edit=edit)
+    assert m.compilation.status.value == "failed"
+    bad = [d for d in m.diagnostics if d.severity.value == "error"]
+    assert bad and "must be connected" in bad[0].message and bad[0].region_id
+
+
+def test_syntax_error_fails_the_compile(design, tmp_path):
+    def edit(root):
+        f = root / "rtl/leaf.vhd"
+        f.write_text(f.read_text().replace("dout <= r;", "dout <= r"))
+
+    _, _, m = build(design, tmp_path, edit=edit)
+    assert m.compilation.status.value == "failed"
+
+
+def test_build_graph_has_vhdl_dependencies(design, tmp_path):
+    from socrtl.services.build_service import build_graph
+
+    root, db, m = build(design, tmp_path)
+    g = build_graph(load_project(root / "project.yaml"), m)
+    by = {s.source_id: s.path.logical for s in g.sources}
+    deps = {(by[d.source_id], by[d.target_id], d.kind.value) for d in g.dependencies}
+    assert ("rtl/leaf.vhd", "rtl/soc_pkg.vhd", "IMPORTS_PACKAGE") in deps
+    assert ("rtl/top.vhd", "rtl/soc_pkg.vhd", "IMPORTS_PACKAGE") in deps
+    assert ("rtl/top.vhd", "rtl/leaf.vhd", "INSTANTIATES") in deps
+    assert not [n for n in g.notes if "NOT IMPLEMENTED" in n]
+
+
+def test_vhdl_is_never_edited(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "connect", "source": "scan",
+                                                       "destination": "top.u_hi.sel"}]}).json()
+    assert p["status"] == "REJECTED"
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "add_port", "module": "leaf", "name": "x",
+                                                       "direction": "input"}]}).json()
+    assert p["status"] == "REJECTED" and "SystemVerilog" in " ".join(x["detail"] for x in p["preconditions"] if not x["ok"])
+
+
+def test_two_compiles_in_one_process(design, tmp_path):
+    for i in range(2):
+        _, _, m = build(design, tmp_path / f"r{i}" if False else tmp_path, name="vhdl_project")
+        assert m.compilation.status.value == "ok"
+        (tmp_path / "w" / "design.db").unlink()
+
+
+def test_mixed_sv_top_sees_vhdl_entities_as_black_boxes(design, tmp_path):
+    root, db, m = build(design, tmp_path, name="mixed_sv_vhdl")
+    assert m.compilation.status.value == "ok"
+    kinds = {d.name: (d.kind.value, d.language.value) for d in m.definitions}
+    assert kinds == {"mix_top": ("SV_MODULE", "systemverilog"), "sv_cnt": ("SV_MODULE", "systemverilog"),
+                     "vleaf": ("BLACKBOX", "vhdl")}
+    vleaf = next(d for d in m.definitions if d.name == "vleaf")
+    assert vleaf.region_id and next(r for r in m.regions if r.id == vleaf.region_id)      # points at the VHDL file
+    f = [x for x in m.check_findings if x.check_id == "CONN010"]
+    assert len(f) == 1 and "VHDL entity 'vleaf'" in f[0].message
+    c = client(root, db, tmp_path)
+    t = c.get("/api/trace", params={"endpoint": "mix_top.cnt_w", "direction": "loads"}).json()
+    assert ("mix_top.cnt_w", "mix_top.u_v.d") in {(e["source"], e["target"]) for e in t["edges"]}
+
+
+def test_mixed_vhdl_top_says_what_is_not_elaborated(design, tmp_path):
+    def edit(root):
+        (root / "rtl/vtop.vhd").write_text(
+            "library ieee;\nuse ieee.std_logic_1164.all;\n"
+            "entity vtop is\n  port (clk : in std_logic; q : out std_logic_vector(3 downto 0));\nend entity vtop;\n"
+            "architecture rtl of vtop is\n"
+            "  component sv_cnt is\n    port (clk : in std_logic; cnt : out std_logic_vector(3 downto 0));\n  end component;\n"
+            "begin\n  u_c : sv_cnt port map (clk => clk, cnt => q);\nend architecture rtl;\n")
+        y = root / "project.yaml"
+        y.write_text(y.read_text().replace("top: mix_top", "top: vtop").replace("files: [rtl/vleaf.vhd]", "files: [rtl/vleaf.vhd, rtl/vtop.vhd]"))
+
+    _, _, m = build(design, tmp_path, name="mixed_sv_vhdl", edit=edit)
+    assert m.compilation.status.value == "ok"
+    msgs = " ".join(d.message for d in m.diagnostics)
+    assert "NOT IMPLEMENTED" in msgs and "SystemVerilog" in msgs
+    assert sorted(i.path for i in m.instances) == ["vtop", "vtop.u_c"]
+
+
+def test_vhdl_export_follows_package_order_and_validates(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    f = c.post("/api/filelist", json={"selection": ["top.u_lo"]}).json()
+    assert [r["path"] for r in f["rows"]] == ["rtl/soc_pkg.vhd", "rtl/leaf.vhd"]        # the package first
+    assert not any("mixed-language" in w for w in f["plan"]["warnings"])
+    out = tmp_path / "published"
+    run = c.post("/api/export/run", json={"mode": "SELECTION", "selection": ["top.u_lo"], "output_directory": str(out)}).json()
+    assert run["plan"]["status"] == "COMPLETE", (run["plan"]["blockers"], run["validation"])
+    assert run["validation"]["passed"] and (out / "rtl/leaf.vhd").is_file()
+
+
+def test_vhdl_text_edit_is_validated_by_recompiling_with_ghdl(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    f = c.get("/api/file", params={"rel_path": "rtl/leaf.vhd"}).json()
+    assert f["language"] == "vhdl" and f["writable"]
+    good = f["text"].replace("dout <= r;", "dout <= r;  -- reviewed")
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "edit_file", "file": "rtl/leaf.vhd", "new_text": good}]}).json()
+    assert p["status"] == "VALIDATED", p.get("validation")
+    bad = f["text"].replace("dout <= r;", "dout <= r_missing;")
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "edit_file", "file": "rtl/leaf.vhd", "new_text": bad}]}).json()
+    assert p["status"] == "FAILED" and any("r_missing" in x for x in (p["validation"]["new_errors"] + p["validation"]["semantic_failures"] + [s["detail"] for s in p["validation"]["stages"]]))

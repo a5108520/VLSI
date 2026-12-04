@@ -1,0 +1,639 @@
+"""Query Service: reads ONLY the normalized design model (never a compiler).
+
+Trace semantics
+---------------
+* ``hierarchical`` (default): every hop of the source-faithful graph, including
+  operators and procedural assignments.
+* ``collapsed``: same graph, but pure pass-through endpoints (only wiring in and out)
+  are hidden; the edge records how many hops it spans and which endpoints it skipped.
+* ``resolved`` (``preserve_hierarchy=False``): driver -> final loads, one edge each.
+
+Bit ranges are tracked through every step (``bits=(lo, width)`` starts at a slice);
+edges whose range is unknown (operators) are followed but flagged. All traces are
+bounded by ``max_depth`` and ``max_nodes`` (default 500); ``truncated`` says if the cap hit.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections import deque
+from dataclasses import dataclass
+
+from socrtl.model.connectivity.graph import (
+    Graph,
+    compose_mapping,
+    is_transparent,
+    map_down,
+    map_up,
+)
+from socrtl.model.persistence import SnapshotStore, StoreError
+from socrtl.model.schema import (
+    Definition,
+    DesignModel,
+    Diagnostic,
+    Endpoint,
+    EndpointKind,
+    Instance,
+    MappingKind,
+    Severity,
+)
+from socrtl.model.schema.entities import ConnectivityEdge
+from socrtl.model.schema.enums import EdgeKind, EdgeLayer
+from socrtl.source.source_map import SourceMap, SourceSnippet
+
+from .grouping import group_paths
+from .models import (
+    BindingInfo,
+    EndpointInfo,
+    Hop,
+    InstanceInfo,
+    PortInfo,
+    QueryError,
+    TraceEdge,
+    TraceNode,
+    TraceResult,
+)
+
+DEFAULT_MAX_NODES = 500
+_SEV_ORDER = {Severity.NOTE: 0, Severity.WARNING: 1, Severity.ERROR: 2, Severity.FATAL: 3}
+
+
+def _natural(s: str) -> list[int | str]:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
+
+
+@dataclass(frozen=True)
+class _Step:
+    neighbour: str
+    rng: tuple[int, int] | None  # (lo, width) in the neighbour's coordinates, None = unknown
+    edge: ConnectivityEdge
+    mappings: tuple[MappingKind, ...]
+    via: tuple[str, ...]
+    hops: int
+    edge_ids: tuple[str, ...]
+    unknown_range: bool
+
+
+class QueryService:
+    def __init__(self, model: DesignModel) -> None:
+        self.model = model
+        m = model
+        self._inst = {i.path: i for i in m.instances}
+        self._inst_by_id = {i.id: i for i in m.instances}
+        self._children: dict[str, list[Instance]] = {}
+        for i in m.instances:
+            if i.parent_id:
+                self._children.setdefault(i.parent_id, []).append(i)
+        for v in self._children.values():
+            v.sort(key=lambda i: _natural(i.path))
+        self._defs = {d.name: d for d in m.definitions}
+        self._defs_by_id = {d.id: d for d in m.definitions}
+        self._ports_by_def: dict[str, list] = {}
+        for p in m.ports:
+            self._ports_by_def.setdefault(p.definition_id, []).append(p)
+        for v in self._ports_by_def.values():
+            v.sort(key=lambda p: p.index)
+        self._ep = {e.path: e for e in m.endpoints}
+        self._ep_by_id = {e.id: e for e in m.endpoints}
+        self._summary = {s.endpoint_id: s for s in m.endpoint_summaries}
+        self._conn = {(c.instance_id, c.port_name): c for c in m.port_connections}
+        self._expr = {x.id: x for x in m.expressions}
+        self._graph: Graph | None = None
+        self._smap: SourceMap | None = None
+        self._ep_by_inst: dict[str, list[Endpoint]] = {}
+        for e in m.endpoints:
+            self._ep_by_inst.setdefault(e.instance_id, []).append(e)
+
+    @classmethod
+    def from_store(cls, store: SnapshotStore, snapshot_id: str | None = None) -> QueryService:
+        sid = snapshot_id or store.latest_snapshot_id()
+        if sid is None:
+            raise QueryError("the database contains no snapshots: run 'compile' first")
+        try:
+            return cls(store.load(sid))
+        except StoreError as exc:
+            raise QueryError(str(exc)) from exc
+
+    @property
+    def graph(self) -> Graph:
+        if self._graph is None:
+            self._graph = Graph(self._ep_by_id, list(self.model.edges))
+        return self._graph
+
+    # ------------------------------------------------------------ lookups
+    def _suggest(self, key: str, universe: list[str], what: str) -> QueryError:
+        close = difflib.get_close_matches(key, universe, n=3, cutoff=0.6)
+        hint = f" Did you mean: {', '.join(close)}?" if close else ""
+        return QueryError(f"unknown {what} '{key}'.{hint}")
+
+    def get_top(self) -> list[Instance]:
+        return sorted((i for i in self.model.instances if i.is_top), key=lambda i: i.path)
+
+    def get_definition(self, name: str) -> Definition:
+        d = self._defs.get(name)
+        if d is None:
+            raise self._suggest(name, sorted(self._defs), "definition")
+        return d
+
+    def get_instance(self, path: str) -> InstanceInfo:
+        path = path.removeprefix("inst:")
+        i = self._inst.get(path)
+        if i is None:
+            raise self._suggest(path, sorted(self._inst), "instance")
+        d = self._defs_by_id[i.definition_id]
+        return InstanceInfo(instance=i, definition=d, children=len(self._children.get(i.id, ())),
+                            ports=len(self._ports_by_def.get(d.id, ())),
+                            parameters=dict(i.parameter_values))
+
+    def list_children(self, path: str) -> list[Instance]:
+        i = self.get_instance(path).instance
+        return list(self._children.get(i.id, ()))
+
+    def hierarchy(self, depth: int = 5, root: str | None = None,
+                  group_replicated: bool = True) -> list[dict]:
+        """Depth-first listing. Replicated siblings (u[0], u[1], ...) collapse into one row
+        labelled ``u[0:3]`` with ``group_size`` when ``group_replicated``."""
+        from .grouping import _label, group_key
+
+        tops = [self.get_instance(root).instance] if root else self.get_top()
+        rows: list[dict] = []
+
+        def visit(inst: Instance, d: int, label: str | None = None, size: int = 1) -> None:
+            kids = self._children.get(inst.id, [])
+            rows.append({"path": inst.path, "name": label or inst.name,
+                         "definition": inst.definition_name, "depth": d,
+                         "child_count": len(kids), "group_size": size})
+            if d >= depth:
+                return
+            seen: dict[str, list[Instance]] = {}
+            order: list[str] = []
+            for k in kids:
+                key = group_key(k.path) if group_replicated else k.path
+                if key not in seen:
+                    order.append(key)
+                seen.setdefault(key, []).append(k)
+            for key in order:
+                members = seen[key]
+                if len(members) > 1 and group_replicated and key != members[0].path:
+                    full = _label(key, [m.path for m in members])
+                    lbl = full[len(inst.path) + 1:] if full.startswith(inst.path + ".") else full
+                    visit(members[0], d + 1, lbl, len(members))
+                else:
+                    for m in members:
+                        visit(m, d + 1)
+
+        for t in tops:
+            visit(t, 0)
+        return rows
+
+    def list_ports(self, instance_path: str) -> list[PortInfo]:
+        info = self.get_instance(instance_path)
+        i = info.instance
+        out = []
+        for p in self._ports_by_def.get(info.definition.id, ()):
+            ep = self._ep.get(f"{i.path}.{p.name}")
+            conn = self._conn.get((i.id, p.name))
+            expr = self._expr.get(conn.expression_id) if conn and conn.expression_id else None
+            s = self._summary.get(ep.id) if ep else None
+            out.append(PortInfo(
+                name=p.name, direction=p.direction.value, width=p.width, type_text=p.type_text,
+                endpoint_id=ep.id if ep else None,
+                connected=bool(expr) or (conn is not None and conn.expression_id is not None),
+                expression=expr.text if expr else None,
+                drivers=s.in_edges if s else 0, loads=s.out_edges if s else 0,
+                fully_driven=s.fully_driven if s else None))
+        return out
+
+    def get_endpoint(self, path: str) -> EndpointInfo:
+        ep = self._resolve_endpoint(path)
+        inst = self._inst_by_id[ep.instance_id]
+        return EndpointInfo(endpoint=ep, summary=self._summary.get(ep.id), instance_path=inst.path)
+
+    def _resolve_endpoint(self, path: str) -> Endpoint:
+        path = path.removeprefix("ep:")
+        ep = self._ep.get(path)
+        if ep is None:
+            raise self._suggest(path, sorted(self._ep), "endpoint")
+        return ep
+
+    def find_signal(self, scope: str, name: str) -> list[Endpoint]:
+        i = self.get_instance(scope).instance
+        eps = self._ep_by_inst.get(i.id, [])
+        exact = [e for e in eps if e.name == name]
+        if exact:
+            return exact
+        key = re.sub(r"\[\d+\]", "[*]", name)
+        return [e for e in eps if re.sub(r"\[\d+\]", "[*]", e.name) == key]
+
+    def get_port_binding(self, instance_path: str, port: str) -> BindingInfo:
+        i = self.get_instance(instance_path).instance
+        c = self._conn.get((i.id, port))
+        if c is None:
+            names = [p.name for p in self._ports_by_def.get(i.definition_id, ())]
+            raise self._suggest(port, names, f"port of {i.path}")
+        expr = self._expr.get(c.expression_id) if c.expression_id else None
+        edges = tuple(e for e in self.model.edges if e.binding_id == c.id)
+        return BindingInfo(instance=i.path, port=port, connection=c,
+                           expression_text=expr.text if expr else None,
+                           unconnected=c.expression_id is None, edges=edges)
+
+    # ------------------------------------------------------- driver / load
+    def _range(self, ep: Endpoint, bits: tuple[int, int] | None) -> tuple[int, int] | None:
+        if bits is not None:
+            lo, w = bits
+            if ep.width is not None and (lo < 0 or w <= 0 or lo + w > ep.width):
+                raise QueryError(f"bits [{lo}+:{w}] are outside {ep.path} (width {ep.width})")
+            return bits
+        return (0, ep.width) if ep.width else None
+
+    def find_drivers(self, endpoint: str, bits: tuple[int, int] | None = None,
+                     resolved: bool = False) -> list[Hop]:
+        return self._neighbours(endpoint, bits, resolved, "drivers")
+
+    def find_loads(self, endpoint: str, bits: tuple[int, int] | None = None,
+                   resolved: bool = False) -> list[Hop]:
+        return self._neighbours(endpoint, bits, resolved, "loads")
+
+    def _neighbours(self, endpoint: str, bits, resolved: bool, direction: str) -> list[Hop]:
+        ep = self._resolve_endpoint(endpoint)
+        rng = self._range(ep, bits)
+        out: list[Hop] = []
+        if resolved:
+            g = self.graph
+            if rng is None:
+                raise QueryError(f"{ep.path} has no fixed width: resolved queries need a bit range")
+            reaches = (g.upstream if direction == "drivers" else g.downstream)(ep.id, *rng)
+            for r in reaches:
+                mapping, detail = compose_mapping(r.mappings)
+                via = tuple(self._via_ids(r.hops, direction))
+                out.append(Hop(endpoint_id=r.endpoint_id, path=r.endpoint_id.removeprefix("ep:"),
+                               lo=r.lo, width=r.width, mapping=mapping.value,
+                               kind=g.by_id[r.hops[0]].kind.value if r.hops else "",
+                               layer=EdgeLayer.RESOLVED.value, via=via, hops=len(r.hops),
+                               detail=detail))
+            if direction == "loads":  # also direct consumers that are not wiring
+                out.extend(self._direct(ep, rng, direction, only_nontransparent=True))
+        else:
+            out = self._direct(ep, rng, direction)
+        out.sort(key=lambda h: _natural(h.path))
+        return out
+
+    def _via_ids(self, hops: tuple[str, ...], direction: str) -> list[str]:
+        ids_: list[str] = []
+        for h in hops[:-1] if direction == "loads" else hops[:-1]:
+            e = self.graph.by_id[h]
+            ids_.append((e.target_id if direction == "loads" else e.source_id).removeprefix("ep:"))
+        return ids_
+
+    def _direct(self, ep: Endpoint, rng, direction: str, only_nontransparent: bool = False
+                ) -> list[Hop]:
+        out = []
+        for st in self._steps(ep.id, rng, direction, collapse=False):
+            if only_nontransparent and is_transparent(st.edge):
+                continue
+            out.append(self._hop(st))
+        return out
+
+    def _hop(self, st: _Step) -> Hop:
+        mapping, detail = compose_mapping(st.mappings)
+        lo, w = st.rng if st.rng else (None, None)
+        return Hop(endpoint_id=st.neighbour, path=st.neighbour.removeprefix("ep:"), lo=lo, width=w,
+                   mapping=st.edge.mapping.value if st.hops == 1 else mapping.value,
+                   kind=st.edge.kind.value, layer=st.edge.layer.value,
+                   via=tuple(v.removeprefix("ep:") for v in st.via), hops=st.hops,
+                   detail=st.edge.detail if st.hops == 1 else detail, edge_id=st.edge.id)
+
+    # ---------------------------------------------------------------- steps
+    def _steps(self, ep_id: str, rng, direction: str, collapse: bool,
+               _seen: set | None = None, _via: tuple[str, ...] = (),
+               _maps: tuple[MappingKind, ...] = (), _eids: tuple[str, ...] = (),
+               root: str | None = None) -> list[_Step]:
+        g = self.graph
+        edges = g.out_all if direction == "loads" else g.in_all
+        out: list[_Step] = []
+        seen = _seen if _seen is not None else set()
+        for e in edges.get(ep_id, ()):
+            rev = (e.kind == EdgeKind.BIDIRECTIONAL and
+                   ((direction == "loads" and e.target_id == ep_id) or
+                    (direction == "drivers" and e.source_id == ep_id)))
+            nb = (e.source_id if rev else e.target_id) if direction == "loads" else (
+                e.target_id if rev else e.source_id)
+            down = (direction == "loads") != rev
+            pieces: list[tuple[int, int] | None]
+            unknown = False
+            if rng is None or not is_transparent_range(e):
+                pieces, unknown = [self._full(nb)], True
+            else:
+                mapped = map_down(e, *rng) if down else map_up(e, *rng)
+                pieces = [(a, b) for a, b, _ in mapped]
+                if not pieces:
+                    continue
+            for p in pieces:
+                key = (ep_id, nb, p, e.id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                maps = (*_maps, e.mapping)
+                eids = (*_eids, e.id)
+                if collapse and nb != root and g.is_passthrough(nb) and len(eids) < 64:
+                    out.extend(self._steps(nb, p, direction, True, seen, (*_via, nb), maps,
+                                           eids, root))
+                else:
+                    out.append(_Step(nb, p, e, maps, _via, len(eids), eids, unknown))
+        return out
+
+    def _full(self, ep_id: str) -> tuple[int, int] | None:
+        ep = self._ep_by_id.get(ep_id)
+        return (0, ep.width) if ep and ep.width else None
+
+    # ---------------------------------------------------------------- trace
+    def trace_upstream(self, endpoint: str, **kw) -> TraceResult:
+        return self.trace_connectivity(endpoint, direction="drivers", **kw)
+
+    def trace_downstream(self, endpoint: str, **kw) -> TraceResult:
+        return self.trace_connectivity(endpoint, direction="loads", **kw)
+
+    def trace_connectivity(self, endpoint: str, direction: str = "both", max_depth: int = 10,
+                           max_nodes: int = DEFAULT_MAX_NODES, preserve_hierarchy: bool = True,
+                           collapse_passthrough: bool = False,
+                           bits: tuple[int, int] | None = None,
+                           group_replicated: bool = True) -> TraceResult:
+        if direction not in ("loads", "drivers", "both"):
+            raise QueryError("direction must be 'loads', 'drivers' or 'both'")
+        if max_nodes < 1 or max_depth < 0:
+            raise QueryError("max_nodes must be >= 1 and max_depth >= 0")
+        root = self._resolve_endpoint(endpoint)
+        rng = self._range(root, bits)
+        mode = ("resolved" if not preserve_hierarchy
+                else "collapsed" if collapse_passthrough else "hierarchical")
+        nodes: dict[str, TraceNode] = {root.id: self._node(root, 0, "root")}
+        edges: dict[tuple, TraceEdge] = {}
+        notes: list[str] = []
+        truncated = False
+
+        dirs = ("loads", "drivers") if direction == "both" else (direction,)
+        for d in dirs:
+            if mode == "resolved":
+                truncated |= self._trace_resolved(root, rng, d, max_nodes, nodes, edges)
+            else:
+                truncated |= self._trace_bfs(root, rng, d, max_depth, max_nodes,
+                                             mode == "collapsed", nodes, edges)
+        if any(e.mapping == MappingKind.UNKNOWN.value for e in edges.values()):
+            notes.append("some edges have no bit mapping (operators/dynamic selects): "
+                         "traced as dependencies, ranges below them are not narrowed")
+        paths = [n.path for n in nodes.values() if n.endpoint_id != root.id]
+        return TraceResult(
+            root=root.path, direction=direction, mode=mode, bits=bits, max_depth=max_depth,
+            max_nodes=max_nodes, truncated=truncated, nodes=tuple(nodes.values()),
+            edges=tuple(edges.values()),
+            groups=group_paths(paths) if group_replicated else (), notes=tuple(notes))
+
+    def _node(self, ep: Endpoint, depth: int, direction: str | None) -> TraceNode:
+        return TraceNode(endpoint_id=ep.id, path=ep.path, kind=ep.kind.value,
+                         instance_path=self._inst_by_id[ep.instance_id].path, width=ep.width,
+                         depth=depth, direction=direction)
+
+    def _trace_bfs(self, root: Endpoint, rng, direction: str, max_depth: int, max_nodes: int,
+                   collapse: bool, nodes: dict, edges: dict) -> bool:
+        truncated = False
+        q: deque[tuple[str, tuple[int, int] | None, int]] = deque([(root.id, rng, 0)])
+        visited: set[tuple] = {(root.id, rng)}
+        while q:
+            cur, crng, depth = q.popleft()
+            if depth >= max_depth:
+                # truncated only if the cap hides a node we have not already reached
+                if any(s.neighbour not in nodes
+                       for s in self._steps(cur, crng, direction, collapse, root=root.id)):
+                    truncated = True
+                continue
+            for st in self._steps(cur, crng, direction, collapse, root=root.id):
+                if st.neighbour not in nodes:
+                    if len(nodes) >= max_nodes:
+                        truncated = True
+                        continue
+                    nodes[st.neighbour] = self._node(self._ep_by_id[st.neighbour], depth + 1,
+                                                     direction)
+                src, dst = (cur, st.neighbour) if direction == "loads" else (st.neighbour, cur)
+                key = (st.edge.id if st.hops == 1 else "|".join(st.edge_ids), src, dst)
+                if key not in edges:
+                    mapping, detail = compose_mapping(st.mappings)
+                    edges[key] = TraceEdge(
+                        source=src.removeprefix("ep:"), target=dst.removeprefix("ep:"),
+                        kind=st.edge.kind.value, layer=st.edge.layer.value,
+                        mapping=st.edge.mapping.value if st.hops == 1 else mapping.value,
+                        source_lsb=st.edge.source_lsb if st.hops == 1 else None,
+                        target_lsb=st.edge.target_lsb if st.hops == 1 else None,
+                        width=st.edge.width if st.hops == 1 else None,
+                        target_width=st.edge.target_width if st.hops == 1 else None,
+                        hops=st.hops, via=tuple(v.removeprefix("ep:") for v in st.via),
+                        detail=st.edge.detail if st.hops == 1 else detail, edge_id=st.edge.id)
+                state = (st.neighbour, st.rng)
+                if state not in visited and st.neighbour in nodes:
+                    visited.add(state)
+                    q.append((st.neighbour, st.rng, depth + 1))
+        return truncated
+
+    def _trace_resolved(self, root: Endpoint, rng, direction: str, max_nodes: int,
+                        nodes: dict, edges: dict) -> bool:
+        truncated = False
+        hops = self._neighbours(root.path, rng if rng and rng != (0, root.width) else None,
+                                True, direction) if rng else []
+        for h in hops:
+            if h.endpoint_id not in nodes:
+                if len(nodes) >= max_nodes:
+                    truncated = True
+                    continue
+                nodes[h.endpoint_id] = self._node(self._ep_by_id[h.endpoint_id], 1, direction)
+            src, dst = (root.path, h.path) if direction == "loads" else (h.path, root.path)
+            key = (h.edge_id or h.endpoint_id, h.layer, src, dst, h.lo, h.width)
+            edges.setdefault(key, TraceEdge(
+                source=src, target=dst, kind=h.kind, layer=h.layer, mapping=h.mapping,
+                source_lsb=None, target_lsb=h.lo, width=h.width, target_width=None,
+                hops=h.hops, via=h.via, detail=h.detail, edge_id=h.edge_id))
+        return truncated
+
+    def get_connection_path(self, source: str, destination: str, max_depth: int = 64
+                            ) -> TraceResult:
+        """Shortest chain of hierarchical edges from ``source`` to ``destination`` (any edge
+        kind, so a path through an operator is reported as such). Empty if none."""
+        s, t = self._resolve_endpoint(source), self._resolve_endpoint(destination)
+        g = self.graph
+        prev: dict[str, tuple[str, ConnectivityEdge]] = {}
+        q: deque[tuple[str, int]] = deque([(s.id, 0)])
+        seen = {s.id}
+        found = s.id == t.id
+        while q and not found:
+            cur, d = q.popleft()
+            if d >= max_depth:
+                continue
+            for e in g.out_all.get(cur, ()):
+                nb = e.source_id if (e.kind == EdgeKind.BIDIRECTIONAL and e.target_id == cur) else e.target_id
+                if nb in seen:
+                    continue
+                seen.add(nb)
+                prev[nb] = (cur, e)
+                if nb == t.id:
+                    found = True
+                    break
+                q.append((nb, d + 1))
+        chain: list[tuple[str, ConnectivityEdge]] = []
+        if found:
+            cur = t.id
+            while cur != s.id:
+                p, e = prev[cur]
+                chain.append((p, e))
+                cur = p
+            chain.reverse()
+        return self._path_result(s, chain, max_depth,
+                                 () if found else (f"no connection from {s.path} to {t.path}",))
+
+    def endpoints_matching(self, pattern: str, limit: int = 500) -> tuple[list[Endpoint], bool]:
+        """Ports / nets whose full path matches ``pattern`` (glob / regex, see socrtl.services.pattern), sorted;
+        a literal is resolved exactly. Returns (endpoints, truncated)."""
+        from socrtl.services.pattern import compile_pattern, is_pattern
+
+        if not is_pattern(pattern):
+            return [self._resolve_endpoint(pattern)], False
+        m = compile_pattern(pattern)
+        hits = sorted((e for e in self.model.endpoints
+                       if e.kind in (EndpointKind.PORT, EndpointKind.NET) and m(e.path)), key=lambda e: e.path)
+        return hits[:limit], len(hits) > limit
+
+    def find_paths(self, source: str, destination: str, max_depth: int = 64, max_sources: int = 200,
+                   max_destinations: int = 2000, max_paths: int = 200) -> dict:
+        """Path finder over PATTERNS: the shortest chain from every source matching ``source`` to every destination
+        matching ``destination`` (one breadth-first search per source). Shortest paths first, capped."""
+        srcs, s_trunc = self.endpoints_matching(source, max_sources)
+        dsts, d_trunc = self.endpoints_matching(destination, max_destinations)
+        want = {d.id for d in dsts}
+        g = self.graph
+        found: list[TraceResult] = []
+        unreached = 0
+        for s in srcs:
+            prev: dict[str, tuple[str, ConnectivityEdge]] = {}
+            q: deque[tuple[str, int]] = deque([(s.id, 0)])
+            seen = {s.id}
+            reached: list[str] = []
+            while q:
+                cur, d = q.popleft()
+                if d >= max_depth:
+                    continue
+                for e in g.out_all.get(cur, ()):
+                    nb = e.source_id if (e.kind == EdgeKind.BIDIRECTIONAL and e.target_id == cur) else e.target_id
+                    if nb in seen:
+                        continue
+                    seen.add(nb)
+                    prev[nb] = (cur, e)
+                    if nb in want:
+                        reached.append(nb)
+                    q.append((nb, d + 1))
+            unreached += sum(1 for d_ in dsts if d_.id != s.id and d_.id not in seen)
+            for t_id in reached:
+                chain: list[tuple[str, ConnectivityEdge]] = []
+                cur = t_id
+                while cur != s.id:
+                    p, e = prev[cur]
+                    chain.append((p, e))
+                    cur = p
+                chain.reverse()
+                found.append(self._path_result(s, chain, max_depth, ()))
+        found.sort(key=lambda r: (len(r.edges), r.root, r.edges[-1].target if r.edges else ""))
+        return {"sources": len(srcs), "destinations": len(dsts), "sources_truncated": s_trunc,
+                "destinations_truncated": d_trunc, "found": len(found), "unconnected_pairs": unreached,
+                "truncated": len(found) > max_paths,
+                "paths": [r.model_dump(mode="json") for r in found[:max_paths]]}
+
+    def _path_result(self, s: Endpoint, chain: list[tuple[str, ConnectivityEdge]], max_depth: int,
+                     notes: tuple[str, ...]) -> TraceResult:
+        nodes = {s.id: self._node(s, 0, "root")}
+        tedges: list[TraceEdge] = []
+        for depth, (p, e) in enumerate(chain, 1):
+            nb = e.target_id if e.target_id != p else e.source_id
+            nodes[nb] = self._node(self._ep_by_id[nb], depth, "loads")
+            tedges.append(TraceEdge(
+                source=p.removeprefix("ep:"), target=nb.removeprefix("ep:"), kind=e.kind.value,
+                layer=e.layer.value, mapping=e.mapping.value, source_lsb=e.source_lsb,
+                target_lsb=e.target_lsb, width=e.width, target_width=e.target_width,
+                detail=e.detail, edge_id=e.id))
+        return TraceResult(
+            root=s.path, direction="loads", mode="path", bits=None, max_depth=max_depth,
+            max_nodes=len(nodes), truncated=False, nodes=tuple(nodes.values()),
+            edges=tuple(tedges), notes=notes)
+
+    # ------------------------------------------------------------- misc
+    def find_references(self, object_id: str) -> dict[str, list[str]]:
+        """Everything that points at ``object_id`` (endpoint path/id, instance path/id, definition)."""
+        m = self.model
+        refs: dict[str, list[str]] = {}
+        oid = object_id
+        ep = self._ep.get(oid.removeprefix("ep:"))
+        if ep is not None:
+            refs["edges_in"] = [e.id for e in m.edges if e.target_id == ep.id]
+            refs["edges_out"] = [e.id for e in m.edges if e.source_id == ep.id]
+            refs["expressions"] = [x.id for x in m.expressions if x.endpoint_id == ep.id]
+            refs["port_connections"] = [c.id for c in m.port_connections
+                                        if c.port_endpoint_id == ep.id]
+            return {k: v for k, v in refs.items() if v}
+        inst = self._inst.get(oid.removeprefix("inst:"))
+        if inst is not None:
+            refs["children"] = [c.id for c in self._children.get(inst.id, ())]
+            refs["port_connections"] = [c.id for c in m.port_connections
+                                        if c.instance_id == inst.id]
+            refs["endpoints"] = [e.id for e in self._ep_by_inst.get(inst.id, ())]
+            return {k: v for k, v in refs.items() if v}
+        d = self._defs.get(oid) or self._defs_by_id.get(oid)
+        if d is not None:
+            refs["instances"] = [i.id for i in m.instances if i.definition_id == d.id]
+            return refs
+        raise QueryError(f"unknown object '{object_id}' (expected an endpoint/instance path or definition)")
+
+    def object_region_id(self, object_id: str) -> str | None:
+        """Region of any object: region / finding / expression / connection id, endpoint or
+        instance path (with or without prefix), definition name, port/signal ids."""
+        m = self.model
+        if not hasattr(self, "_obj_region"):
+            idx: dict[str, str] = {}
+            for coll in (m.definitions, m.ports, m.parameters, m.signals, m.processes,
+                         m.instances, m.expressions, m.port_connections, m.endpoints,
+                         m.diagnostics, m.check_findings):
+                for o in coll:
+                    r = getattr(o, "region_id", None)
+                    if r:
+                        idx[o.id] = r
+            for c in m.port_connections:  # an unconnected `.p()` has no expression region
+                if c.id not in idx:
+                    sx = next((x for x in m.instance_syntax if x.instance_id == c.instance_id), None)
+                    it = next((i for i in sx.items if i.name == c.port_name), None) if sx else None
+                    if it and it.item_region_id:
+                        idx[c.id] = it.item_region_id
+            self._obj_region = idx
+        idx = self._obj_region  # type: ignore[attr-defined]
+        for cand in (object_id, f"ep:{object_id}", f"inst:{object_id}"):
+            if cand in idx:
+                return idx[cand]
+        d = self._defs.get(object_id)
+        if d is not None:
+            return idx.get(d.id)
+        if object_id.startswith("region:") and any(r.id == object_id for r in m.regions):
+            return object_id
+        return None
+
+    def get_source(self, object_id: str) -> SourceSnippet:
+        rid = self.object_region_id(object_id)
+        if rid is None:
+            raise QueryError(f"object '{object_id}' has no source region")
+        if self._smap is None:
+            self._smap = SourceMap(self.model)
+        self._smap._object_region[object_id] = rid  # type: ignore[attr-defined]
+        return self._smap.get_source(object_id)
+
+    def get_diagnostics(self, min_severity: Severity | None = None) -> list[Diagnostic]:
+        floor = _SEV_ORDER[min_severity] if min_severity else -1
+        return [d for d in self.model.diagnostics if _SEV_ORDER[d.severity] >= floor]
+
+
+def is_transparent_range(e: ConnectivityEdge) -> bool:
+    """True if the edge carries an exact bit mapping usable for range narrowing."""
+    return (e.mapping != MappingKind.UNKNOWN and e.width is not None
+            and e.source_lsb is not None and e.target_lsb is not None)

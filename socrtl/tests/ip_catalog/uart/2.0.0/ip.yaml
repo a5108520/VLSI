@@ -1,0 +1,39 @@
+schema_version: "1.0"
+ip:
+  name: uart
+  version: 2.0.0
+  vendor: acme
+  description: Simple UART with an APB register interface
+module: uart_top
+files: [rtl/uart_top.sv]
+parameters:
+  - {name: DATA_WIDTH, type: int, default: 8, min: 5, max: 9, description: Data bits per frame}
+ports:
+  - {name: clk, direction: input, role: clock}
+  - {name: rst_n, direction: input, role: reset}
+  - {name: rxd, direction: input}
+  - {name: txd, direction: output}
+  - {name: s_apb_psel, direction: input}
+  - {name: s_apb_penable, direction: input}
+  - {name: s_apb_pwrite, direction: input}
+  - {name: s_apb_paddr, direction: input, width: 12}
+  - {name: s_apb_pwdata, direction: input, width: 32}
+  - {name: s_apb_prdata, direction: output, width: 32}
+  - {name: s_apb_pready, direction: output}
+  - {name: clk_en, direction: input}
+  - {name: scan_mode, direction: input, role: dft}
+  - {name: irq, direction: output, role: interrupt}
+interfaces:
+  - {name: apb, protocol: APB, role: slave, prefix: s_apb_}
+required_connections:
+  - {port: clk, kind: clock}
+  - {port: rst_n, kind: reset, polarity: active_low}
+  - {port: clk_en, kind: signal, tie: "1'b1"}
+  - {port: scan_mode, kind: dft, optional: true, tie: "1'b0"}
+  - {port: irq, kind: interrupt, optional: true}
+migrations:
+  - from_version: "1.x"
+    port_renames: {rx: rxd, tx: txd}
+    added_ports:
+      - {name: clk_en, required: true, tie: "1'b1"}
+    notes: rx/tx were renamed; clk_en gates the shifter (tie high to keep 1.x behaviour)

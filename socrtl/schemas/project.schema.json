@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://socrtl.dev/schemas/project.schema.json",
+  "title": "socrtl project manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project", "sources"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "description": "Manifest schema version."
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "top"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "top": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "description": "Top module / entity name."
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/source_group" }
+    },
+    "include_dirs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "defines": {
+      "type": "object",
+      "description": "Preprocessor defines. An empty string defines the macro without a value.",
+      "additionalProperties": { "type": "string" },
+      "default": {}
+    },
+    "parameters": {
+      "type": "object",
+      "description": "Top-level parameter (SV) / generic (VHDL) overrides, name -> value text.",
+      "additionalProperties": { "type": "string" },
+      "default": {}
+    },
+    "interfaces": {
+      "type": "array",
+      "description": "User-defined logical interfaces (priority 3, above naming-rule inference).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["definition", "name"],
+        "properties": {
+          "definition": { "type": "string", "description": "Module/entity the declaration applies to (every instance)." },
+          "name": { "type": "string" },
+          "kind": { "enum": ["bus", "clock", "reset", "interrupt", "dft"], "default": "bus" },
+          "protocol": { "type": "string", "description": "AXI4, AXI4-Lite, AHB, APB, CHI, or custom." },
+          "role": { "enum": ["master", "slave", "source", "sink"] },
+          "prefix": { "type": "string", "description": "Port-name prefix; members are matched by protocol member names." },
+          "ports": { "type": "object", "additionalProperties": { "type": "string" },
+                     "description": "member name -> port name (explicit grouping)." },
+          "polarity": { "enum": ["active_high", "active_low"] }
+        }
+      }
+    },
+    "library_dirs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [],
+      "description": "Like -y: directories searched for a module that is instantiated but not defined (DIR/<module><ext>)." },
+    "library_files": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [],
+      "description": "Like -v: library files; a file is compiled only when one of its modules is needed." },
+    "library_exts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [],
+      "description": "Like +libext+: file extensions tried in library_dirs (default .v and .sv)." },
+    "ip": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "IP integration: manifests of IP used by this design (their interface declarations apply) and catalog directories searched by add_ip / replace_ip.",
+      "properties": {
+        "manifests": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] },
+        "catalogs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] }
+      }
+    },
+    "vhdl": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "VHDL library mapping. Consumed from Milestone 4; validated now.",
+      "properties": {
+        "libraries": {
+          "type": "object",
+          "description": "library name -> list of source files (relative to the manifest).",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slang": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "language_version": {
+              "enum": ["1364-2005", "1800-2017", "1800-2023"]
+            }
+          }
+        },
+        "ghdl": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "std": { "enum": ["87", "93", "93c", "00", "02", "08", "19"] }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "source_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language"],
+      "anyOf": [{ "required": ["files"] }, { "required": ["filelist"] }],
+      "properties": {
+        "language": { "enum": ["systemverilog", "verilog", "vhdl"] },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "filelist": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to a .f filelist, relative to the manifest."
+        },
+        "library": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "default": "work"
+        },
+        "origin": {
+          "enum": ["direct", "generated", "vendor"],
+          "default": "direct",
+          "description": "Declares the provenance of every file in the group. generated/vendor sources can be queried but are never editable."
+        }
+      }
+    }
+  }
+}

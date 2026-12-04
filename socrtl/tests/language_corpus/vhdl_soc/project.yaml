@@ -1,0 +1,7 @@
+schema_version: "1.0"
+project:
+  name: vhdl_soc
+  top: top
+sources:
+  - language: vhdl
+    files: [rtl/soc_pkg.vhd, rtl/leaf.vhd, rtl/top.vhd]

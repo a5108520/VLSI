@@ -1,0 +1,607 @@
+"""socrtl / socbuilder command line interface.
+
+Exit codes:  0 ok | 1 design has compile errors (snapshot still recorded, status=failed)
+             2 bad project / usage / unknown object | 3 NOT IMPLEMENTED functionality requested
+             4 internal error
+
+Database: ``--db``, else $SOCBUILDER_DB, else ``<project dir>/.socrtl/design.db`` for
+``compile`` and ``./.socrtl/design.db`` for the query commands. Use a LOCAL disk.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+import socrtl
+from socrtl.model.persistence import SnapshotStore
+from socrtl.model.schema import DesignModel, Severity
+from socrtl.apps.cli.edit import apply_cmd, diff_cmd, edit_app, replay_cmd, revert_cmd
+from socrtl.apps.cli.ip import ip_app
+from socrtl.apps.cli.project import project_app
+from socrtl.services.check_service import filter_findings, registered_checks, sort_for_display
+from socrtl.services.interface_service import find_links
+from socrtl.services.compilation_service import (
+    CompilationError,
+    CompilationManager,
+    UnsupportedProjectError,
+)
+from socrtl.services.project_service import ProjectError, load_project
+from socrtl.services.query_service import QueryError, QueryService
+from socrtl.services.query_service.models import TraceResult
+
+app = typer.Typer(
+    name="socrtl", help="HDLBOX / SoC Builder: compiler-backed SoC query, check and safe-edit platform.",
+    no_args_is_help=True, add_completion=False)
+
+from socrtl.apps.cli.dbpath import DEFAULT_DB, record_compile, resolve_db  # noqa: E402
+app.add_typer(edit_app, name="edit")
+app.add_typer(ip_app, name="ip")
+app.add_typer(project_app, name="project")
+from socrtl.apps.cli.export import build_graph_cmd, export_app, filelist_cmd  # noqa: E402
+app.add_typer(export_app, name="export")
+app.command("filelist")(filelist_cmd)
+app.command("build-graph")(build_graph_cmd)
+app.command("apply")(apply_cmd)
+app.command("revert")(revert_cmd)
+app.command("replay")(replay_cmd)
+app.command("diff")(diff_cmd)
+DbOpt = Annotated[Path | None, typer.Option("--db", help="SQLite design database "
+                                            "(default: $SOCBUILDER_DB or ./.socrtl/design.db). "
+                                            "Use a LOCAL disk, not a network share.")]
+SnapOpt = Annotated[str | None, typer.Option("--snapshot", help="Snapshot id (default: latest).")]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"socrtl {socrtl.__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    version: Annotated[bool, typer.Option("--version", callback=_version, is_eager=True,
+                                          help="Show version and exit.")] = False,
+) -> None:
+    pass
+
+
+def fail(msg: str, code: int = 2) -> typer.Exit:
+    typer.echo(f"error: {msg}", err=True)
+    return typer.Exit(code)
+
+
+def query_db(db: Path | None) -> Path:
+    p = resolve_db(db)
+    if not p.exists():
+        raise fail(f"database not found: {p}. Run 'compile' first, or pass --db / set SOCBUILDER_DB.")
+    return p
+
+
+def open_query(db: Path | None, snapshot: str | None) -> tuple[QueryService, SnapshotStore]:
+    store = SnapshotStore(query_db(db))
+    try:
+        return QueryService.from_store(store, snapshot), store
+    except QueryError as exc:
+        store.close()
+        raise fail(str(exc)) from exc
+
+
+def parse_bits(text: str | None) -> tuple[int, int] | None:
+    """'15:8' -> (lo=8, width=8); '3' -> (3, 1)."""
+    if text is None:
+        return None
+    try:
+        if ":" in text:
+            hi, lo = (int(x) for x in text.split(":"))
+            if hi < lo:
+                raise ValueError
+            return lo, hi - lo + 1
+        return int(text), 1
+    except ValueError:
+        raise fail(f"--bits expects 'msb:lsb' or 'bit', got '{text}'") from None
+
+
+def format_diagnostic(model: DesignModel, diag_id: str) -> str:
+    d = next(x for x in model.diagnostics if x.id == diag_id)
+    where = d.location_text or "<no location>"
+    if d.region_id:
+        r = next(x for x in model.regions if x.id == d.region_id)
+        f = next(x for x in model.files if x.id == r.file_id)
+        where = f"{f.rel_path}:{r.start_line}:{r.start_col}"
+    return f"{where}: {d.severity.value}: {d.message} [{d.code}]"
+
+
+def summarize(model: DesignModel, created: bool, db_path: Path) -> dict[str, object]:
+    return {
+        "snapshot_id": model.snapshot_id,
+        "status": model.compilation.status.value,
+        "new_snapshot": created,
+        "database": str(db_path),
+        "project": model.project.name,
+        "top": model.project.top,
+        "counts": {
+            "files": len(model.files), "definitions": len(model.definitions),
+            "instances": len(model.instances), "ports": len(model.ports),
+            "parameters": len(model.parameters), "signals": len(model.signals),
+            "port_connections": len(model.port_connections),
+            "endpoints": len(model.endpoints), "edges": len(model.edges),
+            "resolved_edges": len(model.resolved_edges),
+            "errors": model.error_count, "warnings": model.warning_count,
+        },
+        "diagnostics": [format_diagnostic(model, d.id) for d in model.diagnostics
+                        if d.severity != Severity.NOTE],
+    }
+
+
+def _range(lsb: int | None, width: int | None) -> str:
+    return "" if lsb is None or width is None else f"[{lsb}+:{width}]"
+
+
+# ----------------------------------------------------------------- compile
+@app.command()
+def compile(
+    project: Annotated[Path, typer.Argument(help="Path to project.yaml.", exists=False)],
+    db: DbOpt = None,
+    isolation: Annotated[str, typer.Option(help="inprocess | subprocess (isolated worker).")] = "inprocess",
+    json_out: JsonOpt = False,
+) -> None:
+    """Compile and elaborate a project, then record an immutable design snapshot."""
+    if isolation not in ("inprocess", "subprocess"):
+        raise fail("--isolation must be 'inprocess' or 'subprocess'")
+    try:
+        resolved = load_project(project)
+    except ProjectError as exc:
+        raise fail(str(exc)) from exc
+
+    env_db = os.environ.get("SOCBUILDER_DB")
+    db_path = db or (Path(env_db) if env_db else DEFAULT_DB)  # same default as every other command: ./.socrtl/design.db
+    try:
+        with SnapshotStore(db_path) as store:
+            outcome = CompilationManager(store, isolation=isolation).compile_project(resolved)  # type: ignore[arg-type]
+    except UnsupportedProjectError as exc:
+        raise fail(str(exc), 3) from exc
+    except CompilationError as exc:
+        raise fail(str(exc), 4) from exc
+    record_compile(db)  # `--db` given: the other commands in this workspace follow it; not given: forget it
+
+    model = outcome.model
+    info = summarize(model, outcome.created, db_path)
+    info["notes"] = list(resolved.notes)  # e.g. ignored simulator options of a filelist
+    if json_out:
+        typer.echo(json.dumps(info, indent=2))
+    else:
+        c = info["counts"]
+        for line in info["diagnostics"]:  # type: ignore[union-attr]
+            typer.echo(line)
+        for note in resolved.notes:
+            typer.echo(f"note: {note}")
+        typer.echo(
+            f"{'FAILED' if model.error_count else 'OK'}: project '{model.project.name}' "
+            f"top '{model.project.top}'\n"
+            f"  snapshot : {model.snapshot_id}"
+            f"{'' if outcome.created else '  (identical inputs; existing snapshot reused)'}\n"
+            f"  database : {db_path}\n"
+            f"  model    : {c['definitions']} definitions, {c['instances']} instances, "  # type: ignore[index]
+            f"{c['ports']} ports, {c['signals']} signals, {c['port_connections']} port connections\n"  # type: ignore[index]
+            f"  graph    : {c['endpoints']} endpoints, {c['edges']} connectivity edges "  # type: ignore[index]
+            f"(+{c['resolved_edges']} resolved)\n"  # type: ignore[index]
+            f"  messages : {c['errors']} errors, {c['warnings']} warnings")  # type: ignore[index]
+    raise typer.Exit(1 if model.error_count else 0)
+
+
+def _free_port(host: str, port: int) -> int:
+    """Fail early and helpfully when the port is taken; port 0 asks the OS for a free one."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError as exc:
+            raise fail(f"port {port} on {host} is not available ({exc.strerror or exc}). Another 'serve' may still be "
+                       f"running (check: ss -ltnp | grep {port}) - stop it, or use --port <other> / --port 0", 2) from exc
+        return int(sock.getsockname()[1])
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Bind address. Default is local only: the GUI "
+                                      "shows your RTL, so expose it deliberately (e.g. via an SSH tunnel).")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="TCP port (0 = pick a free one).")] = 8765,
+    db: DbOpt = None,
+    project: Annotated[Path | None, typer.Option(help="project.yaml used by the edit endpoints (default: the project root recorded in the snapshot).")] = None,
+    changes: Annotated[Path | None, typer.Option(help="Where generated change sets are stored (default: <db dir>/changes).")] = None,
+    catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable; default: ip.catalogs of the project).")] = None,
+) -> None:
+    """Serve the SoC Builder GUI and REST API (OpenAPI at /docs) for the recorded design."""
+    path = query_db(db)
+    try:
+        import uvicorn
+    except ImportError:
+        raise fail("uvicorn is not installed: pip install 'socrtl[api]'", 3) from None
+    from socrtl.apps.api import create_app
+
+    port = _free_port(host, port)
+    typer.echo(f"SoC Builder: http://{host}:{port}/   (API docs: /docs)   database: {path}")
+    uvicorn.run(create_app(path, project, changes, catalog), host=host, port=port, log_level="warning")
+
+
+@app.command()
+def snapshots(db: DbOpt = None) -> None:
+    """List recorded snapshots."""
+    with SnapshotStore(query_db(db)) as s:
+        for r in s.list_snapshots():
+            typer.echo(f"{r['snapshot_id']}  {r['status']:6}  {r['project_name']}  "
+                       f"top={r['top']}  {r['created_at']}")
+
+
+# ------------------------------------------------------------------- query
+@app.command()
+def check(
+    severity: Annotated[str | None, typer.Option(help="Minimum severity: note | warning | error")] = None,
+    instance: Annotated[str | None, typer.Option(help="Only this instance and everything below it.")] = None,
+    category: Annotated[str | None, typer.Option(help="e.g. connectivity")] = None,
+    check_id: Annotated[str | None, typer.Option("--check", help="One check id, e.g. CONN005")] = None,
+    no_fail: Annotated[bool, typer.Option("--no-fail", help="Exit 0 even if errors are found.")] = False,
+    list_checks: Annotated[bool, typer.Option("--list", help="List available checks and exit.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Show connectivity findings of the snapshot (computed at compile time, stored with it).
+
+    Exit code 1 if any ERROR finding is in the selection (CI friendly), unless --no-fail."""
+    if list_checks:
+        for cid, c in registered_checks().items():
+            typer.echo(f"{cid}  {c.category:13} {c.title}")
+        return
+    sev = None
+    if severity is not None:
+        try:
+            sev = Severity(severity.lower())
+        except ValueError:
+            raise fail("--severity must be note, warning or error") from None
+    q, store = open_query(db, snapshot)
+    store.close()
+    shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, category, check_id))
+    errors = sum(1 for f in shown if f.severity in (Severity.ERROR, Severity.FATAL))
+    if json_out:
+        typer.echo(json.dumps([f.model_dump(mode="json") for f in shown], indent=2))
+    else:
+        for f in shown:
+            where = f"{f.file}:{f.line}:{f.column}" if f.file else "<no location>"
+            typer.echo(f"{f.check_id} {f.severity.value.upper()}  {f.title}")
+            if f.instance_path:
+                typer.echo(f"  instance : {f.instance_path}")
+            if f.endpoint_path:
+                typer.echo(f"  endpoint : {f.endpoint_path}")
+            typer.echo(f"  {f.message}")
+            typer.echo(f"  RTL      : {where}")
+            for a in f.suggested_actions:
+                typer.echo(f"  suggest  : {a}")
+            typer.echo("")
+        by_sev: dict[str, int] = {}
+        for f in shown:
+            by_sev[f.severity.value] = by_sev.get(f.severity.value, 0) + 1
+        typer.echo(f"{len(shown)} finding(s): " + (", ".join(f"{n} {s}" for s, n in sorted(by_sev.items()))
+                                                  or "none"))
+    raise typer.Exit(1 if errors and not no_fail else 0)
+
+
+@app.command()
+def interfaces(
+    instance: Annotated[str | None, typer.Option(help="Only this instance and below.")] = None,
+    protocol: Annotated[str | None, typer.Option(help="e.g. AXI4, APB, clock, reset")] = None,
+    source: Annotated[str | None, typer.Option(help="SV_INTERFACE | IP_MANIFEST | USER_DEFINED | INFERRED")] = None,
+    links: Annotated[bool, typer.Option("--links", help="Show connected interface pairs with the compatibility table.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """List logical interfaces (grouped ports) and, with --links, how they connect."""
+    q, store = open_query(db, snapshot)
+    store.close()
+    m = q.model
+    inst_by_id = {i.id: i for i in m.instances}
+    groups = [g for g in m.interface_groups
+              if (instance is None or inst_by_id[g.instance_id].path == instance
+                  or inst_by_id[g.instance_id].path.startswith(instance + "."))
+              and (protocol is None or g.protocol.lower() == protocol.lower())
+              and (source is None or g.source == source.upper())]
+    if links:
+        ls = [l for l in find_links(m, tuple(groups) if (instance or protocol or source) else None)]
+        if json_out:
+            typer.echo(json.dumps([{"source": l.a.id, "target": l.b.id, "status": l.status,
+                                    "rows": [r.__dict__ for r in l.rows]} for l in ls], indent=2))
+            return
+        if not ls:
+            typer.echo("no connected interfaces")
+        for l in ls:
+            typer.echo(f"{l.a.id.removeprefix('if:')}  ->  {l.b.id.removeprefix('if:')}   [{l.status}]")
+            for r in l.rows:
+                typer.echo(f"  {r.check:30} {r.left:>14}  {r.right:<14} {r.status}"
+                           f"{'  ' + r.detail if r.detail else ''}")
+        return
+    if json_out:
+        typer.echo(json.dumps([g.model_dump(mode="json") for g in groups], indent=2))
+        return
+    for g in groups:
+        path = inst_by_id[g.instance_id].path
+        miss = f"  MISSING required: {', '.join(g.missing_required)}" if g.missing_required else ""
+        par = " ".join(f"{k}={v}" for k, v in g.parameters.items())
+        typer.echo(f"{path}/{g.name:14} {g.protocol:10} {g.role or '-':7} {g.source:13} "
+                   f"{len(g.members):>3} port(s)  {par}{miss}")
+    typer.echo(f"{len(groups)} interface(s)")
+
+
+@app.command()
+def hierarchy(
+    depth: Annotated[int, typer.Option(help="Maximum depth.")] = 5,
+    root: Annotated[str | None, typer.Option(help="Start at this instance path.")] = None,
+    no_group: Annotated[bool, typer.Option("--no-group", help="Do not collapse replicated instances.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Show the instance hierarchy (replicated siblings are grouped, e.g. g_gpc[0:3].u_gpc)."""
+    q, store = open_query(db, snapshot)
+    try:
+        rows = q.hierarchy(depth=depth, root=root, group_replicated=not no_group)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    for r in rows:
+        grp = f"  x{r['group_size']}" if r["group_size"] > 1 else ""
+        more = f"  (+{r['child_count']} children)" if r["depth"] >= depth and r["child_count"] else ""
+        typer.echo(f"{'  ' * r['depth']}{r['name']}  [{r['definition']}]{grp}{more}")
+
+
+@app.command()
+def show(
+    path: Annotated[str, typer.Argument(help="Instance path or endpoint path.")],
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Show an instance (definition, parameters, children, source) or an endpoint."""
+    q, store = open_query(db, snapshot)
+    try:
+        try:
+            info = q.get_instance(path)
+        except QueryError:
+            info = None
+        if info is not None:
+            data: dict[str, object] = {
+                "kind": "instance", "path": info.instance.path,
+                "definition": info.definition.name, "ports": info.ports,
+                "children": info.children, "parameters": info.parameters,
+                "top": info.instance.is_top}
+            try:
+                s = q.get_source(info.instance.id)
+                data["source"] = f"{s.rel_path}:{s.start_line}:{s.start_col}"
+            except Exception:  # noqa: BLE001 - source is best effort for display
+                pass
+        else:
+            ei = q.get_endpoint(path)
+            e, s = ei.endpoint, ei.summary
+            data = {"kind": e.kind.value, "path": e.path, "instance": ei.instance_path,
+                    "direction": e.direction.value if e.direction else None, "width": e.width,
+                    "range": None if e.msb is None else f"[{e.msb}:{e.lsb}]",
+                    "drivers": s.in_edges if s else 0, "loads": s.out_edges if s else 0,
+                    "fully_driven": s.fully_driven if s else None}
+            try:
+                src = q.get_source(e.id)
+                data["source"] = f"{src.rel_path}:{src.start_line}:{src.start_col}"
+            except Exception:  # noqa: BLE001
+                pass
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps(data, indent=2))
+    else:
+        for k, v in data.items():
+            typer.echo(f"{k:13}: {v}")
+
+
+@app.command()
+def ports(
+    instance: Annotated[str, typer.Argument(help="Instance path.")],
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """List an instance's ports with their connections."""
+    q, store = open_query(db, snapshot)
+    try:
+        rows = q.list_ports(instance)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps([r.model_dump() for r in rows], indent=2))
+        return
+    typer.echo(f"{'PORT':18} {'DIR':9} {'WIDTH':>5}  {'DRV':>3} {'LD':>3}  CONNECTED TO")
+    for r in rows:
+        conn = r.expression if r.connected else "-- unconnected --"
+        typer.echo(f"{r.name:18} {r.direction:9} {r.width if r.width else '?':>5}  "
+                   f"{r.drivers:>3} {r.loads:>3}  {conn}")
+
+
+def _hops(label: str, hops, none_msg: str) -> None:
+    if not hops:
+        typer.echo(none_msg)
+        return
+    typer.echo(f"{len(hops)} {label}:")
+    for h in hops:
+        via = f"  via {len(h.via)} hop(s): {' > '.join(h.via)}" if h.via else ""
+        typer.echo(f"  {h.path}{_range(h.lo, h.width)}  {h.kind}/{h.mapping}"
+                   f"{'  (' + h.detail + ')' if h.detail else ''}{via}")
+
+
+@app.command()
+def drivers(
+    endpoint: Annotated[str, typer.Argument(help="Endpoint path, e.g. soc_top.u_gpu.reset_n")],
+    bits: Annotated[str | None, typer.Option(help="Bit range 'msb:lsb' or 'bit'.")] = None,
+    resolved: Annotated[bool, typer.Option("--resolved", help="Ultimate drivers through pass-through hierarchy.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Find what drives an endpoint (direct hops, or --resolved ultimate drivers)."""
+    q, store = open_query(db, snapshot)
+    try:
+        hops = q.find_drivers(endpoint, parse_bits(bits), resolved)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps([h.model_dump() for h in hops], indent=2))
+    else:
+        _hops("driver(s)" + (" (resolved)" if resolved else ""), hops,
+              "no drivers (primary input, unconnected, or driven outside the modeled wiring)")
+
+
+@app.command()
+def loads(
+    endpoint: Annotated[str, typer.Argument(help="Endpoint path, e.g. soc_top.scan_mode")],
+    bits: Annotated[str | None, typer.Option(help="Bit range 'msb:lsb' or 'bit'.")] = None,
+    resolved: Annotated[bool, typer.Option("--resolved", help="Final loads through pass-through hierarchy.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Find what an endpoint drives (direct hops, or --resolved final loads)."""
+    q, store = open_query(db, snapshot)
+    try:
+        hops = q.find_loads(endpoint, parse_bits(bits), resolved)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps([h.model_dump() for h in hops], indent=2))
+    else:
+        _hops("load(s)" + (" (resolved)" if resolved else ""), hops, "no loads (unused)")
+
+
+def _print_trace(t: TraceResult) -> None:
+    bits = f" bits={t.bits}" if t.bits else ""
+    typer.echo(f"trace {t.root}{bits}  direction={t.direction}  mode={t.mode}  "
+               f"{len(t.nodes)} node(s), {len(t.edges)} edge(s)")
+    by_depth: dict[int, list] = {}
+    for n in t.nodes:
+        by_depth.setdefault(n.depth, []).append(n)
+    for d in sorted(by_depth):
+        for n in by_depth[d]:
+            typer.echo(f"  {'  ' * d}{n.path}  [{n.kind.lower()}{' ' + str(n.width) if n.width else ''}]")
+    typer.echo("edges:")
+    for e in t.edges:
+        extra = f"  ({e.hops} hops via {' > '.join(e.via)})" if e.hops > 1 else ""
+        typer.echo(f"  {e.source}{_range(e.source_lsb, e.width)} -> "
+                   f"{e.target}{_range(e.target_lsb, e.target_width or e.width)}  "
+                   f"{e.kind}/{e.mapping}{extra}")
+    if t.groups:
+        typer.echo("replicated groups:")
+        for g in t.groups:
+            typer.echo(f"  {g.label}   {g.count} endpoints")
+    for n in t.notes:
+        typer.echo(f"note: {n}")
+    if t.truncated:
+        typer.echo(f"TRUNCATED: more connectivity exists beyond --depth {t.max_depth} / "
+                   f"--max-nodes {t.max_nodes}")
+
+
+@app.command()
+def trace(
+    endpoint: Annotated[str, typer.Argument(help="Endpoint path.")],
+    direction: Annotated[str, typer.Option(help="loads | drivers | both")] = "both",
+    depth: Annotated[int, typer.Option(help="Maximum hops from the endpoint.")] = 10,
+    max_nodes: Annotated[int, typer.Option(help="Node cap (never an unbounded graph).")] = 500,
+    collapse: Annotated[bool, typer.Option("--collapse", help="Hide pure pass-through hierarchy.")] = False,
+    resolved: Annotated[bool, typer.Option("--resolved", help="Driver -> final loads only.")] = False,
+    bits: Annotated[str | None, typer.Option(help="Bit range 'msb:lsb' or 'bit'.")] = None,
+    no_group: Annotated[bool, typer.Option("--no-group", help="Do not group replicated endpoints.")] = False,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Trace connectivity across hierarchy (every hop preserved unless --collapse/--resolved)."""
+    q, store = open_query(db, snapshot)
+    try:
+        t = q.trace_connectivity(endpoint, direction=direction, max_depth=depth,
+                                 max_nodes=max_nodes, preserve_hierarchy=not resolved,
+                                 collapse_passthrough=collapse, bits=parse_bits(bits),
+                                 group_replicated=not no_group)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(t.model_dump_json(indent=2))
+    else:
+        _print_trace(t)
+
+
+@app.command()
+def path(
+    source: Annotated[str, typer.Argument(help="Source port / net path, or a pattern (glob * ** ?, regex re:... or /.../).")],
+    destination: Annotated[str, typer.Argument(help="Destination path or pattern.")],
+    max_paths: Annotated[int, typer.Option(help="Cap on the reported paths (pattern mode).")] = 50,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Shortest connection path between two endpoints; with patterns, every matching (source, destination) pair."""
+    from socrtl.services.pattern import PatternError, is_pattern
+
+    q, store = open_query(db, snapshot)
+    try:
+        if is_pattern(source) or is_pattern(destination):
+            r = q.find_paths(source, destination, max_paths=max_paths)
+        else:
+            t = q.get_connection_path(source, destination)
+            r = {"sources": 1, "destinations": 1, "found": 1 if t.edges or not t.notes else 0,
+                 "unconnected_pairs": 0 if t.edges or not t.notes else 1, "truncated": False,
+                 "paths": [t.model_dump(mode="json")] if t.edges else [], "notes": list(t.notes)}
+    except (QueryError, PatternError) as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps(r, indent=2))
+        return
+    trunc = " - TRUNCATED" if r["truncated"] else ""
+    typer.echo(f"{r['found']} path(s) - {r['sources']} source(s) x {r['destinations']} destination(s)"
+               f" - {r['unconnected_pairs']} pair(s) not connected{trunc}")
+    for p in r["paths"]:
+        last = p["edges"][-1]["target"] if p["edges"] else p["root"]
+        typer.echo(f"{p['root']} -> {last}  ({len(p['edges'])} hop(s))")
+        for e in p["edges"]:
+            typer.echo(f"    {e['source']} -> {e['target']}  {e['kind'].lower()}")
+    for n in r.get("notes", []):
+        typer.echo(f"note: {n}")
+
+
+@app.command()
+def search(
+    query: Annotated[str, typer.Argument(help="e.g. 'kind:port name:scan_* scope:soc_top.**.u_gpc dir:input state:open'")],
+    limit: Annotated[int, typer.Option(help="Cap on the listed hits.")] = 200,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Pattern search over the elaborated design (the GUI's Pattern Search): glob, regex and filters."""
+    from socrtl.services.search_service import SearchError, run_search
+
+    q, store = open_query(db, snapshot)
+    try:
+        r = run_search(q.model, query, limit)
+    except SearchError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+    if json_out:
+        typer.echo(json.dumps(r, indent=2))
+        return
+    typer.echo(f"{r['total']} hit(s) for {r['query']}{' (list truncated)' if r['truncated'] else ''}")
+    for h in r["hits"]:
+        typer.echo(f"  {h['path']}  {h['state'].lower()}{'  ' + h['direction'] if h['direction'] else ''}"
+                   f"{'  [' + str(h['width']) + ']' if h['width'] else ''}")
+
+
+if __name__ == "__main__":
+    app()

@@ -1,0 +1,1535 @@
+{
+  "$defs": {
+    "AddIP": {
+      "additionalProperties": false,
+      "description": "Instantiate a catalog IP in the module of ``parent`` (an instance path).\n\nThe IP's files are vendored into the project (``destination``, default ``ip/<name>/<version>``),\nregistered in project.yaml, and one instance is inserted. Required connections come from the\nIP manifest and are never guessed: ``connections`` maps IP ports to a signal of the parent\nmodule, a bit select, or a constant.",
+      "properties": {
+        "connections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Connections",
+          "type": "object"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Destination"
+        },
+        "instance_name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Instance Name",
+          "type": "string"
+        },
+        "ip": {
+          "title": "Ip",
+          "type": "string"
+        },
+        "operation": {
+          "const": "add_ip",
+          "default": "add_ip",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "parent": {
+          "title": "Parent",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "ip",
+        "parent",
+        "instance_name"
+      ],
+      "title": "AddIP",
+      "type": "object"
+    },
+    "AddPort": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "add_port",
+          "default": "add_port",
+          "title": "Operation",
+          "type": "string"
+        },
+        "type": {
+          "default": "logic",
+          "title": "Type",
+          "type": "string"
+        },
+        "width": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "module",
+        "name",
+        "direction"
+      ],
+      "title": "AddPort",
+      "type": "object"
+    },
+    "AddSignal": {
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "add_signal",
+          "default": "add_signal",
+          "title": "Operation",
+          "type": "string"
+        },
+        "type": {
+          "default": "logic",
+          "title": "Type",
+          "type": "string"
+        },
+        "width": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "module",
+        "name"
+      ],
+      "title": "AddSignal",
+      "type": "object"
+    },
+    "BulkConnect": {
+      "additionalProperties": false,
+      "description": "Bind MANY instance ports to ONE source in a single atomic plan. Destinations may be anywhere in the hierarchy\n(``strategy`` PROMOTE_THROUGH_PORTS builds each shared route once) and may be the elaborated copies of ONE shared\ngenerate/array statement: such a template is edited once, and only if the destinations cover EVERY instance that\nshares it (a partial selection is refused, never broadened).",
+      "properties": {
+        "allow_width_mismatch": {
+          "default": false,
+          "title": "Allow Width Mismatch",
+          "type": "boolean"
+        },
+        "bits": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bits"
+        },
+        "destinations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Destinations",
+          "type": "array"
+        },
+        "genvar": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Genvar"
+        },
+        "mode": {
+          "default": "connect",
+          "enum": [
+            "connect",
+            "reconnect"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "operation": {
+          "const": "bulk_connect",
+          "default": "bulk_connect",
+          "title": "Operation",
+          "type": "string"
+        },
+        "per_copy": {
+          "default": "none",
+          "enum": [
+            "none",
+            "bit",
+            "slice"
+          ],
+          "title": "Per Copy",
+          "type": "string"
+        },
+        "promoted_name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promoted Name"
+        },
+        "shared_tie": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared Tie"
+        },
+        "slice_width": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slice Width"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "strategy": {
+          "default": "SAME_SCOPE",
+          "enum": [
+            "SAME_SCOPE",
+            "PROMOTE_THROUGH_PORTS"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "destinations",
+        "source"
+      ],
+      "title": "BulkConnect",
+      "type": "object"
+    },
+    "BulkDisconnect": {
+      "additionalProperties": false,
+      "description": "Disconnect MANY instance ports in one atomic plan. The copies of a shared generate/array statement are changed by ONE\nedit, and only if every copy is listed (a partial selection is refused, never broadened).",
+      "properties": {
+        "operation": {
+          "const": "bulk_disconnect",
+          "default": "bulk_disconnect",
+          "title": "Operation",
+          "type": "string"
+        },
+        "ports": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ports",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ports"
+      ],
+      "title": "BulkDisconnect",
+      "type": "object"
+    },
+    "BulkSetParameter": {
+      "additionalProperties": false,
+      "description": "Set one parameter override on MANY instances in one atomic plan. The copies of a shared generate/array statement carry\none override list: they are changed by ONE edit, and only if every copy is listed.",
+      "properties": {
+        "instances": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Instances",
+          "type": "array"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "bulk_set_parameter",
+          "default": "bulk_set_parameter",
+          "title": "Operation",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "instances",
+        "name",
+        "value"
+      ],
+      "title": "BulkSetParameter",
+      "type": "object"
+    },
+    "ChangeIPVersion": {
+      "additionalProperties": false,
+      "description": "replace_ip of the same IP at another version (the migration comes from the new manifest).",
+      "properties": {
+        "connections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Connections",
+          "type": "object"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Destination"
+        },
+        "drop_parameters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drop Parameters",
+          "type": "array"
+        },
+        "drop_ports": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drop Ports",
+          "type": "array"
+        },
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "operation": {
+          "const": "change_ip_version",
+          "default": "change_ip_version",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "port_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Port Map",
+          "type": "object"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance",
+        "version"
+      ],
+      "title": "ChangeIPVersion",
+      "type": "object"
+    },
+    "Connect": {
+      "additionalProperties": false,
+      "description": "Bind ``destination`` (an instance port, e.g. ``soc_top.u_gpu.scan_mode``) to ``source``\n(an endpoint path, optionally with ``bits`` 'msb:lsb', or a constant like ``1'b0``).",
+      "properties": {
+        "allow_width_mismatch": {
+          "default": false,
+          "title": "Allow Width Mismatch",
+          "type": "boolean"
+        },
+        "bits": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bits"
+        },
+        "destination": {
+          "title": "Destination",
+          "type": "string"
+        },
+        "operation": {
+          "const": "connect",
+          "default": "connect",
+          "title": "Operation",
+          "type": "string"
+        },
+        "promoted_name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promoted Name"
+        },
+        "replace_existing": {
+          "default": false,
+          "title": "Replace Existing",
+          "type": "boolean"
+        },
+        "shared_tie": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared Tie"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "strategy": {
+          "default": "SAME_SCOPE",
+          "enum": [
+            "SAME_SCOPE",
+            "PROMOTE_THROUGH_PORTS"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "destination"
+      ],
+      "title": "Connect",
+      "type": "object"
+    },
+    "ConvertNamed": {
+      "additionalProperties": false,
+      "description": "Rewrite positional, `.name` and `.*` connections of an instance as explicit `.port(expr)` (connectivity unchanged).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "operation": {
+          "const": "convert_named",
+          "default": "convert_named",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance"
+      ],
+      "title": "ConvertNamed",
+      "type": "object"
+    },
+    "Disconnect": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "const": "disconnect",
+          "default": "disconnect",
+          "title": "Operation",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "string"
+        }
+      },
+      "required": [
+        "port"
+      ],
+      "title": "Disconnect",
+      "type": "object"
+    },
+    "EditFile": {
+      "additionalProperties": false,
+      "description": "Validated save of one RTL file edited as TEXT (the GUI editor / an IDE). Unlike the semantic operations the\nresult is not predicted: the plan is a minimal diff, the validation recompiles a copy and REPORTS what changed\n(hierarchy, connectivity, findings). Compile or elaboration errors block it; nothing is written before apply.",
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "new_text": {
+          "title": "New Text",
+          "type": "string"
+        },
+        "operation": {
+          "const": "edit_file",
+          "default": "edit_file",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "new_text"
+      ],
+      "title": "EditFile",
+      "type": "object"
+    },
+    "ExtractFilelist": {
+      "additionalProperties": false,
+      "description": "Move source entries of one filelist (.f) into a NEW nested filelist, `-f`-included at the place of the\nfirst moved entry. The effective build (source order, include dirs, defines, libraries) must not change;\nthe validation recompiles a copy and compares it.",
+      "properties": {
+        "filelist": {
+          "title": "Filelist",
+          "type": "string"
+        },
+        "operation": {
+          "const": "extract_filelist",
+          "default": "extract_filelist",
+          "title": "Operation",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sources",
+        "filelist"
+      ],
+      "title": "ExtractFilelist",
+      "type": "object"
+    },
+    "ExtractHierarchy": {
+      "additionalProperties": false,
+      "description": "Group sibling instances (same parent) into a NEW module = a new hierarchy level. The new module's ports come from the\nconnectivity cut; see restructure.py for what is refused. ``file`` defaults to rtl/<module>.sv.",
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "instance_name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Instance Name",
+          "type": "string"
+        },
+        "instances": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Instances",
+          "type": "array"
+        },
+        "module": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Module",
+          "type": "string"
+        },
+        "operation": {
+          "const": "extract_hierarchy",
+          "default": "extract_hierarchy",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instances",
+        "module",
+        "instance_name"
+      ],
+      "title": "ExtractHierarchy",
+      "type": "object"
+    },
+    "FileCreate": {
+      "additionalProperties": false,
+      "description": "A new file (UTF-8 text, kept byte-exact including line endings). It must not exist yet.",
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "content",
+        "reason"
+      ],
+      "title": "FileCreate",
+      "type": "object"
+    },
+    "FlattenInstance": {
+      "additionalProperties": false,
+      "description": "Dissolve one hierarchy level: the instance's children and internal nets move up into its parent (structural modules\nonly; see restructure2.py).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "operation": {
+          "const": "flatten_instance",
+          "default": "flatten_instance",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance"
+      ],
+      "title": "FlattenInstance",
+      "type": "object"
+    },
+    "MoveInstance": {
+      "additionalProperties": false,
+      "description": "Move an instance into a sibling instance's module (new ports are added there for the nets it needs).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "into": {
+          "title": "Into",
+          "type": "string"
+        },
+        "operation": {
+          "const": "move_instance",
+          "default": "move_instance",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance",
+        "into"
+      ],
+      "title": "MoveInstance",
+      "type": "object"
+    },
+    "MoveInstanceOut": {
+      "additionalProperties": false,
+      "description": "Move an instance OUT of its parent's module, one level up (the inverse of move_instance).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "operation": {
+          "const": "move_instance_out",
+          "default": "move_instance_out",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance"
+      ],
+      "title": "MoveInstanceOut",
+      "type": "object"
+    },
+    "Precondition": {
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "ok"
+      ],
+      "title": "Precondition",
+      "type": "object"
+    },
+    "Reconnect": {
+      "additionalProperties": false,
+      "description": "Like connect, but the port may already be connected (its current binding is replaced).",
+      "properties": {
+        "allow_width_mismatch": {
+          "default": false,
+          "title": "Allow Width Mismatch",
+          "type": "boolean"
+        },
+        "bits": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bits"
+        },
+        "destination": {
+          "title": "Destination",
+          "type": "string"
+        },
+        "operation": {
+          "const": "reconnect",
+          "default": "reconnect",
+          "title": "Operation",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "destination"
+      ],
+      "title": "Reconnect",
+      "type": "object"
+    },
+    "RemoveIP": {
+      "additionalProperties": false,
+      "description": "Remove one instance (and everything below it) after a dependency analysis; REJECTED if\nanything outside still depends on it. ``remove_sources`` also unlists source files that\nbecome unused from project.yaml (files are never deleted from disk).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "operation": {
+          "const": "remove_ip",
+          "default": "remove_ip",
+          "title": "Operation",
+          "type": "string"
+        },
+        "remove_sources": {
+          "default": false,
+          "title": "Remove Sources",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "instance"
+      ],
+      "title": "RemoveIP",
+      "type": "object"
+    },
+    "RemovePort": {
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "remove_port",
+          "default": "remove_port",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "name"
+      ],
+      "title": "RemovePort",
+      "type": "object"
+    },
+    "RemoveSignal": {
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "remove_signal",
+          "default": "remove_signal",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "name"
+      ],
+      "title": "RemoveSignal",
+      "type": "object"
+    },
+    "RenameLocalSignal": {
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "new_name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "New Name",
+          "type": "string"
+        },
+        "old_name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Old Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "rename_local_signal",
+          "default": "rename_local_signal",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "old_name",
+        "new_name"
+      ],
+      "title": "RenameLocalSignal",
+      "type": "object"
+    },
+    "ReplaceIP": {
+      "additionalProperties": false,
+      "description": "Swap the IP behind ``instance`` for another catalog IP (or version), migrating its connections.\n``ip`` None = the IP the instance runs now. ``port_map`` renames old ports to new ones beyond what\nthe new manifest's ``migrations`` say; ``drop_ports`` lists old ports that have no counterpart.",
+      "properties": {
+        "connections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Connections",
+          "type": "object"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Destination"
+        },
+        "drop_parameters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drop Parameters",
+          "type": "array"
+        },
+        "drop_ports": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drop Ports",
+          "type": "array"
+        },
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "ip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ip"
+        },
+        "operation": {
+          "const": "replace_ip",
+          "default": "replace_ip",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "port_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Port Map",
+          "type": "object"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "instance"
+      ],
+      "title": "ReplaceIP",
+      "type": "object"
+    },
+    "SetParameter": {
+      "additionalProperties": false,
+      "description": "Set one parameter override of one instance (not the module's default).",
+      "properties": {
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "set_parameter",
+          "default": "set_parameter",
+          "title": "Operation",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "instance",
+        "name",
+        "value"
+      ],
+      "title": "SetParameter",
+      "type": "object"
+    },
+    "Stage": {
+      "properties": {
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "SKIPPED"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "title": "Stage",
+      "type": "object"
+    },
+    "TextEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "end_byte": {
+          "minimum": 0,
+          "title": "End Byte",
+          "type": "integer"
+        },
+        "expected_original_hash": {
+          "description": "SHA-256 of the whole file before the edit.",
+          "title": "Expected Original Hash",
+          "type": "string"
+        },
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "replacement": {
+          "title": "Replacement",
+          "type": "string"
+        },
+        "start_byte": {
+          "minimum": 0,
+          "title": "Start Byte",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "start_byte",
+        "end_byte",
+        "replacement",
+        "expected_original_hash",
+        "reason"
+      ],
+      "title": "TextEdit",
+      "type": "object"
+    },
+    "ValidationResult": {
+      "properties": {
+        "accepted_findings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Accepted Findings",
+          "type": "array"
+        },
+        "delta": {
+          "additionalProperties": true,
+          "title": "Delta",
+          "type": "object"
+        },
+        "new_errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "New Errors",
+          "type": "array"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "result_snapshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result Snapshot"
+        },
+        "semantic_failures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Semantic Failures",
+          "type": "array"
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/Stage"
+          },
+          "title": "Stages",
+          "type": "array"
+        },
+        "unexpected_changes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unexpected Changes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "passed"
+      ],
+      "title": "ValidationResult",
+      "type": "object"
+    }
+  },
+  "$id": "https://socrtl.dev/schemas/transformation.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`operations` is what a client sends (semantic operations, never raw RTL); `plan` is the change-plan.json the engine produces from it.",
+  "properties": {
+    "operations": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "add_ip": "#/$defs/AddIP",
+            "add_port": "#/$defs/AddPort",
+            "add_signal": "#/$defs/AddSignal",
+            "bulk_connect": "#/$defs/BulkConnect",
+            "bulk_disconnect": "#/$defs/BulkDisconnect",
+            "bulk_set_parameter": "#/$defs/BulkSetParameter",
+            "change_ip_version": "#/$defs/ChangeIPVersion",
+            "connect": "#/$defs/Connect",
+            "convert_named": "#/$defs/ConvertNamed",
+            "disconnect": "#/$defs/Disconnect",
+            "edit_file": "#/$defs/EditFile",
+            "extract_filelist": "#/$defs/ExtractFilelist",
+            "extract_hierarchy": "#/$defs/ExtractHierarchy",
+            "flatten_instance": "#/$defs/FlattenInstance",
+            "move_instance": "#/$defs/MoveInstance",
+            "move_instance_out": "#/$defs/MoveInstanceOut",
+            "reconnect": "#/$defs/Reconnect",
+            "remove_ip": "#/$defs/RemoveIP",
+            "remove_port": "#/$defs/RemovePort",
+            "remove_signal": "#/$defs/RemoveSignal",
+            "rename_local_signal": "#/$defs/RenameLocalSignal",
+            "replace_ip": "#/$defs/ReplaceIP",
+            "set_parameter": "#/$defs/SetParameter"
+          },
+          "propertyName": "operation"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/AddPort"
+          },
+          {
+            "$ref": "#/$defs/RemovePort"
+          },
+          {
+            "$ref": "#/$defs/AddSignal"
+          },
+          {
+            "$ref": "#/$defs/RemoveSignal"
+          },
+          {
+            "$ref": "#/$defs/RenameLocalSignal"
+          },
+          {
+            "$ref": "#/$defs/Connect"
+          },
+          {
+            "$ref": "#/$defs/Reconnect"
+          },
+          {
+            "$ref": "#/$defs/Disconnect"
+          },
+          {
+            "$ref": "#/$defs/AddIP"
+          },
+          {
+            "$ref": "#/$defs/RemoveIP"
+          },
+          {
+            "$ref": "#/$defs/ReplaceIP"
+          },
+          {
+            "$ref": "#/$defs/ChangeIPVersion"
+          },
+          {
+            "$ref": "#/$defs/SetParameter"
+          },
+          {
+            "$ref": "#/$defs/ExtractFilelist"
+          },
+          {
+            "$ref": "#/$defs/EditFile"
+          },
+          {
+            "$ref": "#/$defs/ExtractHierarchy"
+          },
+          {
+            "$ref": "#/$defs/BulkConnect"
+          },
+          {
+            "$ref": "#/$defs/BulkDisconnect"
+          },
+          {
+            "$ref": "#/$defs/BulkSetParameter"
+          },
+          {
+            "$ref": "#/$defs/FlattenInstance"
+          },
+          {
+            "$ref": "#/$defs/MoveInstance"
+          },
+          {
+            "$ref": "#/$defs/MoveInstanceOut"
+          },
+          {
+            "$ref": "#/$defs/ConvertNamed"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "plan": {
+      "properties": {
+        "affected_objects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Objects",
+          "type": "array"
+        },
+        "base_snapshot": {
+          "title": "Base Snapshot",
+          "type": "string"
+        },
+        "creates": {
+          "items": {
+            "$ref": "#/$defs/FileCreate"
+          },
+          "title": "Creates",
+          "type": "array"
+        },
+        "edits": {
+          "items": {
+            "$ref": "#/$defs/TextEdit"
+          },
+          "title": "Edits",
+          "type": "array"
+        },
+        "expectations": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Expectations",
+          "type": "array"
+        },
+        "files_affected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files Affected",
+          "type": "array"
+        },
+        "operations": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "add_ip": "#/$defs/AddIP",
+                "add_port": "#/$defs/AddPort",
+                "add_signal": "#/$defs/AddSignal",
+                "bulk_connect": "#/$defs/BulkConnect",
+                "bulk_disconnect": "#/$defs/BulkDisconnect",
+                "bulk_set_parameter": "#/$defs/BulkSetParameter",
+                "change_ip_version": "#/$defs/ChangeIPVersion",
+                "connect": "#/$defs/Connect",
+                "convert_named": "#/$defs/ConvertNamed",
+                "disconnect": "#/$defs/Disconnect",
+                "edit_file": "#/$defs/EditFile",
+                "extract_filelist": "#/$defs/ExtractFilelist",
+                "extract_hierarchy": "#/$defs/ExtractHierarchy",
+                "flatten_instance": "#/$defs/FlattenInstance",
+                "move_instance": "#/$defs/MoveInstance",
+                "move_instance_out": "#/$defs/MoveInstanceOut",
+                "reconnect": "#/$defs/Reconnect",
+                "remove_ip": "#/$defs/RemoveIP",
+                "remove_port": "#/$defs/RemovePort",
+                "remove_signal": "#/$defs/RemoveSignal",
+                "rename_local_signal": "#/$defs/RenameLocalSignal",
+                "replace_ip": "#/$defs/ReplaceIP",
+                "set_parameter": "#/$defs/SetParameter"
+              },
+              "propertyName": "operation"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/AddPort"
+              },
+              {
+                "$ref": "#/$defs/RemovePort"
+              },
+              {
+                "$ref": "#/$defs/AddSignal"
+              },
+              {
+                "$ref": "#/$defs/RemoveSignal"
+              },
+              {
+                "$ref": "#/$defs/RenameLocalSignal"
+              },
+              {
+                "$ref": "#/$defs/Connect"
+              },
+              {
+                "$ref": "#/$defs/Reconnect"
+              },
+              {
+                "$ref": "#/$defs/Disconnect"
+              },
+              {
+                "$ref": "#/$defs/AddIP"
+              },
+              {
+                "$ref": "#/$defs/RemoveIP"
+              },
+              {
+                "$ref": "#/$defs/ReplaceIP"
+              },
+              {
+                "$ref": "#/$defs/ChangeIPVersion"
+              },
+              {
+                "$ref": "#/$defs/SetParameter"
+              },
+              {
+                "$ref": "#/$defs/ExtractFilelist"
+              },
+              {
+                "$ref": "#/$defs/EditFile"
+              },
+              {
+                "$ref": "#/$defs/ExtractHierarchy"
+              },
+              {
+                "$ref": "#/$defs/BulkConnect"
+              },
+              {
+                "$ref": "#/$defs/BulkDisconnect"
+              },
+              {
+                "$ref": "#/$defs/BulkSetParameter"
+              },
+              {
+                "$ref": "#/$defs/FlattenInstance"
+              },
+              {
+                "$ref": "#/$defs/MoveInstance"
+              },
+              {
+                "$ref": "#/$defs/MoveInstanceOut"
+              },
+              {
+                "$ref": "#/$defs/ConvertNamed"
+              }
+            ]
+          },
+          "title": "Operations",
+          "type": "array"
+        },
+        "original_hashes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Original Hashes",
+          "type": "object"
+        },
+        "patch": {
+          "default": "",
+          "title": "Patch",
+          "type": "string"
+        },
+        "plan_id": {
+          "title": "Plan Id",
+          "type": "string"
+        },
+        "preconditions": {
+          "items": {
+            "$ref": "#/$defs/Precondition"
+          },
+          "title": "Preconditions",
+          "type": "array"
+        },
+        "report": {
+          "additionalProperties": true,
+          "title": "Report",
+          "type": "object"
+        },
+        "result_hashes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Result Hashes",
+          "type": "object"
+        },
+        "status": {
+          "default": "PLANNED",
+          "enum": [
+            "PLANNED",
+            "REJECTED",
+            "VALIDATED",
+            "FAILED",
+            "APPLIED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "validation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValidationResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "plan_id",
+        "base_snapshot",
+        "operations"
+      ],
+      "title": "TransformationPlan",
+      "type": "object"
+    }
+  },
+  "title": "socrtl transformation request / change plan",
+  "type": "object"
+}

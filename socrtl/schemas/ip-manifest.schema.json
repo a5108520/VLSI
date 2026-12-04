@@ -1,0 +1,512 @@
+{
+  "$defs": {
+    "IPIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "library": {
+          "default": "work",
+          "title": "Library",
+          "type": "string"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "License"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "vendor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vendor"
+        },
+        "version": {
+          "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "IPIdentity",
+      "type": "object"
+    },
+    "IPInterface": {
+      "additionalProperties": false,
+      "description": "Same vocabulary as a project.yaml ``interfaces`` entry; ``definition`` is implied.",
+      "properties": {
+        "kind": {
+          "default": "bus",
+          "enum": [
+            "bus",
+            "clock",
+            "reset",
+            "interrupt",
+            "dft"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "polarity": {
+          "anyOf": [
+            {
+              "enum": [
+                "active_low",
+                "active_high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Polarity"
+        },
+        "ports": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ports"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prefix"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Protocol"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "enum": [
+                "master",
+                "slave",
+                "source",
+                "sink"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "IPInterface",
+      "type": "object"
+    },
+    "IPMigration": {
+      "additionalProperties": false,
+      "description": "What changes when moving *to this version* from versions matching ``from_version``\n(``1.x``, ``1.2.x``, ``>=1.0.0`` or an exact version). Used by replace_ip / change_ip_version.",
+      "properties": {
+        "added_ports": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Added Ports",
+          "type": "array"
+        },
+        "from_version": {
+          "title": "From Version",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "parameter_renames": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Parameter Renames",
+          "type": "object"
+        },
+        "port_renames": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Port Renames",
+          "type": "object"
+        },
+        "removed_parameters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Removed Parameters",
+          "type": "array"
+        },
+        "removed_ports": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Removed Ports",
+          "type": "array"
+        }
+      },
+      "required": [
+        "from_version"
+      ],
+      "title": "IPMigration",
+      "type": "object"
+    },
+    "IPParameter": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Allowed"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "int",
+          "enum": [
+            "int",
+            "string"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "IPParameter",
+      "type": "object"
+    },
+    "IPPort": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": 1,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "name",
+        "direction"
+      ],
+      "title": "IPPort",
+      "type": "object"
+    },
+    "IPRequirement": {
+      "additionalProperties": false,
+      "description": "How a port must be treated when the IP is instantiated.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "kind": {
+          "default": "signal",
+          "enum": [
+            "clock",
+            "reset",
+            "interrupt",
+            "dft",
+            "data",
+            "signal"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "optional": {
+          "default": false,
+          "title": "Optional",
+          "type": "boolean"
+        },
+        "polarity": {
+          "anyOf": [
+            {
+              "enum": [
+                "active_low",
+                "active_high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Polarity"
+        },
+        "port": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Port",
+          "type": "string"
+        },
+        "tie": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Constant to tie an unused optional input to.",
+          "title": "Tie"
+        }
+      },
+      "required": [
+        "port"
+      ],
+      "title": "IPRequirement",
+      "type": "object"
+    }
+  },
+  "$id": "https://socrtl.dev/schemas/ip-manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "defines": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Defines",
+      "type": "object"
+    },
+    "files": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Files",
+      "type": "array"
+    },
+    "include_dirs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Include Dirs",
+      "type": "array"
+    },
+    "interfaces": {
+      "items": {
+        "$ref": "#/$defs/IPInterface"
+      },
+      "title": "Interfaces",
+      "type": "array"
+    },
+    "ip": {
+      "$ref": "#/$defs/IPIdentity"
+    },
+    "migrations": {
+      "items": {
+        "$ref": "#/$defs/IPMigration"
+      },
+      "title": "Migrations",
+      "type": "array"
+    },
+    "module": {
+      "description": "Top module of the IP.",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+      "title": "Module",
+      "type": "string"
+    },
+    "parameters": {
+      "items": {
+        "$ref": "#/$defs/IPParameter"
+      },
+      "title": "Parameters",
+      "type": "array"
+    },
+    "ports": {
+      "items": {
+        "$ref": "#/$defs/IPPort"
+      },
+      "title": "Ports",
+      "type": "array"
+    },
+    "required_connections": {
+      "items": {
+        "$ref": "#/$defs/IPRequirement"
+      },
+      "title": "Required Connections",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "ip",
+    "module",
+    "files"
+  ],
+  "title": "socrtl IP manifest",
+  "type": "object"
+}

@@ -1,0 +1,12 @@
+schema_version: "1.0"
+project:
+  name: axi_soc
+  top: axi_soc
+sources:
+  - language: systemverilog
+    files:
+      - rtl/gpu_ip.sv
+      - rtl/noc_ip.sv
+      - rtl/apb_bridge.sv
+      - rtl/apb_periph.sv
+      - rtl/axi_soc.sv

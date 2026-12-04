@@ -1,0 +1,7 @@
+schema_version: "1.0"
+project:
+  name: syntax_error
+  top: top
+sources:
+  - language: systemverilog
+    files: [rtl/top.sv]

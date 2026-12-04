@@ -1,0 +1,3 @@
+schema_version: "1.0"
+ip: {name: broken, version: not-a-version}
+files: [rtl/x.sv]

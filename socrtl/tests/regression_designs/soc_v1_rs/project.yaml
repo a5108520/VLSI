@@ -1,0 +1,17 @@
+schema_version: "1.0"
+project:
+  name: soc_v1_rs
+  top: soc_top
+sources:
+  - language: systemverilog
+    files:
+      - rtl/gpc_top.sv
+      - rtl/gpu_top.sv
+      - rtl/accel_top.sv
+      - rtl/cluster_top.sv
+      - rtl/cpu.sv
+      - rtl/noc.sv
+      - rtl/smmu.sv
+      - rtl/ddr.sv
+      - rtl/pwr_ctl.sv
+      - rtl/soc_top.sv

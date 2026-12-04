@@ -1,0 +1,502 @@
+"""flatten_instance and move_instance: the other two hierarchy moves (extract_hierarchy is in restructure.py).
+
+flatten_instance  soc_top.u_sub (module sub: u_a, u_b)  ->  soc_top: u_a, u_b      the level disappears
+    The instance statement in the parent is replaced by the children's statements (copied from the module's text) and the
+    module's internal nets (renamed <inst>_<net> so they cannot clash). Each child binding names a port of the module -> the
+    expression the parent bound to that port, or an internal net -> its new name. Only STRUCTURAL modules are flattened: no
+    processes or continuous assignments, no generate / array children, no localparams in the copied text (parameters are replaced by
+    the values this instance elaborated with), plain-name / select / constant bindings
+    on both sides. The module itself is left untouched (other instances may still use it).
+
+move_instance     soc_top.u_x  into  soc_top.u_q   ->  soc_top.u_q.u_x               a sibling becomes the new parent
+    The statement moves verbatim into u_q's module (bindings keep their names): every net of the parent the instance uses
+    becomes a new port of u_q's module with the same name (bound .net(net) at u_q), or moves inside when only u_x used it.
+    u_q's module must have one instance; generate / array instances and hierarchical references into u_x are refused.
+
+move_instance_out soc_top.u_q.u_x  ->  soc_top.u_x                                   one level up (inverse of move)
+    The statement moves from u_q's module into the grandparent; every net it names is mapped:
+      * an input port of u_q            -> what the grandparent binds to that port (name / select / constant / open)
+      * an output port of u_q it drives -> the port is removed (only when nothing else in u_q reads it); the instance now
+                                           drives the grandparent's net directly
+      * an output port of u_q it reads  -> the grandparent's net bound to that port (a new net when it was open)
+      * a net only it uses              -> moves up (renamed <q>_<net> if the name is taken)
+      * a net shared with u_q's others  -> u_q gets port <net>_i (it drove it) or <net>_o (it read it) + one assign, and the
+                                           grandparent a net <q>_<net> between the two
+    Parameters of u_q in the statement are replaced by the values u_q elaborated with. Refused: generate / array scopes,
+    modules with several instances, ordered / .name / .* or expression bindings, inout nets, hierarchical references.
+
+Validation proves the new structure and per-port driver / load counts (NOT functional equivalence).
+"""
+
+from __future__ import annotations
+
+import re
+
+from socrtl.services.export_service.boundary import extract_boundary
+
+from .context import PlanContext
+from .models import AddPort, AddSignal, FlattenInstance, MoveInstance, MoveInstanceOut
+from .textutil import line_end, line_start, only_ws_before, rest_of_line_is_trivia, unit_indent
+
+_NAME = re.compile(r"^\s*([A-Za-z_][\w$]*)\s*(\[[^\]]*\])?\s*$")
+_CONST = re.compile(r"^\s*(\d+)?'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+\s*$|^\s*'[01xXzZ]\s*$|^\s*\d+\s*$")
+
+
+def _statement_cut(ctx: PlanContext, region_id: str | None, what: str) -> tuple[str, int, int]:
+    """The byte span that removes a whole statement (and its line when it is alone on it)."""
+    rel, s, e = ctx.span(region_id, what)
+    data = ctx.read(rel)
+    if only_ws_before(data, s) and rest_of_line_is_trivia(data, e):
+        x, y = line_start(data, s), line_end(data, e)
+        y = y + (2 if data[y:y + 2] == b"\r\n" else 1 if data[y:y + 1] == b"\n" else 0)
+        return rel, x, y
+    return rel, s, e + (1 if data[e:e + 1] == b" " else 0)
+
+
+def _hier_refs(ctx: PlanContext, prefix: str) -> list[str]:
+    def under(p: str) -> bool:
+        return p == prefix or p.startswith(prefix + ".")
+    defs_in = {i.definition_id for i in ctx.model.instances if under(i.path)}
+    return [f"{r.endpoint_path} is referenced hierarchically from module {ctx.def_by_id[r.definition_id].name}"
+            for r in ctx.model.references if r.hierarchical and under(r.endpoint_path) and r.definition_id not in defs_in]
+
+
+# ================================================================================================ flatten
+def plan_flatten_instance(ctx: PlanContext, op: FlattenInstance) -> None:
+    X = ctx.inst_by_path.get(op.instance)
+    ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None,
+              f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
+    assert X is not None
+    ctx.check("instance-not-top", f"{X.path} is not the top", X.parent_id is not None, "the top cannot be flattened")
+    ctx.check("instance-plain", f"{X.path} is not in a generate/array scope", "[" not in X.path, "generate / array instances cannot be flattened")
+    P = ctx.inst_by_id[X.parent_id]  # type: ignore[index]
+    pdef = ctx.definition(ctx.def_by_id[P.definition_id].name)
+    n = len(ctx.instances_of(pdef))
+    ctx.check("parent-single-instance", f"module '{pdef.name}' has one instance", n == 1,
+              f"module '{pdef.name}' is instantiated {n} times: the change would apply to all of them")
+    ctx.editable(pdef.id, f"module '{pdef.name}'")
+    M = ctx.definition(ctx.def_by_id[X.definition_id].name)
+    mds = ctx.def_syntax(M)
+
+    # ---- the module must be structural
+    procs = [p for p in ctx.model.processes if p.definition_id == M.id]
+    ctx.check("module-structural", f"module '{M.name}' only instantiates (no logic of its own)", not procs,
+              f"module '{M.name}' has {len(procs)} process(es) / assignment(s): flattening logic is NOT IMPLEMENTED")
+    # parameters: the copied text gets the values THIS instance elaborated with (the compiler resolved them)
+    params = [p.name for p in ctx.model.parameters if p.definition_id == M.id and not p.is_local]
+    locals_ = [p.name for p in ctx.model.parameters if p.definition_id == M.id and p.is_local]
+    missing_p = [n for n in params if n not in X.parameter_values]
+    ctx.check("parameter-values", f"the parameter values of {X.path} are known", not missing_p, f"no resolved value for {missing_p[:4]}")
+    pvals = {n: X.parameter_values[n] for n in params}
+    pre = re.compile(r"(?<![.\w$`])(" + "|".join(map(re.escape, sorted(pvals, key=len, reverse=True))) + r")(?![\w$])") if pvals else None
+    lre = re.compile(r"(?<![.\w$`])(" + "|".join(map(re.escape, locals_)) + r")(?![\w$])") if locals_ else None
+
+    def sub(t: str) -> str:
+        if lre is not None and lre.search(t):
+            ctx.check("no-localparams", f"the copied text of {M.name} uses no localparam", False,
+                      f"'{t.strip()[:60]}' uses a localparam of {M.name}: flattening it is NOT IMPLEMENTED")
+        return pre.sub(lambda m: f"({pvals[m.group(1)]})", t) if pre else t
+    ctx.check("module-no-initializers", f"the nets of '{M.name}' have no initializers",
+              not any(y.has_initializer for d in mds.declarations for y in d.declarators), "declarations with initializers are not moved")
+    kids = sorted((i for i in ctx.model.instances if i.parent_id == X.id), key=lambda i: i.path)
+    ctx.check("has-children", f"{X.path} has child instances", bool(kids), "nothing to flatten (a leaf)")
+    ctx.check("children-plain", "no generate / array children", all("[" not in k.name for k in kids),
+              "generate / array children cannot be flattened")
+    refs = _hier_refs(ctx, X.path)
+    ctx.check("no-hierarchical-references", f"no hierarchical reference points into {X.path}", not refs, "REQUIRES_REVIEW: " + "; ".join(refs[:4]))
+
+    # ---- what the parent binds to each port of the module
+    sx = ctx.instance_syntax(X)
+    ctx.check("one-instance-per-statement", f"{X.path} has its own statement", sx.instances_in_statement == 1, "several instances in one statement")
+    ctx.check("instance-named", f"{X.path} uses named connections", all(i.kind == "named" for i in sx.items),
+              "ordered, .name or .* connections: convert them to named connections first (convert_named)")
+    expr = {x.id: x.text for x in ctx.model.expressions}
+    outer: dict[str, str] = {}
+    for c in ctx.model.port_connections:
+        if c.instance_id == X.id:
+            t = (expr.get(c.expression_id) or "") if c.expression_id else ""
+            ctx.check("outer-binding-simple", f"{X.path}.{c.port_name} is bound to a name, select or constant",
+                      t == "" or bool(_NAME.match(t)) or bool(_CONST.match(t)),
+                      f"bound to '{t}': only names, bit/part selects and constants can be substituted")
+            outer[c.port_name] = t.strip()
+    mports = {p.name for p in ctx.model.ports if p.definition_id == M.id}
+    internal = sorted({y.name for d in mds.declarations for y in d.declarators} - mports)
+    prefix = f"{X.name}_"
+    taken = {i.name for i in ctx.model.instances if i.parent_id == P.id} | {e.name for e in ctx.model.endpoints if e.instance_id == P.id}
+    for nname in internal:
+        ctx.valid_new_name(prefix + nname, taken, "net")
+
+    # ---- rebuild the children's statements with the substituted bindings
+    data_p_rel, _, _ = ctx.span(sx.statement_region_id, "the statement")
+    unit = unit_indent(ctx.read(data_p_rel)).decode()
+    stmts: list[str] = []
+    new_names: dict[str, str] = {}
+    for k in kids:
+        kx = ctx.instance_syntax(k)
+        ctx.check("child-named", f"{k.path} uses named connections", all(i.kind == "named" for i in kx.items),
+                  "ordered, .name or .* connections in the module: convert them first")
+        ctx.check("child-one-per-statement", f"{k.path} has its own statement", kx.instances_in_statement == 1, "several instances in one statement")
+        rel, s, e = ctx.span(kx.statement_region_id, "a child statement")
+        data = ctx.read(rel)
+        edits: list[tuple[int, int, str]] = []
+        for it in kx.items:
+            if it.open_region_id is None or it.close_region_id is None:
+                continue
+            _, a, _ = ctx.span(it.open_region_id, "(")
+            _, b, _ = ctx.span(it.close_region_id, ")")
+            inner = data[a + 1:b].decode("utf-8")
+            if not inner.strip() or _CONST.match(inner):
+                continue
+            m = _NAME.match(inner)
+            ctx.check("child-binding-simple", f"{k.path}.{it.name} is bound to a name, select or constant", m is not None,
+                      f"bound to '{inner.strip()}': expressions inside the module cannot be substituted")
+            assert m is not None
+            nm, sel = m.group(1), m.group(2) or ""
+            if nm in mports:
+                o = outer.get(nm, "")
+                om = _NAME.match(o) if o else None
+                ctx.check("port-substitution", f"'{nm}' of {M.name} can be substituted at {k.path}.{it.name}",
+                          not sel or o == "" or (om is not None and not om.group(2)),
+                          f"{k.path}.{it.name} selects bits of port '{nm}', which {X.path} binds to '{o}' (a select or a constant)")
+                rep = "" if o == "" else (o + sub(sel) if sel else o)
+            elif nm in internal:
+                rep = prefix + nm + sub(sel)
+            else:
+                rep = None
+                ctx.check("child-binding-known", f"'{nm}' is a port or net of {M.name}", False, f"'{nm}' is neither (a parameter or a hierarchical name?)")
+            edits.append((a + 1 - s, b - s, rep or ""))
+        orig = data[s:e].decode("utf-8")
+        # instance name: keep it when free in the parent
+        new = k.name if k.name not in taken else prefix + k.name
+        ctx.valid_new_name(new, taken, "instance")
+        taken.add(new)
+        new_names[k.path] = f"{P.path}.{new}"
+        if new != k.name:
+            _, na, nb = ctx.span(kx.name_region_id, "the instance name")
+            edits.append((na - s, nb - s, new))
+        # parameter values are substituted in the module's own text only, never in what was inserted from the parent
+        text, pos = "", 0
+        for a, b, r_ in sorted(edits):
+            text += sub(orig[pos:a]) + r_
+            pos = b
+        text += sub(orig[pos:])
+        stmts.append(unit + text.strip())
+
+    decls: list[str] = []
+    for d in mds.declarations:
+        rel, s, e = ctx.span(d.statement_region_id, "a declaration")
+        data = ctx.read(rel)
+        first = ctx.span(d.declarators[0].region_id, "a declarator")[1]
+        tprefix = data[s:first].decode("utf-8").strip()
+        for y in d.declarators:
+            if y.name in internal:
+                decls.append(f"{unit}{sub(tprefix)} {prefix}{y.name};")
+    body = "\n".join([f"{unit}// flattened from {X.name} ({M.name})", *decls, *stmts]) + "\n"
+    rel, a, b = _statement_cut(ctx, sx.statement_region_id, "the instance statement")
+    ctx.editable(sx.statement_region_id, f"the instantiation of {X.path}")
+    data = ctx.read(rel)
+    if not (a == line_start(data, a)):
+        body = "\n" + body
+    ctx.add_edit(rel, a, b, body, f"flatten {X.path}")
+    ctx.expectations.append({"kind": "hierarchy_flattened", "parent": P.path, "instance": X.path, "module": M.name, "renamed": new_names})
+    ctx.affected += [P.id, X.id]
+    ctx.notes.append(f"flatten {X.path} ({M.name}): {len(kids)} instance(s) and {len(internal)} net(s) move up into {P.path}")
+    ctx.report_extra.setdefault("hierarchy_flattened", []).append({
+        "parent": P.path, "instance": X.path, "module": M.name, "moved": new_names,
+        "nets": {n: prefix + n for n in internal}, "module_still_used": len(ctx.instances_of(M)) > 1})
+
+
+# ================================================================================================ move
+def plan_move_instance(ctx: PlanContext, op: MoveInstance) -> None:
+    from .operations import plan_add_port, plan_add_signal
+    from .promote import _bind
+    from .restructure import _remove_moved_nets
+
+    X = ctx.inst_by_path.get(op.instance)
+    Q = ctx.inst_by_path.get(op.into)
+    ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None, f"unknown instance '{op.instance}'")
+    ctx.check("target-exists", f"instance '{op.into}' exists", Q is not None, f"unknown instance '{op.into}'")
+    assert X is not None and Q is not None
+    ctx.check("siblings", f"{X.path} and {Q.path} are siblings", X.parent_id is not None and X.parent_id == Q.parent_id and X.id != Q.id,
+              "move into a sibling instance only (same parent); use flatten_instance to move a level up")
+    for i in (X, Q):
+        ctx.check("instance-plain", f"{i.path} is not in a generate/array scope", "[" not in i.path, "generate / array instances cannot be moved")
+    P = ctx.inst_by_id[X.parent_id]  # type: ignore[index]
+    pdef = ctx.definition(ctx.def_by_id[P.definition_id].name)
+    ctx.check("parent-single-instance", f"module '{pdef.name}' has one instance", len(ctx.instances_of(pdef)) == 1,
+              f"module '{pdef.name}' is instantiated several times")
+    qdef = ctx.definition(ctx.def_by_id[Q.definition_id].name)
+    nq = len(ctx.instances_of(qdef))
+    ctx.check("target-single-instance", f"module '{qdef.name}' (of {Q.path}) has one instance", nq == 1,
+              f"module '{qdef.name}' is instantiated {nq} times: every instance would get {X.name}")
+    ctx.editable(pdef.id, f"module '{pdef.name}'")
+    ctx.editable(qdef.id, f"module '{qdef.name}'")
+    refs = _hier_refs(ctx, X.path)
+    ctx.check("no-hierarchical-references", f"no hierarchical reference points into {X.path}", not refs, "REQUIRES_REVIEW: " + "; ".join(refs[:4]))
+    sx = ctx.instance_syntax(X)
+    ctx.check("one-instance-per-statement", f"{X.path} has its own statement", sx.instances_in_statement == 1, "several instances in one statement")
+    ctx.editable(sx.statement_region_id, f"the instantiation of {X.path}")
+    qtaken = {i.name for i in ctx.model.instances if i.parent_id == Q.id} | {e.name for e in ctx.model.endpoints if e.instance_id == Q.id}
+    ctx.check("name-free", f"'{X.name}' is free in {qdef.name}", X.name not in qtaken, f"{qdef.name} already has '{X.name}'")
+
+    b = extract_boundary(ctx.model, [X], {})
+    ctx.check("boundary", "the instance's connections can be carried through ports", not b.blockers, "; ".join(b.blockers[:4]))
+    qconn = {c.port_name: (ctx.expr.get(c.expression_id).text if c.expression_id and ctx.expr.get(c.expression_id) else None)
+             for c in ctx.model.port_connections if c.instance_id == Q.id}
+    new_ports, inner = [], []
+    pend_p = ctx.pending_ports.get(qdef.id, {})
+    pend_s = ctx.pending_signals.get(qdef.id, {})
+    for item in b.items:
+        # an earlier move of THIS plan into the same module already carries the net: reuse it
+        if item.net in pend_s:
+            continue
+        if item.net in pend_p:
+            want = "output" if item.direction == "OUTBOUND" else "inout" if item.direction == "BIDIRECTIONAL" else "input"
+            ctx.check("shared-port-direction", f"'{item.net}' is carried by one port of {qdef.name}",
+                      pend_p[item.net][0] == want or (pend_p[item.net][0] == "output" and want == "input"),
+                      f"'{item.net}' enters {qdef.name} as {pend_p[item.net][0]} for an earlier move but {X.name} drives it: "
+                      "list the instance that drives it first")
+            continue
+        if item.direction == "INTERNAL":
+            ctx.check("net-free", f"'{item.net}' is free in {qdef.name}", item.net not in qtaken, f"{qdef.name} already has a '{item.net}'")
+            plan_add_signal(ctx, AddSignal(module=qdef.name, name=item.net, width=item.width))
+            inner.append(item.net)
+        elif qconn.get(item.net, None) is not None and qconn[item.net].strip() == item.net:  # type: ignore[union-attr]
+            continue  # Q already has a port of that name bound to that net: reuse it
+        else:
+            ctx.check("port-free", f"'{item.net}' is free in {qdef.name}", item.net not in qtaken, f"{qdef.name} already has a '{item.net}'")
+            d = "output" if item.direction == "OUTBOUND" else "inout" if item.direction == "BIDIRECTIONAL" else "input"
+            plan_add_port(ctx, AddPort(module=qdef.name, name=item.net, direction=d, width=item.width))  # type: ignore[arg-type]
+            _bind(ctx, Q, item.net, item.net, f"move {X.name} into {Q.name}: bind {Q.path}.{item.net}")
+            new_ports.append(f"{d} {item.net}")
+    # the statement: out of the parent, verbatim into Q's module before endmodule
+    rel, s, e = ctx.span(sx.statement_region_id, "the instance statement")
+    stmt = ctx.read(rel)[s:e].decode("utf-8")
+    crel, ca, cb = _statement_cut(ctx, sx.statement_region_id, "the instance statement")
+    ctx.add_edit(crel, ca, cb, "", f"move {X.name} into {Q.name}")
+    qds = ctx.dsyntax[qdef.id]
+    ctx.editable(qds.endmodule_region_id, f"the end of module '{qdef.name}'")
+    qrel, qs, _ = ctx.span(qds.endmodule_region_id, "endmodule")
+    qdata = ctx.read(qrel)
+    at = line_start(qdata, qs) if only_ws_before(qdata, qs) else qs
+    ctx.add_edit(qrel, at, at, f"{unit_indent(qdata).decode()}{stmt.strip()}\n", f"{X.name} moved here from {P.path}")
+    removed, _ = _remove_moved_nets(ctx, pdef, inner, [sx.statement_region_id])
+    ctx.expectations.append({"kind": "hierarchy_moved", "parent": P.path, "instance": X.path, "into": Q.path})
+    ctx.affected += [P.id, Q.id, X.id]
+    ctx.notes.append(f"move {X.path} into {Q.path} ({qdef.name}): {len(new_ports)} new port(s), {len(inner)} net(s) move inside")
+    ctx.report_extra.setdefault("hierarchy_moved", []).append({
+        "instance": X.path, "into": Q.path, "new_path": f"{Q.path}.{X.name}", "ports_added": new_ports, "nets_moved": inner,
+        "nets_removed_from_parent": removed})
+
+
+
+# ================================================================================================ move out (one level up)
+def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
+    from socrtl.model.schema import PortDirection
+
+    from .operations import plan_add_port, plan_add_signal
+    from .promote import _add_assign, _bind
+    from .restructure import _remove_moved_nets
+
+    X = ctx.inst_by_path.get(op.instance)
+    ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None,
+              f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
+    assert X is not None
+    Q = ctx.inst_by_id.get(X.parent_id) if X.parent_id else None
+    ctx.check("has-parent", f"{X.path} has a parent instance", Q is not None, "the top cannot be moved")
+    assert Q is not None
+    ctx.check("parent-not-top", f"{Q.path} is not the top", Q.parent_id is not None,
+              f"{X.path} is already a child of the top: there is no level above")
+    G = ctx.inst_by_id[Q.parent_id]  # type: ignore[index]
+    for i in (X, Q):
+        ctx.check("instance-plain", f"{i.path} is not in a generate/array scope", "[" not in i.path[len(G.path):],
+                  "generate / array instances cannot be moved")
+    qdef = ctx.definition(ctx.def_by_id[Q.definition_id].name)
+    gdef = ctx.definition(ctx.def_by_id[G.definition_id].name)
+    for d in (qdef, gdef):
+        n = len(ctx.instances_of(d))
+        ctx.check("single-instance", f"module '{d.name}' has one instance", n == 1,
+                  f"module '{d.name}' is instantiated {n} times: the change would apply to all of them")
+        ctx.editable(d.id, f"module '{d.name}'")
+    refs = _hier_refs(ctx, X.path)
+    ctx.check("no-hierarchical-references", f"no hierarchical reference points into {X.path}", not refs, "REQUIRES_REVIEW: " + "; ".join(refs[:4]))
+    sx = ctx.instance_syntax(X)
+    ctx.check("one-instance-per-statement", f"{X.path} has its own statement", sx.instances_in_statement == 1, "several instances in one statement")
+    ctx.check("instance-named", f"{X.path} uses named connections", all(i.kind == "named" for i in sx.items),
+              "ordered, .name or .* connections: convert them to named connections first (convert_named)")
+    ctx.editable(sx.statement_region_id, f"the instantiation of {X.path}")
+    gtaken = {i.name for i in ctx.model.instances if i.parent_id == G.id} | {e.name for e in ctx.model.endpoints if e.instance_id == G.id}
+    ctx.check("name-free", f"'{X.name}' is free in {gdef.name}", X.name not in gtaken, f"{gdef.name} already has '{X.name}'")
+
+    b = extract_boundary(ctx.model, [X], {})
+    ctx.check("boundary", "the instance's connections can be mapped", not b.blockers, "; ".join(b.blockers[:4]))
+    ep_by_path = {e.path: e for e in ctx.model.endpoints}
+    outer = {c.port_name: ((ctx.expr.get(c.expression_id).text or "").strip() if c.expression_id and ctx.expr.get(c.expression_id) else "")
+             for c in ctx.model.port_connections if c.instance_id == Q.id}
+    qports = {p.name: p for p in ctx.model.ports if p.definition_id == qdef.id}
+    qds = ctx.def_syntax(qdef)
+    rename: dict[str, str] = {}
+    moved: list[str] = []
+    new_ports: list[str] = []
+    removed_ports: list[str] = []
+    new_nets: list[str] = []
+    port_rm: list[int] = []   # header port items of Q that go (removed together: adjacent items share commas)
+    bind_rm: list[int] = []   # their bindings at Q
+
+    def g_net(base: str, width: int) -> str:
+        name = base if base not in gtaken else f"{Q.name}_{base}"
+        ctx.valid_new_name(name, gtaken, "net")
+        gtaken.add(name)
+        plan_add_signal(ctx, AddSignal(module=gdef.name, name=name, width=width))
+        new_nets.append(name)
+        return name
+
+    for item in b.items:
+        n = item.net
+        users = [u for u in item.external_users if not u.startswith("port ")]
+        drives = any((ep_by_path.get(p) is not None and ep_by_path[p].direction == PortDirection.OUTPUT) for p in item.pins)
+        ctx.check("not-inout", f"'{n}' is not an inout connection", item.direction != "BIDIRECTIONAL", "inout nets are NOT IMPLEMENTED for move out")
+        if n in qports:
+            o = outer.get(n, "")
+            ctx.check("outer-binding-simple", f"{Q.path}.{n} is bound to a name, select or constant (or open)",
+                      o == "" or bool(_NAME.match(o)) or bool(_CONST.match(o)),
+                      f"bound to '{o}': only names, bit/part selects and constants can be carried")
+            pdir = qports[n].direction
+            if pdir == PortDirection.INPUT:
+                rename[n] = o
+            elif pdir == PortDirection.OUTPUT and drives:
+                ctx.check("port-only-driver", f"nothing else in {qdef.name} reads output port '{n}'", not users,
+                          f"{', '.join(users[:3])} also read{'s' if len(users) == 1 else ''} '{n}': move them too, or keep {X.name} inside")
+                ctx.check("ansi-ports", f"module '{qdef.name}' has an ANSI port list", qds.ports_style == "ansi", "non-ANSI port lists: NOT IMPLEMENTED here")
+                om = _NAME.match(o) if o else None
+                ctx.check("outer-plain", f"{Q.path}.{n} is bound to a plain net (or open)", o == "" or (om is not None and not om.group(2)),
+                          f"bound to '{o}': {X.name} cannot drive a select / constant directly")
+                rename[n] = o if o else g_net(n, item.width)
+                names = [p.name for p in qds.port_items]
+                ctx.editable(qds.port_items[names.index(n)].item_region_id, f"port '{n}' of {qdef.name}")
+                port_rm.append(names.index(n))
+                qsx = ctx.instance_syntax(Q)
+                bind_rm += [k for k, it in enumerate(qsx.items) if it.name == n and it.kind in ("named", "implicit_named")]
+                removed_ports.append(n)
+            elif pdir == PortDirection.OUTPUT:  # driven inside Q, X reads it
+                if o and _NAME.match(o) and not _NAME.match(o).group(2):  # type: ignore[union-attr]
+                    rename[n] = o
+                else:
+                    ctx.check("outer-open-or-plain", f"{Q.path}.{n} is open or a plain net", o == "", f"bound to '{o}'")
+                    net = g_net(n, item.width)
+                    _bind(ctx, Q, n, net, f"move {X.name} out: bind {Q.path}.{n} to new net {net}")
+                    rename[n] = net
+            else:
+                ctx.check("port-direction", f"port '{n}' is an input or output", False, "inout / interface ports are NOT IMPLEMENTED")
+        elif not users:  # only X uses the net: it moves up
+            rename[n] = g_net(n, item.width)
+            moved.append(n)
+        else:  # shared with the rest of Q: a port on Q carries it
+            net = g_net(f"{Q.name}_{n}" if f"{Q.name}_{n}" not in gtaken else n, item.width)
+            if drives:
+                pn = f"{n}_i"
+                plan_add_port(ctx, AddPort(module=qdef.name, name=pn, direction="input", width=item.width))
+                _add_assign(ctx, qdef, n, pn, f"{n} is now driven from outside {qdef.name} (by {X.name})")
+            else:
+                pn = f"{n}_o"
+                plan_add_port(ctx, AddPort(module=qdef.name, name=pn, direction="output", width=item.width))
+                _add_assign(ctx, qdef, pn, n, f"{X.name} reads {n} from outside {qdef.name}")
+            _bind(ctx, Q, pn, net, f"move {X.name} out: bind {Q.path}.{pn}")
+            new_ports.append(f"{'input' if drives else 'output'} {pn}")
+            rename[n] = net
+
+    if port_rm:
+        _remove_items(ctx, [p.item_region_id for p in qds.port_items], port_rm, f"remove port(s) of {qdef.name}: {X.name} drives them from {gdef.name}")
+    if bind_rm:
+        ctx.editable(Q.id, f"instance '{Q.path}'")
+        _remove_items(ctx, [it.item_region_id for it in ctx.instance_syntax(Q).items], bind_rm, f"remove the matching connections at {Q.path}")
+
+    # ---- parameters of Q used in the statement: Q's elaborated values
+    params = [p.name for p in ctx.model.parameters if p.definition_id == qdef.id and not p.is_local]
+    locals_ = [p.name for p in ctx.model.parameters if p.definition_id == qdef.id and p.is_local]
+    pvals = {k: Q.parameter_values[k] for k in params if k in Q.parameter_values}
+    pre = re.compile(r"(?<![.\w$`])(" + "|".join(map(re.escape, sorted(pvals, key=len, reverse=True))) + r")(?![\w$])") if pvals else None
+    lre = re.compile(r"(?<![.\w$`])(" + "|".join(map(re.escape, locals_)) + r")(?![\w$])") if locals_ else None
+
+    def sub(t: str) -> str:
+        if lre is not None and lre.search(t):
+            ctx.check("no-localparams", f"the statement of {X.name} uses no localparam of {qdef.name}", False,
+                      f"'{t.strip()[:60]}' uses a localparam of {qdef.name}: NOT IMPLEMENTED")
+        return pre.sub(lambda m: f"({pvals[m.group(1)]})", t) if pre else t
+
+    rel, s, e = ctx.span(sx.statement_region_id, "the instance statement")
+    data = ctx.read(rel)
+    edits: list[tuple[int, int, str]] = []
+    for it in sx.items:
+        if it.open_region_id is None or it.close_region_id is None:
+            continue
+        _, a, _ = ctx.span(it.open_region_id, "(")
+        _, bb, _ = ctx.span(it.close_region_id, ")")
+        inner = data[a + 1:bb].decode("utf-8")
+        if not inner.strip() or _CONST.match(inner):
+            continue
+        m = _NAME.match(inner)
+        ctx.check("binding-simple", f"{X.path}.{it.name} is bound to a name, select or constant", m is not None,
+                  f"bound to '{inner.strip()}': expression bindings cannot be carried out of the module")
+        if m is None:
+            continue
+        nm, sel = m.group(1), m.group(2) or ""
+        if nm not in rename:
+            ctx.check("binding-known", f"'{nm}' is a net or port of {qdef.name}", nm in pvals, f"'{nm}' is unknown here")
+            edits.append((a + 1 - s, bb - s, sub(inner.strip())))
+            continue
+        rep = rename[nm]
+        rm = _NAME.match(rep) if rep else None
+        ctx.check("select-carry", f"{X.path}.{it.name}: the selected bits can be carried", not sel or rep == "" or (rm is not None and not rm.group(2)),
+                  f"selects bits of '{nm}', which maps to '{rep}' (a select or a constant)")
+        edits.append((a + 1 - s, bb - s, "" if rep == "" else rep + sub(sel)))
+    orig = data[s:e].decode("utf-8")
+    text, pos = "", 0
+    for a, bb, r_ in sorted(edits):
+        text += sub(orig[pos:a]) + r_
+        pos = bb
+    text += sub(orig[pos:])
+
+    crel, ca, cb = _statement_cut(ctx, sx.statement_region_id, "the instance statement")
+    ctx.add_edit(crel, ca, cb, "", f"move {X.name} out of {Q.name}")
+    gds = ctx.dsyntax[gdef.id]
+    ctx.editable(gds.endmodule_region_id, f"the end of module '{gdef.name}'")
+    grel, gs, _ = ctx.span(gds.endmodule_region_id, "endmodule")
+    gdata = ctx.read(grel)
+    at = line_start(gdata, gs) if only_ws_before(gdata, gs) else gs
+    ctx.add_edit(grel, at, at, f"{unit_indent(gdata).decode()}{text.strip()}\n", f"{X.name} moved here from {Q.path}")
+    removed, _ = _remove_moved_nets(ctx, qdef, moved, [sx.statement_region_id])
+    ctx.expectations.append({"kind": "hierarchy_moved", "parent": Q.path, "instance": X.path, "into": G.path})
+    ctx.affected += [G.id, Q.id, X.id]
+    ctx.notes.append(f"move {X.path} out of {Q.path} into {G.path}: {len(new_ports)} new port(s) on {qdef.name}, "
+                     f"{len(removed_ports)} port(s) removed, {len(new_nets)} new net(s) in {gdef.name}")
+    ctx.report_extra.setdefault("hierarchy_moved", []).append({
+        "instance": X.path, "into": G.path, "new_path": f"{G.path}.{X.name}", "ports_added": new_ports,
+        "ports_removed": removed_ports, "nets_added": new_nets, "nets_moved": moved, "nets_removed_from_parent": removed})
+
+
+
+def _remove_items(ctx: PlanContext, regions: list[str | None], idxs: list[int], reason: str) -> None:
+    """Remove several items of one comma-separated list (ports of a header, connections of an instance) in ONE pass:
+    each run of adjacent removed items is cut together with its commas, so the edits never overlap."""
+    from .operations import _items_spans
+
+    spans = _items_spans(ctx, regions, "a list item")
+    rel = spans[0][0]
+    rm = sorted(set(idxs))
+    keep = [k for k in range(len(spans)) if k not in rm]
+    if not keep:
+        ctx.add_edit(rel, spans[0][1], spans[-1][2], "", reason)
+        return
+    runs: list[list[int]] = []
+    for k in rm:
+        if runs and runs[-1][-1] == k - 1:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    for run in runs:
+        nxt = run[-1] + 1
+        if nxt < len(spans):          # cut up to the next kept item: the items, their commas and the line breaks go
+            ctx.add_edit(rel, spans[run[0]][1], spans[nxt][1], "", reason)
+        else:                         # a run at the end: the comma after the last kept item goes instead
+            ctx.add_edit(rel, spans[run[0] - 1][2], spans[run[-1]][2], "", reason)

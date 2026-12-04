@@ -1,0 +1,9 @@
+schema_version: "1.0"
+project:
+  name: mixed_soc
+  top: msoc_top
+sources:
+  - language: vhdl
+    files: [rtl/soc_types.vhd, rtl/uart_tx.vhd, rtl/fifo_sync.vhd, rtl/mux4.vhd]
+  - language: systemverilog
+    files: [rtl/crc_lane.sv, rtl/cfg_regs.sv, rtl/msoc_top.sv]

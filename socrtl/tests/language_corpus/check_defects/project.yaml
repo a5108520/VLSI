@@ -1,0 +1,7 @@
+schema_version: "1.0"
+project:
+  name: check_defects
+  top: top
+sources:
+  - language: systemverilog
+    files: [rtl/top.sv]

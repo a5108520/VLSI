@@ -1,0 +1,353 @@
+"""SQLite snapshot store.
+
+Snapshots are immutable: ``save`` inserts a complete snapshot in one
+transaction and seals it; the database itself (triggers) refuses any later
+UPDATE/DELETE or INSERT into a sealed snapshot. Saving a model whose snapshot
+ID already exists is a no-op (same ID == same inputs == same content).
+
+NOTE: use a local disk for the database. SQLite file locking is unreliable on
+network shares (SMB/NFS), and WAL mode is deliberately NOT enabled for that
+reason.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from socrtl.model.schema.design_model import DesignModel
+from socrtl.model.schema.entities import (
+    CheckFinding,
+    Compilation,
+    ConnectivityEdge,
+    DataType,
+    Definition,
+    DefinitionSyntax,
+    Diagnostic,
+    Endpoint,
+    EndpointConnectivitySummary,
+    Expression,
+    ExpressionOperand,
+    Instance,
+    InstanceParameter,
+    InstanceSyntax,
+    InterfaceGroup,
+    Parameter,
+    Port,
+    PortConnection,
+    Process,
+    Project,
+    Reference,
+    Signal,
+    SourceFile,
+    SourceRegion,
+)
+
+SCHEMA_VERSION = 8
+
+
+class StoreError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class _Table:
+    name: str
+    attr: str  # DesignModel field
+    cls: type[BaseModel]
+    columns: tuple[tuple[str, str], ...]  # (sql column, entity attribute)
+    id_attr: str = "id"
+    where: str | None = None  # restricts which rows of a shared table this entry loads
+
+
+# Insert order only matters for readability: all FKs are deferred.
+TABLES: tuple[_Table, ...] = (
+    _Table("source_files", "files", SourceFile,
+           (("path", "path"), ("rel_path", "rel_path"), ("sha256", "sha256"), ("origin", "origin"))),
+    _Table("source_regions", "regions", SourceRegion,
+           (("file_id", "file_id"), ("start_byte", "start_byte"), ("end_byte", "end_byte"),
+            ("origin", "origin"))),
+    _Table("definitions", "definitions", Definition,
+           (("name", "name"), ("kind", "kind"), ("region_id", "region_id"))),
+    _Table("ports", "ports", Port,
+           (("definition_id", "definition_id"), ("name", "name"), ("direction", "direction"),
+            ("idx", "index"), ("region_id", "region_id"))),
+    _Table("parameters", "parameters", Parameter,
+           (("definition_id", "definition_id"), ("name", "name"), ("region_id", "region_id"))),
+    _Table("signals", "signals", Signal,
+           (("definition_id", "definition_id"), ("name", "name"), ("kind", "kind"),
+            ("port_id", "port_id"), ("region_id", "region_id"))),
+    _Table("processes", "processes", Process,
+           (("definition_id", "definition_id"), ("kind", "kind"), ("region_id", "region_id"))),
+    _Table("instances", "instances", Instance,
+           (("path", "path"), ("parent_id", "parent_id"), ("definition_id", "definition_id"),
+            ("is_top", "is_top"), ("region_id", "region_id"))),
+    _Table("definition_syntax", "definition_syntax", DefinitionSyntax,
+           (("definition_id", "definition_id"), ("ports_style", "ports_style"))),
+    _Table("endpoint_references", "references", Reference,
+           (("definition_id", "definition_id"), ("target_definition_id", "target_definition_id"),
+            ("target_name", "target_name"), ("region_id", "region_id"), ("hierarchical", "hierarchical"))),
+    _Table("instance_syntax", "instance_syntax", InstanceSyntax,
+           (("instance_id", "instance_id"), ("statement_region_id", "statement_region_id"),
+            ("instances_in_statement", "instances_in_statement"))),
+    _Table("expressions", "expressions", Expression,
+           (("kind", "kind"), ("text", "text"), ("region_id", "region_id"),
+            ("owner_id", "owner_id"), ("role", "role"), ("endpoint_id", "endpoint_id"),
+            ("width", "width"))),
+    _Table("expression_operands", "expression_operands", ExpressionOperand,
+           (("expression_id", "expression_id"), ("ordinal", "ordinal"),
+            ("operand_id", "operand_id"))),
+    _Table("port_connections", "port_connections", PortConnection,
+           (("instance_id", "instance_id"), ("port_name", "port_name"), ("port_id", "port_id"),
+            ("expression_id", "expression_id"), ("region_id", "region_id"))),
+    _Table("data_types", "data_types", DataType,
+           (("text", "text"), ("width", "width"), ("signed", "signed"))),
+    _Table("instance_parameters", "instance_parameters", InstanceParameter,
+           (("instance_id", "instance_id"), ("name", "name"), ("value", "value"))),
+    _Table("endpoints", "endpoints", Endpoint,
+           (("instance_id", "instance_id"), ("kind", "kind"), ("name", "name"), ("path", "path"),
+            ("direction", "direction"), ("data_type_id", "data_type_id"), ("width", "width"),
+            ("region_id", "region_id"))),
+    _Table("connectivity_edges", "edges", ConnectivityEdge,
+           (("kind", "kind"), ("layer", "layer"), ("source_id", "source_id"),
+            ("source_lsb", "source_lsb"), ("target_id", "target_id"),
+            ("target_lsb", "target_lsb"), ("width", "width"),
+            ("target_width", "target_width"), ("mapping", "mapping"),
+            ("binding_id", "binding_id"), ("region_id", "region_id")),
+           where="layer = 'HIERARCHICAL'"),
+    _Table("connectivity_edges", "resolved_edges", ConnectivityEdge,
+           (("kind", "kind"), ("layer", "layer"), ("source_id", "source_id"),
+            ("source_lsb", "source_lsb"), ("target_id", "target_id"),
+            ("target_lsb", "target_lsb"), ("width", "width"),
+            ("target_width", "target_width"), ("mapping", "mapping"),
+            ("binding_id", "binding_id"), ("region_id", "region_id")),
+           where="layer = 'RESOLVED'"),
+    _Table("endpoint_connectivity_summary", "endpoint_summaries", EndpointConnectivitySummary,
+           (("width", "width"), ("in_edges", "in_edges"), ("out_edges", "out_edges"),
+            ("has_unknown_in", "has_unknown_in"), ("has_const_in", "has_const_in"),
+            ("fully_driven", "fully_driven")), id_attr="endpoint_id"),
+    _Table("interface_groups", "interface_groups", InterfaceGroup,
+           (("instance_id", "instance_id"), ("name", "name"), ("kind", "kind"),
+            ("protocol", "protocol"), ("role", "role"), ("source", "source"))),
+    _Table("check_findings", "check_findings", CheckFinding,
+           (("check_id", "check_id"), ("severity", "severity"), ("category", "category"),
+            ("instance_id", "instance_id"), ("endpoint_id", "endpoint_id"),
+            ("region_id", "region_id"), ("fingerprint", "fingerprint"))),
+    _Table("diagnostics", "diagnostics", Diagnostic,
+           (("severity", "severity"), ("stage", "stage"), ("code", "code"),
+            ("region_id", "region_id"))),
+)
+
+
+def _trigger_ddl() -> str:
+    parts = [
+        # snapshots: insert unsealed only; the sole legal UPDATE is sealed 0->1.
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshots_ins BEFORE INSERT ON snapshots "
+        "WHEN NEW.sealed != 0 BEGIN SELECT RAISE(ABORT, 'snapshots must be inserted unsealed'); END;",
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshots_upd BEFORE UPDATE ON snapshots "
+        "WHEN NOT (OLD.sealed = 0 AND NEW.sealed = 1 AND OLD.snapshot_id = NEW.snapshot_id "
+        "AND OLD.data = NEW.data) "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshots_del BEFORE DELETE ON snapshots "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+    ]
+    for t in TABLES:
+        parts += [
+            f"CREATE TRIGGER IF NOT EXISTS trg_{t.name}_ins BEFORE INSERT ON {t.name} "
+            f"WHEN EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = NEW.snapshot_id "
+            f"AND sealed = 1) BEGIN SELECT RAISE(ABORT, 'snapshot is sealed'); END;",
+            f"CREATE TRIGGER IF NOT EXISTS trg_{t.name}_upd BEFORE UPDATE ON {t.name} "
+            f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+            f"CREATE TRIGGER IF NOT EXISTS trg_{t.name}_del BEFORE DELETE ON {t.name} "
+            f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+        ]
+    return "\n".join(parts)
+
+
+def _sql_value(v: Any) -> Any:
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, str):
+        return str(v)  # plain str, not a StrEnum
+    return v
+
+
+@dataclass(frozen=True)
+class SaveResult:
+    snapshot_id: str
+    created: bool
+
+
+class SnapshotStore:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        if str(self.path) != ":memory:":
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.path), isolation_level=None)
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._init_schema()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> SnapshotStore:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
+
+    def _init_schema(self) -> None:
+        ver = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if ver not in (0, 1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
+            raise StoreError(f"database schema version {ver} unsupported (expected {SCHEMA_VERSION})")
+        rebuilt: list[str] = []
+        if ver in (1, 2):
+            rebuilt = self._prepare_migration(ver)  # v3 -> v4 only adds a table
+        ddl = resources.files("socrtl.model.persistence").joinpath("schema.sql").read_text("utf-8")
+        self._conn.executescript(ddl)
+        for table in rebuilt:
+            self._finish_rebuild(table)
+        self._conn.executescript(_trigger_ddl())
+
+    def _prepare_migration(self, ver: int) -> list[str]:
+        """Older databases: tables whose shape changed are renamed aside, recreated by the
+        new schema, then their rows copied back (see ``_finish_rebuild``). Existing
+        snapshots stay readable; they simply lack the newer facts."""
+        c = self._conn
+        if ver == 1:
+            # v1 connectivity_edges was never populated; replacing it loses nothing.
+            n = c.execute("SELECT COUNT(*) FROM connectivity_edges").fetchone()[0]
+            if n:
+                raise StoreError("cannot migrate: v1 connectivity_edges unexpectedly contains rows")
+            c.execute("DROP TABLE connectivity_edges")
+            tables = ["expressions"]
+        else:
+            tables = ["expressions", "connectivity_edges"]
+        for t in tables:
+            c.execute(f"ALTER TABLE {t} RENAME TO {t}__old")
+            for (name,) in c.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? "
+                    "AND sql IS NOT NULL", (f"{t}__old",)).fetchall():
+                c.execute(f'DROP INDEX "{name}"')
+        return tables
+
+    def _finish_rebuild(self, table: str) -> None:
+        c = self._conn
+        old_cols = [r[1] for r in c.execute(f"PRAGMA table_info({table}__old)")]
+        new_cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        common = ", ".join(x for x in old_cols if x in new_cols)
+        c.execute(f"INSERT INTO {table} ({common}) SELECT {common} FROM {table}__old")
+        c.execute(f"DROP TABLE {table}__old")
+
+    # ------------------------------------------------------------------ write
+    def save(self, model: DesignModel) -> SaveResult:
+        sid = model.snapshot_id
+        c = self._conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            row = c.execute("SELECT sealed FROM snapshots WHERE snapshot_id = ?", (sid,)).fetchone()
+            if row is not None:
+                c.execute("INSERT INTO compile_log (snapshot_id) VALUES (?)", (sid,))
+                c.execute("COMMIT")
+                return SaveResult(sid, created=False)
+            comp = model.compilation
+            c.execute(
+                "INSERT INTO snapshots (snapshot_id, status, project_name, top, tool_version, "
+                "input_hash, created_at, sealed, data) VALUES (?,?,?,?,?,?,?,0,?)",
+                (sid, str(comp.status), model.project.name, model.project.top, comp.tool_version,
+                 comp.input_hash, comp.created_at,
+                 json.dumps({"project": model.project.model_dump(mode="json"),
+                             "compilation": comp.model_dump(mode="json")}, sort_keys=True)))
+            for t in TABLES:
+                cols = ["snapshot_id", "id", *[c_ for c_, _ in t.columns], "data"]
+                sql = (f"INSERT INTO {t.name} ({', '.join(cols)}) "
+                       f"VALUES ({', '.join('?' * len(cols))})")
+                rows = [
+                    (sid, getattr(e, t.id_attr), *[_sql_value(getattr(e, a)) for _, a in t.columns],
+                     e.model_dump_json())
+                    for e in getattr(model, t.attr)
+                ]
+                c.executemany(sql, rows)
+            c.execute("UPDATE snapshots SET sealed = 1 WHERE snapshot_id = ?", (sid,))
+            c.execute("INSERT INTO compile_log (snapshot_id) VALUES (?)", (sid,))
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+        return SaveResult(sid, created=True)
+
+    # ------------------------------------------------------------------- read
+    def exists(self, snapshot_id: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM snapshots WHERE snapshot_id = ? AND sealed = 1", (snapshot_id,)
+        ).fetchone() is not None
+
+    def latest_snapshot_id(self) -> str | None:
+        """The snapshot the most recent compile produced (a reused snapshot counts: the tree may have
+        been restored to an older state). Databases without a compile log fall back to creation order."""
+        row = self._conn.execute(
+            "SELECT l.snapshot_id FROM compile_log l JOIN snapshots s ON s.snapshot_id = l.snapshot_id "
+            "WHERE s.sealed = 1 ORDER BY l.seq DESC LIMIT 1").fetchone()
+        if row:
+            return row[0]
+        row = self._conn.execute(
+            "SELECT snapshot_id FROM snapshots WHERE sealed = 1 "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1").fetchone()
+        return row[0] if row else None
+
+    # ------------------------------------------------------------------ named artifacts (selection sets, export plans)
+    def put_artifact(self, kind: str, name: str, body: dict[str, Any], snapshot_id: str | None = None) -> None:
+        import datetime
+        self._conn.execute(
+            "INSERT OR REPLACE INTO artifacts (kind, name, snapshot_id, created, body) VALUES (?,?,?,?,?)",
+            (kind, name, snapshot_id, datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+             json.dumps(body, sort_keys=True)))
+
+    def get_artifact(self, kind: str, name: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT body FROM artifacts WHERE kind=? AND name=?", (kind, name)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def list_artifacts(self, kind: str) -> list[dict[str, Any]]:
+        return [{"name": n, "snapshot_id": s, "created": c, **json.loads(b)}
+                for n, s, c, b in self._conn.execute(
+                    "SELECT name, snapshot_id, created, body FROM artifacts WHERE kind=? ORDER BY name", (kind,))]
+
+    def delete_artifact(self, kind: str, name: str) -> bool:
+        return self._conn.execute("DELETE FROM artifacts WHERE kind=? AND name=?", (kind, name)).rowcount > 0
+
+    def list_snapshots(self) -> list[dict[str, str]]:
+        cur = self._conn.execute(
+            "SELECT snapshot_id, status, project_name, top, created_at FROM snapshots "
+            "WHERE sealed = 1 ORDER BY created_at, rowid")
+        keys = ("snapshot_id", "status", "project_name", "top", "created_at")
+        return [dict(zip(keys, r, strict=True)) for r in cur.fetchall()]
+
+    def load(self, snapshot_id: str) -> DesignModel:
+        row = self._conn.execute(
+            "SELECT data FROM snapshots WHERE snapshot_id = ? AND sealed = 1", (snapshot_id,)
+        ).fetchone()
+        if row is None:
+            raise StoreError(f"unknown snapshot: {snapshot_id}")
+        head = json.loads(row[0])
+        fields: dict[str, Any] = {
+            "project": Project.model_validate(head["project"]),
+            "compilation": Compilation.model_validate(head["compilation"]),
+        }
+        for t in TABLES:
+            extra = f" AND {t.where}" if t.where else ""
+            rows = self._conn.execute(
+                f"SELECT data FROM {t.name} WHERE snapshot_id = ?{extra} ORDER BY id", (snapshot_id,)
+            ).fetchall()
+            fields[t.attr] = tuple(t.cls.model_validate_json(r[0]) for r in rows)
+        return DesignModel(**fields)

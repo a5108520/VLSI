@@ -1,0 +1,521 @@
+# HDLBOX / socrtl (SoC Builder)
+
+Compiler-backed RTL design **query**, **check** and **safe semantic edit** platform. Slang (pyslang)
+compiles SystemVerilog/Verilog into a normalized, immutable design snapshot; everything else (queries,
+checks, GUI, edits) works on that model. **You never send raw RTL**: edits are semantic operations that
+become a reviewed, validated patch. Nothing touches your files until you run `apply --yes`.
+
+Phases A-N are implemented and tested. Details, phase table and the NOT IMPLEMENTED list:
+[docs/SOC_BUILDER.md](docs/SOC_BUILDER.md). Connectivity model: [docs/PHASE_A.md](docs/PHASE_A.md).
+
+> **Keeping this file true:** every change that adds or alters a command, option, default, rule or limit
+> must update this README in the same change. `test_readme.py` fails if a CLI command is not mentioned here.
+
+## Install and activate
+
+```bash
+bash install.sh                  # creates .tools/venv, installs the package with the [dev,api] extras
+                                 # + VHDL: tries the GHDL `pyghdl` wheels (6.1.0, 6.0.0, 5.1.1) and keeps one only if libghdl loads on this
+                                 #   host (old glibc: see the VHDL section). SKIP_VHDL=1 / PYGHDL_WHEEL=<wheel> / SKIP_TESTS=1 are supported.
+```
+
+Python 3.12+ is required (developed on 3.12/3.13; a proxy may be needed for pip).
+**Activate in every new terminal with `source` (never `bash activate.sh`: a child shell cannot
+change your terminal):**
+
+| Your shell | Command | Result |
+|---|---|---|
+| bash | `source /path/to/HDL_BOX/activate.sh` | venv + `socbuilder` / `socrtl` aliases + `bin/` on PATH |
+| csh / tcsh | `source /path/to/HDL_BOX/activate.csh` (use the full path) | same (less tested than bash) |
+| any, no activation | `/path/to/HDL_BOX/bin/socbuilder ...` | the launcher runs the repo venv directly |
+
+csh users who find activation fiddly can run `bash` first, or put `if ( $?prompt ) exec bash` in `~/.cshrc`.
+`socbuilder` and `socrtl` are the same program. The alias goes through `python -m`, so a `noexec` mount
+cannot cause "Permission denied". Scripts must keep LF line endings (a CRLF file breaks csh and bash).
+
+## Project folder and filelists
+
+`socbuilder project new my_soc --top soc_top` creates:
+
+```
+my_soc/
+  project.yaml        top, sources (a filelist), defines, ip: {catalogs: [catalog], manifests: [...]}
+  filelists/rtl.f     the source list: edit it like any simulator filelist
+  rtl/                your RTL
+  catalog/            this project's own IP catalog: `socbuilder ip add <ip-dir>` puts IPs here
+  ip/                 IP that `edit add-ip` copied into the design: <name>/<version>/ (do not edit by hand)
+  README.md
+```
+
+Already have a simulator list? `socbuilder project init sim.f --top soc_top` writes a `project.yaml` that
+*references* it (nothing is copied). Work from the project folder: the database goes to `./.socrtl`.
+
+**Filelists** (`filelist:` in a `sources` group) are VCS / xrun / Questa style:
+
+| In the `.f` | Meaning |
+|---|---|
+| `file.sv`, `"dir with space/f.sv"`, `$VAR/f.sv` | sources (env vars expanded; undefined = error) |
+| `+incdir+a+b`, `-incdir a`, `-I a` | include directories |
+| `+define+A=1+B`, `-define A=1`, `-D A=1` | defines |
+| `-f other.f` / `-F other.f` | nested list; relative paths from the project root / from that list |
+| `-y dir`, `+libext+.v+.sv`, `-v file` | library search: a module that is instantiated but not defined is found as `dir/<module><ext>` or in a `-v` file; only needed files are compiled, transitively; they are read-only for edits |
+| `-makelib NAME` ... `-endlib`, `-work NAME` | library assignment |
+| `//`, `#`, `/* ... */` | comments (a line starting `//host/share` is a UNC path) |
+
+Simulator-only options (`-sv`, `-full64`, `-timescale`, `-access`, `-debug_access+x`, `-l`, `-top`, `+vcs+...`,
+`+nowarn...`, ...) are **ignored and listed** as `note:` lines by `compile` (and in `--json` as `notes`);
+anything else is an error with file and line, so a filelist is never half-understood.
+`project.yaml` can also say `library_dirs`, `library_files`, `library_exts` directly.
+
+**Growing the IP catalog.** `socbuilder ip import rtl/uart.sv --module uart_top --name uart --version 1.0.0
+--catalog catalog` makes an IP from RTL you already have: ports with roles (clock/reset/dft/interrupt),
+parameters and defaults, logical interfaces (e.g. APB with prefix), required connections (clocks/resets
+required, DFT inputs optional with a safe tie, plain inputs required) are *inferred*, the manifest is verified
+against the RTL and written for you to review. `ip new` scaffolds an empty one, `ip add <dir>` verifies and
+copies an IP into a catalog, `ip register-catalog <dir>` lists a catalog in `project.yaml` (comments and
+layout are kept). Anyone can then `edit add-ip` it.
+
+## Which database a command uses
+
+The first rule that applies wins (`socrtl/apps/cli/dbpath.py`, tested):
+
+1. `--db FILE` on the command
+2. the file of the last `compile --db FILE` in this workspace (recorded in `./.socrtl/last_db`)
+3. `$SOCBUILDER_DB`
+4. `./.socrtl/design.db` in the **current directory** (the workspace)
+
+`compile` without `--db` clears the record in rule 2. Work from one directory per workspace.
+SQLite locking is unreliable on NFS/SMB: if you see "database is locked", set `SOCBUILDER_DB` to a
+local disk (e.g. `/tmp/$USER/design.db`). WAL is intentionally off. `latest` snapshot = what the last
+compile produced, even when it reused an older snapshot.
+
+## Quick demo (regression SoC `soc_v1`)
+
+```bash
+source /path/to/HDL_BOX/activate.sh
+mkdir -p ~/work && cd ~/work                       # your workspace: the database goes to ./.socrtl here
+cp -r /path/to/HDL_BOX/socrtl/tests/regression_designs/soc_v1 ./soc_v1    # edits touch this copy only
+socbuilder compile soc_v1/project.yaml
+socbuilder hierarchy --depth 3
+socbuilder check                                   # exit 1 by design: CONN001 on u_gpu.scan_mode
+socbuilder trace soc_top.dft_en --direction loads --collapse
+socbuilder edit connect --source soc_top.scan_mode \
+    --destination soc_top.u_cluster.u_accel.u_gpu.scan_mode --promote \
+    --project soc_v1/project.yaml --out c1
+socbuilder replay c1 --project soc_v1/project.yaml && socbuilder diff c1     # reproducible; review
+socbuilder apply c1 --project-root soc_v1 --yes    # the ONLY step that writes your files
+socbuilder compile soc_v1/project.yaml && socbuilder check
+socbuilder serve                                   # GUI: http://127.0.0.1:8765/
+```
+
+`socrtl/tests/unit/test_acceptance_soc.py` is the same story in 30 asserted steps. On a remote host
+tunnel the GUI: `ssh -L 8765:127.0.0.1:8765 host`.
+
+### Deep fan-out demo (`soc_v1_rs`): one top port to many dangling deep inputs
+
+`soc_v1_rs` is `soc_v1` plus an input `rs` that nothing drives in six deep places: the 4 copies of ONE generate
+statement `soc_top.u_cluster.u_accel.u_gpu.g_gpc[0..3].u_gpc` (depth 5) and two power controllers `soc_top.u_cluster.u_accel.u_pwr0` / `u_pwr1` (depth 3).
+`soc_top` has no `rs` yet.
+
+```bash
+cp -r /path/to/HDL_BOX/socrtl/tests/regression_designs/soc_v1_rs ./soc_v1_rs
+socbuilder compile soc_v1_rs/project.yaml && socbuilder serve --project soc_v1_rs/project.yaml
+```
+
+In the GUI:
+
+1. Select `soc_top` (breadcrumb or hierarchy) → Properties → **Add port…** → name `rs` → *Add to change set* →
+   *Preview* → tick *reviewed* → *Apply*.
+2. Click the new port `rs` → Properties → **Bulk connect from here…** (or open Pattern Search from the toolbar and type the
+   source yourself). Search `kind:port name:rs dir:input state:open` → 6 matches → *Select all*. The source is `soc_top.rs`.
+3. Explore the selection with **Group by** *Hierarchy* / *Module* / *Name* / *RTL statement*: tick or untick whole groups,
+   or open a group and pick single ports (*Select all* / *Clear*). Unticking only some copies of the generate statement is
+   refused at preview (the statement drives all 4 copies; nothing is widened for you).
+4. *Preview RTL…* (Route = *auto*): ONE plan, validated in a temporary copy. New input `rs` in `cluster_top`, `accel_top`,
+   `gpu_top` (built once and shared by all six destinations), `.rs(rs)` on `u_pwr0` / `u_pwr1`, and ONE edit of the
+   generate statement in `gpu_top` for all 4 copies. Tick *reviewed* → *Apply*. The six CONN001 findings are resolved.
+   *Changes & snapshots* → *Revert* undoes it.
+
+The same from the CLI:
+
+```bash
+socbuilder edit add-port --module soc_top --name rs --direction input --project soc_v1_rs/project.yaml --out c1
+socbuilder apply c1 --project-root soc_v1_rs --yes && socbuilder compile soc_v1_rs/project.yaml
+socbuilder edit bulk-connect --source soc_top.rs --promote --project soc_v1_rs/project.yaml --out c2 \
+    $(for i in 0 1 2 3; do echo --destination soc_top.u_cluster.u_accel.u_gpu.g_gpc[$i].u_gpc.rs; done) \
+    --destination soc_top.u_cluster.u_accel.u_pwr0.rs --destination soc_top.u_cluster.u_accel.u_pwr1.rs
+socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
+```
+
+`socrtl/tests/unit/test_deep_fanout.py` and `gui/e2e/fanout.spec.ts` run exactly this story.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot (exit 1 on errors) |
+| `snapshots` | list recorded snapshots |
+| `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
+| `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
+| `path SRC DST [--max-paths N]` | shortest connection path; SRC / DST may be [patterns](#patterns-glob-and-regex) - then every matching (source, destination) pair, shortest first |
+| `search QUERY [--limit N]` | the GUI's pattern search: `kind:port\|net\|instance name: scope: def: dir: state: width:` plus free words, with glob / regex |
+| `check [--severity --instance --check]` | CONN001-012 and IF001-007 findings (stored with the snapshot; exit 1 if errors) |
+| `interfaces [--links]` | logical interfaces (AXI/APB/AHB/CHI/clock/reset/irq/DFT) and how they connect |
+| `edit add-port`, `remove-port`, `add-signal`, `remove-signal`, `rename-signal` | declarations of one module |
+| `edit connect`, `connect-port`, `reconnect`, `disconnect` | instance port bindings; `connect --promote` routes across hierarchy |
+| `edit add-ip`, `remove-ip`, `replace-ip`, `change-ip-version` | IP lifecycle (vendor + register + instantiate / remove / migrate) |
+| `edit bulk-connect --source S --destination P ... [--reconnect] [--promote]` | bind MANY ports to ONE source in one atomic plan; the copies of a shared generate/array statement are edited ONCE and only if every copy is listed (partial = refused); `--promote` builds shared routes once |
+| `edit bulk-disconnect --port P ...`, `edit bulk-set-parameter --instance I ... --name N --value V` | the same all-copies-or-nothing rule for disconnecting ports / setting one parameter on the copies of a shared generate statement (ONE edit) |
+| `edit extract-hierarchy --instance I ... --module M --name N` | group siblings into a NEW module: expression bindings (`{a, b}`) are carried verbatim, the new file is registered next to the parent's file in its `.f` (or project.yaml), nets that move inside leave the parent |
+| `edit flatten-instance --instance I`, `edit move-instance --instance I --into Q` | dissolve a structural level (children + nets move up, parameters replaced by that instance's values) / move an instance into a sibling's module (new ports for what it needs) |
+| `edit move-instance-out --instance I` | the inverse: move an instance out of its (single-instance) parent module into the grandparent; output ports only it drove are removed, nets it still shares with the old parent get new `<net>_i`/`<net>_o` ports, parameters are substituted with the parent's values |
+| `edit convert-named --instance I` | rewrite positional, `.name` and `.*` connections as explicit `.port(expr)`; connectivity proven unchanged |
+| `edit extract-filelist --source S ... --filelist filelists/new.f` | restructure a `.f`: move adjacent sources into a NEW nested filelist (`-f` in their place); minimal patch, effective build compared by validation (EXPORT acceptance test 6) |
+| `edit set-parameter` | one instance parameter override, with hierarchy/connectivity delta |
+| `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes) |
+| `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
+| `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
+| `ip new`, `ip import`, `ip add`, `ip register-catalog` | grow the catalog: scaffold an IP, make one from RTL (manifest inferred and verified), add it to a catalog, register a catalog in project.yaml |
+| `project new`, `project init` | create the project folder layout / wrap an existing simulator filelist |
+| `build-graph [--json]` | the effective build: manifests (nested `-f`), every source with ownership and editability, include dirs, defines, configuration hash |
+| `filelist --select PATH ... [--format F_FILELIST\|YAML --closure --path-style --wrapper --boundary NET=expose\|tie:V\|exclude --include-binds -o FILE]` | VCS/xrun filelist of the selected blocks and exactly the sources they need (compiler-derived closure) |
+| `export run OUT [--mode FULL\|SELECTION\|STANDALONE\|CHANGED --select PATH --materialize COPY\|SYMLINK\|HYBRID --dry-run --include-binds --replace --baseline-snapshot ID --baseline-dir DIR]`, `export explain FILE --select PATH` | export RTL into a new tree (atomic, validated by compiling it); why a file is part of the closure |
+| `export set save NAME --select PATH...`, `export set list`, `export set show NAME`, `export set delete NAME`, `export plans` | named selection sets (paths and globs `*` `**` `[*]` `[a:b]`, re-resolved per snapshot; use with `--set NAME`) and the stored export plans (`export run OUT --plan-id ID` is refused when the design changed since) |
+| `serve [--host --port --db --project --changes --catalog]` | GUI + REST API (OpenAPI at `/docs`), local only by default; `--port 0` picks a free port; a taken port is reported before starting |
+
+Common edit options: `--db`, `--snapshot`, `--project` (default `./project.yaml`, then the root recorded in
+the snapshot), `--out DIR` (change set, default `./changes`), `--dry-run` (plan only), `--json`.
+Exit codes of `edit`: 0 validated, 1 validation failed, 2 rejected by a precondition / bad usage.
+A change set holds `change-plan.json`, `rtl-change.patch`, `validation.json`.
+
+## Patterns (glob and regex)
+
+One syntax everywhere a name or path is searched: Pattern Search (`name:`, `scope:`, `def:`, free words), the path finder
+(`socbuilder path`, `GET /api/path` / `/api/paths`, Trace → *Find connection path*), and the GUI filter boxes (hierarchy,
+schematic pins, port map, module table, problems).
+
+| Form | Meaning | Example |
+|---|---|---|
+| plain text | the box's literal meaning: exact name, scope prefix, or substring for filters | `scan_en`, `scope:soc_top.u_cluster` |
+| `*` | any characters inside ONE hierarchy level (never a `.`) | `soc_top.*.clk`, `name:scan_*` |
+| `**` | any characters across levels | `soc_top.**.u_gpc.rs` |
+| `?` | one character | `def:gp?_top` |
+| `re:<expr>` or `/<expr>/` | regular expression, searched anywhere (anchor with `^` `$`) | `re:_(i\|o)$`, `/^irq/` |
+
+Case-insensitive. `[` and `]` are literal, so `g_gpc[3]` names the generate copy itself (`g_gpc[*]` = all copies).
+A scope pattern matches a path or any of its ancestors. A bad regular expression is refused with the reason (HTTP 422, CLI exit 2,
+a red filter box in the GUI), never silently "no match". Code: `socrtl/services/pattern.py`, `gui/src/pattern.ts`.
+
+```bash
+socbuilder path soc_top.dft_en 'soc_top.u_cluster.**.scan*'      # 5 path(s), shortest first
+socbuilder search 'kind:port name:re:^scan scope:soc_top.*.u_accel'
+```
+
+## Big designs
+
+The schematic stays responsive on large designs. Measured with a generated SoC of 2,577 instances
+(`python -m socrtl.tests.perf.gen_big OUT --subsystems 16 --cores 32`) and one scope of 300 sibling instances
+(`--subsystems 2 --cores 300 --leaves 1`):
+
+* **Server**: whole-design lookups are indexed once per snapshot, so a schematic request costs only its scope
+  (1-7 ms per scope instead of ~90 ms; it no longer grows with the design).
+* **Layout off the UI thread**: ELK runs in a Web Worker; a "laying out…" badge shows while it works. Laid-out scopes are cached:
+  going back to a scope is instant.
+* **Net flags for high-fanout nets**: a source driving more than 12 loads (clock, reset, config, scan...) keeps ONE routed wire;
+  the others are drawn as short dashed stubs labelled with the net (`inputs ▸ 4 signals`, `▸ clk`) instead of hundreds of wires through
+  every layer. This took a 300-instance scope from 149 s of layout to about 1 s. Small scopes are drawn exactly as before.
+* **Long chains wrap** into rows (screen-shaped) instead of one endless strip.
+* **Level of detail**: in a big scope (more than 80 nodes), far-zoomed nodes draw only their name; wire labels hide below 45% zoom (big scopes) and while
+  panning; the pins view draws only what is on screen. Dragging one node no longer re-renders the others.
+
+Pins view of hundreds of instances still works but is heavy; the banner suggests the grouped view, a pin filter or drilling in.
+
+## GUI (`socbuilder serve`)
+
+Hierarchy tree with search and issue badges; trace; issues that jump to the RTL (Monaco, bundled
+locally, no CDN). The schematic has two views (toolbar **Grouped | Pins**):
+
+* **Grouped** (default): bounded overview; replicated instances folded, ports grouped, interfaces shown as
+  one logical connection with a compatibility table.
+* The ports of the module being viewed are **port terminals**, as in a schematic editor: inputs are arrow symbols in the
+  first column at the left edge, outputs (and inouts) in the last column at the right edge, one terminal per port in the Pins view and
+  an *inputs* / *outputs* column of port groups in the Grouped view. They are never drawn as one block.
+* **Pins**: fine granularity. Every port of every instance is its own pin
+  row, in declaration order, with its exact range (`[39:0]`), what it is bound to (`= scan_enable`) and
+  `unconnected` in red. Every wire is drawn pin to pin, labelled with the net and the exact bits used
+  (a 24-bit net into a 16-bit pin shows `[15:0]`); logical interfaces are not collapsed. A filter box finds
+  pins by name or binding (plain text, glob or regex), and "unconnected only" shows what still needs a source. Double-click drills in.
+  Each wire is coloured by the findings on its own pins; buses are drawn heavier.
+
+**Connecting, three ways** (all end in the same reviewed plan: preview, validation, patch, a
+"I reviewed this patch" tick, apply, the design reloads):
+
+1. **Draw it**: in Pins view drag from a pin to another pin (direction does not matter). The tool says
+   what that means (reuse the net the output already drives, or create `<inst>_<pin>`; connect to a
+   boundary port; replace an existing binding, which it names) and asks for bits when widths differ.
+2. **Drop on `+ new pin`** (last row of every node): creates a new port on that module (or on the module
+   you are viewing) and connects it; a module with several instances warns that all get the port.
+3. **Select an input port, press Connect…**: type to search every signal and port of the design (name or
+   path); candidates are ranked with reasons, and ones that cannot be used are shown greyed with the
+   reason instead of vanishing. If nothing fits, create a **new wire** in the parent module or a **new input
+   port** on it, in the same atomic plan.
+
+**IP catalog tab**: lists every IP in the catalogs (`ip: {catalogs}` of project.yaml, or `serve --catalog DIR`),
+with search, versions, the manifest (parameters with ranges, ports with roles, required / optional / tie), and
+broken manifests listed instead of hidden. Pick an IP, choose the parent module and instance name, fill the
+connections (required ones are highlighted), then the same preview, validation, review and apply as above.
+
+Candidates are advisory; nothing is ever connected by name. A brand-new undriven wire is reported
+as a finding in the delta (expected, you still have to drive it), not hidden.
+**Menu bar / toolbar / status bar** (File, View, Go, Design, Trace, Build, Tools, Help; Back, Build & Check; project / snapshot / build
+status). Menu items for things that do not exist are disabled and say why in their tooltip.
+**Design menu dialogs** (all preview-first: sandbox validation, patch, "I reviewed this patch", then Apply; also reachable from the
+Properties panel buttons *Replace IP…*, *Remove…*, *Parameters…*):
+
+* *Replace IP / Compare Versions…*: pick the IP and target version; the interface comparison (renamed / removed / newly tied ports, parameters, steps) comes from the plan.
+* *Remove IP / Dependency Review…*: every dependent object is listed as KEEP / SAFE / REVIEW; a removal with REVIEW items is REJECTED and nothing changes.
+* *Change Parameter…*: sandbox validation plus the instances added / removed and the findings before/after.
+* *Interface Compatibility…*: the per-check table of an interface link (width, protocol, ...).
+
+* *Restructure / Extract Hierarchy…*: group sibling instances into a NEW module (`extract_hierarchy`). Ports come from the connectivity cut;
+  the plan shows the proposed hierarchy and the interface summary; generate/array instances, different parents, a parent used twice,
+  bindings that are not plain names/selects/constants and hierarchical references into the moved instances are refused with the reason.
+  Validation proves structure and per-port driver/load counts, NOT functional equivalence.
+* *Pattern Search & Bulk Selection…*: `kind:port name:scan_* scope:... dir:input state:open width:1 def:module`; results grouped by hierarchy
+  group, each with the RTL statement it comes from. Selecting only some objects of a shared statement is flagged ("2 selected / 4 affected");
+  the selection is widened only when you press *Expand*. Selections can be saved (`/api/bulk_selections`).
+  *Connect Selected…* applies one operation to the selection: connect ports to one source (`bulk_connect`), disconnect ports
+  (`bulk_disconnect`) or set a parameter on instances (`bulk_set_parameter`). For `bulk_connect`: ports that are copies of ONE generate/array statement are
+  changed by ONE text edit and only when you selected every copy (otherwise refused with the missing ones, never widened); several
+  destinations across the hierarchy can be routed through new ports with the shared route built once.
+
+**RTL editor** (an RTL tab of the editor area → *Edit*): edit a compiled, writable file as text; *Validate & Review…* recompiles a temporary copy
+(compile/elaboration errors block it; new findings are reported), shows the diff and the hierarchy/findings delta, and writes only on Apply
+(operation `edit_file`). **IDE sync**: files edited outside the GUI are detected (`GET /api/stale`, polled) and a banner offers Build & Check.
+**Snapshot switcher** (toolbar): browse any earlier snapshot read-only; edits are disabled until you return to the latest.
+**Editor navigation** (RTL source tab; `GET /api/symbol`): *Definition* (F12 / Ctrl+click), *References* (Shift+F12), *Back*, and *Rename…* (F2) come
+from the compiled model, not from text matching: modules, instance names, signals and ports resolve per definition (the copies of a generate
+statement are one symbol). Rename is offered for local signals only (operation `rename_local_signal`, validated, all references); renaming a
+module, instance or port is refused with the reason. Navigation is disabled while the buffer has unsaved edits or the file changed on disk.
+**Theme** (toolbar / View menu): dark (default) or light, remembered. The RTL editor (Monaco, ~2 MB) is loaded only when the RTL source tab is first opened, so the first screen loads lighter.
+**Workbench** (VS Code style; every panel reads the real backend):
+
+* *Activity bar* switches the *left dock*: **Explorer** (compiled source files, `GET /api/files`; VHDL and SystemVerilog marked), **Hierarchy**,
+  **IP catalog**, **Interfaces**, **Selection sets** (export sets and saved search selections), **Snapshots**; the magnifier opens Pattern Search,
+  the last button the export workspace.
+* *Editor area*: tabs for the Schematic, any number of RTL files, the Trace and the Connection composer; tabs close with ×; **Split editor**
+  (button at the right of the tab strip, or View → Split editor) shows a second group.
+* *Bottom dock*: **Problems**, **Output** (what the GUI did: load, build, apply, trace), **Connections**; it can be minimised or dragged taller.
+* *Right inspector*: **Properties**, **Outline** (ports of the selected instance), **Connectivity** (drivers, loads, driven bits of the selected port).
+* **Quick Open** (Ctrl+P, or the search box in the title bar): fuzzy-find any instance of the elaborated hierarchy or any compiled file;
+  type `>` (or Ctrl+Shift+P) for the **Command Palette** (every menu item plus view commands). Ctrl+B / Ctrl+J / Ctrl+Alt+B toggle the docks.
+* **Design overview** (activity bar / View menu): instance, module, port/net, connection and finding counts; a sortable module table
+  (kind, language, instance count, ports, issues, source; CSV) that jumps to an instance or its RTL; findings by check, which filter Problems.
+  Backed by `GET /api/definitions`.
+* **Port map** (Properties → *Port map*, Go menu): every port of an instance with direction, width, what it is connected to, driver / load
+  counts and a status (unconnected / unloaded / partially driven); filter, sort, export CSV, trace any row, click to inspect.
+* **Path finder** (Trace → *Find connection path*, Properties → *Path to…*): the shortest chain of connections between two ports / nets
+  across the hierarchy, hop by hop with bit ranges, highlighted on the schematic (`GET /api/path`). Either side may be a glob or regex
+  (`soc_top.u_cpu.m_*` → `soc_top.u_noc.**`): every matching pair is searched, the paths are listed shortest first with the count of pairs
+  that are not connected, and clicking one shows its hops (`GET /api/paths`).
+* **Compare snapshots** (activity bar / View menu): what changed between two builds - instances, modules, ports, connections, parameters,
+  signals, files and findings - for ECO review (`GET /api/snapshots/diff?a=&b=`).
+* **Schematic editing** (EDA style; every action opens the *Edit* tab with the operations it means, previews ONE plan
+  validated in a temporary copy, and is applied after review - or *Add to Change set* to batch it with other edits):
+  * **Right-click a pin** (Pins view): *Connect…* (ranked sources), *Disconnect*, *Tie to* 1'b0 / 1'b1 / '0 / a constant,
+    *Connect to a new wire…*, *Export as port of <module>…*, *Fan out to the selected pins* / *Bulk connect from here (Pattern Search)…*
+    (output pins), *Find every open '<name>' input…*, trace, RTL, properties. On the scope's own ports: *Bulk connect from here…*,
+    *Connect to the selected pins*, *Remove port*. A pin of a generate group (x4) acts on every copy (one statement edit).
+  * **Ctrl+click** pins (or instances) to multi-select; the selection bar's *Actions* (or a right-click on a selected pin):
+    disconnect all, tie all, connect all to a signal (routed through new ports when it lives elsewhere), connect all to a new
+    wire, fan out from one of them.
+  * **Fan out by dragging**: with several pins selected, drag a wire from a driver (an output pin, or an input port of the
+    scope's module) onto any selected pin: ONE `bulk_connect` drives the whole selection (an unconnected output first gets a
+    new wire). Dragging between two unselected pins is the single-wire proposal as before.
+  * **Right-click a wire** (path or label): *Disconnect* (the instance-side pins of that wire), *Select its pins*, trace.
+  * **Right-click an instance**: properties, drill in, RTL, port map, *Add port to <module>…*, *Disconnect all inputs…*,
+    *Convert to named connections*, *Parameters…*, *Restructure ▸* (*Ungroup* = flatten one level into the scope,
+    *Move out to <parent>* = move_instance_out, *Wrap in a new module…*), *Move into ▸ sibling*, *Replace IP…*, *Remove…*.
+    With several instances selected: *Group into a new module…* (extract_hierarchy), *Move N instances into ▸ sibling*,
+    *Move N instances out to <parent>*, *Set a parameter on all…*, *Remove all*.
+  * **Regroup by drag & drop**: drag an instance (or the whole Ctrl+click selection) onto a sibling to move it into that
+    sibling; drop it on the parent's breadcrumb to move it out one level. Every drop opens the reviewed edit panel first.
+  * **Right-click the canvas**: *Add wire / Add port to <scope module>…*, *Add IP…*, *Ungroup this level* (flatten the
+    current scope into its parent), view switch, up one level.
+  * **Keyboard**: `Del` disconnects the selected pin(s) / wire (on an instance: the remove dialog), `Esc` clears the selection,
+    `Ctrl+G` groups the selected instances, `Ctrl+Shift+G` ungroups (flattens) the selected instance,
+    `Ctrl+Z` reverts the last applied change set (with confirmation).
+  * Restructuring limits (refused with a message, never half-applied): flattening a module that has logic of its own,
+    moving more than one level per step, and moving generate copies.
+  * **Accept new findings**: an edit that is correct but leaves new error findings (e.g. disconnecting a driver leaves its net
+    undriven) fails the diagnostics stage unless *accept new findings* is ticked; accepted findings are listed in the plan and
+    recorded in the change set (`accept_new_findings` on `POST /api/edit/plan`). Every other validation stage still applies.
+* **Change set** (Design menu, Properties → *Change set…*, command palette): queue ANY semantic edit - add / remove port or signal,
+  rename, connect / reconnect / disconnect, set parameter, convert to named connections, flatten, move instance, extract filelist -
+  then ONE preview: a single atomic plan validated in a temporary copy, reviewed and applied together.
+* **Undo**: the *Changes & snapshots* panel lists every change set applied through the server with a *Revert* button
+  (`POST /api/edit/revert`, history `GET /api/edit/history`); the revert is refused when a file was edited after the apply.
+* **Bulk dialog** (Pattern Search → *Connect Selected…*; a signal's **Bulk connect from here…** opens the same dialog with
+  only the source preset, the query and selection stay yours; the dialog reopens on the last query): **Group by** hierarchy / module / name /
+  RTL statement, *Select all* / *Clear*, Route *auto* (through new ports when the source is a hierarchical path; the route
+  is built once for all destinations and can feed ALL copies of a generate statement with one edit), per-copy mapping of
+  generate copies (copy i ← `src[i]` / `src[i*W +: W]`, with the loop variable), promotion through shared modules with an
+  explicit tie, and reconnect across the hierarchy. The plan lists the new ports of the route.
+* **Problems** triage: severity toggles with counts, text filter (check, message, instance, file; glob / regex), grouping by check or instance.
+* Look: a dark theme (default) with layered surfaces - canvas, node, node header - pin directions in colour (inputs blue, outputs
+  green, inouts amber), heavier buses, quiet wire-label pills and slim scrollbars; and a light theme (`gui/src/theme.css`), line icons instead
+  of emoji, one compact title bar (menus, snapshot, Build & Check, theme).
+* Docks are resizable; the title bar carries a snapshot chip (elaborated / read-only / files changed outside); the theme (dark default) is remembered.
+
+The other edit operations (add/remove port or signal, rename, `edit extract-filelist`) are CLI/REST only.
+The built bundle is committed (`socrtl/apps/api/static`); Node is only needed to rebuild it
+(`gui/build.sh`, see its header) and to run the Playwright tests (`gui/e2e`).
+
+## REST API (OpenAPI at `/docs`)
+
+Read: `/api/health`, `/api/snapshots`, `/api/summary`, `hierarchy`, `children`, `instance`, `endpoint`, `graph`, `trace`, `drivers`,
+`loads`, `path` (patterns: every matching pair), `paths`, `source`, `file`, `findings`, `interfaces`, `interface_links`, `references`, `ip`,
+`ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
+stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`,
+VALIDATED sets only), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation). Sets and plans live in the design database (schema v8, table `artifacts`).
+
+## Export and selected-block filelists
+
+`socbuilder filelist --select soc_top.u_gpu` prints the filelist of one block: the closure is derived from the
+compiler (definitions the instances need, packages, included headers), in the project's compile order, with the
+needed `+incdir+`/`+define+`; unrelated RTL is left out. `socbuilder export run OUT --mode SELECTION --select ...`
+copies exactly those files plus a generated `project.yaml`, `filelists/export.f`, `export.yaml` (human) and
+`export.lock.json` (every file, hash, origin). Modes: `FULL` (whole design), `SELECTION`, `STANDALONE`
+(several roots under a generated wrapper; the boundary is derived from the connectivity cut and must be reviewed:
+`--boundary-reviewed`, nothing is tied off automatically), `CHANGED` (files that differ from `--baseline-snapshot`,
+status A/M, `changes.patch` with `--baseline-dir`; NOT standalone). Output is built in `.out.tmp.<id>` and renamed
+atomically only after validation passed (exported tree recompiled and elaborated, selected hierarchy preserved,
+no unresolved dependency, hashes match); a failed export is kept as `OUT.failed` with `validation.json`.
+Bind files (`bind m chk u(...)`) that target a selected module are reported but NOT included unless `--include-binds` (then the bind file and its checker come along, reason BIND_REQUIRED). `SYMLINK`/`HYBRID` outputs warn that they are not portable. Nothing in the project is modified.
+GUI: **File ▾ → Export Design… / Generate Filelist…** opens the four-panel export workspace:
+(1) *Export modified RTL* (Changed / Selected / Standalone / Full, baseline, patch and provenance options, A/M file table, "Not standalone" banner),
+(2) *Generate filelist from selection* (roots with Add/Remove, saved selection sets, format, closure, resolved table with "why included", Explain dependency…, Preview filelist…),
+(3) *Standalone subsystem export* (strategy, top name, detected boundary grouped by Clock/Reset/Bus/IRQ with Expose/Tie/Exclude, output tree, **Review boundary…** → **Validate export** → **Export…**; Export stays disabled until the boundary is reviewed and validation passed),
+(4) *Full candidate export* (Copy / Hybrid with the not-portable warning, filelist excerpt, validation table, View build manifest…, View provenance…, output path).
+Validate builds in a temporary folder and publishes nothing. Not in the GUI (CLI/REST only): stored plans, `--include-binds`, `edit extract-filelist`.
+
+## IP catalog
+
+`ip.yaml` manifests (schema: `socrtl/schemas/ip-manifest.schema.json`) describe name, version, files,
+parameters, ports, interfaces, required connections (with optional `tie` constants) and migrations.
+Catalog directories come from `--catalog`, `$SOCBUILDER_IP_PATH`, or `ip: {catalogs: [...]}` in
+`project.yaml` (registered manifests: `ip: {manifests: [...]}`, which also feed interface groups).
+Samples: `socrtl/tests/ip_catalog` (uart 1.0.0 / 1.1.0 / 2.0.0, timer).
+
+## Guidelines (what the tool enforces; each is a test)
+
+* **No raw RTL, no guessing.** Names are never auto-connected; ranking is advisory. Clocks/resets are
+  always explicit; other inputs are tied only to a constant the IP manifest itself declares.
+* **Atomic and reviewed.** Any failing precondition rejects the whole plan. A plan is validated in a
+  temporary workspace (recompile, requested change observable, nothing else changed, no new errors)
+  before it can be applied. The validated snapshot id equals the real recompile's id.
+* **Only `apply --yes` writes**, after hash checks that the files are unchanged. Files are never
+  deleted by `remove-ip` / `replace-ip` (they are only unlisted from `project.yaml`).
+* **Refused with a reason:** generated/vendor/macro/included/read-only/stale files; replicated or
+  generate-scoped instances; ambiguous anchors; multi-instance modules where an edit would hit the others.
+* **Immutable snapshots**, deterministic path-independent ids, checks stored inside the snapshot.
+* **Architecture rules are tests** (`test_architecture.py`).
+
+## VHDL (GHDL / libghdl)
+
+VHDL goes through **GHDL's analysed tree** (`pyGHDL.libghdl`), never through text parsing. Install the `pyghdl` wheel of a GHDL release
+for your platform (it brings `libghdl`) plus `pyTooling` and `pyVHDLModel`; without it a VHDL project fails with
+`frontend 'ghdl' unavailable` (never silently). Only `frontends/ghdl/adapter.py` imports `pyGHDL`. libghdl keeps process-global state,
+so every VHDL compile / dependency scan runs in its own worker process.
+
+* **Model**: entities (generics = parameters), ports, architecture signals, entity and component instantiations with generic and port
+  maps, concurrent and process signal assignments (a process or a conditional assignment is ONE driver), `for` and `if` generate
+  statements (unrolled with the evaluated generics; instance paths like `top.g_arr[1].u_arr`). Widths and ranges are evaluated from the
+  tree (literals, generics, package constants, `+ - * / mod rem **`, comparisons); anything else is a diagnostic, not a guess.
+  The usual queries, trace, checks, interface detection and export work on it. The last analysed architecture of an entity is used
+  (override with `compiler: {ghdl: {architecture: NAME}}`); `compiler.ghdl.std` selects the standard (default 08).
+* **Libraries / order**: files are analysed in manifest order (VHDL needs dependency order); the build graph records
+  `IMPORTS_PACKAGE` (`use` clauses), `VHDL_ENTITY` (architecture in another file) and `INSTANTIATES` edges, so exports order
+  packages before their users and the generated `.f` lists libraries with `-makelib`.
+* **Old hosts (glibc < 2.38) / no `libgnat-13.so`**: the GHDL wheels need glibc 2.38 and the GNAT 13 runtime. `install.sh` tries older wheels, looks for 
+  `libgnat-13.so` (`LIBGNAT_DIR`, `.tools/gnat/lib`) and enables VHDL only if libghdl really loads. Otherwise run ONLY the VHDL worker in a container:
+  `export SOCRTL_GHDL_WORKER_CMD="apptainer exec --bind /design03 ghdl-worker.sif /opt/venv/bin/python"` (recipe: `containers/ghdl-worker.def`, untested). The host
+  then needs no libghdl; the worker command is used for every VHDL compile and dependency scan. Or compile on a newer machine and copy `design.db`.
+* **Mixed language**: with a **SystemVerilog top**, VHDL entities are ports-only black boxes (BLACKBOX definitions of language vhdl;
+  generics become parameters with their defaults); their ports and connections are real, their internals are not elaborated into the
+  SV hierarchy (finding CONN010 says so). With a **VHDL top** the SystemVerilog sources are NOT elaborated under it (warning); instances
+  of SV modules are black boxes.
+* **Demo designs** (`socrtl/tests/language_corpus/`): `mixed_soc` = SV top (`msoc_top`) with VHDL `uart_tx` / `fifo_sync` / `mux4`, a VHDL package, an SV generate array of 4 lanes and deliberate defects (open VHDL input, 4 bits into an 8-bit VHDL port, an undriven SV net); `mixed_vhdl_led` = VHDL top with a generate of `uart_tx` and an SV module; `vhdl_soc` = pure VHDL (packages, generics, `for` / `if` generate, case process). Try `socrtl compile socrtl/tests/language_corpus/mixed_soc/project.yaml` then `socrtl check`.
+* **Editing**: semantic edits (add/remove port, connect, ...) refuse VHDL definitions (no syntax anchors; "only SystemVerilog modules
+  can be edited"). A text edit of a `.vhd` file (`edit_file`, RTL editor) is validated by recompiling with GHDL like any other file.
+* **NOT IMPLEMENTED for VHDL**: `case` generate and `block` statements, configurations, unconstrained / multi-dimensional / record
+  ports, partial (individual) port associations, selected signal assignments, expressions beyond names, slices, indexes, constants,
+  `&`, type conversions and the operators listed above (they become UNKNOWN sources), navigation / rename in the editor.
+
+## NOT IMPLEMENTED (rejected with a message, never faked)
+
+Export: boundary actions `KEEP_INTERFACE` / `BLACKBOX_BOUNDARY`; source-template (generate) based export; closure edges for macros, types and configurations; manifest restructuring other than `edit extract-filelist` (merge / flatten / move between filelists, project.yaml sources, conditionals, non-default libraries). VHDL features listed in the VHDL section; filelist options that change parsing beyond the table above (`+libext`/`-y` are supported; `-y` on VHDL is not); interface ports; promotion to output destinations or through generate scopes (a module with other instances on the route needs `shared_tie`); `add-ip` for IPs with include dirs/defines
+or two new-source IPs in one plan; same-module `replace-ip` while another instance uses the module;
+`remove-ip` of generate/array instances; positional `set-parameter`; flattening modules with logic of their own; conditional (parameter / generate-if) mapping of shared templates. Not in the GUI: stored export plans. Full list: [docs/SOC_BUILDER.md](docs/SOC_BUILDER.md).
+
+## Tests
+
+```bash
+python -m pytest -q              # ~10 min; REST/IP/acceptance tests need the [api] extra (install.sh adds it)
+```
+Some tests skip on old SQLite (< 3.35, e.g. RHEL 8). Browser tests: `gui/e2e` (Playwright, system
+Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`).
+
+## Layout (`socrtl/` is the Python package; `pyproject.toml` is at the repo root)
+
+| Path | Role | Status |
+|---|---|---|
+| `services/project_service` | YAML manifest + JSON Schema, `.f` filelists, defines, includes, top, params | done |
+| `frontends/base` | `HdlFrontend` ABC, request DTO, plain-data export DTOs | done |
+| `frontends/slang` | Slang adapter, the **only** module importing `pyslang` | done |
+| `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, mixed-language black boxes | done (see VHDL section) |
+| `model/schema` | Pydantic entities, enums, deterministic ID helpers | done |
+| `model/normalizer` | raw export -> `DesignModel` (IDs, regions, origin policy, integrity) | done |
+| `model/persistence` | SQLite schema, immutable snapshot store | done |
+| `model/connectivity` | endpoints, range-based edges, summaries; hierarchical + resolved layers | done |
+| `source/source_map` | object -> RTL text, edit-eligibility policy | done |
+| `source/patch_engine` | byte-exact edits, new files, unified diff, patch replay (no HDL knowledge) | done |
+| `services/compilation_service` | orchestration, in-process or isolated subprocess worker | done |
+| `workers/compile_worker` | worker entry point (subprocess/container) | done |
+| `services/{query,check,interface,connection,ip,transformation,validation}_service`, `apps/{cli,api}`, `gui/` | queries, checks, interfaces, candidates, IP catalog, edits, validation, CLI, REST, React GUI | done |
+| `containers/compiler-worker` | Dockerfile | written, **untested** |
+
+## Key decisions
+
+* **Frontend -> Normalizer boundary is plain data** (`FrontendExport`). Slang objects never leave the
+  adapter; the normalizer can be tested with hand-made exports (it is).
+* **IDs are semantic paths**, not row ids or hashes of absolute paths: `def:sv:work:gpu_top/port:clk`,
+  `inst:gpu_top.u_gpc0/conn:rst_n`, `file:rtl/gpu_top.sv`. A snapshot built from a temp copy of the
+  workspace gets the same IDs (tested). Source regions are keyed by offsets and are per-snapshot.
+* **Snapshot ID = hash of (tool version, frontend versions, resolved config, file content hashes)**.
+  Identical inputs reuse the stored snapshot; any change yields a new one.
+* **Immutability is enforced by SQLite triggers**, not convention: UPDATE/DELETE are rejected on every
+  table, INSERT into a sealed snapshot is rejected, a snapshot is sealed in the same transaction that
+  fills it (tested).
+* **Failed compiles are recorded** as `status=failed` snapshots with located diagnostics and *no partial
+  model*. Exit code 1.
+* **Edit eligibility** (`SourceMap.check_editable`) returns reason codes: `ORIGIN_NOT_DIRECT:*`,
+  `FILE_MISSING`, `FILE_NOT_WRITABLE`, `HASH_MISMATCH`, `COMPILER_TEXT_MISMATCH`, `AMBIGUOUS_LOCATION`,
+  `NO_REGION`. Included files, macro expansions, and manifest-declared `origin: generated|vendor` are
+  never editable; generate-loop / instance-array replicas are ambiguous.
+* **Architecture rules are tests** (`tests/unit/test_architecture.py`): only the Slang adapter imports
+  `pyslang`; the patch engine imports nothing HDL-aware; frontends know no services/API; the compile
+  manager reaches `pyslang` only inside the worker/registry.
+
+## Known limitations / behaviours (compiler front end)
+
+* Each source file is its own compilation unit (Slang default); `verilog` files go through Slang's SV parser.
+* Definition ports/params/signals come from a *representative* elaborated instance
+  (`Definition.representative_instance`); per-instance parameter values are on `Instance`.
+* Definitions unreachable from an explicit `top` are listed with `elaborated=false` and no members.
+* `program` blocks and multi-ports are reported as warnings, not modeled.
+* Filelists: unsupported options (`-y`, `+libext+`, ...) are an error, never ignored; block comments unsupported.
+* `Port` regions cover the declarator (`clk`); the whole port item is exported separately as syntax anchors
+  (`DefinitionSyntax`) for edits.
+* VHDL projects need `pyghdl` (see the VHDL section); without it they fail with an explicit `frontend 'ghdl' unavailable` error.

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "socrtl"
+version = "0.6.0"
+description = "HDLBOX / socrtl - compiler-backed RTL design query and safe-edit platform"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.6",
+    "typer>=0.12",
+    "pyyaml>=6.0",
+    "jsonschema>=4.20",
+    # The Slang Python bindings are the ONLY place Slang is used
+    # (socrtl/frontends/slang). pyslang >= 12 has the submodule layout
+    # (pyslang.ast / pyslang.parsing / ...) the adapter is written against.
+    "pyslang>=12,<13",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+# VHDL: the pure-python helpers of the GHDL bindings. `pyghdl` itself (libghdl) is a platform wheel from the GHDL release page
+# (install.sh picks one that loads on the host, or use PYGHDL_WHEEL).
+vhdl = ["pyTooling", "pyVHDLModel"]
+dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]  # the tests exercise the REST API
+
+[project.scripts]
+socrtl = "socrtl.apps.cli.main:app"
+socbuilder = "socrtl.apps.cli.main:app"  # product name; same CLI
+
+[tool.setuptools.packages.find]
+include = ["socrtl*"]
+
+[tool.setuptools.package-data]
+socrtl = ["schemas/*.json", "model/persistence/*.sql", "apps/api/static/*", "apps/api/static/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["socrtl/tests"]
+pythonpath = ["."]
+addopts = "-ra"

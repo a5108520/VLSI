@@ -1,0 +1,7 @@
+schema_version: "1.0"
+project:
+  name: vhdl_project
+  top: ent
+sources:
+  - language: vhdl
+    files: [rtl/ent.vhd]

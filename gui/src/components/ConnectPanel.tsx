@@ -1,0 +1,262 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { NEW_PIN, type Candidate, type CandidateList, type DrawProposal, type DrawnWire, type PlanResult } from "../types";
+
+interface Props {
+  port: string | null;       // an input port picked in the properties panel ("Connect…")
+  drawn: DrawnWire | null;   // or a wire drawn between two pins in the schematic
+  onApplied: () => void;
+}
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+
+/** The reviewed-apply part shared by both ways in: patch, validation, explicit confirmation. */
+export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: () => void }) {
+  const [reviewed, setReviewed] = useState(false);
+  useEffect(() => setReviewed(false), [plan.plan_id]);
+  const v = plan.validation;
+  return (
+    <div data-testid="plan-result">
+      <div>
+        <span className={`pill ${plan.status === "VALIDATED" ? "pass" : "fail"}`} data-testid="plan-status">{plan.status}</span>{" "}
+        <span className="muted">{plan.plan_id} · {plan.files_affected.join(", ") || "no files"}</span>
+      </div>
+      {plan.status === "REJECTED" && (
+        <div className="warnbox" data-testid="plan-rejected">
+          {plan.preconditions.filter((p) => !p.ok).map((p) => <div key={p.id}>{p.detail || p.description}</div>)}
+        </div>
+      )}
+      {plan.report.promotions?.filter((pr) => pr.ports_added.length > 0).map((pr, i) => (
+        <div key={`${pr.name}-${i}`} className="promo" data-testid="plan-promotion">
+          crosses {pr.boundaries_crossed.join(", ")} · ports added: {pr.ports_added.map((x) => `${x.module}.${x.name} (${x.direction})`).join(", ")}
+          {pr.signal_added && <> · wire {pr.signal_added.module}.{pr.signal_added.name}</>}
+        </div>
+      ))}
+      {v && (
+        <div className="stages" data-testid="plan-stages">
+          {v.stages.map((s) => <span key={s.name} className={`stage ${s.status}`} title={s.detail}>{s.status === "PASS" ? "✓" : "✗"} {s.name}</span>)}
+          {[...v.semantic_failures, ...v.unexpected_changes, ...v.new_errors].map((x) => <div key={x} className="err">{x}</div>)}
+          {v.new_errors.length > 0 && !v.semantic_failures.length && !v.unexpected_changes.length && (
+            <div className="muted small" data-testid="plan-accept-hint">The edit itself is correct but leaves {v.new_errors.length} new error finding(s)
+              (e.g. a net without a driver). If that is intended, tick “accept new findings” and preview again.</div>)}
+          {(v as any).accepted_findings?.map((x: string) => <div key={x} className="warnline" data-testid="plan-accepted">accepted: {x}</div>)}
+          {v.delta.findings_resolved?.map((x) => <div key={x} className="okline" data-testid="plan-resolved">resolved: {x}</div>)}
+          {v.delta.findings_added?.map((x) => <div key={x} className="err" data-testid="plan-new-finding">new: {x}</div>)}
+        </div>
+      )}
+      {plan.patch && <pre className="patch" data-testid="plan-patch">{plan.patch.split("\n").map((l, i) => (
+        <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
+      ))}</pre>}
+      {plan.status === "VALIDATED" && (
+        <div className="apply-row">
+          <label className="chk"><input type="checkbox" data-testid="chk-reviewed" checked={reviewed}
+            onChange={(e) => setReviewed(e.target.checked)} /> I reviewed this patch</label>
+          <button data-testid="btn-apply" className="primary" disabled={!reviewed || busy} onClick={onApply}>Apply to RTL files</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Hook: run a plan, apply it, recompile, tell the app. */
+export function usePlan(onApplied: () => void) {
+  const [plan, setPlan] = useState<PlanResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const preview = (ops: Record<string, unknown>[], accept = false) => {
+    setBusy(true); setPlan(null); setErr(null); setDone(null);
+    api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const apply = () => {
+    if (!plan) return;
+    setBusy(true);
+    api.apply(plan.plan_id).then(() => api.recompile())
+      .then((r) => { setDone(`Applied. Recompiled: ${r.snapshot_id} (${r.findings} finding(s))`); setPlan(null); onApplied(); })
+      .catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const reset = () => { setPlan(null); setErr(null); setDone(null); };
+  return { plan, busy, err, done, preview, apply, reset };
+}
+
+// =====================================================================================================
+/** Pick a source for an input port: type to search every signal/port, or create a new wire / port. */
+function PortConnect({ port, onApplied }: { port: string; onApplied: () => void }) {
+  const [q, setQ] = useState("");
+  const [qLive, setQLive] = useState("");
+  const [list, setList] = useState<CandidateList | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [sel, setSel] = useState<Candidate | null>(null);
+  const [bits, setBits] = useState("");
+  const [name, setName] = useState("");
+  const [newName, setNewName] = useState("");
+  const [parentDef, setParentDef] = useState<string | null>(null);
+  const P = usePlan(onApplied);
+  const parent = port.split(".").slice(0, -2).join(".");
+  const pinName = port.split(".").pop() ?? "";
+
+  useEffect(() => { const t = setTimeout(() => setQLive(q), 250); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { setSel(null); setBits(""); setName(""); setQ(""); setQLive(""); setNewName(""); P.reset(); },  // eslint-disable-line react-hooks/exhaustive-deps
+    [port]);
+  useEffect(() => {
+    setErr(null);
+    api.candidates(port, qLive || undefined).then(setList).catch((e) => setErr(e.message));
+  }, [port, qLive]);
+  useEffect(() => { api.instance(parent).then((d) => setParentDef(d.definition)).catch(() => setParentDef(null)); }, [parent]);
+
+  if (err) return <div className="err" data-testid="connect-error">{err}</div>;
+  if (!list) return <div className="empty">ranking candidates…</div>;
+  const w = list.destination_width ?? 1;
+  const nm = newName.trim() || (IDENT.test(qLive) ? qLive : "");
+  const nameOk = IDENT.test(nm);
+
+  const choose = (c: Candidate) => { if (!c.usable) return; setSel(c); setBits(c.suggested_bits ?? ""); P.reset(); };
+  const previewSel = () => sel && P.preview([{
+    operation: "connect", source: sel.request.source, destination: port, bits: bits.trim() || null,
+    strategy: sel.strategy, promoted_name: name.trim() || null }]);
+  const previewNewWire = () => parentDef && P.preview([
+    { operation: "add_signal", module: parentDef, name: nm, width: w },
+    { operation: "connect", source: nm, destination: port, strategy: "SAME_SCOPE" }]);
+  const previewNewPort = () => parentDef && P.preview([
+    { operation: "add_port", module: parentDef, name: nm, direction: "input", width: w },
+    { operation: "connect", source: nm, destination: port, strategy: "SAME_SCOPE" }]);
+
+  return (
+    <div className="connect" data-testid="connect-panel">
+      <div className="connect-cands">
+        <div className="trace-head">
+          Sources for <b data-testid="connect-port">{port}</b>{w > 1 ? ` [${w - 1}:0]` : ""}
+          {list.currently_connected && <span className="badge warning">currently bound to {list.currently_connected}</span>}
+        </div>
+        <div className="search-row">
+          <input data-testid="connect-search" placeholder="type to search every signal and port (name or path)…" value={q}
+                 onChange={(e) => setQ(e.target.value)} />
+          <span className="muted">{list.candidates.length} shown · {list.considered} signals {qLive ? "match" : "considered"}</span>
+        </div>
+        <div className="muted" style={{ padding: "0 12px 4px" }} data-testid="connect-note">{list.note}</div>
+        {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
+        <table className="grid">
+          <thead><tr><th>Score</th><th>Candidate</th><th>Scope</th><th>Why</th></tr></thead>
+          <tbody>
+            {list.candidates.map((c, i) => (
+              <tr key={c.path} className={`${sel?.path === c.path ? "sel" : ""} ${c.usable ? "" : "unusable"}`}
+                  data-testid={`cand-${i}`} onClick={() => choose(c)} title={c.problem ?? ""}>
+                <td data-testid={`cand-score-${i}`}>{c.usable ? c.score : "—"}</td>
+                <td><code>{c.path}</code> <span className="muted">[{c.width}]</span></td>
+                <td>{c.strategy === "SAME_SCOPE" ? "same module" : `promote · ${c.boundaries} boundar${c.boundaries === 1 ? "y" : "ies"}`}</td>
+                <td className="muted">{c.usable ? c.reasons.join("; ") : `not usable: ${c.problem}`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {list.candidates.length === 0 && <div className="empty">Nothing matches. You can create it on the right.</div>}
+      </div>
+
+      <div className="connect-plan">
+        <div className="create" data-testid="connect-create">
+          <b>Create something new</b>
+          <div className="form">
+            <label>name <input data-testid="new-name" value={newName} placeholder={nm || "identifier"}
+                               onChange={(e) => setNewName(e.target.value)} /></label>
+            <button data-testid="btn-new-wire" disabled={!nameOk || !parentDef || P.busy} onClick={previewNewWire}
+                    title={`declare a ${w}-bit wire in ${parentDef ?? parent} and connect ${pinName} to it`}>New wire in {parent.split(".").pop()}</button>
+            <button data-testid="btn-new-port" disabled={!nameOk || !parentDef || P.busy} onClick={previewNewPort}
+                    title={`add an input port to module ${parentDef ?? parent} and connect ${pinName} to it`}>New input port on {parentDef ?? "parent"}</button>
+          </div>
+        </div>
+        {!sel && <div className="empty">Choose a candidate, or create a new wire / port. Nothing is connected automatically.</div>}
+        {sel && (
+          <div className="form">
+            <div><b>{sel.path}</b> → <b>{port.split(".").slice(-2).join(".")}</b></div>
+            <label>bits <input data-testid="connect-bits" value={bits} placeholder="msb:lsb (optional)" onChange={(e) => setBits(e.target.value)} /></label>
+            {sel.strategy === "PROMOTE_THROUGH_PORTS" && (
+              <label>new port name <input data-testid="connect-name" value={name} placeholder="default" onChange={(e) => setName(e.target.value)} /></label>
+            )}
+            <button data-testid="btn-preview" className="primary" disabled={P.busy} onClick={previewSel}>Preview &amp; validate</button>
+          </div>
+        )}
+        {P.err && <div className="err" data-testid="connect-error">{P.err}</div>}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================================================
+/** A wire drawn between two pins: show what it means (nets, ports created), then the usual review. */
+function DrawConnect({ wire, onApplied }: { wire: DrawnWire; onApplied: () => void }) {
+  const [prop, setProp] = useState<DrawProposal | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [netName, setNetName] = useState("");
+  const [bits, setBits] = useState("");
+  const [pinName, setPinName] = useState("");
+  const [pinWidth, setPinWidth] = useState("");
+  const P = usePlan(onApplied);
+  const hasNew = wire.from.endsWith(`.${NEW_PIN}`) || wire.to.endsWith(`.${NEW_PIN}`);
+
+  const propose = (n = netName, b = bits, pn = pinName, pw = pinWidth) => {
+    setErr(null); setProp(null); P.reset();
+    api.propose({
+      from_pin: wire.from, to_pin: wire.to, scope: wire.scope, net_name: n.trim() || null, bits: b.trim() || null,
+      new_pin: hasNew ? { name: pn.trim() || undefined, width: pw.trim() ? Number(pw) : undefined } : null,
+    }).then(setProp).catch((e) => setErr(e.message));
+  };
+  useEffect(() => { setNetName(""); setBits(""); setPinName(""); setPinWidth(""); propose("", "", "", ""); },  // eslint-disable-line react-hooks/exhaustive-deps
+    [wire]);
+
+  const makesNet = prop?.operations.some((o) => o.operation === "add_signal");
+  return (
+    <div className="connect draw" data-testid="draw-panel">
+      <div className="connect-cands drawinfo">
+        <div className="trace-head">Wire drawn in <b>{wire.scope}</b></div>
+        <div className="wire-line" data-testid="draw-wire"><code>{wire.from}</code> ⟶ <code>{wire.to}</code></div>
+        {err && <div className="err" data-testid="draw-error">{err}</div>}
+        {prop && (
+          <>
+            <div className="trace-head">This means</div>
+            <ul className="summary" data-testid="draw-summary">{prop.summary.map((s) => <li key={s}>{s}</li>)}</ul>
+            {prop.warnings.map((w) => <div key={w} className="warnbox" data-testid="draw-warning">{w}</div>)}
+          </>
+        )}
+        <div className="form">
+          {(makesNet || (err ?? "").includes("net name")) && (
+            <label>net name <input data-testid="draw-net" value={netName} placeholder="default" onChange={(e) => setNetName(e.target.value)} /></label>
+          )}
+          {(prop?.needs_bits || bits) && (
+            <label>source bits <input data-testid="draw-bits" value={bits} placeholder={`msb:lsb of ${prop?.driver_width ?? "?"} bits`}
+                                      onChange={(e) => setBits(e.target.value)} /></label>
+          )}
+          {hasNew && (
+            <>
+              <label>new pin name <input data-testid="draw-pin-name" value={pinName} onChange={(e) => setPinName(e.target.value)} /></label>
+              <label>width <input data-testid="draw-pin-width" style={{ width: 50 }} value={pinWidth} placeholder="auto"
+                                  onChange={(e) => setPinWidth(e.target.value)} /></label>
+            </>
+          )}
+          <button data-testid="btn-update-proposal" onClick={() => propose()}>Update</button>
+        </div>
+      </div>
+      <div className="connect-plan">
+        {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
+        {prop && (
+          <button data-testid="btn-preview" className="primary" disabled={P.busy || (prop.needs_bits && !bits.trim())}
+                  onClick={() => P.preview(prop.operations)}>Preview &amp; validate</button>
+        )}
+        {prop?.needs_bits && !bits.trim() && <span className="muted"> choose the source bits first</span>}
+        {P.err && <div className="err" data-testid="connect-error">{P.err}</div>}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+      </div>
+    </div>
+  );
+}
+
+export function ConnectPanel({ port, drawn, onApplied }: Props) {
+  if (drawn) return <DrawConnect wire={drawn} onApplied={onApplied} />;
+  if (!port) return (
+    <div className="empty">
+      Select an input port and press “Connect…”, or switch the schematic to <b>Pins</b> and drag a wire from one pin to another.
+    </div>
+  );
+  return <PortConnect port={port} onApplied={onApplied} />;
+}
