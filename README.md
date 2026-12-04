@@ -184,11 +184,12 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 |---|---|
 | `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot (exit 1 on errors) |
 | `snapshots` | list recorded snapshots |
+| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window]` | desktop mode: compiles if needed (database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`), serves on a free local port and opens an Edge / Chrome app window; closing it stops the server; no argument = the last project |
 | `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
 | `path SRC DST [--max-paths N]` | shortest connection path; SRC / DST may be [patterns](#patterns-glob-and-regex) - then every matching (source, destination) pair, shortest first |
-| `search QUERY [--limit N]` | the GUI's pattern search: `kind:port\|net\|instance name: scope: def: dir: state: width:` plus free words, with glob / regex |
+| `search QUERY [--limit N] [-o FILE --format csv\|tsv\|txt\|json]` | the GUI's pattern search: `kind:port\|net\|variable\|signal\|instance name: scope: def: dir: state: width: driver:` plus free words, with glob / regex; `-o` writes every hit to a file (`search "kind:signal driver:ff" -o flops.csv`) |
 | `check [--severity --instance --check]` | CONN001-012 and IF001-007 findings (stored with the snapshot; exit 1 if errors that are not [waived](#findings-explanations-waivers-and-reports)) |
 | `check --summary \| --explain \| --show-waived \| --format text\|json\|csv\|html [--out F] [--waivers F]` | one line per check / what, why and how to fix / waived findings too / a report file (`--format html --out report.html`) |
 | `check --list [--explain]` | every check with what it detects, why it matters and how to fix it |
@@ -205,7 +206,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `edit convert-named --instance I` | rewrite positional, `.name` and `.*` connections as explicit `.port(expr)`; connectivity proven unchanged |
 | `edit extract-filelist --source S ... --filelist filelists/new.f` | restructure a `.f`: move adjacent sources into a NEW nested filelist (`-f` in their place); minimal patch, effective build compared by validation (EXPORT acceptance test 6) |
 | `edit set-parameter` | one instance parameter override, with hierarchy/connectivity delta |
-| `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes) |
+| `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
 | `ip new`, `ip import`, `ip add`, `ip register-catalog` | grow the catalog: scaffold an IP, make one from RTL (manifest inferred and verified), add it to a catalog, register a catalog in project.yaml |
@@ -220,6 +221,34 @@ Common edit options: `--db`, `--snapshot`, `--project` (default `./project.yaml`
 the snapshot), `--out DIR` (change set, default `./changes`), `--dry-run` (plan only), `--json`.
 Exit codes of `edit`: 0 validated, 1 validation failed, 2 rejected by a precondition / bad usage.
 A change set holds `change-plan.json`, `rtl-change.patch`, `validation.json`.
+
+## Windows
+
+**Install: double-click `Install SoC Builder.cmd`** in the HDL_BOX folder (no admin rights; 2-3 minutes the first time; run it again to
+update). Then double-click **SoC Builder** on the desktop. Same thing from a prompt:
+`powershell -ExecutionPolicy Bypass -File \\server\...\HDL_BOX\install_windows.ps1 -Demo %USERPROFILE%\SoCBuilder-demo`.
+
+**Your own design**, in the app: **File > Open Project…** (a `project.yaml`; recent projects are listed) or **File > New Project from
+Filelist…** (pick a VCS / xrun `.f` in the folder browser, type the top module: a `project.yaml` referencing the filelist is written next
+to it). The design is compiled on first open (later opens are instant) and the window switches to it; *File > Recent* switches back.
+These menu entries exist only in the desktop app (`socbuilder app`: endpoints `/api/app/state`, `/api/app/browse`, `/api/app/open`,
+`/api/app/new`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
+
+It installs SoC Builder like an app: a **SoC Builder** icon on the desktop and in the Start menu (`-NoShortcuts` to skip).
+Double-click it and the last project opens in its own window (Edge app mode, no tabs / address bar); the server starts behind it
+(minimised console = the log) and stops when the window closes. To open another project, drop its `project.yaml` on the icon, or run
+`socbuilder app C:\path\project.yaml`. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; *Build & Check*
+recompiles. Uninstall: delete the venv folder, `%LOCALAPPDATA%\SoCBuilder` and the two shortcuts.
+
+`install_windows.ps1` creates a venv on the local disk (`%USERPROFILE%\hdlbox-venv`, `-Venv` to change; Python 3.12 / 3.13 from the
+`py` launcher or PATH, `-Python` to choose), installs socrtl from HDL_BOX in editable mode (HDL_BOX may stay on the share), installs the
+GHDL 6.1.0 `win_amd64` wheel (`-PyghdlWheel FILE` offline, `-SkipVhdl`), runs `socbuilder doctor`, and with `-Demo DIR` copies the
+showcase SoC and the demo IP catalog (uart, timer) there and compiles it (VHDL included), so the icon opens it.
+
+* Keep `design.db` on a local disk (`C:\...`), not on the share.
+* Designs on the Linux server are read and edited through the SMB share; edits keep each file's line endings. Projects must use
+  relative paths or `$ENV` variables (set to the Windows path): absolute `/design03/...` paths do not resolve on Windows.
+* Measured: fresh install + demo compile in about 2.5 minutes; the full test-suite and the browser tests pass on Windows.
 
 ## Findings: explanations, waivers and reports
 
@@ -318,6 +347,9 @@ locally, no CDN). The schematic has two views (toolbar **Grouped | Pins**):
   (a 24-bit net into a 16-bit pin shows `[15:0]`); logical interfaces are not collapsed. A filter box finds
   pins by name or binding (plain text, glob or regex), and "unconnected only" shows what still needs a source. Double-click drills in.
   Each wire is coloured by the findings on its own pins; buses are drawn heavier.
+  A partial binding shows only the bits that really connect (`mux_y[3:0] → [3:0] ⚠`, tooltip "4 of 8 bits; din[7:4] zero-extended").
+  Double-click a pin or a wire label to open its RTL (the binding line) beside the schematic.
+* Every instance carries a **language tag** - `SV`, `V` (Verilog `.v`) or `VHDL` - coloured for both themes; the Explorer uses the same tags.
 
 **Connecting, three ways** (all end in the same reviewed plan: preview, validation, patch, a
 "I reviewed this patch" tick, apply, the design reloads):
@@ -356,6 +388,23 @@ Properties panel buttons *Replace IP…*, *Remove…*, *Parameters…*):
 * *Pattern Search & Bulk Selection…*: `kind:port name:scan_* scope:... dir:input state:open width:1 def:module`; results grouped by hierarchy
   group, each with the RTL statement it comes from. Selecting only some objects of a shared statement is flagged ("2 selected / 4 affected");
   the selection is widened only when you press *Expand*. Selections can be saved (`/api/bulk_selections`).
+  **? Syntax** lists every filter with clickable examples:
+
+  | Filter | Values | Meaning |
+  |---|---|---|
+  | `kind:` | `port` `net` `variable` `signal` `instance` | what to find (`signal` = ports + nets + variables; default `port`) |
+  | `name:` | text, glob, `re:` | object name (exact / glob / regex, case-insensitive) |
+  | `scope:` | path, glob, `re:` | where in the hierarchy (literal = prefix; `*` one level, `**` any) |
+  | `dir:` | `input` `output` `inout` | port direction |
+  | `state:` | `open` `connected` `driven` `undriven` | ports: bound in the parent or not; nets: fully driven or not |
+  | `width:` | number | exact bit width |
+  | `def:` | module, glob, `re:` | the module the object belongs to |
+  | `driver:` | `ff` `comb` `latch` `always` `assign` `none` | what assigns it, from the compiled processes: `ff` = inside `always_ff`; `always` = plain `always` / VHDL process (clocked or not is NOT decided, never guessed) |
+  | free words / `unconnected` | text | must match the name / same as `state:open` |
+
+  **Presets** (flip-flops, latches, combinational, reset / clock signals by name, unconnected inputs, undriven, every instance) fill the query.
+  **Export ▾** writes every match (never truncated) or only the selected objects to a file: csv / tsv (path, name, kind, direction,
+  width, range, module, state, driver, declaration file:line, RTL statement), txt (one path per line) or json (`POST /api/search/export`).
   *Connect Selected…* applies one operation to the selection: connect ports to one source (`bulk_connect`), disconnect ports
   (`bulk_disconnect`) or set a parameter on instances (`bulk_set_parameter`). For `bulk_connect`: ports that are copies of ONE generate/array statement are
   changed by ONE text edit and only when you selected every copy (otherwise refused with the missing ones, never widened); several
@@ -365,18 +414,50 @@ Properties panel buttons *Replace IP…*, *Remove…*, *Parameters…*):
 (compile/elaboration errors block it; new findings are reported), shows the diff and the hierarchy/findings delta, and writes only on Apply
 (operation `edit_file`). **IDE sync**: files edited outside the GUI are detected (`GET /api/stale`, polled) and a banner offers Build & Check.
 **Snapshot switcher** (toolbar): browse any earlier snapshot read-only; edits are disabled until you return to the latest.
+Snapshots are listed by date and time (`2026-12-04 11:22:48 ✓ checkpoint`). **Build & Check** makes a *checkpoint*
+(`POST /api/recompile` with `{"checkpoint": true}`; the first compile is one too); the rebuild after each apply is only a *working*
+snapshot, hidden from the list except for the latest (*show all N snapshots* lists them all). Snapshot ids stay content hashes
+(immutable, shown in the tooltip and the Snapshots panel); `GET /api/snapshots` returns `checkpoint` / `checkpoint_at`.
+**RTL editor, VS Code-like**: every Monaco editor command (Ctrl+Shift+Enter / Ctrl+Enter insert a line above / below, Alt+Up/Down move
+lines, Shift+Alt+Up/Down copy them, Ctrl+/ comment, Ctrl+D next match, Ctrl+Shift+K delete line, Ctrl+F / Ctrl+H, folding, bracket
+matching, Alt+click multi-cursor). Completion while typing (`wir` → Tab → `wire`): keywords, snippets (`always_ff`, `module`, `process`,
+...), the ports / signals / parameters of the module under the cursor and every compiled module as an instantiation with named
+connections (`GET /api/completions?file=`). **Right-click in the RTL**: *Show in Schematic* (Alt+S), *Properties*, *Trace Drivers*
+(Alt+D), *Trace Loads* (Alt+L), *Trace Drivers and Loads*, *Connect…* (a symbol used by several instances asks which one).
 **Editor navigation** (RTL source tab; `GET /api/symbol`): *Definition* (F12 / Ctrl+click), *References* (Shift+F12), *Back*, and *Rename…* (F2) come
 from the compiled model, not from text matching: modules, instance names, signals and ports resolve per definition (the copies of a generate
 statement are one symbol). Rename is offered for local signals only (operation `rename_local_signal`, validated, all references); renaming a
 module, instance or port is refused with the reason. Navigation is disabled while the buffer has unsaved edits or the file changed on disk.
+**Logo**: `gui/src/assets/logo.svg` (title bar, favicon / app-window icon from `logo-small.svg`); the Windows installer puts
+`socrtl/assets/socbuilder.ico` on the desktop / Start-menu shortcut.
 **Theme** (toolbar / View menu): dark (default) or light, remembered. The RTL editor (Monaco, ~2 MB) is loaded only when the RTL source tab is first opened, so the first screen loads lighter.
 **Workbench** (VS Code style; every panel reads the real backend):
 
-* *Activity bar* switches the *left dock*: **Explorer** (compiled source files, `GET /api/files`; VHDL and SystemVerilog marked), **Hierarchy**,
+* *Activity bar* switches the *left dock*: **Explorer** (the project folder, see *Workspace* below), **Hierarchy**,
   **IP catalog**, **Interfaces**, **Selection sets** (export sets and saved search selections), **Snapshots**; the magnifier opens Pattern Search,
   the last button the export workspace.
 * *Editor area*: tabs for the Schematic, any number of RTL files, the Trace and the Connection composer; tabs close with ×; **Split editor**
   (button at the right of the tab strip, or View → Split editor) shows a second group.
+* **Trace schematic**: the Trace tab draws the trace as a temporary schematic next to the table (*Schematic + table* / *Schematic* /
+  *Table*): only the endpoints the trace reached and the connections between them, each endpoint inside the box of its instance,
+  boxes nested like the hierarchy; the traced port is highlighted and the view opens on it; a partial connection is labelled with
+  its bits (`[3:0]→[15:12]`). Click an endpoint for its properties; double-click it (or a box) to show that instance in the schematic.
+* **Pins view net names**: the net bound to a pin is written ON its wire, right next to the pin (at the driver pin, or at the load pin
+  when the driver is a scope port terminal), not inside the instance box; a pin whose net has no wire in the view gets a short
+  labelled stub outside the box.
+* **Workspace (Explorer)**: the project folder like VS Code - every file and folder, each file marked with its role in the build
+  (listed in project.yaml, compiled through a filelist, or *not in the build*), IP catalog / include folders tagged; it follows the
+  disk (files added or removed outside the GUI show up). *+ File* / *+ Folder* (or right-click) create them in place; a new HDL file
+  starts from a skeleton named after it, opens in the editor and is saved as is while it is not in the build. Everything that
+  changes the BUILD edits project.yaml through a reviewed change set (diff, validated by a recompile of the copy, applied after
+  review, revertable): **Add to project** (the `+ project` button, a folder's *Add N HDL files*, or *Add all to project*),
+  **Remove from project** (the file stays on disk), **Register as IP catalog**. project.yaml keeps its comments and layout (new files
+  are appended to the matching `sources` group, else a new group). A new source that does not compile is blocked, even with an
+  override. When project.yaml changed since the last build a banner offers *Build & Check*. Operations: `create_file`,
+  `add_sources` (language from the extension, or given; `.svh`/`.vh` are include files and refused), `remove_sources`,
+  `add_catalog`; REST `GET /api/workspace` (listing, `manifest_changed`, `not_in_project`), `POST /api/workspace/folder`,
+  `POST /api/workspace/file` (a file outside the build, never overwrites), `GET /api/workspace/text`, `POST /api/workspace/save`
+  (files outside the build only; build files are saved with Validate & Review), `GET /api/workspace/skeleton`.
 * *Bottom dock*: **Problems**, **Output** (what the GUI did: load, build, apply, trace), **Connections**; it can be minimised or dragged taller.
 * *Right inspector*: **Properties**, **Outline** (ports of the selected instance), **Connectivity** (drivers, loads, driven bits of the selected port).
 * **Quick Open** (Ctrl+P, or the search box in the title bar): fuzzy-find any instance of the elaborated hierarchy or any compiled file;
@@ -422,6 +503,11 @@ module, instance or port is refused with the reason. Navigation is disabled whil
   * **Accept new findings**: an edit that is correct but leaves new error findings (e.g. disconnecting a driver leaves its net
     undriven) fails the diagnostics stage unless *accept new findings* is ticked; accepted findings are listed in the plan and
     recorded in the change set (`accept_new_findings` on `POST /api/edit/plan`). Every other validation stage still applies.
+  * **Apply with override**: a FAILED plan (e.g. a semantic or diagnostics check said no) can still be applied after review
+    when the patched design builds - `patch_consistency`, `workspace`, `parse`, `compile` and `elaborate` passed. The plan
+    shows *Apply anyway?* with a "reviewed" tick and a required reason; the reason, the failed stages and the new errors are
+    recorded in the change set's `applied.json` (`override`), and History can revert it. A patch that does not build is never
+    applied (`GET /api/edit/plans/{id}/override` says why). CLI: `socbuilder apply CHANGES --yes --override "reason"`.
 * **Change set** (Design menu, Properties → *Change set…*, command palette): queue ANY semantic edit - add / remove port or signal,
   rename, connect / reconnect / disconnect, set parameter, convert to named connections, flatten, move instance, extract filelist -
   then ONE preview: a single atomic plan validated in a temporary copy, reviewed and applied together.
@@ -439,6 +525,9 @@ module, instance or port is refused with the reason. Navigation is disabled whil
   finding only / this check under the instance / this check everywhere; a reason is required; written to `waivers.yaml`, applied at once,
   no recompile). The *waived* toggle lists reviewed findings (struck through, with the reason); counts, tree badges and schematic colours
   ignore them. *Report* / *CSV* download the findings report; a banner names stale waivers or a malformed waivers file.
+  **Going to an error**: clicking a finding moves the schematic to it (the parent scope of the instance, the node selected and
+  zoomed, the pin selected) and opens the RTL at the exact line BESIDE it (second editor group), so both stay visible. The red/amber
+  issue badges on schematic nodes and in Properties are clickable too: Problems is filtered to that instance and its worst finding is shown.
 * Look: a dark theme (default) with layered surfaces - canvas, node, node header - pin directions in colour (inputs blue, outputs
   green, inouts amber), heavier buses, quiet wire-label pills and slim scrollbars; and a light theme (`gui/src/theme.css`), line icons instead
   of emoji, one compact title bar (menus, snapshot, Build & Check, theme).
@@ -455,9 +544,9 @@ Read: `/api/health`, `/api/snapshots`, `/api/summary`, `hierarchy`, `children`, 
 `checks` (what / why / how to fix), `waivers` (GET: entries, findings covered, stale / expired, file error; POST: add one, reason required),
 `report?format=html|csv|json` (download), `interfaces`, `interface_links`, `references`, `ip`,
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
-stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`,
-VALIDATED sets only), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
-`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation). Sets and plans live in the design database (schema v8, table `artifacts`).
+stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`;
+VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `GET /api/edit/plans/{id}/override` (can it be applied after review, and the blockers), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion). Sets and plans live in the design database (schema v8, table `artifacts`).
 
 ## Export and selected-block filelists
 
@@ -494,7 +583,8 @@ Samples: `socrtl/tests/ip_catalog` (uart 1.0.0 / 1.1.0 / 2.0.0, timer).
 * **Atomic and reviewed.** Any failing precondition rejects the whole plan. A plan is validated in a
   temporary workspace (recompile, requested change observable, nothing else changed, no new errors)
   before it can be applied. The validated snapshot id equals the real recompile's id.
-* **Only `apply --yes` writes**, after hash checks that the files are unchanged. Files are never
+* **Only `apply --yes` writes**, after hash checks that the files are unchanged (a FAILED set only with an explicit,
+  recorded `--override` reason, and only if the patched design still compiles and elaborates). Files are never
   deleted by `remove-ip` / `replace-ip` (they are only unlisted from `project.yaml`).
 * **Refused with a reason:** generated/vendor/macro/included/read-only/stale files; replicated or
   generate-scoped instances; ambiguous anchors; multi-instance modules where an edit would hit the others.
@@ -534,6 +624,8 @@ so every VHDL compile / dependency scan runs in its own worker process.
      `export SOCRTL_WORKER_TMP=/shared/folder` (a folder both hosts see under the same path; the request and answer files go there).
      That Python must import `socrtl` (same HDL_BOX on the share) and the sources must have the same paths on both hosts.
   5. Or compile the VHDL project on a machine where it works and copy `design.db`.
+  6. **Run SoC Builder on Windows** (simplest when the Linux host is too old): the Windows pyghdl wheel ships its own GNAT runtime,
+     so VHDL works out of the box, and the GUI runs in the local browser (no X11 / tunnel lag). See [Windows](#windows).
 
   The worker command is used for every VHDL compile and dependency scan; `socbuilder doctor` tests it with a real compile. There is no
   VHDL fallback without GHDL: VHDL is never parsed by hand, so without a working libghdl a VHDL project fails with `frontend 'ghdl'
@@ -555,6 +647,12 @@ Export: boundary actions `KEEP_INTERFACE` / `BLACKBOX_BOUNDARY`; source-template
 or two new-source IPs in one plan; same-module `replace-ip` while another instance uses the module;
 `remove-ip` of generate/array instances; positional `set-parameter`; flattening modules with logic of their own; conditional (parameter / generate-if) mapping of shared templates. Not in the GUI: stored export plans. Full list: [docs/SOC_BUILDER.md](docs/SOC_BUILDER.md).
 
+## Releases
+
+Calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`; the wheel uses the PEP 440 form
+`2026.12.4`). `python tools/release.py` checks the version, `pyproject.toml`, the built GUI and the `CHANGELOG.md` entry, then writes
+`dist/socbuilder-<version>.zip` (+ `.sha256`) and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the wheel.
+
 ## Tests
 
 ```bash
@@ -567,7 +665,7 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 
 | Path | Role | Status |
 |---|---|---|
-| `services/project_service` | YAML manifest + JSON Schema, `.f` filelists, defines, includes, top, params | done |
+| `services/project_service` | YAML manifest + JSON Schema, `.f` filelists, defines, includes, top, params; `workspace.py` (Explorer listing, new folder / file outside the build) | done |
 | `frontends/base` | `HdlFrontend` ABC, request DTO, plain-data export DTOs | done |
 | `frontends/slang` | Slang adapter, the **only** module importing `pyslang` | done |
 | `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, mixed-language black boxes; `runtime.py` preloads the GNAT runtime (`SOCRTL_GHDL_LIBS`) | done (see VHDL section) |

@@ -132,19 +132,20 @@ def test_two_compiles_in_one_process(design, tmp_path):
         (tmp_path / "w" / "design.db").unlink()
 
 
-def test_mixed_sv_top_sees_vhdl_entities_as_black_boxes(design, tmp_path):
+def test_mixed_sv_top_elaborates_the_vhdl_entity_under_its_instance(design, tmp_path):
     root, db, m = build(design, tmp_path, name="mixed_sv_vhdl")
     assert m.compilation.status.value == "ok"
     kinds = {d.name: (d.kind.value, d.language.value) for d in m.definitions}
     assert kinds == {"mix_top": ("SV_MODULE", "systemverilog"), "sv_cnt": ("SV_MODULE", "systemverilog"),
-                     "vleaf": ("BLACKBOX", "vhdl")}
+                     "vleaf": ("VHDL_ENTITY", "vhdl")}
     vleaf = next(d for d in m.definitions if d.name == "vleaf")
     assert vleaf.region_id and next(r for r in m.regions if r.id == vleaf.region_id)      # points at the VHDL file
-    f = [x for x in m.check_findings if x.check_id == "CONN010"]
-    assert len(f) == 1 and "VHDL entity 'vleaf'" in f[0].message
+    assert not [x for x in m.check_findings if x.check_id == "CONN010"]
     c = client(root, db, tmp_path)
     t = c.get("/api/trace", params={"endpoint": "mix_top.cnt_w", "direction": "loads"}).json()
     assert ("mix_top.cnt_w", "mix_top.u_v.d") in {(e["source"], e["target"]) for e in t["edges"]}
+    q = c.get("/api/trace", params={"endpoint": "mix_top.u_v.d", "direction": "loads"}).json()
+    assert ("mix_top.u_v.d", "mix_top.u_v.q") in {(e["source"], e["target"]) for e in q["edges"]}     # q <= d inside the VHDL
 
 
 def test_mixed_vhdl_top_says_what_is_not_elaborated(design, tmp_path):

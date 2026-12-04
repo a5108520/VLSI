@@ -16,6 +16,8 @@ export interface SchematicCtxValue {
   onPinClick: (path: string, additive: boolean) => void;
   onPinContext: (path: string, x: number, y: number) => void;
   onEdgeContext?: (e: SchEdge, x: number, y: number) => void;
+  onIssues?: (path: string) => void;   // click on a node's issue badges: show that instance's findings
+  onShowRtl?: (path: string) => void;  // double-click a pin / wire label: the exact RTL (binding) beside the schematic
   big?: boolean;   // a big scope: far-zoomed nodes draw only their name (level of detail)
 }
 export const SchematicCtx = createContext<SchematicCtxValue>({
@@ -34,11 +36,17 @@ function useLod(): boolean {
   return !!ctx.big && far;
 }
 
-function IssueBadges({ issues }: { issues: Record<string, number> }) {
+function IssueBadges({ issues, path }: { issues: Record<string, number>; path?: string }) {
+  const ctx = useContext(SchematicCtx);
   const sev = worstSeverity(issues);
   if (!sev) return null;
+  const go = path && ctx.onIssues ? ctx.onIssues : null;
   return (
-    <span className="badges" data-testid="issue-badges">
+    <span className={`badges${go ? " click" : ""}`} data-testid={path ? `issue-badges-${path}` : "issue-badges"}
+          title={go ? "Show these findings (Problems) and the first one in the schematic and RTL" : undefined}
+          onMouseDown={go ? (e) => e.stopPropagation() : undefined}
+          onDoubleClick={go ? (e) => e.stopPropagation() : undefined}
+          onClick={go ? (e) => { e.stopPropagation(); go(path!); } : undefined}>
       {(["error", "warning", "note"] as const).filter((s) => issues[s]).map((s) => (
         <span key={s} className={`badge ${s}`} title={`${issues[s]} ${s}(s)`}>{issues[s]}</span>
       ))}
@@ -91,8 +99,9 @@ export function InstanceNode({ id, data }: P) {
                   onClick={(e) => { e.stopPropagation(); ctx.onToggle(id); }}>{n.expanded ? "▾" : "▸"}</button>
         )}
         <span className="name">{n.label}</span>
+        {n.lang && <span className={`langtag ${n.lang.toLowerCase()}`} title={`${n.definition} is ${n.lang === "VHDL" ? "VHDL" : n.lang === "V" ? "Verilog" : "SystemVerilog"}`}>{n.lang}</span>}
         {n.group_size > 1 && <span className="rep" title={n.members.join("\n")}>x{n.group_size}</span>}
-        <IssueBadges issues={n.issues} />
+        <IssueBadges issues={n.issues} path={n.members[0] ?? id} />
       </div>
       <div className="def">{n.definition}{n.children > 0 ? ` · ${n.children} child${n.children > 1 ? "ren" : ""}` : ""}</div>
       {!n.expanded && <Groups groups={n.port_groups} />}
@@ -198,8 +207,9 @@ function PinNode({ id, data }: P) {
     <div className={cls} data-testid={`node-${id}`} onDoubleClick={() => n.kind === "instance" && ctx.onDrill(owner)}>
       <div className="pin-head" style={{ height: PIN_HEAD }}>
         <div className="title"><span className="name">{n.label}</span>
+          {n.lang && <span className={`langtag ${n.lang.toLowerCase()}`}>{n.lang}</span>}
           {n.group_size > 1 && <span className="rep" title={n.members.join("\n")}>x{n.group_size}</span>}
-          <IssueBadges issues={n.issues} /></div>
+          <IssueBadges issues={n.issues} path={owner} /></div>
         <div className="def">{n.definition} · {n.pins.length} pin{n.pins.length === 1 ? "" : "s"}
           {hidden > 0 && <span className="muted"> ({hidden} hidden by the filter)</span>}</div>
       </div>
@@ -210,9 +220,12 @@ function PinNode({ id, data }: P) {
                style={{ height: PIN_H }} data-testid={`pin-${p.path}`}
                title={`${p.name} · ${p.direction}${rangeText(p)} ${p.expression ? "= " + p.expression : p.connected ? "" : "(unconnected)"} · right-click: edit · Ctrl+click: multi-select`}
                onClick={(e) => { e.stopPropagation(); ctx.onPinClick(p.path, e.ctrlKey || e.metaKey || e.shiftKey); }}
+               onDoubleClick={(e) => { e.stopPropagation(); ctx.onShowRtl?.(p.path); }}
                onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); ctx.onPinContext(p.path, e.clientX, e.clientY); }}>
             <span className="pn">{p.name}</span><span className="pr">{rangeText(p)}</span>
-            <span className="pe">{p.expression ? `= ${p.expression}` : p.connected ? "" : "unconnected"}</span>
+            {/* the net name: on the wire when one is drawn (see the edge label), else on a stub outside the pin */}
+            {p.expression ? (!data.wired?.has(p.path) && <span className="pe out" data-testid={`net-${p.path}`}>{p.expression}</span>)
+              : <span className="pe">{p.connected ? "" : "unconnected"}</span>}
             {p.issue && <span className={`pdot ${p.issue}`} />}
           </div>
         );

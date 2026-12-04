@@ -78,6 +78,7 @@ class SchNode(_M):
     expanded: bool = False
     parent: str | None = None  # compound parent when its parent instance is expanded
     pins: tuple[SchPin, ...] = ()  # every port, in declaration order (detail view only)
+    lang: str | None = None  # SV | V | VHDL: the language of the definition (from its file)
 
 
 class SchSignal(_M):
@@ -90,6 +91,9 @@ class SchSignal(_M):
     load_range: str | None = None
     net_in_range: str | None = None
     net_out_range: str | None = None
+    # a width-adapting binding (port wider / narrower than the connected bits): what happens to the other bits,
+    # e.g. "4 of 8 bits; din[7:4] zero-extended" - the drawn ranges are the bits that really travel on the wire
+    note: str | None = None
 
 
 class SchEdge(_M):
@@ -127,6 +131,37 @@ class _Group:
 _SEV_RANK = {"note": 0, "warning": 1, "error": 2, "fatal": 3}
 
 
+def _bits(e) -> int | None:
+    """The bits that really travel on a binding: a zero/sign-extended port gets only ``width`` bits from the net, a
+    truncating one keeps only ``target_width`` of them."""
+    if e.width is None:
+        return e.target_width
+    return min(e.width, e.target_width) if e.target_width else e.width
+
+
+def _adapt(e) -> tuple[str, int, int] | None:
+    """(mapping, source width, target width) of a width-adapting binding, else None."""
+    m = e.mapping.value if hasattr(e.mapping, "value") else str(e.mapping)
+    if e.width and e.target_width and e.width != e.target_width:
+        return (m, e.width, e.target_width)
+    return None
+
+
+def _note(rd, rl, d: Endpoint, ld: Endpoint) -> str | None:
+    for r, ep in ((rl, ld), (rd, d)):
+        a = r[3] if r and len(r) > 3 else None
+        if not a:
+            continue
+        m, sw, tw = a
+        leaf = ld.path.rsplit(".", 1)[-1]
+        if tw > sw:
+            hi, lo = (ld.lsb or 0) + tw - 1, (ld.lsb or 0) + sw
+            how = "sign-extended" if m == "SIGN_EXTENDED" else "zero-extended" if m == "ZERO_EXTENDED" else "extended"
+            return f"{sw} of {tw} bits; {leaf}[{hi}:{lo}] {how}" if hi > lo else f"{sw} of {tw} bits; {leaf}[{hi}] {how}"
+        return f"truncated: {tw} of {sw} bits reach {leaf}; the upper {sw - tw} bit(s) are dropped"
+    return None
+
+
 def _rng(ep: Endpoint, lsb_off: int | None, width: int | None) -> str | None:
     """Bit offsets (0 = LSB of the endpoint) -> the declared index range text, `[hi:lo]`."""
     if lsb_off is None or width is None or ep.width is None or ep.width <= 1:
@@ -143,6 +178,15 @@ class _Index:
 
     def __init__(self, model: DesignModel) -> None:
         self.inst = {i.path: i for i in model.instances}
+        # definition id -> "SV" / "V" / "VHDL" (the file extension tells Verilog-2001 .v from SystemVerilog)
+        files = {f.id: f.rel_path.lower() for f in model.files}
+        regions = {r.id: r.file_id for r in model.regions}
+        self.lang: dict[str, str] = {}
+        for d in model.definitions:
+            lang = d.language.value if hasattr(d.language, "value") else str(d.language)
+            fname = files.get(regions.get(d.region_id or "", ""), "")
+            self.lang[d.id] = "VHDL" if lang == "vhdl" or fname.endswith((".vhd", ".vhdl")) else \
+                "V" if fname.endswith((".v", ".vh")) or lang == "verilog" else "SV"
         self.ep_by_id = {e.id: e for e in model.endpoints}
         self.children: dict[str, list] = defaultdict(list)
         for i in model.instances:
@@ -291,18 +335,18 @@ def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
             g = groups[junction(t)]
             g.members.add(t.id)
             g.drivers.add(s.id)
-            g.dr.setdefault(s.id, set()).add((e.source_lsb, e.target_lsb, e.width))
+            g.dr.setdefault(s.id, set()).add((e.source_lsb, e.target_lsb, _bits(e), _adapt(e)))
         elif sn is None and tn is not None and owned(s):  # junction -> terminal
             g = groups[junction(s)]
             g.members.add(s.id)
             g.loads.add(t.id)
-            g.lr.setdefault(t.id, set()).add((e.target_lsb, e.source_lsb, e.target_width or e.width))
+            g.lr.setdefault(t.id, set()).add((e.target_lsb, e.source_lsb, _bits(e), _adapt(e)))
         elif sn is not None and tn is not None:  # terminal -> terminal directly
             g = groups[f"D:{s.id}>{t.id}"]
             g.drivers.add(s.id)
             g.loads.add(t.id)
-            g.dr.setdefault(s.id, set()).add((e.source_lsb, None, e.width))
-            g.lr.setdefault(t.id, set()).add((e.target_lsb, None, e.target_width or e.width))
+            g.dr.setdefault(s.id, set()).add((e.source_lsb, None, _bits(e), _adapt(e)))
+            g.lr.setdefault(t.id, set()).add((e.target_lsb, None, _bits(e), _adapt(e)))
         elif owned(s) and owned(t):
             g = groups[junction(t)]
             g.members.update((s.id, t.id))
@@ -355,7 +399,8 @@ def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
                                 driver_range=_rng(ep_by_id[d], rd[0], rd[2]) if rd else None,
                                 net_in_range=_rng(name_ep, rd[1], rd[2]) if rd and name_ep else None,
                                 load_range=_rng(ep_by_id[ld], rl[0], rl[2]) if rl else None,
-                                net_out_range=_rng(name_ep, rl[1], rl[2]) if rl and name_ep else None))
+                                net_out_range=_rng(name_ep, rl[1], rl[2]) if rl and name_ep else None,
+                                note=_note(rd, rl, ep_by_id[d], ep_by_id[ld])))
                 else:
                     bundles[(dn, ln)].append(SchSignal(
                         name=nm, width=label_ep.width, driver=ep_by_id[d].path, load=ep_by_id[ld].path))
@@ -495,7 +540,7 @@ def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
             id=c.path, kind="instance", label=label, definition=c.definition_name,
             children=kids_of.get(c.id, 0), port_groups=groups_for(c.id), issues=dict(issues),
             group_size=len(members), group_label=glabel, members=tuple(members),
-            expanded=c.path in expand, pins=tuple(pins_by_inst.get(c.id, ()))))
+            expanded=c.path in expand, pins=tuple(pins_by_inst.get(c.id, ())), lang=ix.lang.get(c.definition_id)))
     shown.append(SchNode(
         id=BOUNDARY, kind="boundary", label=scope.rsplit(".", 1)[-1] + " (ports)",
         definition=S.definition_name, port_groups=groups_for(S.id),

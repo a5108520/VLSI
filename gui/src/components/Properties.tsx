@@ -15,12 +15,14 @@ interface Props {
   onChangeSet?: (module: string, instance: string) => void;
   onPathFrom?: (endpoint: string) => void;
   onBulkFrom?: (source: string) => void;
+  onIssues?: (instance: string) => void;
 }
 
-function Issues({ issues }: { issues: Record<string, number> }) {
+function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?: () => void }) {
   if (!totalIssues(issues)) return null;
   return (
-    <span className="badges">
+    <span className={`badges${onClick ? " click" : ""}`} data-testid="props-issues" onClick={onClick}
+          title={onClick ? "Show these findings" : undefined}>
       {(["error", "warning", "note"] as const).filter((s) => issues[s]).map((s) => (
         <span key={s} className={`badge ${s}`}>{issues[s]} {s}</span>
       ))}
@@ -28,7 +30,7 @@ function Issues({ issues }: { issues: Record<string, number> }) {
   );
 }
 
-function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onChangeSet }: { path: string } & Omit<Props, "selection" | "onTrace" | "onConnect">) {
+function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onChangeSet, onIssues }: { path: string } & Omit<Props, "selection" | "onTrace" | "onConnect">) {
   const [d, setD] = useState<InstanceDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -43,7 +45,7 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
     <div data-testid="props-instance">
       <div className="props-title" data-testid="props-title">{d.name}</div>
       <div className="props-sub">{d.definition} <span className="muted">({d.definition_kind})</span></div>
-      <Issues issues={d.issues} />
+      <Issues issues={d.issues} onClick={onIssues ? () => onIssues(d.path) : undefined} />
       <div className="kv"><span>Path</span><code>{d.path}</code></div>
       <div className="kv"><span>Ports</span><b>{d.port_count}</b></div>
       <div className="kv"><span>Children</span><b>{d.children}</b></div>
@@ -181,7 +183,7 @@ export function Properties(p: Props) {
     <div className="panel props" data-testid="properties">
       <div className="props-body">
         {!sel && <div className="empty">Select an instance, connection or port.</div>}
-        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onChangeSet={p.onChangeSet} />}
+        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onChangeSet={p.onChangeSet} onIssues={p.onIssues} />}
         {sel?.type === "endpoint" && <EndpointProps path={sel.path} onTrace={p.onTrace} onOpenSource={p.onOpenSource} onConnect={p.onConnect} onPathFrom={p.onPathFrom} onBulkFrom={p.onBulkFrom} />}
         {sel?.type === "edge" && <EdgeProps edge={sel.edge} onSelectEndpoint={p.onSelectEndpoint} />}
       </div>

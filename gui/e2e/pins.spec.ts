@@ -49,7 +49,9 @@ test("pins view: every port is a row with its exact bits and binding", async ({ 
     await expect(page.getByTestId(`pin-${GPU}.${n}`)).toBeVisible();
   }
   await expect(page.getByTestId(`pin-${GPU}.m_awaddr`)).toContainText("[39:0]");
-  await expect(page.getByTestId(`pin-${GPU}.dft_in`)).toContainText("= scan_enable");
+  // the net name is drawn at the net (on the wire next to the pin), not inside the node
+  await expect(page.locator('[data-testid^="edge-label-"].at-pin', { hasText: "scan_enable" }).first()).toBeVisible();
+  await expect(page.getByTestId(`pin-${GPU}.dft_in`)).not.toContainText("scan_enable");
   await expect(page.getByTestId(`pin-${GPU}.scan_mode`)).toContainText("unconnected");
   await expect(page.getByTestId(`pin-${GPU}.scan_mode`)).toHaveClass(/unconn/);
   // wires are drawn pin to pin, labelled with the net and its bits (not bundled)

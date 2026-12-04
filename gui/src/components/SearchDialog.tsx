@@ -16,6 +16,33 @@ const GROUP_LABEL: Record<GroupBy, string> = { hierarchy: "Hierarchy group (elab
 
 let lastQuery = "kind:port dir:input state:open";
 
+// the query language, shown in the dialog (? Syntax); every example is clickable
+const SYNTAX: { f: string; values: string; means: string; ex: string }[] = [
+  { f: "kind:", values: "port | net | variable | signal | instance", means: "what to find (signal = ports + nets + variables); default port", ex: "kind:instance def:gpc_top" },
+  { f: "name:", values: "text, glob, re:regex", means: "object name (exact; * ? glob; re: or /…/ regex, case-insensitive)", ex: "kind:port name:scan_*" },
+  { f: "scope:", values: "path, glob, re:regex", means: "where in the hierarchy (a literal path is a prefix; * one level, ** any levels)", ex: "kind:port scope:soc_top.u_cluster.** name:clk" },
+  { f: "dir:", values: "input | output | inout", means: "port direction", ex: "kind:port dir:output state:open" },
+  { f: "state:", values: "open | connected | driven | undriven", means: "ports: bound or not in the parent; nets: fully driven or not", ex: "kind:port dir:input state:open" },
+  { f: "width:", values: "number", means: "exact bit width", ex: "kind:port width:1 name:*_en" },
+  { f: "def:", values: "module name, glob, re:", means: "the module (definition) the object belongs to", ex: "kind:signal def:cpu driver:ff" },
+  { f: "driver:", values: "ff | comb | latch | always | assign | none", means: "what assigns it, from the compiled processes (ff = always_ff; always = plain always / VHDL process, clocked or not is not decided)", ex: "kind:signal driver:ff" },
+  { f: "unconnected", values: "(word)", means: "same as state:open", ex: "kind:port dir:input unconnected" },
+  { f: "free words", values: "text, glob, re:", means: "every word must match the name (literal = substring)", ex: "kind:signal rst" },
+];
+
+// ready-made extractions (each is an ordinary query: edit it freely); driver: comes from the compiled processes
+const PRESETS: { label: string; q: string; file: string }[] = [
+  { label: "Flip-flops (assigned in always_ff)", q: "kind:signal driver:ff", file: "flops" },
+  { label: "Latches (always_latch)", q: "kind:signal driver:latch", file: "latches" },
+  { label: "Combinational (always_comb)", q: "kind:signal driver:comb", file: "comb" },
+  { label: "Plain always / VHDL process (clocked or not: not decided)", q: "kind:signal driver:always", file: "always" },
+  { label: "Reset signals (by name)", q: "kind:signal name:re:rst|reset", file: "resets" },
+  { label: "Clock signals (by name)", q: "kind:signal name:re:clk|clock", file: "clocks" },
+  { label: "Unconnected input ports", q: "kind:port dir:input state:open", file: "open_inputs" },
+  { label: "Undriven nets / variables", q: "kind:signal driver:none state:undriven", file: "undriven" },
+  { label: "Every instance", q: "kind:instance", file: "instances" },
+];
+
 export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, init }: { onClose: () => void; onTrace: (endpoint: string) => void; scope: string; onApplied: () => void; readOnly?: boolean; init?: { query?: string; source: string } }) {
   const [q, setQ] = useState(init?.query ?? lastQuery);
   const [groupBy, setGroupBy] = useState<GroupBy>("hierarchy");
@@ -26,6 +53,14 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
   const [impact, setImpact] = useState<Impact | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [expMenu, setExpMenu] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [expFile, setExpFile] = useState("search");
+  const doExport = (format: string, selectedOnly: boolean) => {
+    setExpMenu(false); setErr(null); setSaved(null);
+    api.exportSearch(q, format, selectedOnly ? [...sel] : null, expFile.replace(/[^A-Za-z0-9_.-]/g, "_") || "search")
+      .then((n) => setSaved(`Exported ${n} row${n === 1 ? "" : "s"} to ${expFile}.${format}`)).catch((e) => setErr(e.message));
+  };
   const [bulk, setBulk] = useState(!!init?.source);
   const [bSource, setBSource] = useState(init?.source ?? "");
   const [bStrategy, setBStrategy] = useState("AUTO");   // AUTO: route through ports when the source is a hierarchical path
@@ -106,8 +141,20 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
         <div className="muted dlg-sub">Find and select many elaborated objects across the hierarchy. Scope hint: you are viewing <code>{scope}</code> (add <code>scope:{scope}</code> to limit).</div>
         <div className="xrow"><label>Query:</label>
           <input data-testid="sr-query" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") search(); }}
-                 placeholder="kind:port name:scan_* scope:soc_top.u_cluster dir:input state:open width:1 def:gpc_top" />
-          <button className="primary" data-testid="sr-go" disabled={busy} onClick={search}>Search</button></div>
+                 placeholder="kind:port|net|variable|signal|instance name:scan_* scope:soc_top.u_cluster dir:input state:open width:1 def:gpc_top driver:ff|comb|latch|always|assign|none" />
+          <button className="primary" data-testid="sr-go" disabled={busy} onClick={search}>Search</button>
+          <select data-testid="sr-preset" value="" title="Ready-made extractions (flip-flops, resets, ...)"
+                  onChange={(e) => { const p = PRESETS[Number(e.target.value)]; if (p) { setQ(p.q); setExpFile(p.file); lastQuery = p.q; setBusy(true); setErr(null);
+                    api.search(p.q).then((r) => { setRes(r); setSel(new Set()); setImpact(null); setOpen({}); }).catch((x) => { setRes(null); setErr(x.message); }).finally(() => setBusy(false)); } }}>
+            <option value="">Presets…</option>{PRESETS.map((p, i) => <option key={p.file} value={i}>{p.label}</option>)}</select>
+          <button data-testid="sr-help" className={help ? "primary" : ""} title="Supported filters and examples" onClick={() => setHelp((v) => !v)}>? Syntax</button></div>
+        {help && <div className="xtable small sr-syntax" data-testid="sr-syntax" style={{ maxHeight: 220 }}>
+          <table className="grid"><thead><tr><th>Filter</th><th>Values</th><th>Meaning</th><th>Example (click to use)</th></tr></thead><tbody>
+            {SYNTAX.map((s) => <tr key={s.f}><td><code>{s.f}</code></td><td>{s.values}</td><td>{s.means}</td>
+              <td><a href="#" data-testid={`sr-ex-${s.f.replace(/\W/g, "")}`} onClick={(e) => { e.preventDefault(); setQ(s.ex); }}><code>{s.ex}</code></a></td></tr>)}
+          </tbody></table>
+          <div className="muted" style={{ padding: "4px 6px" }}>Filters combine with AND; quote a value with spaces (<code>name:"a b"</code>). Results can be exported (Export ▾) as csv / tsv / txt / json, or from the CLI: <code>socbuilder search "kind:signal driver:ff" -o flops.csv</code>.</div>
+        </div>}
         {err && <div className="err" data-testid="sr-error">{err}</div>}
         {res && <div className="muted" data-testid="sr-summary">{res.total} elaborated object{res.total === 1 ? "" : "s"} · {res.templates.length} source statement{res.templates.length === 1 ? "" : "s"} · {res.groups.length} hierarchy group{res.groups.length === 1 ? "" : "s"}{res.truncated ? " · list truncated" : ""}</div>}
         <div className="xrow small"><label>Group by:</label>
@@ -155,6 +202,19 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
         {saved && <div className="xnote ok" data-testid="sr-saved">{saved}</div>}
         <div className="dlg-actions" style={{ gap: 8 }}>
           <span className="muted" style={{ marginRight: "auto" }} data-testid="sr-selcount">{sel.size} selected</span>
+          <span className="sr-export" style={{ position: "relative" }}>
+            <button data-testid="sr-export" disabled={!res || !res.total} onClick={() => setExpMenu((v) => !v)}
+                    title="Write the results to a file: every match, or only the selected objects">Export ▾</button>
+            {expMenu && <div className="menu sr-export-menu" data-testid="sr-export-menu" style={{ position: "absolute", bottom: "100%", right: 0, zIndex: 50, minWidth: 260, padding: 6 }}>
+              <div className="xrow small"><label>File name:</label><input data-testid="sr-export-name" style={{ width: 120 }} value={expFile} onChange={(e) => setExpFile(e.target.value)} /></div>
+              {(["csv", "tsv", "txt", "json"] as const).map((f) => (
+                <div key={f} className="xrow small">
+                  <button data-testid={`sr-export-all-${f}`} onClick={() => doExport(f, false)}>All {res?.total} → .{f}</button>
+                  <button data-testid={`sr-export-sel-${f}`} disabled={!sel.size} onClick={() => doExport(f, true)}>Selected {sel.size} → .{f}</button>
+                </div>))}
+              <div className="muted small">csv / tsv: path, name, kind, direction, width, range, module, state, driver, declaration and statement. txt: one path per line.</div>
+            </div>}
+          </span>
           <button data-testid="sr-save" disabled={!sel.size} onClick={saveSel}>Save Selection…</button>
           <button data-testid="sr-trace" disabled={!sel.size} onClick={() => { onTrace([...sel][0]); onClose(); }}>Trace first selected</button>
           <button data-testid="sr-connect" disabled={!sel.size || readOnly} title={readOnly ? "read-only: older snapshot" : "Bind every selected port to one source in ONE validated plan"}

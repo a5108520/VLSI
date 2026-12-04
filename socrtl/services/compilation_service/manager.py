@@ -9,7 +9,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import socrtl
 from socrtl.frontends.base import (
@@ -113,11 +113,14 @@ class CompilationManager:
     def _run_mixed(self, requests: dict[str, CompileRequest]) -> list[FrontendExport]:
         """VHDL + SystemVerilog in one project.
 
-        * SystemVerilog top: the VHDL entities are handed to the SV compiler as ports-only black boxes (generated from
-          GHDL's analysed entities) and appear in the model as BLACKBOX definitions of language vhdl: their ports and
-          the connections to them are real, their internals are NOT elaborated into the SV hierarchy.
-        * VHDL top: the VHDL hierarchy is elaborated; the SystemVerilog sources are NOT elaborated under it (NOT IMPLEMENTED),
-          so instances of SV modules are black boxes. A warning says so.
+        * SystemVerilog top: the SV compiler sees each VHDL entity as a ports-only declaration (generated from GHDL's
+          analysed entities). Then GHDL elaborates every VHDL entity that an SV instance uses AT THAT INSTANCE'S PATH, with
+          the instance's generics, and its whole VHDL hierarchy (signals, processes, sub-entities) is merged under the
+          SV instance: one elaborated design across the language boundary. An entity GHDL cannot elaborate stays a
+          BLACKBOX (ports only) and a warning says why.
+        * VHDL top: the VHDL hierarchy is elaborated by GHDL; then Slang elaborates every SystemVerilog module that a
+          VHDL instance uses, as a top with that instance's generics as parameter overrides, and the result is re-rooted
+          at the VHDL instance's path. A module Slang cannot elaborate stays a BLACKBOX and a warning says why.
         """
         from socrtl.frontends.base import RawDiagnostic
         from socrtl.frontends.ghdl import blackbox_stubs
@@ -125,17 +128,117 @@ class CompilationManager:
         g_req = requests["ghdl"].model_copy(update={"options": {**requests["ghdl"].options, "mixed": True}})
         g_exp = self._run("ghdl", g_req)
         if g_exp.top_paths:
-            g_exp.diagnostics.append(RawDiagnostic(
-                severity="warning", stage="elaborate", code="mixed-vhdl-top",
-                message="mixed-language design with a VHDL top: the SystemVerilog sources are NOT elaborated under it "
-                        "(NOT IMPLEMENTED); instances of SystemVerilog modules are black boxes"))
+            if g_exp.succeeded:
+                self._graft_sv(requests["slang"], g_exp)
             return [g_exp]
         s_req = requests["slang"]
         s_req = s_req.model_copy(update={"options": {**s_req.options, "vhdl_blackboxes": blackbox_stubs(g_exp)}})
         s_exp = self._run("slang", s_req)
+        if s_exp.succeeded:
+            self._graft_vhdl(requests["ghdl"], g_exp, s_exp)
         seen = {d.name for d in s_exp.definitions if d.language.value == "vhdl"}
         g_exp.definitions = [d for d in g_exp.definitions if d.name not in seen]
         return [g_exp, s_exp]
+
+    def _graft_vhdl(self, g_base: CompileRequest, g_exp: FrontendExport, s_exp: FrontendExport) -> None:
+        """Elaborate the VHDL entities under the SV instances that use them and merge them into ``s_exp`` (in place)."""
+        from socrtl.frontends.base import RawDiagnostic
+
+        boxes = {d.name for d in s_exp.definitions if d.kind == "blackbox" and d.language.value == "vhdl"}
+        graft = [{"entity": i.definition_name, "path": i.path, "generics": dict(i.parameter_values)}
+                 for i in s_exp.instances if i.definition_name in boxes]
+        if not graft:
+            return
+        req = g_base.model_copy(update={"options": {**g_base.options, "mixed": True, "graft": graft}})
+        try:
+            v = self._run("ghdl", req)
+        except CompilationError as exc:
+            v = None
+            why = str(exc)
+        else:
+            why = "; ".join(d.message for d in v.diagnostics if d.severity in ("error", "fatal"))[:400]
+        if v is None or not v.succeeded:
+            s_exp.diagnostics.append(RawDiagnostic(
+                severity="warning", stage="elaborate", code="mixed-vhdl-not-elaborated",
+                message=f"the VHDL entities under the SystemVerilog top are ports only (black boxes): GHDL could not "
+                        f"elaborate them: {why or 'no reason given'}"))
+            return
+        roots = {g["path"] for g in graft}
+        mine = {i.path: i for i in v.instances}
+        for inst in s_exp.instances:
+            got = mine.get(inst.path)
+            if inst.path not in roots or got is None:
+                continue
+            # the SV side keeps the instance itself (name, place, syntax, connections); the VHDL side gives its insides
+            inst.endpoints = got.endpoints
+            inst.assignments = got.assignments
+            inst.n_procedures = got.n_procedures
+            inst.parameter_values = {**inst.parameter_values, **got.parameter_values}
+        s_exp.instances.extend(i for i in v.instances
+                               if i.path not in roots and any(i.path.startswith(r + ".") for r in roots))
+        full = {d.name: d for d in v.definitions if d.elaborated}
+        names = {d.name for d in s_exp.definitions}
+        s_exp.definitions = [full.get(d.name, d) if d.name in boxes else d for d in s_exp.definitions]
+        s_exp.definitions.extend(d for n, d in sorted(full.items()) if n not in names)
+        known = {(d.code, d.message) for d in (*g_exp.diagnostics, *s_exp.diagnostics)}
+        s_exp.diagnostics.extend(d for d in v.diagnostics if (d.code, d.message) not in known)
+
+    def _graft_sv(self, s_base: CompileRequest, g_exp: FrontendExport) -> None:
+        """VHDL top: elaborate the SV modules under the VHDL instances that use them and merge them into ``g_exp``."""
+        from socrtl.frontends.base import RawDiagnostic
+        from socrtl.frontends.ghdl import blackbox_stubs
+
+        boxes = {d.name for d in g_exp.definitions if d.kind == "blackbox" and d.language.value == "systemverilog"}
+        users = [i for i in g_exp.instances if i.definition_name in boxes]
+        if not users:
+            return
+        stubs = blackbox_stubs(g_exp)
+        runs: dict[tuple[str, tuple[tuple[str, str], ...]], FrontendExport | str] = {}
+        full: dict[str, Any] = {}
+        roots: set[str] = set()
+        added: list[Any] = []
+        for inst in users:
+            params = tuple(sorted((k, _sv_param(v)) for k, v in inst.parameter_values.items() if _sv_param(v) is not None))
+            key = (inst.definition_name, params)
+            if key not in runs:
+                req = s_base.model_copy(update={"top": inst.definition_name, "parameters": dict(params),
+                                                "options": {**s_base.options, "vhdl_blackboxes": stubs}})
+                try:
+                    out = self._run("slang", req)
+                    runs[key] = out if out.succeeded else "; ".join(
+                        d.message for d in out.diagnostics if d.severity in ("error", "fatal"))[:400]
+                except CompilationError as exc:
+                    runs[key] = str(exc)
+            got = runs[key]
+            if isinstance(got, str):
+                g_exp.diagnostics.append(RawDiagnostic(
+                    severity="warning", stage="elaborate", code="mixed-sv-not-elaborated",
+                    message=f"SystemVerilog module '{inst.definition_name}' under {inst.path} is ports only (a black box): "
+                            f"Slang could not elaborate it: {got or 'no reason given'}"))
+                continue
+            top = got.top_paths[0] if got.top_paths else inst.definition_name
+            moved = [_reroot(i.model_copy(deep=True), top, inst.path) for i in got.instances]
+            head = next((i for i in moved if i.path == inst.path), None)
+            if head is None:
+                continue
+            inst.endpoints, inst.assignments, inst.n_procedures = head.endpoints, head.assignments, head.n_procedures
+            inst.parameter_values = {**inst.parameter_values, **head.parameter_values}
+            added.extend(i for i in moved if i.path != inst.path)
+            roots.add(inst.path)
+            for d in got.definitions:
+                if d.elaborated and d.language.value == "systemverilog" and d.name not in full:
+                    full[d.name] = _reroot(d.model_copy(deep=True), top, inst.path)
+            have = {f.path for f in g_exp.files}
+            g_exp.files.extend(f for f in got.files if f.path not in have)
+            known = {(x.code, x.message) for x in g_exp.diagnostics}
+            g_exp.diagnostics.extend(x for x in got.diagnostics if (x.code, x.message) not in known)
+        g_exp.instances.extend(added)
+        # GHDL said "a black box" for these instances before Slang elaborated them: no longer true
+        g_exp.diagnostics = [x for x in g_exp.diagnostics if not (x.code == "ghdl-unbound" and any(
+            f"instantiates '{n}'" in x.message for n in full))]
+        names = {d.name for d in g_exp.definitions}
+        g_exp.definitions = [full.get(d.name, d) if d.name in boxes else d for d in g_exp.definitions]
+        g_exp.definitions.extend(d for n, d in sorted(full.items()) if n not in names)
 
     # ---------------------------------------------------------------- execution
     def _run(self, frontend: str, request: CompileRequest) -> FrontendExport:
@@ -175,3 +278,36 @@ class CompilationManager:
         if payload["error_type"] == "FrontendUnavailableError":
             raise FrontendUnavailableError(payload["error"])
         raise CompilationError(f"compile worker failed: {payload['error']}")
+
+
+_PATH_FIELDS = ("path", "parent_path", "endpoint", "endpoint_path", "alias_of", "representative_instance", "iface_instance")
+
+
+def _reroot(obj: Any, old: str, new: str) -> Any:
+    """Every hierarchical path in a frontend object (in place): ``old`` / ``old.x`` -> ``new`` / ``new.x``."""
+    from pydantic import BaseModel
+
+    if isinstance(obj, list):
+        for x in obj:
+            _reroot(x, old, new)
+        return obj
+    if not isinstance(obj, BaseModel):
+        return obj
+    for name in type(obj).model_fields:
+        v = getattr(obj, name)
+        if isinstance(v, str) and name in _PATH_FIELDS and (v == old or v.startswith(old + ".")):
+            setattr(obj, name, new + v[len(old):])
+        elif isinstance(v, (list, BaseModel)):
+            _reroot(v, old, new)
+    return obj
+
+
+def _sv_param(v: Any) -> str | None:
+    """A VHDL generic value as a SystemVerilog parameter override (integers and booleans; others are not handed over)."""
+    t = str(v).strip().lower()
+    if t in ("true", "false"):
+        return "1" if t == "true" else "0"
+    try:
+        return str(int(t, 0))
+    except ValueError:
+        return None

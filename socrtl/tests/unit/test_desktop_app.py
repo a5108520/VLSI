@@ -1,0 +1,108 @@
+"""`socbuilder app`: per-user database folder, last project, server + app window lifetime."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import urllib.request
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from socrtl.apps import desktop
+from socrtl.apps.cli.main import app as cli
+
+SOC_V1 = Path(__file__).parents[1] / "regression_designs" / "soc_v1"
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    root = tmp_path / "soc_v1"
+    shutil.copytree(SOC_V1, root, ignore=shutil.ignore_patterns("__pycache__", ".socrtl"))
+    return root / "project.yaml"
+
+
+def test_project_folders_are_per_project_and_local(home, tmp_path):
+    a = desktop.project_dir(home)
+    other = tmp_path / "x" / "soc_v1" / "project.yaml"
+    assert a == desktop.project_dir(home) and a != desktop.project_dir(other)
+    assert a.parent.parent == tmp_path / "home" and a.name.startswith("soc_v1-")
+    assert desktop.last_project() is None
+    desktop.remember(home)
+    assert desktop.last_project() == home.resolve()
+
+
+def test_app_compiles_serves_and_stops_with_the_window(home, monkeypatch):
+    seen = {}
+
+    class FakeWindow:  # the app window: the server must be up while it is open
+        def __init__(self, args):
+            seen["args"] = args
+            url = next(a for a in args if a.startswith("--app=")).split("=", 1)[1]
+            seen["summary"] = json.loads(urllib.request.urlopen(url + "api/summary", timeout=10).read())
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(desktop, "app_browser", lambda: "fake-edge")
+    monkeypatch.setattr(desktop.subprocess, "Popen", FakeWindow)
+    monkeypatch.setattr(desktop, "HANDOFF_S", 0)
+    lines = []
+    assert desktop.run_app(home, say=lines.append) == 0
+    assert seen["summary"]["project"] == "soc_v1" and seen["args"][0] == "fake-edge"
+    assert any(a.startswith("--user-data-dir=") for a in seen["args"])
+    db = desktop.project_dir(home) / "design.db"
+    assert db.is_file() and any("compiling" in x for x in lines)
+    lines.clear()
+    assert desktop.run_app(home, say=lines.append) == 0                     # second start: no recompile
+    assert not any("compiling" in x for x in lines)
+    assert desktop.last_project() == home.resolve()
+
+
+def test_cli_app_needs_a_project(home):
+    r = CliRunner().invoke(cli, ["app"])
+    assert r.exit_code == 2 and "no project" in r.output
+    r = CliRunner().invoke(cli, ["app", "nope/project.yaml"])
+    assert r.exit_code == 2 and "not found" in r.output
+
+
+SOC_FILES = ["gpc_top", "gpu_top", "accel_top", "cluster_top", "cpu", "noc", "smmu", "ddr", "soc_top"]
+
+
+def test_app_mode_open_and_new_project(home, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.app import create_app
+
+    desktop.compile_into(home, desktop.project_dir(home) / "design.db", say=lambda *_: None)
+    c = TestClient(create_app(desktop.project_dir(home) / "design.db", home, app_mode=True))
+    assert c.get("/api/summary").json()["project"] == "soc_v1"
+    st = c.get("/api/app/state").json()
+    assert st["app"] and st["current"] == str(home)
+    b = c.get("/api/app/browse").json()                                   # starts in the open project's folder
+    assert b["path"] == str(home.parent.resolve()) and {"name": "project.yaml", "kind": "project"} in b["files"]
+    assert "rtl" in b["dirs"] and b["roots"]
+    assert c.get("/api/app/browse", params={"path": str(tmp_path / "nope")}).status_code == 404
+
+    # a second design: a simulator filelist + top -> project.yaml written next to it, compiled, opened
+    other = tmp_path / "other"
+    shutil.copytree(SOC_V1 / "rtl", other / "rtl")
+    (other / "sim.f").write_text("".join(f"rtl/{f}.sv\n" for f in SOC_FILES))
+    assert c.post("/api/app/new", json={"filelist": str(other / "sim.f"), "top": "bad name"}).status_code == 422
+    r = c.post("/api/app/new", json={"filelist": str(other / "sim.f"), "top": "soc_top", "name": "mydesign"})
+    assert r.status_code == 200 and r.json()["compiled"] and (other / "project.yaml").is_file()
+    s = c.get("/api/summary").json()
+    assert s["project"] == "mydesign" and s["counts"]["instances"] == 12     # the server now shows the new design
+    assert c.post("/api/app/new", json={"filelist": str(other / "sim.f"), "top": "soc_top"}).status_code == 409
+
+    # back to the first one: no recompile, recent list has both
+    r = c.post("/api/app/open", json={"project": str(home)})
+    assert r.status_code == 200 and not r.json()["compiled"] and c.get("/api/summary").json()["project"] == "soc_v1"
+    assert [x["name"] for x in c.get("/api/app/state").json()["recent"]] == ["soc_v1", "other"]
+    assert c.post("/api/app/open", json={"project": str(tmp_path / "x.yaml")}).status_code == 404
+
+    # plain `serve` never has these endpoints
+    plain = TestClient(create_app(desktop.project_dir(home) / "design.db", home))
+    assert plain.get("/api/app/state").status_code == 404

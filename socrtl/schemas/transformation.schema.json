@@ -1,5 +1,26 @@
 {
   "$defs": {
+    "AddCatalog": {
+      "additionalProperties": false,
+      "description": "Register an IP catalog directory under ``ip.catalogs`` of project.yaml (feeds add_ip / replace_ip).",
+      "properties": {
+        "operation": {
+          "const": "add_catalog",
+          "default": "add_catalog",
+          "title": "Operation",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "AddCatalog",
+      "type": "object"
+    },
     "AddIP": {
       "additionalProperties": false,
       "description": "Instantiate a catalog IP in the module of ``parent`` (an instance path).\n\nThe IP's files are vendored into the project (``destination``, default ``ip/<name>/<version>``),\nregistered in project.yaml, and one instance is inserted. Required connections come from the\nIP manifest and are never guessed: ``connections`` maps IP ports to a signal of the parent\nmodule, a bit select, or a constant.",
@@ -159,6 +180,60 @@
         "name"
       ],
       "title": "AddSignal",
+      "type": "object"
+    },
+    "AddSources": {
+      "additionalProperties": false,
+      "description": "List workspace files as sources in project.yaml (appended to a matching group, else a new group).\n``language`` defaults from the extension (.sv systemverilog, .v verilog, .vhd/.vhdl vhdl).",
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "enum": [
+                "systemverilog",
+                "verilog",
+                "vhdl"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Language"
+        },
+        "library": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Library"
+        },
+        "operation": {
+          "const": "add_sources",
+          "default": "add_sources",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "title": "AddSources",
       "type": "object"
     },
     "BulkConnect": {
@@ -535,6 +610,32 @@
       "title": "ConvertNamed",
       "type": "object"
     },
+    "CreateFile": {
+      "additionalProperties": false,
+      "description": "A NEW file in the project tree (never overwrites). Listed in the build only with an add_sources of the same plan.",
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "operation": {
+          "const": "create_file",
+          "default": "create_file",
+          "title": "Operation",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "CreateFile",
+      "type": "object"
+    },
     "Disconnect": {
       "additionalProperties": false,
       "properties": {
@@ -900,6 +1001,30 @@
       "title": "RemoveSignal",
       "type": "object"
     },
+    "RemoveSources": {
+      "additionalProperties": false,
+      "description": "Unlist sources from project.yaml; the files stay on disk. Only files project.yaml lists literally.",
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "operation": {
+          "const": "remove_sources",
+          "default": "remove_sources",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "title": "RemoveSources",
+      "type": "object"
+    },
     "RenameLocalSignal": {
       "additionalProperties": false,
       "properties": {
@@ -1215,15 +1340,18 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "add_catalog": "#/$defs/AddCatalog",
             "add_ip": "#/$defs/AddIP",
             "add_port": "#/$defs/AddPort",
             "add_signal": "#/$defs/AddSignal",
+            "add_sources": "#/$defs/AddSources",
             "bulk_connect": "#/$defs/BulkConnect",
             "bulk_disconnect": "#/$defs/BulkDisconnect",
             "bulk_set_parameter": "#/$defs/BulkSetParameter",
             "change_ip_version": "#/$defs/ChangeIPVersion",
             "connect": "#/$defs/Connect",
             "convert_named": "#/$defs/ConvertNamed",
+            "create_file": "#/$defs/CreateFile",
             "disconnect": "#/$defs/Disconnect",
             "edit_file": "#/$defs/EditFile",
             "extract_filelist": "#/$defs/ExtractFilelist",
@@ -1235,6 +1363,7 @@
             "remove_ip": "#/$defs/RemoveIP",
             "remove_port": "#/$defs/RemovePort",
             "remove_signal": "#/$defs/RemoveSignal",
+            "remove_sources": "#/$defs/RemoveSources",
             "rename_local_signal": "#/$defs/RenameLocalSignal",
             "replace_ip": "#/$defs/ReplaceIP",
             "set_parameter": "#/$defs/SetParameter"
@@ -1310,6 +1439,18 @@
           },
           {
             "$ref": "#/$defs/ConvertNamed"
+          },
+          {
+            "$ref": "#/$defs/CreateFile"
+          },
+          {
+            "$ref": "#/$defs/AddSources"
+          },
+          {
+            "$ref": "#/$defs/RemoveSources"
+          },
+          {
+            "$ref": "#/$defs/AddCatalog"
           }
         ]
       },
@@ -1361,15 +1502,18 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "add_catalog": "#/$defs/AddCatalog",
                 "add_ip": "#/$defs/AddIP",
                 "add_port": "#/$defs/AddPort",
                 "add_signal": "#/$defs/AddSignal",
+                "add_sources": "#/$defs/AddSources",
                 "bulk_connect": "#/$defs/BulkConnect",
                 "bulk_disconnect": "#/$defs/BulkDisconnect",
                 "bulk_set_parameter": "#/$defs/BulkSetParameter",
                 "change_ip_version": "#/$defs/ChangeIPVersion",
                 "connect": "#/$defs/Connect",
                 "convert_named": "#/$defs/ConvertNamed",
+                "create_file": "#/$defs/CreateFile",
                 "disconnect": "#/$defs/Disconnect",
                 "edit_file": "#/$defs/EditFile",
                 "extract_filelist": "#/$defs/ExtractFilelist",
@@ -1381,6 +1525,7 @@
                 "remove_ip": "#/$defs/RemoveIP",
                 "remove_port": "#/$defs/RemovePort",
                 "remove_signal": "#/$defs/RemoveSignal",
+                "remove_sources": "#/$defs/RemoveSources",
                 "rename_local_signal": "#/$defs/RenameLocalSignal",
                 "replace_ip": "#/$defs/ReplaceIP",
                 "set_parameter": "#/$defs/SetParameter"
@@ -1456,6 +1601,18 @@
               },
               {
                 "$ref": "#/$defs/ConvertNamed"
+              },
+              {
+                "$ref": "#/$defs/CreateFile"
+              },
+              {
+                "$ref": "#/$defs/AddSources"
+              },
+              {
+                "$ref": "#/$defs/RemoveSources"
+              },
+              {
+                "$ref": "#/$defs/AddCatalog"
               }
             ]
           },

@@ -612,6 +612,10 @@ class QueryService:
         for cand in (object_id, f"ep:{object_id}", f"inst:{object_id}"):
             if cand in idx:
                 return idx[cand]
+        if "." in object_id:  # an instance port without a region of its own: its binding in the parent (`.din(mux_y[3:0])`)
+            inst, name = object_id.rsplit(".", 1)
+            if f"inst:{inst}/conn:{name}" in idx:
+                return idx[f"inst:{inst}/conn:{name}"]
         d = self._defs.get(object_id)
         if d is not None:
             return idx.get(d.id)

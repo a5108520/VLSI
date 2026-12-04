@@ -84,6 +84,7 @@ export interface SchPin {
 }
 
 export interface SchNode {
+  lang?: string | null;          // SV | V | VHDL
   id: string;
   kind: "instance" | "boundary" | "logic" | "const";
   label: string;
@@ -107,6 +108,7 @@ export interface SchSignal {
   load_range?: string | null;
   net_in_range?: string | null;
   net_out_range?: string | null;
+  note?: string | null;          // width-adapting binding: what happens to the other bits
 }
 
 export interface SchEdge {

@@ -1,0 +1,115 @@
+"""Build a SoC Builder release: dist/socbuilder-<version>.zip (+ .sha256) and the Python wheel.
+
+    python tools/release.py                 # version from socrtl/__init__.py
+    python tools/release.py --set 2027.01.15  # bump the calendar version first (socrtl/__init__.py + pyproject.toml)
+
+The zip is what users unpack and install from (install.sh / "Install SoC Builder.cmd"): the package with the built GUI
+(socrtl/apps/api/static), the installers, docs, the demo designs and the IP catalog used by the demo. Development-only
+material (GUI sources' node_modules, caches, databases, change sets) is left out. Checks before packing: the version
+is a calendar date, pyproject.toml agrees, the built GUI exists, and CHANGELOG.md has an entry for the version.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+INIT = ROOT / "socrtl" / "__init__.py"
+PYPROJECT = ROOT / "pyproject.toml"
+CHANGELOG = ROOT / "CHANGELOG.md"
+SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".socrtl", "changes", "dist", "build", ".tools", ".git",
+             "socrtl.egg-info", "test-results", "e2e-shots"}
+SKIP_EXT = {".pyc", ".db", ".db-wal", ".db-shm"}
+INCLUDE = ["socrtl", "gui", "bin", "docs", "containers", "README.md", "CHANGELOG.md", "pyproject.toml", "install.sh",
+           "install_windows.ps1", "Install SoC Builder.cmd", "activate.sh", "activate.csh", "tools"]
+
+
+def current() -> str:
+    m = re.search(r'__version__ = "([^"]+)"', INIT.read_text(encoding="utf-8"))
+    if not m:
+        sys.exit("no __version__ in socrtl/__init__.py")
+    return m.group(1)
+
+
+def pep440(v: str) -> str:
+    return ".".join(str(int(x)) for x in v.split("."))
+
+
+def check_calendar(v: str) -> None:
+    try:
+        dt.datetime.strptime(v, "%Y.%m.%d")
+    except ValueError:
+        sys.exit(f"version {v!r} is not a calendar version YYYY.MM.DD")
+
+
+def set_version(v: str) -> None:
+    check_calendar(v)
+    INIT.write_text(re.sub(r'__version__ = "[^"]+"', f'__version__ = "{v}"', INIT.read_text(encoding="utf-8")), encoding="utf-8")
+    t = PYPROJECT.read_text(encoding="utf-8")
+    PYPROJECT.write_text(re.sub(r'^version = "[^"]+"', f'version = "{pep440(v)}"', t, count=1, flags=re.M), encoding="utf-8")
+    print(f"version set to {v} (pyproject {pep440(v)})")
+
+
+def files() -> list[Path]:
+    out: list[Path] = []
+    for name in INCLUDE:
+        p = ROOT / name
+        if p.is_file():
+            out.append(p)
+        elif p.is_dir():
+            for f in sorted(p.rglob("*")):
+                rel = f.relative_to(ROOT).parts
+                if f.is_file() and not (set(rel) & SKIP_DIRS) and f.suffix.lower() not in SKIP_EXT:
+                    out.append(f)
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--set", metavar="YYYY.MM.DD", help="bump the version first")
+    ap.add_argument("--no-wheel", action="store_true", help="only the zip")
+    a = ap.parse_args()
+    if a.set:
+        set_version(a.set)
+    v = current()
+    check_calendar(v)
+    m = re.search(r'^version = "([^"]+)"', PYPROJECT.read_text(encoding="utf-8"), flags=re.M)
+    if not m or m.group(1) != pep440(v):
+        sys.exit(f"pyproject.toml version {m.group(1) if m else '?'} != {pep440(v)} (run with --set {v})")
+    if not (ROOT / "socrtl" / "apps" / "api" / "static" / "index.html").is_file():
+        sys.exit("the GUI is not built (socrtl/apps/api/static): run gui/build.sh first")
+    if f"## {v}" not in (CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.is_file() else ""):
+        sys.exit(f"CHANGELOG.md has no '## {v}' entry")
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    name = f"socbuilder-{v}"
+    zpath = dist / f"{name}.zip"
+    fs = files()
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in fs:
+            z.write(f, f"{name}/{f.relative_to(ROOT).as_posix()}")
+    digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
+    (dist / f"{name}.zip.sha256").write_text(f"{digest}  {zpath.name}\n", encoding="utf-8")
+    print(f"{zpath}  ({len(fs)} files, {zpath.stat().st_size / 1e6:.1f} MB)\nsha256 {digest}")
+    if not a.no_wheel:
+        import importlib.util
+
+        if importlib.util.find_spec("setuptools") is None:   # --no-build-isolation builds with THIS environment's setuptools
+            sys.exit("wheel not built: setuptools is not installed in this Python (pip install setuptools), "
+                     "or pass --no-wheel; the zip is complete")
+        r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-w", str(dist), str(ROOT)],
+                           capture_output=True, text=True)
+        print(next((ln for ln in r.stdout.splitlines() if ".whl" in ln), r.stdout[-300:] or r.stderr[-300:]).strip())
+        if r.returncode:
+            sys.exit("wheel build failed (the zip is complete)")
+
+
+if __name__ == "__main__":
+    main()

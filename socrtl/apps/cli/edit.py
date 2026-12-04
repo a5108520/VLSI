@@ -509,8 +509,10 @@ def apply_cmd(changes: Annotated[Path, typer.Argument(help="Change-set directory
               project_root: Annotated[Path | None, typer.Option("--project-root", help="Tree to patch "
                                                                 "(default: the snapshot's project root).")] = None,
               yes: Annotated[bool, typer.Option("--yes", help="Explicit engineer approval: write the files.")] = False,
+              override: Annotated[str | None, typer.Option("--override", help="Apply a FAILED change set after review, "
+                                                           "with this reason (only if the patched design still builds).")] = None,
               db: DbOpt = None) -> None:
-    """Apply a VALIDATED change set to the real tree. Requires --yes."""
+    """Apply a VALIDATED change set to the real tree. Requires --yes (and --override REASON for a FAILED one)."""
     try:
         plan = load_change_set(changes)
     except ChangeSetError as exc:
@@ -525,9 +527,11 @@ def apply_cmd(changes: Annotated[Path, typer.Argument(help="Change-set directory
         typer.echo("Not applied. Review the patch (socbuilder diff), then re-run with --yes to approve.")
         raise typer.Exit(0)
     try:
-        written = apply_change_set(plan, root, changes)
+        written = apply_change_set(plan, root, changes, override_reason=override)
     except ChangeSetError as exc:
         raise _fail(str(exc), 1) from exc
+    if override and not (plan.validation and plan.validation.passed):
+        typer.echo(f"APPLIED WITH OVERRIDE (reason recorded: {override})")
     typer.echo(f"APPLIED to {len(written)} file(s): {', '.join(written)}")
     typer.echo("Re-run 'socbuilder compile' to record the new design snapshot.")
 

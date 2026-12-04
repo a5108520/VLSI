@@ -262,8 +262,40 @@ class Disconnect(_Op):
     port: str  # instance port path, e.g. soc_top.u_gpu.scan_mode
 
 
+class CreateFile(_Op):
+    """A NEW file in the project tree (never overwrites). Listed in the build only with an add_sources of the same plan."""
+
+    operation: Literal["create_file"] = "create_file"
+    file: str  # relative to the project root
+    text: str = ""
+
+
+class AddSources(_Op):
+    """List workspace files as sources in project.yaml (appended to a matching group, else a new group).
+    ``language`` defaults from the extension (.sv systemverilog, .v verilog, .vhd/.vhdl vhdl)."""
+
+    operation: Literal["add_sources"] = "add_sources"
+    files: list[str]
+    language: Literal["systemverilog", "verilog", "vhdl"] | None = None
+    library: str | None = Field(default=None, pattern=IDENT)
+
+
+class RemoveSources(_Op):
+    """Unlist sources from project.yaml; the files stay on disk. Only files project.yaml lists literally."""
+
+    operation: Literal["remove_sources"] = "remove_sources"
+    files: list[str]
+
+
+class AddCatalog(_Op):
+    """Register an IP catalog directory under ``ip.catalogs`` of project.yaml (feeds add_ip / replace_ip)."""
+
+    operation: Literal["add_catalog"] = "add_catalog"
+    path: str
+
+
 Operation = Annotated[
-    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed,
+    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed | CreateFile | AddSources | RemoveSources | AddCatalog,
     Field(discriminator="operation"),
 ]
 

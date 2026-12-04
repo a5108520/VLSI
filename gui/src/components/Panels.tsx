@@ -6,30 +6,6 @@ import type { EndpointInfo, InstanceDetail, InterfaceLink, Selection } from "../
    Connectivity) and the bottom Output log. Everything here reads the real backend; nothing is mocked. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export function ExplorerPanel({ onOpenFile, active }: { onOpenFile: (rel: string) => void; active: string | null }) {
-  const [files, setFiles] = useState<{ rel_path: string; language: string; origin: string; writable: boolean }[]>([]);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.files().then(setFiles).catch((e) => setErr(e.message)); }, []);
-  if (err) return <div className="err">{err}</div>;
-  const dirs: Record<string, typeof files> = {};
-  for (const f of files) (dirs[f.rel_path.includes("/") ? f.rel_path.slice(0, f.rel_path.lastIndexOf("/")) : "."] ??= []).push(f);
-  return (
-    <div data-testid="explorer">
-      <div className="muted small" style={{ padding: "4px 10px" }}>{files.length} compiled source file(s)</div>
-      {Object.entries(dirs).sort().map(([d, fs]) => (
-        <div key={d}>
-          <div className="dir-row">▾ {d}</div>
-          {fs.map((f) => (
-            <div key={f.rel_path} className={`file-row ${active === f.rel_path ? "sel" : ""}`} data-testid={`file-${f.rel_path}`}
-                 onClick={() => onOpenFile(f.rel_path)} title={`${f.origin}${f.writable ? "" : " · read-only"}`}>
-              <span className={`lang ${f.language}`}>{f.language === "vhdl" ? "VHD" : "SV"}</span> {f.rel_path.split("/").pop()}
-              {!f.writable && <span className="tag">RO</span>}{f.origin !== "DIRECT_SOURCE" && f.origin !== "direct" && <span className="tag">{String(f.origin).toLowerCase()}</span>}
-            </div>))}
-        </div>))}
-    </div>
-  );
-}
-
 export function InterfacesPanel({ onSelect }: { onSelect: (path: string) => void }) {
   const [links, setLinks] = useState<InterfaceLink[]>([]);
   useEffect(() => { api.interfaceLinks().then(setLinks).catch(() => setLinks([])); }, []);
@@ -69,14 +45,16 @@ export function SetsPanel({ onExport }: { onExport: () => void }) {
   );
 }
 
-export function SnapshotsPanel({ snaps, current, latest, onSwitch }: { snaps: { snapshot_id: string; created_at: string; status: string }[]; current: string; latest: string | null; onSwitch: (id: string) => void }) {
+const fmtWhen = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
+  return isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+export function SnapshotsPanel({ snaps, current, latest, onSwitch }: { snaps: { snapshot_id: string; created_at: string; status: string; checkpoint?: boolean; checkpoint_at?: string }[]; current: string; latest: string | null; onSwitch: (id: string) => void }) {
   return (
     <div data-testid="snapshots-panel">
       <div className="muted small" style={{ padding: "4px 10px" }}>Immutable snapshots. An older one is browsed read-only.</div>
       {[...snaps].reverse().map((s) => (
         <div key={s.snapshot_id} className={`card-row ${s.snapshot_id === current ? "sel" : ""}`} onClick={() => onSwitch(s.snapshot_id)}>
-          <code>{s.snapshot_id}</code> {s.snapshot_id === latest && <span className="tag">latest</span>}
-          <div className="muted small">{s.created_at} · {s.status}</div>
+          <b>{fmtWhen(s.checkpoint_at ?? s.created_at)}</b> {s.checkpoint ? <span className="tag">checkpoint</span> : <span className="muted small">working</span>} {s.snapshot_id === latest && <span className="tag">latest</span>}
+          <div className="muted small"><code>{s.snapshot_id}</code> · {s.status}</div>
         </div>))}
     </div>
   );

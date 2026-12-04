@@ -606,6 +606,15 @@ class _Walker:
             env = {k.lower(): _to_int(v) for k, v in request.parameters.items()}
             self.exp.top_paths.append(ent.name)
             self._visit(ent, arch, ent.name, None, env, None, None, {})
+        # mixed design, SystemVerilog top: elaborate each VHDL entity AT the path of the SV instance that uses it, with
+        # that instance's generics (options["graft"] = [{entity, path, generics}]); the paths are final, so the
+        # compilation manager merges these instances into the SV hierarchy as they are
+        for g in request.options.get("graft", []) or []:
+            gc = [u for (lib, n), u in h.entities.items() if n == str(g["entity"]).lower()]
+            if not gc:
+                continue
+            genv = {str(k).lower(): _to_int(v) for k, v in (g.get("generics") or {}).items()}
+            self._visit(gc[0], self._pick_arch(gc[0], request), g["path"], None, genv, None, None, {})
         # entities never reached from the top (all of them when a SystemVerilog top leads the design): interface only
         for (lib, n), u in sorted(h.entities.items()):
             if n not in self.defs:
@@ -1127,13 +1136,18 @@ class _Walker:
 
 
 def _to_int(v: Any) -> Any:
-    t = str(v).strip().lower()
+    t = str(v).strip().lower().replace("_", "")
     if t in ("true", "false"):
         return t == "true"
     try:
-        return int(str(v), 0)
+        return int(t, 0)
     except Exception:
-        return None
+        pass
+    # a SystemVerilog literal handed over from an SV instance: 32'sd8, 8'hff, 'b101 (no x / z: not a generic value)
+    m = re.fullmatch(r"(?:\d+)?'s?([bodh])([0-9a-f]+)", t)
+    if m:
+        return int(m.group(2), {"b": 2, "o": 8, "d": 10, "h": 16}[m.group(1)])
+    return None
 
 
 def _enum_const(name: str) -> str:

@@ -26,7 +26,9 @@ class Workspace:
 
 
 def create_workspace(project: ResolvedProject, model: DesignModel, new_files: dict[str, bytes],
-                     parent: Path | None = None) -> Workspace:
+                     parent: Path | None = None, also_copy: tuple[str, ...] = ()) -> Workspace:
+    """A temporary copy of the project tree with the plan's files. ``also_copy``: more files of the tree to copy (files
+    the plan lists as sources for the first time - they were never compiled, so they are not in ``model.files``)."""
     base = Path(tempfile.mkdtemp(prefix="socbuilder-ws-", dir=str(parent) if parent else None))
     root = (base / "ws").resolve()
     root.mkdir()
@@ -64,6 +66,11 @@ def create_workspace(project: ResolvedProject, model: DesignModel, new_files: di
             dst = root / mp.resolve().relative_to(src_root)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(mp, dst)
+    for rel in also_copy:
+        p = src_root / rel
+        if rel not in new_files and p.is_file() and inside(p):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, root / rel)
     for rel, data in new_files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_bytes(data)

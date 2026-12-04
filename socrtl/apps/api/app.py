@@ -20,7 +20,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import socrtl
 from socrtl.model.persistence import SnapshotStore
@@ -119,9 +119,33 @@ class DrawRequest(BaseModel):
     snapshot: str | None = None
 
 
+class WorkspacePathIn(BaseModel):
+    path: str
+    text: str | None = None
+
+
+class WorkspaceSaveIn(BaseModel):
+    path: str
+    text: str
+    base_sha256: str
+
+
+class SearchExportIn(BaseModel):
+    query: str
+    format: str = "csv"
+    paths: list[str] | None = None
+    filename: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,80}$")
+    snapshot: str | None = None
+
+
+class RecompileIn(BaseModel):
+    checkpoint: bool = False
+
+
 class ApplyRequest(BaseModel):
     plan_id: str
     confirm: bool = False
+    override_reason: str | None = None  # apply a FAILED change set after review (the patched design must still build)
 
 
 class Summary(BaseModel):
@@ -135,6 +159,18 @@ class Summary(BaseModel):
     issues: dict[str, int]
     version: str
     waived: int = 0
+
+
+class OpenProjectIn(BaseModel):
+    project: str
+    rebuild: bool = False
+
+
+class NewProjectIn(BaseModel):
+    filelist: str
+    top: str
+    name: str | None = None
+    folder: str | None = None  # where project.yaml is written (default: the filelist's folder)
 
 
 class WaiverIn(BaseModel):
@@ -187,7 +223,10 @@ class InstanceDetail(BaseModel):
 
 
 def create_app(db_path: str | Path | None = None, project: str | Path | None = None,
-               changes_dir: str | Path | None = None, ip_catalogs: list[str | Path] | None = None) -> FastAPI:
+               changes_dir: str | Path | None = None, ip_catalogs: list[str | Path] | None = None,
+               app_mode: bool = False) -> FastAPI:
+    """``app_mode`` (``socbuilder app``): adds ``/api/app/*`` - open / create projects and browse the local disk. Only the
+    desktop launcher sets it: it listens on 127.0.0.1 for its own user. ``serve`` never exposes these endpoints."""
     app = FastAPI(title="SoC Builder API", version=socrtl.__version__,
                   description="Compiler-backed SoC query/check API over immutable design snapshots.")
     lock = RLock()
@@ -271,9 +310,17 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return {"ok": True, "version": socrtl.__version__}
 
     @app.get("/api/snapshots", tags=["meta"])
-    def snapshots() -> list[dict[str, str]]:
+    def snapshots() -> list[dict[str, Any]]:
+        """Every snapshot (oldest first) with ``checkpoint``: made by Build & Check (or the first compile) - the GUI lists
+        checkpoints and the latest working snapshot; the snapshots of each apply stay available (``show all``)."""
         with SnapshotStore(db()) as s:
-            return s.list_snapshots()
+            rows = s.list_snapshots()
+            marks = {a["name"]: a for a in s.list_artifacts("checkpoint")}
+        for i, r in enumerate(rows):
+            r["checkpoint"] = i == 0 or r["snapshot_id"] in marks
+            if r["snapshot_id"] in marks:
+                r["checkpoint_at"] = marks[r["snapshot_id"]].get("at")
+        return rows
 
     @app.get("/api/summary", response_model=Summary, tags=["meta"])
     def summary(snapshot: Snap = None) -> Summary:
@@ -508,6 +555,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(404, f"no compiled symbol at {rel_path}:{line}:{col}")
         return r
 
+    @app.get("/api/completions", tags=["source"])
+    def completions(rel_path: str | None = None, snapshot: Snap = None) -> dict[str, Any]:
+        """Editor completion from the compiled model: every module with its ports / parameters (instantiation snippets)
+        and, for ``rel_path``, the modules declared there with their line range, ports, signals and parameters."""
+        from socrtl.services.navigation_service.completion import completions as comp
+
+        return comp(svc(snapshot).model, rel_path)
+
     @app.get("/api/search", tags=["query"])
     def search(q: str, limit: Annotated[int, Query(ge=1, le=20000)] = 3000, snapshot: Snap = None) -> dict[str, Any]:
         """Pattern search (kind:port name:scan_* scope:... dir:input state:open width:1 def:module), grouped by hierarchy group."""
@@ -517,6 +572,22 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             return run_search(svc(snapshot).model, q, limit)
         except SearchError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/search/export", tags=["query"])
+    def search_export(b: SearchExportIn) -> Response:
+        """Write the results of a pattern search to a file (every hit, never truncated, or only the selected ``paths``):
+        csv / tsv (path, name, kind, direction, width, range, module, state, driver, declaration and statement
+        locations), txt (one path per line) or json. E.g. ``kind:signal driver:ff`` = the flip-flop list."""
+        from socrtl.services.search_service import SearchError, export_search
+
+        try:
+            text, n = export_search(svc(b.snapshot).model, b.query, b.format, b.paths or None)
+        except SearchError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        media = {"csv": "text/csv", "tsv": "text/tab-separated-values", "txt": "text/plain", "json": "application/json"}[b.format]
+        name = (b.filename or "search") + "." + b.format
+        return Response(text, media_type=media + "; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Row-Count": str(n)})
 
     @app.post("/api/search/impact", tags=["query"])
     def search_impact(b: ImpactBody) -> dict[str, Any]:
@@ -752,6 +823,74 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(422, "invalid plan id")
         return changes_root() / plan_id
 
+    # ------------------------------------------------------------------ workspace (Explorer)
+    @app.get("/api/workspace", tags=["workspace"])
+    def workspace(snapshot: Snap = None) -> dict[str, Any]:
+        """Every file / folder of the project tree with its role in the build (listed in project.yaml, compiled,
+        include, filelist, IP catalog); ``manifest_changed``: project.yaml differs from the compiled one; ``not_in_project``:
+        HDL files the build does not list. Changing the build = a change set (create_file / add_sources / remove_sources / add_catalog)."""
+        from socrtl.services.project_service.workspace import tree
+
+        m = svc(snapshot).model
+        return tree(project_for(m), {f.rel_path for f in m.files}, m.project.manifest_sha256)
+
+    @app.post("/api/workspace/folder", tags=["workspace"])
+    def workspace_folder(b: WorkspacePathIn) -> dict[str, Any]:
+        """Create a folder in the project tree (no build effect)."""
+        from socrtl.services.project_service.workspace import WorkspaceError, create_folder
+
+        try:
+            return {"created": create_folder(Path(project_for(svc(None).model).root_dir), b.path)}
+        except WorkspaceError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/workspace/file", tags=["workspace"])
+    def workspace_file(b: WorkspacePathIn) -> dict[str, Any]:
+        """Create a file that is NOT a source (never overwrites); ``text`` null = a skeleton named after the file.
+        To create AND list it, plan create_file + add_sources instead (validated like every edit)."""
+        from socrtl.services.project_service.workspace import WorkspaceError, create_file, skeleton
+
+        try:
+            return {"created": create_file(Path(project_for(svc(None).model).root_dir), b.path,
+                                           skeleton(b.path) if b.text is None else b.text)}
+        except WorkspaceError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/workspace/text", tags=["workspace"])
+    def workspace_text(path: str) -> dict[str, Any]:
+        """Text of any file of the project tree (viewing; ``in_build``: listed / compiled, so edited through Validate & Review)."""
+        from socrtl.services.project_service.workspace import WorkspaceError, read_text
+
+        m = svc(None).model
+        proj = project_for(m)
+        try:
+            r = read_text(Path(proj.root_dir), path)
+        except WorkspaceError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        listed = {proj.rel(s.path) for s in proj.sources}
+        r["in_build"] = r["rel_path"] in listed or r["rel_path"] in {f.rel_path for f in m.files}
+        return r
+
+    @app.post("/api/workspace/save", tags=["workspace"])
+    def workspace_save(b: WorkspaceSaveIn) -> dict[str, Any]:
+        """Save a workspace file that is NOT part of the build (refused for build files and on a stale base)."""
+        from socrtl.services.project_service.workspace import WorkspaceError, save_text
+
+        m = svc(None).model
+        proj = project_for(m)
+        build = {proj.rel(s.path) for s in proj.sources} | {f.rel_path for f in m.files}
+        try:
+            return {"saved": save_text(Path(proj.root_dir), b.path, b.text, b.base_sha256, build)}
+        except WorkspaceError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/workspace/skeleton", tags=["workspace"])
+    def workspace_skeleton(path: str) -> dict[str, str]:
+        """The starting text the GUI proposes for a new HDL file."""
+        from socrtl.services.project_service.workspace import skeleton
+
+        return {"path": path, "text": skeleton(path)}
+
     @app.post("/api/edit/plan", tags=["edit"])
     def edit_plan(req: EditRequest) -> dict[str, Any]:
         """Semantic operations -> atomic plan -> (optionally) validation in a temporary workspace.
@@ -795,10 +934,24 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
             project = project_for(store.load(plan.base_snapshot))
             try:
-                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id))
+                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id), override_reason=req.override_reason)
             except ChangeSetError as exc:
                 raise HTTPException(409, str(exc)) from exc
-        return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True}
+        forced = bool(req.override_reason) and not (plan.validation and plan.validation.passed)
+        return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True, "override": forced}
+
+    @app.get("/api/edit/plans/{plan_id}/override", tags=["edit"])
+    def edit_override_check(plan_id: str) -> dict[str, Any]:
+        """Can this change set be applied after review although validation failed? (blockers: stages that must pass)"""
+        from socrtl.services.validation_service.changes import override_blockers
+
+        try:
+            plan = load_change_set(plan_dir(plan_id))
+        except ChangeSetError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        passed = bool(plan.validation and plan.validation.passed)
+        blockers = [] if passed else override_blockers(plan)
+        return {"validated": passed, "allowed": passed or not blockers, "blockers": blockers}
 
     @app.post("/api/edit/revert", tags=["edit"])
     def edit_revert(req: ApplyRequest) -> dict[str, Any]:
@@ -819,8 +972,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return change_history(changes_root())
 
     @app.post("/api/recompile", tags=["edit"])
-    def recompile() -> dict[str, Any]:
-        """Compile the project's current files into the database (after an apply)."""
+    def recompile(b: RecompileIn | None = None) -> dict[str, Any]:
+        """Compile the project's current files into the database (after an apply: a working snapshot).
+        ``checkpoint=true`` (Build & Check): the snapshot is also marked as a checkpoint, listed by default."""
         with lock, SnapshotStore(db()) as store:
             latest = store.latest_snapshot_id()
             if latest is None:
@@ -829,6 +983,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             out = CompilationManager(store).compile_project(project)
             cache.clear()
             m = out.model
+            if b is not None and b.checkpoint:
+                import datetime as _dt
+                store.put_artifact("checkpoint", m.snapshot_id,
+                                   {"at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")}, m.snapshot_id)
             return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value,
                     "errors": m.error_count, "findings": len(m.check_findings), "reused": bool(getattr(out, "reused", False))}
 
@@ -991,6 +1149,76 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, f"no source matching {file!r}")
             chain = explain_closure_source(closure, src.source_id)
             return {"file": src.path.logical, "included": bool(chain), "chain": chain}
+
+    # ------------------------------------------------------------------ desktop app: open / create projects
+    if app_mode:
+        from socrtl.apps import desktop
+
+        def current_project() -> Path | None:
+            return explicit_project
+
+        def switch_to(project: Path, rebuild: bool = False) -> dict[str, Any]:
+            nonlocal explicit, explicit_project, explicit_changes
+            from socrtl.services.compilation_service import CompilationError, UnsupportedProjectError
+            from socrtl.services.project_service import ProjectError
+
+            project = project.resolve()
+            if not project.is_file():
+                raise HTTPException(404, f"project file not found: {project}")
+            home = desktop.project_dir(project)
+            dbf = home / "design.db"
+            compiled = False
+            with lock:
+                if rebuild or not dbf.is_file():
+                    try:
+                        desktop.compile_into(project, dbf, say=lambda *_: None)
+                    except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
+                        raise HTTPException(422, f"cannot compile {project.name}: {exc}") from exc
+                    compiled = True
+                explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
+                cache.clear()
+                wcache.clear()
+            desktop.remember(project)
+            return {"project": str(project), "database": str(dbf), "compiled": compiled}
+
+        @app.get("/api/app/state", tags=["app"])
+        def app_state() -> dict[str, Any]:
+            """Desktop app only: the open project and the recent ones."""
+            cur = current_project()
+            return {"app": True, "current": str(cur) if cur else None,
+                    "recent": [{"project": r, "name": Path(r).parent.name} for r in desktop.recent_projects()]}
+
+        @app.get("/api/app/browse", tags=["app"])
+        def app_browse(path: str | None = None) -> dict[str, Any]:
+            """Desktop app only: one local folder (sub-folders, project.yaml files, filelists) for File > Open project."""
+            cur = current_project()
+            try:
+                return desktop.browse(path, cur.parent if cur else None)
+            except (FileNotFoundError, PermissionError) as exc:
+                raise HTTPException(404, str(exc)) from None
+
+        @app.post("/api/app/open", tags=["app"])
+        def app_open(req: OpenProjectIn) -> dict[str, Any]:
+            """Desktop app only: open a project.yaml (compiled on first open, or with rebuild); the GUI then reloads."""
+            return switch_to(Path(req.project), req.rebuild)
+
+        @app.post("/api/app/new", tags=["app"])
+        def app_new(req: NewProjectIn) -> dict[str, Any]:
+            """Desktop app only: wrap an existing simulator filelist (+ top module) into a project.yaml, then open it."""
+            from socrtl.services.project_service import ProjectError
+            from socrtl.services.project_service.scaffold import init_project
+
+            fl = Path(req.filelist)
+            if not fl.is_file():
+                raise HTTPException(404, f"filelist not found: {fl}")
+            folder = Path(req.folder) if req.folder else fl.parent
+            if (folder / "project.yaml").exists():
+                raise HTTPException(409, f"{folder / 'project.yaml'} already exists: open it instead, or choose another folder")
+            try:
+                target = init_project(folder, (req.name or folder.resolve().name).strip(), req.top.strip(), fl)
+            except ProjectError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return {**switch_to(target), "created": str(target)}
 
     if STATIC_DIR.is_dir() and (STATIC_DIR / "index.html").exists():
         app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")

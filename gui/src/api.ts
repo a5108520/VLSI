@@ -21,7 +21,7 @@ export class ApiError extends Error {
 let viewSnapshot: string | undefined;
 export function setViewSnapshot(id: string | undefined) { viewSnapshot = id; }
 export function getViewSnapshot() { return viewSnapshot; }
-const SNAP_FREE = new Set(["snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
+const SNAP_FREE = new Set(["app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
 
 /** Download URL of the findings report of the snapshot being viewed (html | csv | json). */
 export function reportUrl(format: "html" | "csv" | "json") {
@@ -29,6 +29,14 @@ export function reportUrl(format: "html" | "csv" | "json") {
   if (viewSnapshot) q.set("snapshot", viewSnapshot);
   return `api/report?${q}`;
 }
+
+export interface WorkspaceEntry { path: string; dir: boolean; kind?: string; in_project?: boolean; compiled?: boolean; catalog?: boolean; include_dir?: boolean }
+export interface Workspace { root: string; project_file: string; entries: WorkspaceEntry[]; truncated: boolean; catalogs: string[];
+  manifest_changed: boolean | null; not_in_project: string[] }
+export interface WorkspaceText { rel_path: string; text: string; language: string; sha256: string; in_build: boolean }
+
+export interface AppState { app: boolean; current: string | null; recent: { project: string; name: string }[] }
+export interface AppBrowse { path: string; parent: string | null; dirs: string[]; files: { name: string; kind: string }[]; roots: string[] }
 
 export interface PathsResult {
   sources: number; destinations: number; sources_truncated: boolean; destinations_truncated: boolean;
@@ -73,6 +81,10 @@ export const api = {
   files: () => get<{ rel_path: string; language: string; origin: string; writable: boolean; size_bytes: number }[]>("files"),
   findings: () => get<Finding[]>("findings"),
   checks: () => get<CheckHelp[]>("checks"),
+  appState: () => get<AppState>("app/state"),
+  appBrowse: (path?: string) => get<AppBrowse>("app/browse", { path }),
+  appOpen: (project: string, rebuild = false) => post<{ project: string; compiled: boolean }>("app/open", { project, rebuild }),
+  appNew: (b: { filelist: string; top: string; name?: string; folder?: string }) => post<{ project: string; created: string }>("app/new", b),
   waivers: () => get<WaiversInfo>("waivers"),
   addWaiver: (w: Waiver) => post<WaiversInfo>("waivers", w),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
@@ -84,11 +96,32 @@ export const api = {
     post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
   propose: (b: { from_pin: string; to_pin: string; scope: string; net_name?: string | null; bits?: string | null;
                  new_pin?: { name?: string; width?: number } | null }) => post<DrawProposal>("connect/propose", b),
-  apply: (plan_id: string) => post<{ applied: boolean; files: string[] }>("edit/apply", { plan_id, confirm: true }),
-  recompile: () => post<{ snapshot_id: string; status: string; findings: number }>("recompile", {}),
+  apply: (plan_id: string, override_reason?: string) =>
+    post<{ applied: boolean; files: string[]; override?: boolean }>("edit/apply", { plan_id, confirm: true, override_reason }),
+  workspace: () => get<Workspace>("workspace"),
+  wsFolder: (path: string) => post<{ created: string }>("workspace/folder", { path }),
+  wsFile: (path: string, text?: string) => post<{ created: string }>("workspace/file", { path, text: text ?? null }),
+  wsText: (path: string) => get<WorkspaceText>("workspace/text", { path }),
+  wsSave: (path: string, text: string, base_sha256: string) => post<{ saved: string }>("workspace/save", { path, text, base_sha256 }),
+  overrideCheck: (plan_id: string) => get<{ validated: boolean; allowed: boolean; blockers: string[] }>(`edit/plans/${plan_id}/override`),
+  recompile: (checkpoint = false) => post<{ snapshot_id: string; status: string; findings: number }>("recompile", { checkpoint }),
   search: (q: string) => get<any>("search", { q, limit: 3000 }),
+  /** Write search results to a file and download it (every hit, or only `paths`). Resolves to the row count. */
+  exportSearch: async (query: string, format: string, paths: string[] | null, filename: string): Promise<number> => {
+    const snapshot = viewSnapshot;
+    const r = await fetch(`api/search/export`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, format, paths, filename, ...(snapshot ? { snapshot } : {}) }) });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new Error(m); }
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `${filename}.${format}`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    return Number(r.headers.get("X-Row-Count") ?? 0);
+  },
   impact: (paths: string[]) => post<any>("search/impact", { paths }),
   saveBulk: (name: string, paths: string[], query: string) => post<{ name: string; count: number }>("bulk_selections", { name, paths, query }),
+  completions: (rel_path: string) => get<import("./editorIntel").Completions>("completions", { rel_path }),
   symbol: (rel_path: string, line: number, col: number) => get<any>("symbol", { rel_path, line, col }),
   definitions: () => get<any[]>("definitions"),
   snapDiff: (a: string, b: string) => get<any>("snapshots/diff", { a, b }),
@@ -97,7 +130,7 @@ export const api = {
   history: () => get<any[]>("edit/history"),
   revert: (plan_id: string) => post<{ reverted: boolean; files: string[] }>("edit/revert", { plan_id, confirm: true }),
   stale: () => get<{ snapshot_id: string; changed: { rel_path: string; state: string }[] }>("stale"),
-  snapshots: () => get<{ snapshot_id: string; status: string; project_name: string; top: string; created_at: string }[]>("snapshots"),
+  snapshots: () => get<{ snapshot_id: string; status: string; project_name: string; top: string; created_at: string; checkpoint?: boolean; checkpoint_at?: string }[]>("snapshots"),
   exportPlan: (b: Record<string, unknown>) => post<ExportOut>("export/plan", b),
   exportRun: (b: Record<string, unknown>) => post<ExportOut>("export/run", b),
   exportValidate: (b: Record<string, unknown>) => post<ExportOut>("export/validate", b),

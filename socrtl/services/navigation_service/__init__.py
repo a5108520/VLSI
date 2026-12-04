@@ -116,6 +116,10 @@ def symbol_at(m: DesignModel, rel_path: str, line: int, col: int) -> dict[str, A
             rename["reason"] = "renaming a port changes the module interface and every instantiation: not supported"
         else:
             rename = {"supported": True, "reason": "", "module": d.name, "name": name}
+    # the elaborated objects this text stands for (one per instance of the module): what the GUI traces / shows
+    insts = sorted(i.path for i in m.instances if i.definition_id == key[1])
+    objects = insts if key[0] == "def" else [f"{p}.{name}" for p in insts]
     return {"symbol": {"kind": kind, "name": name, "module": owner},
+            "objects": objects[:200], "objects_total": len(objects),
             "at": _loc(hit), "declaration": _loc(decl) if decl else None,
             "references": [_loc(o) for o in refs], "rename": rename}

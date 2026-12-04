@@ -232,6 +232,32 @@ def serve(
     uvicorn.run(create_app(path, project, changes, catalog), host=host, port=port, log_level="warning")
 
 
+@app.command("app")
+def app_cmd(
+    project: Annotated[Path | None, typer.Argument(help="project.yaml (default: the last project opened).")] = None,
+    catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable).")] = None,
+    rebuild: Annotated[bool, typer.Option("--rebuild", help="Compile again before opening.")] = False,
+    no_window: Annotated[bool, typer.Option("--no-window", help="Only serve; print the URL.")] = False,
+) -> None:
+    """Open a project as a desktop app: compile if needed (database in the per-user app folder), serve, open an app window."""
+    try:
+        import uvicorn  # noqa: F401
+    except ImportError:
+        raise fail("uvicorn is not installed: pip install 'socrtl[api]'", 3) from None
+    from socrtl.apps.desktop import last_project, run_app
+
+    p = project or last_project()
+    if p is None:
+        raise fail("no project: socbuilder app PATH/TO/project.yaml (later, plain `socbuilder app` reopens the last one)")
+    if not p.is_file():
+        raise fail(f"project file not found: {p}")
+    try:
+        code = run_app(p, catalog, rebuild=rebuild, window=not no_window, say=typer.echo)
+    except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
+        raise fail(str(exc)) from None
+    raise typer.Exit(code)
+
+
 @app.command()
 def doctor(
     no_compile: Annotated[bool, typer.Option("--no-compile", help="Skip the VHDL test compile.")] = False,
@@ -671,13 +697,21 @@ def path(
 def search(
     query: Annotated[str, typer.Argument(help="e.g. 'kind:port name:scan_* scope:soc_top.**.u_gpc dir:input state:open'")],
     limit: Annotated[int, typer.Option(help="Cap on the listed hits.")] = 200,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write EVERY hit to this file (not truncated).")] = None,
+    fmt: Annotated[str, typer.Option("--format", help="File format for --output: csv | tsv | txt | json.")] = "csv",
     db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
 ) -> None:
-    """Pattern search over the elaborated design (the GUI's Pattern Search): glob, regex and filters."""
-    from socrtl.services.search_service import SearchError, run_search
+    """Pattern search over the elaborated design (the GUI's Pattern Search): glob, regex and filters.
+    `kind:signal driver:ff -o flops.csv` writes the flip-flop list."""
+    from socrtl.services.search_service import SearchError, export_search, run_search
 
     q, store = open_query(db, snapshot)
     try:
+        if output is not None:
+            text, n = export_search(q.model, query, fmt)
+            output.write_text(text, encoding="utf-8")
+            typer.echo(f"wrote {n} row(s) to {output} ({fmt})")
+            return
         r = run_search(q.model, query, limit)
     except SearchError as exc:
         raise fail(str(exc)) from exc

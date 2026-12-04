@@ -12,9 +12,14 @@ interface Props {
 const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 /** The reviewed-apply part shared by both ways in: patch, validation, explicit confirmation. */
-export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: () => void }) {
+export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: (overrideReason?: string) => void }) {
   const [reviewed, setReviewed] = useState(false);
-  useEffect(() => setReviewed(false), [plan.plan_id]);
+  const [why, setWhy] = useState("");
+  const [ovr, setOvr] = useState<{ allowed: boolean; blockers: string[] } | null>(null);
+  useEffect(() => { setReviewed(false); setWhy(""); setOvr(null); }, [plan.plan_id]);
+  useEffect(() => {
+    if (plan.status === "FAILED") api.overrideCheck(plan.plan_id).then(setOvr).catch(() => setOvr(null));
+  }, [plan.plan_id, plan.status]);
   const v = plan.validation;
   return (
     <div data-testid="plan-result">
@@ -52,9 +57,22 @@ export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: bool
         <div className="apply-row">
           <label className="chk"><input type="checkbox" data-testid="chk-reviewed" checked={reviewed}
             onChange={(e) => setReviewed(e.target.checked)} /> I reviewed this patch</label>
-          <button data-testid="btn-apply" className="primary" disabled={!reviewed || busy} onClick={onApply}>Apply to RTL files</button>
+          <button data-testid="btn-apply" className="primary" disabled={!reviewed || busy} onClick={() => onApply()}>Apply to RTL files</button>
         </div>
       )}
+      {plan.status === "FAILED" && ovr && (
+        <div className="override-box" data-testid="override-box">
+          {ovr.allowed ? (<>
+            <div className="small"><b>Apply anyway?</b> The patched design still parses, compiles and elaborates; only the checks above failed.
+              You can apply it after review: the reason and the failed checks are recorded with the change, and History can revert it.</div>
+            <label className="chk"><input type="checkbox" data-testid="chk-override-reviewed" checked={reviewed}
+              onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the patch and the failed checks</label>
+            <input data-testid="override-reason" placeholder="Reason (required), e.g. clock gated later / intentional for bring-up" value={why} onChange={(e) => setWhy(e.target.value)} />
+            <button data-testid="btn-apply-anyway" className="danger" disabled={!reviewed || !why.trim() || busy} onClick={() => onApply(why.trim())}>Apply anyway</button>
+          </>) : (
+            <div className="small muted" data-testid="override-blocked">Cannot be applied, even after review: the patched design does not build
+              ({ovr.blockers.join("; ")}).</div>)}
+        </div>)}
     </div>
   );
 }
@@ -69,11 +87,11 @@ export function usePlan(onApplied: () => void) {
     setBusy(true); setPlan(null); setErr(null); setDone(null);
     api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
-  const apply = () => {
+  const apply = (overrideReason?: string) => {
     if (!plan) return;
     setBusy(true);
-    api.apply(plan.plan_id).then(() => api.recompile())
-      .then((r) => { setDone(`Applied. Recompiled: ${r.snapshot_id} (${r.findings} finding(s))`); setPlan(null); onApplied(); })
+    api.apply(plan.plan_id, overrideReason).then(() => api.recompile())
+      .then((r) => { setDone(`Applied${overrideReason ? " with override" : ""}. Recompiled: ${r.snapshot_id} (${r.findings} finding(s))`); setPlan(null); onApplied(); })
       .catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const reset = () => { setPlan(null); setErr(null); setDone(null); };

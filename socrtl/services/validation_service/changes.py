@@ -85,13 +85,40 @@ def replay(plan: TransformationPlan, base: DesignModel, root: Path | None = None
     return out
 
 
-def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: Path | None = None) -> list[str]:
+# stages that must pass even for an override: the patched design must still build (never leave the project uncompilable)
+MUST_PASS = ("patch_consistency", "workspace", "parse", "compile", "elaborate")
+
+
+def override_blockers(plan: TransformationPlan) -> list[str]:
+    """Why a FAILED change set cannot be applied even with an override (empty = it can, after review)."""
+    v = plan.validation
+    if v is None:
+        return ["the change set was never validated (plan it with validation first)"]
+    st = {s.name: s for s in v.stages}
+    return [f"{n}: {st[n].detail or st[n].status}" if n in st else f"{n}: did not run"
+            for n in MUST_PASS if n not in st or st[n].status != "PASS"]
+
+
+def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: Path | None = None,
+                     override_reason: str | None = None) -> list[str]:
     """Apply a validated change set to the real tree. Returns the files written.
     Refuses unless: validation passed, every base file is byte-identical to the plan's
     original, and the patch reproduces exactly the planned result hashes.
-    ``record_dir`` (the change-set directory): keep a backup of the originals there, so it can be reverted."""
+    ``record_dir`` (the change-set directory): keep a backup of the originals there, so it can be reverted.
+    ``override_reason``: apply a FAILED change set after review - only when the patched design still parses, compiles
+    and elaborates (:data:`MUST_PASS`); the reason and the failed stages are recorded with the apply."""
+    override = None
     if plan.validation is None or not plan.validation.passed:
-        raise ChangeSetError("refusing to apply: the change set is not VALIDATED (validation.json did not pass)")
+        if not (override_reason and override_reason.strip()):
+            raise ChangeSetError("refusing to apply: the change set is not VALIDATED (validation.json did not pass); "
+                                 "after review it can be applied with an override and a reason")
+        blockers = override_blockers(plan)
+        if blockers:
+            raise ChangeSetError("refusing to apply even with an override: the patched design does not build ("
+                                 + "; ".join(blockers) + ")")
+        override = {"reason": override_reason.strip(),
+                    "failed_stages": [f"{s.name}: {s.detail}" for s in plan.validation.stages if s.status == "FAIL"],
+                    "new_errors": list(plan.validation.new_errors)}
     root = project_root.resolve()
     cur: dict[str, bytes] = {}
     for rel, want in plan.original_hashes.items():
@@ -122,6 +149,7 @@ def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: P
             "plan_id": plan.plan_id, "applied_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "project_root": str(root), "files": sorted(new), "created": created,
             "summary": plan.report.get("summary", []), "operations": [o.operation for o in plan.operations],
+            **({"override": override} if override else {}),
         }, indent=2), encoding="utf-8")
     for rel, data in new.items():  # all verified: now write (temp file + replace per file)
         p = root / rel

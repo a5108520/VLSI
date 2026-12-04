@@ -30,6 +30,9 @@ interface Props {
   selNodes?: string[];
   onPinClick?: (path: string, additive: boolean) => void;
   onNodeSelect?: (id: string, additive: boolean) => void;
+  onIssues?: (path: string) => void;
+  onShowRtl?: (path: string) => void;
+  focus?: { path: string; n: number } | null;                // zoom to this node once it is laid out (error navigation)
   onDropOnNode?: (src: string, target: string) => void;      // regroup by drag & drop: move into a sibling
   onDropOnCrumb?: (src: string, crumb: string) => void;      // ... or out, onto a breadcrumb
   onContext?: (t: { kind: "pin"; path: string } | { kind: "node"; node: SchNode } | { kind: "edge"; edge: SchEdge } | { kind: "pane" }, x: number, y: number) => void;
@@ -100,6 +103,16 @@ function Canvas(p: Props) {
     return () => clearTimeout(t);
   }, [laid, rf]);
 
+  // error navigation: zoom onto the node of the finding (after the general fit above)
+  useEffect(() => {
+    const f = p.focus;
+    if (!laid || !f) return;
+    const hit = laid.nodes.find((n) => n.id === f.path || (n.data as NodeData).node.members?.includes(f.path));
+    if (!hit) return;
+    const t = setTimeout(() => rf.fitView({ nodes: [{ id: hit.id }], padding: 0.6, maxZoom: 1.1, duration: 300 }), 260);
+    return () => clearTimeout(t);
+  }, [laid, p.focus, rf]);
+
   // a canvas laid out while its tab was hidden (e.g. after an apply from the Edit tab) has a zero size: fit again when it shows
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -160,8 +173,9 @@ function Canvas(p: Props) {
     onPinClick: (path: string, add: boolean) => (p.onPinClick ? p.onPinClick(path, add) : p.onSelectPin(path)),
     onPinContext: (path: string, x: number, y: number) => p.onContext?.({ kind: "pin", path }, x, y),
     onEdgeContext: (edge: SchEdge, x: number, y: number) => p.onContext?.({ kind: "edge", edge }, x, y),
+    onIssues: p.onIssues, onShowRtl: p.onShowRtl,
     big: (laid?.nodes.length ?? 0) > 80,
-  }), [laid, p.selectedPath, hl, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }), [laid, p.selectedPath, hl, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (err) return <div className="empty err" data-testid="schematic-error">{err}</div>;
   return (

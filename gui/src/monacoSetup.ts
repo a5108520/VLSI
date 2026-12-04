@@ -1,5 +1,9 @@
 // Monaco is bundled locally (no CDN): the server this runs on may have no internet access.
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
+// every editor contribution (suggest widget, find / replace, multi-cursor, line operations such as Ctrl+Shift+Enter,
+// Alt+Up/Down, Ctrl+/, folding, bracket matching ...): editor.api alone is only the bare editor
+import "monaco-editor/esm/vs/editor/editor.all.js";
+import { installEditorIntel } from "./editorIntel";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import { loader } from "@monaco-editor/react";
 
@@ -56,5 +60,7 @@ monaco.languages.setMonarchTokensProvider("vhdl", {
     ],
   },
 } as monaco.languages.IMonarchLanguage);
+
+installEditorIntel(monaco, KEYWORDS, VHDL_KEYWORDS);
 
 export { monaco };

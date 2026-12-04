@@ -40,6 +40,10 @@ from .models import (
     SetParameter,
     ExtractFilelist,
     EditFile,
+    CreateFile,
+    AddSources,
+    RemoveSources,
+    AddCatalog,
     ExtractHierarchy,
     BulkConnect,
     BulkDisconnect,
@@ -53,6 +57,7 @@ from .models import (
     TransformationPlan,
 )
 from .manifest_ops import plan_edit_file, plan_extract_filelist
+from .workspace_ops import plan_add_catalog, plan_add_sources, plan_create_file, plan_remove_sources
 from .restructure import plan_extract_hierarchy
 from .restructure2 import plan_flatten_instance, plan_move_instance, plan_move_instance_out
 from .rtlstyle import plan_convert_named
@@ -203,5 +208,13 @@ class TransformationEngine:
             plan_move_instance_out(ctx, op)
         elif isinstance(op, ConvertNamed):
             plan_convert_named(ctx, op)
+        elif isinstance(op, CreateFile):
+            plan_create_file(ctx, op)
+        elif isinstance(op, AddSources):
+            plan_add_sources(ctx, op)
+        elif isinstance(op, RemoveSources):
+            plan_remove_sources(ctx, op)
+        elif isinstance(op, AddCatalog):
+            plan_add_catalog(ctx, op)
         else:  # pragma: no cover - the discriminated union makes this unreachable
             raise Reject(f"unsupported operation {op!r}")

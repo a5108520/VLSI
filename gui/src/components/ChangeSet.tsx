@@ -36,6 +36,10 @@ export function describe(op: Op): string {
     case "bulk_set_parameter": return `set ${op.name} = ${op.value} on ${op.instances.length} instance(s)`;
     case "extract_hierarchy": return `group ${op.instances.length} instance(s) into new module ${op.module} (${op.instance_name})`;
     case "remove_ip": return `remove instance ${op.instance}`;
+    case "create_file": return `create ${op.file}`;
+    case "add_sources": return `add ${op.files.join(", ")} to the project`;
+    case "remove_sources": return `remove ${op.files.join(", ")} from the project (files kept)`;
+    case "add_catalog": return `register IP catalog ${op.path}`;
     default: return JSON.stringify(op);
   }
 }

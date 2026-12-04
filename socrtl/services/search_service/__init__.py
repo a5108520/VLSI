@@ -1,6 +1,14 @@
 """Pattern search over the elaborated design and shared-source-template impact.
 
     kind:port name:scan_* scope:soc_top.u_cluster dir:input state:open width:1 def:gpc_top   (free words match the name)
+    kind:signal driver:ff                      every flip-flop (each object assigned in an always_ff block)
+
+``kind``: port | net | variable | signal (ports, nets and variables) | instance.
+``driver``: what assigns the object, from the compiled model (the process kind that contains each assignment):
+ff (always_ff), comb (always_comb), latch (always_latch), always (plain always / VHDL process: edge-triggered or not
+is NOT decided - no guessing), assign (continuous assignment), none (no assignment at all inside its module).
+
+Results can be written to a file (``export_search``): csv, tsv, txt (one path per line) or json.
 
 name / scope / def and free words take the shared pattern syntax (socrtl.services.pattern): glob ``*`` (one level),
 ``**`` (any levels), ``?``, or a regex ``re:<expr>`` / ``/<expr>/``. A literal name is exact, a literal scope a prefix,
@@ -19,10 +27,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from socrtl.model.schema import DesignModel, EndpointKind
+from socrtl.model.schema import DesignModel, EdgeKind, EndpointKind
 from socrtl.services.pattern import PatternError, compile_pattern, scope_matcher
 
 _IDX = re.compile(r"\[\d+\]")
+KINDS = ("port", "net", "variable", "signal", "instance")
+_EP_KINDS = {"port": {EndpointKind.PORT}, "net": {EndpointKind.NET}, "variable": {EndpointKind.VARIABLE},
+             "signal": {EndpointKind.PORT, EndpointKind.NET, EndpointKind.VARIABLE}}
+# driver filter value -> the label stored on each hit (process kinds of the model, plus continuous assignments)
+DRIVERS = {"ff": "always_ff", "comb": "always_comb", "latch": "always_latch", "always": "always", "assign": "assign", "none": None}
+EXPORT_FORMATS = ("csv", "tsv", "txt", "json")
 
 
 class SearchError(Exception):
@@ -38,13 +52,14 @@ class Query:
     state: str | None = None
     width: int | None = None
     definition: str | None = None
+    driver: str | None = None
     words: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
         return " ".join(x for x in (f"kind:{self.kind}", self.name and f"name:{self.name}", self.scope and f"scope:{self.scope}",
                                     self.direction and f"dir:{self.direction}", self.state and f"state:{self.state}",
                                     self.width is not None and f"width:{self.width}", self.definition and f"def:{self.definition}",
-                                    *self.words) if x)
+                                    self.driver and f"driver:{self.driver}", *self.words) if x)
 
 
 def parse_query(text: str) -> Query:
@@ -60,8 +75,8 @@ def parse_query(text: str) -> Query:
         k, _, v = tok.partition(":")
         k = k.lower()
         if k == "kind":
-            if v not in ("port", "net", "instance"):
-                raise SearchError(f"kind must be port, net or instance, not '{v}'")
+            if v not in KINDS:
+                raise SearchError(f"kind must be port, net, variable, signal or instance, not '{v}'")
             q.kind = v
         elif k == "name":
             q.name = v
@@ -83,8 +98,12 @@ def parse_query(text: str) -> Query:
             q.definition = v
         elif k == "unconnected":
             q.state = "open"
+        elif k in ("driver", "driven_by"):
+            if v not in DRIVERS:
+                raise SearchError(f"driver must be {', '.join(DRIVERS)}, not '{v}'")
+            q.driver = v
         else:
-            raise SearchError(f"unknown filter '{k}:' (kind, name, scope, dir, state, width, def)")
+            raise SearchError(f"unknown filter '{k}:' (kind, name, scope, dir, state, width, def, driver)")
     return q
 
 
@@ -104,6 +123,32 @@ class _Ctx:
         self.summary = {s.endpoint_id: s for s in model.endpoint_summaries}
         self.defs = {d.id: d for d in model.definitions}
         self._lines: dict[str, list[str]] = {}
+        self._drivers: dict[str, list[str]] | None = None
+
+    def drivers(self) -> dict[str, list[str]]:
+        """endpoint id -> the kinds of what assigns it (``always_ff``, ``always_comb``, ``assign``, ...): every
+        assignment edge of the compiled model, placed in the process whose source region contains it."""
+        if self._drivers is not None:
+            return self._drivers
+        procs: dict[str, list[tuple[int, int, str]]] = {}
+        for p in self.m.processes:
+            r = self.regions.get(p.region_id or "")
+            if r is not None and p.kind.value != "continuous_assign":
+                procs.setdefault(r.file_id, []).append((r.start_byte, r.end_byte, p.kind.value))
+        out: dict[str, set[str]] = {}
+        for e in self.m.edges:
+            if e.kind == EdgeKind.CONTINUOUS_ASSIGNMENT:
+                out.setdefault(e.target_id, set()).add("assign")
+            elif e.kind == EdgeKind.PROCEDURAL_ASSIGNMENT:
+                r = self.regions.get(e.region_id or "")
+                kind = "always"
+                if r is not None:   # the innermost process containing the assignment
+                    inside = [p for p in procs.get(r.file_id, ()) if p[0] <= r.start_byte < p[1]]
+                    if inside:
+                        kind = min(inside, key=lambda p: p[1] - p[0])[2]
+                out.setdefault(e.target_id, set()).add(kind)
+        self._drivers = {k: sorted(v) for k, v in out.items()}
+        return self._drivers
 
     def where(self, region_id: str | None) -> dict[str, Any] | None:
         r = self.regions.get(region_id or "")
@@ -172,9 +217,13 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
             hits.append({"path": i.path, "name": i.name, "kind": "instance", "direction": None, "width": None, "definition": i.definition_name,
                          "state": "Elaborated", "group": group_of(i.path), "template": ctx.where(syn.statement_region_id) if syn else None})
     else:
-        want = EndpointKind.PORT if q.kind == "port" else EndpointKind.NET
+        want = _EP_KINDS[q.kind]
+        drv = ctx.drivers()
         for ep in sorted(model.endpoints, key=lambda x: x.path):
-            if ep.kind != want or not ok_name(ep.name) or not in_scope(ep.path):
+            if ep.kind not in want or not ok_name(ep.name) or not in_scope(ep.path):
+                continue
+            kinds = drv.get(ep.id, [])
+            if q.driver is not None and (kinds if q.driver == "none" else DRIVERS[q.driver] not in kinds):
                 continue
             if q.direction and (ep.direction is None or ep.direction.value != q.direction):
                 continue
@@ -186,8 +235,11 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
             st = ctx.state_of(ep)
             if q.state and st.lower() != q.state:
                 continue
-            hits.append({"path": ep.path, "name": ep.name, "kind": q.kind, "direction": ep.direction.value if ep.direction else None,
-                         "width": ep.width, "definition": inst.definition_name if inst else None, "state": st,
+            decl = ctx.where(ep.region_id)
+            hits.append({"path": ep.path, "name": ep.name, "kind": ep.kind.value.lower(), "direction": ep.direction.value if ep.direction else None,
+                         "width": ep.width, "range": f"[{ep.msb}:{ep.lsb}]" if ep.msb is not None and ep.lsb is not None else None,
+                         "definition": inst.definition_name if inst else None, "state": st, "driver": kinds,
+                         "declared": decl and {"file": decl["file"], "line": decl["line"]},
                          "group": group_of(ep.path), "template": ctx.template_of(ep)})
     total = len(hits)
     groups: dict[str, dict[str, Any]] = {}
@@ -234,3 +286,45 @@ def template_impact(model: DesignModel, paths: list[str]) -> dict[str, Any]:
                      "unselected_sample": [a for a in affected if a not in sel][:8]})
     return {"selected": len(sel), "templates": rows, "any_shared": any(r["shared"] for r in rows),
             "no_template": [p for p in paths if ctx.template_of(eps[p]) is None][:20]}
+
+
+_COLUMNS = ("path", "name", "kind", "direction", "width", "range", "module", "state", "driver",
+            "declared_file", "declared_line", "statement_file", "statement_line", "statement")
+
+
+def _row(h: dict[str, Any]) -> dict[str, Any]:
+    t, d = h.get("template") or {}, h.get("declared") or {}
+    return {"path": h["path"], "name": h["name"], "kind": h["kind"], "direction": h.get("direction") or "",
+            "width": h.get("width") if h.get("width") is not None else "", "range": h.get("range") or "",
+            "module": h.get("definition") or "", "state": h["state"], "driver": " ".join(h.get("driver") or ()),
+            "declared_file": d.get("file", ""), "declared_line": d.get("line", ""),
+            "statement_file": t.get("file", ""), "statement_line": t.get("line", ""), "statement": t.get("text", "")}
+
+
+def export_search(model: DesignModel, text: str, fmt: str = "csv", paths: list[str] | None = None) -> tuple[str, int]:
+    """Every hit of ``text`` (never truncated), or only ``paths`` of it (a selection), as csv / tsv / txt / json.
+    Returns (content, row count). A selected path that the query does not return is an error, not dropped."""
+    import csv
+    import io
+    import json
+
+    if fmt not in EXPORT_FORMATS:
+        raise SearchError(f"format must be {', '.join(EXPORT_FORMATS)}, not '{fmt}'")
+    r = run_search(model, text, limit=10**9)
+    hits = r["hits"]
+    if paths:
+        by = {h["path"]: h for h in hits}
+        missing = [p for p in paths if p not in by]
+        if missing:
+            raise SearchError(f"{len(missing)} selected object(s) are not results of this query, e.g. {missing[0]}")
+        hits = [by[p] for p in dict.fromkeys(paths)]
+    rows = [_row(h) for h in hits]
+    if fmt == "txt":
+        return "".join(x["path"] + "\n" for x in rows), len(rows)
+    if fmt == "json":
+        return json.dumps({"query": r["query"], "count": len(rows), "rows": rows}, indent=1) + "\n", len(rows)
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=_COLUMNS, delimiter="," if fmt == "csv" else "\t", lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    return buf.getvalue(), len(rows)

@@ -393,3 +393,94 @@ input.bad { border-color: var(--err) !important; }
 .pb-bar > * { white-space: nowrap; flex: none; }
 .pb-bar input[type="checkbox"], .pbd-waive input[type="radio"] { width: auto; margin: 0; }
 .pb-bar input[data-testid="pb-filter"] { flex: 0 1 280px; min-width: 120px; }
+
+/* File > Open project (desktop app) */
+.pdlg { width: 760px; max-width: 94vw; }
+.pd-tabs { display: flex; gap: 4px; margin: 4px 0 6px; }
+.pd-tabs button { background: transparent; border: 1px solid var(--bd); color: var(--muted); }
+.pd-tabs button.on { color: var(--fg, inherit); border-color: var(--accent); }
+.pd-recent { border: 1px solid var(--line); border-radius: 4px; margin: 6px 0; max-height: 150px; overflow: auto; }
+.pd-recent > .small { padding: 3px 8px; }
+.pd-path { display: flex; gap: 4px; margin: 6px 0 4px; } .pd-path input { flex: 1; } .pd-path select { width: auto; }
+.pd-list { border: 1px solid var(--line); border-radius: 4px; height: 260px; overflow: auto; background: var(--editor); }
+.pd-row { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-row:hover { background: var(--surf3); } .pd-row.sel, .pd-row.cur { background: var(--sel); }
+.pd-row.file { font-weight: 600; }
+.pd-new { display: flex; gap: 12px; margin: 8px 0; } .pd-new label { display: flex; flex-direction: column; gap: 2px; flex: 1; font-size: 12px; }
+.pd-picked { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px; }
+
+/* apply a FAILED change set after review */
+.override-box { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 4px; display: flex; flex-direction: column; gap: 6px; }
+button.danger { background: #a1260d; color: #fff; border-color: #a1260d; align-self: flex-start; } button.danger:disabled { opacity: .45; }
+
+/* clickable issue badges (schematic nodes, inspector): go to the findings */
+.badges.click { cursor: pointer; border-radius: 4px; }
+.badges.click:hover { outline: 1px solid #c62828; outline-offset: 1px; }
+
+/* pins view: net names at the net - on the wire next to the pin, or on a short stub outside an unwired pin */
+.edge-label.at-pin { padding: 0 3px; font-size: 10.5px; line-height: 13px; border-radius: 3px; max-width: 190px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--editor); border: none; box-shadow: none; opacity: .95; }
+.pin-row .pe.out { position: absolute; bottom: 50%; margin: 0; padding: 0 3px 1px; font-size: 10.5px; line-height: 12px; white-space: nowrap;
+  max-width: 190px; overflow: hidden; text-overflow: ellipsis; border-bottom: 1.3px solid var(--muted); color: var(--ink2); opacity: .9; }
+.pin-row.left .pe.out { right: 100%; } .pin-row.right .pe.out { left: 100%; }
+
+/* trace schematic: only what the trace reached, endpoints inside their (nested) instance boxes */
+.trace-result { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.trace-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trace-views { margin-left: auto; }
+.trace-views button { font-size: 11px; padding: 1px 8px; }
+.trace-sch { flex: 1 1 68%; min-height: 300px; border: 1px solid var(--line); border-radius: 6px; margin: 6px 0; background: var(--editor); }
+.trace-result.v-schematic .trace-sch { flex: 1 1 100%; }
+.trace-table { flex: 1 1 32%; overflow: auto; min-height: 0; }
+.trace-result.v-table .trace-table { flex: 1 1 100%; }
+.tr-group { width: 100%; height: 100%; border: 1px solid var(--node-bd, #5a6f8d); border-radius: 7px; background: rgba(110,140,190,.07); }
+.tr-group.d1 { background: rgba(110,140,190,.11); } .tr-group.d2 { background: rgba(110,140,190,.15); }
+.tr-ghead { height: 24px; line-height: 24px; padding: 0 8px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-bottom: 1px solid var(--node-bd, #5a6f8d); background: var(--node-head, transparent); border-radius: 7px 7px 0 0; }
+.tr-ghead .name { font-weight: 600; color: var(--ink); } .tr-ghead .muted { font-size: 10px; }
+.tr-pin { height: 100%; display: flex; align-items: center; justify-content: center; padding: 0 8px; font-size: 11px; white-space: nowrap;
+  border-radius: 11px; border: 1px solid var(--node-bd, #5a6f8d); background: var(--node, #24364f); color: var(--ink); cursor: pointer; }
+.tr-pin.in { border-left: 3px solid #4a8fe7; } .tr-pin.out { border-right: 3px solid #3fae6a; } .tr-pin.io { border-color: #d9a43a; }
+.tr-pin.signal, .tr-pin.net, .tr-pin.variable { border-style: dashed; border-radius: 4px; }
+.tr-pin.root { background: #1769e0; color: #fff; border-color: #1769e0; font-weight: 600; box-shadow: 0 0 0 3px rgba(23,105,224,.25); }
+.react-flow__node.selected .tr-pin { outline: 2px solid var(--accent, #0e639c); outline-offset: 1px; }
+.tr-h { opacity: 0; width: 4px; height: 4px; min-width: 0; min-height: 0; border: 0; }
+
+/* Explorer (workspace): the project folder with each file's role in the build */
+.ws-bar { display: flex; align-items: center; padding: 4px 8px 4px 10px; gap: 6px; }
+.ws-tools { margin-left: auto; display: flex; gap: 3px; }
+.ws-tools button { font-size: 11px; padding: 1px 6px; }
+.ws-row { display: flex; align-items: center; gap: 5px; height: 22px; font-size: 12px; cursor: pointer; white-space: nowrap; padding-right: 6px; }
+.ws-row:hover { background: var(--surf3); } .ws-row.sel { background: rgba(14,99,156,.28); }
+.ws-row .tw { width: 10px; display: inline-block; color: var(--muted); }
+.ws-row.file.out .nm { color: var(--muted); font-style: italic; }
+.ws-row.file.via .nm { color: var(--ink2); }
+.ws-row .nm { overflow: hidden; text-overflow: ellipsis; }
+.ws-row .tag { font-size: 9.5px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+.ws-add { margin-left: auto; font-size: 10px; padding: 0 5px; line-height: 16px; }
+.ws-input { flex: 1; font-size: 12px; height: 19px; padding: 0 4px; }
+.ws .xnote { margin: 4px 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+/* a width-adapting binding (e.g. 4 bits into an 8-bit port): the wire label says which bits really connect */
+.edge-label.partial { color: var(--warn, #d9a43a); }
+
+/* language tags (schematic nodes, Explorer): SV / V / VHDL - readable in both themes */
+.langtag, .ws-row .lang { display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: .3px; line-height: 13px; padding: 0 4px;
+  border-radius: 3px; border: 1px solid; margin-left: 4px; vertical-align: 1px; }
+.langtag.sv, .ws-row .lang.sv   { color: #7fb4ff; border-color: #3d6fb5; background: rgba(61,111,181,.18); }
+.langtag.v, .ws-row .lang.v     { color: #5fd3c0; border-color: #2f8f80; background: rgba(47,143,128,.18); }
+.langtag.vhdl, .ws-row .lang.vhdl { color: #d9a7ff; border-color: #8a5cc0; background: rgba(138,92,192,.20); }
+html[data-theme="light"] .langtag.sv, html[data-theme="light"] .ws-row .lang.sv     { color: #0b4f9c; border-color: #6b9bd8; background: #e8f1fc; }
+html[data-theme="light"] .langtag.v, html[data-theme="light"] .ws-row .lang.v       { color: #0c6b5d; border-color: #5fb3a5; background: #e5f6f3; }
+html[data-theme="light"] .langtag.vhdl, html[data-theme="light"] .ws-row .lang.vhdl { color: #6a2fa3; border-color: #a985d6; background: #f3ebfc; }
+.ws-row .lang.other { color: var(--muted); border-color: var(--line); background: transparent; }
+/* name contrast: instance / port / logic names never use the muted grey (dim on the dark canvas) */
+.sch-node .title .name, .sch-node.instance.expanded > .title .name, .pin-node .pin-head .name { color: var(--ink); }
+.sch-node .def, .sch-node.bterm > .title .name, .sch-node.bterm > .title, .sch-node.logic, .sch-node.const { color: var(--ink2); }
+html[data-theme="light"] .sch-node .def, html[data-theme="light"] .sch-node.bterm > .title .name,
+html[data-theme="light"] .sch-node.logic, html[data-theme="light"] .sch-node.const { color: #4a5261; }
+select[data-testid="tb-snapshot"] { min-width: 270px; max-width: 340px; }
+
+.brand { display: inline-flex; align-items: center; gap: 6px; }
+.brand-logo { width: 18px; height: 18px; flex: none; display: block; }
+.sr-syntax thead th { position: sticky; top: 0; z-index: 1; background: var(--surf2, var(--panel)); }

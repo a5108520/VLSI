@@ -42,7 +42,7 @@ def test_model_has_both_languages(design, tmp_path):
     assert {d.name: (d.kind.value, d.language.value) for d in m.definitions} == {
         "msoc_top": ("SV_MODULE", "systemverilog"), "cfg_regs": ("SV_MODULE", "systemverilog"),
         "crc_lane": ("SV_MODULE", "systemverilog"),
-        "uart_tx": ("BLACKBOX", "vhdl"), "fifo_sync": ("BLACKBOX", "vhdl"), "mux4": ("BLACKBOX", "vhdl")}
+        "uart_tx": ("VHDL_ENTITY", "vhdl"), "fifo_sync": ("VHDL_ENTITY", "vhdl"), "mux4": ("VHDL_ENTITY", "vhdl")}
     assert sorted(i.path for i in m.instances) == sorted(
         ["msoc_top", "msoc_top.u_cfg", "msoc_top.u_mux", "msoc_top.u_fifo", "msoc_top.u_uart"]
         + [f"msoc_top.g_lane[{i}].u_lane" for i in range(4)])
@@ -51,7 +51,22 @@ def test_model_has_both_languages(design, tmp_path):
     assert w["msoc_top.u_mux.in3"] == 8 and w["msoc_top.lane_bus"] == 32
     vh = next(d for d in m.definitions if d.name == "uart_tx")
     reg = next(r for r in m.regions if r.id == vh.region_id)
-    assert next(f for f in m.files if f.id == reg.file_id).rel_path == "rtl/uart_tx.vhd"   # the black box points at the VHDL
+    assert next(f for f in m.files if f.id == reg.file_id).rel_path == "rtl/uart_tx.vhd"   # the entity points at the VHDL
+    # the VHDL insides are elaborated under the SV instance (GHDL, with the instance's generics)
+    kinds = {e.path: e.kind.value for e in m.endpoints}
+    assert kinds["msoc_top.u_fifo.r"] == "NET" and kinds["msoc_top.u_fifo.v"] == "NET"
+    assert not any(d.code == "mixed-vhdl-not-elaborated" for d in m.diagnostics)
+
+
+def test_trace_runs_into_the_vhdl_insides(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    t = c.get("/api/trace", params={"endpoint": "msoc_top.u_fifo.din", "direction": "loads", "depth": 4}).json()
+    edges = {(e["source"], e["target"]) for e in t["edges"]}
+    assert ("msoc_top.u_fifo.din", "msoc_top.u_fifo.r") in edges                     # r <= din in the VHDL process
+    assert ("msoc_top.u_fifo.r", "msoc_top.u_fifo.dout") in edges                    # dout <= r
+    d = c.get("/api/trace", params={"endpoint": "msoc_top.fifo_q", "direction": "drivers", "depth": 4}).json()
+    assert "msoc_top.u_fifo.r" in {e["source"] for e in d["edges"]}                  # SV net driven from inside the VHDL
 
 
 def test_findings_cross_the_language_boundary(design, tmp_path):
@@ -63,9 +78,9 @@ def test_findings_cross_the_language_boundary(design, tmp_path):
     assert "rd_en" in by["CONN001"][0].message
     assert [f.endpoint_path for f in by["CONN003"]] == ["msoc_top.spare_flag"]        # an SV net nobody drives
     assert [f.instance_path for f in by["CONN005"]] == ["msoc_top.u_fifo"]            # 4 bits into the VHDL din[7:0]
-    assert sorted(f.instance_path for f in by["CONN010"]) == ["msoc_top.u_fifo", "msoc_top.u_mux", "msoc_top.u_uart"]
-    assert "VHDL entity" in by["CONN010"][0].message
-    assert not by.get("CONN004")                                                      # black-box outputs are not multi-driven
+    assert not by.get("CONN010")                                                      # the VHDL is elaborated, not a black box
+    assert {f.endpoint_path for f in by["CONN002"]} >= {"msoc_top.fifo_empty", "msoc_top.fifo_full"}   # driven inside the VHDL
+    assert not by.get("CONN004")                                                      # VHDL outputs are not multi-driven
 
 
 def test_connectivity_runs_from_sv_through_vhdl_ports(design, tmp_path):
@@ -144,16 +159,19 @@ def test_export_of_vhdl_blocks_keeps_package_order_and_validates(design, tmp_pat
 
 
 # ------------------------------------------------------------------------------------ VHDL top, SV module
-def test_vhdl_led_twin_has_real_ports_on_the_sv_black_box(design, tmp_path):
+def test_vhdl_led_twin_elaborates_the_sv_module_under_the_vhdl_instance(design, tmp_path):
     _, _, m = build(design, tmp_path, name="mixed_vhdl_led")
     assert m.compilation.status.value == "ok"
     assert sorted(i.path for i in m.instances) == ["vsoc", "vsoc.g_ch[0].u_tx", "vsoc.g_ch[1].u_tx", "vsoc.u_crc"]
     d = {x.name: (x.kind.value, x.language.value) for x in m.definitions}
-    assert d["crc_lane"] == ("BLACKBOX", "systemverilog") and d["uart_tx"] == ("VHDL_ENTITY", "vhdl")
+    assert d["crc_lane"] == ("SV_MODULE", "systemverilog") and d["uart_tx"] == ("VHDL_ENTITY", "vhdl")
     ports = {e.path for e in m.endpoints if e.path.startswith("vsoc.u_crc.")}
     assert ports == {"vsoc.u_crc.clk", "vsoc.u_crc.d", "vsoc.u_crc.q"}
     ids = [f.check_id for f in m.check_findings]
-    assert "CONN010" in ids and "CONN003" not in ids                    # crc_o is driven by the black box's q
-    assert any("NOT elaborated" in d.message for d in m.diagnostics)
+    assert "CONN010" not in ids and "CONN003" not in ids                # crc_o is driven by the SV always_ff
+    assert not any(x.code in ("ghdl-unbound", "mixed-sv-not-elaborated") for x in m.diagnostics)
+    eps = {e.id: e.path for e in m.endpoints}
+    inside = {(eps.get(e.source_id), eps.get(e.target_id)) for e in m.edges if e.kind.value == "PROCEDURAL_ASSIGNMENT"}
+    assert ("vsoc.u_crc.d", "vsoc.u_crc.q") in inside                   # the SV process, re-rooted at the VHDL instance
     top = next(i for i in m.instances if i.path == "vsoc")
     assert top.parameter_values["channels"] == "2"

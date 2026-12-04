@@ -61,3 +61,20 @@ def test_connection_path_between_two_points(env):
                                    "dst": "soc_top.u_cluster.u_accel.u_gpu.g_gpc[0].u_gpc.scan_en"}).json()
     hops = [(e["source"], e["target"]) for e in r["edges"]]
     assert hops and hops[0][0] == "soc_top.dft_en" and hops[-1][1].endswith("g_gpc[0].u_gpc.scan_en")
+
+
+def test_snapshots_list_checkpoints_made_by_build_and_check(env):
+    _, c = env
+    first = c.get("/api/snapshots").json()
+    assert first[0]["checkpoint"] is True                                   # the first compile is a checkpoint
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "connect", "source": "soc_top.scan_mode",
+                                                       "destination": "soc_top.u_cluster.u_accel.u_gpu.scan_mode",
+                                                       "strategy": "PROMOTE_THROUGH_PORTS"}]}).json()
+    assert c.post("/api/edit/apply", json={"plan_id": p["plan_id"], "confirm": True}).status_code == 200
+    b = c.post("/api/recompile").json()["snapshot_id"]                     # after an apply: a working snapshot
+    rows = c.get("/api/snapshots").json()
+    assert rows[-1]["snapshot_id"] == b and rows[-1]["checkpoint"] is False and "checkpoint_at" not in rows[-1]
+    again = c.post("/api/recompile", json={"checkpoint": True}).json()["snapshot_id"]   # Build & Check
+    assert again == b                                                       # same files: the same (immutable) snapshot
+    last = c.get("/api/snapshots").json()[-1]
+    assert last["checkpoint"] is True and last["checkpoint_at"][:4].isdigit()

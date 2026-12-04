@@ -17,6 +17,10 @@ from .models import (
     SetParameter,
     ExtractFilelist,
     EditFile,
+    CreateFile,
+    AddSources,
+    RemoveSources,
+    AddCatalog,
     ExtractHierarchy,
     BulkConnect,
     BulkDisconnect,
@@ -34,6 +38,6 @@ from .models import (
 
 __all__ = [
     "AddIP", "AddPort", "AddSignal", "Connect", "Disconnect", "Operation", "Precondition", "Reconnect",
-    "ChangeIPVersion", "RemoveIP", "RemovePort", "RemoveSignal", "ReplaceIP", "SetParameter", "ExtractFilelist", "EditFile", "ExtractHierarchy", "BulkConnect", "BulkDisconnect", "BulkSetParameter", "FlattenInstance", "MoveInstance", "MoveInstanceOut", "ConvertNamed", "RenameLocalSignal", "Stage", "TransformationEngine",
+    "ChangeIPVersion", "RemoveIP", "RemovePort", "RemoveSignal", "ReplaceIP", "SetParameter", "ExtractFilelist", "EditFile", "CreateFile", "AddSources", "RemoveSources", "AddCatalog", "ExtractHierarchy", "BulkConnect", "BulkDisconnect", "BulkSetParameter", "FlattenInstance", "MoveInstance", "MoveInstanceOut", "ConvertNamed", "RenameLocalSignal", "Stage", "TransformationEngine",
     "TransformationPlan", "ValidationResult", "plan_id",
 ]

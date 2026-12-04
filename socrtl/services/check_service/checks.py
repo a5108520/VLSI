@@ -385,8 +385,9 @@ class UnresolvedInstance(DesignCheck):
             vhdl = d.language.value == "vhdl"
             out.append(ctx.finding(
                 self, Severity.WARNING, "Unresolved instance",
-                (f"{inst.path} instantiates the VHDL entity '{d.name}': its ports are known, but its internals are not "
-                 "elaborated under a SystemVerilog top (black box)." if vhdl else
+                (f"{inst.path} instantiates the VHDL entity '{d.name}': it was analysed (compiled) by GHDL and its ports "
+                 "are checked, but its internals are not elaborated under a SystemVerilog top (mixed-language boundary, "
+                 "black box)." if vhdl else
                  f"{inst.path} instantiates '{d.name}', which has no compiled body (black box)."),
                 instance=inst, region_id=inst.region_id,
                 evidence={"definition": d.name, "language": d.language.value},

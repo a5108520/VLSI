@@ -88,6 +88,9 @@ test("step 6-9: trace scan_mode / dft_en, collapse pass-through, expand the full
   const rows = page.getByTestId("trace-result");
   await expect(rows).toContainText("soc_top.dft_en");
   await expect(rows).toContainText("u_gpu.dft_in");
+  // ... and drawn as a temporary schematic of only what the trace reached (the traced port highlighted)
+  await expect(page.getByTestId("trace-schematic")).toBeVisible();
+  await expect(page.getByTestId("tr-pin-soc_top.dft_en")).toHaveClass(/root/);
   await expect(rows).not.toContainText("soc_top.u_cluster.test_mode ");
   await shot(page, "03-trace-collapsed");
 
@@ -133,6 +136,8 @@ test("step 11: the unconnected scan_mode issue is displayed and jumps to its RTL
   await expect(f).toContainText("scan_mode");
   await f.click();
   await expect(page.getByTestId("tab-source")).toHaveClass(/on/);
+  await expect(page.getByTestId("schematic")).toBeVisible();  // the RTL opens BESIDE the schematic, which goes to the instance
+  await expect(page.getByTestId("schematic")).toHaveAttribute("data-scope", AC);
   await expect(page.getByTestId("source-loc")).toContainText("rtl/accel_top.sv:26");
   await expect(page.getByTestId("source-snippet")).toContainText(".scan_mode");
   await expect(page.getByTestId("props-endpoint")).toContainText("u_gpu.scan_mode");
@@ -141,7 +146,7 @@ test("step 11: the unconnected scan_mode issue is displayed and jumps to its RTL
 
 test("expand / collapse an instance in place, and issue badges on nodes", async ({ page }) => {
   const cluster = `node-${CL}`;
-  await expect(page.getByTestId(cluster).getByTestId("issue-badges")).toBeVisible(); // 3 errors + 1 note
+  await expect(page.getByTestId(cluster).locator('[data-testid^="issue-badges"]')).toBeVisible(); // 3 errors + 1 note
   await expect(page.getByTestId(`node-${AC}`)).toHaveCount(0);
   await page.getByTestId(`toggle-${CL}`).click();
   await expect(page.getByTestId(`node-${AC}`)).toBeVisible(); // inner scope shown inside the box

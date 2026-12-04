@@ -11,7 +11,7 @@ import { anyMatcher } from "./pattern";
 // ELK runs in a Web Worker: a big layout never freezes the page. Without workers (unit tests) the bundled build is used.
 type Elk = { layout: (g: any) => Promise<any> };
 let elkInst: Elk | null = null;
-async function elkLayout(g: any): Promise<any> {
+export async function elkLayout(g: any): Promise<any> {
   if (!elkInst) {
     if (typeof Worker !== "undefined") elkInst = new ELKApi({ workerUrl: elkWorkerUrl }) as unknown as Elk;
     else elkInst = new (await import("elkjs/lib/elk.bundled.js")).default() as unknown as Elk;
@@ -59,6 +59,7 @@ export interface NodeData extends Record<string, unknown> {
   filter?: { q: string; unconnectedOnly: boolean };
   pin?: SchPin | null;          // port terminal (pins view): the scope port it stands for; null = "new port"
   side?: "in" | "out";          // boundary half (grouped view)
+  wired?: Set<string>;          // pins view: pins whose net is drawn as a wire (the net name is shown ON the wire)
 }
 
 export interface Laid {
@@ -256,9 +257,14 @@ export function pinSide(n: SchNode, p: { direction: string }): "left" | "right" 
 
 export function pinNodeSize(n: SchNode, f: PinFilter): { width: number; height: number } {
   const pins = visiblePins(n, f);
-  const longest = Math.max(10, ...pins.map((p) => p.name.length + (p.expression ?? "").length + 14));
-  return { width: Math.min(420, Math.max(250, longest * 7 + 30)), height: PIN_HEAD + Math.max(1, pins.length) * PIN_H + PIN_FOOT };
+  // the net names are drawn outside the node, on the wires: the node only needs room for the pin names
+  const longest = Math.max(10, ...pins.map((p) => p.name.length + 12));
+  return { width: Math.min(360, Math.max(200, longest * 7 + 30)), height: PIN_HEAD + Math.max(1, pins.length) * PIN_H + PIN_FOOT };
 }
+
+/** Where a pins-view wire's net label sits: next to this end point, on the side `dir` (1 = right of it, -1 = left). */
+export interface LabelAt { x: number; y: number; dir: 1 | -1 }
+const NET_MAX = 28;   // longer net names are cut with an ellipsis (the tooltip has all)
 
 export function pinY(index: number): number {
   return PIN_HEAD + index * PIN_H + PIN_H / 2;
@@ -296,11 +302,13 @@ export async function layoutDetail(graph: SchGraph, filter: PinFilter): Promise<
     });
   }
   const flagged = hubItems(wires, (w) => w.from, (w) => w.to, wires.length > 60);
+  // net names sit on the wires next to the pins: leave room for them between the layers
+  const netLen = Math.min(NET_MAX, Math.max(8, ...inner.flatMap((n) => visiblePins(n, filter).map((p) => (p.expression ?? "").length))));
   const out = await elk.layout({
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.spacing.nodeNode": "46",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "150", "elk.layered.spacing.edgeNodeBetweenLayers": "30",
+      "elk.layered.spacing.nodeNodeBetweenLayers": String(Math.max(150, netLen * 6.4 + 70)), "elk.layered.spacing.edgeNodeBetweenLayers": "30",
       "elk.layered.spacing.edgeEdgeBetweenLayers": "10", "elk.edgeRouting": "ORTHOGONAL",
       "elk.layered.mergeEdges": "false", "elk.spacing.edgeEdge": "6",
       ...wrapOpts(graph.nodes.length),
@@ -340,12 +348,14 @@ export async function layoutDetail(graph: SchGraph, filter: PinFilter): Promise<
     const x = left ? b.x : b.x + b.w, y = at ? b.y + (at.idx < 0 ? b.h / 2 : pinY(at.idx)) : b.y + b.h / 2;
     route.set(w.id, [{ x: x + (left ? -STUB : STUB), y }, { x, y }]);
   }
+  const wired = new Set<string>();
+  for (const w of wires) { if (pinAt.get(w.from)?.idx !== -1) wired.add(w.from); if (!flagged.has(w) && pinAt.get(w.to)?.idx !== -1) wired.add(w.to); }
   const nodes: Node<NodeData>[] = inner.map((n) => {
     const sz = size.get(n.id)!;
     return {
       id: n.id, type: n.kind === "instance" ? "pininstance" : n.kind,
       position: pos.get(n.id) ?? { x: 0, y: 0 }, width: sz.width, height: sz.height,
-      data: { node: n, scope: graph.scope, filter },
+      data: { node: n, scope: graph.scope, filter, wired },
     };
   });
   for (const p of [...terms, ...(bnd ? [null] : [])]) {
@@ -356,20 +366,32 @@ export async function layoutDetail(graph: SchGraph, filter: PinFilter): Promise<
   // pins view: a wire is coloured by the findings on ITS pins, not by the worst finding of the whole bundle
   const pinIssue = new Map<string, string>();
   for (const n of graph.nodes) for (const p of n.pins) if (p.issue) pinIssue.set(p.path, p.issue);
+  const labelled = new Set<string>();   // one net label per pin end: a fan-out does not stack identical labels
   const edges: Edge[] = wires.map((w) => {
     const issue = pinIssue.get(w.sig.driver) ?? pinIssue.get(w.sig.load) ?? (w.edge.kind === "logic" ? w.edge.issue : null);
     const color = edgeIssueColor({ ...w.edge, issue });
     const bits = w.sig.width ?? 1;
-    const rng = w.sig.load_range ?? w.sig.driver_range ?? (bits > 1 ? `[${bits - 1}:0]` : "");
+    // the bits of the NET that travel on this wire (a 4-bit slice into an 8-bit port is drawn as [3:0], not [7:0])
+    const rng = w.sig.net_out_range ?? w.sig.net_in_range ?? w.sig.load_range ?? w.sig.driver_range ?? (bits > 1 ? `[${bits - 1}:0]` : "");
+    const pinRng = w.sig.note ? w.sig.load_range : null;   // ... and which bits of the port they reach
     const net = w.sig.name.includes(".") && !w.sig.name.startsWith("1'") ? w.sig.name.split(".").pop() : w.sig.name;
     const single: SchEdge = { ...w.edge, id: w.id, label: net ?? w.sig.name, signal_count: 1, signals: [w.sig], width: bits, issue };
+    // the net name sits on the wire right next to the instance pin (like a schematic net label), not mid-wire:
+    // at the driver pin, or at the load pin when the driver is a scope-port terminal (which already names the net)
+    const pts = route.get(w.id) ?? [];
+    const fromTerm = pinAt.get(w.from)?.idx === -1 || !pinAt.has(w.from);
+    const at: LabelAt | undefined = flagged.has(w) || pts.length < 2 ? undefined
+      : fromTerm && pinAt.get(w.to) && pinAt.get(w.to)!.idx !== -1 ? { ...pts[pts.length - 1], dir: -1 } : { ...pts[0], dir: 1 };
+    const lkey = at ? `${at.x},${at.y}|${net}` : "";
+    const dupLabel = !!at && labelled.has(lkey);
+    if (at) labelled.add(lkey);
     return {
       id: w.id, source: pinAt.get(w.from)?.node ?? (ids.has(w.from) ? w.from : w.edge.source),
       target: pinAt.get(w.to)?.node ?? (ids.has(w.to) ? w.to : w.edge.target),
       sourceHandle: pinAt.has(w.from) ? w.from : undefined, targetHandle: pinAt.has(w.to) ? w.to : undefined,
-      type: "elk", label: `${flagged.has(w) ? "▸ " : ""}${net}${rng && !String(net).endsWith("]") ? rng : ""}`,
+      type: "elk", label: dupLabel ? undefined : `${flagged.has(w) ? "▸ " : ""}${net}${rng && !String(net).endsWith("]") ? rng : ""}${pinRng ? ` → ${pinRng}` : ""}${w.sig.note ? " ⚠" : ""}`,
       ...(flagged.has(w) ? { className: "netflag" } : {}),
-      data: { edge: single, points: route.get(w.id) ?? [], base: w.edge.id },
+      data: { edge: single, points: pts, base: w.edge.id, labelAt: at },
       markerEnd: { type: MarkerType.ArrowClosed, color },
       style: flagged.has(w) ? { stroke: color, ...FLAG_STYLE } : { stroke: bits > 1 && !issue ? "var(--bus, #3b6db3)" : color, strokeWidth: bits > 1 ? 2.4 : 1.3,
                strokeDasharray: w.edge.kind === "logic" ? "3 4" : w.edge.kind === "const" ? "7 4" : undefined },

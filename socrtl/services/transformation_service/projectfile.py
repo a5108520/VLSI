@@ -70,18 +70,44 @@ def _dash_layout(text: str, seq: SequenceNode) -> tuple[int, int]:
     return prefix.rindex("-"), len(prefix)
 
 
-def sources_group_edit(text: str, files: list[str], library: str | None) -> tuple[int, int, str]:
-    """Insertion (start, end, text) of a new systemverilog source group after the last one."""
+def sources_group_edit(text: str, files: list[str], library: str | None,
+                       language: str = "systemverilog") -> tuple[int, int, str]:
+    """Insertion (start, end, text) of a new source group after the last one."""
     seq = _block_seq(_get(_root(text), "sources"), "'sources'")
     dash, content = _dash_layout(text, seq)
     ind, cind = " " * dash, " " * content
-    lines = [f"{ind}- language: systemverilog"]
+    lines = [f"{ind}- language: {language}"]
     if library and library != "work":
         lines.append(f"{cind}library: {library}")
     lines.append(f"{cind}files:")
     lines += [f"{cind}  - {f}" for f in files]
     at = _eol(text, _leaf_end(seq.value[-1]))
     return at, at, "\n" + "\n".join(lines)
+
+
+def add_files_edit(text: str, files: list[str], language: str, library: str | None = None) -> tuple[int, int, str]:
+    """Insertion (start, end, text) listing ``files``: appended to the LAST direct source group of the same language
+    and library that lists files as a block list, else a new group after the last one."""
+    seq = _block_seq(_get(_root(text), "sources"), "'sources'")
+    lib = library or "work"
+    target: SequenceNode | None = None
+    for grp in seq.value:
+        if not isinstance(grp, MappingNode):
+            continue
+        lang, glib, origin, lst = (_get(grp, k) for k in ("language", "library", "origin", "files"))
+        if not (isinstance(lang, ScalarNode) and lang.value == language):
+            continue
+        if (glib.value if isinstance(glib, ScalarNode) else "work") != lib:
+            continue
+        if isinstance(origin, ScalarNode) and origin.value != "direct":
+            continue
+        if isinstance(lst, SequenceNode) and not lst.flow_style and lst.value:
+            target = lst
+    if target is None:
+        return sources_group_edit(text, files, library, language)
+    dash, _ = _dash_layout(text, target)
+    at = _eol(text, _leaf_end(target.value[-1]))
+    return at, at, "".join(f"\n{' ' * dash}- {f}" for f in files)
 
 
 def _ip_list_edit(text: str, key: str, value: str) -> tuple[int, int, str] | None:

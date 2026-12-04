@@ -39,7 +39,7 @@ test("pattern search: hierarchy groups, shared statement, partial selection is f
 test("RTL editor: edit as text, validated save, apply, new snapshot; older snapshot is read-only", async ({ page }) => {
   await page.goto(url);
   await expect(page.getByTestId("tb-snapshot")).toBeVisible();
-  const n0 = await page.getByTestId("tb-snapshot").locator("option").count();   // earlier specs may have applied edits already
+  const n0 = Number(await page.getByTestId("tb-snapshot").getAttribute("data-count"));   // earlier specs may have applied edits already
   await page.getByText("u_cluster", { exact: true }).first().click();
   await page.getByTestId("btn-open-rtl").click();
   await expect(page.getByTestId("source-view")).toBeVisible();
@@ -54,7 +54,7 @@ test("RTL editor: edit as text, validated save, apply, new snapshot; older snaps
   await shot(page, "41-editor-review");
   await page.getByTestId("chk-reviewed").check();
   await page.getByTestId("btn-apply").click();
-  await expect(page.getByTestId("tb-snapshot").locator("option")).toHaveCount(n0 + 1, { timeout: 30000 });
+  await expect(page.getByTestId("tb-snapshot")).toHaveAttribute("data-count", String(n0 + 1), { timeout: 30000 });
   // a different snapshot: read-only
   const opts = await page.getByTestId("tb-snapshot").locator("option").allTextContents();
   await page.getByTestId("tb-snapshot").selectOption({ index: 0 });
@@ -101,6 +101,34 @@ test("restructure: group two siblings into a new hierarchy level, validated and 
   await expect(page.getByText("u_mem", { exact: true }).first()).toBeVisible();
 });
 
+test("pattern search: syntax help, flip-flop preset, export every match or the selection to a file", async ({ page }) => {
+  await page.goto(url);
+  await page.getByTestId("menu-design-btn").click();
+  await page.getByTestId("menu-d-pattern").click();
+  await page.getByTestId("sr-help").click();
+  for (const f of ["kind:", "name:", "scope:", "dir:", "state:", "width:", "def:", "driver:"]) await expect(page.getByTestId("sr-syntax")).toContainText(f);
+  await page.getByTestId("sr-ex-driver").click();
+  await expect(page.getByTestId("sr-query")).toHaveValue("kind:signal driver:ff");
+  await page.getByTestId("sr-preset").selectOption({ label: "Flip-flops (assigned in always_ff)" });
+  const count = async () => Number((await page.getByTestId("sr-summary").innerText().catch(() => "0")).split(" ")[0]);
+  await expect.poll(count, { timeout: 30000 }).toBeGreaterThan(4);               // the preset's search has returned
+  const total = await count();
+  await page.getByTestId("sr-export").click();
+  await expect(page.getByTestId("sr-export-name")).toHaveValue("flops");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("sr-export-all-csv").click()]);
+  expect(dl.suggestedFilename()).toBe("flops.csv");
+  const csv = fs.readFileSync(await dl.path(), "utf8").trim().split("\n");
+  expect(csv[0]).toContain("path,name,kind,direction,width,range,module,state,driver");
+  expect(csv.length).toBe(total + 1);
+  await expect(page.getByTestId("sr-saved")).toContainText(`Exported ${total} rows to flops.csv`);
+  await page.locator("[data-testid=sr-group-0] .twisty").click();
+  await page.locator("[data-testid=sr-item] input[type=checkbox]").first().check();
+  await page.getByTestId("sr-export").click();
+  const [dl2] = await Promise.all([page.waitForEvent("download"), page.getByTestId("sr-export-sel-txt").click()]);
+  expect(fs.readFileSync(await dl2.path(), "utf8").trim().split("\n")).toHaveLength(1);
+  await shot(page, "41-search-export");
+});
+
 test("bulk connect: a shared generate template is edited once, and only when every copy is selected", async ({ page }) => {
   await page.goto(url);
   const n0 = (await (await page.request.get(`${url}api/snapshots`)).json()).length;
@@ -128,7 +156,7 @@ test("bulk connect: a shared generate template is edited once, and only when eve
   await page.getByTestId("btn-apply").click();
   await expect(page.getByTestId("sr-bulk-done")).toBeVisible({ timeout: 60000 });
   await page.getByTestId("dlg-close").click();
-  await expect(page.getByTestId("tb-snapshot").locator("option")).toHaveCount(n0 + 1, { timeout: 30000 });
+  await expect(page.getByTestId("tb-snapshot")).toHaveAttribute("data-count", String(n0 + 1), { timeout: 30000 });
 });
 
 const caretAt = (page: Page, word: string, nth = 0, dx = 1) => page.evaluate(([w, n, d]) => {
@@ -167,7 +195,7 @@ test("editor navigation: go to definition, back, find references, rename (valida
   await expect(page.getByTestId("plan-patch")).toContainText("cfg_bus_w");
   await page.getByTestId("chk-reviewed").check();
   await page.getByTestId("btn-apply").click();
-  await expect(page.getByTestId("tb-snapshot").locator("option")).toHaveCount(n0 + 1, { timeout: 60000 });
+  await expect(page.getByTestId("tb-snapshot")).toHaveAttribute("data-count", String(n0 + 1), { timeout: 60000 });
   await expect(page.getByTestId("rename-dlg")).toHaveCount(0);
 });
 
@@ -180,7 +208,7 @@ test("workbench: activity bar, explorer opens files as tabs, split editor, docks
   await expect(page.getByTestId("schematic")).toBeVisible();
   // Explorer lists the compiled files; clicking one opens a tab
   await page.getByTestId("act-explorer").click();
-  await expect(page.getByTestId("explorer")).toContainText("compiled source file");
+  await expect(page.getByTestId("explorer")).toContainText("in the build");
   await page.getByTestId("file-rtl/gpu_top.sv").click();
   await expect(page.getByTestId("source-view")).toBeVisible();
   await expect(page.getByTestId("schematic")).toBeHidden();
@@ -280,6 +308,6 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await expect(page.locator("[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });
   // the files are restored byte for byte, so the rebuild IS the snapshot from before the change (reused, not a new one)
   await expect.poll(async () => (await (await page.request.get(`${url}api/summary`)).json()).snapshot_id, { timeout: 60000 }).toBe(before);
-  await expect(page.getByTestId("tb-snapshot").locator("option")).toHaveCount(n0 + 1);
+  await expect(page.getByTestId("tb-snapshot")).toHaveAttribute("data-count", String(n0 + 1));
   await shot(page, "56-undo");
 });

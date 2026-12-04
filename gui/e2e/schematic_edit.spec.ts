@@ -50,7 +50,7 @@ test("pin context menu: tie an input to a constant", async ({ page }) => {
   await expect(page.getByTestId("plan-patch")).toContainText("1'b0", { timeout: 60000 });
   await applyPlan(page);
   await page.getByTestId("ctab-schematic").click();
-  await expect(page.getByTestId(`pin-${S}.u_smmu.bypass`)).toContainText("= 1'b0", { timeout: 30000 });
+  await expect(page.getByTestId(`pin-${S}.u_smmu.bypass`)).toHaveAttribute("title", /= 1'b0/, { timeout: 30000 });  // the constant is drawn on the wire
 });
 
 test("Ctrl+click several pins: selection bar and connect them all to a new wire", async ({ page }) => {

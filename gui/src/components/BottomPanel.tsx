@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { sortFindings } from "../model";
+import { TraceSchematic } from "./TraceSchematic";
 import type { Finding, SchEdge, TraceResult } from "../types";
 
 export function Connections({ edge, onSelectEndpoint }: { edge: SchEdge | null; onSelectEndpoint: (p: string) => void }) {
@@ -36,15 +38,25 @@ export function Issues({ findings, onOpenFinding }: { findings: Finding[]; onOpe
   );
 }
 
-export function Trace({ trace, error, onSelectEndpoint }: { trace: TraceResult | null; error: string | null; onSelectEndpoint: (p: string) => void }) {
+export function Trace({ trace, error, onSelectEndpoint, onOpenInstance }: {
+  trace: TraceResult | null; error: string | null; onSelectEndpoint: (p: string) => void; onOpenInstance?: (p: string) => void;
+}) {
+  const [view, setView] = useState<"both" | "schematic" | "table">("both");
   if (error) return <div className="err" data-testid="trace-error">{error}</div>;
   if (!trace) return <div className="empty">Select a port and press “Trace loads” or “Trace drivers”.</div>;
   return (
-    <div data-testid="trace-result">
+    <div data-testid="trace-result" className={`trace-result v-${view}`}>
       <div className="trace-head" data-testid="trace-head">
         <b>{trace.root}</b> · {trace.direction} · mode <b>{trace.mode}</b> · {trace.nodes.length} nodes, {trace.edges.length} edges
         {trace.truncated && <span className="badge warning" data-testid="trace-truncated">truncated</span>}
+        <span className="seg trace-views">
+          {(["both", "schematic", "table"] as const).map((v) => (
+            <button key={v} data-testid={`trace-view-${v}`} className={view === v ? "on" : ""} onClick={() => setView(v)}>
+              {v === "both" ? "Schematic + table" : v === "schematic" ? "Schematic" : "Table"}</button>))}
+        </span>
       </div>
+      {view !== "table" && <TraceSchematic trace={trace} onSelectEndpoint={onSelectEndpoint} onOpenInstance={onOpenInstance} />}
+      {view !== "schematic" && <div className="trace-table">
       <table className="grid">
         <thead><tr><th>Source</th><th></th><th>Target</th><th>Kind</th><th>Hops</th><th>Skipped (pass-through)</th></tr></thead>
         <tbody>
@@ -63,6 +75,7 @@ export function Trace({ trace, error, onSelectEndpoint }: { trace: TraceResult |
         </div>
       )}
       {trace.notes.map((n) => <div key={n} className="muted">note: {n}</div>)}
+      </div>}
     </div>
   );
 }

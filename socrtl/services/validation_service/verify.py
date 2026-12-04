@@ -199,9 +199,10 @@ def _disconnected(exp, a, b) -> list[str]:
     out = []
     if conn is not None and conn.expression_id:
         out.append(f"{inst}.{port} is still connected")
-    eps = {e.id: e.path for e in b.endpoints}
-    if any(eps[e.target_id] == dest or eps[e.source_id] == dest for e in b.edges
-           if e.kind.value == "PORT_BINDING"):
+    # only edges created by THIS binding count: a hierarchical instance legitimately keeps the edges from its port into its
+    # own children (`.clk(clk)` inside it), which also touch the port endpoint
+    conn_id = f"{ib[inst].id}/conn:{port}"
+    if any(e.binding_id == conn_id for e in b.edges if e.kind.value == "PORT_BINDING"):
         out.append(f"a port-binding edge to {dest} still exists")
     return out
 
@@ -439,6 +440,14 @@ def _hierarchy_extracted(exp, a, b) -> list[str]:
     return out
 
 
+def _sources_changed(exp, a, b) -> list[str]:
+    """add_sources / remove_sources: the files are (no longer) compiled; the rest of the delta is reported."""
+    files = {f.rel_path for f in b.files}
+    out = [f"{r} is not compiled after adding it" for r in exp.get("added", []) if r not in files]
+    out += [f"{r} is still compiled after removing it" for r in exp.get("removed", []) if r in files]
+    return out
+
+
 def verify_build(expectations: list[dict[str, Any]], before, after) -> list[str]:
     """Build-description expectations, checked on the two RESOLVED projects (original / validation workspace):
     the effective sources (order, language, library), include dirs and defines must be identical."""
@@ -469,6 +478,8 @@ _VERIFIERS = {
     "hierarchy_flattened": lambda exp, a, b: _hierarchy_flattened(exp, a, b),
     "hierarchy_moved": lambda exp, a, b: _hierarchy_moved(exp, a, b),
     "connections_named": lambda exp, a, b: _connections_named(exp, a, b),
+    "sources_changed": lambda exp, a, b: _sources_changed(exp, a, b),
+    "workspace_changed": lambda exp, a, b: [],  # a new file / catalog: no effect on the design expected
     "free_edit": lambda exp, a, b: [],  # a text edit predicts nothing: the delta is reported, errors block  # checked on the resolved projects by verify_build
     "port_added": _port_added, "port_removed": _port_removed, "signal_added": _signal_added,
     "signal_removed": _signal_removed, "signal_renamed": _signal_renamed, "connected": _connected,
@@ -540,7 +551,7 @@ def unexpected_changes(expectations: list[dict[str, Any]], a: DesignModel, b: De
         elif k == "ip_added":
             new_inst.append(e["instance"])
             new_defs.update(e["definitions"])
-    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved") for e in expectations):
+    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed") for e in expectations):
         return []  # reported in the delta, not judged
     out: list[str] = []
 

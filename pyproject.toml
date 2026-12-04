@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "socrtl"
-version = "0.6.0"
+version = "2026.12.4"  # calendar version YYYY.MM.DD (shown as 2026.12.04; pip normalises the leading zero)
 description = "HDLBOX / socrtl - compiler-backed RTL design query and safe-edit platform"
 requires-python = ">=3.12"
 dependencies = [
@@ -33,7 +33,7 @@ socbuilder = "socrtl.apps.cli.main:app"  # product name; same CLI
 include = ["socrtl*"]
 
 [tool.setuptools.package-data]
-socrtl = ["schemas/*.json", "model/persistence/*.sql", "apps/api/static/*", "apps/api/static/assets/*"]
+socrtl = ["schemas/*.json", "model/persistence/*.sql", "apps/api/static/*", "apps/api/static/assets/*", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["socrtl/tests"]
