@@ -1,7 +1,7 @@
 import type {
   CandidateList, ConnectOp, DrawProposal, IpDetail, IpSummary, PlanResult,
   EndpointInfo, FileText, Finding, HierarchyRow, InstanceDetail, InterfaceLink, SchGraph, SourceRef,
-  Summary, TraceResult,
+  Summary, TraceResult, CheckHelp, Waiver, WaiversInfo,
 } from "./types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,6 +23,13 @@ export function setViewSnapshot(id: string | undefined) { viewSnapshot = id; }
 export function getViewSnapshot() { return viewSnapshot; }
 const SNAP_FREE = new Set(["snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
 
+/** Download URL of the findings report of the snapshot being viewed (html | csv | json). */
+export function reportUrl(format: "html" | "csv" | "json") {
+  const q = new URLSearchParams({ format });
+  if (viewSnapshot) q.set("snapshot", viewSnapshot);
+  return `api/report?${q}`;
+}
+
 export interface PathsResult {
   sources: number; destinations: number; sources_truncated: boolean; destinations_truncated: boolean;
   found: number; unconnected_pairs: number; truncated: boolean; paths: TraceResult[];
@@ -42,7 +49,7 @@ async function get<T>(path: string, params: Record<string, string | number | boo
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const r = await fetch(`api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`api/${path}${path === "waivers" && viewSnapshot ? "?snapshot=" + viewSnapshot : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) {
     let detail = r.statusText;
     try { detail = (await r.json()).detail ?? detail; } catch { /* not json */ }
@@ -65,6 +72,9 @@ export const api = {
   file: (rel_path: string) => get<FileText>("file", { rel_path }),
   files: () => get<{ rel_path: string; language: string; origin: string; writable: boolean; size_bytes: number }[]>("files"),
   findings: () => get<Finding[]>("findings"),
+  checks: () => get<CheckHelp[]>("checks"),
+  waivers: () => get<WaiversInfo>("waivers"),
+  addWaiver: (w: Waiver) => post<WaiversInfo>("waivers", w),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
   ipList: (search?: string) => get<{ ips: IpSummary[]; problems: { path: string; message: string }[] }>("ip", { search }),
   ipGet: (name: string, version?: string) => get<IpDetail>(`ip/${encodeURIComponent(name)}`, { version }),

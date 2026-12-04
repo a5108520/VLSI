@@ -1,0 +1,63 @@
+import { expect, test } from "@playwright/test";
+
+// Error reports that are easy to use and check: finding details (what / why / how to fix, evidence, actions), waive a
+// finding with a reason (waivers.yaml, no recompile), waived findings hidden from counts but listable, report export.
+// Private writable copy of soc_v1 (E2E_DB9 / E2E_PROJECT9, port E2E_PORT9): a waiver writes waivers.yaml next to it.
+const port = Number(process.env.E2E_PORT9 ?? 8791);
+test.use({ baseURL: `http://127.0.0.1:${port}` });
+test.describe.configure({ mode: "serial" });
+test.skip(!process.env.E2E_DB9, "needs the problems server (E2E_DB9)");
+
+test("finding details, waive with a reason, show waived, export the report", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("hdr-project")).toHaveText("soc_v1");
+  await page.getByTestId("tab-issues").click();
+  await expect(page.getByTestId("tab-issues")).toHaveText("Problems (5)");
+  await expect(page.getByTestId("pb-sev-note")).toContainText("2");
+
+  // details of a finding: explanation, location, actions
+  await page.getByTestId("pb-filter").fill("CONN007");
+  await page.locator("[data-testid^=finding-CONN007-]").first().click();
+  const d = page.getByTestId("finding-detail");
+  await expect(d).toContainText("Constant-connected input");
+  await expect(page.getByTestId("finding-help")).toContainText("Why it matters");
+  await expect(page.getByTestId("finding-help")).toContainText("How to fix");
+  await expect(d).toContainText("RTL");
+  await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/problems-detail.png` });
+
+  // waive every CONN007 in the design: a reason is required
+  await page.getByTestId("finding-waive").click();
+  await expect(page.getByTestId("waive-ok")).toBeDisabled();
+  await page.getByTestId("waive-form").getByText("every CONN007 in the design").click();
+  await page.getByTestId("waive-reason").fill("tie-offs are intended (e2e)");
+  await page.getByTestId("waive-ok").click();
+
+  // counts drop, the findings are hidden, and listable again with "waived"
+  await expect(page.getByTestId("tab-issues")).toHaveText("Problems (3)");
+  await expect(page.getByTestId("pb-sev-note")).toContainText("0");
+  await expect(page.getByTestId("pb-show-waived")).toBeVisible();
+  await expect(page.locator("[data-testid^=finding-CONN007-]")).toHaveCount(0);
+  await page.getByTestId("pb-show-waived").check();
+  await expect(page.locator("[data-testid^=finding-CONN007-]")).toHaveCount(2);
+  await expect(page.locator(".issue.waived")).toHaveCount(2);
+  await page.locator("[data-testid^=finding-CONN007-]").first().click();
+  await expect(page.getByTestId("finding-waiver")).toContainText("tie-offs are intended (e2e)");
+  await expect(page.getByTestId("finding-waive")).toHaveCount(0);
+  await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/problems-waived.png` });
+
+  // the waiver is in the file and the server applies it everywhere
+  const w = await (await page.request.get("/api/waivers")).json();
+  expect(w.waivers[0]).toMatchObject({ check: "CONN007", reason: "tie-offs are intended (e2e)", covers: 2 });
+  expect((await (await page.request.get("/api/summary")).json()).waived).toBe(2);
+
+  // export: the links download a self-contained report
+  await expect(page.getByTestId("pb-report-html")).toHaveAttribute("href", /api\/report\?format=html/);
+  const rep = await page.request.get("/api/report?format=html");
+  expect(rep.status()).toBe(200);
+  const html = await rep.text();
+  expect(html).toContain("Summary by check");
+  expect(html).toContain("tie-offs are intended (e2e)");
+  const dl = page.waitForEvent("download");
+  await page.getByTestId("pb-report-csv").click();
+  expect((await dl).suggestedFilename()).toMatch(/^findings-soc_v1-.*\.csv$/);
+});

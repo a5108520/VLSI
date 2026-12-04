@@ -1,0 +1,177 @@
+"""Waivers: findings that were reviewed and accepted, with the reason, kept in ``waivers.yaml`` next to the project.
+
+Waivers are applied when findings are *viewed* (CLI ``check``, REST, GUI, reports), never stored in a snapshot: a snapshot
+stays immutable and a new waiver needs no recompile. A waived finding is still listed (marked, with the reason) when asked
+for, it just no longer fails ``socbuilder check``. Waivers that match nothing any more are reported as stale, expired
+ones are not applied, and a malformed file is refused with the reason - never silently ignored.
+
+```yaml
+waivers:
+  - check: CONN007                 # check id, or a glob / regex over check ids (required)
+    where: soc_top.u_cpu           # instance / endpoint scope: a path covers itself and everything below; glob / regex ok
+    fingerprint: 3f2a...           # optional: exactly this one finding (stable across unrelated edits)
+    reason: tie-offs by design     # required
+    by: reviewer                   # optional
+    until: 2027-06-30              # optional expiry date (YYYY-MM-DD); after it the waiver is not applied
+```
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+import yaml
+
+from socrtl.services.pattern import PatternError, compile_pattern, scope_matcher
+
+FILE_NAME = "waivers.yaml"
+
+
+class WaiverError(ValueError):
+    """The waivers file (or a new waiver) is malformed."""
+
+
+@dataclass
+class Waiver:
+    index: int
+    check: str
+    reason: str
+    where: str | None = None
+    fingerprint: str | None = None
+    by: str | None = None
+    until: str | None = None
+    _check_m: Any = field(default=None, repr=False)
+    _where_m: Any = field(default=None, repr=False)
+
+    @property
+    def expired(self) -> bool:
+        return bool(self.until) and _dt.date.fromisoformat(str(self.until)) < _dt.date.today()
+
+    def matches(self, f: Any) -> bool:
+        if self.fingerprint and f.fingerprint != self.fingerprint:
+            return False
+        if not self._check_m(f.check_id):
+            return False
+        if self.where:
+            paths = [p for p in (f.endpoint_path, f.instance_path) if p]
+            if not any(self._where_m(p) for p in paths):
+                return False
+        return True
+
+    def as_dict(self) -> dict[str, Any]:
+        d = {"check": self.check, "where": self.where, "fingerprint": self.fingerprint, "reason": self.reason,
+             "by": self.by, "until": self.until}
+        return {k: v for k, v in d.items() if v is not None}
+
+
+def default_path(root_dir: str | os.PathLike | None) -> Path | None:
+    """``$SOCBUILDER_WAIVERS``, else ``<project root>/waivers.yaml``."""
+    env = os.environ.get("SOCBUILDER_WAIVERS")
+    if env:
+        return Path(env)
+    return Path(root_dir) / FILE_NAME if root_dir else None
+
+
+def _make(i: int, raw: Any) -> Waiver:
+    if not isinstance(raw, dict):
+        raise WaiverError(f"waiver #{i + 1}: expected a mapping with check / reason, got {raw!r}")
+    unknown = set(raw) - {"check", "where", "fingerprint", "reason", "by", "until"}
+    if unknown:
+        raise WaiverError(f"waiver #{i + 1}: unknown key(s) {', '.join(sorted(unknown))}")
+    check, reason = str(raw.get("check") or "").strip(), str(raw.get("reason") or "").strip()
+    if not check:
+        raise WaiverError(f"waiver #{i + 1}: 'check' is required (a check id like CONN007, or a pattern)")
+    if not reason:
+        raise WaiverError(f"waiver #{i + 1} ({check}): 'reason' is required - say why the finding is acceptable")
+    until = raw.get("until")
+    if until is not None:
+        try:
+            _dt.date.fromisoformat(str(until))
+        except ValueError:
+            raise WaiverError(f"waiver #{i + 1} ({check}): 'until' must be a date YYYY-MM-DD, got {until!r}") from None
+    w = Waiver(index=i, check=check, reason=reason, where=(str(raw["where"]).strip() if raw.get("where") else None),
+               fingerprint=(str(raw["fingerprint"]).strip() if raw.get("fingerprint") else None),
+               by=(str(raw["by"]) if raw.get("by") else None), until=(str(until) if until is not None else None))
+    try:
+        w._check_m = compile_pattern(check, "exact")
+        w._where_m = scope_matcher(w.where) if w.where else None
+    except PatternError as exc:
+        raise WaiverError(f"waiver #{i + 1} ({check}): {exc}") from None
+    return w
+
+
+def load(path: Path | None) -> list[Waiver]:
+    """The waivers of ``path``; none if the file does not exist. Raises :class:`WaiverError` on a malformed file."""
+    if path is None or not Path(path).is_file():
+        return []
+    try:
+        data = yaml.safe_load(Path(path).read_text("utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise WaiverError(f"{path}: not valid YAML ({exc})") from None
+    items = data.get("waivers") if isinstance(data, dict) else None
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        raise WaiverError(f"{path}: 'waivers' must be a list")
+    return [_make(i, raw) for i, raw in enumerate(items)]
+
+
+@dataclass
+class Applied:
+    """Every finding with the waiver that covers it (None = active), plus the waivers that cover nothing."""
+
+    rows: list[tuple[Any, Waiver | None]]
+    stale: list[Waiver]
+    expired: list[Waiver]
+
+    @property
+    def active(self) -> list[Any]:
+        return [f for f, w in self.rows if w is None]
+
+    @property
+    def waived(self) -> list[tuple[Any, Waiver]]:
+        return [(f, w) for f, w in self.rows if w is not None]
+
+
+def apply(findings: Iterable[Any], waivers: list[Waiver]) -> Applied:
+    live = [w for w in waivers if not w.expired]
+    used: set[int] = set()
+    rows = []
+    for f in findings:
+        w = next((w for w in live if w.matches(f)), None)
+        if w is not None:
+            used.add(w.index)
+        rows.append((f, w))
+    return Applied(rows=rows, stale=[w for w in live if w.index not in used], expired=[w for w in waivers if w.expired])
+
+
+def add(path: Path, entry: dict[str, Any]) -> Waiver:
+    """Append one waiver to ``path`` (created if missing) after validating it; existing entries and comments are kept."""
+    w = _make(len(load(path)), {k: v for k, v in entry.items() if v not in (None, "")})
+    block = yaml.safe_dump([w.as_dict()], sort_keys=False, allow_unicode=True, default_flow_style=False)
+    block = "\n".join("  " + ln if ln else ln for ln in block.rstrip("\n").split("\n")) + "\n"
+    p = Path(path)
+    text = p.read_text("utf-8") if p.is_file() else ""
+    if not text.strip():
+        text = "# Reviewed findings (socbuilder check / GUI Problems). Format: see README 'Waivers'.\nwaivers:\n"
+    elif not any(ln.rstrip() == "waivers:" for ln in text.splitlines()):
+        raise WaiverError(f"{p}: no top-level 'waivers:' list to append to")
+    if not text.endswith("\n"):
+        text += "\n"
+    if text.rstrip().endswith("waivers: []"):
+        text = text.rstrip()[: -len(" []")] + "\n"
+    p.write_text(text + block, encoding="utf-8")
+    load(p)  # the result must still be a valid file
+    return w
+
+
+def finding_row(f: Any, w: Waiver | None) -> dict[str, Any]:
+    d = f.model_dump(mode="json")
+    d["waived"] = w is not None
+    if w is not None:
+        d["waiver"] = w.as_dict()
+    return d

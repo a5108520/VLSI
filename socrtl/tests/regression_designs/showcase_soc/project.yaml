@@ -1,0 +1,42 @@
+schema_version: "1.0"
+# showcase_soc: ONE design with every demo scenario (see README "Showcase SoC"). Not a test fixture of exact counts
+# beyond test_showcase.py: soc_v1 / soc_v1_rs / axi_soc / mixed_soc stay the regression fixtures.
+project:
+  name: showcase_soc
+  top: soc_top
+sources:
+  - language: vhdl
+    files: [rtl/soc_types.vhd, rtl/uart_tx.vhd, rtl/fifo_sync.vhd, rtl/mux4.vhd]
+  - language: systemverilog
+    files:
+      - rtl/gpc_top.sv
+      - rtl/gpu_top.sv
+      - rtl/pwr_ctl.sv
+      - rtl/accel_top.sv
+      - rtl/cluster_top.sv
+      - rtl/cpu.sv
+      - rtl/noc.sv
+      - rtl/smmu.sv
+      - rtl/ddr.sv
+      - rtl/gpu_ip.sv
+      - rtl/noc_ip.sv
+      - rtl/apb_bridge.sv
+      - rtl/apb_periph.sv
+      - rtl/axi_soc.sv
+      - rtl/crc_lane.sv
+      - rtl/cfg_regs.sv
+      - rtl/msoc_top.sv
+      - rtl/mc_leaf.sv
+      - rtl/mc_core.sv
+      - rtl/mc_array.sv
+      - rtl/sync_ff.sv
+      - rtl/rst_sync.sv
+      - rtl/sw_cell.sv
+      - rtl/sw_group.sv
+      - rtl/sw_bank.sv
+      - rtl/iso_island.sv
+      - rtl/pwr_domain_ctl.sv
+      - rtl/pwr_seq.sv
+      - rtl/pmu_top.sv
+      - rtl/aon_top.sv
+      - rtl/soc_top.sv

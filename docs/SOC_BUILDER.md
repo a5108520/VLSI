@@ -98,6 +98,13 @@ plain lines of one writable filelist, adjacent in compile order, default library
 * `navigation_service`: `symbol_at` resolves a (file, line, col) to declaration / references from the model's declaration, reference, instantiation and
   `.port(` regions; positions the compiler recorded nothing for give 404, never a text guess.
 
+## Findings, waivers, reports, installation check
+
+* `services/check_service/explain.py`: what / why / how to fix for every check (`check --explain`, `GET /api/checks`, GUI details, reports).
+* `services/waiver_service.py`: `waivers.yaml` next to the project; applied when findings are VIEWED (CLI, REST, GUI, schematic colours), never stored in a snapshot; reason required; stale / expired / malformed reported, never ignored silently. `socbuilder waive`, `GET/POST /api/waivers`.
+* `services/report_service.py`: `check --format html|csv|json --out F`, `GET /api/report` - totals, per-check summary, every finding with RTL lines and waiver.
+* `services/doctor.py` + `frontends/ghdl/runtime.py`: `socbuilder doctor` (real VHDL test compile through the worker) and GNAT runtime preload from `SOCRTL_GHDL_LIBS` / `.tools/gnat/lib` (VHDL without root); `SOCRTL_WORKER_TMP` for a worker on another host.
+
 ## Restructuring and undo
 
 * `extract_hierarchy`: expression bindings at the cut are kept verbatim (every parent signal they name becomes its own boundary net);

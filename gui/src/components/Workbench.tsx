@@ -1,8 +1,8 @@
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type PathsResult } from "../api";
+import { api, reportUrl, type PathsResult } from "../api";
 import { sortFindings } from "../model";
-import type { Finding, HierarchyRow, InstanceDetail, PortInfo, Summary, TraceResult } from "../types";
+import type { CheckHelp, Finding, HierarchyRow, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
 import { Icon } from "./Icons";
 
 /* Engineer workbench views: command palette / quick open, design overview, port map, connection path finder,
@@ -360,25 +360,47 @@ export function SnapshotDiffView({ snaps, current }: { snaps: { snapshot_id: str
 }
 
 // ------------------------------------------------------------------------------------------------ problems
-export function ProblemsView({ findings, onOpenFinding, filter }: { findings: Finding[]; onOpenFinding: (f: Finding) => void; filter?: string }) {
+let CHECK_HELP: Promise<Record<string, CheckHelp>> | null = null;
+function checkHelp(): Promise<Record<string, CheckHelp>> {
+  CHECK_HELP ??= api.checks().then((cs) => Object.fromEntries(cs.map((c) => [c.check, c]))).catch(() => { CHECK_HELP = null; return {}; });
+  return CHECK_HELP;
+}
+
+type ProblemsProps = {
+  findings: Finding[]; onOpenFinding: (f: Finding) => void; filter?: string;
+  onTrace?: (endpoint: string) => void; onChanged?: () => void; readOnly?: boolean;
+};
+
+export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChanged, readOnly }: ProblemsProps) {
   const [sev, setSev] = useState<Record<string, boolean>>({ error: true, warning: true, note: true });
   const [q, setQ] = useState(filter ?? "");
   const [group, setGroup] = useState("none");
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [showWaived, setShowWaived] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [help, setHelp] = useState<Record<string, CheckHelp>>({});
+  const [winfo, setWinfo] = useState<WaiversInfo | null>(null);
   useEffect(() => { if (filter !== undefined) setQ(filter); }, [filter]);
+  useEffect(() => { checkHelp().then(setHelp); }, []);
+  useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [findings]);
+  const active = useMemo(() => findings.filter((f) => !f.waived), [findings]);
+  const nWaived = findings.length - active.length;
   const counts = useMemo(() => {
     const c: Record<string, number> = { error: 0, warning: 0, note: 0 };
-    for (const f of findings) c[f.severity === "fatal" ? "error" : f.severity]++;
+    for (const f of active) c[f.severity === "fatal" ? "error" : f.severity]++;
     return c;
-  }, [findings]);
+  }, [active]);
   if (!findings.length) return <div className="empty" data-testid="no-issues">No findings.</div>;
   const fm = anyMatcher(q);
-  const rows = sortFindings(findings).filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
+  const rows = sortFindings(showWaived ? findings : active).filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
     && fm([f.check_id, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
   const groups: [string, Finding[]][] = group === "none" ? [["", rows]] : Object.entries(rows.reduce((m: Record<string, Finding[]>, f) => {
     const k = group === "check" ? `${f.check_id} · ${f.title}` : (f.instance_path ?? "(design)");
     (m[k] ??= []).push(f); return m;
   }, {}));
+  const current = findings.find((f) => f.id === sel) ?? null;
+  const stale = winfo?.stale.length ?? 0;
+  const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
   let idx = 0;
   return (
     <div className="pb" data-testid="problems">
@@ -389,26 +411,102 @@ export function ProblemsView({ findings, onOpenFinding, filter }: { findings: Fi
         <input data-testid="pb-filter" className={patternError(q) ? "bad" : ""} placeholder="Filter (check, text, instance, file; glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
         <select data-testid="pb-group" value={group} onChange={(e) => setGroup(e.target.value)}>
           <option value="none">no grouping</option><option value="check">group by check</option><option value="instance">group by instance</option></select>
+        <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers.yaml); they do not fail the check">
+          <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> waived ({nWaived})</label>
         <span className="muted small">{rows.length} of {findings.length}</span>
+        <span className="pb-export">
+          <a data-testid="pb-report-html" href={reportUrl("html")} download title="Self-contained HTML report: summary by check with explanations, every finding with its RTL lines, waivers">Report</a>
+          <a data-testid="pb-report-csv" href={reportUrl("csv")} download title="CSV for spreadsheets">CSV</a>
+        </span>
       </div>
-      <div className="issues" data-testid="issues-list">
-        {groups.map(([g, fs]) => (
-          <div key={g || "all"}>
-            {g && <div className="pb-group" onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>{closed[g] ? "▸" : "▾"} {g} <span className="muted">({fs.length})</span></div>}
-            {!closed[g] && fs.map((f) => {
-              const i = idx++;
-              return (
-                <div key={f.id} className={`issue ${f.severity}`} data-testid={`finding-${f.check_id}-${i}`} onClick={() => onOpenFinding(f)}>
-                  <span className={`sev ${f.severity}`}>{f.severity.toUpperCase()}</span>
-                  <span className="cid">{f.check_id}</span>
-                  <span className="ititle">{f.title}</span>
-                  <span className="imsg">{f.message}</span>
-                  <span className="iloc">{f.file ? `${f.file}:${f.line}` : ""}</span>
-                </div>);
-            })}
-          </div>))}
-        {!rows.length && <div className="empty">No finding matches the filter.</div>}
+      {(winfo?.error || stale > 0) && (
+        <div className={`pb-note ${winfo?.error ? "bad" : ""}`} data-testid="pb-waiver-note">
+          {winfo?.error ? `waivers file ignored: ${winfo.error}` : `${stale} waiver(s) in ${winfo?.file} match no finding any more: ${staleText}`}
+        </div>)}
+      <div className="pb-main">
+        <div className="issues" data-testid="issues-list">
+          {groups.map(([g, fs]) => (
+            <div key={g || "all"}>
+              {g && <div className="pb-group" onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>{closed[g] ? "▸" : "▾"} {g} <span className="muted">({fs.length})</span></div>}
+              {!closed[g] && fs.map((f) => {
+                const i = idx++;
+                return (
+                  <div key={f.id} className={`issue ${f.severity}${f.waived ? " waived" : ""}${f.id === sel ? " sel" : ""}`} data-testid={`finding-${f.check_id}-${i}`}
+                       onClick={() => { setSel(f.id); onOpenFinding(f); }}>
+                    <span className={`sev ${f.severity}`}>{f.severity.toUpperCase()}</span>
+                    <span className="cid">{f.check_id}</span>
+                    <span className="ititle">{f.title}{f.waived && <span className="wtag" title={f.waiver?.reason}>waived</span>}</span>
+                    <span className="imsg">{f.message}</span>
+                    <span className="iloc">{f.file ? `${f.file}:${f.line}` : ""}</span>
+                  </div>);
+              })}
+            </div>))}
+          {!rows.length && <div className="empty">No finding matches the filter.</div>}
+        </div>
+        {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
+          onTrace={onTrace} readOnly={readOnly || !winfo?.file} onWaived={() => onChanged?.()} />}
       </div>
+    </div>
+  );
+}
+
+function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, readOnly }: {
+  f: Finding; help?: CheckHelp; onClose: () => void; onOpen: () => void; onTrace?: (ep: string) => void; onWaived: () => void; readOnly?: boolean;
+}) {
+  const [waiving, setWaiving] = useState(false);
+  const [scope, setScope] = useState<"one" | "inst" | "all">("one");
+  const [reason, setReason] = useState("");
+  const [by, setBy] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setWaiving(false); setErr(null); setReason(""); setScope("one"); }, [f.id]);
+  const submit = () => {
+    const w: Waiver = { check: f.check_id, reason: reason.trim(), by: by.trim() || undefined };
+    if (scope === "one") w.fingerprint = f.fingerprint;
+    if (scope === "inst" && f.instance_path) w.where = f.instance_path;
+    setBusy(true); setErr(null);
+    api.addWaiver(w).then(() => { setWaiving(false); onWaived(); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const ev = Object.keys(f.evidence ?? {});
+  return (
+    <div className="pb-detail" data-testid="finding-detail">
+      <div className="pbd-head">
+        <span className={`sev ${f.severity}`}>{f.severity.toUpperCase()}</span> <b>{f.check_id}</b> {f.title}
+        <button className="pbd-x" title="Close" onClick={onClose}>×</button>
+      </div>
+      <div className="pbd-msg">{f.message}</div>
+      {f.waived && f.waiver && <div className="pbd-waived" data-testid="finding-waiver">Waived: {f.waiver.reason}{f.waiver.by ? ` (${f.waiver.by})` : ""}{f.waiver.until ? `, until ${f.waiver.until}` : ""}</div>}
+      <dl className="pbd-kv">
+        {f.instance_path && <><dt>instance</dt><dd>{f.instance_path}</dd></>}
+        {f.endpoint_path && <><dt>endpoint</dt><dd>{f.endpoint_path}</dd></>}
+        {f.file && <><dt>RTL</dt><dd>{f.file}:{f.line}:{f.column}</dd></>}
+        <dt>id</dt><dd className="muted">{f.fingerprint}</dd>
+      </dl>
+      {help && (help.why || help.fix) && (
+        <div className="pbd-help" data-testid="finding-help">
+          {help.what && help.what !== help.title && <p><b>What:</b> {help.what}</p>}
+          {help.why && <p><b>Why it matters:</b> {help.why}</p>}
+          {help.fix && <p><b>How to fix:</b> {help.fix}</p>}
+        </div>)}
+      {f.suggested_actions.length > 0 && <ul className="pbd-actions">{f.suggested_actions.map((a, i) => <li key={i}>{a}</li>)}</ul>}
+      {ev.length > 0 && <details className="pbd-ev"><summary>evidence</summary><pre>{JSON.stringify(f.evidence, null, 1)}</pre></details>}
+      <div className="pbd-btns">
+        <button data-testid="finding-show" onClick={onOpen}>Show in schematic &amp; RTL</button>
+        {f.endpoint_path && onTrace && <button data-testid="finding-trace" onClick={() => onTrace(f.endpoint_path!)}>Trace</button>}
+        <button title="Copy a one-line description" onClick={() => navigator.clipboard?.writeText(`${f.check_id} ${f.severity} ${f.endpoint_path ?? f.instance_path ?? ""}: ${f.message} (${f.file ?? ""}:${f.line ?? ""})`)}>Copy</button>
+        {!f.waived && !readOnly && <button data-testid="finding-waive" onClick={() => setWaiving(!waiving)}>Waive…</button>}
+      </div>
+      {waiving && (
+        <div className="pbd-waive" data-testid="waive-form">
+          <label><input type="radio" checked={scope === "one"} onChange={() => setScope("one")} /> this finding only</label>
+          {f.instance_path && <label><input type="radio" checked={scope === "inst"} onChange={() => setScope("inst")} /> every {f.check_id} in {f.instance_path} and below</label>}
+          <label><input type="radio" checked={scope === "all"} onChange={() => setScope("all")} /> every {f.check_id} in the design</label>
+          <input data-testid="waive-reason" placeholder="Reason (required): why this is acceptable" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
+          <div><button data-testid="waive-ok" className="primary" disabled={!reason.trim() || busy} onClick={submit}>Waive</button>
+            <span className="muted small"> recorded in waivers.yaml next to the project; no recompile needed</span></div>
+          {err && <div className="error small" data-testid="waive-error">{err}</div>}
+        </div>)}
     </div>
   );
 }

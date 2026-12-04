@@ -29,7 +29,12 @@ class WorkerError(Exception):
 
 def _run(frontend: str, request: CompileRequest, timeout_s: int, facts: bool) -> dict:
     pkg_parent = str(Path(socrtl.__file__).resolve().parent.parent)
-    with tempfile.TemporaryDirectory(prefix="socrtl-worker-") as tmp:
+    # SOCRTL_WORKER_TMP: a folder the launcher's side sees under the SAME path (needed when the worker runs on another host
+    # through ssh, or in a container that binds only some folders). Default: the local temp folder.
+    shared = os.environ.get("SOCRTL_WORKER_TMP") or None
+    if shared:
+        Path(shared).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="socrtl-worker-", dir=shared) as tmp:
         req_f, out_f = Path(tmp, "request.json"), Path(tmp, "output.json")
         req_f.write_text(request.model_dump_json(), encoding="utf-8")
         env = dict(os.environ)
@@ -43,8 +48,13 @@ def _run(frontend: str, request: CompileRequest, timeout_s: int, facts: bool) ->
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, env=env)
         except subprocess.TimeoutExpired as exc:
             raise WorkerError(f"compile worker timed out after {timeout_s}s") from exc
+        except OSError as exc:  # the launcher program does not exist / is not executable
+            raise WorkerError(f"cannot start the compile worker `{' '.join(cmd[:len(launcher) or 1])}`: {exc}") from exc
         if not out_f.is_file():
-            raise WorkerError(f"compile worker died (exit {proc.returncode}) without output:\n{proc.stderr}")
+            hint = ("" if not launcher else
+                    f"\n(launcher: {' '.join(launcher)}; the worker must see {tmp} under the same path - set "
+                    "SOCRTL_WORKER_TMP to a shared folder; `socbuilder doctor` runs a test compile)")
+            raise WorkerError(f"compile worker died (exit {proc.returncode}) without output:\n{proc.stderr}{hint}")
         payload = json.loads(out_f.read_text("utf-8"))
     if not payload["ok"]:
         if payload["error_type"] == "FrontendNotImplementedError":

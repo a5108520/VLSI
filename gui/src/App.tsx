@@ -121,9 +121,11 @@ export default function App() {
     }).catch((e) => setFatal(e.message));
   }, [logOut]);
 
+  // waived findings (waivers.yaml) were reviewed: only the Problems list shows them (on request); badges and counts do not
+  const activeFindings = useMemo(() => findings.filter((f) => !f.waived), [findings]);
   const issuesByPath = useMemo(() => {
     const out: Record<string, Record<string, number>> = {};
-    for (const f of findings) {
+    for (const f of activeFindings) {
       let p: string | null = f.instance_path;
       while (p) {
         (out[p] ??= {})[f.severity] = (out[p][f.severity] ?? 0) + 1;
@@ -131,7 +133,7 @@ export default function App() {
       }
     }
     return out;
-  }, [findings]);
+  }, [activeFindings]);
 
   const selectedInstance = selection?.type === "instance" ? selection.path : null;
 
@@ -249,6 +251,14 @@ export default function App() {
       setSummary(s); setFindings(f); setTrace(null); setEdge(null); setExpanded([]); setEpoch((n) => n + 1);
       logOut(`Design recompiled: snapshot ${s.snapshot_id}, ${f.length} finding(s).`);
     }).catch((e) => setFatal(e.message));
+  }, [logOut]);
+
+  // a waiver was added: findings, counts and schematic colours change, the snapshot does not
+  const reloadFindings = useCallback(() => {
+    Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
+      setSummary(s); setFindings(f); setEpoch((n) => n + 1);
+      logOut(`Waivers updated: ${f.filter((x) => !x.waived).length} active finding(s), ${f.filter((x) => x.waived).length} waived.`);
+    }).catch((e) => setToast(e.message));
   }, [logOut]);
 
   const onSelectEndpoint = useCallback((path: string) => setSelection({ type: "endpoint", path }), []);
@@ -442,7 +452,7 @@ export default function App() {
   if (!summary || !scope) return <div className="fatal">Loading…</div>;
 
   const issues = totalIssues(summary.issues);
-  const allFindings = findingsFor(findings, null);
+  const allFindings = findingsFor(activeFindings, null);
   const commands: PaletteCommand[] = [
     { id: "c-overview", label: "View: Design overview", run: openOverview },
     { id: "c-diff", label: "View: Compare snapshots", run: openDiff },
@@ -650,7 +660,8 @@ export default function App() {
             </div>
             {bottomOpen && (
               <div className="tab-body">
-                {bottomTab === "problems" && <ProblemsView findings={allFindings} onOpenFinding={onOpenFinding} filter={problemFilter} />}
+                {bottomTab === "problems" && <ProblemsView findings={findings} onOpenFinding={onOpenFinding} filter={problemFilter}
+                  onTrace={(ep) => onTrace(ep, "both", true, false)} onChanged={reloadFindings} readOnly={viewingOld} />}
                 {bottomTab === "output" && <OutputPanel lines={log} />}
                 {bottomTab === "connections" && <Connections edge={edge} onSelectEndpoint={onSelectEndpoint} />}
               </div>)}

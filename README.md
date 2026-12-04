@@ -89,6 +89,35 @@ SQLite locking is unreliable on NFS/SMB: if you see "database is locked", set `S
 local disk (e.g. `/tmp/$USER/design.db`). WAL is intentionally off. `latest` snapshot = what the last
 compile produced, even when it reused an older snapshot.
 
+## Showcase SoC (`showcase_soc`): every feature in one design
+
+`socrtl/tests/regression_designs/showcase_soc` is ONE SoC with all the demo scenarios (244 instances, 34 definitions, compiles in ~25 s).
+It is generated: `python socrtl/tests/regression_designs/showcase_soc/generate.py` rewrites its `rtl/` and `project.yaml`.
+The smaller designs it is assembled from stay unchanged as regression fixtures (their tests pin exact counts).
+
+| Part | Path | Try |
+|---|---|---|
+| `soc_v1` (CPU, GPU cluster, NoC, SMMU, DDR; 4 generate copies) | `soc_top.u_cpu`, `u_cluster`, `u_noc`, ... | schematic editing, restructuring (Ctrl+G, drag & drop, Ungroup), path finder, port map, IP add / replace |
+| deep `rs` fan-out | 4 x `...u_gpu.g_gpc[*].u_gpc.rs`, `...u_accel.u_pwr0/1.rs` | add top port `rs`, then *Bulk connect from here…* (steps below) |
+| AXI / APB subsystem | `soc_top.u_axi` | Interfaces panel, interface edges, compatibility table, IF findings |
+| mixed VHDL + SystemVerilog | `soc_top.u_mixed` (VHDL `uart_tx`, `fifo_sync`, `mux4`) | language markers, VHDL ports in the schematic, defects to triage |
+| 100-core array | `soc_top.u_many` | big-scope layout: wrapping, net flags for `clk` / `rst_n` / `cfg_i` / `scan_en`, level of detail |
+| 10-level always-on branch | `soc_top.u_aon.u_pmu.u_pwr_seq.u_dom_ctl.u_isl.g_bank[1].u_sw_bank.u_sw_grp.u_sw_cell.u_rst_sync.u_ff` (and `g_bank[0]`) | deep hierarchy: tree, breadcrumbs, drilling down, a 10-hop path, an open `wake_i` at the bottom of each bank |
+| findings from every part | Problems | 28 findings: 16 errors, 7 warnings, 5 notes (CONN001 / 003 / 005 / 007, IF004...) |
+
+```bash
+cp -r /path/to/HDL_BOX/socrtl/tests/regression_designs/showcase_soc ./showcase_soc    # always work on a copy
+socbuilder compile showcase_soc/project.yaml --db showcase_soc/design.db
+socbuilder serve --db showcase_soc/design.db --project showcase_soc/project.yaml --catalog /path/to/HDL_BOX/socrtl/tests/ip_catalog
+```
+
+A tour: Pins view at the top (port terminals); double-click `u_many` (100 cores, net flags); Trace → *Find connection path*
+`soc_top.dft_en` → `soc_top.u_many.*.scan_en` (100 paths); Pattern Search `kind:port name:rs dir:input state:open` (6 hits)
+then the deep fan-out steps of the next sections; Ctrl+click two instances → Ctrl+G; Problems filter `re:^CONN00[15]`.
+Deep hierarchy: path `soc_top.clk_sys` → `soc_top.u_aon.**.u_ff.clk` (2 paths of 10+ hops, one per `g_bank` copy); Pattern Search
+`kind:port name:wake_i dir:input state:open` (the 2 open inputs 10 levels down); `socbuilder hierarchy --depth 12`.
+`socrtl/tests/unit/test_showcase.py` guards that every part keeps compiling and stays reachable.
+
 ## Quick demo (regression SoC `soc_v1`)
 
 ```bash
@@ -155,11 +184,15 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 |---|---|
 | `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot (exit 1 on errors) |
 | `snapshots` | list recorded snapshots |
+| `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
 | `path SRC DST [--max-paths N]` | shortest connection path; SRC / DST may be [patterns](#patterns-glob-and-regex) - then every matching (source, destination) pair, shortest first |
 | `search QUERY [--limit N]` | the GUI's pattern search: `kind:port\|net\|instance name: scope: def: dir: state: width:` plus free words, with glob / regex |
-| `check [--severity --instance --check]` | CONN001-012 and IF001-007 findings (stored with the snapshot; exit 1 if errors) |
+| `check [--severity --instance --check]` | CONN001-012 and IF001-007 findings (stored with the snapshot; exit 1 if errors that are not [waived](#findings-explanations-waivers-and-reports)) |
+| `check --summary \| --explain \| --show-waived \| --format text\|json\|csv\|html [--out F] [--waivers F]` | one line per check / what, why and how to fix / waived findings too / a report file (`--format html --out report.html`) |
+| `check --list [--explain]` | every check with what it detects, why it matters and how to fix it |
+| `waive CHECK --reason TEXT [--where SCOPE] [--fingerprint ID] [--by --until --dry-run]` | records reviewed findings in `waivers.yaml` (refused without a reason or if it covers nothing) |
 | `interfaces [--links]` | logical interfaces (AXI/APB/AHB/CHI/clock/reset/irq/DFT) and how they connect |
 | `edit add-port`, `remove-port`, `add-signal`, `remove-signal`, `rename-signal` | declarations of one module |
 | `edit connect`, `connect-port`, `reconnect`, `disconnect` | instance port bindings; `connect --promote` routes across hierarchy |
@@ -187,6 +220,45 @@ Common edit options: `--db`, `--snapshot`, `--project` (default `./project.yaml`
 the snapshot), `--out DIR` (change set, default `./changes`), `--dry-run` (plan only), `--json`.
 Exit codes of `edit`: 0 validated, 1 validation failed, 2 rejected by a precondition / bad usage.
 A change set holds `change-plan.json`, `rtl-change.patch`, `validation.json`.
+
+## Findings: explanations, waivers and reports
+
+Every check explains itself: **what** it detects, **why** it matters and **how to fix** it (`socbuilder check --explain`,
+`check --list --explain`, `GET /api/checks`, the GUI finding details, the HTML report).
+
+**Waivers** record findings that were reviewed and accepted, with the reason, in `waivers.yaml` next to `project.yaml`
+(or `--waivers FILE` / `$SOCBUILDER_WAIVERS`). They are applied whenever findings are shown and never stored in a snapshot, so
+snapshots stay immutable and a new waiver needs no recompile. A waived finding no longer fails `socbuilder check` (CI) and no
+longer colours the hierarchy / schematic, but it stays listable (`--show-waived`, the *waived* toggle in Problems) with its reason.
+
+```yaml
+waivers:
+  - check: CONN007                  # check id, or a glob / regex over ids (re:^CONN00[17]$)
+    where: soc_top.u_cluster        # optional scope: this path and everything below; glob / regex allowed
+    fingerprint: ff2260fe7c660423   # optional: exactly one finding (its id, stable across unrelated edits)
+    reason: tie-offs are intended   # required
+    by: reviewer                    # optional
+    until: 2027-06-30               # optional expiry: after it the waiver is not applied (and reported)
+```
+
+Waivers that match nothing any more are reported as **stale** (CLI footer, a Problems banner, the report), expired ones are not
+applied, and a malformed file is refused with the line at fault (`check` exits 2; the GUI shows the error and ignores the file) -
+never silently. `socbuilder waive` and the GUI *Waive…* button append to the file after validating the entry and checking that it
+covers at least one finding of the snapshot.
+
+**Reports**: `socbuilder check --format html --out report.html` (or *Report* in the Problems bar, `GET /api/report?format=html`)
+writes ONE self-contained HTML file: totals, a summary per check with the explanation, then every finding with its location,
+the RTL lines around it (flagged when the file changed since the compile), evidence, suggested actions and the waiver, with a
+filter box and a *show waived* switch; waivers to clean up are listed at the end. `--format csv` / `?format=csv` gives one row per
+finding for spreadsheets, `json` everything. Code: `socrtl/services/{waiver_service,report_service}.py`,
+`socrtl/services/check_service/explain.py`.
+
+```bash
+socbuilder check --summary                                # check / severity / active / waived per line
+socbuilder waive CONN007 --where 'soc_top.**' --reason "tie-offs are intended" --dry-run   # what it would cover
+socbuilder waive CONN007 --where 'soc_top.**' --reason "tie-offs are intended"
+socbuilder check --format html --out findings.html
+```
 
 ## Patterns (glob and regex)
 
@@ -362,6 +434,11 @@ module, instance or port is refused with the reason. Navigation is disabled whil
   generate copies (copy i ← `src[i]` / `src[i*W +: W]`, with the loop variable), promotion through shared modules with an
   explicit tie, and reconnect across the hierarchy. The plan lists the new ports of the route.
 * **Problems** triage: severity toggles with counts, text filter (check, message, instance, file; glob / regex), grouping by check or instance.
+  Clicking a finding shows its **details** next to the list: message, instance / endpoint / RTL location, what the check detects, why it
+  matters and how to fix it, suggested actions, evidence, and buttons *Show in schematic & RTL*, *Trace*, *Copy* and **Waive…** (this
+  finding only / this check under the instance / this check everywhere; a reason is required; written to `waivers.yaml`, applied at once,
+  no recompile). The *waived* toggle lists reviewed findings (struck through, with the reason); counts, tree badges and schematic colours
+  ignore them. *Report* / *CSV* download the findings report; a banner names stale waivers or a malformed waivers file.
 * Look: a dark theme (default) with layered surfaces - canvas, node, node header - pin directions in colour (inputs blue, outputs
   green, inouts amber), heavier buses, quiet wire-label pills and slim scrollbars; and a light theme (`gui/src/theme.css`), line icons instead
   of emoji, one compact title bar (menus, snapshot, Build & Check, theme).
@@ -374,7 +451,9 @@ The built bundle is committed (`socrtl/apps/api/static`); Node is only needed to
 ## REST API (OpenAPI at `/docs`)
 
 Read: `/api/health`, `/api/snapshots`, `/api/summary`, `hierarchy`, `children`, `instance`, `endpoint`, `graph`, `trace`, `drivers`,
-`loads`, `path` (patterns: every matching pair), `paths`, `source`, `file`, `findings`, `interfaces`, `interface_links`, `references`, `ip`,
+`loads`, `path` (patterns: every matching pair), `paths`, `source`, `file`, `findings` (each with `waived` / `waiver`; `?waived=false` = active only),
+`checks` (what / why / how to fix), `waivers` (GET: entries, findings covered, stale / expired, file error; POST: add one, reason required),
+`report?format=html|csv|json` (download), `interfaces`, `interface_links`, `references`, `ip`,
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
 stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`,
 VALIDATED sets only), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
@@ -438,10 +517,27 @@ so every VHDL compile / dependency scan runs in its own worker process.
 * **Libraries / order**: files are analysed in manifest order (VHDL needs dependency order); the build graph records
   `IMPORTS_PACKAGE` (`use` clauses), `VHDL_ENTITY` (architecture in another file) and `INSTANTIATES` edges, so exports order
   packages before their users and the generated `.f` lists libraries with `-makelib`.
-* **Old hosts (glibc < 2.38) / no `libgnat-13.so`**: the GHDL wheels need glibc 2.38 and the GNAT 13 runtime. `install.sh` tries older wheels, looks for 
-  `libgnat-13.so` (`LIBGNAT_DIR`, `.tools/gnat/lib`) and enables VHDL only if libghdl really loads. Otherwise run ONLY the VHDL worker in a container:
-  `export SOCRTL_GHDL_WORKER_CMD="apptainer exec --bind /design03 ghdl-worker.sif /opt/venv/bin/python"` (recipe: `containers/ghdl-worker.def`, untested). The host
-  then needs no libghdl; the worker command is used for every VHDL compile and dependency scan. Or compile on a newer machine and copy `design.db`.
+* **"Cannot install VHDL: libgnat-13.so" - VHDL without root.** libghdl is compiled Ada and needs the GNAT runtime
+  (`libgnat-<N>.so`), which the pyghdl wheels do not ship. Start with **`socbuilder doctor`**: it loads libghdl, names the missing
+  library (or a too-old glibc), compiles a tiny VHDL entity through the real worker and prints the fix that applies. The options, in order:
+  1. **Point at a GNAT runtime file, no install, no root**: put `libgnat-13.so` (and `libgnarl-13.so` if asked for) in
+     `HDL_BOX/.tools/gnat/lib`, or `export SOCRTL_GHDL_LIBS=/some/folder` (folders or files, `:`-separated; `LIBGNAT_DIR` works too).
+     The VHDL worker preloads them before libghdl (`socrtl/frontends/ghdl/runtime.py`), so `LD_LIBRARY_PATH` is not needed.
+     Get the file from a machine that has it (`find / -name 'libgnat*' 2>/dev/null`) or unpack a distribution package without installing
+     it (`rpm2cpio libgnat-13*.rpm | cpio -idm`, `dpkg-deb -x libgnat-13*.deb out/`). It must be built for this host's glibc or older.
+  2. **glibc too old** (doctor says `needs glibc 2.38`; seen on RHEL / Alma 8, glibc 2.28, with the 6.x wheels): copying libgnat or any
+     other library cannot fix that, doctor says so even when libgnat is missing too. `install.sh` drops such a wheel and tries the older ones;
+     if none fits, use 3 or 4.
+  3. **Run ONLY the VHDL worker in a container** (the host then needs no libghdl):
+     `export SOCRTL_GHDL_WORKER_CMD="apptainer exec --bind /design03 ghdl-worker.sif /opt/venv/bin/python"` (recipe: `containers/ghdl-worker.def`, untested).
+  4. **Run ONLY the VHDL worker on another host** where GHDL works: `export SOCRTL_GHDL_WORKER_CMD="ssh HOST /path/to/HDL_BOX/.tools/venv/bin/python"` and
+     `export SOCRTL_WORKER_TMP=/shared/folder` (a folder both hosts see under the same path; the request and answer files go there).
+     That Python must import `socrtl` (same HDL_BOX on the share) and the sources must have the same paths on both hosts.
+  5. Or compile the VHDL project on a machine where it works and copy `design.db`.
+
+  The worker command is used for every VHDL compile and dependency scan; `socbuilder doctor` tests it with a real compile. There is no
+  VHDL fallback without GHDL: VHDL is never parsed by hand, so without a working libghdl a VHDL project fails with `frontend 'ghdl'
+  unavailable` (and SystemVerilog projects are unaffected).
 * **Mixed language**: with a **SystemVerilog top**, VHDL entities are ports-only black boxes (BLACKBOX definitions of language vhdl;
   generics become parameters with their defaults); their ports and connections are real, their internals are not elaborated into the
   SV hierarchy (finding CONN010 says so). With a **VHDL top** the SystemVerilog sources are NOT elaborated under it (warning); instances
@@ -474,7 +570,7 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 | `services/project_service` | YAML manifest + JSON Schema, `.f` filelists, defines, includes, top, params | done |
 | `frontends/base` | `HdlFrontend` ABC, request DTO, plain-data export DTOs | done |
 | `frontends/slang` | Slang adapter, the **only** module importing `pyslang` | done |
-| `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, mixed-language black boxes | done (see VHDL section) |
+| `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, mixed-language black boxes; `runtime.py` preloads the GNAT runtime (`SOCRTL_GHDL_LIBS`) | done (see VHDL section) |
 | `model/schema` | Pydantic entities, enums, deterministic ID helpers | done |
 | `model/normalizer` | raw export -> `DesignModel` (IDs, regions, origin policy, integrity) | done |
 | `model/persistence` | SQLite schema, immutable snapshot store | done |
@@ -482,8 +578,10 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 | `source/source_map` | object -> RTL text, edit-eligibility policy | done |
 | `source/patch_engine` | byte-exact edits, new files, unified diff, patch replay (no HDL knowledge) | done |
 | `services/compilation_service` | orchestration, in-process or isolated subprocess worker | done |
-| `workers/compile_worker` | worker entry point (subprocess/container) | done |
+| `workers/compile_worker` | worker entry point (subprocess / container / other host: `SOCRTL_GHDL_WORKER_CMD`, `SOCRTL_WORKER_TMP`) | done |
+| `services/doctor.py` | `socbuilder doctor`: installation checks with a real VHDL test compile and the fix | done |
 | `services/{query,check,interface,connection,ip,transformation,validation}_service`, `apps/{cli,api}`, `gui/` | queries, checks, interfaces, candidates, IP catalog, edits, validation, CLI, REST, React GUI | done |
+| `services/{waiver,report}_service`, `check_service/explain.py` | waivers (`waivers.yaml`), findings reports (HTML / CSV / JSON), per-check what / why / how to fix | done |
 | `containers/compiler-worker` | Dockerfile | written, **untested** |
 
 ## Key decisions

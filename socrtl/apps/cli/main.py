@@ -233,6 +233,19 @@ def serve(
 
 
 @app.command()
+def doctor(
+    no_compile: Annotated[bool, typer.Option("--no-compile", help="Skip the VHDL test compile.")] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Check this installation: SystemVerilog, VHDL (libghdl, GNAT runtime, worker launcher, a real test compile) and the fix."""
+    from socrtl.services.doctor import diagnose, format_report
+
+    rep = diagnose(vhdl_compile=not no_compile)
+    typer.echo(json.dumps(rep.as_dict(), indent=2) if as_json else format_report(rep))
+    raise typer.Exit(0 if rep.ok else 1)
+
+
+@app.command()
 def snapshots(db: DbOpt = None) -> None:
     """List recorded snapshots."""
     with SnapshotStore(query_db(db)) as s:
@@ -242,6 +255,20 @@ def snapshots(db: DbOpt = None) -> None:
 
 
 # ------------------------------------------------------------------- query
+WaiversOpt = Annotated[Path | None, typer.Option(
+    "--waivers", help="Waivers file (default: $SOCBUILDER_WAIVERS, else waivers.yaml in the project folder).")]
+
+
+def _waivers(model: DesignModel, path: Path | None):
+    from socrtl.services.waiver_service import WaiverError, default_path, load
+
+    wf = path or default_path(model.project.root_dir)
+    try:
+        return wf, load(wf)
+    except WaiverError as exc:
+        raise fail(f"waivers: {exc}") from None
+
+
 @app.command()
 def check(
     severity: Annotated[str | None, typer.Option(help="Minimum severity: note | warning | error")] = None,
@@ -250,15 +277,32 @@ def check(
     check_id: Annotated[str | None, typer.Option("--check", help="One check id, e.g. CONN005")] = None,
     no_fail: Annotated[bool, typer.Option("--no-fail", help="Exit 0 even if errors are found.")] = False,
     list_checks: Annotated[bool, typer.Option("--list", help="List available checks and exit.")] = False,
+    summary: Annotated[bool, typer.Option("--summary", help="One line per check: severity, active, waived.")] = False,
+    explain: Annotated[bool, typer.Option("--explain", help="Add what / why / how to fix for each check.")] = False,
+    show_waived: Annotated[bool, typer.Option("--show-waived", help="Also list waived findings (marked).")] = False,
+    fmt: Annotated[str, typer.Option("--format", help="text | json | csv | html")] = "text",
+    out: Annotated[Path | None, typer.Option("--out", help="Write the report to this file (e.g. report.html).")] = None,
+    waivers: WaiversOpt = None,
     db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
 ) -> None:
-    """Show connectivity findings of the snapshot (computed at compile time, stored with it).
+    """Show the findings of the snapshot (computed at compile time, stored with it), with waivers applied.
 
-    Exit code 1 if any ERROR finding is in the selection (CI friendly), unless --no-fail."""
+    Exit code 1 if any ERROR finding that is not waived is in the selection (CI friendly), unless --no-fail."""
+    from socrtl.services import report_service as R
+    from socrtl.services.check_service.explain import all_checks
+    from socrtl.services.waiver_service import apply as apply_waivers
+
     if list_checks:
-        for cid, c in registered_checks().items():
-            typer.echo(f"{cid}  {c.category:13} {c.title}")
+        for c in all_checks():
+            typer.echo(f"{c['check']}  {c['category']:13} {c['title']}")
+            if explain:
+                for k in ("what", "why", "fix"):
+                    if c[k]:
+                        typer.echo(f"    {k:4}: {c[k]}")
         return
+    fmt = "json" if json_out else fmt.lower()
+    if fmt not in ("text", "json", "csv", "html"):
+        raise fail("--format must be text, json, csv or html")
     sev = None
     if severity is not None:
         try:
@@ -267,29 +311,74 @@ def check(
             raise fail("--severity must be note, warning or error") from None
     q, store = open_query(db, snapshot)
     store.close()
-    shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, category, check_id))
-    errors = sum(1 for f in shown if f.severity in (Severity.ERROR, Severity.FATAL))
-    if json_out:
-        typer.echo(json.dumps([f.model_dump(mode="json") for f in shown], indent=2))
+    wf, ws = _waivers(q.model, waivers)
+    sel = sort_for_display(filter_findings(q.model.check_findings, sev, instance, category, check_id))
+    applied = apply_waivers(sel, ws)
+    rep = R.build(q.model, applied, str(wf) if ws else None)
+    errors = sum(1 for f in applied.active if f.severity in (Severity.ERROR, Severity.FATAL))
+    if fmt == "json" and out is None:
+        from socrtl.services.waiver_service import finding_row
+
+        rows = [finding_row(f, w) for f, w in applied.rows if w is None or show_waived]
+        typer.echo(json.dumps(rows, indent=2))
+    elif fmt == "text" and out is None:
+        if summary:
+            typer.echo(R.render_summary(rep))
+        else:
+            typer.echo(R.render_text(rep, show_waived=show_waived, explain=explain))
+        typer.echo(R.footer(rep))
     else:
-        for f in shown:
-            where = f"{f.file}:{f.line}:{f.column}" if f.file else "<no location>"
-            typer.echo(f"{f.check_id} {f.severity.value.upper()}  {f.title}")
-            if f.instance_path:
-                typer.echo(f"  instance : {f.instance_path}")
-            if f.endpoint_path:
-                typer.echo(f"  endpoint : {f.endpoint_path}")
-            typer.echo(f"  {f.message}")
-            typer.echo(f"  RTL      : {where}")
-            for a in f.suggested_actions:
-                typer.echo(f"  suggest  : {a}")
-            typer.echo("")
-        by_sev: dict[str, int] = {}
-        for f in shown:
-            by_sev[f.severity.value] = by_sev.get(f.severity.value, 0) + 1
-        typer.echo(f"{len(shown)} finding(s): " + (", ".join(f"{n} {s}" for s, n in sorted(by_sev.items()))
-                                                  or "none"))
+        text = {"json": R.render_json, "csv": R.render_csv, "html": R.render_html,
+                "text": lambda r: R.render_text(r, show_waived=show_waived, explain=explain) + "\n" + R.footer(r)}[fmt](rep)
+        if out is None:
+            typer.echo(text)
+        else:
+            out.write_text(text, encoding="utf-8")
+            typer.echo(f"report written: {out}  ({R.footer(rep)})")
     raise typer.Exit(1 if errors and not no_fail else 0)
+
+
+@app.command()
+def waive(
+    check_id: Annotated[str, typer.Argument(help="Check id (CONN007) or a glob / regex over check ids.")],
+    reason: Annotated[str, typer.Option("--reason", help="Why this is acceptable (required).")],
+    where: Annotated[str | None, typer.Option("--where", help="Instance / endpoint scope (covers everything below); "
+                                                              "glob / regex allowed.")] = None,
+    fingerprint: Annotated[str | None, typer.Option("--fingerprint", help="Exactly one finding (its id).")] = None,
+    by: Annotated[str | None, typer.Option("--by", help="Who reviewed it.")] = None,
+    until: Annotated[str | None, typer.Option("--until", help="Expiry date YYYY-MM-DD.")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what it would cover; write nothing.")] = False,
+    waivers: WaiversOpt = None, db: DbOpt = None, snapshot: SnapOpt = None,
+) -> None:
+    """Record a reviewed finding (or a group of them) in the waivers file, with the reason. Not an RTL edit."""
+    from socrtl.services.waiver_service import Waiver, WaiverError, _make, add, apply as apply_waivers
+
+    q, store = open_query(db, snapshot)
+    store.close()
+    wf, ws = _waivers(q.model, waivers)
+    if wf is None:
+        raise fail("no waivers file: pass --waivers FILE")
+    entry = {"check": check_id, "where": where, "fingerprint": fingerprint, "reason": reason, "by": by, "until": until}
+    try:
+        w: Waiver = _make(len(ws), {k: v for k, v in entry.items() if v})
+    except WaiverError as exc:
+        raise fail(str(exc)) from None
+    covered = [f for f, x in apply_waivers(q.model.check_findings, [w]).rows if x is not None]
+    already = {f.id for f, x in apply_waivers(q.model.check_findings, ws).rows if x is not None}
+    new = [f for f in covered if f.id not in already]
+    for f in covered:
+        typer.echo(f"  {f.check_id} {f.severity.value:7} {f.endpoint_path or f.instance_path or ''}"
+                   + ("   (already waived)" if f.id in already else ""))
+    if not covered:
+        raise fail("this waiver covers no finding of the snapshot (check the id / --where / --fingerprint)")
+    if dry_run:
+        typer.echo(f"would waive {len(new)} finding(s) ({len(covered)} covered) in {wf}")
+        return
+    try:
+        add(wf, entry)
+    except WaiverError as exc:
+        raise fail(str(exc)) from None
+    typer.echo(f"waived {len(new)} finding(s) ({len(covered)} covered) - recorded in {wf}")
 
 
 @app.command()

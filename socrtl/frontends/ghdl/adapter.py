@@ -63,13 +63,17 @@ class _Skip(Exception):
 
 
 def _import() -> Any:
+    from socrtl.frontends.ghdl.runtime import preload
+
+    preload()  # GNAT runtime from SOCRTL_GHDL_LIBS / .tools/gnat/lib / ... (no LD_LIBRARY_PATH, no root needed)
     try:
         from pyGHDL import libghdl
         from pyGHDL.libghdl import errorout, errorout_memory, files_map, libraries, name_table, utils
         from pyGHDL.libghdl.vhdl import nodes, sem, sem_lib
     except Exception as exc:  # pragma: no cover - depends on the installation
         raise FrontendUnavailableError(
-            f"the VHDL frontend needs the pyGHDL package (libghdl): pip install pyghdl ({exc})") from exc
+            f"the VHDL frontend needs the pyGHDL package (libghdl): pip install pyghdl ({exc}). "
+            "Run `socbuilder doctor` for what is missing and how to fix it without root") from exc
 
     class NS:  # namespace so the adapter reads like the API
         pass
@@ -116,7 +120,8 @@ class GhdlFrontend(HdlFrontend):
         try:
             from pyGHDL import libghdl
 
-            return str(libghdl.ghdlVersion())
+            v = libghdl.ghdlVersion
+            return str(v() if callable(v) else v)
         except Exception:
             return "unavailable"
 

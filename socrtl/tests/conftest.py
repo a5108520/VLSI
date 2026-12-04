@@ -21,6 +21,19 @@ DESIGNS = {
 }
 
 
+# files an applied edit leaves in a design folder: the checked-in regression designs must never contain them
+_EDIT_LEFTOVERS = ("ip", ".socrtl", "waivers.yaml", "changes")
+
+
+def _check_pristine(name: str, src: Path) -> None:
+    left = [x for x in _EDIT_LEFTOVERS if (src / x).exists()]
+    if left:
+        pytest.fail(f"the checked-in design '{name}' was modified in place ({', '.join(left)} in {src}): an edit / IP was "
+                    "applied to the repository copy instead of a working copy. Restore it (delete those entries and restore "
+                    "project.yaml / rtl/ from your backup or a fresh HDL_BOX), then work on a copy: "
+                    f"cp -r {src} ./{name}", pytrace=False)
+
+
 @pytest.fixture
 def design(tmp_path):
     """design('name') -> Path of a writable copy of that design directory."""
@@ -30,6 +43,7 @@ def design(tmp_path):
     def _copy(name: str) -> Path:
         n = count[name] = count.get(name, 0) + 1
         dst = tmp_path / (name if n == 1 else f"{name}_{n}")
+        _check_pristine(name, DESIGNS[name])
         shutil.copytree(DESIGNS[name], dst, ignore=shutil.ignore_patterns("__pycache__", ".socrtl"))
         return dst
 

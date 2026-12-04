@@ -18,7 +18,7 @@ from threading import RLock
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -134,6 +134,16 @@ class Summary(BaseModel):
     counts: dict[str, int]
     issues: dict[str, int]
     version: str
+    waived: int = 0
+
+
+class WaiverIn(BaseModel):
+    check: str
+    reason: str
+    where: str | None = None
+    fingerprint: str | None = None
+    by: str | None = None
+    until: str | None = None
 
 
 class SourceRef(BaseModel):
@@ -211,6 +221,43 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             finally:
                 store.close()
 
+    # ---- waivers: applied when findings are viewed (snapshots stay immutable); re-read when the file changes
+    wcache: dict[tuple, Any] = {}
+
+    def waivers_file(q: QueryService) -> Path | None:
+        from socrtl.services.waiver_service import default_path
+
+        if os.environ.get("SOCBUILDER_WAIVERS") or not explicit_project:
+            return default_path(q.model.project.root_dir)
+        return explicit_project.parent / "waivers.yaml"
+
+    def waiver_view(q: QueryService) -> dict[str, Any]:
+        """{file, waivers, applied, error, model}: ``model`` is the snapshot with only ACTIVE (not waived) findings."""
+        from socrtl.services.waiver_service import WaiverError, apply, load
+
+        wf = waivers_file(q)
+        try:
+            stamp = wf.stat().st_mtime_ns if wf and wf.is_file() else None
+        except OSError:
+            stamp = None
+        key = (id(q.model), str(wf), stamp)
+        hit = wcache.get(key)
+        if hit is None:
+            err = None
+            try:
+                ws = load(wf)
+            except WaiverError as exc:
+                ws, err = [], str(exc)
+            ap = apply(q.model.check_findings, ws)
+            model = q.model if not ap.waived else q.model.model_copy(update={"check_findings": tuple(ap.active)})
+            hit = {"file": wf, "waivers": ws, "applied": ap, "error": err, "model": model}
+            wcache.clear()
+            wcache[key] = hit
+        return hit
+
+    def active_model(q: QueryService):
+        return waiver_view(q)["model"]
+
     def guard(fn):
         try:
             return fn()
@@ -233,7 +280,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         q = svc(snapshot)
         m = q.model
         issues: dict[str, int] = {"error": 0, "warning": 0, "note": 0}
-        for f in m.check_findings:
+        wv = waiver_view(q)
+        for f in wv["applied"].active:
             issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
         return Summary(
             snapshot_id=m.snapshot_id, project=m.project.name, top=m.project.top,
@@ -242,7 +290,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             counts={"instances": len(m.instances), "endpoints": len(m.endpoints),
                     "edges": len(m.edges), "findings": len(m.check_findings),
                     "errors": m.error_count, "warnings": m.warning_count},
-            issues=issues, version=socrtl.__version__)
+            issues=issues, version=socrtl.__version__, waived=len(wv["applied"].waived))
 
     @app.get("/api/hierarchy", tags=["query"])
     def hierarchy(root: str | None = None, depth: Annotated[int, Query(ge=0, le=64)] = 3,
@@ -267,7 +315,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             for p in ports:
                 buckets[port_group(p.name, p.direction)].append(p.model_dump())
             issues: dict[str, int] = {}
-            for f in q.model.check_findings:
+            for f in active_model(q).check_findings:
                 ip = f.instance_path or ""
                 if ip == path or ip.startswith(path + "."):
                     issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
@@ -300,7 +348,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """`detail=true`: every port as a pin with its exact bit range, every wire unbundled."""
         q = svc(snapshot)
         exp = tuple(x for x in expand.split(",") if x)
-        return guard(lambda: scope_graph(q.model, scope, exp, max_nodes, group, detail))
+        return guard(lambda: scope_graph(active_model(q), scope, exp, max_nodes, group, detail))
 
     @app.get("/api/trace", tags=["query"])
     def trace(endpoint: str, direction: str = "both", depth: Annotated[int, Query(ge=0, le=64)] = 10,
@@ -369,7 +417,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         files = {f.id: f.rel_path for f in m.files}
         issues: dict[str, int] = {}
         inst_def = {i.path: i.definition_id for i in m.instances}
-        for f in m.check_findings:
+        for f in active_model(q).check_findings:
             did = inst_def.get(f.instance_path or "")
             if did:
                 issues[did] = issues.get(did, 0) + 1
@@ -512,7 +560,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/findings", tags=["checks"])
     def findings(severity: str | None = None, instance: str | None = None,
-                 check: str | None = None, snapshot: Snap = None) -> list[dict]:
+                 check: str | None = None, waived: bool = True, snapshot: Snap = None) -> list[dict]:
+        """Findings, each with ``waived`` (and the ``waiver`` with its reason); ``waived=false`` lists only active ones."""
+        from socrtl.services.waiver_service import finding_row
+
         sev = None
         if severity:
             try:
@@ -521,7 +572,74 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(422, "severity must be note, warning or error") from None
         q = svc(snapshot)
         shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, None, check))
-        return [f.model_dump(mode="json") for f in shown]
+        by_id = {f.id: w for f, w in waiver_view(q)["applied"].rows}
+        return [finding_row(f, by_id.get(f.id)) for f in shown if waived or by_id.get(f.id) is None]
+
+    @app.get("/api/checks", tags=["checks"])
+    def checks() -> list[dict[str, str]]:
+        """Every check: id, title, category, what it detects, why it matters, how to fix."""
+        from socrtl.services.check_service.explain import all_checks
+
+        return all_checks()
+
+    def waivers_payload(q: QueryService) -> dict[str, Any]:
+        wv = waiver_view(q)
+        ap = wv["applied"]
+        counts: dict[int, int] = {}
+        for _, w in ap.waived:
+            counts[w.index] = counts.get(w.index, 0) + 1
+        return {"file": str(wv["file"]) if wv["file"] else None, "error": wv["error"],
+                "waivers": [{**w.as_dict(), "index": w.index, "covers": counts.get(w.index, 0), "expired": w.expired}
+                            for w in wv["waivers"]],
+                "waived": len(ap.waived), "stale": [w.index for w in ap.stale], "expired": [w.index for w in ap.expired]}
+
+    @app.get("/api/waivers", tags=["checks"])
+    def waivers(snapshot: Snap = None) -> dict[str, Any]:
+        """The waivers file in effect: entries with how many findings each covers, stale / expired ones, parse error."""
+        return waivers_payload(svc(snapshot))
+
+    @app.post("/api/waivers", tags=["checks"])
+    def add_waiver(req: WaiverIn, snapshot: Snap = None) -> dict[str, Any]:
+        """Append a waiver (reason required) to the waivers file. Refused if it is malformed or covers no finding."""
+        from socrtl.services.waiver_service import WaiverError, _make, add, apply
+
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        if wv["error"]:
+            raise HTTPException(409, f"fix the waivers file first: {wv['error']}")
+        if wv["file"] is None:
+            raise HTTPException(409, "no waivers file: start the server with --project")
+        entry = req.model_dump()
+        try:
+            w = _make(len(wv["waivers"]), {k: v for k, v in entry.items() if v})
+        except WaiverError as exc:
+            raise HTTPException(422, str(exc)) from None
+        covered = [f for f, x in apply(q.model.check_findings, [w]).rows if x is not None]
+        if not covered:
+            raise HTTPException(422, "this waiver covers no finding of the snapshot")
+        with lock:
+            try:
+                add(wv["file"], entry)
+            except WaiverError as exc:
+                raise HTTPException(422, str(exc)) from None
+        return {**waivers_payload(q), "covered": len(covered)}
+
+    @app.get("/api/report", tags=["checks"])
+    def report(format: str = "html", snapshot: Snap = None) -> Response:  # noqa: A002 - query parameter name
+        """The findings report as a download: ``html`` (self-contained, filterable), ``csv`` or ``json``."""
+        from socrtl.services import report_service as R
+
+        fmt = format.lower()
+        if fmt not in ("html", "csv", "json"):
+            raise HTTPException(422, "format must be html, csv or json")
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        rep = R.build(q.model, wv["applied"], str(wv["file"]) if wv["waivers"] else None)
+        body = {"html": R.render_html, "csv": R.render_csv, "json": R.render_json}[fmt](rep)
+        media = {"html": "text/html", "csv": "text/csv", "json": "application/json"}[fmt]
+        name = f"findings-{q.model.project.name}-{q.model.snapshot_id[:8]}.{fmt}"
+        return Response(body, media_type=f"{media}; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/api/interfaces", tags=["interfaces"])
     def interfaces(instance: str | None = None, protocol: str | None = None,

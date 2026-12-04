@@ -9,6 +9,7 @@ export interface Summary {
   created_at: string;
   counts: Record<string, number>;
   issues: Record<string, number>;
+  waived?: number;
   version: string;
 }
 
@@ -194,7 +195,14 @@ export interface Finding {
   evidence: Record<string, unknown>;
   suggested_actions: string[];
   fingerprint: string;
+  waived?: boolean;
+  waiver?: Waiver | null;
 }
+
+export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string }
+export interface WaiverEntry extends Waiver { index: number; covers: number; expired: boolean }
+export interface WaiversInfo { file: string | null; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number }
+export interface CheckHelp { check: string; title: string; category: string; what: string; why: string; fix: string }
 
 export interface FileText {
   rel_path: string;

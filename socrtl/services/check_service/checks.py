@@ -51,9 +51,9 @@ def _is_unsized_literal(inner) -> bool:
 
 @register
 class UnconnectedInput(DesignCheck):
-    check_id, title = "CONN001", "Unconnected input"
     """An input port of an instance with no connected expression. Not covered: inputs
     left to a default value, or inputs bound only to block-local variables."""
+    check_id, title = "CONN001", "Unconnected input"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -76,8 +76,8 @@ class UnconnectedInput(DesignCheck):
 
 @register
 class UnloadedOutput(DesignCheck):
-    check_id, title = "CONN002", "Unloaded output"
     """An output port left unconnected, or driving a plain net that nothing reads."""
+    check_id, title = "CONN002", "Unloaded output"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -113,10 +113,10 @@ class UnloadedOutput(DesignCheck):
 
 @register
 class UndrivenNet(DesignCheck):
-    check_id, title = "CONN003", "Undriven net"
     """A net/variable that is read but has no driver, or an output port never driven.
     Not covered: variables with declaration initializers; endpoints reached only through
     UNKNOWN-mapping edges are *driven* (an operator drives them), hence not reported."""
+    check_id, title = "CONN003", "Undriven net"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -148,11 +148,11 @@ class UndrivenNet(DesignCheck):
 
 @register
 class MultipleDrivers(DesignCheck):
-    check_id, title = "CONN004", "Multiple drivers"
     """Overlapping *known* bit ranges driven by more than one driver. A driver is one port
     binding, one continuous assignment, or one procedural block (all assignments of one
     always block are a single driver). UNKNOWN-mapped drivers are not compared, and
     output-to-output conflicts are reported as CONN009 instead."""
+    check_id, title = "CONN004", "Multiple drivers"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -200,10 +200,10 @@ class MultipleDrivers(DesignCheck):
 
 @register
 class WidthMismatch(DesignCheck):
-    check_id, title = "CONN005", "Width mismatch"
     """A port connection whose connected expression and port differ in width (the compiler
     inserted an implicit conversion). Truncation is an ERROR, extension a WARNING.
     Not covered: constants (value-dependent), assignments (CONN012)."""
+    check_id, title = "CONN005", "Width mismatch"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -243,9 +243,9 @@ class WidthMismatch(DesignCheck):
 
 @register
 class PartialBus(DesignCheck):
-    check_id, title = "CONN006", "Partial bus connection"
     """A loaded net/port that is only partly driven (some bits have drivers, others none).
     Reported only when every incoming edge has a known range."""
+    check_id, title = "CONN006", "Partial bus connection"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -277,9 +277,9 @@ class PartialBus(DesignCheck):
 
 @register
 class ConstantInput(DesignCheck):
-    check_id, title = "CONN007", "Constant-connected input"
     """An instance input (fully or partly) tied to a constant. Informational: tie-offs are
     normal, but they are worth a review in an integration check-list."""
+    check_id, title = "CONN007", "Constant-connected input"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -303,9 +303,9 @@ class ConstantInput(DesignCheck):
 
 @register
 class DirectionConflict(DesignCheck):
-    check_id, title = "CONN008", "Direction conflict"
     """(a) a module assigns one of its own input ports; (b) a child's output drives the
     parent's input port."""
+    check_id, title = "CONN008", "Direction conflict"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -339,8 +339,8 @@ class DirectionConflict(DesignCheck):
 
 @register
 class OutputToOutput(DesignCheck):
-    check_id, title = "CONN009", "Output-to-output conflict"
     """Two or more child output ports bound to overlapping bits of the same net."""
+    check_id, title = "CONN009", "Output-to-output conflict"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -371,10 +371,10 @@ class OutputToOutput(DesignCheck):
 
 @register
 class UnresolvedInstance(DesignCheck):
-    check_id, title = "CONN010", "Unresolved instance"
     """An instance of a black-boxed definition (no compiled body), e.g. a VHDL component
     exposed as a black box. Its internals - and therefore anything beyond its ports - are
     not analysed."""
+    check_id, title = "CONN010", "Unresolved instance"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -398,9 +398,9 @@ class UnresolvedInstance(DesignCheck):
 
 @register
 class UnresolvedPort(DesignCheck):
-    check_id, title = "CONN011", "Unresolved port"
     """A connection naming a port the definition does not declare (only possible against
     black boxes; the compiler rejects it for compiled definitions)."""
+    check_id, title = "CONN011", "Unresolved port"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
@@ -419,10 +419,10 @@ class UnresolvedPort(DesignCheck):
 
 @register
 class ImplicitResize(DesignCheck):
-    check_id, title = "CONN012", "Implicit truncation/extension"
     """Assignments (continuous or procedural) whose source is implicitly truncated or extended
     to the target width. Port connections are CONN005. Not covered: constants and 1-bit
     results of logical/relational/reduction operators."""
+    check_id, title = "CONN012", "Implicit truncation/extension"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
