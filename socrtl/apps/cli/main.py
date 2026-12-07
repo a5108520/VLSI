@@ -44,6 +44,8 @@ app.add_typer(ip_app, name="ip")
 app.add_typer(project_app, name="project")
 from socrtl.apps.cli.recipe import recipe_app  # noqa: E402
 app.add_typer(recipe_app, name="recipe")
+from socrtl.apps.cli.io import io_app  # noqa: E402
+app.add_typer(io_app, name="io")
 from socrtl.apps.cli.export import build_graph_cmd, export_app, filelist_cmd  # noqa: E402
 app.add_typer(export_app, name="export")
 app.command("filelist")(filelist_cmd)
