@@ -45,11 +45,13 @@ def list_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
         typer.echo(f"no recipes in {RS.recipes_dir(Path(proj.manifest_path))}")
     for r in rows:
         typer.echo(f"  {r['name']}: ERROR {r['error']}" if "error" in r else
-                   f"  {r['name']}  {r['steps']} step(s)  {r['description']}" + (f"  variables: {', '.join(r['uses'])}" if r["uses"] else ""))
+                   f"  {r['name']}  {r['steps']} step(s)" + ("  [auto-apply]" if r.get("auto_apply") else "") + f"  {r['description']}"
+                   + (f"  variables: {', '.join(r['uses'])}" if r["uses"] else ""))
 
 
 @recipe_app.command("show")
-def show_cmd(name: str, project: ProjectOpt = None, db: DbOpt = None) -> None:
+def show_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path of a recipe .yaml file anywhere.")],
+             project: ProjectOpt = None, db: DbOpt = None) -> None:
     """The steps of a recipe."""
     _, proj = _ctx(project, db)
     try:
@@ -57,6 +59,8 @@ def show_cmd(name: str, project: ProjectOpt = None, db: DbOpt = None) -> None:
     except RS.RecipeError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"{r['name']}: {r['description']}  ({r['file']})")
+    typer.echo("auto-apply: " + ("on ('recipe run' applies each validated step without --yes)" if r["auto_apply"] else
+                                 "off ('recipe run' is a dry run unless --yes)"))
     if r["variables"] or r["uses"]:
         typer.echo("variables: " + ", ".join(f"{k}={r['variables'].get(k, '<required>')}" for k in sorted(set(r["uses"]) | set(r["variables"]))))
     for i, s in enumerate(r["steps"], 1):
@@ -70,6 +74,7 @@ def save_cmd(name: str,
              changes: Annotated[list[Path], typer.Argument(help="Change-set directories, in order (one step each).")],
              description: Annotated[str, typer.Option("--description", "-d")] = "",
              var: Annotated[list[str] | None, typer.Option("--var", help="NAME=VALUE default variable (repeatable).")] = None,
+             auto_apply: Annotated[bool, typer.Option("--auto-apply", help="Later 'recipe run NAME' applies without --yes.")] = False,
              overwrite: bool = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
     """Save change sets (e.g. the ones applied for a restructuring) as recipe NAME."""
     from socrtl.services.validation_service import ChangeSetError, load_change_set
@@ -79,6 +84,7 @@ def save_cmd(name: str,
         plans = [load_change_set(c) for c in changes]
         data = RS.from_change_sets(name, plans, description)
         data["variables"] = _vars(var)
+        data["auto_apply"] = auto_apply
         r = RS.save(Path(proj.manifest_path), data, overwrite=overwrite)
     except (ChangeSetError, RS.RecipeError) as exc:
         raise _fail(str(exc)) from exc
@@ -95,9 +101,40 @@ def _vars(items: list[str] | None) -> dict[str, str]:
     return out
 
 
+@recipe_app.command("set")
+def set_cmd(name: str,
+            auto_apply: Annotated[bool | None, typer.Option("--auto-apply/--no-auto-apply",
+                                                            help="Store in the recipe whether 'recipe run' applies without --yes.")] = None,
+            project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Change a recipe's settings for the next runs (stored in its file; comments and layout are kept)."""
+    if auto_apply is None:
+        raise _fail("nothing to set: give --auto-apply or --no-auto-apply")
+    _, proj = _ctx(project, db)
+    try:
+        r = RS.set_auto_apply(Path(proj.manifest_path), name, auto_apply)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"{r['name']}: auto-apply {'on' if auto_apply else 'off'} ({r['file']})"
+               + (f"; 'socbuilder recipe run {name}' now applies each validated step (--dry-run to only check)" if auto_apply else ""))
+
+
+@recipe_app.command("import")
+def import_cmd(path: Annotated[Path, typer.Argument(help="A recipe .yaml file (another project, a team folder, ...).")],
+               overwrite: bool = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Copy a recipe file into this project's recipes/ (as it is, comments included)."""
+    _, proj = _ctx(project, db)
+    try:
+        r = RS.import_file(Path(proj.manifest_path), path, overwrite=overwrite)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"copied {r['copied_from']} -> {r['file']}; run it with 'socbuilder recipe run {r['name']}'")
+
+
 @recipe_app.command("run")
-def run_cmd(name: str,
-            yes: Annotated[bool, typer.Option("--yes", help="Apply each validated step (without it: dry run, nothing written).")] = False,
+def run_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path of a recipe .yaml file anywhere.")],
+            yes: Annotated[bool, typer.Option("--yes", help="Apply each validated step (default for a recipe with auto_apply: true; "
+                                                            "otherwise a dry run, nothing written).")] = False,
+            dry_run: Annotated[bool, typer.Option("--dry-run", help="Only plan + validate, even if the recipe has auto_apply.")] = False,
             var: Annotated[list[str] | None, typer.Option("--var", help="NAME=VALUE (repeatable), overrides the recipe's variables.")] = None,
             from_step: Annotated[int, typer.Option(help="First step (1-based): continue after fixing a step.")] = 1,
             to_step: Annotated[int | None, typer.Option(help="Last step.")] = None,
@@ -105,7 +142,8 @@ def run_cmd(name: str,
             stop_if_done: Annotated[bool, typer.Option(help="Stop when a step is already done (default: skip it).")] = False,
             project: ProjectOpt = None, db: DbOpt = None, json_out: Annotated[bool, typer.Option("--json")] = False) -> None:
     """Replay recipe NAME on the current design: each step is planned on the latest snapshot, validated in a temporary
-    copy and, with --yes, applied and rebuilt before the next step. A refused / failing step stops the run."""
+    copy and, with --yes (or auto_apply: true in the recipe), applied and rebuilt before the next step. A refused /
+    failing step stops the run."""
     from socrtl.services.compilation_service import CompilationManager
     from socrtl.services.transformation_service import Operation, TransformationEngine
     from socrtl.services.validation_service import apply_change_set, validate_plan, write_change_set
@@ -115,6 +153,12 @@ def run_cmd(name: str,
         recipe = RS.load(Path(proj.manifest_path), name)
     except RS.RecipeError as exc:
         raise _fail(str(exc)) from exc
+    if yes and dry_run:
+        raise _fail("--yes and --dry-run contradict each other")
+    yes = (yes or recipe["auto_apply"]) and not dry_run
+    if yes and recipe["auto_apply"] and not json_out:
+        typer.echo(f"auto-apply (set in {recipe['file']}): validated steps are applied; --dry-run to only check")
+    rname = recipe["name"]
     ta = TypeAdapter(Operation)
     changes_root = dbp.resolve().parent / "changes"
 
@@ -137,7 +181,7 @@ def run_cmd(name: str,
         with SnapshotStore(dbp) as store:
             prev = store.latest_snapshot_id()
             out = CompilationManager(store).compile_project(load_project(proj.manifest_path))
-            SS.after_compile(store, prev, out.model.snapshot_id, recipe=name)
+            SS.after_compile(store, prev, out.model.snapshot_id, recipe=rname)
         return list(written), out.model.snapshot_id
 
     try:
@@ -149,7 +193,7 @@ def run_cmd(name: str,
         from socrtl.services import snapshot_service as SS
 
         with SnapshotStore(dbp) as store:
-            SS.mark_checkpoint(store, store.latest_snapshot_id(), recipe=name)   # same as the GUI: a run ends with a checkpoint
+            SS.mark_checkpoint(store, store.latest_snapshot_id(), recipe=rname)   # same as the GUI: a run ends with a checkpoint
     if json_out:
         from dataclasses import asdict
         typer.echo(json.dumps([asdict(s) for s in steps], indent=1))
@@ -158,7 +202,8 @@ def run_cmd(name: str,
             typer.echo(f"  {s.index}. {s.status:<12} {s.title}" + (f"  - {s.reason}" if s.reason else "")
                        + (f"  [{', '.join(s.files)}]" if s.files else "") + (f"  ({s.plan_id})" if s.plan_id else ""))
         if not yes:
-            typer.echo("dry run: nothing written (add --yes to apply each validated step)")
+            typer.echo("dry run: nothing written (add --yes to apply each validated step, or "
+                       f"'socbuilder recipe set {rname} --auto-apply' to make that the default)")
     if any(s.status in ("FAILED", "REJECTED", "ERROR") for s in steps):
         raise typer.Exit(1)
 

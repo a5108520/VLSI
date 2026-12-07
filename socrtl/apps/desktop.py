@@ -150,6 +150,17 @@ def compile_into(project: Path, db: Path, say=print) -> str:
     return m.snapshot_id
 
 
+def needs_rebuild(db: Path) -> bool:
+    """The latest snapshot was built by an older SoC Builder (a tool update since): its results may be outdated."""
+    from socrtl.buildinfo import built_by_older
+    from socrtl.model.persistence import SnapshotStore
+
+    if not db.is_file():
+        return True
+    with SnapshotStore(db) as st:
+        return built_by_older(st, st.latest_snapshot_id())
+
+
 def wait_ready(url: str, timeout_s: float = 60) -> bool:
     end = time.time() + timeout_s
     while time.time() < end:
@@ -175,6 +186,9 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
     home = project_dir(project)
     db = home / "design.db"
     if rebuild or not db.is_file():
+        compile_into(project, db, say)
+    elif needs_rebuild(db):
+        say("SoC Builder was updated since this design was last built: rebuilding so the results are current")
         compile_into(project, db, say)
     remember(project)
     if port:

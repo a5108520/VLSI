@@ -1,0 +1,116 @@
+# IO Studio built-in baseline: project-independent rules only (docs/RENESAS_IO_RULES.md, Part I, "baseline").
+# Project choices (CLOCK names, SPECT/SYNT numbers, BBOX / ISO / DFTWrap / ASYNR values, UPMOD per signal class ...)
+# are NOT here: load a project ruleset (see rulesets/examples/). Nothing in this file guesses a value.
+ruleset:
+  id: renesas_io_baseline
+  version: 1
+  level: baseline
+  description: Renesas .io baseline (ASOC_1.09 as summarised in RENESAS_IO_RULES.md) - derivations from RTL and value constraints only
+  columns: [ATTR, PORT, WLEN, WLOAD, PCAP, CLOCK, PHASE, ACTIV, SPECT, SYNT, NET, CONNECT, UPTO, UPMOD, ISO, DFTWrap, ASYNR, BBOX]
+
+rules:
+  # ---- derivation from the elaborated RTL (section 3, ATTR)
+  - id: attr_from_direction
+    column: ATTR
+    action: {map: {from: direction, values: {input: IN, output: OUT, inout: INOUT}}}
+    reason: ATTR follows the elaborated port direction (INCLK / OUTCLK are an engineer's choice, never derived)
+
+  # ---- legal values (section 3 / 4 / 5)
+  - id: attr_values
+    column: ATTR
+    action: {allowed: [IN, OUT, INOUT, INCLK, OUTCLK]}
+  - id: attr_matches_direction_in
+    column: ATTR
+    when: {direction: input}
+    action: {allowed: [IN, INCLK]}
+    reason: an RTL input is IN or INCLK
+  - id: attr_matches_direction_out
+    column: ATTR
+    when: {direction: output}
+    action: {allowed: [OUT, OUTCLK]}
+    reason: an RTL output is OUT or OUTCLK
+  - id: attr_matches_direction_inout
+    column: ATTR
+    when: {direction: inout}
+    action: {allowed: [INOUT]}
+  - id: phase_values
+    column: PHASE
+    action: {allowed: [r, f, "-"]}
+    reason: r rising, f falling; '-' as used for async in project guidance
+  - id: activ_values
+    column: ACTIV
+    action: {allowed: [P, N, "-"]}
+  - id: upto_values
+    column: UPTO
+    action: {allowed: ["1", "2", "-"]}
+    reason: 1 inside, 2 beyond the current hierarchy; '-' is read as 1 (baseline)
+  - id: hiupto_values
+    column: HIUPTO_*
+    action: {allowed: ["1", "2", "-"]}
+  - id: wire_numbers
+    column: WLEN
+    action: {allowed: {regex: '-|\d+(\.\d+)?'}}
+  - id: wload_numbers
+    column: WLOAD
+    action: {allowed: {regex: '-|\d+(\.\d+)?'}}
+  - id: pcap_numbers
+    column: PCAP
+    action: {allowed: {regex: '-|\d+(\.\d+)?'}}
+  - id: percent_spect
+    column: SPECT
+    action: {allowed: {regex: '-|\d+(\.\d+)?'}}
+    severity: warning
+  - id: percent_synt
+    column: SYNT
+    action: {allowed: {regex: '-|\d+(\.\d+)?'}}
+    severity: warning
+
+  # ---- cross-column (section 4 / 7)
+  - id: upmod_only_beyond
+    column: UPMOD
+    when: {columns: {UPTO: "1"}}
+    action: {allowed: ["-"]}
+    severity: warning
+    reason: UPMOD gives the destination category when UPTO=2
+  - id: flt_only_on_outputs
+    column: CONNECT
+    when: {direction: input}
+    action: {forbid: [FLT]}
+    reason: FLT (intentional floating) is for outputs; inputs take a width-qualified constant
+  - id: flt_only_on_outputs_inst
+    column: CONNECT_*
+    when: {direction: input}
+    action: {forbid: [FLT]}
+    reason: FLT (intentional floating) is for outputs; inputs take a width-qualified constant
+  - id: connect_constant_width
+    column: CONNECT
+    action: {check: constant_width}
+  - id: connect_constant_width_inst
+    column: CONNECT_*
+    action: {check: constant_width}
+  - id: hiconnect_constant_width
+    column: HICONNECT_*
+    action: {check: constant_width}
+  - id: bbox_constant_width
+    column: BBOX
+    action: {check: constant_width}
+  - id: bbox_inputs
+    column: BBOX
+    when: {direction: input}
+    action: {allowed: ["-"]}
+    severity: warning
+    reason: input ports generally use '-' in BBOX
+
+  # ---- no authoritative grammar available: reported as Unverified, never passed (section 8-10, 12)
+  - id: iso_unverified
+    column: ISO
+    action: {unverified: "ISO grammar needs IOFILE_ISO_column_rule.xlsx (not available)"}
+  - id: dftwrap_unverified
+    column: DFTWrap
+    action: {unverified: "DFTWrap grammar needs R-CarGen5_DFT-Wrapper_rule.xlsx (not available)"}
+  - id: asynr_unverified
+    column: ASYNR
+    action: {unverified: "ASYNR grammar needs STAcheck_ASYNR_flow_UserGuide.pptx (not available)"}
+  - id: comm_unverified
+    column: COMM
+    action: {unverified: "COMM grammar is unverified (seen in some Gen5 headers)"}

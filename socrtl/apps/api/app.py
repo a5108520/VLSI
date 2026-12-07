@@ -146,7 +146,8 @@ class ConnectIn(BaseModel):
     host: str
     project: str                      # project.yaml path ON THE SERVER
     user: str = ""
-    socbuilder: str = "socbuilder"    # how SoC Builder is started there (a full path if it is not on PATH)
+    socbuilder: str = ""              # "" = nothing installed there: this app copies SoC Builder over; else an installed one
+    folder: str = ""                  # where the copy goes on the server ("" = ~/.socbuilder-server)
 
 
 class TunnelIn(BaseModel):
@@ -173,6 +174,19 @@ class RecipeRunIn(BaseModel):
     apply: bool = True                      # False: dry run (plan + validate the first runnable step only)
     skip_done: bool = True
     continue_on_error: bool = False
+
+
+class RecipeFileRunIn(RecipeRunIn):
+    path: str                               # a recipe .yaml anywhere (on the machine running the server)
+
+
+class RecipeFileIn(BaseModel):
+    path: str
+    overwrite: bool = False
+
+
+class RecipeSettingsIn(BaseModel):
+    auto_apply: bool                        # 'socbuilder recipe run NAME' applies without --yes
 
 
 class RecompileIn(BaseModel):
@@ -210,6 +224,7 @@ class Summary(BaseModel):
     issues: dict[str, int]
     version: str
     waived: int = 0
+    built_by_older: bool = False   # this snapshot was built by an older SoC Builder: Build & Check refreshes the results
 
 
 class OpenProjectIn(BaseModel):
@@ -278,6 +293,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                app_mode: bool = False) -> FastAPI:
     """``app_mode`` (``socbuilder app``): adds ``/api/app/*`` - open / create projects and browse the local disk. Only the
     desktop launcher sets it: it listens on 127.0.0.1 for its own user. ``serve`` never exposes these endpoints."""
+    import threading
+
+    from socrtl.buildinfo import code_fingerprint
+
+    # warm the code fingerprint (reads the package's sources: slow on a network install) so the first page does not wait
+    threading.Thread(target=code_fingerprint, name="code-fingerprint", daemon=True).start()
     app = FastAPI(title="SoC Builder API", version=socrtl.__version__,
                   description="Compiler-backed SoC query/check API over immutable design snapshots.")
     lock = RLock()
@@ -427,7 +448,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             counts={"instances": len(m.instances), "endpoints": len(m.endpoints),
                     "edges": len(m.edges), "findings": len(m.check_findings),
                     "errors": m.error_count, "warnings": m.warning_count},
-            issues=issues, version=socrtl.__version__, waived=len(wv["applied"].waived))
+            issues=issues, version=socrtl.__version__, waived=len(wv["applied"].waived), built_by_older=older(m.snapshot_id))
+
+    def older(sid: str) -> bool:
+        from socrtl.buildinfo import built_by_older
+
+        try:
+            with SnapshotStore(db()) as s:
+                return built_by_older(s, sid)
+        except Exception:  # noqa: BLE001 - informational only
+            return False
 
     @app.get("/api/hierarchy", tags=["query"])
     def hierarchy(root: str | None = None, depth: Annotated[int, Query(ge=0, le=64)] = 3,
@@ -1091,7 +1121,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         local_only(request)
         try:
-            return TUNNELS.connect(b.user.strip(), b.host.strip(), b.project, b.socbuilder)
+            return TUNNELS.connect(b.user.strip(), b.host.strip(), b.project, b.socbuilder, base=b.folder)
         except RemoteError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -1139,6 +1169,63 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         pf = recipe_project()
         return {"dir": RS.recipes_dir(pf).as_posix(), "recipes": RS.list_recipes(pf)}
+
+    # recipe files anywhere (a team folder, another project): read / browse the server machine's files, so only for a
+    # browser on that machine (a remote GUI reaches it through the SSH tunnel, i.e. as the server user)
+    @app.get("/api/recipe-files/browse", tags=["recipes"])
+    def recipe_files_browse(request: Request, path: str = "") -> dict[str, Any]:
+        """Sub-folders and .yaml files of ``path`` (default: the project folder); each file says if it is a recipe."""
+        from socrtl.services import recipe_service as RS
+
+        local_only(request)
+        try:
+            return RS.browse(path or recipe_project().parent)
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/api/recipe-files", tags=["recipes"])
+    def recipe_file_get(request: Request, path: str) -> dict[str, Any]:
+        """The recipe in the file ``path`` (``external``: not in this project's recipes/)."""
+        from socrtl.services import recipe_service as RS
+
+        local_only(request)
+        try:
+            return RS.load_file(path, recipe_project())
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/recipe-files/import", tags=["recipes"])
+    def recipe_file_import(b: RecipeFileIn, request: Request) -> dict[str, Any]:
+        """Copy the recipe file into this project's recipes/ (as it is)."""
+        from socrtl.services import recipe_service as RS
+
+        local_only(request)
+        try:
+            return RS.import_file(recipe_project(), b.path, overwrite=b.overwrite)
+        except RS.RecipeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/recipe-files/run", tags=["recipes"])
+    def recipe_file_run(b: RecipeFileRunIn, request: Request) -> dict[str, Any]:
+        """Replay the recipe in the file ``path`` (same as ``/api/recipes/{name}/run``)."""
+        from socrtl.services import recipe_service as RS
+
+        local_only(request)
+        try:
+            recipe = RS.load_file(b.path, recipe_project())
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return replay(recipe, b)
+
+    @app.post("/api/recipes/{name}/settings", tags=["recipes"])
+    def recipe_settings(name: str, b: RecipeSettingsIn) -> dict[str, Any]:
+        """Store ``auto_apply`` in the recipe file (for the next CLI runs; the GUI always asks Dry run / Run)."""
+        from socrtl.services import recipe_service as RS
+
+        try:
+            return RS.set_auto_apply(recipe_project(), name, b.auto_apply)
+        except RS.RecipeError as exc:
+            raise HTTPException(404 if "no recipe" in str(exc) else 422, str(exc)) from exc
 
     @app.get("/api/recipes/{name}", tags=["recipes"])
     def recipe_get(name: str) -> dict[str, Any]:
@@ -1188,16 +1275,24 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """Replay a recipe on the CURRENT design: each step is planned on the latest snapshot, validated in a temporary
         copy and (``apply``) applied + rebuilt before the next one; a step that is refused or fails stops the run.
         Each applied step is an ordinary change set (History, revert). Ends with a Build & Check checkpoint."""
+        from socrtl.services import recipe_service as RS
+
+        if RS.is_path(name):
+            raise HTTPException(404, "a recipe file is run with POST /api/recipe-files/run")
+        try:
+            recipe = RS.load(recipe_project(), name)
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return replay(recipe, b)
+
+    def replay(recipe: dict[str, Any], b: RecipeRunIn) -> dict[str, Any]:
         from dataclasses import asdict as _asdict
 
         from socrtl.services import recipe_service as RS
         from socrtl.services.transformation_service import Operation as _Op
         from pydantic import TypeAdapter as _TA
 
-        try:
-            recipe = RS.load(recipe_project(), name)
-        except RS.RecipeError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        name = recipe["name"]
         ta = _TA(_Op)
 
         def plan_step(ops: list[dict[str, Any]]):
@@ -1438,7 +1533,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             dbf = home / "design.db"
             compiled = False
             with lock:
-                if rebuild or not dbf.is_file():
+                if rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf):   # also after a tool update
                     try:
                         desktop.compile_into(project, dbf, say=lambda *_: None)
                     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:

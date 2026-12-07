@@ -1,0 +1,3 @@
+MODULE,PORT,INSTANCE_PATH,SOURCE_NET,IO_BOUNDARY,BOUNDARY_LEVEL,DESTINATION_HIERARCHY,DESTINATION_NET,REQUIRED_CONNECTION,REASON,TOP_ACTION_STATUS
+mercer,irq,gpu.gpc0.spu0.mercer0,irq_spu0,gpc0_to_gpu,4,gpu,irq_gpc0,propagate,BEYOND_HIHINET,Pending
+mercer,irq,gpu.gpc0.spu0.mercer0,irq_gpc0,gpu_to_soc,5,soc_top,gpu_irq,propagate,BEYOND_HIHINET,Pending

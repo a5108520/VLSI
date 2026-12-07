@@ -7,6 +7,14 @@ The zip is what users unpack and install from (install.sh / "Install SoC Builder
 (socrtl/apps/api/static), the installers, docs, the demo designs and the IP catalog used by the demo. Development-only
 material (GUI sources' node_modules, caches, databases, change sets) is left out. Checks before packing: the version
 is a calendar date, pyproject.toml agrees, the built GUI exists, and CHANGELOG.md has an entry for the version.
+
+The zip also carries server/socbuilder-server-runtime-linux-x86_64.tar (~70 MB): what File > Connect to Server copies to a
+Linux server that has nothing installed (socrtl/services/server_deploy.py). It is built once into dist/server/ (needs
+internet; reused by later releases: --rebuild-server-runtime to refresh it) or left out with --no-server-runtime (the app
+then builds it on first use, which needs internet on the user's computer).
+
+On Windows it also builds the self-contained app for users (tools/build_windows.py): dist/SoCBuilder-Setup-<version>.exe
+and dist/SoCBuilder-<version>-portable.zip (--no-windows to skip).
 """
 
 from __future__ import annotations
@@ -75,6 +83,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", metavar="YYYY.MM.DD", help="bump the version first")
     ap.add_argument("--no-wheel", action="store_true", help="only the zip")
+    ap.add_argument("--no-server-runtime", action="store_true", help="leave the Linux server runtime out of the zip")
+    ap.add_argument("--rebuild-server-runtime", action="store_true", help="download the Linux server runtime again")
+    ap.add_argument("--no-windows", action="store_true",
+                    help="skip the Windows Setup / portable zip (tools/build_windows.py, a few minutes)")
     a = ap.parse_args()
     if a.set:
         set_version(a.set)
@@ -92,12 +104,27 @@ def main() -> None:
     name = f"socbuilder-{v}"
     zpath = dist / f"{name}.zip"
     fs = files()
+    runtime = None
+    if not a.no_server_runtime:
+        sys.path.insert(0, str(ROOT))
+        from socrtl.services import server_deploy as SD
+
+        runtime = dist / "server" / SD.PACK_NAME
+        if a.rebuild_server_runtime or not runtime.is_file():
+            SD.build_runtime(runtime, say=lambda m: print(f"  server runtime: {m}"))
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in fs:
             z.write(f, f"{name}/{f.relative_to(ROOT).as_posix()}")
+        if runtime:
+            z.write(runtime, f"{name}/server/{runtime.name}", compress_type=zipfile.ZIP_STORED)   # already compressed
+            fs.append(runtime)
     digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
     (dist / f"{name}.zip.sha256").write_text(f"{digest}  {zpath.name}\n", encoding="utf-8")
     print(f"{zpath}  ({len(fs)} files, {zpath.stat().st_size / 1e6:.1f} MB)\nsha256 {digest}")
+    if not a.no_windows and sys.platform == "win32":
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_windows.py")])
+        if r.returncode:
+            sys.exit("the Windows Setup was not built (the zip is complete)")
     if not a.no_wheel:
         import importlib.util
 

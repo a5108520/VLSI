@@ -1,0 +1,83 @@
+# EXAMPLE ONLY - not an official Renesas rule. Values from the X5H GPU guidance as recorded in docs/RENESAS_IO_RULES.md
+# (sections 4, 6, 7, 8, 9, 10). The signal-class port patterns below are ILLUSTRATIVE: adapt them to your RTL naming.
+# Every value is a proposal that needs review (requires_review: true). Load it in IO Studio > Rules, or copy and edit.
+ruleset:
+  id: x5h_gpu_example
+  version: 1
+  level: project
+  project: X5H GPU (example)
+  description: X5H GPU example values from Auto-IO-Guidance.xlsx as summarised in RENESAS_IO_RULES.md - review every value
+
+rules:
+  # ---- section 6: PHASE / ACTIV defaults (X5H default r / P; async '-' ; input clock ACTIV '-')
+  - {id: phase_default, column: PHASE, action: {set_if_empty: r}, requires_review: true, reason: "X5H default rising"}
+  - {id: activ_default, column: ACTIV, action: {set_if_empty: P}, requires_review: true, reason: "X5H default positive"}
+  - id: activ_input_clock
+    column: ACTIV
+    when: {attr: INCLK}
+    action: {propose: "-"}
+    requires_review: true
+    reason: X5H uses '-' for input clocks
+  - id: clock_async_reset
+    column: CLOCK
+    when: {port_regex: '(?i)(rst|reset).*_n$|^aprst|apreset'}
+    action: {propose: async}
+    requires_review: true
+    reason: "async reset -> CLOCK async (illustrative pattern)"
+  - id: phase_async
+    column: PHASE
+    when: {columns: {CLOCK: async}}
+    action: {propose: "-"}
+    requires_review: true
+    reason: X5H uses '-' for async
+  - id: synt_start
+    column: SYNT
+    action: {set_if_empty: "40"}
+    requires_review: true
+    reason: "IMG SDC based SYNT = 100 - 60 = 40 (%) as a starting value for certain paths"
+
+  # ---- section 7: BBOX
+  - id: bbox_output_zero
+    column: BBOX
+    when: {direction: output}
+    action: {derive: "{width}'h0"}
+    requires_review: true
+    reason: general output -> zero of the port width
+  - id: bbox_input_dash
+    column: BBOX
+    when: {direction: input}
+    action: {set_if_empty: "-"}
+  - id: bbox_axi_ready
+    column: BBOX
+    when: {direction: output, port_regex: '(?i)ready$'}
+    action: {propose: "1'b1"}
+    requires_review: true
+    reason: AXI ready -> 1'b1 (illustrative pattern)
+  - id: bbox_irq8
+    column: BBOX
+    when: {direction: output, port_regex: '(?i)(irq|int)', width: 8}
+    action: {propose: "8'hFF"}
+    requires_review: true
+    reason: "X5H interrupt [7:0] -> 8'hFF (SHURA differs: 8'h00)"
+
+  # ---- section 8: ISO examples (grammar unverified)
+  - {id: iso_ready, column: ISO, when: {port_regex: '(?i)(ready|ack)$'}, action: {propose: H}, requires_review: true}
+  - {id: iso_valid, column: ISO, when: {port_regex: '(?i)valid$'}, action: {propose: L}, requires_review: true}
+  - {id: iso_irq, column: ISO, when: {port_regex: '(?i)(irq|int)'}, action: {propose: H}, requires_review: true,
+     reason: "X5H negative interrupt -> H"}
+
+  # ---- section 9: DFTWrap examples (grammar unverified)
+  - {id: dft_ready, column: DFTWrap, when: {port_regex: '(?i)(ready|ack)$'}, action: {propose: Y1}, requires_review: true}
+  - {id: dft_valid, column: DFTWrap, when: {port_regex: '(?i)valid$'}, action: {propose: "Y0:axi"}, requires_review: true}
+
+  # ---- section 10: ASYNR examples (grammar unverified)
+  - {id: asynr_irq, column: ASYNR, when: {port_regex: '(?i)(irq|int)'}, action: {propose: "GR({})"}, requires_review: true}
+  - {id: asynr_test, column: ASYNR, when: {port_regex: '(?i)^(tpien|scan_mode|test_mode|lbist_mode|mbist_mode)$'},
+     action: {propose: "DC0(s:user_mode)"}, requires_review: true}
+
+  # ---- section 4: UPMOD for AXI when it leaves the hierarchy
+  - id: upmod_axi
+    column: UPMOD
+    when: {port_regex: '(?i)axi', upto: "2"}
+    action: {propose: bus}
+    requires_review: true

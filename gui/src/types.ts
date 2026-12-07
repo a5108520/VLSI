@@ -11,6 +11,7 @@ export interface Summary {
   issues: Record<string, number>;
   waived?: number;
   version: string;
+  built_by_older?: boolean;   // built by an older SoC Builder: Build & Check refreshes the results
 }
 
 export interface HierarchyRow {

@@ -148,7 +148,7 @@ RUN_SSH = textwrap.dedent('''
     try:
         sys.exit(subprocess.call(words))          # stdin is inherited: closing it stops the server
     except FileNotFoundError:
-        sys.stderr.write(f"bash: {words[0]}: command not found\n"); sys.exit(127)
+        sys.stderr.write(f"bash: {words[0]}: command not found\\n"); sys.exit(127)
 ''')
 
 
@@ -190,7 +190,7 @@ def _connect_local(t, loc: str, f):
     old = RS.PROJECT
     RS.PROJECT = re.compile(r"^.+\.ya?ml$")
     try:
-        return t.connect("me", "farhost", loc, wait_s=240, ssh=[sys.executable, str(f)])
+        return t.connect("me", "farhost", loc, socbuilder="socbuilder", wait_s=240, ssh=[sys.executable, str(f)])
     finally:
         RS.PROJECT = old
 
@@ -201,3 +201,152 @@ def test_one_click_connect_explains_a_missing_install(tmp_path):
     r = Tunnels().connect("me", "farhost", "/proj/soc/project.yaml", socbuilder="/nowhere/socbuilder", wait_s=15,
                           ssh=[sys.executable, str(f)])
     assert r["state"] == "failed" and "not installed" in r["message"] and "Advanced" in r["message"], r
+
+
+# a stand-in "ssh" for the nothing-installed connect: runs the remote command with a POSIX sh on this machine (Git Bash on
+# Windows) exactly like a login shell would, logs it, forwards -L like ssh
+SH_SSH = textwrap.dedent('''
+    import os, socket, subprocess, sys, threading
+    args = sys.argv[1:]
+    cmd = args[-1]
+    with open(os.environ["FAKE_SSH_LOG"], "a") as log:
+        log.write(cmd.splitlines()[0] + "\\n")
+    def pipe(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d: break
+                b.sendall(d)
+        except OSError: pass
+        finally:
+            for s in (a, b):
+                try: s.close()
+                except OSError: pass
+    if "-L" in args:
+        lp, _, rp = args[args.index("-L") + 1].split(":")
+        def forward():
+            srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", int(lp))); srv.listen(16)
+            while True:
+                c, _ = srv.accept()
+                try: r = socket.create_connection(("127.0.0.1", int(rp)))
+                except OSError: c.close(); continue
+                threading.Thread(target=pipe, args=(c, r), daemon=True).start()
+                threading.Thread(target=pipe, args=(r, c), daemon=True).start()
+        threading.Thread(target=forward, daemon=True).start()
+    sh = os.environ["FAKE_SH"]
+    sys.exit(subprocess.call([sh, "-s"] if cmd == "sh -s" else [sh, "-c", cmd]))
+''')
+
+
+def _sh_path(p) -> str:
+    s = str(p).replace("\\", "/")
+    return f"/{s[0].lower()}{s[2:]}" if len(s) > 1 and s[1] == ":" else s
+
+
+def _fake_runtime(path, python: str) -> None:
+    """A runtime pack whose python3 is this machine's interpreter (the real one is a Linux CPython)."""
+    import io
+    import tarfile
+
+    def add(tf, name, data: bytes, mode=0o644):
+        ti = tarfile.TarInfo(name)
+        ti.size, ti.mode = len(data), mode
+        tf.addfile(ti, io.BytesIO(data))
+    inner = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="w:gz") as tf:
+        add(tf, "python/bin/python3", f'#!/bin/sh\nexec "{python}" "$@"\n'.encode(), 0o755)
+    with tarfile.open(path, "w") as tf:
+        add(tf, "RUNTIME_ID", b"rtfake000001\n")
+        add(tf, "requirements.txt", b"")
+        add(tf, "python.tar.gz", inner.getvalue())
+
+
+def test_connect_with_nothing_installed_copies_soc_builder_once_and_after_an_update(design, tmp_path, monkeypatch):
+    import os
+    import re
+    import shutil
+    import time
+    from pathlib import Path
+
+    from socrtl.services import remote_service as RSV
+    from socrtl.services import server_deploy as SD
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("needs a POSIX sh (Git Bash on Windows)")
+    root = design("soc_v1")
+    f = tmp_path / "sh_ssh.py"
+    f.write_text(SH_SSH)
+    log = tmp_path / "ssh.log"
+    log.write_text("")
+    pack = tmp_path / "runtime.tar"
+    _fake_runtime(pack, _sh_path(sys.executable))
+    monkeypatch.setenv("FAKE_SH", sh)
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "server_home"))
+    monkeypatch.delenv("PYTHONPATH", raising=False)            # the copied code must be the one that runs
+    real_probe = SD.probe_script
+    monkeypatch.setattr(SD, "probe_script", lambda *a: real_probe(*a).replace("$(uname -s)", "Linux")
+                        .replace("$(uname -m)", "x86_64").replace("ldd --version", "echo 'ldd (GNU libc) 2.28'"))
+    monkeypatch.setattr(RSV, "PROJECT", re.compile(r"^.+\.ya?ml$"))
+    base = _sh_path(tmp_path / "srv")
+    loc = str((root / "project.yaml").resolve()).replace("\\", "/")
+    t = Tunnels()
+
+    def connect():
+        log.write_text("")
+        r = t.connect("me", "farhost", loc, wait_s=0, ssh=[sys.executable, str(f)], base=base, runtime=str(pack))
+        for _ in range(600):
+            x = next(y for y in t.list() if y["id"] == r["id"])
+            if x["state"] != "starting":
+                return x, log.read_text().splitlines()
+            time.sleep(0.5)
+        raise AssertionError(f"still starting: {x}")
+
+    r, cmds = connect()
+    assert r["state"] == "open" and r["deployed"], r["message"]
+    assert any(c.endswith(".part") and "/rt-rtfake000001" in c for c in cmds)          # the runtime was copied
+    assert any(c.endswith(".part") and "/code-" in c for c in cmds)                    # and the code
+    srv = tmp_path / "srv"
+    code = next(srv.glob("code-*"))
+    assert (code / "socrtl" / "apps" / "api" / "static" / "index.html").is_file()   # the GUI travels with it
+    assert not (code / "socrtl" / "tests").exists()
+    assert "/socbuilder-rtfake000001 app " in r["command"]
+    assert check(r["url"])["project"] == "soc_v1"
+    t.close(r["id"])
+
+    r2, cmds2 = connect()                                                               # again: nothing copied
+    assert r2["state"] == "open", r2["message"]
+    assert not any(c.endswith(".part") for c in cmds2), cmds2
+    t.close(r2["id"])
+
+    monkeypatch.setattr(SD, "code_id", lambda: "newversion01")                          # this app was updated
+    r3, cmds3 = connect()
+    assert r3["state"] == "open", r3["message"]
+    parts = [c for c in cmds3 if c.endswith(".part")]
+    assert len(parts) == 1 and "/code-newversion01" in parts[0], cmds3                  # only the code, not the runtime
+    t.close(r3["id"])
+    assert (srv / "rt-rtfake000001" / "OK").is_file() and not list(srv.glob("*.tmp"))
+
+    # no runtime pack here and no internet: said plainly
+    monkeypatch.setattr(SD, "find_runtime", lambda: None)
+    monkeypatch.setattr(SD, "build_runtime", lambda **k: (_ for _ in ()).throw(OSError("offline")))
+    bad = t.connect("me", "farhost", loc, wait_s=10, ssh=[sys.executable, str(f)], base=base)
+    assert bad["state"] == "failed" and "internet" in bad["message"], bad
+    with pytest.raises(RemoteError, match="folder on the server"):
+        t.connect("me", "farhost", loc, ssh=["x"], base="~/a b;rm")
+    _ = os
+
+
+def test_server_deploy_scripts_need_nothing_from_the_server(tmp_path, monkeypatch):
+    from socrtl.services import server_deploy as SD
+
+    assert SD.parse_glibc("SB_GLIBC=2.17\n") == (2, 17)
+    rt = SD.install_runtime_script("~/.sb", "r1")
+    assert "--library-path" in rt and "--argv0" in rt and "SB_LIBC server" in rt     # own C runtime, fallback to the server's
+    assert set(SD.GLIBC_FILES["libc6"]) >= {"ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6"}
+    assert SD._deb_data(b"!<arch>\n" + b"data.tar.xz/    " + b" " * 32 + b"3         " + b"`\n" + b"abc") == ("xz", b"abc")
+    assert SD.sh_base("~/.socbuilder-server") == "$HOME/.socbuilder-server"
+    assert SD.upload_command("~/.sb", "x.part") == "mkdir -p ~/.sb/tmp && cat > ~/.sb/tmp/x.part"   # no quotes: csh too
+    assert len(SD.code_id()) == 12

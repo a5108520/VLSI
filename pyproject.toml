@@ -33,7 +33,8 @@ socbuilder = "socrtl.apps.cli.main:app"  # product name; same CLI
 include = ["socrtl*"]
 
 [tool.setuptools.package-data]
-socrtl = ["schemas/*.json", "model/persistence/*.sql", "apps/api/static/*", "apps/api/static/assets/*", "assets/*"]
+socrtl = ["schemas/*.json", "model/persistence/*.sql", "apps/api/static/*", "apps/api/static/assets/*", "assets/*",
+           "iostudio/docs/*.md", "iostudio/rulesets/*.yaml", "iostudio/rulesets/examples/*.yaml", "iostudio/examples/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["socrtl/tests"]

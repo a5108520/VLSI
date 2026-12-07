@@ -13,9 +13,15 @@ type Snap = { snapshot_id: string; status: string; created_at: string };
 type Act = { action: string; tie: string };
 type Viewer = { title: string; text: string } | null;
 
-const ACTIONS: [string, string][] = [["EXPOSE_AS_PORT", "Expose"], ["EXPLICIT_TIE", "Tie"], ["EXCLUDE", "Exclude"]];
+const ACTIONS: [string, string][] = [["EXPOSE_AS_PORT", "Make it a port"], ["EXPLICIT_TIE", "Tie to a constant"], ["EXCLUDE", "Leave out"]];
+const DIRECTION: Record<string, string> = { INBOUND: "into the blocks", OUTBOUND: "out of the blocks", INTERNAL: "between them", BIDIRECTIONAL: "both ways" };
+/** A design version as people read it: its build date / time (the id stays in the tooltip). */
+const when = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
+  return isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const KIND_LABEL: Record<string, string> = { clock: "Clock", reset: "Reset", interrupt: "IRQ", dft: "DFT", interface: "Bus (interface)", signal: "Signal" };
 const STATUS_CLASS: Record<string, string> = { M: "st-m", A: "st-a", D: "st-d" };
+
+const REVIEW = "Signals at the edge of the blocks";
 
 function errText(e: unknown): string { return e instanceof Error ? e.message : String(e); }
 
@@ -177,35 +183,36 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }
 
   const statusLine3 = (() => {
     if (e3) return { cls: "bad", text: e3 };
-    if (!r3) return { cls: "idle", text: "Select roots" };
+    if (!r3) return { cls: "idle", text: "Pick the blocks (in 2.)" };
     const p = r3.plan;
-    if (p.blockers?.length) return { cls: "warn", text: `Wrapper draft • ${p.blockers[0]}` };
-    if (validatedKey === key3() && r3.validation) return r3.validation.passed ? { cls: "ok", text: "Validated • ready to export" } : { cls: "bad", text: "Validation FAILED" };
-    return { cls: "warn", text: "Wrapper draft • validation pending" };
+    if (p.blockers?.length) return { cls: "warn", text: `Draft • ${p.blockers[0]}` };
+    if (validatedKey === key3() && r3.validation) return r3.validation.passed ? { cls: "ok", text: "Checked: it builds • ready to export" } : { cls: "bad", text: "Check FAILED: it does not build" };
+    return { cls: "warn", text: "Draft • not checked yet" };
   })();
 
   const validated3 = validatedKey === key3() && !!r3?.validation?.passed;
 
   const steps = (v: Val | null) => {
     const st = (ok: boolean | null | undefined, status?: string) => status === "OK" || ok === true ? "Passed" : ok === false || status === "FAILED" ? "Failed" : "Not run";
+    // [test id, what it means, result]
     return [
-      ["Files & hashes", v ? st(v.all_files_present && v.hashes_match) : "Not run"],
-      ["Compile", v ? st(null, v.compile_status) : "Not run"],
-      ["Elaborate", v ? st(null, v.elaborate_status) : "Not run"],
-      ["Hierarchy preserved", v ? (v.selected_hierarchy_preserved === null ? "Not run" : st(v.selected_hierarchy_preserved)) : "Not run"],
-      ["Unresolved dependencies", v ? (v.unresolved_dependencies === 0 ? "Passed" : "Failed") : "Not run"],
-      ["Functional equivalence", "Not run"],
+      ["files-hashes", "All files copied, unchanged", v ? st(v.all_files_present && v.hashes_match) : "Not run"],
+      ["compile", "It compiles", v ? st(null, v.compile_status) : "Not run"],
+      ["elaborate", "The top builds (elaborates)", v ? st(null, v.elaborate_status) : "Not run"],
+      ["hierarchy-preserved", "Same hierarchy as the design", v ? (v.selected_hierarchy_preserved === null ? "Not run" : st(v.selected_hierarchy_preserved)) : "Not run"],
+      ["unresolved-dependencies", "No missing files or modules", v ? (v.unresolved_dependencies === 0 ? "Passed" : "Failed") : "Not run"],
+      ["functional-equivalence", "Same behaviour (needs simulation: not checked)", "Not run"],
     ];
   };
 
   const explain = () => {
     const row = selRow === null ? null : fl?.rows[selRow];
-    if (!row) { setViewer({ title: "Explain dependency", text: "Select a file in the table first." }); return; }
-    setViewer({ title: `Why is ${row.path} included?`, text: row.chain.map((c, i) => `${"  ".repeat(i)}${i ? "└ " : ""}${c}`).join("\n") });
+    if (!row) { setViewer({ title: "Why is this file needed?", text: "Click a file in the table first." }); return; }
+    setViewer({ title: `Why is ${row.path} needed?`, text: row.chain.map((c, i) => `${"  ".repeat(i)}${i ? "└ " : ""}${c}`).join("\n") });
   };
 
   const saveSet = () => {
-    const name = window.prompt("Save the selection roots as set:", "");
+    const name = window.prompt("Save these blocks as a selection named:", "");
     if (!name) return;
     api.saveSet(name, roots).then(() => api.selectionSets().then(setSets)).catch((e) => setE2(errText(e)));
   };
@@ -216,13 +223,13 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }
   const planWarn = (p: Plan | null) => (p?.warnings ?? []) as string[];
 
   return (
-    <div className="xw" data-testid="export-workspace" role="dialog" aria-label="RTL Export and Filelist Generation">
+    <div className="xw" data-testid="export-workspace" role="dialog" aria-label="Export and filelists">
       <div className="xw-title">
-        <b>SoC Builder — RTL Export &amp; Filelist Generation</b>
-        <span className="muted">Project snapshot</span>
+        <b>Export &amp; filelists</b>
+        <span className="muted" title="Which build of the design to export (Build & Check makes one)">Design version</span>
         <select data-testid="xw-source" value={source} onChange={(e) => setSource(e.target.value)}>
           {snaps.length === 0 && <option value={source}>{source}</option>}
-          {snaps.map((s) => <option key={s.snapshot_id} value={s.snapshot_id}>{s.snapshot_id}{s.snapshot_id === defaultSnapshot ? " (current)" : ""}</option>)}
+          {snaps.map((s) => <option key={s.snapshot_id} value={s.snapshot_id} title={s.snapshot_id}>{when(s.created_at)}{s.snapshot_id === defaultSnapshot ? " (current)" : ""}</option>)}
         </select>
         <button className="right" data-testid="xw-close" onClick={onClose}>Close ✕</button>
       </div>
@@ -230,115 +237,125 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }
       <div className="xw-grid">
         {/* ============================================================ 1 */}
         <section className="xp" data-testid="xp-1">
-          <h3><span>1.</span> Export modified RTL <small>Create a package with changed files from this snapshot.</small></h3>
-          <div className="xrow"><label>Source:</label><select value={source} onChange={(e) => setSource(e.target.value)}>
-            {snaps.map((s) => <option key={s.snapshot_id} value={s.snapshot_id}>Candidate {s.snapshot_id}</option>)}</select></div>
-          <div className="xrow"><label>Compared with:</label>
-            <select data-testid="x1-baseline" value={baseline} disabled={mode1 !== "CHANGED"} onChange={(e) => setBaseline(e.target.value)}>
-              {snaps.filter((s) => s.snapshot_id !== source).length === 0 && <option value="">(no earlier snapshot)</option>}
-              {snaps.filter((s) => s.snapshot_id !== source).map((s) => <option key={s.snapshot_id} value={s.snapshot_id}>Baseline {s.snapshot_id}</option>)}
-            </select></div>
-          <div className="xrow"><label>Baseline tree:</label>
-            <input data-testid="x1-basedir" value={baselineDir} disabled={mode1 !== "CHANGED"} placeholder="optional: folder with the baseline RTL (needed for changes.patch)"
-                   onChange={(e) => setBaselineDir(e.target.value)} /></div>
-          <div className="xrow"><label>Output:</label><input data-testid="x1-out" value={out1} onChange={(e) => setOut1(e.target.value)} /></div>
-          <div className="xrow"><label>Export mode:</label>
+          <h3><span>1.</span> Export files <small>Copy design files into a folder: only what changed, the selected blocks, or everything.</small></h3>
+          <div className="xrow"><label>What to export:</label>
             <span className="radios" data-testid="x1-mode">
-              {([["CHANGED", "Changed"], ["SELECTION", "Selected"], ["STANDALONE", "Standalone"], ["FULL", "Full"]] as const).map(([v, t]) => (
+              {([["CHANGED", "Only changed files"], ["SELECTION", "Selected blocks"], ["STANDALONE", "Selected blocks + new top"], ["FULL", "Whole design"]] as const).map(([v, t]) => (
                 <label key={v} className="radio"><input type="radio" name="x1mode" checked={mode1 === v} onChange={() => setMode1(v)} data-testid={`x1-mode-${v}`} /> {t}</label>))}
             </span></div>
-          <label className="chk"><input type="checkbox" checked={patch} onChange={(e) => setPatch(e.target.checked)} /> Include patch (RTL diff and metadata)</label>
-          <label className="chk"><input type="checkbox" checked={prov} onChange={(e) => setProv(e.target.checked)} /> Include provenance (snapshot info, tool version, command log)</label>
-          {mode1 === "CHANGED" && <div className="xnote warn" data-testid="x1-banner"><b>Changed-only package requires baseline {baseline || "…"}. Not standalone.</b><br />
-            Use standalone or full export to create a self-contained package.</div>}
-          {(mode1 === "SELECTION" || mode1 === "STANDALONE") && !roots.length && <div className="xnote warn">Add selection roots in panel 2.</div>}
+          <div className="xrow"><label>Version:</label><select value={source} onChange={(e) => setSource(e.target.value)}>
+            {snaps.map((s) => <option key={s.snapshot_id} value={s.snapshot_id} title={s.snapshot_id}>{when(s.created_at)}</option>)}</select></div>
+          {mode1 === "CHANGED" && <>
+            <div className="xrow"><label>Changed since:</label>
+              <select data-testid="x1-baseline" value={baseline} onChange={(e) => setBaseline(e.target.value)}>
+                {snaps.filter((s) => s.snapshot_id !== source).length === 0 && <option value="">(no earlier version)</option>}
+                {snaps.filter((s) => s.snapshot_id !== source).map((s) => <option key={s.snapshot_id} value={s.snapshot_id} title={s.snapshot_id}>{when(s.created_at)}</option>)}
+              </select></div>
+            <div className="xrow"><label>Original files:</label>
+              <input data-testid="x1-basedir" value={baselineDir} placeholder="optional: folder with the original RTL (to also write a .patch)"
+                     onChange={(e) => setBaselineDir(e.target.value)} /></div>
+          </>}
+          <div className="xrow"><label>Save to folder:</label><input data-testid="x1-out" value={out1} onChange={(e) => setOut1(e.target.value)} /></div>
+          <label className="chk"><input type="checkbox" checked={patch} onChange={(e) => setPatch(e.target.checked)} /> Add a patch file (the diff of the changes)</label>
+          <label className="chk"><input type="checkbox" checked={prov} onChange={(e) => setProv(e.target.checked)} /> Add a record of how it was made (version, tool, commands)</label>
+          {mode1 === "CHANGED" && <div className="xnote warn" data-testid="x1-banner"><b>Only the changed files: they need the original design ({baseline ? when(snaps.find((s) => s.snapshot_id === baseline)?.created_at ?? baseline) : "…"}) to build. Not standalone.</b><br />
+            For a folder that builds on its own, choose <i>Selected blocks + new top</i> or <i>Whole design</i>.</div>}
+          {(mode1 === "SELECTION" || mode1 === "STANDALONE") && !roots.length && <div className="xnote warn">Pick the blocks first (in 2. Filelist).</div>}
           {e1 && <div className="err" data-testid="x1-error">{e1}</div>}
           {r1 && planWarn(r1.plan).filter((w) => mode1 !== "CHANGED" || !w.includes("NOT standalone")).map((w, i) => <div key={i} className="xnote warn" data-testid={`x1-warning-${i}`}>{w}</div>)}
           {r1?.plan?.blockers?.map((b: string, i: number) => <div key={i} className="err" data-testid={`x1-blocker-${i}`}>BLOCKED: {b}</div>)}
-          <div className="xtable-title">Files to be included (preview){r1 && <span className="muted"> — {r1.plan.items.length} items, status {r1.plan.status}</span>}</div>
+          <div className="xtable-title">Files that will be written (preview){r1 && <span className="muted"> — {r1.plan.items.length} files, {r1.plan.status.toLowerCase()}</span>}</div>
           <div className="xtable" data-testid="x1-files">
             <table className="grid"><thead><tr><th style={{ width: 54 }}>Status</th><th>File</th><th>Path</th></tr></thead>
               <tbody>{(r1?.plan?.items ?? []).map((i: any, k: number) => (
                 <tr key={k} data-testid={`x1-item-${k}`}>
                   <td><span className={`st ${STATUS_CLASS[i.status ?? ""] ?? "st-c"}`}>{i.status ?? (i.action === "GENERATE" ? "G" : "C")}</span></td>
                   <td>{i.output_path.split("/").pop()}</td><td><code>{i.output_path}</code></td></tr>))}
-                {!r1 && <tr><td colSpan={3} className="muted">Press Preview.</td></tr>}</tbody></table>
+                {!r1 && <tr><td colSpan={3} className="muted">Click Preview to see the files.</td></tr>}</tbody></table>
           </div>
           <div className="xfoot">
-            <span className="muted">ⓘ Original project unchanged. Files are exported to the specified output directory.</span>
+            <span className="muted">ⓘ Your project is not changed: everything goes into the folder above. Export checks that the copy builds.</span>
             <button data-testid="x1-preview" disabled={!!busy} onClick={() => run("p1", () => api.exportPlan(body1()), (r) => { setR1(r); }, setE1)}>Preview</button>
             <button className="primary" data-testid="x1-export" disabled={!!busy || !r1 || r1.plan.status === "BLOCKED" || !out1}
                     onClick={() => run("e1", () => api.exportRun(body1()), (r) => { setR1(r); }, setE1)}>Export…</button>
           </div>
           {r1?.validation && <div className={`xnote ${r1.validation.passed ? "ok" : "bad"}`} data-testid="x1-result">
-            Export {r1.plan.status}: {r1.validation.passed ? "validated" : "validation FAILED"} → <code>{r1.plan.request.output_directory}</code></div>}
+            Export {r1.plan.status.toLowerCase()}: {r1.validation.passed ? "validated (it builds)" : "validation FAILED (it does not build)"} → <code>{r1.plan.request.output_directory}</code></div>}
         </section>
 
         {/* ============================================================ 2 */}
         <section className="xp" data-testid="xp-2">
-          <h3><span>2.</span> Generate filelist from selection <small>Create a compilation filelist from selected hierarchy blocks.</small></h3>
+          <h3><span>2.</span> Filelist for selected blocks <small>A .f file (VCS / Xcelium) with only what the chosen blocks need.</small></h3>
           <div className="xsplit">
             <div>
-              <div className="xlabel">Selection roots:</div>
+              <div className="xlabel">Blocks (instance paths):</div>
               <div className="xlist" data-testid="x2-roots">
                 {roots.map((r) => <div key={r} data-testid={`x2-root-${r}`} className={`xli ${pickRoot === r ? "sel" : ""}`} onClick={() => setPickRoot(r)}>{r}</div>)}
-                {!roots.length && <div className="muted xli">No roots yet.</div>}
+                {!roots.length && <div className="muted xli">No blocks yet: type an instance below and click Add.</div>}
               </div>
               <div className="xrow">
                 <input data-testid="x2-add-input" list="xw-paths" value={adding} placeholder="soc_top.u_gpu" onChange={(e) => setAdding(e.target.value)}
                        onKeyDown={(e) => { if (e.key === "Enter") addRoot(); }} />
                 <datalist id="xw-paths">{paths.map((p) => <option key={p} value={p} />)}</datalist>
-                <button data-testid="x2-add" onClick={addRoot}>Add…</button>
+                <button data-testid="x2-add" onClick={addRoot}>Add</button>
                 <button data-testid="x2-remove" disabled={!pickRoot} onClick={removeRoot}>Remove</button>
               </div>
-              <div className="xrow"><label>Saved set:</label>
+              <div className="xrow"><label>Saved selection:</label>
                 <select data-testid="x2-sets" value="" onChange={(e) => { const s = sets.find((x) => x.name === e.target.value); if (s) { setRoots(s.entries); setReviewed(false); } }}>
                   <option value="">load…</option>{sets.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}</select>
                 <button data-testid="x2-saveset" disabled={!roots.length} onClick={saveSet}>Save…</button></div>
             </div>
             <div>
-              <div className="xnote info" data-testid="x2-hint">ⓘ {roots.length > 1 ? "Several roots: a generated wrapper is needed for a standalone top." : "No standalone top selected"}</div>
-              <div className="xrow"><label>Target build format:</label>
+              <div className="xnote info" data-testid="x2-hint">ⓘ {roots.length > 1 ? "Several blocks: there is no single top (3. can generate one)." : roots.length ? "One block: it is the top of the filelist." : "Add one or more blocks."}</div>
+              <div className="xrow"><label>Format:</label>
                 <select data-testid="x2-format" value={fmt} onChange={(e) => setFmt(e.target.value)}>
-                  <option value="F_FILELIST">VCS / xrun / Slang (.f)</option><option value="YAML">SoC Builder project.yaml</option></select></div>
-              <div className="xrow"><label>Dependency closure:</label>
-                <select data-testid="x2-closure" value={closure} onChange={(e) => setClosure(e.target.value)}>
-                  <option value="DEFINITION">Definitions only</option><option value="ELABORATED">Elaborated hierarchy</option>
-                  <option value="COMPILATION">Compilation dependencies</option><option value="STANDALONE">Standalone (strict)</option></select></div>
+                  <option value="F_FILELIST">.f for VCS / Xcelium / Slang</option><option value="YAML">SoC Builder project.yaml</option></select></div>
+              <div className="xrow"><label>Include:</label>
+                <select data-testid="x2-closure" value={closure} onChange={(e) => setClosure(e.target.value)}
+                        title="How far to follow what the blocks use">
+                  <option value="DEFINITION">Only the blocks' own files</option><option value="ELABORATED">Their files + everything instantiated below</option>
+                  <option value="COMPILATION">Everything needed to compile them (recommended)</option><option value="STANDALONE">Everything, strictly self-contained</option></select></div>
             </div>
           </div>
           {e2 && <div className="err" data-testid="x2-error">{e2}</div>}
-          <div className="xtable-title">Resolved filelist (preview)</div>
+          <div className="xtable-title">Files in the filelist</div>
           <div className="xtable" data-testid="x2-table">
-            <table className="grid"><thead><tr><th>File</th><th>Why included</th></tr></thead>
+            <table className="grid"><thead><tr><th>File</th><th>Needed by</th></tr></thead>
               <tbody>{(fl?.rows ?? []).map((r, k) => (
                 <tr key={k} data-testid={`x2-row-${k}`} className={selRow === k ? "sel" : ""} onClick={() => setSelRow(k)}>
                   <td>{r.path.split("/").pop()}{r.kind === "header" && <span className="muted"> (header)</span>}</td><td>{r.chain[r.chain.length - 2] ?? r.reason}</td></tr>))}
-                {!fl && !e2 && <tr><td colSpan={2} className="muted">Add a selection root.</td></tr>}</tbody></table>
+                {!fl && !e2 && <tr><td colSpan={2} className="muted">Add a block.</td></tr>}</tbody></table>
           </div>
-          <div className="xsum" data-testid="x2-summary"><b>Summary:</b> {fl ? `${fl.plan.compilation_units.length} sources, ${fl.plan.effective_top ? `top ${fl.plan.effective_top}` : "no single top (a filelist of several roots)"}, ${fl.rows.filter((r) => r.kind === "header").length} header(s) copied, not compiled as source units.` : "—"}
-            {fl && fl.unresolved.length > 0 && <span className="err" data-testid="x2-unresolved"> {fl.unresolved.length} unresolved dependenc(y/ies)</span>}
+          <div className="xsum" data-testid="x2-summary"><b>Summary:</b> {fl ? `${fl.plan.compilation_units.length} source files, ${fl.plan.effective_top ? `top ${fl.plan.effective_top}` : "no single top (several blocks)"}, ${fl.rows.filter((r) => r.kind === "header").length} include file(s) (found through +incdir, not compiled on their own).` : "—"}
+            {fl && fl.unresolved.length > 0 && <span className="err" data-testid="x2-unresolved"> {fl.unresolved.length} missing file(s) / module(s)</span>}
             {fl?.plan.blockers?.length ? <span className="err"> {fl.plan.blockers[0]}</span> : null}</div>
-          <div className="xfoot"><span className="muted">ⓘ Preserve compilation-unit boundaries and configuration.</span>
-            <button data-testid="x2-explain" disabled={flPending} onClick={explain}>Explain dependency…</button>
-            <button className="primary" data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist preview", text: fl?.text ?? "" })}>Preview filelist…</button></div>
+          <div className="xfoot"><span className="muted">ⓘ Defines, include folders and compile order are kept as in the project.</span>
+            <button data-testid="x2-explain" disabled={flPending} onClick={explain} title="Click a file in the table, then this">Why is this file needed?…</button>
+            <button className="primary" data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist", text: fl?.text ?? "" })}>Show filelist…</button></div>
         </section>
 
         {/* ============================================================ 3 */}
         <section className="xp" data-testid="xp-3">
-          <h3><span>3.</span> Standalone subsystem export <small>Create a self-contained export with generated top and explicit interfaces.</small></h3>
+          <h3><span>3.</span> Take blocks out as a separate design <small>e.g. give one subsystem to another team, or simulate it alone</small></h3>
+          <div className="muted small" data-testid="x3-help" style={{ margin: "0 0 6px" }}>
+            Copies the blocks you picked in 2. (with every file they need) into a new folder and writes a <b>new top module</b> that
+            instantiates them, so that folder compiles <b>without the rest of the SoC</b>. Inside the SoC these blocks get some inputs
+            from outside (clocks, resets, buses, interrupts); the table below lists them and you decide each one:
+            <i> Make it a port</i> of the new top (usual for clocks / resets / buses), <i>Tie to a constant</i> (e.g. a test-mode input
+            tied to 0), or <i>Leave out</i>. Then <b>Review signals…</b> → <b>Check it builds</b> → <b>Export…</b>.
+            Your design is not changed.</div>
           <div className="xsplit">
             <div>
-              <div className="xrow"><label>Export target:</label><input readOnly data-testid="x3-target" value={roots.map((r) => r.split(".").pop()).join(" + ")} /></div>
-              <div className="xrow"><label>Top-level strategy:</label>
+              <div className="xrow"><label>Blocks:</label><input readOnly data-testid="x3-target" value={roots.map((r) => r.split(".").pop()).join(" + ")} placeholder="(choose them in 2.)" /></div>
+              <div className="xrow"><label>Top module:</label>
                 <select data-testid="x3-strategy" value={strategy} onChange={(e) => { setStrategy(e.target.value); setReviewed(false); }}>
-                  <option value="GENERATED_WRAPPER">Generated wrapper</option><option value="EXISTING_COMMON_PARENT">Existing common parent</option></select></div>
-              <div className="xrow"><label>Top module name:</label>
+                  <option value="GENERATED_WRAPPER">Generate a new top</option><option value="EXISTING_COMMON_PARENT">Use their existing parent</option></select></div>
+              <div className="xrow"><label>New top name:</label>
                 <input data-testid="x3-top" value={topName} placeholder={r3?.plan?.effective_top ?? "auto"} onChange={(e) => { setTopName(e.target.value); setReviewed(false); }} /></div>
-              <div className="xrow"><label>Output:</label><input data-testid="x3-out" value={out3} onChange={(e) => setOut3(e.target.value)} /></div>
-              <div className="xtable-title">External interface boundary (detected)</div>
+              <div className="xrow"><label>Save to folder:</label><input data-testid="x3-out" value={out3} onChange={(e) => setOut3(e.target.value)} /></div>
+              <div className="xtable-title">Signals at the edge (they become ports of the new top)</div>
               <div className="xtable small" data-testid="x3-boundary">
-                <table className="grid"><thead><tr><th>Interface</th><th>Count</th><th>Action</th></tr></thead>
+                <table className="grid"><thead><tr><th>Kind</th><th>Count</th><th>What to do</th></tr></thead>
                   <tbody>{Object.entries(groups).map(([k, g]) => {
                     const a = acts[k] ?? { action: "EXPOSE_AS_PORT", tie: "0" };
                     const tieable = g.items.every((x: any) => x.direction === "INBOUND");
@@ -347,82 +364,84 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }
                       <td><select data-testid={`x3-action-${k}`} value={a.action} onChange={(e) => { setActs({ ...acts, [k]: { ...a, action: e.target.value } }); setReviewed(false); }}>
                         {ACTIONS.filter(([v]) => v !== "EXPLICIT_TIE" || tieable).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
                         {a.action === "EXPLICIT_TIE" && <input className="tie" data-testid={`x3-tie-${k}`} value={a.tie} onChange={(e) => setActs({ ...acts, [k]: { ...a, tie: e.target.value } })} />}
-                        {k === "interface" && !reviewed && <span className="warnicon" title="Review the interface nets"> ⚠ Review</span>}</td></tr>);
+                        {k === "interface" && !reviewed && <span className="warnicon" title="Check the bus signals in Review signals"> ⚠ Review</span>}</td></tr>);
                   })}
-                    {!Object.keys(groups).length && <tr><td colSpan={3} className="muted">{r3 ? "No external boundary (a single selected root needs no wrapper)." : "Select roots in panel 2."}</td></tr>}
+                    {!Object.keys(groups).length && <tr><td colSpan={3} className="muted">{r3 ? "Nothing crosses the edge (one block needs no new top)." : "Choose the blocks in 2."}</td></tr>}
                   </tbody></table>
               </div>
-              <div className="xnote info small">ⓘ <a>No automatic ties or invented connections.</a> Review and define external interfaces explicitly.</div>
+              <div className="xnote info small">ⓘ Nothing is tied or connected for you: choose what to do for each kind, then <b>Review signals</b>.</div>
             </div>
             <div>
-              <div className="xtable-title">Output structure (preview)</div>
+              <div className="xtable-title">Folder contents (preview)</div>
               <Tree paths={(r3?.plan?.items ?? []).map((i: any) => i.output_path)} />
             </div>
           </div>
           {r3?.plan?.warnings?.length ? <div className="xnote warn small">{r3.plan.warnings[0]}</div> : null}
           <div className="xfoot">
             <span className="xstatus" data-testid="x3-status"><i className={`dot ${statusLine3.cls}`} /> Status: {statusLine3.text}</span>
-            <button data-testid="x3-review" disabled={!r3?.plan?.boundary?.length} onClick={() => setViewer({ title: "Review boundary", text: "" })}>Review boundary…</button>
+            <button data-testid="x3-review" disabled={!r3?.plan?.boundary?.length} onClick={() => setViewer({ title: REVIEW, text: "" })}>Review signals…</button>
             <button data-testid="x3-validate" disabled={!!busy || !r3 || !!r3.plan.blockers?.length}
-                    onClick={() => { const k = key3(); run("v3", () => api.exportValidate(body3()), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setValidatedKey(k); }, setE3); }}>Validate export</button>
+                    title="Builds the result in a temporary folder; nothing is written to the output yet"
+                    onClick={() => { const k = key3(); run("v3", () => api.exportValidate(body3()), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setValidatedKey(k); }, setE3); }}>Check it builds</button>
             <button className="primary" data-testid="x3-export" disabled={!!busy || !validated3 || !out3}
-                    onClick={() => run("e3", () => api.exportRun(body3()), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setE3(null); setViewer({ title: "Export complete", text: `${r.plan.status}\n${r.plan.request.output_directory}\nstandalone: ${r.plan.standalone ? "yes (validated)" : "no"}` }); }, setE3)}>Export…</button>
+                    onClick={() => run("e3", () => api.exportRun(body3()), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setE3(null); setViewer({ title: "Export done", text: `${r.plan.status}\n${r.plan.request.output_directory}\nstandalone: ${r.plan.standalone ? "yes (it builds on its own)" : "no"}` }); }, setE3)}>Export…</button>
           </div>
         </section>
 
         {/* ============================================================ 4 */}
         <section className="xp" data-testid="xp-4">
-          <h3><span>4.</span> Full candidate export <small>Export a complete candidate for build and validation.</small></h3>
+          <h3><span>4.</span> Whole design <small>Copy the complete design into a folder and check that the copy builds.</small></h3>
           <div className="xsplit">
             <div>
-              <div className="xrow"><label>Export mode:</label></div>
+              <div className="xrow"><label>How:</label></div>
               <div className="radios col" data-testid="x4-mode">
-                <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "COPY"} onChange={() => setMat4("COPY")} data-testid="x4-copy" /> Copy all sources from selection</label>
-                <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "HYBRID"} onChange={() => setMat4("HYBRID")} data-testid="x4-hybrid" /> Hybrid (copy selected, link unselected)</label>
+                <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "COPY"} onChange={() => setMat4("COPY")} data-testid="x4-copy" /> Copy every file</label>
+                <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "HYBRID"} onChange={() => setMat4("HYBRID")} data-testid="x4-hybrid" /> Copy some, point to the rest (smaller)</label>
               </div>
-              {mat4 === "HYBRID" && <div className="xnote warn" data-testid="x4-hybrid-warning">⚠ Hybrid references external files and is not portable.</div>}
-              <div className="xrow"><label>Output directory:</label><input data-testid="x4-out" value={out4} onChange={(e) => setOut4(e.target.value)} /></div>
-              <div className="xtable-title">Filelist preview (excerpt)</div>
-              <pre className="xcode" data-testid="x4-filelist">{filelistExcerpt(r4).map((l, i) => `${String(i + 1).padStart(2)}  ${l}`).join("\n") || "Press Preview."}</pre>
-              <div className="muted small">Paths interpreted relative to filelist by selected adapter.</div>
+              {mat4 === "HYBRID" && <div className="xnote warn" data-testid="x4-hybrid-warning">⚠ Points to files outside the folder: not portable to another machine.</div>}
+              <div className="xrow"><label>Save to folder:</label><input data-testid="x4-out" value={out4} onChange={(e) => setOut4(e.target.value)} /></div>
+              <div className="xtable-title">Filelist (first lines)</div>
+              <pre className="xcode" data-testid="x4-filelist">{filelistExcerpt(r4).map((l, i) => `${String(i + 1).padStart(2)}  ${l}`).join("\n") || "Click Preview."}</pre>
+              <div className="muted small">Paths in the filelist are relative to the filelist itself.</div>
             </div>
             <div>
-              <div className="xtable-title">Validation {r4?.validation ? "" : "(not run yet)"}</div>
+              <div className="xtable-title">Build check {r4?.validation ? "" : "(runs on Export)"}</div>
               <div className="xtable small" data-testid="x4-validation">
-                <table className="grid"><thead><tr><th>Step</th><th>Status</th></tr></thead>
-                  <tbody>{steps(r4?.validation ?? null).map(([s, st]) => (
-                    <tr key={s}><td>{s}</td><td data-testid={`x4-step-${s.replace(/\W+/g, "-").toLowerCase()}`}><span className={`vs ${st === "Passed" ? "ok" : st === "Failed" ? "bad" : "idle"}`}>{st === "Passed" ? "✔" : st === "Failed" ? "✖" : "○"} {st}</span></td></tr>))}</tbody></table>
+                <table className="grid"><thead><tr><th>Check</th><th>Result</th></tr></thead>
+                  <tbody>{steps(r4?.validation ?? null).map(([id, s, st]) => (
+                    <tr key={id}><td>{s}</td><td data-testid={`x4-step-${id}`}><span className={`vs ${st === "Passed" ? "ok" : st === "Failed" ? "bad" : "idle"}`}>{st === "Passed" ? "✔" : st === "Failed" ? "✖" : "○"} {st}</span></td></tr>))}</tbody></table>
               </div>
               {r4?.validation?.diagnostics?.map((d: string, i: number) => <div key={i} className="err small">{d}</div>)}
               {e4 && <div className="err" data-testid="x4-error">{e4}</div>}
               {r4?.plan?.blockers?.map((b: string, i: number) => <div key={i} className="err small">BLOCKED: {b}</div>)}
-              <div className="xnote info small" data-testid="x4-result">ⓘ {r4?.validation ? `Export ${r4.plan.status}${r4.plan.standalone ? " • standalone (validated)" : ""}` : r4 ? `Plan ${r4.plan.status}: ${r4.plan.items.length} files` : "Press Preview, then Export."}</div>
+              <div className="xnote info small" data-testid="x4-result">ⓘ {r4?.validation ? `Export ${r4.plan.status.toLowerCase()}${r4.plan.standalone ? " • builds on its own" : ""}` : r4 ? `${r4.plan.items.length} files to copy (${r4.plan.status.toLowerCase()})` : "Click Preview, then Export."}</div>
             </div>
           </div>
           <div className="xfoot">
             <button data-testid="x4-preview" disabled={!!busy} onClick={() => run("p4", () => api.exportPlan(body4()), setR4, setE4)}>Preview</button>
             <button className="primary" data-testid="x4-export" disabled={!!busy || !r4 || r4.plan.status === "BLOCKED" || !out4}
                     onClick={() => run("e4", () => api.exportRun(body4()), setR4, setE4)}>Export…</button>
-            <button data-testid="x4-manifest" disabled={!r4?.files?.["export.yaml"]} onClick={() => setViewer({ title: "Build manifest (export.yaml)", text: r4?.files?.["export.yaml"] ?? "" })}>View build manifest…</button>
-            <button data-testid="x4-provenance" disabled={!r4?.files?.["export.lock.json"]} onClick={() => setViewer({ title: "Provenance (export.lock.json)", text: r4?.files?.["export.lock.json"] ?? "" })}>View provenance…</button>
-            <button className="primary" data-testid="x4-open" disabled={!r4?.validation?.passed} onClick={() => { copy(r4!.plan.request.output_directory); setViewer({ title: "Output folder", text: `${r4!.plan.request.output_directory}\n\n(path copied to the clipboard; a browser cannot open a folder on the server)` }); }}>Open output folder</button>
+            <button data-testid="x4-manifest" disabled={!r4?.files?.["export.yaml"]} title="export.yaml: how to build the exported folder" onClick={() => setViewer({ title: "Build settings (export.yaml)", text: r4?.files?.["export.yaml"] ?? "" })}>Build settings…</button>
+            <button data-testid="x4-provenance" disabled={!r4?.files?.["export.lock.json"]} title="export.lock.json: design version, tool version, file checksums" onClick={() => setViewer({ title: "How it was made (export.lock.json)", text: r4?.files?.["export.lock.json"] ?? "" })}>How it was made…</button>
+            <button className="primary" data-testid="x4-open" disabled={!r4?.validation?.passed} onClick={() => { copy(r4!.plan.request.output_directory); setViewer({ title: "Output folder", text: `${r4!.plan.request.output_directory}\n\n(path copied to the clipboard; a browser cannot open a folder on the server)` }); }}>Copy folder path</button>
           </div>
         </section>
       </div>
 
-      <div className="xw-status"><span>Project: {source}</span><span className="muted">Export &amp; Filelist Generation</span>
-        <span className="right muted">Mixed-language exports use tool-specific library build steps, not a universal .f</span></div>
+      <div className="xw-status"><span title={source}>Version: {when(snaps.find((s) => s.snapshot_id === source)?.created_at ?? source)}</span><span className="muted">Export &amp; filelists</span>
+        <span className="right muted">Designs with VHDL: the export lists the build steps per tool (one .f cannot hold VHDL libraries)</span></div>
 
       {viewer && (
         <div className="xmodal-bg" onClick={() => setViewer(null)}>
           <div className="xmodal" data-testid="xw-modal" onClick={(e) => e.stopPropagation()}>
             <h4>{viewer.title}</h4>
-            {viewer.title === "Review boundary" ? (
+            {viewer.title === REVIEW ? (
               <>
-                <div className="xtable" style={{ maxHeight: 320 }}><table className="grid" data-testid="xw-boundary-review"><thead><tr><th>Net</th><th>Direction</th><th>Width</th><th>Kind</th><th>Pins</th><th>Action</th></tr></thead>
+                <div className="xtable" style={{ maxHeight: 320 }}><table className="grid" data-testid="xw-boundary-review"><thead><tr><th>Signal</th><th>Direction</th><th>Width</th><th>Kind</th><th>Pins</th><th>What happens</th></tr></thead>
                   <tbody>{(r3?.plan?.boundary ?? []).map((b: any, i: number) => (
-                    <tr key={i}><td><code>{b.net}</code></td><td>{b.direction}</td><td>{b.width}</td><td>{b.kind}</td><td>{(b.pins ?? []).join(", ")}</td><td>{b.action}{b.tie_value ? ` ${b.tie_value}` : ""}</td></tr>))}</tbody></table></div>
-                <label className="chk"><input type="checkbox" data-testid="xw-confirm-reviewed" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the boundary: every external input is exposed, tied or excluded on purpose.</label>
+                    <tr key={i}><td><code>{b.net}</code></td><td title={b.direction}>{DIRECTION[b.direction] ?? b.direction}</td><td>{b.width}</td><td>{KIND_LABEL[b.kind] ?? b.kind}</td><td>{(b.pins ?? []).join(", ")}</td>
+                      <td>{(ACTIONS.find(([v]) => v === b.action)?.[1] ?? b.action)}{b.tie_value ? ` ${b.tie_value}` : ""}</td></tr>))}</tbody></table></div>
+                <label className="chk"><input type="checkbox" data-testid="xw-confirm-reviewed" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I checked the list: every signal is made a port, tied or left out on purpose.</label>
                 <div className="xmodal-btns"><button className="primary" onClick={() => setViewer(null)}>Done</button></div>
               </>
             ) : (

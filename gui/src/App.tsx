@@ -648,6 +648,9 @@ export default function App() {
                 onClick={showProblems} style={{ cursor: "pointer" }}>Issues: {issues}</span>
           <button className="tbtn" data-testid="tb-theme" title="Switch dark / light theme" onClick={() => setThemeState(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} size={15} /></button>
         </div>
+        {!viewingOld && summary.built_by_older && <div className="oldbanner" data-testid="older-tool-banner">
+          This design was built by an older version of SoC Builder: findings may be outdated.
+          <button className="small primary" style={{ marginLeft: 8 }} disabled={building} onClick={build}>Build &amp; Check now</button></div>}
         {viewingOld && <div className="oldbanner" data-testid="old-snapshot-banner">Viewing an older snapshot ({summary.snapshot_id}) — read-only. Edits are disabled; switch to the latest snapshot to change the design.
           <button onClick={() => latestId && switchSnapshot(latestId)}>Back to latest</button></div>}
         {stale.length > 0 && !viewSnap && <div className="oldbanner stale" data-testid="stale-banner">{stale.length} source file(s) changed outside the GUI ({stale.slice(0, 3).join(", ")}{stale.length > 3 ? ", …" : ""}). The design shown is the last build.

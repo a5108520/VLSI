@@ -1,0 +1,31 @@
+# The illustrative ruleset of docs/RENESAS_IO_RULES.md, FR-043 - NOT an official Renesas rule. A template for your own.
+ruleset:
+  id: gpu_io_custom
+  version: 1
+  level: project
+  project: example_project
+rules:
+  - id: classify_input_port
+    column: ATTR
+    when:
+      direction: input
+    action:
+      set_if_empty: IN
+
+  - id: local_reset_polarity
+    column: ACTIV
+    when:
+      port_regex: '^rst_n$'
+      module_regex: '^example_.*$'
+    action:
+      propose: N
+    requires_review: true
+
+  - id: axi_bus_upmod
+    column: UPMOD
+    when:
+      port_regex: '^axi_.*'
+      upto: '2'
+    action:
+      propose: bus
+    requires_review: true

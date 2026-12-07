@@ -56,7 +56,8 @@ def protected(store: SnapshotStore) -> dict[str, str]:
     if rows:
         out[rows[0]["snapshot_id"]] = "first build (baseline)"
     for kind, name, sid in store.connection.execute(
-            "SELECT kind, name, snapshot_id FROM artifacts WHERE snapshot_id IS NOT NULL AND kind NOT IN (?, ?, 'settings')", _MARKS):
+            "SELECT kind, name, snapshot_id FROM artifacts WHERE snapshot_id IS NOT NULL "
+            "AND kind NOT IN (?, ?, 'settings', 'build')", _MARKS):
         out.setdefault(sid, f"used by {kind.replace('_', ' ')} '{name}'")
     latest = store.latest_snapshot_id()
     if latest:

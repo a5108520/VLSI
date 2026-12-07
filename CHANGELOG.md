@@ -37,13 +37,21 @@ First calendar release (previously 0.6.0).
 **GUI**
 - Fix: *Highlight on schematic* (path finder / trace) lit every wire of a bundle and every port terminal of the scope (a path
   `clk_sys` → `u_many.clk` lit the other inputs too). Now only the path's own wires, terminals and pins are lit.
+- Export section 3 renamed *Take blocks out as a separate design*, with a short explanation of what it produces and what
+  the edge signals are.
+- Export & filelists in plain words: *Only changed files / Selected blocks / Selected blocks + new top / Whole design*,
+  *Changed since*, *Signals at the edge* (*Make it a port / Tie to a constant / Leave out*), *Check it builds*, *Build check*,
+  versions shown by date / time instead of snapshot ids.
+- After a tool update the app rebuilds a design built by the older version when it opens it (each build records the code
+  that made it); a server shows a banner with *Build & Check now* instead (`built_by_older` in `/api/summary`).
 - Activity bar reordered by workflow (Design overview first; navigate | design content | history) with icons drawn for each
   job and separators; *Hops* explained (tooltips, path finder help).
 
 **Snapshots: what is kept, cleanup**
 - Fix: after a tool update with the same version, Build & Check on unchanged (or restored) design files reused the
   snapshot built by the OLD code, so fixed findings came back (e.g. CONN010 on a VHDL entity under an SV top). The
-  snapshot id now includes a fingerprint of the tool's code.
+  snapshot id now includes a fingerprint of the tool's code (cached per user under the files' sizes / times: about 1 s
+  instead of about 10 s on a network install; a server warms it at start).
 - Only Build & Check (and `socbuilder compile`, desktop open, the end of a recipe run) keeps a snapshot (checkpoint). After an
   applied change the design is recompiled into the one *working* snapshot, replaced by the next compile, unless **Auto
   snapshot** is on (toolbar / Snapshots panel / `socbuilder snapshots auto on`): then each applied change is kept (*auto*).
@@ -54,14 +62,35 @@ First calendar release (previously 0.6.0).
   `/api/snapshots/usage`, `/api/snapshots/settings`, `/api/snapshots/clean`.
 
 **Connect to Server**
-- File > Connect to Server: open the GUI of a SoC Builder server on a Linux host, through an SSH tunnel the app opens
-  (key-based login, optional remote command to start `socbuilder serve`) or a URL; version check, tunnel list, recent
-  servers, a "back to local" badge. `/api/remote/*` (local clients only).
+- File > Connect to Server, one click: give the server and the project.yaml path there; the local app starts SoC Builder
+  on the server over SSH (key-based login; `socbuilder app PROJECT --port N --exit-on-stdin-close`, compiled there on the
+  first open), forwards a port and switches the window to it; progress while the server compiles; the server side stops
+  with the session; a missing install / key is explained. Also by URL. Recent servers, "back to local" badge.
+  `POST /api/remote/connect`, `/api/remote/*` (local clients only); `socbuilder app --port --exit-on-stdin-close`.
+- Connect to Server needs **nothing installed on the server** (like VS Code): the first connection copies a self-contained
+  Linux runtime (Python 3.12 + dependencies + GHDL + its own C runtime, glibc 2.41 from Debian 13: ~60 MB, once) and this
+  app's own SoC Builder version (~3 MB, again only after an update) into `~/.socbuilder-server` over SSH, then starts it.
+  Nothing is needed from the server's system (VHDL works on RHEL 7 / 8 / 9 alike); any login shell. The release zip ships the runtime (`server/`); `tools/release.py --no-server-runtime` leaves it
+  out (the app then builds it once, with internet). Advanced: folder on the server, or an installed SoC Builder.
+
+**Windows app**
+- `SoCBuilder-Setup-<version>.exe`: a self-contained installer - its own Python 3.12, SoC Builder with every dependency, GHDL
+  for VHDL, the GUI, the Linux server runtime and a demo; no Python, internet or admin rights needed. Per-user install, Start
+  menu / desktop icons (no console window: `socrtl.apps.winlaunch`, log in `%LOCALAPPDATA%\SoCBuilder\logs`), optional
+  `socbuilder` on PATH, uninstall in Settings > Apps, a newer Setup updates in place. Also a portable zip.
+  `tools/build_windows.py` (run by `tools/release.py`, `--no-windows` to skip).
+- Fix (Connect to Server, nothing installed): the copied Linux Python refused the offline install of the dependencies
+  (python-build-standalone's EXTERNALLY-MANAGED marker); removed before installing.
 
 **Recipes**
 - Save applied change sets (or the Change set) as a recipe (`recipes/*.yaml`, semantic operations, `${VARIABLES}`) and replay
   it on a new delivery of the original design: each step re-planned, validated and applied only if it validates, per-step
   status, continue from a step, a step into the Change set. GUI Recipes panel, `socbuilder recipe ...`, `/api/recipes`.
+- Auto-apply for next runs: `auto_apply: true` in the recipe (`socbuilder recipe set NAME --auto-apply`, `recipe save
+  --auto-apply`, a checkbox in the panel) makes `socbuilder recipe run NAME` apply without `--yes`; `--dry-run` only checks.
+- Recipes from any folder: GUI *Open recipe file…* (path or folder browser, recent files), run it from there or *Copy into
+  project*; CLI accepts a file path as NAME (`show`, `run`) and `recipe import FILE`. `/api/recipe-files*`,
+  `POST /api/recipes/{name}/settings`.
 
 **Mixed language**
 - VHDL under a SystemVerilog top is elaborated (GHDL, at the SV instance's path with its generics) and merged into the

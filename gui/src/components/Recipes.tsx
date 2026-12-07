@@ -6,8 +6,13 @@ import { describe, type Op } from "./ChangeSet";
    Each step is planned on the CURRENT design, validated in a temporary copy and applied only when it validates. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface RecipeRow { name: string; description?: string; steps?: number; uses?: string[]; error?: string; file: string }
-export interface Recipe { name: string; description: string; variables: Record<string, any>; steps: { title: string; operations: Op[]; note?: string }[]; uses: string[]; file: string }
+export interface RecipeRow { name: string; description?: string; steps?: number; uses?: string[]; error?: string; file: string; auto_apply?: boolean }
+export interface Recipe { name: string; description: string; variables: Record<string, any>; steps: { title: string; operations: Op[]; note?: string }[]; uses: string[]; file: string; auto_apply: boolean; external?: boolean }
+export interface Browse { path: string; parent: string | null; dirs: { name: string; path: string }[]; files: { name: string; path: string; recipe?: string; steps?: number; description?: string; error?: string }[] }
+
+const RECENT = "socbuilder.recentRecipeFiles";
+const recentFiles = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
+const rememberFile = (p: string) => localStorage.setItem(RECENT, JSON.stringify([p, ...recentFiles().filter((x) => x !== p)].slice(0, 8)));
 export interface StepResult { index: number; title: string; status: string; plan_id: string | null; reason: string; files: string[]; snapshot: string | null }
 
 const STATUS_HELP: Record<string, string> = {
@@ -25,6 +30,8 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly }: { onApplied: ()
   const [dir, setDir] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [ext, setExt] = useState<string | null>(null);      // a recipe file opened from another folder
   const [err, setErr] = useState<string | null>(null);
   const load = () => api.recipes().then((r) => { setRows(r.recipes); setDir(r.dir); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []);
@@ -35,9 +42,18 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly }: { onApplied: ()
         current design, validated, and applied only if it validates. Files: <code>{dir || "recipes/"}</code></div>
       <div className="xrow" style={{ padding: "0 10px" }}>
         <button data-testid="rc-new" disabled={readOnly} onClick={() => setSaving((v) => !v)}>{saving ? "Cancel" : "+ New recipe from History…"}</button>
+        <button data-testid="rc-open-file" title="Open a recipe .yaml from another folder (a team folder, another project)"
+                onClick={() => setPicking((v) => !v)}>{picking ? "Close" : "Open recipe file…"}</button>
         <button title="Reload the recipes folder" onClick={load}>↻</button>
       </div>
       {saving && <SaveFromHistory onSaved={(n) => { setSaving(false); load(); setOpen(n); }} />}
+      {picking && <OpenRecipeFile start={dir ? dir.replace(/\/recipes$/, "") : ""} onOpen={(p) => { rememberFile(p); setExt(p); setPicking(false); setOpen(null); }} />}
+      {ext && <div className="card-row rc-row sel" data-testid="rc-ext">
+        <div><b>Opened file</b> <code className="small">{ext}</code>
+          <button className="small" title="Close this file" style={{ marginLeft: 6 }} onClick={() => setExt(null)}>✕</button></div>
+        <RecipeDetail key={ext} path={ext} readOnly={readOnly} onApplied={onApplied} onLoadOps={onLoadOps}
+          onDeleted={() => setExt(null)} onImported={(n) => { setExt(null); load(); setOpen(n); }} />
+      </div>}
       {err && <div className="err">{err}</div>}
       {!rows.length && !saving && <div className="empty" data-testid="rc-empty">No recipe yet. Apply changes, then “New recipe from History…”, or
         “Save as recipe…” in the Change set.</div>}
@@ -45,17 +61,21 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly }: { onApplied: ()
         <div key={r.name} className={`card-row rc-row${open === r.name ? " sel" : ""}`} data-testid={`rc-${r.name}`}>
           <div onClick={() => setOpen(open === r.name ? null : r.name)} style={{ cursor: "pointer" }}>
             <span className="twisty">{open === r.name ? "▾" : "▸"}</span> <b>{r.name}</b>
+            {r.auto_apply && <span className="rc-auto-badge" title="socbuilder recipe run applies it without --yes">auto-apply</span>}
             {r.error ? <span className="err small"> {r.error}</span> : <span className="muted small"> {r.steps} step{r.steps === 1 ? "" : "s"}{r.uses?.length ? ` · variables: ${r.uses.join(", ")}` : ""}</span>}
             {r.description && <div className="muted small">{r.description}</div>}
           </div>
           {open === r.name && !r.error && <RecipeDetail name={r.name} readOnly={readOnly} onApplied={onApplied} onLoadOps={onLoadOps}
-            onDeleted={() => { setOpen(null); load(); }} />}
+            onDeleted={() => { setOpen(null); load(); }} onChanged={load} />}
         </div>))}
     </div>
   );
 }
 
-function RecipeDetail({ name, readOnly, onApplied, onLoadOps, onDeleted }: { name: string; readOnly?: boolean; onApplied: () => void; onLoadOps: (ops: Op[]) => void; onDeleted: () => void }) {
+/** One recipe: of this project (``name``) or a file anywhere (``path``). */
+function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDeleted, onChanged, onImported }:
+  { name?: string; path?: string; readOnly?: boolean; onApplied: () => void; onLoadOps: (ops: Op[]) => void; onDeleted: () => void;
+    onChanged?: () => void; onImported?: (name: string) => void }) {
   const [r, setR] = useState<Recipe | null>(null);
   const [vars, setVars] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(1);
@@ -63,23 +83,42 @@ function RecipeDetail({ name, readOnly, onApplied, onLoadOps, onDeleted }: { nam
   const [busy, setBusy] = useState<string | null>(null);
   const [res, setRes] = useState<{ ok: boolean; applied: number; steps: StepResult[]; dry: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const name = pname ?? path ?? "";
   useEffect(() => {
-    api.recipe(name).then((x) => { setR(x); setVars(Object.fromEntries([...new Set([...x.uses, ...Object.keys(x.variables)])].map((k) => [k, x.variables[k] === undefined ? "" : String(x.variables[k])]))); })
+    (path ? api.recipeFile(path) : api.recipe(name)).then((x) => { setR(x); setVars(Object.fromEntries([...new Set([...x.uses, ...Object.keys(x.variables)])].map((k) => [k, x.variables[k] === undefined ? "" : String(x.variables[k])]))); })
       .catch((e) => setErr(e.message));
-  }, [name]);
+  }, [name, path]);
   const missing = useMemo(() => (r ? r.uses.filter((k) => !(vars[k] ?? "").trim()) : []), [r, vars]);
   if (err && !r) return <div className="err">{err}</div>;
   if (!r) return <div className="muted">loading…</div>;
   const run = (apply: boolean) => {
-    if (apply && !window.confirm(`Run recipe “${name}” from step ${from}? Each validated step is applied to the project files and the design is rebuilt; a refused or failing step stops the run. Every applied step can be reverted from History.`)) return;
+    if (apply && !window.confirm(`Run recipe “${r.name}” from step ${from}? Each validated step is applied to the project files and the design is rebuilt; a refused or failing step stops the run. Every applied step can be reverted from History.`)) return;
     setBusy(apply ? "run" : "dry"); setErr(null); setRes(null);
-    api.runRecipe(name, { from_step: from, variables: vars, apply, continue_on_error: cont })
+    const body = { from_step: from, variables: vars, apply, continue_on_error: cont };
+    (path ? api.runRecipeFile(path, body) : api.runRecipe(name, body))
       .then((x) => { setRes({ ...x, dry: !apply }); if (x.applied) onApplied(); })
       .catch((e) => setErr(e.message)).finally(() => setBusy(null));
   };
   const stoppedAt = res?.steps.find((s) => ["REJECTED", "FAILED", "ERROR"].includes(s.status));
+  const setAuto = (v: boolean) => {
+    setErr(null); setR({ ...r, auto_apply: v });
+    api.setRecipeAutoApply(name, v).then(() => onChanged?.()).catch((e) => { setErr(e.message); setR({ ...r, auto_apply: !v }); });
+  };
+  const copyIn = (overwrite = false) => {
+    setErr(null);
+    api.importRecipe(path!, overwrite).then((x) => onImported?.(x.name)).catch((e) => {
+      if (!overwrite && /exists/.test(e.message) && window.confirm(`This project already has a recipe “${r.name}”. Replace it with this file?`)) copyIn(true);
+      else setErr(e.message);
+    });
+  };
   return (
     <div className="rc-detail" data-testid="rc-detail">
+      {path && <div className="muted small" data-testid="rc-ext-info">“{r.name}”{r.description ? `: ${r.description}` : ""}
+        {r.external ? " - run here from its folder, or copy it into this project's recipes/." : " - this file is in this project's recipes/."}</div>}
+      <label className="small rc-auto" title={path ? "Stored in the recipe file; copy it into the project to change it here" :
+        "Stored in the recipe file. On: 'socbuilder recipe run NAME' applies each validated step without --yes (--dry-run to only check). The GUI always offers Dry run and Run."}>
+        <input type="checkbox" data-testid="rc-auto" checked={!!r.auto_apply} disabled={!!path || readOnly} onChange={(e) => setAuto(e.target.checked)} />
+        {" "}auto-apply on later runs (CLI <code>socbuilder recipe run {path ? "FILE" : r.name}</code> applies without <code>--yes</code>)</label>
       <ol className="rc-steps">{r.steps.map((s, i) => {
         const got = res?.steps.find((x) => x.index === i + 1);
         return (
@@ -109,8 +148,10 @@ function RecipeDetail({ name, readOnly, onApplied, onLoadOps, onDeleted }: { nam
         <button className="primary" data-testid="rc-run" disabled={!!busy || readOnly || missing.length > 0}
                 title={readOnly ? "read-only: viewing an older snapshot" : "Apply each validated step, rebuilding after each"}
                 onClick={() => run(true)}>{busy === "run" ? "Running…" : "Run (apply)"}</button>
-        <button className="danger" data-testid="rc-delete" disabled={!!busy} style={{ marginLeft: "auto" }}
-                onClick={() => { if (window.confirm(`Delete recipe ${name} (${r.file})?`)) api.deleteRecipe(name).then(onDeleted).catch((e) => setErr(e.message)); }}>Delete</button>
+        {path ? (r.external && <button data-testid="rc-import" disabled={!!busy || readOnly} style={{ marginLeft: "auto" }}
+                title="Copy this file into this project's recipes/ folder (as it is)" onClick={() => copyIn()}>Copy into project</button>)
+          : <button className="danger" data-testid="rc-delete" disabled={!!busy} style={{ marginLeft: "auto" }}
+                onClick={() => { if (window.confirm(`Delete recipe ${name} (${r.file})?`)) api.deleteRecipe(name).then(onDeleted).catch((e) => setErr(e.message)); }}>Delete</button>}
       </div>
       {missing.length > 0 && <div className="muted small">Give a value for {missing.map((m) => "${" + m + "}").join(", ")}.</div>}
       {busy && <div className="muted small">{busy === "run" ? "planning, validating, applying and rebuilding each step…" : "planning and validating…"}</div>}
@@ -122,6 +163,45 @@ function RecipeDetail({ name, readOnly, onApplied, onLoadOps, onDeleted }: { nam
           <button className="small" data-testid="rc-continue" onClick={() => setFrom(stoppedAt.index)}>continue from step {stoppedAt.index}</button>
           or <button className="small" onClick={() => setFrom(Math.min(r.steps.length, stoppedAt.index + 1))}>skip it</button>.</>}
       </div>}
+    </div>
+  );
+}
+
+/** Pick a recipe .yaml anywhere: type / paste its path, or browse folders (on the machine running SoC Builder). */
+function OpenRecipeFile({ start, onOpen }: { start: string; onOpen: (path: string) => void }) {
+  const [typed, setTyped] = useState("");
+  const [b, setB] = useState<Browse | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const go = (p: string) => { setErr(null); api.browseRecipes(p).then(setB).catch((e) => setErr(e.message)); };
+  useEffect(() => { go(start); }, [start]);
+  const open = (p: string) => {
+    const v = p.trim().replace(/^"|"$/g, "");
+    if (!v) return;
+    if (/\.ya?ml$/i.test(v)) { setErr(null); api.recipeFile(v).then(() => onOpen(v)).catch((e) => setErr(e.message)); }
+    else go(v);                                    // a folder: browse it
+  };
+  const recent = recentFiles();
+  return (
+    <div className="rc-open" data-testid="rc-open">
+      <div className="xrow">
+        <input data-testid="rc-path" style={{ flex: 1 }} value={typed} placeholder="path of a recipe .yaml, or a folder (e.g. /proj/team/recipes)"
+               onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") open(typed); }} />
+        <button className="primary" data-testid="rc-path-open" disabled={!typed.trim()} onClick={() => open(typed)}>Open</button>
+      </div>
+      {recent.length > 0 && <div className="small rc-recent">Recent: {recent.map((p) =>
+        <button key={p} className="small linkish" title={p} onClick={() => open(p)}>{p.split(/[\\/]/).pop()}</button>)}</div>}
+      {err && <div className="err" data-testid="rc-open-error">{err}</div>}
+      {b && <div className="rc-browse" data-testid="rc-browse">
+        <div className="small"><b>{b.path}</b></div>
+        {b.parent && <div className="rc-entry" data-testid="rc-up" onClick={() => go(b.parent!)}>↑ ..</div>}
+        {b.dirs.map((d) => <div key={d.path} className="rc-entry" data-testid={`rc-dir-${d.name}`} onClick={() => go(d.path)}>📁 {d.name}</div>)}
+        {b.files.map((f) => f.recipe
+          ? <div key={f.path} className="rc-entry rc-file" data-testid={`rc-file-${f.name}`} title={f.description || f.path} onClick={() => onOpen(f.path)}>
+              📄 {f.name} <span className="muted small">recipe “{f.recipe}”, {f.steps} step{f.steps === 1 ? "" : "s"}</span></div>
+          : <div key={f.path} className="rc-entry muted" title={f.error}>📄 {f.name} <span className="small">not a recipe</span></div>)}
+        {!b.dirs.length && !b.files.length && <div className="muted small">empty folder</div>}
+      </div>}
+      <div className="muted small">Files on the machine running SoC Builder (the server when connected to one).</div>
     </div>
   );
 }

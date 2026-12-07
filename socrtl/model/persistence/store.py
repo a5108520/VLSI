@@ -336,7 +336,7 @@ class SnapshotStore:
                     c.execute(f"DELETE FROM {t.name} WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshots WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM compile_log WHERE snapshot_id = ?", (sid,))
-                c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto') AND name = ?", (sid,))
+                c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto', 'build') AND name = ?", (sid,))
             c.execute("DELETE FROM snapshot_discards")
             c.execute("COMMIT")
         except BaseException:

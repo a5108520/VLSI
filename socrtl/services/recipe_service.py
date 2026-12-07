@@ -9,6 +9,7 @@ Stored as YAML in ``recipes/<name>.yaml`` next to project.yaml (reviewable, vers
 
     name: hook_dft
     description: scan_mode to every gpc
+    auto_apply: true                             # 'socbuilder recipe run hook_dft' applies without --yes (optional)
     variables: {SRC: soc_top.scan_mode}          # ${SRC} in any string of the operations; overridable per run
     steps:
       - title: connect scan_mode
@@ -19,6 +20,9 @@ Replay results per step: APPLIED, VALIDATED (dry run), ALREADY_DONE (rejected be
 when the engine's reason says so, e.g. "already exists" / "already unconnected"; skipped when ``skip_done``), FAILED
 (validation failed), REJECTED (the plan is refused: the reason says what changed in the design), SKIPPED (not run after a
 stop). Nothing is guessed: a step that cannot be planned stops the run (or is skipped with ``continue_on_error``).
+
+A recipe can also be used from any other file (a team folder, another project): wherever a recipe NAME is accepted, a
+path to a .yaml file is too (``is_path``); ``import_file`` copies one into this project's recipes/.
 """
 
 from __future__ import annotations
@@ -115,7 +119,11 @@ def validate(data: Any, where: str = "recipe") -> dict[str, Any]:
         out_steps.append({"title": str(st.get("title") or describe_ops(st["operations"])), "operations": st["operations"],
                           **({"note": str(st["note"])} if st.get("note") else {})})
     used = set().union(*(_vars_in(s["operations"]) for s in out_steps))
-    return {"name": name, "description": str(data.get("description") or ""), "variables": {str(k): v for k, v in variables.items()},
+    auto = data.get("auto_apply", False)
+    if not isinstance(auto, bool):
+        raise RecipeError(f"{where}: 'auto_apply' must be true or false")
+    return {"name": name, "description": str(data.get("description") or ""), "auto_apply": auto,
+            "variables": {str(k): v for k, v in variables.items()},
             "created": str(data.get("created") or ""), "steps": out_steps, "uses": sorted(used)}
 
 
@@ -136,22 +144,110 @@ def save(project_file: Path, data: dict[str, Any], overwrite: bool = False) -> d
         raise RecipeError(f"recipe '{r['name']}' exists (overwrite it explicitly)")
     if not r["created"]:
         r["created"] = _dt.datetime.now().isoformat(timespec="seconds")
-    body = {k: r[k] for k in ("name", "description", "created", "variables", "steps") if r[k] or k in ("name", "steps")}
+    body = {k: r[k] for k in ("name", "description", "created", "auto_apply", "variables", "steps") if r[k] or k in ("name", "steps")}
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("# SoC Builder recipe: re-playable semantic change sets (socbuilder recipe run / GUI Recipes)\n"
                  + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
     return {**r, "file": p.as_posix()}
 
 
-def load(project_file: Path, name: str) -> dict[str, Any]:
-    p = _path(project_file, name)
-    if not p.is_file():
-        raise RecipeError(f"no recipe '{name}' ({p})")
+def is_path(name: str) -> bool:
+    """A recipe given as a file (``../team/recipes/hook.yaml``) rather than a name in this project's recipes/."""
+    return "/" in name or "\\" in name or name.lower().endswith((".yaml", ".yml"))
+
+
+def _read(p: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(p.read_text("utf-8"))
     except yaml.YAMLError as exc:
         raise RecipeError(f"{p.name}: invalid YAML: {exc}") from None
+    except OSError as exc:
+        raise RecipeError(f"{p}: {exc.strerror or exc}") from None
     return {**validate(data, p.name), "file": p.as_posix()}
+
+
+def load(project_file: Path, name: str) -> dict[str, Any]:
+    """Recipe NAME of this project, or the recipe file NAME when it is a path (``is_path``)."""
+    if is_path(name):
+        return load_file(name, project_file)
+    p = _path(project_file, name)
+    if not p.is_file():
+        raise RecipeError(f"no recipe '{name}' ({p})")
+    return _read(p)
+
+
+def load_file(path: str | Path, project_file: Path | None = None) -> dict[str, Any]:
+    """A recipe from any .yaml file (relative paths: from the current folder). ``external`` = not in this project's
+    recipes/ folder."""
+    p = Path(path).expanduser()
+    if p.suffix.lower() not in (".yaml", ".yml"):
+        raise RecipeError(f"{p}: a recipe file ends in .yaml")
+    if not p.is_file():
+        raise RecipeError(f"no recipe file {p}")
+    r = _read(p.resolve())
+    inside = project_file is not None and p.resolve().parent == recipes_dir(Path(project_file)).resolve()
+    return {**r, "external": not inside}
+
+
+def set_auto_apply(project_file: Path, name: str, value: bool) -> dict[str, Any]:
+    """Set ``auto_apply`` in the recipe file (the line is edited in place: comments and layout are kept)."""
+    r = load(project_file, name)
+    p = Path(r["file"])
+    text = p.read_text("utf-8")
+    line = f"auto_apply: {'true' if value else 'false'}"
+    if re.search(r"(?m)^auto_apply:.*$", text):
+        text = re.sub(r"(?m)^auto_apply:.*$", line, text, count=1)
+    else:
+        m = re.search(r"(?m)^description:.*$", text) or re.search(r"(?m)^name:.*$", text)
+        if m is None:
+            raise RecipeError(f"{p.name}: no top-level 'name:' line to put auto_apply after")
+        text = text[:m.end()] + "\n" + line + text[m.end():]
+    validate(yaml.safe_load(text), p.name)          # still a valid recipe
+    p.write_text(text, encoding="utf-8")
+    return {**r, "auto_apply": value}
+
+
+def import_file(project_file: Path, path: str | Path, overwrite: bool = False) -> dict[str, Any]:
+    """Copy a recipe file into this project's recipes/<name>.yaml (the file as it is, comments included)."""
+    r = load_file(path, project_file)
+    dst = _path(project_file, r["name"])
+    if Path(r["file"]).resolve() == dst.resolve():
+        raise RecipeError(f"{dst.name} is already in this project's recipes/")
+    if dst.exists() and not overwrite:
+        raise RecipeError(f"recipe '{r['name']}' exists in this project (overwrite it explicitly)")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(Path(r["file"]).read_text("utf-8"), encoding="utf-8")
+    return {**r, "file": dst.as_posix(), "external": False, "copied_from": r["file"]}
+
+
+def browse(path: str | Path) -> dict[str, Any]:
+    """A folder's sub-folders and .yaml files (each marked as a recipe or not), to pick a recipe file."""
+    d = Path(path).expanduser()
+    if not d.is_dir():
+        raise RecipeError(f"not a folder: {d}")
+    d = d.resolve()
+    dirs, files = [], []
+    try:
+        entries = sorted(d.iterdir(), key=lambda x: x.name.lower())
+    except OSError as exc:
+        raise RecipeError(f"{d}: {exc.strerror or exc}") from None
+    for e in entries[:2000]:
+        if e.name.startswith("."):
+            continue
+        try:
+            if e.is_dir():
+                dirs.append({"name": e.name, "path": e.as_posix()})
+            elif e.suffix.lower() in (".yaml", ".yml"):
+                row: dict[str, Any] = {"name": e.name, "path": e.as_posix()}
+                try:
+                    r = _read(e)
+                    row.update(recipe=r["name"], steps=len(r["steps"]), description=r["description"])
+                except RecipeError as exc:
+                    row["error"] = str(exc)
+                files.append(row)
+        except OSError:
+            continue
+    return {"path": d.as_posix(), "parent": d.parent.as_posix() if d.parent != d else None, "dirs": dirs, "files": files}
 
 
 def list_recipes(project_file: Path) -> list[dict[str, Any]]:
@@ -161,7 +257,7 @@ def list_recipes(project_file: Path) -> list[dict[str, Any]]:
         try:
             r = load(project_file, p.stem)
             out.append({"name": r["name"], "description": r["description"], "steps": len(r["steps"]),
-                        "created": r["created"], "uses": r["uses"], "file": r["file"]})
+                        "created": r["created"], "uses": r["uses"], "file": r["file"], "auto_apply": r["auto_apply"]})
         except RecipeError as exc:
             out.append({"name": p.stem, "error": str(exc), "file": p.as_posix()})
     return out

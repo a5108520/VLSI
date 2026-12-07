@@ -179,7 +179,7 @@ socbuilder serve                                   # GUI: http://127.0.0.1:8765/
 ```
 
 `socrtl/tests/unit/test_acceptance_soc.py` is the same story in 30 asserted steps. On a remote host
-tunnel the GUI: `ssh -L 8765:127.0.0.1:8765 host`, or use **File > Connect to Server** ([Remote Linux server](#remote-linux-server-file--connect-to-server)).
+use **File > Connect to Server** in the local app ([Remote Linux server](#remote-linux-server-file--connect-to-server): one click, nothing to start on the server), or tunnel the GUI yourself: `ssh -L 8765:127.0.0.1:8765 host`.
 
 ### Deep fan-out demo (`soc_v1_rs`): one top port to many dangling deep inputs
 
@@ -226,7 +226,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors) |
 | `snapshots [--no-sizes]` | list snapshots: kind (checkpoint / auto / working), estimated size, why one is kept; database size, auto snapshot on/off |
 | `snapshots clean [ID...] [--yes] [--keep-last N] [--older-than DAYS] [--keep-auto] [--checkpoints] [--no-compact]`, `snapshots auto [on\|off]` | [remove old snapshots](#snapshots-what-is-kept-and-cleaning-up): the ids given, or by rule (dry run without `--yes`; then VACUUM); keep a snapshot of every applied change or not |
-| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window]` | desktop mode: compiles if needed (database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`), serves on a free local port and opens an Edge / Chrome app window; closing it stops the server; no argument = the last project |
+| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: compiles if needed - the first open, or when the last build was made by an older SoC Builder (database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`), serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server; no argument = the last project. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
 | `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
@@ -248,8 +248,10 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `edit convert-named --instance I` | rewrite positional, `.name` and `.*` connections as explicit `.port(expr)`; connectivity proven unchanged |
 | `edit extract-filelist --source S ... --filelist filelists/new.f` | restructure a `.f`: move adjacent sources into a NEW nested filelist (`-f` in their place); minimal patch, effective build compared by validation (EXPORT acceptance test 6) |
 | `edit set-parameter` | one instance parameter override, with hierarchy/connectivity delta |
-| `recipe save NAME CHANGES... [-d TEXT] [--var K=V]`, `recipe list`, `recipe show NAME`, `recipe delete NAME` | save applied change sets as a re-playable [recipe](#recipes-replay-saved-changes-on-a-new-design-delivery) (`recipes/NAME.yaml`) |
-| `recipe run NAME [--yes] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails) |
+| `recipe save NAME CHANGES... [-d TEXT] [--var K=V] [--auto-apply]`, `recipe list`, `recipe show NAME\|FILE`, `recipe delete NAME` | save applied change sets as a re-playable [recipe](#recipes-replay-saved-changes-on-a-new-design-delivery) (`recipes/NAME.yaml`); `list` marks `[auto-apply]` recipes |
+| `recipe run NAME\|FILE [--yes \| --dry-run] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails). A recipe with `auto_apply: true` applies without `--yes`; `--dry-run` only checks. `FILE`: a recipe .yaml anywhere |
+| `recipe set NAME --auto-apply \| --no-auto-apply` | store in the recipe file whether later `recipe run NAME` applies without `--yes` (the line is edited in place; comments kept) |
+| `recipe import FILE [--overwrite]` | copy a recipe .yaml from another folder into this project's `recipes/` (as it is) |
 | `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
@@ -268,8 +270,20 @@ A change set holds `change-plan.json`, `rtl-change.patch`, `validation.json`.
 
 ## Windows
 
-**Install: double-click `Install SoC Builder.cmd`** in the HDL_BOX folder (no admin rights; 2-3 minutes the first time; run it again to
-update). Then double-click **SoC Builder** on the desktop. Same thing from a prompt:
+**Install: run `SoCBuilder-Setup-<version>.exe`** (from the release) and click through: no Python, no internet and no admin
+rights needed - everything is inside (its own Python 3.12 with SoC Builder and every dependency, GHDL for VHDL, the GUI, the
+Linux runtime that [Connect to Server](#remote-linux-server-file--connect-to-server) copies to a server, a demo design). It
+installs for the current user into `%LOCALAPPDATA%\Programs\SoC Builder`, adds **SoC Builder** to the Start menu (desktop icon:
+a checkbox) and, optionally, the `socbuilder` command to PATH; the first start opens the demo. **Update**: run a newer Setup
+(projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder* (your projects' databases in
+`%LOCALAPPDATA%\SoCBuilder` stay; delete that folder too for a clean slate). Silent install (IT / scripts):
+`SoCBuilder-Setup-<version>.exe /VERYSILENT /TASKS=desktopicon`. **Portable** (no Setup): unzip
+`SoCBuilder-<version>-portable.zip` anywhere and double-click `SoC Builder.cmd`. The app starts without a console window; its
+log is `%LOCALAPPDATA%\SoCBuilder\logs\app.log` (a failure to open a project is also shown in a message box). The Setup
+removes the Start menu entry of the older script install below.
+
+For development (from the source folder, editable): double-click `Install SoC Builder.cmd` in the HDL_BOX folder (needs Python
+3.12 / 3.13 and internet; 2-3 minutes; run it again to update), or
 `powershell -ExecutionPolicy Bypass -File \\server\...\HDL_BOX\install_windows.ps1 -Demo %USERPROFILE%\SoCBuilder-demo`.
 
 **Your own design**, in the app: **File > Open Project…** (a `project.yaml`; recent projects are listed) or **File > New Project from
@@ -278,11 +292,11 @@ to it). The design is compiled on first open (later opens are instant) and the w
 These menu entries exist only in the desktop app (`socbuilder app`: endpoints `/api/app/state`, `/api/app/browse`, `/api/app/open`,
 `/api/app/new`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
 
-It installs SoC Builder like an app: a **SoC Builder** icon on the desktop and in the Start menu (`-NoShortcuts` to skip).
-Double-click it and the last project opens in its own window (Edge app mode, no tabs / address bar); the server starts behind it
-(minimised console = the log) and stops when the window closes. To open another project, drop its `project.yaml` on the icon, or run
-`socbuilder app C:\path\project.yaml`. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; *Build & Check*
-recompiles. Uninstall: delete the venv folder, `%LOCALAPPDATA%\SoCBuilder` and the two shortcuts.
+Double-click **SoC Builder** and the last project opens in its own window (Edge app mode, no tabs / address bar); the server
+starts behind it and stops when the window closes (the script install puts the icons too, `-NoShortcuts` to skip; its console
+starts minimised = the log). To open another project, drop its `project.yaml` on the icon, or run
+`socbuilder app C:\path\project.yaml`. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; after a SoC Builder update the design is rebuilt on open (results made by the old version are never shown as current; `socbuilder serve` shows a banner with *Build & Check now* instead); *Build & Check*
+recompiles. Uninstall of the script install: delete the venv folder, `%LOCALAPPDATA%\SoCBuilder` and the two shortcuts.
 
 `install_windows.ps1` creates a venv on the local disk (`%USERPROFILE%\hdlbox-venv`, `-Venv` to change; Python 3.12 / 3.13 from the
 `py` launcher or PATH, `-Python` to choose), installs socrtl from HDL_BOX in editable mode (HDL_BOX may stay on the share), installs the
@@ -605,7 +619,7 @@ Read: `/api/health`, `/api/snapshots`, `GET /api/snapshots/usage` (database size
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
 stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`;
 VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `GET /api/edit/plans/{id}/override` (can it be applied after review, and the blockers), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
-`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), recipes: `GET /api/recipes`, `GET /api/recipes/{name}`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/check` (`url`), `GET /api/remote/tunnels`, `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`. Sets and plans live in the design database (schema v8, table `artifacts`).
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), recipes: `GET /api/recipes`, `GET /api/recipes/{name}`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), `POST /api/recipes/{name}/settings` (`auto_apply`), recipe files anywhere (clients on this machine only): `GET /api/recipe-files` (`path`), `GET /api/recipe-files/browse` (`path`, default the project folder: sub-folders and .yaml files), `POST /api/recipe-files/run` (`path` + the run fields), `POST /api/recipe-files/import` (`path`, `overwrite`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/connect` (`host`, `user`, `project` = path on the server; `folder` = where SoC Builder is copied, default `~/.socbuilder-server`; `socbuilder` = an installed one instead: one click), `POST /api/remote/check` (`url`), `GET /api/remote/tunnels` (state / progress), `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`. Sets and plans live in the design database (schema v8, table `artifacts`).
 
 ## Export and selected-block filelists
 
@@ -620,12 +634,25 @@ status A/M, `changes.patch` with `--baseline-dir`; NOT standalone). Output is bu
 atomically only after validation passed (exported tree recompiled and elaborated, selected hierarchy preserved,
 no unresolved dependency, hashes match); a failed export is kept as `OUT.failed` with `validation.json`.
 Bind files (`bind m chk u(...)`) that target a selected module are reported but NOT included unless `--include-binds` (then the bind file and its checker come along, reason BIND_REQUIRED). `SYMLINK`/`HYBRID` outputs warn that they are not portable. Nothing in the project is modified.
-GUI: **File ▾ → Export Design… / Generate Filelist…** opens the four-panel export workspace:
-(1) *Export modified RTL* (Changed / Selected / Standalone / Full, baseline, patch and provenance options, A/M file table, "Not standalone" banner),
-(2) *Generate filelist from selection* (roots with Add/Remove, saved selection sets, format, closure, resolved table with "why included", Explain dependency…, Preview filelist…),
-(3) *Standalone subsystem export* (strategy, top name, detected boundary grouped by Clock/Reset/Bus/IRQ with Expose/Tie/Exclude, output tree, **Review boundary…** → **Validate export** → **Export…**; Export stays disabled until the boundary is reviewed and validation passed),
-(4) *Full candidate export* (Copy / Hybrid with the not-portable warning, filelist excerpt, validation table, View build manifest…, View provenance…, output path).
-Validate builds in a temporary folder and publishes nothing. Not in the GUI (CLI/REST only): stored plans, `--include-binds`, `edit extract-filelist`.
+GUI: **File ▾ → Export Design… / Generate Filelist…** opens **Export & filelists** (plain words; design versions are shown by
+build date / time, the id in the tooltip):
+(1) *Export files* - what to export: *Only changed files* (CHANGED: since a chosen earlier version, optional folder with the
+original files for a .patch; a banner says they need the original design: "Not standalone"), *Selected blocks* (SELECTION),
+*Selected blocks + new top* (STANDALONE), *Whole design* (FULL); *Add a patch file*, *Add a record of how it was made*
+(provenance); the files that will be written,
+(2) *Filelist for selected blocks* - blocks (instance paths) with Add / Remove, saved selections, format (.f / project.yaml),
+*Include* (only the blocks' own files / + everything instantiated below / everything needed to compile them (recommended) /
+strictly self-contained), the files with what needs them, *Why is this file needed?…*, *Show filelist…*,
+(3) *Take blocks out as a separate design* (e.g. hand one subsystem to another team, or simulate it alone): copies the
+blocks picked in (2) and every file they need into a new folder with a **new top module** instantiating them, so the folder
+compiles without the rest of the SoC (the design itself is not changed) - a new top (or their existing parent), its name, the
+**signals at the edge** (inputs the blocks get from outside them in the SoC) grouped by
+Clock / Reset / Bus / IRQ with *Make it a port / Tie to a constant / Leave out*, folder contents, **Review signals…** → **Check it
+builds** → **Export…** (Export stays disabled until the signals are reviewed and the check passed),
+(4) *Whole design* - *Copy every file* / *Copy some, point to the rest* (not portable), the first lines of the filelist, the
+**build check** (files copied unchanged, compiles, top elaborates, same hierarchy, nothing missing; behaviour is not
+checked: that needs simulation), *Build settings…* (export.yaml), *How it was made…* (export.lock.json), *Copy folder path*.
+The checks build in a temporary folder and publish nothing. Not in the GUI (CLI/REST only): stored plans, `--include-binds`, `edit extract-filelist`.
 
 ## IP catalog
 
@@ -713,21 +740,49 @@ or two new-source IPs in one plan; same-module `replace-ip` while another instan
 
 ## Remote Linux server (File > Connect to Server)
 
-The design stays on the Linux server; a SoC Builder server runs there and this window shows its GUI. On the server:
-`socbuilder serve --project project.yaml --port 8765` (it listens on 127.0.0.1 there only). Then, in the local app,
-**File > Connect to Server…**:
+The design stays on the Linux server; users run only the local app. **File > Connect to Server…** → *Linux server (SSH)*:
+type the **server**, optionally the **user**, and the **project** (`/proj/my_soc/project.yaml`, the path on the server), then
+**Connect**. The app starts SoC Builder on the server over SSH, forwards a local port to it and switches this window to the
+remote design (progress shown meanwhile: the first open compiles the design there, into the server user's
+`~/.cache/socbuilder`; later opens reuse it). The server side stops when you disconnect, close the app, or the network drops.
 
-* **SSH tunnel**: user, host, remote port (default 8765), local port (default: a free one). The app runs
-  `ssh -N -L <local>:127.0.0.1:<remote port> user@host` and waits until a SoC Builder server answers through it.
-  Login must be key-based (no password prompt: `ssh-keygen`, then `ssh-copy-id user@host`; on refusal the message says so).
-  New host keys are accepted on first use (`StrictHostKeyChecking=accept-new`). Optional **remote command**, run in the same
-  ssh session, e.g. `cd /proj/my_soc && socbuilder serve --project project.yaml --port 8765`: the server then runs only while
-  the tunnel is open. Needs `ssh` on PATH (built into Windows 10/11).
-* **URL**: a server you can already reach (a tunnel opened in a terminal, VS Code port forwarding, a reachable host).
+**Nothing has to be installed on the server** (like VS Code's remote server). On the first connection the app copies SoC
+Builder into your home there, over the same SSH login (no root, no internet needed on the server):
+
+* `~/.socbuilder-server/rt-<id>/` - the **runtime**: a self-contained Python 3.12 for Linux with SoC Builder's dependencies
+  (pyslang, pydantic, FastAPI, ...), GHDL (libghdl + its GNAT runtime) for VHDL, and its **own C runtime** (glibc 2.41,
+  libgcc_s, libstdc++ from Debian 13): Python is started through that glibc's loader, so nothing of the server's system
+  libraries is used and the server's glibc version does not matter (it is never changed; if that loader cannot run on a
+  server, the server's own glibc is used instead). ~60 MB to copy, ~350 MB unpacked; copied **once**, reused until the
+  dependencies change.
+* `~/.socbuilder-server/code-<id>/` - **this app's own version** of SoC Builder and its GUI (~3 MB), copied again only after
+  an update of the local app, so the server always runs exactly the local version. Older copies are removed (the last 3
+  versions / 2 runtimes are kept).
+
+The dialog shows each step (checking the server, copying with a percentage, installing, starting, compiling). The runtime
+comes from the release zip (`server/socbuilder-server-runtime-linux-x86_64.tar`); without it the app builds it once on
+this computer (downloads ~70 MB; or set `SOCBUILDER_SERVER_RUNTIME` to that file). *Advanced*: **Folder on the server**
+(another place than `~/.socbuilder-server`, e.g. a project disk when the home is small) and **Installed SoC Builder** (use
+an existing install there instead: its command or full path). To remove it from a server: delete that folder.
+
+Once per user / server (the dialog says so if missing):
+
+* **SSH key login** (a password cannot be typed in the app): `ssh-keygen`, then `ssh-copy-id user@server`. On refusal the
+  message says how to fix it. New host keys are accepted on first use. Needs `ssh` on PATH (built into Windows 10/11).
+* The server: **any x86_64 Linux** (RHEL / Alma / Rocky 7, 8, 9, ...; Linux kernel 3.2 or newer) with ~400 MB free in the
+  chosen folder, any login shell (sh, bash, csh, tcsh, zsh). Nothing else: no Python, GHDL, glibc version or package is
+  needed there, and nothing outside that folder is touched.
+
+What the app runs: `ssh -o BatchMode=yes user@server sh -s` (checks and installs, the script on stdin), `... "mkdir -p
+~/.socbuilder-server/tmp && cat > ~/.socbuilder-server/tmp/<file>"` (copies), then `ssh -o BatchMode=yes -L
+<local>:127.0.0.1:<port> user@server ~/.socbuilder-server/code-<id>/socbuilder-<rt> app PROJECT --no-window --port <port>
+--exit-on-stdin-close` (`<port>` random; another one is tried if it is busy). `--exit-on-stdin-close` stops the server when the
+SSH session ends; the server listens on 127.0.0.1 of the server only.
+
+* **By URL**: a server you can already reach (a tunnel opened in a terminal, VS Code port forwarding, a reachable host).
   *Check* shows its version, project and top; a version different from the local one is flagged.
-* *Open remote design* switches this window to the remote GUI; a **remote: host** badge in the menu bar has
-  **← back to local**. The dialog lists the tunnels this app opened (Open / Close) and recent servers (stored in the browser).
-  Tunnels close when the local app exits.
+* A **remote: server** badge in the menu bar has **← back to local**. The dialog lists open connections (Open / Disconnect)
+  and recent servers / projects (stored in the browser).
 * Starting ssh and probing URLs are refused (403) for any browser not on this machine.
 
 ## Recipes: replay saved changes on a new design delivery
@@ -741,6 +796,7 @@ and applied only when it validates - so it survives unrelated changes in the new
 # recipes/hook_dft.yaml (next to project.yaml; reviewable, versionable)
 name: hook_dft
 description: scan_mode to the GPU
+auto_apply: true                             # optional: 'socbuilder recipe run hook_dft' applies without --yes
 variables: {SRC: soc_top.scan_mode}          # defaults; ${SRC} in any string of the operations, overridable per run
 steps:
   - title: connect scan_mode
@@ -755,6 +811,17 @@ steps:
   → *Dry run* (plans and validates the first step, writes nothing; later steps need the earlier ones applied) or *Run (apply)*:
   each validated step is applied and the design rebuilt before the next; the run ends with a Build & Check checkpoint.
   CLI `socbuilder recipe run NAME --yes`.
+* **Auto-apply for next runs**: `socbuilder recipe set NAME --auto-apply` (or `recipe save ... --auto-apply`, or the
+  *auto-apply on later runs* checkbox in the panel) stores `auto_apply: true` in the recipe file; from then on
+  `socbuilder recipe run NAME` applies each validated step without `--yes` (it says so; `--dry-run` only checks for one run;
+  `--no-auto-apply` switches it back). The GUI always offers *Dry run* and *Run (apply)*. List and panel show *auto-apply*.
+* **Recipes from another folder** (a team folder, another project): GUI **Open recipe file…** - type / paste the path of a
+  .yaml (or a folder to browse), or browse from the project folder (folders and .yaml files; recipes show their name and
+  steps), recent files are offered. The opened file can be dry-run / run from where it is, or **Copy into project**
+  (`recipes/`, as it is; replacing a recipe of the same name asks first). CLI: a file path works wherever a recipe NAME does
+  (`recipe show / run ../team/recipes/hook.yaml`), `recipe import FILE` copies it. These are files on the machine running
+  SoC Builder (the server when connected to one), so this is answered only for a browser on that machine (or through the
+  SSH tunnel of Connect to Server).
 * **Per-step status**: APPLIED, VALIDATED (dry run), ALREADY_DONE (the engine says the result is already there, e.g. "already
   exists" - skipped), REJECTED (the plan is refused on this design; the reason says what changed), FAILED (validation failed),
   ERROR (cannot be planned), SKIPPED (after a stop). A refused / failing step stops the run unless *continue on error*.
@@ -766,7 +833,12 @@ steps:
 
 Calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`; the wheel uses the PEP 440 form
 `2026.12.4`). `python tools/release.py` checks the version, `pyproject.toml`, the built GUI and the `CHANGELOG.md` entry, then writes
-`dist/socbuilder-<version>.zip` (+ `.sha256`) and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the wheel.
+`dist/socbuilder-<version>.zip` (+ `.sha256`; with the Linux server runtime in `server/`, `--no-server-runtime` to leave it out)
+and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the wheel. On Windows it also runs
+`tools/build_windows.py` (`--no-windows` to skip): `dist/SoCBuilder-Setup-<version>.exe` (+ `.sha256`, Inno Setup, per-user, a
+fixed AppId so a newer Setup updates in place) and `dist/SoCBuilder-<version>-portable.zip`, built in
+`%TEMP%\socbuilder-build-windows` from python-build-standalone (checksum-verified), the socrtl wheel with `[api,vhdl]` and the GHDL
+`win_amd64` wheel (the build fails if libghdl does not load); needs internet on the build machine only.
 
 ## Tests
 
@@ -807,7 +879,9 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 * **Snapshot ID = hash of (tool version, code fingerprint, frontend versions, resolved config, file content hashes)**.
   Identical inputs reuse the stored snapshot; any change yields a new one. The code fingerprint (`socrtl/buildinfo.py`: the
   package's Python / SQL / schema files) makes a tool update under the same version rebuild instead of reusing a snapshot
-  made by the older code (its findings would come back for unchanged design files).
+  made by the older code (its findings would come back for unchanged design files). Reading those files is slow on a
+  network install, so the result is cached per user (`code-fingerprint.json` in the app folder) under the files' sizes and
+  modification times: they are read again only after a change; a server computes it in the background at start.
 * **Immutability is enforced by SQLite triggers**, not convention: UPDATE/DELETE are rejected on every
   table, INSERT into a sealed snapshot is rejected, a snapshot is sealed in the same transaction that
   fills it (tested). The one exception is removing a WHOLE snapshot (cleanup, a superseded working

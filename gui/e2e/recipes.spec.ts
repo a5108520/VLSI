@@ -57,3 +57,35 @@ test("save an applied change as a recipe, go back to the original design, replay
   const list = await (await request.get("/api/recipes")).json();
   expect(list.recipes.map((r: any) => r.name).sort()).toEqual(["from_cs", "hook_scan"]);
 });
+
+test("open a recipe file from another folder, dry run it, copy it in; auto-apply setting", async ({ page, request }) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "team-recipes-"));
+  const file = path.join(dir, "team_scan.yaml").split(path.sep).join("/");
+  fs.writeFileSync(file, "# shared by the team\nname: team_scan\ndescription: from a team folder\nsteps:\n  - title: scan\n    operations:\n"
+    + `      - {operation: connect, source: soc_top.scan_mode, destination: ${GPU}, strategy: PROMOTE_THROUGH_PORTS}\n`);
+
+  await page.goto("/");
+  await page.getByTestId("act-recipes").click();
+  await page.getByTestId("rc-open-file").click();
+  await expect(page.getByTestId("rc-browse")).toContainText("recipes");             // starts in the project folder
+  await page.getByTestId("rc-path").fill(dir);                                       // a folder: browse it
+  await page.getByTestId("rc-path-open").click();
+  await page.getByTestId("rc-file-team_scan.yaml").click();
+  await expect(page.getByTestId("rc-ext")).toContainText(file);
+  await expect(page.getByTestId("rc-ext-info")).toContainText("copy it into this project");
+  await page.getByTestId("rc-dry").click();
+  await expect(page.getByTestId("rc-status-1")).toHaveText(/ALREADY_DONE|REJECTED|VALIDATED/, { timeout: 120000 });
+  await page.getByTestId("rc-import").click();
+  await expect(page.getByTestId("rc-team_scan")).toBeVisible();
+  expect(fs.readFileSync(file, "utf-8")).toContain("# shared by the team");
+
+  // auto-apply: stored in the project's recipe file
+  await page.getByTestId("rc-auto").check();
+  await expect(page.getByTestId("rc-team_scan")).toContainText("auto-apply");
+  const list = await (await request.get("/api/recipes")).json();
+  expect(list.recipes.find((r: any) => r.name === "team_scan").auto_apply).toBe(true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

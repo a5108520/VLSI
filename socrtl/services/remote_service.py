@@ -26,8 +26,10 @@ import subprocess
 import threading
 import time
 import urllib.error
+import tempfile
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 HOST = re.compile(r"^[A-Za-z0-9._-]{1,253}$")
@@ -92,10 +94,13 @@ class Tunnel:
     proc: Any = field(default=None, repr=False)
     project: str | None = None            # one-click connect: the project.yaml opened on the server
     log: list[str] = field(default_factory=list, repr=False)   # the remote side's output (progress, errors)
+    server: dict[str, Any] | None = field(default=None, repr=False)   # its /api/health + /api/summary once open
+    deployed: bool = False                # SoC Builder was copied by this app (nothing installed on the server)
+    vhdl: str = ""                        # after a copy: "ok" / "unavailable" (VHDL on the server), "" = not checked now
 
     def public(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in ("id", "user", "host", "remote_port", "local_port", "command", "started",
-                                               "url", "state", "message", "project")}
+                                               "url", "state", "message", "project", "deployed")}
 
 
 class Tunnels:
@@ -157,16 +162,21 @@ class Tunnels:
                      "start it there (socbuilder serve --port ...) or give the remote command")
         return t.public()
 
-    def connect(self, user: str, host: str, project: str, socbuilder: str = "socbuilder", wait_s: float = 20.0,
-                ssh: list[str] | None = None, attempts: int = 4) -> dict[str, Any]:
+    def connect(self, user: str, host: str, project: str, socbuilder: str = "", wait_s: float = 20.0,
+                ssh: list[str] | None = None, attempts: int = 4, base: str = "", runtime: str | None = None) -> dict[str, Any]:
         """One click: start SoC Builder on the server for ``project`` (``socbuilder app PROJECT --no-window --port P
         --exit-on-stdin-close``: compiled on the first open into the server user's app folder, reused later) inside an
         SSH session that also forwards a local port to it. The server stops when the session ends (close / app exit).
 
-        Returns after ``wait_s`` with ``state`` open, failed or starting (the first compile of a big design takes
-        longer: a watcher keeps updating the state and ``message`` = the server's latest output line; poll ``list``)."""
+        ``socbuilder`` empty (default): nothing needs to be installed on the server - this app copies SoC Builder there
+        first (``server_deploy``: a self-contained runtime once, its own code after each update, under ``base``, default
+        ``~/.socbuilder-server``). Otherwise the command of an installed SoC Builder there.
+
+        Returns after ``wait_s`` with ``state`` open, failed or starting (the first copy / compile takes longer: the work
+        goes on in the background, ``message`` = the current step; poll ``list``)."""
         import random
-        import shlex
+
+        from socrtl.services import server_deploy as SD
 
         if not HOST.match(host or ""):
             raise RemoteError("host: a name or address (letters, digits, . - _)")
@@ -175,55 +185,174 @@ class Tunnels:
         project = (project or "").strip()
         if not PROJECT.match(project):
             raise RemoteError("project: the full path of project.yaml ON THE SERVER, e.g. /proj/my_soc/project.yaml")
-        socbuilder = (socbuilder or "socbuilder").strip()
-        if not SOCBUILDER_CMD.match(socbuilder):
+        socbuilder = (socbuilder or "").strip()
+        if socbuilder and not SOCBUILDER_CMD.match(socbuilder):
             raise RemoteError("SoC Builder command on the server: a program path (and arguments), no shell syntax")
+        base = (base or "").strip().rstrip("/") or SD.DEFAULT_BASE
+        if not SD.BASE.match(base) or ".." in base.split("/"):
+            raise RemoteError("folder on the server: ~/name or an absolute path (letters, digits, _ . - /)")
         exe = ssh or ([shutil.which("ssh")] if shutil.which("ssh") else None)
         if not exe:
             raise RemoteError("no OpenSSH client ('ssh') on this machine: install it (Windows: Settings > Optional features > "
                               "OpenSSH Client)")
         target = f"{user}@{host}" if user else host
+        tid = f"t{int(time.time() * 1000) % 10**9}{random.randint(0, 99)}"
+        t = Tunnel(tid, user, host, 0, 0, None, time.time(), "", project=project,
+                   message=f"connecting to {host}...")
+        with self._lock:
+            self._t[tid] = t
+        threading.Thread(target=self._run, args=(t, exe, target, project, socbuilder, base, attempts, runtime),
+                         daemon=True).start()
+        deadline = time.time() + wait_s
+        while time.time() < deadline and t.state == "starting":
+            time.sleep(0.3)
+        return {**t.public(), **({"server": t.server} if t.server else {})}
+
+    def _ssh(self, exe: list[str], target: str, *extra: str) -> list[str]:
+        return [*exe, "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "StrictHostKeyChecking=accept-new",
+                *extra, target]
+
+    def _run(self, t: Tunnel, exe: list[str], target: str, project: str, socbuilder: str, base: str, attempts: int,
+             runtime: str | None) -> None:
+        try:
+            if not socbuilder:
+                socbuilder = self._deploy(t, exe, target, base, runtime)
+                t.deployed = True
+            self._start(t, exe, target, project, socbuilder, attempts)
+        except RemoteError as exc:
+            t.state, t.message = "failed", str(exc)
+        except Exception as exc:  # noqa: BLE001 - the dialog shows it
+            t.state, t.message = "failed", f"{type(exc).__name__}: {exc}"
+
+    # ---------------------------------------------------------------- copy SoC Builder to the server (nothing installed)
+    def _remote(self, t: Tunnel, exe: list[str], target: str, command: str, data: bytes | Path | None = None,
+                timeout: float = 900, what: str = "") -> str:
+        """Run ``command`` on the server (stdin = ``data``: a script or a file to upload); returns its output.
+        ``SB_STEP`` lines become the progress message."""
+        proc = subprocess.Popen(self._ssh(exe, target) + [command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        out: list[str] = []
+
+        def read() -> None:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip()
+                out.append(line)
+                if line.startswith("SB_STEP "):
+                    t.message = f"{t.host}: {line[8:]}..."
+        th = threading.Thread(target=read, daemon=True)
+        th.start()
+        try:
+            if isinstance(data, Path):
+                total, sent = data.stat().st_size, 0
+                with open(data, "rb") as f:
+                    while chunk := f.read(1 << 20):
+                        proc.stdin.write(chunk)
+                        sent += len(chunk)
+                        t.message = f"{t.host}: copying {what} ({sent * 100 // max(1, total)}% of {total >> 20} MB)..."
+            elif data is not None:
+                proc.stdin.write(data)
+            proc.stdin.close()
+        except OSError:
+            pass                                   # ssh ended early: its output says why
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise RemoteError(f"{t.host}: '{what or command}' took too long") from None
+        th.join(5)
+        text = "\n".join(out)
+        if proc.returncode != 0:
+            raise RemoteError(_explain(text.strip()) or f"ssh exited ({proc.returncode}) during {what or command}")
+        return text
+
+    def _deploy(self, t: Tunnel, exe: list[str], target: str, base: str, runtime: str | None) -> str:
+        from socrtl.services import server_deploy as SD
+
+        pack = Path(runtime) if runtime else SD.find_runtime()
+        if pack is None:
+            t.message = "preparing the Linux runtime once on this computer (downloads ~60 MB)..."
+            try:
+                pack = SD.build_runtime(say=lambda m: setattr(t, "message", f"preparing the Linux runtime once: {m}"))
+            except Exception as exc:  # noqa: BLE001
+                raise RemoteError(f"cannot prepare the Linux runtime here ({exc}). It needs internet access once on this "
+                                  f"computer, or a release that ships server/{SD.PACK_NAME} (or set "
+                                  "SOCBUILDER_SERVER_RUNTIME to that file).") from None
+        rid, cid = SD.runtime_id(pack), SD.code_id()
+        t.message = f"{t.host}: checking the server..."
+        probe = self._remote(t, exe, target, "sh -s", SD.probe_script(base, rid, cid).encode(), 120, "the check")
+        if "SB_OS=" in probe and not re.search(r"SB_OS=Linux SB_ARCH=(x86_64|amd64)", probe):
+            raise RemoteError(f"{t.host} is not an x86_64 Linux server ({probe.split('SB_OS=')[1].splitlines()[0]}): "
+                              "only that is supported; install SoC Builder there yourself and give its path under Advanced")
+        free = re.search(r"SB_FREE_KB=(\d+)", probe)
+        have_rt, have_code = "SB_HAVE_RT" in probe, "SB_HAVE_CODE" in probe
+        if not have_rt and free and int(free.group(1)) < 400_000:
+            raise RemoteError(f"not enough free space in your home on {t.host} ({int(free.group(1)) >> 10} MB; ~350 MB "
+                              "needed): free some, or choose another folder under Advanced")
+        if not have_rt:
+            self._remote(t, exe, target, SD.upload_command(base, f"rt-{rid}.part"), pack, 3600, "the runtime (once)")
+            self._remote(t, exe, target, "sh -s", SD.install_runtime_script(base, rid).encode(), 1800, "installing the runtime")
+        if not have_code:
+            t.message = f"{t.host}: copying SoC Builder {self._version()}..."
+            data = SD.code_pack()
+            tmp = Path(tempfile.mkdtemp(prefix="sbcode-")) / "code.tar.gz"
+            try:
+                tmp.write_bytes(data)
+                self._remote(t, exe, target, SD.upload_command(base, f"code-{cid}.part"), tmp, 900, "SoC Builder")
+            finally:
+                shutil.rmtree(tmp.parent, ignore_errors=True)
+            self._remote(t, exe, target, "sh -s", SD.install_code_script(base, cid).encode(), 600, "installing SoC Builder")
+        if not (have_rt and have_code):
+            out = self._remote(t, exe, target, "sh -s", SD.launcher_script(base, rid, cid).encode(), 300, "the launcher")
+            t.vhdl = next((ln[8:] for ln in out.splitlines() if ln.startswith("SB_VHDL ")), "")
+        return SD.launcher(base, rid, cid)
+
+    @staticmethod
+    def _version() -> str:
+        import socrtl
+
+        return socrtl.__version__
+
+    # ---------------------------------------------------------------- start it and forward a port
+    def _start(self, t: Tunnel, exe: list[str], target: str, project: str, socbuilder: str, attempts: int) -> None:
+        import random
+        import shlex
+
         qproj = project if project.startswith("~/") and " " not in project else shlex.quote(project)
         for _ in range(max(1, attempts)):
+            if t.state != "starting":
+                return                     # closed meanwhile
             rp = random.randint(20000, 60999)
             lp = free_port()
             cmd = f"{socbuilder} app {qproj} --no-window --port {rp} --exit-on-stdin-close"
-            args = [*exe, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
-                    "-o", "StrictHostKeyChecking=accept-new", "-L", f"{lp}:127.0.0.1:{rp}", target, cmd]
+            args = self._ssh(exe, target, "-o", "ExitOnForwardFailure=yes", "-L", f"{lp}:127.0.0.1:{rp}") + [cmd]
             try:
                 proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, bufsize=1, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except OSError as exc:
                 raise RemoteError(f"cannot start ssh: {exc}") from None
-            tid = f"t{int(time.time() * 1000) % 10**9}{random.randint(0, 99)}"
-            t = Tunnel(tid, user, host, rp, lp, cmd, time.time(), f"http://127.0.0.1:{lp}", proc=proc, project=project,
-                       message=f"starting SoC Builder on {host}...")
+            t.remote_port, t.local_port, t.url, t.command, t.proc, t.log = rp, lp, f"http://127.0.0.1:{lp}", cmd, proc, []
+            t.message = f"starting SoC Builder on {t.host}..."
             threading.Thread(target=self._pump, args=(t,), daemon=True).start()
-            deadline = time.time() + wait_s
-            while time.time() < deadline and t.state == "starting":
+            while t.state == "starting":
                 if proc.poll() is not None:
                     time.sleep(0.3)        # let the pump read the last lines
                     break
                 try:
                     info = check(t.url, timeout=2.0)
+                    t.server = info
                     t.state, t.message = "open", f"SoC Builder {info.get('version')} - {info.get('project') or 'no design'}"
-                    with self._lock:
-                        self._t[tid] = t
                     threading.Thread(target=self._watch, args=(t,), daemon=True).start()
-                    return {**t.public(), "server": info}
+                    return
                 except RemoteError:
                     pass
                 time.sleep(1.0)
+            if t.state != "starting":
+                return                     # closed meanwhile
             if proc.poll() == PORT_BUSY:
                 continue                   # that remote port was taken: another one
-            with self._lock:
-                self._t[tid] = t
-            if proc.poll() is not None:
-                t.state, t.message = "failed", self._remote_failure(t, host, socbuilder)
-            else:
-                threading.Thread(target=self._watch, args=(t,), daemon=True).start()
-            return t.public()
-        raise RemoteError(f"no free port on {host} after {attempts} tries")
+            t.state, t.message = "failed", self._remote_failure(t, t.host, socbuilder)
+            return
+        raise RemoteError(f"no free port on {t.host} after {attempts} tries")
 
     @staticmethod
     def _pump(t: Tunnel) -> None:
@@ -259,10 +388,13 @@ class Tunnels:
     def _remote_failure(t: Tunnel, host: str, socbuilder: str) -> str:
         out = "\n".join(t.log[-12:])
         code = t.proc.returncode
+        if t.deployed:
+            return (f"the copy of SoC Builder on {host} did not start (exit {code}); remove its folder there to copy it "
+                    f"again.\n{out}").strip()
         if code == 127 or "command not found" in out or "No such file" in out and socbuilder in out:
             return (f"SoC Builder is not installed on {host} (or '{socbuilder}' is not on the PATH of a non-interactive "
-                    f"login there). Install it once on the server, or give its full path under Advanced "
-                    f"(e.g. /tools/socbuilder/venv/bin/socbuilder).\n{out}").strip()
+                    f"login there). Leave 'SoC Builder on the server' empty under Advanced: the app then copies it "
+                    f"there by itself.\n{out}").strip()
         return (_explain(out) or f"ssh / SoC Builder exited ({code})").strip()
 
     def close(self, tid: str) -> dict[str, Any]:
@@ -295,9 +427,10 @@ class Tunnels:
 def _explain(err: str) -> str:
     e = err.lower()
     if "permission denied" in e:
-        return (f"{err}\nKey-based login is needed (a password cannot be typed here): run 'ssh-keygen' then "
-                "'ssh-copy-id user@host' (or add your public key to ~/.ssh/authorized_keys on the server), or open the "
-                "tunnel yourself in a terminal and connect by URL.")
+        return (f"{err}\nKey-based login is needed (a password cannot be typed here): run 'ssh-keygen' (Enter to accept), "
+                "then add the public key to ~/.ssh/authorized_keys on the server. Windows PowerShell: "
+                "type $env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh user@host \"cat >> ~/.ssh/authorized_keys\" "
+                "(Linux / macOS: ssh-copy-id user@host). Or open the tunnel yourself in a terminal and connect by URL.")
     if "could not resolve" in e or "name or service not known" in e:
         return f"{err}\nCheck the host name."
     if "address already in use" in e or "cannot listen" in e:

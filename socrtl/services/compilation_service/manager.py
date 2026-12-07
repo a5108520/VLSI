@@ -107,6 +107,11 @@ class CompilationManager:
             model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
             model = model.model_copy(update={"check_findings": run_checks(model)})
         saved = self.store.save(model)
+        # which code built it (an app opening a database built by older code rebuilds it). A reused snapshot has the same
+        # id, and the id includes the code fingerprint, so it was made by this code too
+        if saved.created or self.store.get_artifact("build", saved.snapshot_id) is None:
+            self.store.put_artifact("build", saved.snapshot_id, {"code": code_fingerprint(), "version": socrtl.__version__},
+                                    saved.snapshot_id)
         if not saved.created:
             model = self.store.load(saved.snapshot_id)
         return CompilationOutcome(model=model, created=saved.created)

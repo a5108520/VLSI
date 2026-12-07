@@ -231,3 +231,56 @@ def test_cleanup_of_picked_snapshots_any_kind_protected_ones_refused(env):
     assert [s for s, _ in kinds(c)] == [first]
     bad = CliRunner().invoke(cli, ["snapshots", "clean", first, "--db", str(db)])
     assert bad.exit_code != 0 and "cannot remove" in bad.output
+
+
+def test_a_database_built_by_older_code_is_flagged_and_rebuilt_on_open(env, design):
+    from socrtl.apps import desktop
+    from socrtl.buildinfo import built_by_older
+
+    db, c = env
+    with SnapshotStore(db) as s:
+        sid = s.latest_snapshot_id()
+        assert s.get_artifact("build", sid)["code"] and not built_by_older(s, sid)    # each compile records its code
+        assert SS.protected(s).get(sid) != "used by build"                            # not a reference: cleanable
+        s.delete_artifact("build", sid)                                                # = built before this record / by older code
+        assert built_by_older(s, sid)
+    assert c.get("/api/summary").json()["built_by_older"] is True                     # the GUI shows the banner
+    assert desktop.needs_rebuild(db) is True
+    root = design("soc_v1")
+    desktop.compile_into(root / "project.yaml", db, say=lambda *_: None)              # what opening the project does now
+    assert desktop.needs_rebuild(db) is False
+    assert c.get("/api/summary").json()["built_by_older"] is False
+
+
+def test_code_fingerprint_is_cached_per_user_but_follows_source_changes(tmp_path, monkeypatch):
+    """Reading every source is slow on a network install: the fingerprint is cached under the files' sizes / times."""
+    import json
+    import os
+    import time
+
+    import socrtl.buildinfo as B
+
+    pkg = tmp_path / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "tests").mkdir()
+    (pkg / "a.py").write_text("x = 1\n")
+    (pkg / "sub" / "s.sql").write_text("select 1;\n")
+    (pkg / "tests" / "t.py").write_text("ignored\n")
+    monkeypatch.setattr(B, "_PKG", pkg)
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    first = B._compute()
+    cache = json.loads((tmp_path / "home" / "code-fingerprint.json").read_text())
+    assert cache[pkg.as_posix()]["code"] == first
+    reads = []
+    real = B.Path.read_bytes
+    monkeypatch.setattr(B.Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    assert B._compute() == first and reads == []                       # unchanged: from the cache, nothing read
+    (pkg / "tests" / "t.py").write_text("still ignored\n")
+    assert B._compute() == first
+    (pkg / "a.py").write_text("x = 2\n")                               # same size: the modification time differs
+    t = time.time() + 5
+    os.utime(pkg / "a.py", (t, t))
+    second = B._compute()
+    assert second != first and reads                                   # a source changed: read again
+    (tmp_path / "home" / "code-fingerprint.json").write_text("not json")
+    assert B._compute() == second                                      # a broken cache is ignored

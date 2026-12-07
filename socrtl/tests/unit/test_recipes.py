@@ -91,3 +91,67 @@ def test_recipe_file_validation():
     r = RS.validate({"name": "a", "variables": {"N": 3}, "steps": [{"operations": [{"operation": "add_port", "module": "m",
                                                                                      "name": "p", "direction": "input"}]}]})
     assert r["steps"][0]["title"] == "add_port p"
+
+
+def test_auto_apply_setting_and_recipe_files_anywhere(design, tmp_path):
+    from typer.testing import CliRunner
+
+    from socrtl.apps.cli.main import app as cli
+
+    root, c = env(design, tmp_path, "a")
+    db = tmp_path / "a" / "design.db"
+    team = tmp_path / "team"
+    team.mkdir()
+    ext = team / "hook.yaml"
+    ext.write_text("# team recipe\nname: hook\ndescription: scan to gpu\nsteps:\n"
+                   "  - title: scan\n    operations:\n      - " + yaml.safe_dump(CONNECT, default_flow_style=True).strip() + "\n")
+    (team / "notes.yaml").write_text("just: data\n")
+    (team / "sub").mkdir()
+
+    # GUI: browse a folder, open a recipe file from there, dry run it, copy it into the project
+    b = c.get("/api/recipe-files/browse", params={"path": str(team)}).json()
+    assert [d["name"] for d in b["dirs"]] == ["sub"] and b["parent"]
+    files = {f["name"]: f for f in b["files"]}
+    assert files["hook.yaml"]["recipe"] == "hook" and files["hook.yaml"]["steps"] == 1 and "error" in files["notes.yaml"]
+    assert c.get("/api/recipe-files/browse").json()["path"] == root.resolve().as_posix()      # default: the project folder
+    r = c.get("/api/recipe-files", params={"path": str(ext)}).json()
+    assert r["name"] == "hook" and r["external"] is True and r["auto_apply"] is False
+    assert c.get("/api/recipe-files", params={"path": str(team / "nope.yaml")}).status_code == 404
+    dry = c.post("/api/recipe-files/run", json={"path": str(ext), "apply": False}).json()
+    assert dry["steps"][0]["status"] == "VALIDATED" and dry["applied"] == 0
+    imp = c.post("/api/recipe-files/import", json={"path": str(ext)}).json()
+    assert imp["file"].endswith("recipes/hook.yaml") and (root / "recipes" / "hook.yaml").read_text().startswith("# team recipe")
+    assert c.post("/api/recipe-files/import", json={"path": str(ext)}).status_code == 422          # exists: explicit overwrite
+    assert c.post("/api/recipe-files/import", json={"path": str(ext), "overwrite": True}).status_code == 200
+
+    # auto apply: stored in the recipe (comments kept), shown in the list
+    s = c.post("/api/recipes/hook/settings", json={"auto_apply": True}).json()
+    assert s["auto_apply"] is True
+    text = (root / "recipes" / "hook.yaml").read_text()
+    assert text.startswith("# team recipe") and "auto_apply: true" in text
+    assert c.get("/api/recipes").json()["recipes"][0]["auto_apply"] is True
+    assert c.post("/api/recipes/nope/settings", json={"auto_apply": True}).status_code == 404
+
+    # CLI: a recipe with auto_apply applies without --yes; --dry-run overrides it; set / import / a file path as NAME
+    run = CliRunner()
+    args = ["--db", str(db), "--project", str(root / "project.yaml")]
+    shown = run.invoke(cli, ["recipe", "show", str(ext), *args])
+    assert shown.exit_code == 0 and "auto-apply: off" in shown.output
+    lst = run.invoke(cli, ["recipe", "list", *args]).output
+    assert "[auto-apply]" in lst
+    d = run.invoke(cli, ["recipe", "run", "hook", "--dry-run", *args])
+    assert d.exit_code == 0 and "VALIDATED" in d.output and "dry run" in d.output
+    assert run.invoke(cli, ["recipe", "run", "hook", "--dry-run", "--yes", *args]).exit_code != 0
+    a = run.invoke(cli, ["recipe", "run", "hook", *args])
+    assert a.exit_code == 0 and "auto-apply" in a.output and "APPLIED" in a.output, a.output
+    assert CONNECT["destination"] not in open_inputs(c)
+    off = run.invoke(cli, ["recipe", "set", "hook", "--no-auto-apply", *args])
+    assert off.exit_code == 0 and "auto_apply: false" in (root / "recipes" / "hook.yaml").read_text()
+    assert run.invoke(cli, ["recipe", "set", "hook", *args]).exit_code != 0                     # nothing to set
+    again = run.invoke(cli, ["recipe", "run", str(ext), *args])                                  # a file path; dry run now
+    assert "dry run" in again.output and "APPLIED" not in again.output
+    (root / "recipes" / "hook.yaml").unlink()
+    imp2 = run.invoke(cli, ["recipe", "import", str(ext), *args])
+    assert imp2.exit_code == 0 and (root / "recipes" / "hook.yaml").is_file()
+    with pytest.raises(RS.RecipeError, match="auto_apply"):
+        RS.validate({"name": "a", "auto_apply": "yes", "steps": [{"operations": [CONNECT]}]})

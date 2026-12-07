@@ -80,18 +80,18 @@ test("export workspace: filelist, explain, selected + full + standalone export, 
   const out3 = path.join(tmp(), "sub");
   await page.getByTestId("x3-out").fill(out3);
   await page.getByTestId("x3-top").fill("ddr_smmu_export_top");
-  await expect(page.getByTestId("x3-status")).toContainText("Wrapper draft");
+  await expect(page.getByTestId("x3-status")).toContainText("Draft");
   await expect(page.getByTestId("x3-boundary")).toContainText("Clock");
   await expect(page.getByTestId("x3-validate")).toBeDisabled();            // boundary not reviewed
   await expect(page.getByTestId("x3-export")).toBeDisabled();
   await page.getByTestId("x3-review").click();
-  await expect(page.getByTestId("xw-boundary-review")).toContainText("INBOUND");
+  await expect(page.getByTestId("xw-boundary-review")).toContainText("into the blocks");
   await page.getByTestId("xw-confirm-reviewed").check();
   await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByTestId("x3-status")).toContainText("validation pending");
+  await expect(page.getByTestId("x3-status")).toContainText("not checked yet");
   await expect(page.getByTestId("x3-export")).toBeDisabled();              // must validate first
   await page.getByTestId("x3-validate").click();
-  await expect(page.getByTestId("x3-status")).toContainText("Validated");
+  await expect(page.getByTestId("x3-status")).toContainText("Checked: it builds");
   expect(fs.existsSync(out3)).toBe(false);                                 // validation publishes nothing
   await shot(page, "21-export-standalone");
   await page.getByTestId("x3-export").click();

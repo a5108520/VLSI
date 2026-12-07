@@ -1,0 +1,23 @@
+# EXAMPLE ONLY - not an official Renesas rule. SHURA GPU differences recorded in docs/RENESAS_IO_RULES.md (sections 7,
+# 8, 11). Load it AFTER x5h_gpu_example.yaml as a "module" level ruleset so its values win where SHURA differs, or copy
+# the X5H example and edit. Port patterns are ILLUSTRATIVE.
+ruleset:
+  id: shura_gpu_example
+  version: 1
+  level: module
+  project: SHURA GPU (example)
+  description: SHURA GPU differences from X5H (interrupt BBOX 8'h00, positive interrupt ISO L) - review every value
+
+rules:
+  - id: bbox_irq8_shura
+    column: BBOX
+    when: {direction: output, port_regex: '(?i)(irq|int)', width: 8}
+    action: {propose: "8'h00"}
+    requires_review: true
+    reason: "SHURA interrupt [7:0] -> 8'h00 (X5H: 8'hFF)"
+  - id: iso_irq_shura
+    column: ISO
+    when: {port_regex: '(?i)(irq|int)'}
+    action: {propose: L}
+    requires_review: true
+    reason: SHURA positive interrupt -> ISO L

@@ -138,6 +138,13 @@ export const api = {
     post<{ name: string; file: string }>("recipes", body),
   runRecipe: (name: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean }) =>
     post<{ ok: boolean; applied: number; steps: import("./components/Recipes").StepResult[] }>(`recipes/${encodeURIComponent(name)}/run`, body),
+  recipeFile: (path: string) => get<import("./components/Recipes").Recipe>("recipe-files", { path }),
+  browseRecipes: (path: string) => get<import("./components/Recipes").Browse>("recipe-files/browse", path ? { path } : undefined),
+  runRecipeFile: (path: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean }) =>
+    post<{ ok: boolean; applied: number; steps: import("./components/Recipes").StepResult[] }>("recipe-files/run", { ...body, path }),
+  importRecipe: (path: string, overwrite = false) => post<{ name: string; file: string }>("recipe-files/import", { path, overwrite }),
+  setRecipeAutoApply: (name: string, auto_apply: boolean) =>
+    post<{ auto_apply: boolean }>(`recipes/${encodeURIComponent(name)}/settings`, { auto_apply }),
   deleteRecipe: async (name: string) => {
     const r = await fetch(`api/recipes/${encodeURIComponent(name)}`, { method: "DELETE" });
     if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new ApiError(r.status, m); }
@@ -145,6 +152,7 @@ export const api = {
   },
   remoteCheck: (url: string) => post<{ url: string; version: string; project?: string; top?: string; local_version?: string }>("remote/check", { url }),
   tunnels: () => get<any[]>("remote/tunnels"),
+  remoteConnect: (b: { host: string; user: string; project: string; socbuilder: string; folder: string }) => post<any>("remote/connect", b),
   openTunnel: (b: { user: string; host: string; remote_port: number; local_port: number | null; command: string | null }) => post<any>("remote/tunnels", b),
   closeTunnel: async (tid: string) => {
     const r = await fetch(`api/remote/tunnels/${encodeURIComponent(tid)}`, { method: "DELETE" });
