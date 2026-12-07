@@ -140,7 +140,11 @@ def test_compare_reports_added_removed_rename_range_direction(soc):
     assert "7:4" in rng["message"]
     # accept: rename keeps the attributes, range follows the RTL, added gets a record
     S.resolve(m, st, ren, True)
+    stale = next(x for x in d if x["kind"] == "added" and x["port"] == "hdr_i[15:0]")
+    with pytest.raises(S.StudioError, match="no longer applies"):
+        S.resolve(m, st, stale, True)                       # the rename already covered it
     S.resolve(m, st, rng, True)
+    d = S.compare(m, st)
     S.resolve(m, st, next(x for x in d if x["kind"] == "added"), True)
     S.resolve(m, st, next(x for x in d if x["kind"] == "removed" and x["port"] == "gone_o"), True)
     left = {x["kind"] for x in S.compare(m, st)}

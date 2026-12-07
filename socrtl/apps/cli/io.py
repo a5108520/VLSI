@@ -1,0 +1,376 @@
+"""socbuilder io ...: IO Studio - one .io definition per module from the elaborated design, rules and a loaded .io."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from socrtl.model.persistence import SnapshotStore
+
+io_app = typer.Typer(help="IO Studio: generate, compare, validate and export .io files (state in io/<module>.iostate.json).",
+                     no_args_is_help=True)
+
+ProjectOpt = Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's).")]
+DbOpt = Annotated[Path | None, typer.Option("--db", help="Design database (default: $SOCBUILDER_DB or ./.socrtl/design.db).")]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]
+
+
+def _fail(msg: str, code: int = 2) -> typer.Exit:
+    typer.echo(f"error: {msg}", err=True)
+    return typer.Exit(code)
+
+
+def _ctx(project: Path | None, db: Path | None):
+    from socrtl.apps.cli.edit import _db, _load_project
+
+    with SnapshotStore(_db(db)) as s:
+        sid = s.latest_snapshot_id()
+        if sid is None:
+            raise _fail("the database has no snapshots: run 'compile' first")
+        model = s.load(sid)
+    proj = _load_project(project, model)
+    return model, Path(proj.manifest_path)
+
+
+def _instances(model, items: list[str]) -> list[str]:
+    """Instance paths, or a module name = every instance of it."""
+    out: list[str] = []
+    paths = {i.path for i in model.instances}
+    for it in items:
+        if it in paths:
+            out.append(it)
+            continue
+        same = [i.path for i in model.instances if i.definition_name == it]
+        if not same:
+            raise _fail(f"{it}: neither an instance path nor a module of this design")
+        out += same
+    return out
+
+
+def _state(model, pf: Path, module: str):
+    from socrtl.services import io_service as IO
+
+    st = IO.load_state(pf, module)
+    if st is None:
+        raise _fail(f"no IO Studio state for {module}: run 'io generate' or 'io load' first")
+    return st
+
+
+def _rulesets(rules: list[str] | None) -> list[dict] | None:
+    if not rules:
+        return None
+    out: list[dict] = [{"builtin": "baseline.yaml"}]
+    for r in rules:
+        out.append({"path": str(Path(r).resolve())} if Path(r).is_file() else {"builtin": r})
+    return out
+
+
+def _errors(fn):
+    from socrtl.iostudio.iofile import IoFormatError
+    from socrtl.iostudio.rules import RuleError
+    from socrtl.iostudio.studio import StudioError
+    from socrtl.services.io_service import IoServiceError
+
+    try:
+        return fn()
+    except (StudioError, IoServiceError, RuleError, IoFormatError) as exc:
+        raise _fail(str(exc)) from None
+
+
+def _print_summary(st, as_json: bool) -> None:
+    from socrtl.iostudio import studio as S
+
+    s = S.summary(st)
+    if as_json:
+        typer.echo(json.dumps(s, indent=1))
+        return
+    typer.echo(f"{s['module']}: {s['rows']} records x {s['columns']} columns, "
+               + ", ".join(f"{n} {k}" for k, n in sorted(s["cells"].items()))
+               + (f"; {s['pending_handoff']} pending TOP record(s)" if s["handoff"] else ""))
+
+
+@io_app.command("rulesets")
+def rulesets_cmd(as_json: JsonOpt = False) -> None:
+    """The rulesets shipped with SoC Builder (baseline + examples); give your own file with --ruleset."""
+    from socrtl.services import io_service as IO
+
+    rs = IO.available_rulesets()
+    if as_json:
+        typer.echo(json.dumps(rs, indent=1))
+        return
+    for r in rs:
+        typer.echo(f"{r['builtin']:<40} {r.get('level', ''):<8} {r.get('rules', '?'):>3} rules  "
+                   f"{r.get('error') or r.get('description', '')[:70]}")
+
+
+@io_app.command("list")
+def list_cmd(project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """IO Studio working states of this project (io/*.iostate.json)."""
+    from socrtl.services import io_service as IO
+
+    _, pf = _ctx(project, db)
+    rows = IO.list_states(pf)
+    if as_json:
+        typer.echo(json.dumps(rows, indent=1))
+        return
+    if not rows:
+        typer.echo("no IO Studio state yet: socbuilder io generate MODULE")
+    for r in rows:
+        typer.echo(f"{r['module']:<24} {r.get('rows', '?'):>4} records  saved {r.get('saved', '?')}  "
+                   f"{r.get('error', '')}")
+
+
+@io_app.command("generate")
+def generate_cmd(targets: Annotated[list[str], typer.Argument(help="Instance path(s), or a module name (= all its instances).")],
+                 ruleset: Annotated[list[str] | None, typer.Option("--ruleset", "-r", help="Extra ruleset file / builtin (repeatable).")] = None,
+                 fill: Annotated[list[str] | None, typer.Option("--fill", help="COLUMN=VALUE for every unresolved cell of a column, e.g. WLEN=- (explicit).")] = None,
+                 connectivity: Annotated[bool, typer.Option("--connectivity", help="Also propose NET / CONNECT / UPTO from the RTL connections (marked for review).")] = False,
+                 project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """A new .io definition from the RTL (ATTR / PORT) and the rules; everything else stays unresolved."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _errors(lambda: S.generate(model, _instances(model, targets), _rulesets(ruleset)))
+    if connectivity:
+        S.propose_connectivity(model, st)
+    for f in fill or []:
+        col, _, val = f.partition("=")
+        if not val:
+            raise _fail(f"--fill {f}: COLUMN=VALUE")
+        S.fill_column(st, col, val)
+    p = IO.save_state(pf, st)
+    _print_summary(st, as_json)
+    if not as_json:
+        typer.echo(f"state: {p}")
+
+
+@io_app.command("load")
+def load_cmd(file: Annotated[Path, typer.Argument(help="An existing .io file.")],
+             targets: Annotated[list[str], typer.Argument(help="Instance path(s) or module name it describes.")],
+             ruleset: Annotated[list[str] | None, typer.Option("--ruleset", "-r", help="Extra ruleset file / builtin.")] = None,
+             project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """Open an existing .io as the baseline (kept byte-exact) and compare it with the RTL."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    if not file.is_file():
+        raise _fail(f"no file {file}")
+    st = _errors(lambda: S.load_io(model, _instances(model, targets), file.read_text(encoding="utf-8"), str(file)))
+    if ruleset:
+        st["rulesets"] = _rulesets(ruleset)
+        S.apply_rules(st)
+    IO.save_state(pf, st)
+    _print_summary(st, as_json)
+    if not as_json:
+        _print_compare(S.compare(model, st))
+
+
+def _print_compare(diffs) -> None:
+    rest = [d for d in diffs if d["kind"] != "unchanged"]
+    typer.echo(f"{sum(1 for d in diffs if d['kind'] == 'unchanged')} port(s) match the RTL, {len(rest)} difference(s)")
+    for d in rest:
+        typer.echo(f"  {d['kind']:<10} {d['message']}")
+
+
+@io_app.command("compare")
+def compare_cmd(module: str, accept: Annotated[list[str] | None, typer.Option("--accept", help="KIND:PORT to accept (added / removed / rename? / range), repeatable.")] = None,
+                project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """Differences between the RTL, the loaded .io and the edits; --accept applies chosen ones."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    for a in accept or []:
+        kind, _, port = a.partition(":")
+        d = next((x for x in S.compare(model, st) if x["kind"] == kind and x.get("port") == port), None)
+        if d is None:
+            raise _fail(f"--accept {a}: no such difference (see 'io compare {module}')")
+        typer.echo(_errors(lambda d=d: S.resolve(model, st, d, True)))
+    if accept:
+        IO.save_state(pf, st)
+    diffs = S.compare(model, st)
+    if as_json:
+        typer.echo(json.dumps(diffs, indent=1, default=str))
+    else:
+        _print_compare(diffs)
+
+
+@io_app.command("set")
+def set_cmd(module: str, port: str, column: str, value: str,
+            reason: Annotated[str, typer.Option("--reason", help="Why (kept as the cell's note).")] = "",
+            project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Set one cell (a user decision: never replaced by rules or connectivity)."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    _errors(lambda: S.set_cell(st, port, column, value, reason))
+    IO.save_state(pf, st)
+    typer.echo(f"{port} {column} = {value}")
+
+
+@io_app.command("fill")
+def fill_cmd(module: str, column: str, value: str,
+             all_cells: Annotated[bool, typer.Option("--all", help="Every cell of the column, not only unresolved ones.")] = False,
+             project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Fill a column (e.g. '-') - the explicit action; export never writes '-' by itself."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    n = S.fill_column(st, column, value, only_unresolved=not all_cells)
+    IO.save_state(pf, st)
+    typer.echo(f"{column}: {n} cell(s) set to {value}")
+
+
+@io_app.command("boundary")
+def boundary_cmd(module: str, path: str,
+                 kind: Annotated[str, typer.Argument(help="ordinary, repeated, layout, custom, or none (remove).")],
+                 project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Mark an enclosing instance as an IO boundary (annotation only: the RTL is not changed)."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    if path not in {i.path for i in model.instances}:
+        raise _fail(f"no instance {path}")
+    _errors(lambda: S.set_boundary(st, path, kind))
+    IO.save_state(pf, st)
+    typer.echo(f"{path}: {kind}")
+
+
+@io_app.command("connectivity")
+def connectivity_cmd(module: str,
+                     handoff: Annotated[str | None, typer.Option("--handoff", help="Also write the TOP list: csv or md.")] = None,
+                     project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Propose NET / CONNECT / UPTO (and HINET / HIUPTO / HIHINET at repeated boundaries) from the RTL; one TOP record per
+    boundary beyond HIHINET. Proposals are marked for review; user edits stay."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    res = _errors(lambda: S.propose_connectivity(model, st))
+    IO.save_state(pf, st)
+    n = sum(1 for r in st["rows"] for c in r["cells"].values() if c["source"] == "connectivity")
+    typer.echo(f"{n} cell(s) proposed from the connectivity (review them: 'io accept {module}'); "
+               f"{len(res['handoff'])} TOP record(s)")
+    if handoff:
+        typer.echo(f"TOP list: {_errors(lambda: IO.write_handoff(pf, st, handoff))}")
+
+
+@io_app.command("accept")
+def accept_cmd(module: str, column: Annotated[str | None, typer.Option("--column", help="Only this column.")] = None,
+               project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Mark proposed values as reviewed."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    n = S.accept_proposed(st, column)
+    IO.save_state(pf, st)
+    typer.echo(f"{n} proposed value(s) reviewed")
+
+
+@io_app.command("validate")
+def validate_cmd(module: str, project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """The six validation layers (syntax, RTL coverage, column grammar, hierarchy, TOP handoff, official checkers).
+    Exit 1 on an error. Unknown grammar is reported Unverified, never passed."""
+    from socrtl.iostudio import studio as S
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    v = S.validate(model, st)
+    if as_json:
+        typer.echo(json.dumps(v, indent=1))
+    else:
+        for f in v["findings"]:
+            if f["severity"] != "unverified" or f["layer"] == 6:
+                where = " ".join(x for x in (f["row"], f["column"]) if x)
+                typer.echo(f"L{f['layer']} {f['severity']:<10} {where:<28} {f['message']}")
+        c = v["counts"]
+        typer.echo(f"{'OK' if v['ok'] else 'FAILED'}: {c['error']} error(s), {c['warning']} warning(s), "
+                   f"{c['unverified']} unverified")
+    if not v["ok"]:
+        raise typer.Exit(1)
+
+
+@io_app.command("export")
+def export_cmd(module: str, out: Annotated[str, typer.Option("--out", "-o", help="File (default io/<module>.io).")] = "",
+               dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the diff.")] = False,
+               overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace an existing file.")] = False,
+               project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Write the .io (unchanged records keep their original lines); shows the diff, an existing file needs --overwrite."""
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    r = _errors(lambda: IO.write_io(pf, st, out, overwrite=overwrite, dry_run=dry_run))
+    typer.echo(r["diff"].rstrip())
+    typer.echo(f"{'written' if r['written'] else 'unchanged' if not r['changed'] else 'not written'}: {r['path']}")
+
+
+@io_app.command("recipe-save")
+def recipe_save_cmd(module: str, name: str, description: Annotated[str, typer.Option("--description", "-d")] = "",
+                    overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
+                    project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Save the session's decisions (rulesets, columns, boundaries, suffixes, cell values) as recipes/io/NAME.yaml."""
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    p = _errors(lambda: IO.save_recipe(pf, IO.capture(st, name, description), overwrite))
+    typer.echo(f"saved {p}")
+
+
+@io_app.command("recipe-run")
+def recipe_run_cmd(name: Annotated[str, typer.Argument(help="IO recipe name or a .yaml path.")],
+                   dry_run: Annotated[bool, typer.Option("--dry-run", help="Only preview.")] = False,
+                   project: ProjectOpt = None, db: DbOpt = None, as_json: JsonOpt = False) -> None:
+    """Re-apply an IO recipe on the current design: applied / already so / stale per decision (stale = not applied)."""
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    r = _errors(lambda: IO.load_recipe(pf, name))
+    pv = _errors(lambda: IO.preview_recipe(model, r))
+    if as_json:
+        typer.echo(json.dumps({"items": pv["items"], "counts": pv["counts"]}, indent=1))
+    else:
+        for i in pv["items"]:
+            if i["status"] != "same":
+                typer.echo(f"  {i['status']:<8} {i['target']:<32} {i['message']}")
+        typer.echo(f"{pv['counts']['applied']} applied, {pv['counts']['same']} already so, {pv['counts']['stale']} stale")
+    if not dry_run:
+        typer.echo(f"state: {IO.save_state(pf, pv['state'])}")
+
+
+@io_app.command("recipes")
+def recipes_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """IO recipes of this project (recipes/io/*.yaml)."""
+    from socrtl.services import io_service as IO
+
+    _, pf = _ctx(project, db)
+    for r in IO.list_recipes(pf):
+        typer.echo(f"{r['name']:<24} {r.get('module', ''):<20} {r.get('edits', '?'):>4} decisions  "
+                   f"{r.get('error') or r.get('description', '')}")
+
+
+@io_app.command("handoff")
+def handoff_cmd(module: str, fmt: Annotated[str, typer.Option("--format", help="csv or md")] = "csv",
+                out: Annotated[str, typer.Option("--out", "-o")] = "", project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Write the TOP manual-support list (crossings beyond HIHINET) as CSV or Markdown."""
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    typer.echo(_errors(lambda: IO.write_handoff(pf, st, fmt, out)))

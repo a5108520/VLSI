@@ -452,6 +452,10 @@ def resolve(model: Any, state: dict[str, Any], diff: dict[str, Any], accept: boo
     if not accept:
         return "kept as is"
     kind = diff["kind"]
+    current = [d for d in compare(model, state) if d["kind"] == kind and d.get("port") == diff.get("port")
+               and d.get("to") == diff.get("to") and d.get("column") == diff.get("column")]
+    if not current:
+        raise StudioError(f"{kind} {diff.get('port') or diff.get('column')}: no longer applies (compare again)")
     if kind == "added":
         p = diff["rtl"]
         row = {"port": _spec_of(p).text(), "direction": p["direction"], "width": p["width"], "msb": p["msb"],
