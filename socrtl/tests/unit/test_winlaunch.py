@@ -41,3 +41,24 @@ def test_pythonw_output_goes_to_the_app_log(tmp_path, monkeypatch):
         sys.stdout, sys.stderr = out, err
         f.close()
     assert log == tmp_path / "home" / "logs" / "app.log" and "hello from the app" in log.read_text()
+
+
+def test_a_handed_over_app_server_stops_when_no_page_uses_it():
+    import threading
+    import time
+
+    from socrtl.apps.desktop import wait_idle
+
+    stop = threading.Event()
+    th = threading.Thread(target=stop.wait, daemon=True)
+    th.start()
+    seen = [time.time()]
+    t0 = time.time()
+    wait_idle(th, seen, idle_s=0.6, step=0.1)                 # no request: returns after the idle time
+    assert 0.5 < time.time() - t0 < 3 and th.is_alive()
+    seen[0] = time.time() + 5                                # a page keeps talking: does not return
+    done = threading.Event()
+    threading.Thread(target=lambda: (wait_idle(th, seen, idle_s=0.6, step=0.1), done.set()), daemon=True).start()
+    assert not done.wait(1.0)
+    stop.set()                                               # the server ends: returns
+    assert done.wait(3)

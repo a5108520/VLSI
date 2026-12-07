@@ -183,6 +183,27 @@ Filename: "{{app}}\python\pythonw.exe"; Parameters: "-m socrtl.apps.winlaunch"; 
 Type: filesandordirs; Name: "{{app}}"
 
 [Code]
+// SoC Builder processes without a window (a server, a build) are not closed by the Restart Manager: stop every process
+// that runs from this install before its files are replaced or removed
+procedure StopAppProcesses();
+var RC: Integer;
+begin
+  Exec('powershell.exe', '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process | Where-Object {{ $_.Path -like ''' +
+       ExpandConstant('{{app}}') + '\*'' }} | Stop-Process -Force"', '', SW_HIDE, ewWaitUntilTerminated, RC);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopAppProcesses();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopAppProcesses();
+  Result := True;
+end;
+
 function NeedsAddPath(Dir: string): Boolean;
 var Path: string;
 begin
@@ -243,10 +264,19 @@ def main() -> None:
     if a.no_setup:
         return
     iss = build / "socbuilder.iss"
-    iss.write_text(ISS.format(version=version, app_id=APP_ID, out=dist, app=app), encoding="utf-8")
+    # compiled on the local disk, then copied: writing the .exe resources directly on a network share can fail
+    # ("EndUpdateResource failed") while a virus scanner holds the half-written file; a failed build never leaves a
+    # broken Setup in dist/
+    local_out = build / "setup-out"
+    shutil.rmtree(local_out, ignore_errors=True)
+    local_out.mkdir(parents=True)
+    iss.write_text(ISS.format(version=version, app_id=APP_ID, out=local_out, app=app), encoding="utf-8")
     say("compiling the Setup (a few minutes: maximum compression)")
     run([str(inno(cache, build)), "/Q", str(iss)])
     exe = dist / f"SoCBuilder-Setup-{version}.exe"
+    tmp = exe.with_suffix(".exe.part")
+    shutil.copyfile(local_out / exe.name, tmp)
+    tmp.replace(exe)
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()
     (dist / f"{exe.name}.sha256").write_text(f"{digest}  {exe.name}\n", encoding="utf-8")
     print(f"{exe}  ({exe.stat().st_size / 1e6:.1f} MB)\nsha256 {digest}")

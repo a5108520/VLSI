@@ -350,3 +350,41 @@ def test_server_deploy_scripts_need_nothing_from_the_server(tmp_path, monkeypatc
     assert SD.sh_base("~/.socbuilder-server") == "$HOME/.socbuilder-server"
     assert SD.upload_command("~/.sb", "x.part") == "mkdir -p ~/.sb/tmp && cat > ~/.sb/tmp/x.part"   # no quotes: csh too
     assert len(SD.code_id()) == 12
+
+
+def test_a_rhel6_server_is_explained_after_the_first_check_and_nothing_is_copied(monkeypatch, tmp_path):
+    import shutil
+
+    from socrtl.services import remote_service as RSV
+    from socrtl.services import server_deploy as SD
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("needs a POSIX sh (Git Bash on Windows)")
+    f = tmp_path / "sh_ssh.py"
+    f.write_text(SH_SSH)
+    log = tmp_path / "ssh.log"
+    log.write_text("")
+    pack = tmp_path / "runtime.tar"
+    _fake_runtime(pack, _sh_path(sys.executable))
+    monkeypatch.setenv("FAKE_SH", sh)
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "server_home"))
+    real_probe = SD.probe_script
+    monkeypatch.setattr(SD, "probe_script", lambda *a: real_probe(*a).replace("$(uname -s)", "Linux")
+                        .replace("$(uname -m)", "x86_64").replace("$(uname -r)", "2.6.32-573.el6.x86_64")
+                        .replace("[ -r /etc/redhat-release ] && echo \"SB_RELEASE=$(head -1 /etc/redhat-release)\"",
+                                 "echo 'SB_RELEASE=Red Hat Enterprise Linux Workstation release 6.7 (Santiago)'"))
+    monkeypatch.setattr(RSV, "PROJECT", re.compile(r"^.+\.ya?ml$"))
+    t = Tunnels()
+    r = t.connect("me", "oldhost", "/proj/p/project.yaml", wait_s=0, ssh=[sys.executable, str(f)],
+                  base=_sh_path(tmp_path / "srv"), runtime=str(pack))
+    for _ in range(120):
+        x = next(y for y in t.list() if y["id"] == r["id"])
+        if x["state"] != "starting":
+            break
+        time.sleep(0.5)
+    assert x["state"] == "failed"
+    assert "kernel 2.6.32-573.el6.x86_64" in x["message"] and "release 6.7" in x["message"]
+    assert "glibc 2.27" in x["message"] and "newer server" in x["message"]
+    assert not any(c.endswith(".part") for c in log.read_text().splitlines())       # nothing was copied

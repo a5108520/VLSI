@@ -1,0 +1,561 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import type { IoDiff, IoLevel, IoLink, IoModule, IoOut, IoRow, IoState, IoStructure, IoValidation } from "../api";
+
+/* IO Studio: one .io definition per module, from the elaborated design + rules + a loaded .io. Nothing is guessed:
+   cells show where their value comes from (rtl / loaded / rule / connectivity / user) and its status (ok / proposed /
+   unresolved / conflict). Export never writes '-' by itself. */
+
+type Tab = "table" | "compare" | "hierarchy" | "rules" | "validate" | "export" | "recipe";
+const TABS: { id: Tab; label: string; help: string }[] = [
+  { id: "table", label: "Table", help: "Every record and column; double-click a cell to edit it; filter, select and fill several columns at once" },
+  { id: "compare", label: "Compare", help: "RTL vs the loaded .io vs your edits" },
+  { id: "hierarchy", label: "Hierarchy", help: "The IO structure (real and virtual levels, repeated copies), its schematic, instance columns, connectivity proposals, TOP records" },
+  { id: "rules", label: "Rules", help: "Rulesets in priority order and what each rule does" },
+  { id: "validate", label: "Validate", help: "The six validation layers" },
+  { id: "export", label: "Export", help: "Write the .io (diff first)" },
+  { id: "recipe", label: "Recipe", help: "Save these decisions and re-apply them to a new delivery" },
+];
+const ACTIONABLE = new Set(["added", "removed", "rename?", "range"]);
+
+export function IoStudio({ instance, onClose, onHelp }: { instance: string | null; onClose: () => void; onHelp?: (guide: string) => void }) {
+  const [mod, setMod] = useState<IoModule | null>(null);
+  const [out, setOut] = useState<IoOut | null>(null);
+  const [tab, setTab] = useState<Tab>("table");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const st = out?.state ?? null;
+
+  useEffect(() => {
+    if (!instance) return;
+    api.ioModule(instance).then((m) => {
+      setMod(m);
+      if (m.has_state) api.ioState(m.module).then(setOut).catch((e) => setErr(e.message));
+    }).catch((e) => setErr(e.message));
+  }, [instance]);
+
+  const run = <T,>(p: Promise<T>, then?: (r: T) => void) => {
+    setBusy(true); setErr(null);
+    return p.then((r) => { then?.(r); return r; }).catch((e) => { setErr(e.message); return null; }).finally(() => setBusy(false));
+  };
+  const apply = (p: Promise<IoOut>, msg?: string) => run(p, (r) => { setOut(r); if (msg) setNote(msg); });
+
+  return (
+    <div className="xw io" data-testid="io-studio" role="dialog" aria-label="IO Studio">
+      <div className="xw-title">
+        <b>IO Studio</b>
+        {st ? <span data-testid="io-module"><code>{st.module}</code> <span className="muted">{st.instances.length} instance(s)
+          {st.baseline ? <> · baseline <code>{st.baseline.path || "(uploaded)"}</code></> : " · generated"}</span></span>
+          : <span className="muted">{mod ? <code>{mod.module}</code> : instance ?? "select an instance first"}</span>}
+        {out && <Summary out={out} />}
+        <span className="right">{onHelp && <button data-testid="io-guide" title="How IO Studio works, step by step" onClick={() => onHelp("io-studio")}>Guide</button>}
+          {" "}<button data-testid="io-close" onClick={onClose}>Close ✕</button></span>
+      </div>
+      {!instance && <div className="empty">Select an instance (hierarchy or schematic), then open IO Studio.</div>}
+      {mod && !st && <Start mod={mod} busy={busy} onOut={(r, m) => { setOut(r); setNote(m); setTab(r.state.baseline ? "compare" : "table"); }} run={run} />}
+      {st && <>
+        <div className="io-tabs">
+          {TABS.map((t) => <button key={t.id} data-testid={`io-tab-${t.id}`} className={tab === t.id ? "primary" : ""} title={t.help} onClick={() => { setTab(t.id); setNote(null); }}>{t.label}</button>)}
+          <span className="right small muted">{out?.stale_snapshot && <span className="xnote warn" data-testid="io-stale">built on an older snapshot: Compare to see what changed</span>}
+            <button className="small" data-testid="io-restart" disabled={busy} onClick={() => { if (window.confirm(`Discard the working state of ${st.module} and start over?`)) setOut(null); }}>Start over</button></span>
+        </div>
+        {err && <div className="xnote bad" data-testid="io-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
+        {note && <div className="xnote info" data-testid="io-note">{note}</div>}
+        <div className="io-body">
+          {tab === "table" && <TableTab st={st} busy={busy} apply={apply} />}
+          {tab === "compare" && <CompareTab st={st} apply={apply} busy={busy} />}
+          {tab === "hierarchy" && <HierarchyTab st={st} mod={mod} apply={apply} run={run} busy={busy} />}
+          {tab === "rules" && <RulesTab st={st} apply={apply} busy={busy} onHelp={onHelp} />}
+          {tab === "validate" && <ValidateTab st={st} />}
+          {tab === "export" && <ExportTab st={st} run={run} busy={busy} />}
+          {tab === "recipe" && <RecipeTab st={st} run={run} busy={busy} onOut={(r) => setOut(r)} />}
+        </div>
+      </>}
+      {!st && err && <div className="xnote bad" data-testid="io-error">{err}</div>}
+    </div>
+  );
+}
+
+function Summary({ out }: { out: IoOut }) {
+  const c = out.summary.cells ?? {};
+  return <span className="io-sum small" data-testid="io-summary">{out.summary.rows} records ·
+    {(["ok", "proposed", "unresolved", "conflict"] as const).map((k) => c[k] ? <span key={k} className={`io-pill ${k}`}>{c[k]} {k}</span> : null)}
+    {out.summary.pending_handoff > 0 && <span className="io-pill proposed">{out.summary.pending_handoff} TOP pending</span>}</span>;
+}
+
+type Run = <T>(p: Promise<T>, then?: (r: T) => void) => Promise<T | null>;
+type Apply = (p: Promise<IoOut>, msg?: string) => Promise<IoOut | null>;
+
+/* ------------------------------------------------------------------ start: generate or open */
+function Start({ mod, busy, onOut, run }: { mod: IoModule; busy: boolean; onOut: (r: IoOut, msg: string) => void; run: Run }) {
+  const [sel, setSel] = useState<string[]>(mod.instances.slice(0, 1));
+  const [path, setPath] = useState(`io/${mod.module}.io`);
+  const [conn, setConn] = useState(false);
+  const toggle = (p: string) => setSel((s) => s.includes(p) ? s.filter((x) => x !== p) : [...s, p]);
+  const upload = (f: File | undefined) => {
+    if (!f) return;
+    f.text().then((text) => run(api.ioLoad({ instances: sel, path: f.name, text }), (r) => onOut(r, `opened ${f.name}: ${r.compare.filter((d) => d.kind !== "unchanged").length} difference(s) with the RTL`)));
+  };
+  return <div className="io-start" data-testid="io-start">
+    <p className="muted">One <code>.io</code> describes one module. Choose the instances of <code>{mod.module}</code> it covers (several = instance
+      columns such as <code>NET_&lt;suffix&gt;</code>), then generate it from the design or open an existing file.</p>
+    <div className="io-insts">
+      {mod.instances.map((p) => <label key={p} className="small"><input type="checkbox" data-testid="io-inst" checked={sel.includes(p)} onChange={() => toggle(p)} /> <code>{p}</code></label>)}
+      {mod.instances.length > 1 && <button className="small" onClick={() => setSel(sel.length === mod.instances.length ? mod.instances.slice(0, 1) : mod.instances)}>
+        {sel.length === mod.instances.length ? "Only the first" : "All instances"}</button>}
+    </div>
+    <section className="xp">
+      <h3>Generate from the design <small>ATTR and PORT from the RTL (bus ranges as declared), other columns from the rules; the rest stays unresolved.</small></h3>
+      <label className="small"><input type="checkbox" data-testid="io-gen-conn" checked={conn} onChange={(e) => setConn(e.target.checked)} /> also propose NET / CONNECT / UPTO from the connections (marked for review)</label>
+      <div className="dlg-actions"><button className="primary" data-testid="io-generate" disabled={busy || !sel.length}
+        onClick={() => run(api.ioGenerate({ instances: sel, connectivity: conn }), (r) => onOut(r, `generated ${r.summary.rows} records`))}>Generate</button></div>
+    </section>
+    <section className="xp">
+      <h3>Open an existing .io <small>Kept byte-exact: unchanged records are written back exactly as they were.</small></h3>
+      <div className="xrow"><label>File</label><input data-testid="io-open-path" value={path} onChange={(e) => setPath(e.target.value)} title="Relative to the project folder, or absolute" />
+        <button data-testid="io-open" disabled={busy || !sel.length || !path.trim()}
+          onClick={() => run(api.ioLoad({ instances: sel, path: path.trim() }), (r) => onOut(r, `opened ${path}: ${r.compare.filter((d) => d.kind !== "unchanged").length} difference(s) with the RTL`))}>Open</button>
+        <label className="small io-upload">or upload <input type="file" data-testid="io-upload" accept=".io,.txt" onChange={(e) => upload(e.target.files?.[0])} /></label></div>
+    </section>
+  </div>;
+}
+
+/* ------------------------------------------------------------------ table */
+const LINK_FILTERS: { id: string; label: string }[] = [
+  { id: "", label: "any connection" }, { id: "peers", label: "to other instances" }, { id: "parent", label: "to the parent's port" },
+  { id: "tied", label: "tied (constant)" }, { id: "open", label: "open (unconnected)" }, { id: "floating", label: "floating net" },
+  { id: "undriven", label: "input not driven" }, { id: "unloaded", label: "output not used" }, { id: "partial", label: "only part of the bits" },
+  { id: "slices", label: "several nets (slices)" }, { id: "logic", label: "through logic" },
+];
+const LINK_HELP: Record<string, string> = {
+  peers: "connected to other instances' ports in the parent", parent: "reaches a port of the parent", tied: "a constant",
+  open: "nothing connected", floating: "a net nobody else uses", undriven: "input: nothing drives it", unloaded: "output: nothing reads it",
+  partial: "only part of the bits are bound", slices: "bound to several nets / slices", logic: "goes through an expression or a process",
+};
+const portName = (p: string) => p.split("[")[0];
+
+function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Apply }) {
+  const [edit, setEdit] = useState<{ port: string; col: string; value: string } | null>(null);
+  const [only, setOnly] = useState(false);
+  const [fillCol, setFillCol] = useState("");
+  const [fillVal, setFillVal] = useState("-");
+  const [focus, setFocus] = useState<{ port: string; col: string } | null>(null);
+  const [rx, setRx] = useState("");
+  const [dir, setDir] = useState("");
+  const [linkF, setLinkF] = useState("");
+  const [showLinks, setShowLinks] = useState(false);
+  const [links, setLinks] = useState<Record<string, IoLink> | null>(null);
+  const [linkErr, setLinkErr] = useState<string | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [bulkCols, setBulkCols] = useState<string[]>([]);
+  const [tpl, setTpl] = useState("");
+  const [onlyEmpty, setOnlyEmpty] = useState(false);
+  const [colFilter, setColFilter] = useState("");
+  const needLinks = showLinks || !!linkF;
+  useEffect(() => {
+    if (!needLinks || links) return;
+    api.ioLinks(st.module).then((ls) => setLinks(Object.fromEntries(ls.map((l) => [l.name, l])))).catch((e) => setLinkErr(e.message));
+  }, [needLinks, links, st.module]);
+  let re: RegExp | null = null, reErr = "";
+  try { re = rx ? new RegExp(rx) : null; } catch (e: any) { reErr = e.message; }
+  const rows = st.rows.filter((r) => {
+    if (only && !st.columns.some((c) => (r.cells[c]?.status ?? "unresolved") !== "ok")) return false;
+    if (re && !re.test(portName(r.port))) return false;
+    if (dir && r.direction !== dir) return false;
+    if (linkF && !(links?.[portName(r.port)]?.status ?? []).includes(linkF)) return false;
+    return true;
+  });
+  const unresolvedCols = useMemo(() => st.columns.filter((c) => st.rows.some((r) => !r.cells[c]?.value)), [st]);
+  const proposed = st.rows.reduce((n, r) => n + Object.values(r.cells).filter((c) => c.status === "proposed").length, 0);
+  const save = () => {
+    if (!edit) return;
+    apply(api.ioCell(st.module, edit.port, edit.col, edit.value.trim() || null)).then(() => setEdit(null));
+  };
+  const cur = focus ? st.rows.find((r) => r.port === focus.port)?.cells[focus.col] : null;
+  const selVisible = rows.filter((r) => sel.has(r.port));
+  const allVisible = rows.length > 0 && selVisible.length === rows.length;
+  const toggle = (p: string) => setSel((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
+  const fillable = st.columns.filter((c) => c !== "PORT");
+  const colChoices = fillable.filter((c) => !colFilter || c.toLowerCase().includes(colFilter.toLowerCase()));
+  const bulk = () => {
+    const ports = selVisible.map((r) => r.port);
+    apply(api.ioBulk({ module: st.module, columns: bulkCols, template: tpl.trim(), ports, match: rx && !reErr ? rx : null, only_empty: onlyEmpty }),
+      `${bulkCols.length} column(s) of ${ports.length} record(s) set from '${tpl.trim()}'`);
+  };
+  const linkCell = (r: IoRow) => {
+    const l = links?.[portName(r.port)];
+    if (!l) return <td className="io-links muted">{links ? "—" : "…"}</td>;
+    const peers = l.peers.map((p) => `${p.rel ?? p.instance}.${p.port}${p.direct ? "" : " (via logic)"}`);
+    const title = [l.net && `net ${l.net}`, l.parent_port && `parent port ${l.parent_port}`, l.tied && `tied ${l.tied}`,
+      peers.length && `peers: ${peers.join(", ")}`, ...l.status.map((s) => `${s}: ${LINK_HELP[s] ?? ""}`)].filter(Boolean).join("\n");
+    return <td className="io-links" data-testid={`io-link-${r.port}`} title={title}>
+      {l.status.map((s) => <span key={s} className={`io-lk ${s}`}>{s}</span>)}{l.net && <span className="muted"> {l.net}</span>}</td>;
+  };
+  return <>
+    <div className="xrow io-tools">
+      <label className="small"><input type="checkbox" data-testid="io-only" checked={only} onChange={(e) => setOnly(e.target.checked)} /> only records needing attention</label>
+      <input data-testid="io-filter-rx" className={reErr ? "bad" : ""} style={{ width: 130 }} placeholder="port regex, e.g. ^scan_" title={reErr || "Regular expression on the port name"} value={rx} onChange={(e) => setRx(e.target.value)} />
+      <select data-testid="io-filter-dir" value={dir} onChange={(e) => setDir(e.target.value)}>
+        <option value="">any direction</option><option value="input">input</option><option value="output">output</option><option value="inout">inout</option></select>
+      <select data-testid="io-filter-link" value={linkF} title="What the port is connected to in the real design (the RTL of this project)" onChange={(e) => setLinkF(e.target.value)}>
+        {LINK_FILTERS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
+      <label className="small"><input type="checkbox" data-testid="io-show-links" checked={showLinks} onChange={(e) => setShowLinks(e.target.checked)} /> show connections</label>
+      <span className="small muted">{rows.length}/{st.rows.length} shown</span>
+    </div>
+    <div className="xrow io-tools">
+      <span className="small muted">Fill</span>
+      <select data-testid="io-fill-col" value={fillCol} onChange={(e) => setFillCol(e.target.value)}>
+        <option value="">column…</option>{unresolvedCols.filter((c) => c !== "PORT").map((c) => <option key={c}>{c}</option>)}</select>
+      <input data-testid="io-fill-val" style={{ width: 60 }} value={fillVal} onChange={(e) => setFillVal(e.target.value)} />
+      <button data-testid="io-fill" disabled={busy || !fillCol || !fillVal.trim()} title="Sets every empty cell of the column (an explicit decision)"
+        onClick={() => apply(api.ioFill(st.module, fillCol, fillVal.trim()), `${fillCol}: empty cells set to ${fillVal}`).then(() => setFillCol(""))}>Fill empty</button>
+      <button data-testid="io-fill-all-dash" disabled={busy || !unresolvedCols.length}
+        title="Every empty cell of every column becomes '-' (an explicit decision; review it)"
+        onClick={async () => { if (!window.confirm(`Set '-' in every empty cell of ${unresolvedCols.length} column(s)?`)) return;
+          for (const c of unresolvedCols) if (c !== "PORT") await apply(api.ioFill(st.module, c, "-")); }}>All empty → '-'</button>
+      {proposed > 0 && <button data-testid="io-accept-all" disabled={busy} onClick={() => apply(api.ioAccept(st.module), `${proposed} proposed value(s) reviewed`)}>Mark {proposed} proposed as reviewed</button>}
+    </div>
+    {selVisible.length > 0 && <div className="io-bulk" data-testid="io-bulk">
+      <div className="xrow small"><b>{selVisible.length} record(s) selected</b> — set
+        <input data-testid="io-bulk-tpl" style={{ width: 180 }} placeholder="value or template, e.g. {name}_{suffix}" value={tpl} onChange={(e) => setTpl(e.target.value)} />
+        in the column(s) ticked below
+        <label><input type="checkbox" data-testid="io-bulk-empty" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} /> only empty cells</label>
+        <button className="primary" data-testid="io-bulk-apply" disabled={busy || !bulkCols.length || !tpl.trim()} onClick={bulk}>Set {bulkCols.length} column(s)</button>
+        <button className="small" onClick={() => setSel(new Set())}>Clear selection</button></div>
+      <div className="xrow small"><input style={{ width: 120 }} placeholder="find column" value={colFilter} onChange={(e) => setColFilter(e.target.value)} />
+        <button className="small" onClick={() => setBulkCols(Array.from(new Set([...bulkCols, ...colChoices])))}>tick shown</button>
+        <button className="small" onClick={() => setBulkCols([])}>untick all</button>
+        <span className="io-bulk-cols" data-testid="io-bulk-cols">{colChoices.map((c) => <label key={c}><input type="checkbox" data-testid={`io-bulk-col-${c}`} checked={bulkCols.includes(c)}
+          onChange={() => setBulkCols(bulkCols.includes(c) ? bulkCols.filter((x) => x !== c) : [...bulkCols, c])} />{c}</label>)}</span></div>
+      <div className="small muted">Fields: <code>{"{name}"}</code> port name, <code>{"{port}"}</code> as written, <code>{"{msb}"}</code> <code>{"{lsb}"}</code> <code>{"{width}"}</code> <code>{"{dir}"}</code>,
+        {" "}<code>{"{suffix}"}</code> the column's instance suffix, <code>{"{inst}"}</code> <code>{"{copies}"}</code>, <code>{"{net}"}</code> / <code>{"{parent_port}"}</code> from the real design,
+        {" "}<code>{"{1}"}</code> <code>{"{2}"}</code> … groups of the port regex above. Plain text sets the same value everywhere ('-' included: always your explicit choice).</div>
+    </div>}
+    <div className="io-legend small muted"><span className="io-pill ok">ok</span><span className="io-pill proposed">proposed: review</span>
+      <span className="io-pill unresolved">unresolved</span><span className="io-pill conflict">conflict</span> · <i>italic</i> = from a rule or the connectivity, <b>bold</b> = your edit
+      {linkErr && <span className="bad"> · connections: {linkErr}</span>}</div>
+    <div className="io-grid-wrap">
+      <table className="io-grid" data-testid="io-grid">
+        <thead><tr><th><input type="checkbox" data-testid="io-sel-all" title="Select the shown records" checked={allVisible}
+          onChange={() => setSel((s) => { const n = new Set(s); rows.forEach((r) => allVisible ? n.delete(r.port) : n.add(r.port)); return n; })} /></th>
+          {showLinks && <th>connections</th>}{st.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.port} data-testid={`io-row-${r.port}`} className={`${r.in_rtl ? "" : "orphan"}${sel.has(r.port) ? " sel" : ""}`}>
+          <td><input type="checkbox" data-testid={`io-sel-${r.port}`} checked={sel.has(r.port)} onChange={() => toggle(r.port)} /></td>
+          {showLinks && linkCell(r)}
+          {st.columns.map((c) => {
+            const cell = r.cells[c];
+            const status = cell?.status ?? "unresolved";
+            const isEdit = edit?.port === r.port && edit.col === c;
+            return <td key={c} className={`io-c ${status} src-${cell?.source ?? "none"}`} data-testid={`io-cell-${r.port}-${c}`}
+              title={cell ? `${cell.source}${cell.rule ? " · " + cell.rule : ""}${cell.note ? "\n" + cell.note : ""}` : "unresolved"}
+              onClick={() => setFocus({ port: r.port, col: c })}
+              onDoubleClick={() => setEdit({ port: r.port, col: c, value: cell?.value ?? "" })}>
+              {isEdit ? <input autoFocus data-testid="io-cell-input" value={edit.value} onChange={(e) => setEdit({ ...edit, value: e.target.value })}
+                onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setEdit(null); }} onBlur={save} />
+                : (cell?.value ?? "")}
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    {focus && cur && <div className="io-cellinfo small" data-testid="io-cellinfo"><b>{focus.port}</b> · {focus.col}: <code>{cur.value ?? "(empty)"}</code> — {cur.status},
+      from {cur.source}{cur.rule && <> rule <code>{cur.rule}</code></>}{cur.note && <> · {cur.note}</>}
+      {cur.candidates.length > 1 && <div>Candidates: {cur.candidates.map((x: any, i: number) => <button key={i} className="small" disabled={busy}
+        onClick={() => apply(api.ioCell(st.module, focus.port, focus.col, x.value, `chose ${x.rule}`))}>{x.value} ({x.rule})</button>)}</div>}</div>}
+    {st.skipped.length > 0 && <div className="small muted">Not representable in an .io: {st.skipped.map((s) => `${s.port} (${s.reason})`).join(", ")}</div>}
+  </>;
+}
+
+/* ------------------------------------------------------------------ compare */
+function CompareTab({ st, apply, busy }: { st: IoState; apply: Apply; busy: boolean }) {
+  const [diffs, setDiffs] = useState<IoDiff[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => api.ioCompare(st.module).then(setDiffs).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, [st]);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <div className="xnote bad">{err}</div>;
+  if (!diffs) return <div className="empty">comparing…</div>;
+  const rest = diffs.filter((d) => d.kind !== "unchanged");
+  return <div data-testid="io-compare">
+    <div className="small muted">{diffs.length - rest.length} port(s) match the RTL; {rest.length} difference(s). Nothing is changed until you accept it;
+      a rename is only a suggestion (same direction and width, similar name).</div>
+    <table className="xtable"><tbody>{rest.map((d, i) => <tr key={i} data-testid={`io-diff-${d.kind}`}>
+      <td><span className={`io-pill ${d.kind === "unchanged" ? "ok" : d.kind === "rename?" ? "proposed" : "conflict"}`}>{d.kind}</span></td>
+      <td>{d.message}</td>
+      <td className="nowrap">{ACTIONABLE.has(d.kind) && <button className="small" data-testid="io-diff-accept" disabled={busy}
+        onClick={() => apply(api.ioResolve(st.module, d, true))}>{d.kind === "removed" ? "Remove record" : d.kind === "added" ? "Add record" : d.kind === "range" ? "Use RTL range" : "Rename"}</button>}</td>
+    </tr>)}</tbody></table>
+  </div>;
+}
+
+/* ------------------------------------------------------------------ hierarchy: the IO structure */
+const LEVEL_KINDS = ["none", "ordinary", "repeated", "layout", "custom"];
+const KIND_HELP: Record<string, string> = {
+  none: "plain hierarchy: not an IO boundary", ordinary: "an IO boundary", repeated: "an IO boundary repeated N times (copies)",
+  layout: "a layout unit: annotation only, never an IO boundary", custom: "an IO boundary of its own kind",
+};
+
+/* copies: "g0 g1 g2" / "g0,g1" / "4:g" (= g0..g3) */
+function parseCopies(t: string): string[] {
+  const m = t.trim().match(/^(\d+)\s*:\s*(\w*)$/);
+  if (m) return Array.from({ length: Math.min(+m[1], 512) }, (_, i) => `${m[2] || "c"}${i}`);
+  return t.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+}
+
+function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | null; apply: Apply; run: Run; busy: boolean }) {
+  const [sv, setSv] = useState<IoStructure | null>(null);
+  const [draft, setDraft] = useState<IoStructure | null>(null);
+  const [copyText, setCopyText] = useState<Record<number, string>>({});
+  const [names, setNames] = useState("");
+  const [sfx, setSfx] = useState<Record<string, string>>({});
+  const [ho, setHo] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api.ioStructure(st.module).then((s) => { setSv(s); setDraft(null); setCopyText({}); setNames(s.module_names.join(" ")); }).catch((e) => setErr(e.message));
+  }, [st]);
+  if (!sv) return err ? <div className="xnote bad">{err}</div> : <div className="empty">loading the structure…</div>;
+  const d = draft ?? sv;
+  const dirty = draft !== null;
+  const edit = (f: (x: IoStructure) => IoStructure) => setDraft(f(JSON.parse(JSON.stringify(d))));
+  const setLevel = (i: number, patch: Partial<IoLevel>) => edit((x) => { x.levels[i] = { ...x.levels[i], ...patch }; return x; });
+  const insert = (i: number) => edit((x) => {
+    let n = 1; while (x.levels.some((l) => l.name === `level${n}`)) n++;
+    x.levels.splice(i, 0, { name: `level${n}`, kind: "repeated", copies: ["g0", "g1"], rtl: null }); return x;
+  });
+  const move = (i: number, by: number) => edit((x) => { const j = i + by; if (j < 0 || j >= x.levels.length) return x; [x.levels[i], x.levels[j]] = [x.levels[j], x.levels[i]]; return x; });
+  const setMode = (mode: "rtl" | "virtual") => {
+    if (mode === d.mode) return;
+    if (mode === "virtual") edit((x) => ({ ...x, mode, levels: x.levels.map((l) => ({ ...l, rtl: null })),
+      module_names: x.module_names.length ? x.module_names : [(sv.prototype ?? "inst").split(".").pop()!.replace(/\W+/g, "_").replace(/^_|_$/g, "")] }));
+    else edit((x) => ({ ...x, mode, module_names: [], levels: (sv.rtl_parents ?? []).map((p, i) => ({ name: p.split(".").pop()!, kind: i === 0 ? "ordinary" : "none", copies: [], rtl: p })) }));
+  };
+  const save = () => {
+    const body: IoStructure = { mode: d.mode, module_names: d.mode === "virtual" ? names.split(/[\s,]+/).filter(Boolean) : [],
+      levels: d.levels.map((l, i) => ({ name: l.name, kind: l.kind, rtl: l.rtl, copies: copyText[i] !== undefined ? parseCopies(copyText[i]) : l.copies })) };
+    setErr(null);
+    apply(api.ioSetStructure(st.module, body), "structure applied: instances and instance columns follow it");
+  };
+  const count = (d.mode === "virtual" ? Math.max(1, names.split(/[\s,]+/).filter(Boolean).length) : Math.max(1, new Set(st.instances.map((i) => i.real ?? i.path)).size))
+    * d.levels.reduce((n, l, i) => n * (l.kind === "repeated" ? Math.max(1, (copyText[i] !== undefined ? parseCopies(copyText[i]) : l.copies).length) : 1), 1);
+  return <div data-testid="io-hierarchy">
+    <section className="xp"><h3>IO structure <small>From the module's parent outward. An annotation only: the RTL is not changed. The first IO boundary gives
+      NET / CONNECT / UPTO, the next <b>repeated</b> ones HINET / HIUPTO and HIHINET; anything further becomes a TOP record. Copies of a repeated level
+      multiply the instance columns (NET_&lt;suffix&gt;, …).</small></h3>
+      <div className="xrow small io-mode">
+        <label><input type="radio" data-testid="io-mode-rtl" checked={d.mode === "rtl"} onChange={() => setMode("rtl")} /> from the RTL
+          <span className="muted"> (real parents; add virtual levels for what is not in the RTL yet)</span></label>
+        <label><input type="radio" data-testid="io-mode-virtual" checked={d.mode === "virtual"} onChange={() => setMode("virtual")} /> fully virtual
+          <span className="muted"> (only the ports come from the RTL; fill NET / HINET yourself)</span></label>
+      </div>
+      {d.mode === "virtual" && <div className="xrow small"><label>Module instance name(s)</label>
+        <input data-testid="io-names" value={names} placeholder="inst1 inst2" onChange={(e) => { setNames(e.target.value); setDraft(JSON.parse(JSON.stringify(d))); }} />
+        <span className="muted">ports from <code>{sv.prototype}</code></span></div>}
+      <div className="io-struct">
+        <table className="xtable small" data-testid="io-levels"><thead><tr><th>#</th><th>Level</th><th>Kind</th><th>Copies (repeated)</th><th>Columns</th><th></th></tr></thead>
+          <tbody>
+            <tr className="muted"><td>0</td><td colSpan={5}><b>{st.module}</b> — {d.mode === "virtual" ? (names || "(name the instances)") : `${new Set(st.instances.map((i) => i.real ?? i.path)).size} real instance(s)`}
+              <button className="small" data-testid="io-level-add-0" disabled={busy} title="Insert a virtual level just around the module" onClick={() => insert(0)}>+ level</button></td></tr>
+            {d.levels.map((l, i) => {
+              const live = !dirty ? sv.levels[i] : undefined;
+              return <tr key={i} data-testid="io-level-row" className={l.rtl ? "" : "io-virtual"}>
+                <td>{i + 1}</td>
+                <td>{l.rtl ? <span title={l.rtl}><code>{l.name}</code> <span className="io-pill ok">RTL</span></span>
+                  : <><input data-testid={`io-level-name-${i}`} style={{ width: 110 }} value={l.name} onChange={(e) => setLevel(i, { name: e.target.value })} /> <span className="io-pill proposed">virtual</span></>}</td>
+                <td><select data-testid={`io-level-kind-${i}`} value={l.kind} disabled={busy} title={KIND_HELP[l.kind]} onChange={(e) => setLevel(i, { kind: e.target.value })}>
+                  {LEVEL_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</select></td>
+                <td>{l.kind === "repeated" ? <input data-testid={`io-level-copies-${i}`} style={{ width: 150 }} placeholder={l.rtl ? "(the selected instances)" : "g0 g1 g2 g3  or  4:g"}
+                  value={copyText[i] ?? l.copies.join(" ")} onChange={(e) => { setCopyText({ ...copyText, [i]: e.target.value }); setDraft(JSON.parse(JSON.stringify(d))); }} /> : <span className="muted">—</span>}</td>
+                <td className="muted">{live?.columns ?? (dirty ? "(apply to see)" : "")}</td>
+                <td className="nowrap">
+                  <button className="small" data-testid={`io-level-add-${i + 1}`} disabled={busy} title="Insert a virtual level outside this one" onClick={() => insert(i + 1)}>+</button>
+                  {!l.rtl && <>
+                    <button className="small" disabled={busy || i === 0} title="Move inward" onClick={() => move(i, -1)}>↑</button>
+                    <button className="small" disabled={busy || i === d.levels.length - 1} title="Move outward" onClick={() => move(i, 1)}>↓</button>
+                    <button className="small" data-testid={`io-level-del-${i}`} disabled={busy} title="Remove this virtual level" onClick={() => edit((x) => { x.levels.splice(i, 1); return x; })}>✕</button></>}
+                </td></tr>;
+            })}
+          </tbody></table>
+        <StructureSchematic d={d} names={d.mode === "virtual" ? names.split(/[\s,]+/).filter(Boolean) : Array.from(new Set(st.instances.map((i) => (i.real ?? i.path).split(".").pop()!)))}
+          copies={(i) => copyText[i] !== undefined ? parseCopies(copyText[i]) : d.levels[i].copies} plan={dirty ? null : sv.levels} module={st.module} />
+      </div>
+      <div className="dlg-actions">
+        <span className="small muted">{count} instance column set(s){count > 512 ? " - too many (at most 512)" : ""}</span>
+        <button data-testid="io-structure-reset" disabled={busy || !dirty} onClick={() => { setDraft(null); setCopyText({}); setNames(sv.module_names.join(" ")); }}>Discard changes</button>
+        <button className="primary" data-testid="io-structure-apply" disabled={busy || !dirty} onClick={save}>Apply structure</button>
+      </div>
+      <div className="dlg-actions"><button data-testid="io-connectivity" disabled={busy || dirty}
+        title={d.mode === "virtual" ? "Fully virtual: nothing to trace in the RTL" : "Traces the real instances; virtual levels stay for you to fill"}
+        onClick={() => apply(api.ioConnectivity(st.module), "connectivity proposals added (marked proposed: review them in the Table)")}>Propose NET / CONNECT / UPTO from the connections</button></div>
+    </section>
+    {st.instances.length > 1 && <section className="xp"><h3>Instance columns <small>NET_&lt;suffix&gt;, CONNECT_&lt;suffix&gt;, …: rename a suffix (alias)</small></h3>
+      <div className="io-insts-grid">{st.instances.map((i) => <div key={i.path} className="xrow small"><code title={i.real ?? "virtual"}>{i.path}</code>
+        <input data-testid="io-suffix" style={{ width: 140 }} value={sfx[i.path] ?? i.suffix} onChange={(e) => setSfx({ ...sfx, [i.path]: e.target.value })} />
+        {(sfx[i.path] ?? i.suffix) !== i.suffix && <button className="small" disabled={busy} onClick={() => apply(api.ioSuffix(st.module, i.path, sfx[i.path]))}>Rename</button>}</div>)}</div>
+    </section>}
+    <section className="xp"><h3>TOP manual-support list <small>Crossings beyond HIHINET: one record per IO boundary per signal / instance (there is no HIHIHINET).</small></h3>
+      {st.handoff.length === 0 ? <div className="small muted">none (needs IO boundaries beyond HIHINET, then the connectivity proposal)</div> :
+        <div className="io-grid-wrap"><table className="xtable small" data-testid="io-handoff"><thead><tr>
+          {["PORT", "INSTANCE_PATH", "SOURCE_NET", "IO_BOUNDARY", "DESTINATION_HIERARCHY", "DESTINATION_NET", "TOP_ACTION_STATUS"].map((k) => <th key={k}>{k}</th>)}</tr></thead>
+          <tbody>{st.handoff.map((h, i) => <tr key={i}>{["PORT", "INSTANCE_PATH", "SOURCE_NET", "IO_BOUNDARY", "DESTINATION_HIERARCHY", "DESTINATION_NET", "TOP_ACTION_STATUS"].map((k) => <td key={k}>{h[k]}</td>)}</tr>)}</tbody></table></div>}
+      {st.handoff.length > 0 && <div className="dlg-actions">
+        <button data-testid="io-handoff-csv" disabled={busy} onClick={() => run(api.ioHandoff(st.module, "csv"), (r) => setHo(`written ${r.path}`))}>Write CSV</button>
+        <button data-testid="io-handoff-md" disabled={busy} onClick={() => run(api.ioHandoff(st.module, "md"), (r) => setHo(`written ${r.path}`))}>Write Markdown</button></div>}
+      {ho && <div className="xnote ok small">{ho}</div>}
+    </section>
+  </div>;
+}
+
+/* nested boxes, outermost first; a repeated level is drawn as a stack with its copies; each box says which columns describe it */
+function StructureSchematic({ d, names, copies, plan, module }: { d: IoStructure; names: string[]; copies: (i: number) => string[];
+  plan: IoLevel[] | null; module: string }) {
+  const n = d.levels.length;
+  const PAD = n > 8 ? 8 : 14, HEAD = 32, W = 460;
+  const innerH = 30 + 18 * Math.min(names.length, 4);
+  const H = n * HEAD + innerH + n * PAD;
+  const colors: Record<string, string> = { none: "var(--io-k-none, #8a8f98)", ordinary: "var(--io-k-ord, #2f7de1)", repeated: "var(--io-k-rep, #c26a00)",
+    layout: "var(--io-k-lay, #7a52b3)", custom: "var(--io-k-cus, #1b8f5a)" };
+  // the IO depth mapping, computed here so the drawing follows an unsaved draft too
+  let first = true, reps = 0;
+  const map = d.levels.map((l) => {
+    if (!["ordinary", "repeated", "custom"].includes(l.kind)) return l.kind === "layout" ? "layout" : "";
+    if (first) { first = false; return "NET / UPTO"; }
+    if (l.kind === "repeated" && reps < 2) { reps++; return reps === 1 ? "HINET / HIUPTO" : "HIHINET"; }
+    return "TOP list";
+  });
+  const boxes = [];
+  for (let k = n - 1; k >= 0; k--) {               // outermost first
+    const depth = n - 1 - k;
+    const x = PAD * depth, y = HEAD * depth;
+    const w = W - 2 * PAD * depth, h = H - y - PAD * depth;
+    const l = d.levels[k];
+    const cp = l.kind === "repeated" ? copies(k) : [];
+    const col = colors[l.kind] ?? colors.none;
+    const dash = l.rtl ? undefined : "5 3";
+    boxes.push(<g key={k} data-testid={`io-sch-level-${k}`}>
+      {cp.length > 1 && <rect x={x + 6} y={y + 6} width={w} height={h} rx={6} fill="none" stroke={col} strokeOpacity={0.45} strokeDasharray={dash} />}
+      {cp.length > 2 && <rect x={x + 3} y={y + 3} width={w} height={h} rx={6} fill="none" stroke={col} strokeOpacity={0.65} strokeDasharray={dash} />}
+      <rect x={x} y={y} width={w} height={h} rx={6} fill="var(--panel, #fff)" fillOpacity={0.6} stroke={col} strokeWidth={l.kind === "none" ? 1 : 2} strokeDasharray={dash} />
+      <text x={x + 8} y={y + 16} fontSize={12} fill={col} fontWeight={600}>{l.name}{cp.length ? ` ×${cp.length}` : ""}
+        <tspan fontWeight={400} fill="var(--muted, #777)"> {l.kind}{l.rtl ? "" : " · virtual"}</tspan></text>
+      {map[k] && <text x={x + w - 8} y={y + 16} fontSize={11} textAnchor="end" fill={col}>{plan ? (plan[k]?.columns ?? map[k]) : map[k]}</text>}
+      {cp.length > 0 && <text x={x + 8} y={y + 28} fontSize={10} fill="var(--muted, #777)">{cp.slice(0, 8).join(" ")}{cp.length > 8 ? " …" : ""}</text>}
+    </g>);
+  }
+  const ix = PAD * n, iy = HEAD * n, iw = W - 2 * PAD * n;
+  return <svg className="io-schematic" data-testid="io-schematic" width={W + 12} height={H + 12} viewBox={`0 0 ${W + 12} ${H + 12}`}>
+    {boxes}
+    <rect x={ix} y={iy} width={iw} height={innerH} rx={4} fill="rgba(77,170,252,.12)" stroke="var(--accent, #2f7de1)" strokeWidth={2} />
+    <text x={ix + iw / 2} y={iy + 18} fontSize={12} textAnchor="middle" fontWeight={700} fill="var(--ink, #333)">{module}</text>
+    {names.slice(0, 4).map((nm, i) => <text key={nm} x={ix + iw / 2} y={iy + 36 + i * 18} fontSize={11} textAnchor="middle" fill="var(--muted, #555)">{nm}</text>)}
+    {names.length > 4 && <text x={ix + iw - 6} y={iy + innerH - 6} fontSize={10} textAnchor="end" fill="var(--muted, #777)">+{names.length - 4} more</text>}
+  </svg>;
+}
+
+/* ------------------------------------------------------------------ rules */
+function RulesTab({ st, apply, busy, onHelp }: { st: IoState; apply: Apply; busy: boolean; onHelp?: (guide: string) => void }) {
+  const [avail, setAvail] = useState<any[]>([]);
+  const [info, setInfo] = useState<any[]>([]);
+  const [path, setPath] = useState("");
+  const [reapply, setReapply] = useState(false);
+  useEffect(() => { api.ioRulesets().then(setAvail).catch(() => undefined); api.ioState(st.module).then((r) => setInfo(r.rulesets)).catch(() => undefined); }, [st]);
+  const cur = st.rulesets;
+  const key = (r: any) => r.builtin ?? r.path ?? r.name ?? "inline";
+  const set = (rs: any[]) => apply(api.ioSetRulesets(st.module, rs, reapply), "rules re-evaluated (your edits stay)");
+  return <div data-testid="io-rules">
+    <div className="small muted">Priority: your edits &gt; instance &gt; module / boundary &gt; project &gt; baseline. Different values at the same level are a conflict you resolve.
+      A loaded or edited value is never replaced by a rule (a disagreeing rule adds a note){reapply ? "; with re-apply, loaded values are re-evaluated too" : ""}.</div>
+    {onHelp && <div className="small">Your own rules: a YAML file - <a href="#" data-testid="io-rules-guide" onClick={(e) => { e.preventDefault(); onHelp("io-rulesets"); }}>how to write a ruleset (keys, conditions, actions, a complete example)</a>
+      {" · "}<a href="#" onClick={(e) => { e.preventDefault(); onHelp("io-rules"); }}>Renesas IO rules</a></div>}
+    <label className="small"><input type="checkbox" checked={reapply} onChange={(e) => setReapply(e.target.checked)} /> re-apply to loaded values too</label>
+    <table className="xtable"><tbody>{cur.map((r, i) => {
+      const inf = info.find((x) => key(x.spec) === key(r));
+      return <tr key={i} data-testid="io-ruleset"><td><code>{key(r)}</code></td><td className="small">{inf?.error ?? `${inf?.level ?? ""} · ${inf?.rules ?? "?"} rules · ${inf?.description ?? ""}`}</td>
+        <td>{key(r) !== "baseline.yaml" && <button className="small" disabled={busy} onClick={() => set(cur.filter((_, j) => j !== i))}>Remove</button>}</td></tr>;
+    })}</tbody></table>
+    <div className="xrow"><select data-testid="io-ruleset-add" value="" disabled={busy} onChange={(e) => e.target.value && set([...cur, { builtin: e.target.value }])}>
+      <option value="">add a shipped ruleset…</option>{avail.filter((a) => !cur.some((c) => c.builtin === a.builtin)).map((a) => <option key={a.builtin} value={a.builtin}>{a.builtin} ({a.level})</option>)}</select>
+      <input placeholder="or a ruleset file (.yaml)" value={path} onChange={(e) => setPath(e.target.value)} />
+      <button disabled={busy || !path.trim()} onClick={() => set([...cur, { path: path.trim() }]).then(() => setPath(""))}>Add file</button></div>
+    {info.map((rs, i) => rs.rule_list && <details key={i} className="small"><summary>{rs.id} — {rs.rule_list.length} rules</summary>
+      <table className="xtable small"><tbody>{rs.rule_list.map((r: any) => <tr key={r.id}><td><code>{r.id}</code></td><td>{r.column}</td><td>{r.action}</td>
+        <td><code>{JSON.stringify(r.arg)}</code></td><td>{Object.keys(r.when ?? {}).length ? <code>{JSON.stringify(r.when)}</code> : ""}</td><td className="muted">{r.reason}{r.requires_review ? " (review)" : ""}</td></tr>)}</tbody></table></details>)}
+  </div>;
+}
+
+/* ------------------------------------------------------------------ validate */
+function ValidateTab({ st }: { st: IoState }) {
+  const [v, setV] = useState<IoValidation | null>(null);
+  const [sev, setSev] = useState("error");
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.ioValidate(st.module).then(setV).catch((e) => setErr(e.message)); }, [st]);
+  if (err) return <div className="xnote bad">{err}</div>;
+  if (!v) return <div className="empty">validating…</div>;
+  const names = ["", "syntax & cells", "RTL coverage", "column grammar (rules)", "hierarchy & instances", "TOP handoff", "official checkers"];
+  const fs = v.findings.filter((f) => !sev || f.severity === sev);
+  return <div data-testid="io-validate">
+    <div className={`xnote ${v.ok ? "ok" : "bad"}`} data-testid="io-valid-status">{v.ok ? "No errors" : "Errors"}: {v.counts.error} error(s), {v.counts.warning} warning(s), {v.counts.unverified} unverified.
+      {" "}Unverified = a rule source is not available here (never counted as passed).</div>
+    <table className="xtable small"><tbody>{[1, 2, 3, 4, 5, 6].map((l) => { const c = v.layers[l] ?? {}; return <tr key={l}><td>L{l}</td><td>{names[l]}</td>
+      <td>{c.error ? <span className="io-pill conflict">{c.error} error</span> : null}{c.warning ? <span className="io-pill proposed">{c.warning} warning</span> : null}
+        {c.unverified ? <span className="io-pill unresolved">{c.unverified} unverified</span> : null}{!c.error && !c.warning && !c.unverified ? <span className="io-pill ok">ok</span> : null}</td></tr>; })}</tbody></table>
+    <div className="xrow small">{["error", "warning", "unverified", ""].map((s) => <button key={s} className={sev === s ? "primary small" : "small"} onClick={() => setSev(s)}>{s || "all"}</button>)}</div>
+    <table className="xtable small"><tbody>{fs.slice(0, 500).map((f, i) => <tr key={i}><td>L{f.layer}</td><td>{f.row ?? ""}</td><td>{f.column ?? ""}</td><td>{f.message}</td></tr>)}</tbody></table>
+    {fs.length > 500 && <div className="small muted">… {fs.length - 500} more</div>}
+  </div>;
+}
+
+/* ------------------------------------------------------------------ export */
+function ExportTab({ st, run, busy }: { st: IoState; run: Run; busy: boolean }) {
+  const [path, setPath] = useState(st.baseline?.path && !st.baseline.path.includes("/") && !st.baseline.path.includes("\\") ? `io/${st.baseline.path}` : st.baseline?.path || `io/${st.module}.io`);
+  const [pv, setPv] = useState<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const preview = () => { setErr(null); api.ioExport({ module: st.module, path, dry_run: true }).then(setPv).catch((e) => { setPv(null); setErr(e.message); }); };
+  useEffect(preview, [st]);  // eslint-disable-line react-hooks/exhaustive-deps
+  return <div data-testid="io-export">
+    <div className="xrow"><label>File</label><input data-testid="io-export-path" value={path} onChange={(e) => setPath(e.target.value)} />
+      <button data-testid="io-export-preview" onClick={preview}>Preview</button></div>
+    {err && <div className="xnote bad" data-testid="io-export-error">{err}</div>}
+    {pv && <>
+      <div className="small muted">{pv.exists ? (pv.changed ? "The file exists: these lines change (unchanged records keep their exact original text)." : "The file already has exactly this content.") : "A new file."}</div>
+      <pre className="io-diff" data-testid="io-diff">{pv.diff}</pre>
+      {pv.changed && <div className="dlg-actions"><button className="primary" data-testid="io-export-write" disabled={busy}
+        onClick={() => { if (pv.exists && !window.confirm(`Overwrite ${pv.path}?`)) return;
+          run(api.ioExport({ module: st.module, path, overwrite: pv.exists }), (r) => setPv({ ...r, diff: `written ${r.path}\n` }) ); }}>{pv.exists ? "Overwrite" : "Write"}</button></div>}
+      {pv.written && <div className="xnote ok" data-testid="io-export-done">written <code>{pv.path}</code>. Validation status is not part of the file: re-validate after edits.</div>}
+    </>}
+  </div>;
+}
+
+/* ------------------------------------------------------------------ recipe */
+function RecipeTab({ st, run, busy, onOut }: { st: IoState; run: Run; busy: boolean; onOut: (r: IoOut) => void }) {
+  const [list, setList] = useState<any[]>([]);
+  const [name, setName] = useState(`${st.module}_io`);
+  const [desc, setDesc] = useState("");
+  const [pv, setPv] = useState<{ name: string; items: any[]; counts: Record<string, number> } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => api.ioRecipes().then((r) => setList(r.recipes)).catch(() => undefined);
+  useEffect(() => { load(); }, []);
+  return <div data-testid="io-recipe">
+    <section className="xp"><h3>Save as an IO recipe <small>Rulesets, columns, boundaries, instance suffixes and your cell values - never RTL facts.
+      Re-apply it when a new version of the design arrives.</small></h3>
+      <div className="xrow"><label>Name</label><input data-testid="io-recipe-name" value={name} onChange={(e) => setName(e.target.value)} />
+        <input placeholder="description" value={desc} onChange={(e) => setDesc(e.target.value)} />
+        <button data-testid="io-recipe-save" disabled={busy || !name.trim()} onClick={() => {
+          const exists = list.some((r) => r.name === name.trim());
+          if (exists && !window.confirm(`Replace the IO recipe ${name}?`)) return;
+          run(api.ioSaveRecipe(st.module, name.trim(), desc, exists), (r) => { setMsg(`saved ${r.path}`); load(); });
+        }}>Save</button></div></section>
+    <section className="xp"><h3>Re-apply <small>A preview first: applied / already so / stale (a port or column that no longer exists: not applied).</small></h3>
+      <table className="xtable small"><tbody>{list.map((r) => <tr key={r.name}><td><code>{r.name}</code></td><td>{r.module}</td><td>{r.error ?? `${r.edits} decision(s)`}</td><td>{r.description}</td>
+        <td><button className="small" data-testid="io-recipe-preview" disabled={busy || !!r.error}
+          onClick={() => run(api.ioRunRecipe(r.name, false), (x) => setPv({ name: r.name, items: x.items, counts: x.counts }))}>Preview</button></td></tr>)}</tbody></table>
+      {pv && <div data-testid="io-recipe-items"><div className="small">{pv.counts.applied} applied, {pv.counts.same} already so, {pv.counts.stale} stale</div>
+        <table className="xtable small"><tbody>{pv.items.filter((i) => i.status !== "same").map((i, k) => <tr key={k}>
+          <td><span className={`io-pill ${i.status === "stale" ? "conflict" : "ok"}`}>{i.status}</span></td><td><code>{i.target}</code></td><td>{i.message}</td></tr>)}</tbody></table>
+        <div className="dlg-actions"><button className="primary" data-testid="io-recipe-apply" disabled={busy}
+          onClick={() => { if (!window.confirm(`Replace the working state of ${st.module} with the result of ${pv.name}?`)) return;
+            run(api.ioRunRecipe(pv.name, true), (x) => { onOut(x); setMsg(`applied ${pv.name}`); setPv(null); }); }}>Apply</button></div></div>}
+    </section>
+    {msg && <div className="xnote ok small" data-testid="io-recipe-msg">{msg}</div>}
+  </div>;
+}

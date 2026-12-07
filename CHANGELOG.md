@@ -3,6 +3,32 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## Unreleased
+
+**IO Studio** (new): `.io` definitions per module from the elaborated design, rulesets and an existing `.io`
+(`socrtl/iostudio/`, project-independent). Generate (ATTR / PORT from the RTL, bus ranges as declared, nothing guessed),
+open an existing file (byte-exact round trip), compare RTL / .io / edits (added, orphan, rename suggestion, direction,
+range and bit coverage, instance columns), cell provenance and status, explicit column fill, IO boundaries (ordinary /
+repeated / layout / custom) with NET / CONNECT / UPTO / HINET / HIUPTO / HIHINET proposals and a TOP manual-support list
+beyond HIHINET, six validation layers (unknown grammar = Unverified), export with diff and overwrite confirmation, IO recipes
+(`recipes/io/`). GUI workspace (Properties > IO Studio), `socbuilder io ...`, `/api/io/*`. Baseline ruleset, examples and the
+IO rules reference shipped in `socrtl/iostudio/`.
+
+**Connect to Server**: a message from the *By URL* tab no longer stays visible under the SSH form.
+
+**Windows app**: when the app window was handed over to an already open one, its server kept running without a window
+(it could not be stopped and blocked the next install: "python3.dll: Access is denied"). It now stops after 5 minutes
+without a page. The Setup and the uninstaller stop every process running from the install folder first.
+
+**Connect to Server**: servers that only offer `ssh-rsa` host keys (older OpenSSH) failed with "no matching host key type found"; the app now allows `ssh-rsa` for its own SSH connections. The key instructions use an RSA key (works with old and new servers).
+
+**Connect to Server**: a server older than Linux kernel 3.2 (RHEL / CentOS 6) is recognised in the first check and explained (the SystemVerilog compiler cannot run there in any form), instead of failing later.
+
+**IO Studio structure**: the Hierarchy tab models the IO structure around the module - the real parents plus virtual levels (a wrapper or repeated group not in the RTL yet), or a fully virtual structure; repeated levels with named copies multiply the instance columns (`NET_inst1_g0`, `HINET_...`); a schematic shows the nested boundaries and their columns. The Table filters records by regex, direction and their connection in the real design (peers, parent port, tied, open, floating, undriven, unloaded, partial, through logic) and sets one or more columns of the selected records from a template. CLI `io structure`, `io level`, `io links`, `io bulk`; REST `/api/io/structure`, `/api/io/links`, `/api/io/bulk`. IO recipes keep the structure.
+
+**Guides** in the app (Help menu) and in `docs/`: project.yaml (every key, examples, error messages), IO Studio, writing
+IO rulesets, Renesas IO rules.
+
 ## 2026.12.04
 
 First calendar release (previously 0.6.0).

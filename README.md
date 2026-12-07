@@ -47,6 +47,10 @@ my_soc/
   README.md
 ```
 
+**Every key of `project.yaml`** (sources, filelists, defines, parameters, variables, library search, VHDL libraries, IP,
+interfaces, a complete example, error messages): the [project.yaml guide](socrtl/guides/PROJECT_YAML.md), also in the app
+(**Help > project.yaml guide**).
+
 Already have a simulator list? `socbuilder project init sim.f --top soc_top` writes a `project.yaml` that
 *references* it (nothing is copied). Work from the project folder: the database goes to `./.socrtl`.
 
@@ -252,6 +256,13 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `recipe run NAME\|FILE [--yes \| --dry-run] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails). A recipe with `auto_apply: true` applies without `--yes`; `--dry-run` only checks. `FILE`: a recipe .yaml anywhere |
 | `recipe set NAME --auto-apply \| --no-auto-apply` | store in the recipe file whether later `recipe run NAME` applies without `--yes` (the line is edited in place; comments kept) |
 | `recipe import FILE [--overwrite]` | copy a recipe .yaml from another folder into this project's `recipes/` (as it is) |
+| `io generate INSTANCE\|MODULE... [--ruleset R] [--fill COL=VAL] [--connectivity]`, `io load FILE INSTANCE\|MODULE...`, `io list`, `io rulesets` | [IO Studio](#io-studio-io-definitions-per-module): a new `.io` definition from the RTL and the rules, or open an existing one (kept byte-exact) and compare it with the RTL; working state in `io/<module>.iostate.json` |
+| `io compare MODULE [--accept KIND:PORT]`, `io set MODULE PORT COLUMN VALUE [--reason]`, `io fill MODULE COLUMN VALUE [--all]`, `io accept MODULE [--column C]` | RTL vs .io vs edits (added / removed / rename? / direction / range / instance); accept chosen items; edit a cell; fill a column explicitly (e.g. `-`); mark proposed values reviewed |
+| `io boundary MODULE PATH KIND`, `io connectivity MODULE [--handoff csv\|md]`, `io handoff MODULE [--format csv\|md] [-o FILE]` | mark an enclosing instance (or a virtual level `v:NAME`) as an ordinary / repeated / layout / custom IO boundary; propose NET / CONNECT / UPTO / HINET / HIUPTO / HIHINET from the RTL connections; the TOP manual-support list (beyond HIHINET) |
+| `io structure MODULE [--mode rtl\|virtual] [--names inst1,inst2] [-f FILE] [--json]`, `io level MODULE NAME [--kind K] [--copies g0,g1\|4:g] [--at N] [--rename NEW] [--remove]` | the IO structure around the module: the real parents (RTL order) plus virtual levels, or a fully virtual structure; repeated levels with copies multiply the instance columns (`NET_<inst>_<copy>`, `HINET_...`) |
+| `io links MODULE [--status S] [--instance PATH] [--json]`, `io bulk MODULE -c COL[,COL] -t TEMPLATE [-m REGEX] [--ports P,...] [--only-empty]` | what each port is connected to in the real design (peers / parent / tied / open / floating / undriven / unloaded / partial / slices / logic); fill one or more columns of the selected records from a template (`{name}`, `{suffix}`, `{net}`, regex groups `{1}` ...) |
+| `io validate MODULE [--json]`, `io export MODULE [-o FILE] [--dry-run] [--overwrite]` | the six validation layers (exit 1 on an error); write the .io (diff shown; an existing file needs `--overwrite`) |
+| `io recipe-save MODULE NAME [-d TEXT] [--overwrite]`, `io recipe-run NAME\|FILE [--dry-run]`, `io recipes` | IO recipes (`recipes/io/NAME.yaml`): the session's decisions, re-applied to a new delivery with applied / already so / stale per decision |
 | `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
@@ -619,7 +630,7 @@ Read: `/api/health`, `/api/snapshots`, `GET /api/snapshots/usage` (database size
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
 stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`;
 VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `GET /api/edit/plans/{id}/override` (can it be applied after review, and the blockers), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
-`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), recipes: `GET /api/recipes`, `GET /api/recipes/{name}`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), `POST /api/recipes/{name}/settings` (`auto_apply`), recipe files anywhere (clients on this machine only): `GET /api/recipe-files` (`path`), `GET /api/recipe-files/browse` (`path`, default the project folder: sub-folders and .yaml files), `POST /api/recipe-files/run` (`path` + the run fields), `POST /api/recipe-files/import` (`path`, `overwrite`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/connect` (`host`, `user`, `project` = path on the server; `folder` = where SoC Builder is copied, default `~/.socbuilder-server`; `socbuilder` = an installed one instead: one click), `POST /api/remote/check` (`url`), `GET /api/remote/tunnels` (state / progress), `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`. Sets and plans live in the design database (schema v8, table `artifacts`).
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), recipes: `GET /api/recipes`, `GET /api/recipes/{name}`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), `POST /api/recipes/{name}/settings` (`auto_apply`), recipe files anywhere (clients on this machine only): `GET /api/recipe-files` (`path`), `GET /api/recipe-files/browse` (`path`, default the project folder: sub-folders and .yaml files), `POST /api/recipe-files/run` (`path` + the run fields), `POST /api/recipe-files/import` (`path`, `overwrite`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/connect` (`host`, `user`, `project` = path on the server; `folder` = where SoC Builder is copied, default `~/.socbuilder-server`; `socbuilder` = an installed one instead: one click), `POST /api/remote/check` (`url`), `GET /api/remote/tunnels` (state / progress), `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`, shipped guides: `GET /api/help` (list), `GET /api/help/{name}` (Markdown: `project-yaml`, `io-studio`, `io-rulesets`, `io-rules`), IO Studio (`module` = the module name): `GET /api/io/rulesets`, `GET /api/io/module` (`instance`), `GET /api/io/states`, `GET` / `DELETE /api/io/state`, `POST /api/io/generate` (`instances`, `rulesets`, `connectivity`), `POST /api/io/load` (`instances`, `path` or `text`), `GET /api/io/compare`, `POST /api/io/resolve`, `POST /api/io/cell`, `POST /api/io/fill`, `POST /api/io/accept`, `POST /api/io/boundary`, `GET` / `POST /api/io/structure` (`structure`: `mode`, `levels`, `module_names`), `GET /api/io/links` (`instance`), `POST /api/io/bulk` (`columns`, `template`, `ports`, `match`, `only_empty`), `POST /api/io/suffix`, `POST /api/io/columns`, `POST /api/io/rulesets`, `POST /api/io/connectivity`, `GET /api/io/validate`, `GET /api/io/text`, `POST /api/io/export` (`path`, `overwrite`, `dry_run`), `POST /api/io/handoff`, `GET` / `POST /api/io/recipes`, `DELETE /api/io/recipes/{name}`, `POST /api/io/recipes/{name}/run` (`apply`); a file outside the project folder only for clients on this machine. Sets and plans live in the design database (schema v8, table `artifacts`).
 
 ## Export and selected-block filelists
 
@@ -767,9 +778,15 @@ an existing install there instead: its command or full path). To remove it from 
 
 Once per user / server (the dialog says so if missing):
 
-* **SSH key login** (a password cannot be typed in the app): `ssh-keygen`, then `ssh-copy-id user@server`. On refusal the
-  message says how to fix it. New host keys are accepted on first use. Needs `ssh` on PATH (built into Windows 10/11).
-* The server: **any x86_64 Linux** (RHEL / Alma / Rocky 7, 8, 9, ...; Linux kernel 3.2 or newer) with ~400 MB free in the
+* **SSH key login** (a password cannot be typed in the app): `ssh-keygen -t rsa -b 4096` (an RSA key works with old and new
+  servers), then `ssh-copy-id user@server` (Windows PowerShell:
+  `type $env:USERPROFILE\.ssh\id_rsa.pub | ssh user@server "cat >> ~/.ssh/authorized_keys"`). On refusal the message says
+  how to fix it. New host keys are accepted on first use. Older servers that only offer `ssh-rsa` (OpenSSH 5 / 6, e.g.
+  RHEL 6 / 7) are accepted: the app allows `ssh-rsa` for its own connections (`HostKeyAlgorithms=+ssh-rsa`,
+  `PubkeyAcceptedKeyTypes=+ssh-rsa`), which current clients such as Windows 11's OpenSSH disable by default. Needs `ssh` on PATH (built into Windows 10/11).
+* The server: **any x86_64 Linux** (RHEL / Alma / Rocky 7, 8, 9, ...; Linux kernel 3.2 or newer - **not RHEL / CentOS 6**
+  (kernel 2.6.32): the SystemVerilog compiler needs glibc 2.27+, which cannot run there in any form; the app says so after
+  its first check) with ~400 MB free in the
   chosen folder, any login shell (sh, bash, csh, tcsh, zsh). Nothing else: no Python, GHDL, glibc version or package is
   needed there, and nothing outside that folder is touched.
 
@@ -829,6 +846,63 @@ steps:
   *continue from step N* / *skip it* (or `--from-step N`). Every applied step is an ordinary change set: History, Revert.
 * A replay proves structure and connectivity like every edit, NOT functional equivalence.
 
+## IO Studio: .io definitions per module
+
+One `.io` file describes the IO of one module (`!` title line naming the columns, one record per `PORT`, space-separated
+fields). IO Studio builds and maintains it from the **elaborated design**, **rulesets** and an existing `.io`; it is a
+separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the CLI (`socbuilder io ...`) and REST
+(`/api/io/*`). Open it from an instance: Properties > **IO Studio**, the schematic node menu, or Design > IO Studio.
+
+* **Nothing is guessed.** Generation fills `ATTR` (from the port direction) and `PORT` (bus ranges exactly as declared:
+  `sig`, `sig[0]`, `sig[0:0]`, `bus[145:39]` stay as written) and what the rules say; every other cell is *unresolved*.
+  `CLOCK`, `NET`, `ISO`, ... are never derived from a name. Export refuses while a cell is empty: writing `-` is an explicit
+  action (*Fill empty* / *All empty → '-'*, `io fill`).
+* **Every cell shows where it comes from**: rtl / loaded / rule (`ruleset:rule`) / connectivity / user, and its status: ok,
+  *proposed* (review it), unresolved, conflict (rules of the same level disagree: pick one). Priority: your edit > instance >
+  module / boundary > project > baseline rules. A loaded or edited value is never replaced by a rule; a disagreeing rule adds a
+  note.
+* **Open an existing .io**: kept byte-exact - unchanged records are written back as the original lines with their comments
+  and order; only edited records are reformatted in place. *Compare* lists RTL vs .io vs edits: added, removed (orphan),
+  rename? (same direction and width, similar name: a suggestion, never applied by itself), direction conflict, range / bit
+  coverage (every bit exactly once, inside the declared range; slices such as `bus[145:39]` + `bus[38:0]` are fine), instance
+  columns. Each item is accepted or kept.
+* **Several instances** of the module: instance columns `NET_<suffix>`, `CONNECT_<suffix>` (the suffix is the instance name,
+  or more of its path when names repeat, e.g. generate loops; rename it as an alias).
+* **Structure** (Hierarchy tab, `io structure` / `io level`): the levels around the module, from its parent outward, each
+  *none*, *ordinary*, *repeated*, *layout* or *custom* (annotations; the RTL is not changed; by default the parent is the
+  ordinary boundary). **From the RTL**: the real parents, plus **virtual levels** inserted anywhere for what is not in the RTL
+  yet (a wrapper, a repeated group). **Fully virtual**: a structure of your own; only the ports come from the RTL. A repeated
+  level lists its copies (`g0 g1 g2 g3`, or `4:g`): the .io then covers every copy x module instance (`NET_inst1_g0`, ...;
+  values are kept when the structure changes). A schematic shows the nested boundaries, the copies and which columns
+  describe each one (NET / HINET / HIHINET / TOP list).
+* **Table tools**: filter records by a port regex, direction, or their **connection in the real design** (to other
+  instances, to the parent's port, tied, open, floating, undriven input, unused output, part of the bits, through logic);
+  select records and set **one or more columns at once** from a value or a template (`{name}`, `{msb}`, `{width}`,
+  `{suffix}`, `{net}`, regex groups `{1}` ...).
+* **Connections**: *Propose connectivity* traces each port outward through the elaborated
+  connections and proposes `NET` / `CONNECT` / `UPTO` and, at repeated boundaries, `HINET` / `HIUPTO` (and `HIHINET` at a
+  second one) - all marked *proposed* with the reason. A crossing beyond that becomes one record per boundary per signal /
+  instance in the **TOP manual-support list** (CSV / Markdown: MODULE, PORT, INSTANCE_PATH, SOURCE_NET, IO_BOUNDARY,
+  BOUNDARY_LEVEL, DESTINATION_HIERARCHY, DESTINATION_NET, REQUIRED_CONNECTION, REASON, TOP_ACTION_STATUS). There is no
+  HIHIHINET.
+* **Rules** (`socrtl/iostudio/rulesets/`): YAML, strictly checked (an unknown key is an error). `baseline.yaml` (ATTR from the
+  direction, allowed values, FLT not on inputs, constant widths, ...) is always loaded; examples in `rulesets/examples/`; add
+  your own file (`--ruleset`, Rules tab). Actions: `set_if_empty`, `propose`, `derive`, `map`, `override` (needs a reason) and
+  checks `allowed`, `forbid`, `required`, `check: constant_width`, `unverified`.
+* **Validation** in six layers: syntax & cells, RTL coverage, column grammar, hierarchy & instances, TOP handoff, official
+  checkers. Columns whose rule source is not available here (ISO, DFTWrap, ASYNR, COMM) and the official IO / IFCHK / TOP
+  checkers are reported **Unverified** - never counted as passed.
+* **Files**: working state `io/<module>.iostate.json` (a draft); export default `io/<module>.io` (diff first, an existing file
+  needs the overwrite confirmed); IO recipes `recipes/io/<name>.yaml` (rulesets, columns, boundaries, suffixes, cell values -
+  never RTL facts), re-applied to a new delivery as a preview: applied / already so / **stale** (a port or column that no
+  longer exists: not applied).
+* **Guides** (also in the app: **Help** menu, and the *Guide* button / Rules tab in IO Studio; index in
+  [docs/IO_STUDIO.md](docs/IO_STUDIO.md)): [IO Studio guide](socrtl/iostudio/docs/IO_STUDIO_GUIDE.md) (step by step, GUI and
+  CLI), [Writing rulesets](socrtl/iostudio/docs/RULESET_FORMAT.md) (the YAML of your own rules: keys, conditions, actions,
+  priority, a complete example), [Renesas IO rules](socrtl/iostudio/docs/RENESAS_IO_RULES.md) (the column rules this
+  follows). Examples in `socrtl/iostudio/examples/`. **NOT IMPLEMENTED**: the official checkers themselves, ISO / DFTWrap / ASYNR grammar (their rule
+  files are not available), Excel import.
+
 ## Releases
 
 Calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`; the wheel uses the PEP 440 form
@@ -867,6 +941,8 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 | `services/doctor.py` | `socbuilder doctor`: installation checks with a real VHDL test compile and the fix | done |
 | `services/{query,check,interface,connection,ip,transformation,validation}_service`, `apps/{cli,api}`, `gui/` | queries, checks, interfaces, candidates, IP catalog, edits, validation, CLI, REST, React GUI | done |
 | `services/{waiver,report}_service`, `check_service/explain.py` | waivers (`waivers.yaml`), findings reports (HTML / CSV / JSON), per-check what / why / how to fix | done |
+| `guides/` | user guides shipped in the package (`PROJECT_YAML.md`; registry of all guides for Help / `GET /api/help`) | done |
+| `iostudio/` | IO Studio engine, project-independent: `iofile.py` (.io read / write, byte-exact round trip), `rules.py` (rulesets, priority, checks), `studio.py` (generate, compare, connectivity, TOP handoff, validation, export), `rulesets/`, `docs/`, `examples/`; `services/io_service.py` = files in a project (state, export, IO recipes) | done |
 | `containers/compiler-worker` | Dockerfile | written, **untested** |
 
 ## Key decisions

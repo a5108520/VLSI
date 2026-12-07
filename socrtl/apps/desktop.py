@@ -28,6 +28,7 @@ import webbrowser
 from pathlib import Path
 
 HANDOFF_S = 5  # an app window that "closes" faster than this was handed over to an already open one
+IDLE_S = 300   # handed-over window: stop when no page has asked anything for this long (the GUI polls every few seconds)
 
 
 def app_home() -> Path:
@@ -176,6 +177,12 @@ def wait_ready(url: str, timeout_s: float = 60) -> bool:
 PORT_BUSY = 5   # exit code of `app --port N` when N is taken (Connect to Server then tries another port)
 
 
+def wait_idle(th: threading.Thread, last_seen: list[float], idle_s: float, step: float = 2.0) -> None:
+    """Return when the server thread ends or no request came for ``idle_s`` seconds."""
+    while th.is_alive() and time.time() - last_seen[0] < idle_s:
+        th.join(step)
+
+
 def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = False, window: bool = True,
             say=print, port: int | None = None, exit_on_stdin_close: bool = False) -> int:
     import uvicorn
@@ -199,8 +206,15 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
     else:
         port = free_port()
     url = f"http://127.0.0.1:{port}/"
-    server = uvicorn.Server(uvicorn.Config(create_app(db, project, home / "changes", catalogs or None, app_mode=True),
-                                           host="127.0.0.1", port=port, log_level="warning"))
+    api = create_app(db, project, home / "changes", catalogs or None, app_mode=True)
+    last_seen = [time.time()]
+
+    @api.middleware("http")
+    async def _seen(request, call_next):  # noqa: ANN001 - when a page last talked to this server
+        last_seen[0] = time.time()
+        return await call_next(request)
+
+    server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="warning"))
     th = threading.Thread(target=server.run, daemon=True)
     th.start()
     if not wait_ready(url):
@@ -228,8 +242,9 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
                                      "--no-default-browser-check", "--window-size=1600,950"])
             proc.wait()
             if time.time() - t0 < HANDOFF_S:  # handed over to an already running window of this profile: keep serving
-                say("the app window is already open elsewhere; press Ctrl+C here to stop the server")
-                th.join()
+                # nothing to wait for (pythonw has no console for Ctrl+C): serve while a page uses this server
+                say(f"the app window is already open elsewhere; this server stops after {IDLE_S // 60} min without a page")
+                wait_idle(th, last_seen, IDLE_S)
         else:
             if window:
                 webbrowser.open(url)

@@ -288,6 +288,97 @@ class InstanceDetail(BaseModel):
     source: SourceRef | None
 
 
+class IoModuleIn(BaseModel):
+    module: str
+
+
+class IoGenerateIn(BaseModel):
+    instances: list[str]
+    rulesets: list[dict[str, Any]] | None = None
+    connectivity: bool = False
+
+
+class IoLoadIn(BaseModel):
+    instances: list[str]
+    path: str = ""                       # a file on the server machine (project-relative or absolute)
+    text: str | None = None              # or the file's content (an upload from the browser)
+
+
+class IoResolveIn(IoModuleIn):
+    diff: dict[str, Any]
+    accept: bool = True
+
+
+class IoCellIn(IoModuleIn):
+    port: str
+    column: str
+    value: str | None = None
+    reason: str = ""
+
+
+class IoFillIn(IoModuleIn):
+    column: str
+    value: str
+    all: bool = False
+
+
+class IoAcceptIn(IoModuleIn):
+    column: str | None = None
+
+
+class IoBoundaryIn(IoModuleIn):
+    path: str
+    kind: str | None = None
+
+
+class IoStructureIn(IoModuleIn):
+    structure: dict[str, Any]
+
+
+class IoBulkIn(IoModuleIn):
+    columns: list[str]
+    template: str
+    ports: list[str] | None = None
+    match: str | None = None
+    only_empty: bool = False
+
+
+class IoSuffixIn(IoModuleIn):
+    path: str
+    suffix: str
+
+
+class IoColumnsIn(IoModuleIn):
+    columns: list[str]
+
+
+class IoRulesetsIn(IoModuleIn):
+    rulesets: list[dict[str, Any]]
+    reapply: bool = False
+
+
+class IoExportIn(IoModuleIn):
+    path: str = ""
+    overwrite: bool = False
+    dry_run: bool = False
+
+
+class IoHandoffIn(IoModuleIn):
+    format: str = "csv"
+    path: str = ""
+
+
+class IoRecipeIn(IoModuleIn):
+    name: str
+    description: str = ""
+    overwrite: bool = False
+
+
+class IoRecipeRunIn(BaseModel):
+    instances: list[str] | None = None
+    apply: bool = False
+
+
 def create_app(db_path: str | Path | None = None, project: str | Path | None = None,
                changes_dir: str | Path | None = None, ip_catalogs: list[str | Path] | None = None,
                app_mode: bool = False) -> FastAPI:
@@ -1101,6 +1192,349 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         host = request.client.host if request.client else ""
         if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
             raise HTTPException(403, "only from this machine")
+
+    # ------------------------------------------------------------------ IO Studio (.io definitions per module)
+    def io_ctx(snapshot: str | None = None):
+        m = svc(snapshot).model
+        return m, Path(project_for(m).manifest_path)
+
+    def io_guard(fn):
+        from socrtl.iostudio.iofile import IoFormatError
+        from socrtl.iostudio.rules import RuleError
+        from socrtl.iostudio.studio import StudioError
+        from socrtl.services.io_service import IoServiceError
+
+        try:
+            return fn()
+        except (StudioError, IoServiceError, RuleError, IoFormatError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    def io_state(pf: Path, module: str) -> dict[str, Any]:
+        from socrtl.services import io_service as IO
+
+        st = io_guard(lambda: IO.load_state(pf, module))
+        if st is None:
+            raise HTTPException(404, f"no IO Studio state for {module}: generate or load one")
+        return st
+
+    def io_out(m: Any, pf: Path, st: dict[str, Any], save: bool = True, **extra: Any) -> dict[str, Any]:
+        from socrtl.iostudio import studio as S
+        from socrtl.services import io_service as IO
+
+        if save:
+            IO.save_state(pf, st)
+        stale = st.get("snapshot") != m.snapshot_id
+        return {"state": st, "summary": S.summary(st), "stale_snapshot": stale, **extra}
+
+    def io_edit(module: str, fn) -> dict[str, Any]:
+        m, pf = io_ctx()
+        st = io_state(pf, module)
+        res = io_guard(lambda: fn(m, st))
+        return io_out(m, pf, st, result=res if isinstance(res, (str, int, dict, list)) else None)
+
+    def io_file_ok(request: Request, pf: Path, path: str) -> None:
+        """Files outside the project folder: only for a browser on this machine."""
+        from socrtl.services import io_service as IO
+
+        if path and not IO.is_inside(pf, IO.resolve_path(pf, path)):
+            local_only(request)
+
+    @app.get("/api/help", tags=["meta"])
+    def help_list() -> list[dict[str, str]]:
+        """Guides shipped with SoC Builder (shown by the GUI Help menu)."""
+        from socrtl.guides import HELP
+
+        return [{"name": k, "title": t} for k, (t, _) in HELP.items()]
+
+    @app.get("/api/help/{name}", tags=["meta"])
+    def help_doc(name: str) -> dict[str, str]:
+        """One shipped guide as Markdown (``project-yaml``, ``io-studio``, ``io-rulesets``, ``io-rules``)."""
+        from socrtl.guides import HELP, help_text
+
+        if name not in HELP:
+            raise HTTPException(404, f"no guide {name} (known: {', '.join(HELP)})")
+        return {"name": name, "title": HELP[name][0], "markdown": help_text(name)}
+
+    @app.get("/api/io/rulesets", tags=["io"])
+    def io_rulesets() -> list[dict[str, Any]]:
+        """Rulesets shipped with SoC Builder (baseline + examples)."""
+        from socrtl.services import io_service as IO
+
+        return IO.available_rulesets()
+
+    @app.get("/api/io/module", tags=["io"])
+    def io_module(instance: str) -> dict[str, Any]:
+        """The module of ``instance``, all its instances, the enclosing instances (IO boundary candidates) and whether a
+        working state exists."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        by = {i.path: i for i in m.instances}
+        if instance not in by:
+            raise HTTPException(404, f"no instance {instance}")
+        mod = by[instance].definition_name
+        insts = [i.path for i in m.instances if i.definition_name == mod]
+        anc: list[str] = []
+        cur = by[instance]
+        while cur.parent_id and cur.parent_id[5:] in by:
+            cur = by[cur.parent_id[5:]]
+            anc.append(cur.path)
+        return {"module": mod, "instances": insts, "ancestors": anc,
+                "has_state": IO.state_path(pf, mod).is_file(), "snapshot": m.snapshot_id}
+
+    @app.get("/api/io/states", tags=["io"])
+    def io_states() -> dict[str, Any]:
+        """IO Studio working states of this project (io/*.iostate.json)."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return {"dir": IO.io_dir(pf).as_posix(), "states": IO.list_states(pf)}
+
+    @app.get("/api/io/state", tags=["io"])
+    def io_get(module: str) -> dict[str, Any]:
+        """The working state of ``module`` (rows, cells with source / status / rule, boundaries, TOP records)."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        return io_out(m, pf, io_state(pf, module), save=False, rulesets=IO.ruleset_info(io_state(pf, module)))
+
+    @app.delete("/api/io/state", tags=["io"])
+    def io_delete(module: str) -> dict[str, Any]:
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return {"deleted": io_guard(lambda: IO.delete_state(pf, module))}
+
+    @app.post("/api/io/generate", tags=["io"])
+    def io_generate(b: IoGenerateIn) -> dict[str, Any]:
+        """A new definition for the selected instances of one module (replaces the module's working state)."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        st = io_guard(lambda: S.generate(m, b.instances, b.rulesets))
+        if b.connectivity:
+            io_guard(lambda: S.propose_connectivity(m, st))
+        return io_out(m, pf, st)
+
+    @app.post("/api/io/load", tags=["io"])
+    def io_load(b: IoLoadIn, request: Request) -> dict[str, Any]:
+        """Open an existing .io (a file path or its text) as the baseline and compare it with the RTL."""
+        from socrtl.iostudio import studio as S
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        text, path = b.text, b.path
+        if text is None:
+            io_file_ok(request, pf, path)
+            p = io_guard(lambda: IO.resolve_path(pf, path))
+            if not p.is_file():
+                raise HTTPException(404, f"no file {p}")
+            text = p.read_text(encoding="utf-8", errors="replace")
+        st = io_guard(lambda: S.load_io(m, b.instances, text, path))
+        return io_out(m, pf, st, compare=S.compare(m, st))
+
+    @app.get("/api/io/compare", tags=["io"])
+    def io_compare(module: str) -> list[dict[str, Any]]:
+        """RTL vs loaded .io vs edits: added, removed, rename?, direction, range, instance, attribute, unchanged."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        return io_guard(lambda: S.compare(m, io_state(pf, module)))
+
+    @app.post("/api/io/resolve", tags=["io"])
+    def io_resolve(b: IoResolveIn) -> dict[str, Any]:
+        """Accept (or keep) one comparison item."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.resolve(m, st, b.diff, b.accept))
+
+    @app.post("/api/io/cell", tags=["io"])
+    def io_cell(b: IoCellIn) -> dict[str, Any]:
+        """A user value for one cell (empty = unresolved); never replaced by rules or connectivity."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.set_cell(st, b.port, b.column, b.value, b.reason) and None)
+
+    @app.post("/api/io/fill", tags=["io"])
+    def io_fill(b: IoFillIn) -> dict[str, Any]:
+        """Fill a column (e.g. '-'): explicit - export never writes '-' by itself."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.fill_column(st, b.column, b.value, not b.all))
+
+    @app.post("/api/io/accept", tags=["io"])
+    def io_accept(b: IoAcceptIn) -> dict[str, Any]:
+        """Mark proposed values (of a column, or all) as reviewed."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.accept_proposed(st, b.column))
+
+    @app.post("/api/io/boundary", tags=["io"])
+    def io_boundary(b: IoBoundaryIn) -> dict[str, Any]:
+        """Annotate an enclosing instance: ordinary / repeated / layout / custom IO boundary (none = remove)."""
+        from socrtl.iostudio import studio as S
+
+        def do(m, st):
+            if not b.path.startswith("v:") and b.path not in {i.path for i in m.instances}:
+                raise S.StudioError(f"no instance {b.path}")
+            S.set_boundary(st, b.path, b.kind)
+            S.apply_rules(st)
+        return io_edit(b.module, do)
+
+    @app.get("/api/io/structure", tags=["io"])
+    def io_structure(module: str) -> dict[str, Any]:
+        """The IO structure around the module: levels (real / virtual, kind, copies, column mapping) and instances."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        st = io_state(pf, module)
+        return io_guard(lambda: S.structure_view(st))
+
+    @app.post("/api/io/structure", tags=["io"])
+    def io_set_structure(b: IoStructureIn) -> dict[str, Any]:
+        """Set the structure (rtl: real parents + virtual levels; virtual: your own). Instances and instance columns
+        follow (NET_<suffix>, HINET_<suffix>, ...); values are kept by column."""
+        from socrtl.iostudio import studio as S
+
+        def do(m, st):
+            S.set_structure(st, b.structure)
+            S.apply_rules(st)
+        return io_edit(b.module, do)
+
+    @app.get("/api/io/links", tags=["io"])
+    def io_links(module: str, instance: str | None = None) -> list[dict[str, Any]]:
+        """Per port, what it is connected to in the real design (peers, parent port, tied, open, floating, partial)."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        st = io_state(pf, module)
+        return io_guard(lambda: S.port_links(m, instance or S.proto(st)))
+
+    @app.post("/api/io/bulk", tags=["io"])
+    def io_bulk(b: IoBulkIn) -> dict[str, Any]:
+        """Set one or more columns of the selected records from a value or template ({name}, {msb}, {suffix}, {net},
+        regex groups {1} ...)."""
+        from socrtl.iostudio import studio as S
+
+        def do(m, st):
+            links = S.port_links(m, S.proto(st)) if "{net}" in b.template or "{parent_port}" in b.template else None
+            return S.bulk_set(st, b.columns, b.template, b.ports, b.match, b.only_empty, links)
+        return io_edit(b.module, do)
+
+    @app.post("/api/io/suffix", tags=["io"])
+    def io_suffix(b: IoSuffixIn) -> dict[str, Any]:
+        """Alias of an instance's column suffix (NET_<suffix>, ...)."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.set_suffix(st, b.path, b.suffix))
+
+    @app.post("/api/io/columns", tags=["io"])
+    def io_columns(b: IoColumnsIn) -> dict[str, Any]:
+        """Column set and order of the export (ATTR and PORT required)."""
+        from socrtl.iostudio import studio as S
+
+        def do(m, st):
+            S.set_columns(st, b.columns)
+            S.apply_rules(st)
+        return io_edit(b.module, do)
+
+    @app.post("/api/io/rulesets", tags=["io"])
+    def io_set_rulesets(b: IoRulesetsIn, request: Request) -> dict[str, Any]:
+        """Rulesets in priority order ({builtin}, {path} or {inline}); re-evaluates the cells (user edits stay)."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        for r in b.rulesets:
+            if "path" in r:
+                io_file_ok(request, pf, str(r["path"]))
+
+        def do(m, st):
+            st["rulesets"] = b.rulesets
+            S.load_rulesets(st)
+            return S.apply_rules(st, reapply=b.reapply)
+        return io_edit(b.module, do)
+
+    @app.post("/api/io/connectivity", tags=["io"])
+    def io_connectivity(b: IoModuleIn) -> dict[str, Any]:
+        """Propose NET / CONNECT / UPTO (+ HI* at repeated boundaries) and TOP records beyond HIHINET; for review."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: {"paths": S.propose_connectivity(m, st)["paths"]})
+
+    @app.get("/api/io/validate", tags=["io"])
+    def io_validate(module: str) -> dict[str, Any]:
+        """Validation layers 1-6 (unknown grammar = unverified, never passed)."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        return io_guard(lambda: S.validate(m, io_state(pf, module)))
+
+    @app.post("/api/io/export", tags=["io"])
+    def io_export(b: IoExportIn, request: Request) -> dict[str, Any]:
+        """Write the .io (dry_run: only the diff); an existing file needs overwrite."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        io_file_ok(request, pf, b.path)
+        st = io_state(pf, b.module)
+        return io_guard(lambda: IO.write_io(pf, st, b.path, b.overwrite, b.dry_run))
+
+    @app.get("/api/io/text", tags=["io"])
+    def io_text(module: str) -> Response:
+        """The .io text as it would be written (422 while a cell has no value)."""
+        from socrtl.iostudio import studio as S
+
+        _, pf = io_ctx()
+        st = io_state(pf, module)
+        return Response(io_guard(lambda: S.export_text(st)), media_type="text/plain")
+
+    @app.post("/api/io/handoff", tags=["io"])
+    def io_handoff(b: IoHandoffIn, request: Request) -> dict[str, Any]:
+        """Write the TOP manual-support list (csv or md); returns its text too."""
+        from socrtl.iostudio import studio as S
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        io_file_ok(request, pf, b.path)
+        st = io_state(pf, b.module)
+        p = io_guard(lambda: IO.write_handoff(pf, st, b.format, b.path))
+        return {"path": p.as_posix(), "text": S.handoff_csv(st) if b.format == "csv" else S.handoff_markdown(st)}
+
+    @app.get("/api/io/recipes", tags=["io"])
+    def io_recipes() -> dict[str, Any]:
+        """IO recipes of this project (recipes/io/*.yaml)."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return {"dir": IO.recipes_dir(pf).as_posix(), "recipes": IO.list_recipes(pf)}
+
+    @app.post("/api/io/recipes", tags=["io"])
+    def io_recipe_save(b: IoRecipeIn) -> dict[str, Any]:
+        """Save the module's decisions as an IO recipe."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        st = io_state(pf, b.module)
+        p = io_guard(lambda: IO.save_recipe(pf, IO.capture(st, b.name, b.description), b.overwrite))
+        return {"path": p.as_posix()}
+
+    @app.delete("/api/io/recipes/{name}", tags=["io"])
+    def io_recipe_delete(name: str) -> dict[str, Any]:
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return {"deleted": io_guard(lambda: IO.delete_recipe(pf, name))}
+
+    @app.post("/api/io/recipes/{name}/run", tags=["io"])
+    def io_recipe_run(name: str, b: IoRecipeRunIn) -> dict[str, Any]:
+        """Preview an IO recipe on the current design (applied / same / stale per decision); apply=true saves it as the
+        module's working state."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        r = io_guard(lambda: IO.load_recipe(pf, name))
+        pv = io_guard(lambda: IO.preview_recipe(m, r, b.instances))
+        return io_out(m, pf, pv["state"], save=b.apply, items=pv["items"], counts=pv["counts"], applied=b.apply)
 
     @app.post("/api/remote/check", tags=["remote"])
     def remote_check(b: RemoteCheckIn, request: Request) -> dict[str, Any]:

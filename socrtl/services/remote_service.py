@@ -38,6 +38,9 @@ PROJECT = re.compile(r"^(/|~/)[^\0\n\r]+\.ya?ml$")
 SOCBUILDER_CMD = re.compile(r"^[A-Za-z0-9_./~+=:@ -]{1,300}$")
 PORT_BUSY = 5          # `socbuilder app --port N` exit code when N is taken
 USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# older servers (e.g. OpenSSH 5 / 6 on RHEL 6 / 7) only have ssh-rsa host keys and accept ssh-rsa user keys, which current
+# clients (OpenSSH 8.8+, Windows 11) disable by default: allow them for these connections ("+" only adds to the list)
+LEGACY_SSH = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa"]
 
 
 class RemoteError(ValueError):
@@ -129,7 +132,7 @@ class Tunnels:
                               "OpenSSH Client) or connect by URL")
         lp = int(local_port) if local_port else free_port()
         target = f"{user}@{host}" if user else host
-        args = [*exe, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
+        args = [*exe, "-o", "BatchMode=yes", *LEGACY_SSH, "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
                 "-o", "StrictHostKeyChecking=accept-new", "-L", f"{lp}:127.0.0.1:{int(remote_port)}", target]
         args += [command] if command else ["-N"]
         tid = f"t{int(time.time() * 1000) % 10**9}"
@@ -209,7 +212,7 @@ class Tunnels:
         return {**t.public(), **({"server": t.server} if t.server else {})}
 
     def _ssh(self, exe: list[str], target: str, *extra: str) -> list[str]:
-        return [*exe, "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "StrictHostKeyChecking=accept-new",
+        return [*exe, "-o", "BatchMode=yes", *LEGACY_SSH, "-o", "ServerAliveInterval=30", "-o", "StrictHostKeyChecking=accept-new",
                 *extra, target]
 
     def _run(self, t: Tunnel, exe: list[str], target: str, project: str, socbuilder: str, base: str, attempts: int,
@@ -283,6 +286,15 @@ class Tunnels:
         if "SB_OS=" in probe and not re.search(r"SB_OS=Linux SB_ARCH=(x86_64|amd64)", probe):
             raise RemoteError(f"{t.host} is not an x86_64 Linux server ({probe.split('SB_OS=')[1].splitlines()[0]}): "
                               "only that is supported; install SoC Builder there yourself and give its path under Advanced")
+        old = SD.kernel_too_old(probe)
+        if old:
+            rel = re.search(r"SB_RELEASE=(.+)", probe)
+            raise RemoteError(
+                f"{t.host} runs Linux kernel {old}{' (' + rel.group(1).strip() + ')' if rel else ''}: too old for SoC Builder. "
+                "Its SystemVerilog compiler needs glibc 2.27 or newer, which cannot run on a kernel before 3.2 (RHEL / "
+                "CentOS 6 and older) - not even as a private copy, so installing it there by hand would not help either. "
+                "Use a newer server that sees the same project folder (RHEL / CentOS 7 or newer: check with "
+                "'cat /etc/redhat-release'), or open the project on this computer if its folder is reachable from here.")
         free = re.search(r"SB_FREE_KB=(\d+)", probe)
         have_rt, have_code = "SB_HAVE_RT" in probe, "SB_HAVE_CODE" in probe
         if not have_rt and free and int(free.group(1)) < 400_000:
@@ -427,10 +439,15 @@ class Tunnels:
 def _explain(err: str) -> str:
     e = err.lower()
     if "permission denied" in e:
-        return (f"{err}\nKey-based login is needed (a password cannot be typed here): run 'ssh-keygen' (Enter to accept), "
-                "then add the public key to ~/.ssh/authorized_keys on the server. Windows PowerShell: "
-                "type $env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh user@host \"cat >> ~/.ssh/authorized_keys\" "
+        return (f"{err}\nKey-based login is needed (a password cannot be typed here): run 'ssh-keygen -t rsa -b 4096' "
+                "(Enter to accept; an RSA key works with old and new servers), then add the public key to "
+                "~/.ssh/authorized_keys on the server. Windows PowerShell: "
+                "type $env:USERPROFILE\\.ssh\\id_rsa.pub | ssh user@host \"cat >> ~/.ssh/authorized_keys\" "
                 "(Linux / macOS: ssh-copy-id user@host). Or open the tunnel yourself in a terminal and connect by URL.")
+    if "no matching" in e and "their offer" in e:
+        return (f"{err}\nThe server only offers old SSH algorithms that this computer's ssh client does not accept. Ask the "
+                "server's administrator to enable newer ones, or allow the offered one for this server in "
+                "%USERPROFILE%\\.ssh\\config (Host <server> / HostKeyAlgorithms +<algorithm> / KexAlgorithms +<algorithm>).")
     if "could not resolve" in e or "name or service not known" in e:
         return f"{err}\nCheck the host name."
     if "address already in use" in e or "cannot listen" in e:

@@ -85,7 +85,8 @@ test("open a recipe file from another folder, dry run it, copy it in; auto-apply
   // auto-apply: stored in the project's recipe file
   await page.getByTestId("rc-auto").check();
   await expect(page.getByTestId("rc-team_scan")).toContainText("auto-apply");
-  const list = await (await request.get("/api/recipes")).json();
-  expect(list.recipes.find((r: any) => r.name === "team_scan").auto_apply).toBe(true);
+  // the checkbox shows the new value at once; wait until the recipe file has it
+  await expect.poll(async () => ((await (await request.get("/api/recipes")).json()).recipes.find((r: any) => r.name === "team_scan") ?? {}).auto_apply,
+    { timeout: 30000 }).toBe(true);
   fs.rmSync(dir, { recursive: true, force: true });
 });

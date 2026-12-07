@@ -10,6 +10,24 @@ type ExportOut = { plan: any; validation: any; files: Record<string, string> };
 type FilelistOut = { plan: any; text: string; rows: { path: string; kind: string; reason: string; chain: string[] }[]; unresolved: unknown[]; notes: string[] };
 export type { ExportOut, FilelistOut };
 
+export interface IoCell { value: string | null; source: string; status: string; rule: string | null; note: string; candidates: any[] }
+export interface IoRow { port: string; direction: string | null; width: number | null; in_rtl: boolean; cells: Record<string, IoCell> }
+export interface IoLevel { id?: string; name: string; kind: string; copies: string[]; rtl: string | null; columns?: string; depth?: number | null }
+export interface IoStructure { mode: "rtl" | "virtual"; levels: IoLevel[]; module_names: string[]; module?: string; prototype?: string;
+  instances?: IoInstance[]; rtl_parents?: string[] }
+export interface IoInstance { path: string; suffix: string; real?: string | null; copies?: Record<string, string> }
+export interface IoLink { port: string; name: string; direction: string; width: number | null; net: string | null;
+  peers: { instance: string; rel?: string; port: string; direction: string; direct: boolean }[]; parent_port: string | null; tied: string | null;
+  bound_bits: number; status: string[]; logic?: { drives: boolean; reads: boolean } }
+export interface IoState { module: string; instances: IoInstance[]; columns: string[]; rows: IoRow[]; structure?: IoStructure | null;
+  baseline: { path: string; problems: string[] } | null; rulesets: any[]; boundaries: Record<string, { kind: string; name: string }>;
+  handoff: Record<string, string>[]; skipped: { port: string; reason: string }[]; snapshot: string }
+export interface IoOut { state: IoState; summary: any; stale_snapshot: boolean; result?: any }
+export interface IoDiff { kind: string; port: string | null; message: string; to?: string; column?: string; rtl?: any }
+export interface IoFinding { layer: number; severity: string; row: string | null; column: string | null; message: string; rule: string | null }
+export interface IoValidation { ok: boolean; counts: Record<string, number>; findings: IoFinding[]; layers: Record<string, Record<string, number>> }
+export interface IoModule { module: string; instances: string[]; ancestors: string[]; has_state: boolean; snapshot: string }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -21,7 +39,7 @@ export class ApiError extends Error {
 let viewSnapshot: string | undefined;
 export function setViewSnapshot(id: string | undefined) { viewSnapshot = id; }
 export function getViewSnapshot() { return viewSnapshot; }
-const SNAP_FREE = new Set(["app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
+const SNAP_FREE = new Set(["help", "app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
 
 /** Download URL of the findings report of the snapshot being viewed (html | csv | json). */
 export function reportUrl(format: "html" | "csv" | "json") {
@@ -173,6 +191,36 @@ export const api = {
   filelist: (b: Record<string, unknown>) => post<FilelistOut>("filelist", b),
   selectionSets: () => get<{ name: string; entries: string[] }[]>("selection_sets"),
   saveSet: (name: string, entries: string[]) => post<{ name: string }>("selection_sets", { name, entries }),
+  helpList: () => get<{ name: string; title: string }[]>("help"),
+  help: (name: string) => get<{ name: string; title: string; markdown: string }>(`help/${encodeURIComponent(name)}`),
+  ioModule: (instance: string) => get<IoModule>("io/module", { instance }),
+  ioRulesets: () => get<any[]>("io/rulesets"),
+  ioState: (module: string) => get<IoOut & { rulesets: any[] }>("io/state", { module }),
+  ioGenerate: (b: { instances: string[]; rulesets?: any[] | null; connectivity?: boolean }) => post<IoOut>("io/generate", b),
+  ioLoad: (b: { instances: string[]; path?: string; text?: string | null }) => post<IoOut & { compare: IoDiff[] }>("io/load", b),
+  ioCompare: (module: string) => get<IoDiff[]>("io/compare", { module }),
+  ioResolve: (module: string, diff: IoDiff, accept = true) => post<IoOut>("io/resolve", { module, diff, accept }),
+  ioCell: (module: string, port: string, column: string, value: string | null, reason = "") => post<IoOut>("io/cell", { module, port, column, value, reason }),
+  ioFill: (module: string, column: string, value: string, all = false) => post<IoOut>("io/fill", { module, column, value, all }),
+  ioAccept: (module: string, column?: string) => post<IoOut>("io/accept", { module, column }),
+  ioBoundary: (module: string, path: string, kind: string | null) => post<IoOut>("io/boundary", { module, path, kind }),
+  ioSuffix: (module: string, path: string, suffix: string) => post<IoOut>("io/suffix", { module, path, suffix }),
+  ioStructure: (module: string) => get<IoStructure>("io/structure", { module }),
+  ioSetStructure: (module: string, structure: IoStructure) => post<IoOut>("io/structure", { module, structure }),
+  ioLinks: (module: string) => get<IoLink[]>("io/links", { module }),
+  ioBulk: (b: { module: string; columns: string[]; template: string; ports?: string[] | null; match?: string | null; only_empty?: boolean }) =>
+    post<IoOut>("io/bulk", b),
+  ioColumns: (module: string, columns: string[]) => post<IoOut>("io/columns", { module, columns }),
+  ioSetRulesets: (module: string, rulesets: any[], reapply = false) => post<IoOut>("io/rulesets", { module, rulesets, reapply }),
+  ioConnectivity: (module: string) => post<IoOut>("io/connectivity", { module }),
+  ioValidate: (module: string) => get<IoValidation>("io/validate", { module }),
+  ioExport: (b: { module: string; path?: string; overwrite?: boolean; dry_run?: boolean }) =>
+    post<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean }>("io/export", b),
+  ioHandoff: (module: string, format: "csv" | "md", path = "") => post<{ path: string; text: string }>("io/handoff", { module, format, path }),
+  ioRecipes: () => get<{ dir: string; recipes: any[] }>("io/recipes"),
+  ioSaveRecipe: (module: string, name: string, description = "", overwrite = false) => post<{ path: string }>("io/recipes", { module, name, description, overwrite }),
+  ioRunRecipe: (name: string, apply: boolean, instances?: string[]) =>
+    post<IoOut & { items: any[]; counts: Record<string, number>; applied: boolean }>(`io/recipes/${encodeURIComponent(name)}/run`, { apply, instances }),
   exportExplain: async (file: string, select: string[]) => {
     const q = new URLSearchParams({ file }); select.forEach((s) => q.append("select", s));
     const r = await fetch(`api/export/explain?${q}`);

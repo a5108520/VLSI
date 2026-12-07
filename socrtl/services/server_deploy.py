@@ -253,12 +253,25 @@ def probe_script(base: str, rid: str, cid: str) -> str:
     b = sh_base(base)
     return f"""B="{b}"
 echo "SB_OS=$(uname -s) SB_ARCH=$(uname -m)"
+echo "SB_KERNEL=$(uname -r)"
+[ -r /etc/redhat-release ] && echo "SB_RELEASE=$(head -1 /etc/redhat-release)"
 echo "SB_GLIBC=$(ldd --version 2>&1 | head -1 | grep -oE '[0-9]+\\.[0-9]+$')"
 [ -f "$B/rt-{rid}/OK" ] && echo SB_HAVE_RT
 [ -f "$B/code-{cid}/OK" ] && echo SB_HAVE_CODE
 df -Pk "$HOME" 2>/dev/null | tail -1 | awk '{{print "SB_FREE_KB=" $4}}'
 exit 0
 """
+
+
+def kernel_too_old(probe: str) -> str | None:
+    """The server's Linux kernel when it is older than 3.2 (e.g. RHEL / CentOS 6: 2.6.32), else None. The SystemVerilog
+    compiler (pyslang) needs glibc 2.27+, and no glibc that new runs on a kernel before 3.2 - not even a private one."""
+    import re
+
+    m = re.search(r"SB_KERNEL=(\d+)\.(\d+)", probe)
+    if m and (int(m.group(1)), int(m.group(2))) < (3, 2):
+        return re.search(r"SB_KERNEL=(\S+)", probe).group(1)
+    return None
 
 
 def upload_command(base: str, name: str) -> str:

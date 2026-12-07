@@ -10,6 +10,8 @@ import { DesignDialog, type DialogKind } from "./components/Dialogs";
 import { ProjectDialog } from "./components/ProjectDialog";
 import type { AppState } from "./api";
 import { ExportWorkspace } from "./components/ExportWorkspace";
+import { IoStudio } from "./components/IoStudio";
+import { HelpViewer } from "./components/HelpViewer";
 import { ChangeSetView, HistoryList, type Op } from "./components/ChangeSet";
 import { RecipesPanel } from "./components/Recipes";
 import { RemoteBanner, RemoteDialog } from "./components/RemoteDialog";
@@ -107,6 +109,8 @@ export default function App() {
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
   const [drawn, setDrawn] = useState<DrawnWire | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [ioOpen, setIoOpen] = useState<string | null | false>(false);
+  const [helpDoc, setHelpDoc] = useState<string | null>(null);      // a shipped guide (Help menu)   // false = closed, else the instance it opened for
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInit, setSearchInit] = useState<{ query?: string; source: string } | null>(null);
   // "Bulk connect from here…": Pattern Search with only the source preset; the query and the selection stay the user's
@@ -390,7 +394,7 @@ export default function App() {
     scope: scope ?? "", scopeDef, scopeParent: scope ? parentPath(scope) : null, graph, selPins, selNodes, detail, run: runEdit, fail: (m) => setToast(m),
     onConnect, onTrace: (ep, dir) => onTrace(ep, dir, true, false), onOpenSource,
     onSelectPinList: setSelPins, onSelectNodes: setSelNodes, onDrill,
-    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap,
+    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onIoStudio: (p: string) => setIoOpen(p),
     onDesign: (k, i) => openDesign(k, i), onSearch: (query, source) => { setSearchInit({ query: query ?? undefined, source }); setSearchOpen(true); },
     onUp: () => { if (scope) setScopeTo(parentPath(scope) ?? scope); }, onAddIp: () => { setLeftPanel("ip"); setLeftOpen(true); },
     onToggleView: () => setDetail((d) => !d),
@@ -511,7 +515,9 @@ export default function App() {
     { name: "Design", items: [
       { id: "menu-d-addip", label: "Add IP…", disabled: RO, run: () => showLeft("ip") },
       { id: "menu-d-connect", label: "Connect…", disabled: RO, run: openComposer },
-      { id: "menu-d-changeset", label: "Change set (ports, signals, connections, parameters)…", disabled: RO, run: () => openChangeSet() }, "-",
+      { id: "menu-d-changeset", label: "Change set (ports, signals, connections, parameters)…", disabled: RO, run: () => openChangeSet() },
+      { id: "menu-d-io", label: "IO Studio (.io of the selected instance's module)…", disabled: selectedInstance ? undefined : "select an instance first",
+        run: () => setIoOpen(selectedInstance ?? null) }, "-",
       { id: "menu-d-replace", label: "Replace IP / Compare Versions…", disabled: RO, run: () => openDesign("replace") },
       { id: "menu-d-remove", label: "Remove IP / Dependency Review…", disabled: RO, run: () => openDesign("remove") },
       { id: "menu-d-param", label: "Change Parameter…", disabled: RO, run: () => openDesign("param") },
@@ -526,7 +532,12 @@ export default function App() {
       { id: "menu-t-path", label: "Find connection path…", run: () => openPathFinder(selection?.type === "endpoint" ? selection.path : "") }] },
     { name: "Build", items: [{ id: "menu-b-build", label: "Build & Check", run: build }] },
     { name: "Tools", items: [{ id: "menu-tl-ip", label: "IP Catalog", run: () => { setLeftPanel("ip"); setLeftOpen(true); } }] },
-    { name: "Help", items: [{ id: "menu-h-about", label: "About SoC Builder", run: () => window.alert(`SoC Builder v${summary?.version}\nCompiler-backed SoC query, check and safe-edit platform.`) }] },
+    { name: "Help", items: [
+      { id: "menu-h-project", label: "project.yaml guide", run: () => setHelpDoc("project-yaml") }, "-",
+      { id: "menu-h-io", label: "IO Studio guide", run: () => setHelpDoc("io-studio") },
+      { id: "menu-h-io-rules", label: "IO Studio: writing rulesets (YAML)", run: () => setHelpDoc("io-rulesets") },
+      { id: "menu-h-renesas-io", label: "Renesas IO rules (reference)", run: () => setHelpDoc("io-rules") }, "-",
+      { id: "menu-h-about", label: "About SoC Builder", run: () => window.alert(`SoC Builder v${summary?.version}\nCompiler-backed SoC query, check and safe-edit platform.`) }] },
   ];
 
   if (fatal) return <div className="fatal" data-testid="fatal">Cannot load the design: {fatal}</div>;
@@ -782,7 +793,7 @@ export default function App() {
               <div className="dock-body">
                 {rightTab === "properties" && <Properties key={`props-${epoch}`} selection={selection} onSelectEndpoint={onSelectEndpoint} onTrace={onTrace}
                   onOpenSource={onOpenSource} onDrill={onDrill} onConnect={onConnect} onDesign={(k, i) => openDesign(k, i)}
-                  onPortMap={openPortMap} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
+                  onPortMap={openPortMap} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
                   onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} />}
                 {rightTab === "outline" && <OutlinePanel selection={selection} onSelect={(p) => { onSelectEndpoint(p); setRightTab("connectivity"); }} />}
                 {rightTab === "connectivity" && <ConnectivityPanel selection={selection} />}
@@ -810,6 +821,8 @@ export default function App() {
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}
         onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}
         onOpenFile={onOpenFile} />}
+      {ioOpen !== false && <IoStudio instance={ioOpen} onClose={() => setIoOpen(false)} onHelp={setHelpDoc} />}
+      {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
       {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} />}
     </div>
   );

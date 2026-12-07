@@ -14,6 +14,8 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,20 @@ from socrtl.iostudio import rules as R
 from socrtl.iostudio import studio as S
 
 NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# one writer / reader at a time: on Windows replacing a file that another request has open fails (Access denied)
+_STATE_LOCK = threading.RLock()
+
+
+def _replace(tmp: Path, dst: Path) -> None:
+    """os.replace, retried briefly: another program (a virus scanner, an indexer) may hold the file for a moment."""
+    for i in range(40):
+        try:
+            tmp.replace(dst)
+            return
+        except PermissionError:
+            if i == 39:
+                raise
+            time.sleep(0.05)
 
 
 class IoServiceError(ValueError):
@@ -52,17 +68,19 @@ def save_state(project_file: Path, state: dict[str, Any]) -> Path:
     p = state_path(project_file, state["module"])
     p.parent.mkdir(parents=True, exist_ok=True)
     state = {**state, "saved": _dt.datetime.now().isoformat(timespec="seconds")}
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    with _STATE_LOCK:
+        tmp = p.with_suffix(f".{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        _replace(tmp, p)
     return p
 
 
 def load_state(project_file: Path, module: str) -> dict[str, Any] | None:
     p = state_path(project_file, module)
-    if not p.is_file():
-        return None
-    st = json.loads(p.read_text(encoding="utf-8"))
+    with _STATE_LOCK:
+        if not p.is_file():
+            return None
+        st = json.loads(p.read_text(encoding="utf-8"))
     if st.get("version") != S.STATE_VERSION:
         raise IoServiceError(f"{p.name}: state version {st.get('version')} is not supported (delete it to start over)")
     return st
@@ -70,9 +88,10 @@ def load_state(project_file: Path, module: str) -> dict[str, Any] | None:
 
 def delete_state(project_file: Path, module: str) -> bool:
     p = state_path(project_file, module)
-    if p.is_file():
-        p.unlink()
-        return True
+    with _STATE_LOCK:
+        if p.is_file():
+            p.unlink()
+            return True
     return False
 
 
@@ -148,6 +167,8 @@ def capture(state: dict[str, Any], name: str, description: str = "") -> dict[str
             "created": _dt.datetime.now().isoformat(timespec="seconds"),
             "rulesets": state.get("rulesets", []), "columns": state["columns"],
             "suffixes": {i["path"]: i["suffix"] for i in state["instances"]},
+            "real_instances": S._real_bases(state), "structure": S.structure(state),
+            "aliases": state.get("aliases") or {},
             "boundaries": state.get("boundaries", {}), "edits": edits,
             "handoff": [{k: h[k] for k in ("INSTANCE_PATH", "PORT", "IO_BOUNDARY", "TOP_ACTION_STATUS",
                                             "DESTINATION_NET", "DESTINATION_HIERARCHY") if k in h}
@@ -174,7 +195,9 @@ def validate_recipe(r: Any) -> dict[str, Any]:
         if not isinstance(e, dict) or not {"port", "column"} <= set(e):
             raise IoServiceError(f"IO recipe edit {e}: needs port, column, value")
     known = {"name", "description", "module", "kind", "created", "rulesets", "columns", "suffixes", "boundaries", "edits",
-             "handoff"}
+             "handoff", "structure", "aliases", "real_instances"}
+    if r.get("structure") is not None and not isinstance(r["structure"], dict):
+        raise IoServiceError("IO recipe: 'structure' is a mapping (mode, levels, module_names)")
     extra = set(r) - known
     if extra:
         raise IoServiceError(f"IO recipe: unknown key(s) {sorted(extra)}")
@@ -217,7 +240,8 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
                    base: dict[str, Any] | None = None) -> dict[str, Any]:
     """Re-apply a recipe on the current design: returns the would-be state and per decision applied / stale / same."""
     if instances is None:
-        instances = list(recipe.get("suffixes") or {})
+        instances = list(recipe.get("real_instances") or
+                         dict.fromkeys(p.split("@")[0] for p in (recipe.get("suffixes") or {})))
         if not instances:
             instances = [i.path for i in model.instances if i.definition_name == recipe["module"]]
     paths = {i.path for i in model.instances}
@@ -230,6 +254,13 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
     if not instances:
         raise IoServiceError(f"no instance of {recipe['module']} in this design")
     st = S.clone(base) if base else S.generate(model, instances, recipe.get("rulesets") or None)
+    st.setdefault("aliases", {}).update(recipe.get("aliases") or {})
+    if recipe.get("structure"):
+        try:
+            S.set_structure(st, recipe["structure"])
+        except S.StudioError as exc:
+            items.append({"kind": "structure", "status": "stale", "target": "structure",
+                          "message": f"the recipe's structure does not fit this design: {exc}"})
     for p, sfx in (recipe.get("suffixes") or {}).items():
         inst = next((i for i in st["instances"] if i["path"] == p), None)
         if inst and inst["suffix"] != sfx:
@@ -250,11 +281,18 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
         if c not in cols:
             cols.append(c)
     st["columns"] = cols
-    for b, v in (recipe.get("boundaries") or {}).items():
-        if b in paths:
-            st["boundaries"][b] = v
-        else:
-            items.append({"kind": "boundary", "status": "stale", "target": b, "message": f"boundary {b} is not in this design"})
+    if not recipe.get("structure"):                      # older recipes: boundaries only
+        for b, v in (recipe.get("boundaries") or {}).items():
+            if b in paths:
+                st["boundaries"][b] = v
+            else:
+                items.append({"kind": "boundary", "status": "stale", "target": b,
+                              "message": f"boundary {b} is not in this design"})
+        st["structure"] = None
+        try:
+            S.set_structure(st, S.structure(st))
+        except S.StudioError as exc:
+            items.append({"kind": "structure", "status": "stale", "target": "structure", "message": str(exc)})
     S.apply_rules(st)
     ports = {r["port"] for r in st["rows"]}
     names = {}

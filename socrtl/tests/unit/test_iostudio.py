@@ -183,6 +183,99 @@ def test_connectivity_proposals_hinet_and_one_top_record_per_boundary(soc):
     assert v["layers"][5]["warning"] >= 4 and v["layers"][6]["unverified"] == 1
 
 
+def test_structure_rtl_parents_plus_a_virtual_repeated_level(soc):
+    _, m = soc
+    st = S.generate(m, GPC[:1])
+    v = S.structure_view(st)
+    assert v["mode"] == "rtl" and [lv["name"] for lv in v["levels"]] == ["u_gpu", "u_accel", "u_cluster", "soc_top"]
+    assert v["levels"][0]["kind"] == "ordinary" and v["levels"][0]["columns"] == "NET / CONNECT / UPTO"
+    lv = [dict(x) for x in S.structure(st)["levels"]]
+    with pytest.raises(S.StudioError, match="every real parent"):
+        S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + lv[2:]})              # a real level cannot be removed
+    with pytest.raises(S.StudioError, match="needs its copies"):
+        S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated"}] + lv[1:]})
+    with pytest.raises(S.StudioError, match="at most"):
+        S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "big", "kind": "repeated",
+                                                                   "copies": [f"c{i}" for i in range(600)]}] + lv[1:]})
+    S.set_cell(st, "clk", "NET", "clk_mine")
+    S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}]
+                         + lv[1:]})
+    assert [i["suffix"] for i in st["instances"]] == ["u_gpc_g0", "u_gpc_g1"]
+    assert all(i["real"] == GPC[0] for i in st["instances"])
+    assert {"NET_u_gpc_g0", "NET_u_gpc_g1", "HINET_u_gpc_g0", "HIUPTO_u_gpc_g1"} <= set(st["columns"])
+    assert "NET" not in st["columns"]
+    row = {r["port"]: r for r in st["rows"]}
+    assert row["clk"]["cells"]["NET_u_gpc_g1"]["value"] == "clk_mine"                 # the value follows the copies
+    assert [p["columns"] for p in S.column_plan(st)] == ["NET / CONNECT / UPTO", "HINET / HICONNECT / HIUPTO"]
+    S.propose_connectivity(m, st)
+    c = row["scan_en"]["cells"]
+    assert c["NET_u_gpc_g0"]["value"] == "dft_in" and c["UPTO"]["value"] == "2"
+    assert not (c.get("HINET_u_gpc_g0") or {}).get("value")                          # virtual: yours to fill
+    # back to the real parents only: one instance, NET again, the HI columns nobody wrote in are dropped
+    S.set_structure(st, {"mode": "rtl", "levels": lv})
+    assert [i["suffix"] for i in st["instances"]] == ["u_gpc"] and "NET" in st["columns"]
+    assert not any(x.startswith("HINET_") for x in st["columns"])
+
+
+def test_structure_fully_virtual_with_names_and_copies(soc):
+    _, m = soc
+    st = S.generate(m, GPC[:1])
+    with pytest.raises(S.StudioError, match="name the module"):
+        S.set_structure(st, {"mode": "virtual", "levels": []})
+    S.set_structure(st, {"mode": "virtual", "module_names": ["inst1", "inst2"],
+                         "levels": [{"name": "par", "kind": "ordinary"}, {"name": "rep", "kind": "repeated",
+                                                                          "copies": ["a", "b", "c"]},
+                                    {"name": "lay", "kind": "layout"}, {"name": "top", "kind": "custom"}]})
+    assert [i["suffix"] for i in st["instances"]] == ["inst1_a", "inst1_b", "inst1_c", "inst2_a", "inst2_b", "inst2_c"]
+    assert all(i["real"] is None for i in st["instances"]) and S.proto(st) == GPC[0]
+    assert [p["columns"] for p in S.column_plan(st)] == ["NET / CONNECT / UPTO", "HINET / HICONNECT / HIUPTO",
+                                                         "TOP list (beyond HIHINET)"]
+    assert S.structure_view(st)["levels"][2]["columns"] == "layout annotation"
+    i = st["columns"].index("NET_inst1_a")
+    assert st["columns"][i:i + 6] == [f"NET_inst{n}_{x}" for n in (1, 2) for x in "abc"]
+    assert S.propose_connectivity(m, st)["paths"] == {}                              # nothing real to trace
+    S.set_boundary(st, "v:rep", "none")
+    assert len(st["instances"]) == 2
+    rtl = S.default_structure({**st, "boundaries": {}})                     # back to the RTL: the selected instance
+    S.set_structure(st, rtl)
+    assert [i["suffix"] for i in st["instances"]] == ["u_gpc"] and st["instances"][0]["real"] == GPC[0]
+
+
+def test_port_links_peers_parent_tied_open_logic(soc):
+    _, m = soc
+    gpu = {r["name"]: r for r in S.port_links(m, "soc_top.u_cluster.u_accel.u_gpu")}
+    assert gpu["scan_mode"]["status"] == ["open"]
+    assert gpu["tie_lo"]["tied"] == "1'b0" and "tied" in gpu["tie_lo"]["status"]
+    assert gpu["dft_in"]["parent_port"] == "scan_enable"
+    gpc = {r["name"]: r for r in S.port_links(m, GPC[1])}
+    assert gpc["clk"]["status"] == ["peers", "parent"] and len(gpc["clk"]["peers"]) == 3
+    assert gpc["scan_en"]["tied"] is None                                # enable = tie_lo | dft_in is not a tie
+    assert "logic" in gpc["done_o"]["status"] and "unloaded" not in gpc["done_o"]["status"]
+    assert gpc["data_i"]["net"] == "bus[15:8]" and gpc["data_i"]["tied"] is None   # a flop reset is not a tie
+    assert "slices" in gpc["hdr_i"]["status"]
+
+
+def test_bulk_fill_by_regex_template_and_selection(soc):
+    _, m = soc
+    st = S.generate(m, GPC[:2])
+    n = S.bulk_set(st, ["NET_g_gpc_0_u_gpc", "NET_g_gpc_1_u_gpc"], "w_{1}_{suffix}", match=r"^(\w+)_i$")
+    row = {r["port"]: r["cells"] for r in st["rows"]}
+    assert n == 10 and row["data_i[7:0]"]["NET_g_gpc_1_u_gpc"]["value"] == "w_data_g_gpc_1_u_gpc"
+    assert row["data_i[7:0]"]["NET_g_gpc_1_u_gpc"]["source"] == "user"
+    assert S.bulk_set(st, ["WLEN"], "{width}", ports=["hdr_i[15:0]", "clk"]) == 2
+    assert row["hdr_i[15:0]"]["WLEN"]["value"] == "16" and row["clk"]["WLEN"]["value"] == "1"
+    assert S.bulk_set(st, ["WLEN"], "-", match=".", only_empty=True) == 7
+    assert row["clk"]["WLEN"]["value"] == "1"
+    links = S.port_links(m, GPC[0])
+    S.bulk_set(st, ["NET_g_gpc_0_u_gpc"], "{net}", ports=["clk"], links=links)
+    assert row["clk"]["NET_g_gpc_0_u_gpc"]["value"] == "clk"
+    for kw, msg in (({"template": "{bogus}", "match": "."}, "unknown field"), ({"template": "a b", "match": "."}, "spaces"),
+                    ({"template": "x"}, "select records"), ({"template": "x", "match": "("}, "regular expression"),
+                    ({"template": "", "match": "."}, "explicitly")):
+        with pytest.raises(S.StudioError, match=msg):
+            S.bulk_set(st, ["WLEN"], **kw)
+
+
 def test_validation_never_passes_unknown_grammar(soc):
     _, m = soc
     st = _filled(m, GPC[:1])
@@ -220,3 +313,152 @@ def test_state_files_overwrite_confirmation_and_recipe_reapply(soc):
     assert pv["counts"]["stale"] == 1 and pv["counts"]["applied"] >= 2
     row = next(x for x in pv["state"]["rows"] if x["port"] == "hdr_i[15:0]")
     assert row["cells"]["WLEN"]["value"] == "3" and row["cells"]["WLEN"]["source"] == "user"
+    # the structure (with virtual copies) is part of the recipe and comes back with it
+    lv = S.structure(st)["levels"]
+    S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}]
+                         + lv[1:]})
+    S.set_cell(st, "clk", "NET_u_gpc_g1", "c1")
+    IO.save_recipe(pf, IO.capture(st, "gpc_grp"))
+    pv = IO.preview_recipe(m, IO.load_recipe(pf, "gpc_grp"))
+    assert [i["suffix"] for i in pv["state"]["instances"]] == ["u_gpc_g0", "u_gpc_g1"]
+    assert next(x for x in pv["state"]["rows"] if x["port"] == "clk")["cells"]["NET_u_gpc_g1"]["value"] == "c1"
+    assert pv["counts"]["stale"] == 0
+
+
+# ------------------------------------------------------------------ REST
+def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    from socrtl.model.persistence import SnapshotStore
+    from socrtl.services.compilation_service import CompilationManager
+    from socrtl.services.project_service import load_project
+
+    root = design("soc_v1")
+    db = tmp_path / "design.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
+    assert any(r["builtin"] == "baseline.yaml" for r in c.get("/api/io/rulesets").json())
+    guides = {g["name"] for g in c.get("/api/help").json()}
+    assert guides == {"project-yaml", "io-studio", "io-rulesets", "io-rules"}
+    for g in guides:
+        assert c.get(f"/api/help/{g}").json()["markdown"].startswith("#")
+    assert c.get("/api/help/nope").status_code == 404
+    r = c.post("/api/io/generate", json={"instances": GPC[:1]})
+    assert r.status_code == 200 and r.json()["summary"]["rows"] == 9
+    assert c.get("/api/io/text", params={"module": "gpc_top"}).status_code == 422          # unresolved cells
+    for col in r.json()["state"]["columns"]:
+        if col not in ("ATTR", "PORT"):
+            assert c.post("/api/io/fill", json={"module": "gpc_top", "column": col, "value": "-"}).status_code == 200
+    r = c.post("/api/io/cell", json={"module": "gpc_top", "port": "en_i", "column": "WLEN", "value": "2"})
+    assert r.json()["summary"]["cells"].get("unresolved", 0) == 0
+    assert c.post("/api/io/cell", json={"module": "gpc_top", "port": "nope", "column": "WLEN", "value": "2"}).status_code == 422
+    assert c.get("/api/io/validate", params={"module": "gpc_top"}).json()["ok"]
+    assert all(d["kind"] == "unchanged" for d in c.get("/api/io/compare", params={"module": "gpc_top"}).json())
+    e = c.post("/api/io/export", json={"module": "gpc_top"}).json()
+    assert e["written"] and (root / "io" / "gpc_top.io").is_file()
+    assert c.post("/api/io/cell", json={"module": "gpc_top", "port": "en_i", "column": "WLEN", "value": "3"}).status_code == 200
+    assert c.post("/api/io/export", json={"module": "gpc_top"}).status_code == 422          # exists: confirm first
+    assert c.post("/api/io/export", json={"module": "gpc_top", "dry_run": True}).json()["changed"]
+    assert c.post("/api/io/export", json={"module": "gpc_top", "overwrite": True}).json()["written"]
+    lo = c.post("/api/io/load", json={"instances": GPC[:1], "path": "io/gpc_top.io"}).json()
+    assert lo["state"]["baseline"]["path"] == "io/gpc_top.io"
+    assert c.post("/api/io/recipes", json={"module": "gpc_top", "name": "r1"}).status_code == 200
+    assert c.get("/api/io/recipes").json()["recipes"][0]["name"] == "r1"
+    pv = c.post("/api/io/recipes/r1/run", json={}).json()
+    assert pv["counts"]["stale"] == 0 and not pv["applied"]
+    assert c.get("/api/io/states").json()["states"][0]["module"] == "gpc_top"
+    b = c.post("/api/io/boundary", json={"module": "gpc_top", "path": "soc_top.u_cluster.u_accel", "kind": "repeated"})
+    assert b.json()["state"]["boundaries"]["soc_top.u_cluster.u_accel"]["kind"] == "repeated"
+    cn = c.post("/api/io/connectivity", json={"module": "gpc_top"}).json()
+    assert "HINET" in " ".join(cn["state"]["columns"]) or "HINET_u_gpc" in cn["state"]["columns"]
+    sv = c.get("/api/io/structure", params={"module": "gpc_top"}).json()
+    assert sv["mode"] == "rtl" and sv["levels"][1]["kind"] == "repeated"
+    lv = sv["levels"]
+    new = {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1", "g2"]}] + lv[1:]}
+    r = c.post("/api/io/structure", json={"module": "gpc_top", "structure": new})
+    assert r.status_code == 200 and len(r.json()["state"]["instances"]) == 3
+    assert c.post("/api/io/structure", json={"module": "gpc_top", "structure": {"mode": "x"}}).status_code == 422
+    assert c.post("/api/io/boundary", json={"module": "gpc_top", "path": "v:grp", "kind": "repeated"}).status_code == 200
+    links = c.get("/api/io/links", params={"module": "gpc_top"}).json()
+    assert {x["name"]: x for x in links}["clk"]["parent_port"] == "clk"
+    r = c.post("/api/io/bulk", json={"module": "gpc_top", "columns": ["NET_u_gpc_g0"], "template": "{net}",
+                                     "ports": ["clk", "rst_n"]})
+    assert r.json()["result"] == 2
+    assert next(x for x in r.json()["state"]["rows"] if x["port"] == "rst_n")["cells"]["NET_u_gpc_g0"]["value"] == "rst_n"
+    assert c.post("/api/io/bulk", json={"module": "gpc_top", "columns": ["NOPE"], "template": "x",
+                                        "match": "."}).status_code == 422
+
+
+# ------------------------------------------------------------------ ruleset guide
+def test_ruleset_guide_example_loads_and_behaves_as_documented(soc):
+    import re as _re
+
+    import yaml
+
+    _, m = soc
+    doc = (Path(S.__file__).parent / "docs" / "RULESET_FORMAT.md").read_text(encoding="utf-8")
+    blocks = [yaml.safe_load(b) for b in _re.findall(r"```yaml\n(.*?)```", doc, _re.S)]
+    full = next(b for b in blocks if b["ruleset"]["id"] == "my_gpu_rules" and len(b["rules"]) > 5)
+    assert R.load_ruleset(blocks[0])                                     # the layout example loads too
+    st = S.generate(m, GPC[:1], [{"builtin": "baseline.yaml"}, {"inline": full}])
+    c = {r["port"]: r["cells"] for r in st["rows"]}
+    assert c["clk"]["ATTR"]["value"] == "INCLK" and c["clk"]["ATTR"]["rule"] == "my_gpu_rules:clock_inputs"
+    assert c["rst_n"]["ACTIV"]["value"] == "N" and c["rst_n"]["ACTIV"]["status"] == "proposed"
+    assert c["done_o"]["BBOX"]["value"] == "1'h0" and c["done_o"]["BBOX"]["status"] == "proposed"
+    assert c["en_i"]["WLEN"]["value"] == "-"
+    S.set_cell(st, "en_i", "CONNECT", "FLT")
+    assert any(f["rule"] == "my_gpu_rules:no_float_on_inputs" for f in S.validate(m, st)["findings"])
+    for bad, msg in (({"forbid": {"a": 1}}, "forbid"), ({"required": "yes"}, "required: true"),
+                     ({"set_if_empty": None}, "one value")):
+        with pytest.raises(R.RuleError, match=msg):
+            R.load_ruleset({"ruleset": {"id": "x", "version": 1}, "rules": [{"id": "a", "column": "WLEN", "action": bad}]})
+    one = R.load_ruleset({"ruleset": {"id": "x", "version": 1}, "rules": [{"id": "a", "column": "CONNECT", "action": {"forbid": "FLT"}}]})
+    assert one.rules[0].arg == ["FLT"]                                   # a single value = a one-item list
+
+
+def test_project_yaml_guide_examples_pass_the_schema():
+    import re as _re
+
+    import yaml
+
+    from socrtl.guides import HELP, help_text
+    from socrtl.services.project_service.loader import validate_manifest
+
+    assert "project-yaml" in HELP and all(help_text(n).startswith("#") for n in HELP)
+    blocks = [yaml.safe_load(b) for b in _re.findall(r"```yaml\n(.*?)```", help_text("project-yaml"), _re.S)]
+    whole = [b for b in blocks if isinstance(b, dict) and "schema_version" in b]
+    assert len(whole) == 2                                   # the smallest and the complete example
+    for b in whole:
+        assert validate_manifest(b) == [], b
+    full = {"schema_version": "1.0", "project": {"name": "p", "top": "t"},
+            "sources": [{"language": "systemverilog", "files": ["a.sv"]}]}
+    for b in blocks:                                         # every fragment is valid inside a project
+        if isinstance(b, dict) and "schema_version" not in b:
+            assert validate_manifest({**full, **b}) == [], b
+
+
+def test_state_survives_concurrent_saves_and_reads(tmp_path):
+    import threading
+
+    pf = tmp_path / "project.yaml"
+    pf.write_text("x")
+    st = {"version": S.STATE_VERSION, "module": "m", "instances": [], "columns": ["ATTR", "PORT"], "rows": [],
+          "handoff": [], "rulesets": []}
+    errors: list[BaseException] = []
+
+    def work(i: int) -> None:
+        try:
+            for _ in range(20):
+                IO.save_state(pf, {**st, "n": i})
+                assert IO.load_state(pf, "m")["module"] == "m"
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+    ts = [threading.Thread(target=work, args=(i,)) for i in range(6)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not errors
+    assert not list((tmp_path / "io").glob("*.tmp"))

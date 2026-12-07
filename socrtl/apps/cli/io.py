@@ -241,11 +241,163 @@ def boundary_cmd(module: str, path: str,
 
     model, pf = _ctx(project, db)
     st = _state(model, pf, module)
-    if path not in {i.path for i in model.instances}:
+    if not path.startswith("v:") and path not in {i.path for i in model.instances}:
         raise _fail(f"no instance {path}")
     _errors(lambda: S.set_boundary(st, path, kind))
+    S.apply_rules(st)
     IO.save_state(pf, st)
     typer.echo(f"{path}: {kind}")
+
+
+def _print_structure(st) -> None:
+    from socrtl.iostudio import studio as S
+
+    v = S.structure_view(st)
+    typer.echo(f"{v['module']}: {v['mode']} structure, ports from {v['prototype']}")
+    for i, lv in enumerate(v["levels"], start=1):
+        where = lv["rtl"] or "virtual"
+        cp = f" x{len(lv['copies'])} ({' '.join(lv['copies'])})" if lv["copies"] else ""
+        typer.echo(f"  {i}. {lv['name']:<20} {lv['kind']:<9}{cp}  [{where}]  -> {lv['columns']}")
+    typer.echo(f"  instances ({len(v['instances'])}): " + ", ".join(i["suffix"] for i in v["instances"]))
+
+
+@io_app.command("structure")
+def structure_cmd(module: str,
+                  file: Annotated[Path | None, typer.Option("--file", "-f", help="Set the structure from a YAML / JSON file "
+                                                            "(mode, levels: [{name, kind, copies, rtl}], module_names).")] = None,
+                  mode: Annotated[str | None, typer.Option("--mode", help="Switch to rtl or virtual.")] = None,
+                  names: Annotated[str | None, typer.Option("--names", help="Virtual mode: the module's instance names, "
+                                                            "comma-separated (e.g. inst1,inst2).")] = None,
+                  as_json: JsonOpt = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Show or set the IO structure around the module (real parents + virtual levels, or a virtual one of your own)."""
+    import yaml
+
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    new = None
+    if file:
+        new = yaml.safe_load(file.read_text(encoding="utf-8"))
+    elif mode or names:
+        new = dict(S.structure(st))
+        if mode == "rtl" and new["mode"] != "rtl":
+            st["structure"] = None
+            new = dict(S.default_structure(st))
+        elif mode:
+            new["mode"] = mode
+            if mode == "virtual":
+                new["levels"] = [{**lv, "rtl": None} for lv in new["levels"]]
+        if names:
+            new["module_names"] = [n.strip() for n in names.split(",")]
+        elif new["mode"] == "virtual" and not new.get("module_names"):
+            new["module_names"] = [S.proto(st).rsplit(".", 1)[-1].replace("[", "_").replace("]", "").strip("_")]
+    if new is not None:
+        _errors(lambda: S.set_structure(st, new))
+        S.apply_rules(st)
+        IO.save_state(pf, st)
+    if as_json:
+        typer.echo(json.dumps(S.structure_view(st), indent=1))
+    else:
+        _print_structure(st)
+
+
+@io_app.command("level")
+def level_cmd(module: str, name: str,
+              kind: Annotated[str | None, typer.Option("--kind", help="none, ordinary, repeated, layout or custom.")] = None,
+              copies: Annotated[str | None, typer.Option("--copies", help="Copies of a repeated level, comma-separated "
+                                                         "(g0,g1,g2,g3) or a count with a prefix (4:g -> g0..g3).")] = None,
+              at: Annotated[int | None, typer.Option("--at", help="Insert a new virtual level at this position "
+                                                     "(1 = innermost; default: outermost).")] = None,
+              rename: Annotated[str | None, typer.Option("--rename", help="New name (virtual levels).")] = None,
+              remove: Annotated[bool, typer.Option("--remove", help="Remove this virtual level.")] = False,
+              project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Add, change or remove one level of the IO structure. A name that is not a level yet adds a virtual one."""
+    import copy as _copy
+
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    new = _copy.deepcopy(S.structure(st))
+    lv = next((x for x in new["levels"] if name in (x["name"], x["id"])), None)
+    if remove:
+        if lv is None:
+            raise _fail(f"{name} is not a level")
+        if lv["rtl"]:
+            raise _fail(f"{name} is a real parent: set --kind none instead of removing it")
+        new["levels"].remove(lv)
+    else:
+        if lv is None:
+            lv = {"name": name, "kind": "none", "copies": [], "rtl": None}
+            new["levels"].insert(len(new["levels"]) if at is None else max(0, at - 1), lv)
+        if kind:
+            lv["kind"] = kind
+        if copies:
+            if ":" in copies and copies.split(":")[0].isdigit():
+                n, pre = copies.split(":", 1)
+                lv["copies"] = [f"{pre}{i}" for i in range(int(n))]
+            else:
+                lv["copies"] = [c.strip() for c in copies.split(",")]
+        if rename:
+            if lv.get("rtl"):
+                raise _fail(f"{name} is a real parent: its name comes from the RTL")
+            lv["name"] = rename
+    _errors(lambda: S.set_structure(st, new))
+    S.apply_rules(st)
+    IO.save_state(pf, st)
+    _print_structure(st)
+
+
+@io_app.command("links")
+def links_cmd(module: str,
+              status: Annotated[str | None, typer.Option("--status", help="Only ports with this status: peers, parent, "
+                                                         "tied, open, floating, undriven, unloaded, partial, slices.")] = None,
+              instance: Annotated[str | None, typer.Option("--instance", help="A real instance (default: the one the "
+                                                           "ports come from).")] = None,
+              as_json: JsonOpt = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """What each port is connected to in the real design: other instances, the parent's port, a constant, nothing."""
+    from socrtl.iostudio import studio as S
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    rows = _errors(lambda: S.port_links(model, instance or S.proto(st)))
+    if status:
+        rows = [r for r in rows if status in r["status"]]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=1))
+        return
+    for r in rows:
+        peers = ", ".join(f"{p.get('rel', p['instance'])}.{p['port']}" for p in r["peers"])
+        extra = "; ".join(x for x in (f"net {r['net']}" if r["net"] else "", f"parent port {r['parent_port']}"
+                                      if r["parent_port"] else "", f"tied {r['tied']}" if r["tied"] else "",
+                                      f"peers {peers}" if peers else "") if x)
+        typer.echo(f"{r['port']:<24} {r['direction']:<7} {','.join(r['status']):<20} {extra}")
+
+
+@io_app.command("bulk")
+def bulk_cmd(module: str,
+             columns: Annotated[str, typer.Option("--columns", "-c", help="Columns, comma-separated (NET_inst1_g0,CONNECT).")],
+             template: Annotated[str, typer.Option("--template", "-t", help="A value or template: {name} {port} {msb} "
+                                                   "{lsb} {width} {dir} {suffix} {inst} {copies} {net} {parent_port} "
+                                                   "and regex groups {1} {2} ...")],
+             match: Annotated[str | None, typer.Option("--match", "-m", help="Regular expression on the port name.")] = None,
+             ports: Annotated[str | None, typer.Option("--ports", help="Records (PORT), comma-separated.")] = None,
+             only_empty: Annotated[bool, typer.Option("--only-empty", help="Keep cells that have a value.")] = False,
+             project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Fill one or more columns of the selected records (regex and / or a port list) from a template."""
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    links = S.port_links(model, S.proto(st)) if "{net}" in template or "{parent_port}" in template else None
+    n = _errors(lambda: S.bulk_set(st, [c.strip() for c in columns.split(",")], template,
+                                   [p.strip() for p in ports.split(",")] if ports else None, match, only_empty, links))
+    IO.save_state(pf, st)
+    typer.echo(f"{n} cell(s) set")
 
 
 @io_app.command("connectivity")

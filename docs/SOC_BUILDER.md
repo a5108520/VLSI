@@ -126,6 +126,16 @@ plain lines of one writable filelist, adjacent in compile order, default library
 * Undo: `apply` keeps `backup/` + `applied.json` in the change-set directory; `revert` checks every written file still has the applied
   hash before restoring (created files are deleted).
 
+## Guides
+
+[project.yaml](PROJECT_YAML.md) (every key, with examples) and [IO Studio](IO_STUDIO.md); in the app: the **Help** menu.
+
+## IO Studio (.io definitions per module)
+
+Generate / open / compare / validate / export `.io` files from the compiled design and rulesets (GUI, `socbuilder io ...`,
+`/api/io/*`). Guides: [IO_STUDIO.md](IO_STUDIO.md) (index), [IO Studio guide](../socrtl/iostudio/docs/IO_STUDIO_GUIDE.md),
+[Writing rulesets](../socrtl/iostudio/docs/RULESET_FORMAT.md); also in the app's Help menu.
+
 ## NOT IMPLEMENTED / explicitly unsupported (each is rejected with a message, never faked)
 
 * Export: `KEEP_INTERFACE` / `BLACKBOX_BOUNDARY` boundary actions; generate-template based export (M3);

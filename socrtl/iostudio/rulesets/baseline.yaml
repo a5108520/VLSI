@@ -73,19 +73,11 @@ rules:
     severity: warning
     reason: UPMOD gives the destination category when UPTO=2
   - id: flt_only_on_outputs
-    column: CONNECT
-    when: {direction: input}
-    action: {forbid: [FLT]}
-    reason: FLT (intentional floating) is for outputs; inputs take a width-qualified constant
-  - id: flt_only_on_outputs_inst
-    column: CONNECT_*
+    column: CONNECT_*                # CONNECT and every CONNECT_<suffix>
     when: {direction: input}
     action: {forbid: [FLT]}
     reason: FLT (intentional floating) is for outputs; inputs take a width-qualified constant
   - id: connect_constant_width
-    column: CONNECT
-    action: {check: constant_width}
-  - id: connect_constant_width_inst
     column: CONNECT_*
     action: {check: constant_width}
   - id: hiconnect_constant_width

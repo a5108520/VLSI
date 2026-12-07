@@ -91,8 +91,8 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
             <div className="xrow"><label>Installed SoC Builder</label><input data-testid="rm-socbuilder" value={sb} onChange={(e) => setSb(e.target.value)}
               placeholder="(empty: copy it automatically)" title="Only if SoC Builder is already installed on the server and you want that one: its command or full path" /></div>
           </details>
-          <div className="muted small">Needs, once: an SSH key login to the server. In PowerShell: <code>ssh-keygen</code> (Enter to accept), then
-            <code>type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh {label || "user@server"} "cat &gt;&gt; ~/.ssh/authorized_keys"</code>.
+          <div className="muted small">Needs, once: an SSH key login to the server. In PowerShell: <code>ssh-keygen -t rsa -b 4096</code> (Enter to accept; RSA works with old and new servers), then
+            <code>type $env:USERPROFILE\.ssh\id_rsa.pub | ssh {label || "user@server"} "cat &gt;&gt; ~/.ssh/authorized_keys"</code>.
             Any x86_64 Linux server (RHEL / Alma / Rocky 7, 8, 9, ...): SoC Builder brings everything it needs, including VHDL.</div>
           <div className="dlg-actions"><button className="primary" data-testid="rm-connect" disabled={busy || !host.trim() || !project.trim()} onClick={connect}>
             {busy ? "Connecting…" : "Connect"}</button></div>

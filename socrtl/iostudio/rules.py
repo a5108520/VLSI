@@ -5,7 +5,7 @@ A ruleset (YAML / JSON)::
     ruleset: {id: gpu_io_custom, version: 1, level: project, project: example, description: ...}
     rules:
       - id: classify_input_port
-        column: ATTR                       # exact name, or a prefix glob such as NET_* / HIUPTO_*
+        column: ATTR                       # exact name, or a prefix glob such as NET_* (also matches NET)
         when: {direction: input}           # all conditions must hold (fields below)
         action: {set_if_empty: IN}         # exactly one action
         requires_review: false
@@ -68,7 +68,10 @@ class Rule:
     severity: str = "error"
 
     def matches_column(self, col: str) -> bool:
-        return col == self.column or (self.column.endswith("*") and col.startswith(self.column[:-1]))
+        if not self.column.endswith("*"):
+            return col == self.column
+        prefix = self.column[:-1]                   # NET_* = NET_<suffix> and the plain NET (one instance)
+        return col.startswith(prefix) or (prefix.endswith("_") and col == prefix[:-1])
 
 
 @dataclass
@@ -160,6 +163,15 @@ def load_ruleset(data: Any, source: str = "") -> Ruleset:
             raise RuleError(f"{w}: allowed is a list of values or {{regex: ...}}")
         if kind == "allowed" and isinstance(arg, dict):
             _re(f"{w}: allowed regex", arg["regex"])
+        if kind == "forbid":
+            if isinstance(arg, (str, int, float)):
+                arg = [arg]                               # a single value = a one-item list
+            if not isinstance(arg, list) or not arg:
+                raise RuleError(f"{w}: forbid is a value or a list of values")
+        if kind == "required" and arg is not True:
+            raise RuleError(f"{w}: write 'required: true'")
+        if kind in ("set_if_empty", "propose", "override", "derive") and (arg is None or isinstance(arg, (dict, list))):
+            raise RuleError(f"{w}: {kind} needs one value (a string, e.g. '-' or \"8'h00\")")
         if kind == "check" and arg != "constant_width":
             raise RuleError(f"{w}: check supports only constant_width")
         if kind == "override" and not r.get("reason"):
