@@ -1,0 +1,233 @@
+"""Snapshot policy: Build & Check keeps a snapshot; auto snapshot keeps applied changes; cleanup."""
+
+from __future__ import annotations
+
+import sqlite3
+import warnings
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from socrtl.apps.api import create_app
+from socrtl.apps.cli.main import app as cli
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services import snapshot_service as SS
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+CONNECT = [{"operation": "connect", "source": "soc_top.scan_mode",
+            "destination": "soc_top.u_cluster.u_accel.u_gpu.scan_mode", "strategy": "PROMOTE_THROUGH_PORTS"}]
+
+
+@pytest.fixture
+def env(design, tmp_path):
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    return db, TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
+
+
+def _apply(c) -> str:
+    p = c.post("/api/edit/plan", json={"operations": CONNECT}).json()
+    assert p["status"] == "VALIDATED", p
+    assert c.post("/api/edit/apply", json={"plan_id": p["plan_id"], "confirm": True}).status_code == 200
+    return p["plan_id"]
+
+
+def _revert(c, pid: str) -> None:
+    assert c.post("/api/edit/revert", json={"plan_id": pid, "confirm": True}).status_code == 200
+
+
+def kinds(c) -> list[tuple[str, str]]:
+    return [(r["snapshot_id"], r["kind"]) for r in c.get("/api/snapshots").json()]
+
+
+def test_without_auto_snapshot_a_working_snapshot_is_replaced_by_the_next_compile(env):
+    db, c = env
+    base = kinds(c)
+    assert base == [(base[0][0], "checkpoint")]                       # the first build is the baseline checkpoint
+    assert c.get("/api/snapshots/settings").json() == {"auto": False}
+
+    pid = _apply(c)
+    r1 = c.post("/api/recompile").json()
+    assert r1["kind"] == "working" and r1["discarded"] == []
+    assert kinds(c) == [base[0], (r1["snapshot_id"], "working")]
+
+    _revert(c, pid)                                                   # files back: the baseline snapshot is reused
+    r2 = c.post("/api/recompile").json()
+    assert r2["snapshot_id"] == base[0][0] and r2["discarded"] == [r1["snapshot_id"]]
+    assert kinds(c) == [base[0]]                                      # the superseded working snapshot is gone, whole
+    with SnapshotStore(db) as s:
+        assert not s.exists(r1["snapshot_id"])
+        assert s.connection.execute("SELECT COUNT(*) FROM endpoints WHERE snapshot_id=?", (r1["snapshot_id"],)).fetchone()[0] == 0
+
+    _apply(c)
+    r3 = c.post("/api/recompile", json={"checkpoint": True}).json()  # Build & Check keeps it
+    assert r3["kind"] == "checkpoint"
+    assert kinds(c)[-1] == (r3["snapshot_id"], "checkpoint")
+
+
+def test_auto_snapshot_keeps_every_applied_change(env):
+    _, c = env
+    assert c.post("/api/snapshots/settings", json={"auto": True}).json()["auto"] is True
+    pid = _apply(c)
+    r1 = c.post("/api/recompile").json()
+    assert r1["kind"] == "auto"
+    _revert(c, pid)
+    r2 = c.post("/api/recompile").json()
+    assert r2["discarded"] == []
+    assert (r1["snapshot_id"], "auto") in kinds(c)
+
+
+def test_cleanup_lists_first_removes_after_and_never_touches_protected_snapshots(env):
+    db, c = env
+    c.post("/api/snapshots/settings", json={"auto": True})
+    pid = _apply(c)
+    a1 = c.post("/api/recompile").json()["snapshot_id"]
+    _revert(c, pid)
+    c.post("/api/recompile")
+    first = c.get("/api/snapshots").json()[0]["snapshot_id"]
+    u = c.get("/api/snapshots/usage").json()
+    assert u["bytes"] > 0 and all(r["bytes"] > 0 for r in u["snapshots"])
+    assert {r["snapshot_id"]: r["protected"] for r in u["snapshots"]}[first]  # latest + baseline
+
+    dry = c.post("/api/snapshots/clean", json={}).json()
+    assert [r["snapshot_id"] for r in dry["remove"]] == [a1] and not dry["done"] and dry["bytes"] > 0
+    assert c.post("/api/snapshots/clean", json={"keep_auto": True}).json()["remove"] == []
+    assert c.post("/api/snapshots/clean", json={"keep_last": 1}).json()["remove"] == []
+    assert c.post("/api/snapshots/clean", json={"older_than_days": 1}).json()["remove"] == []
+    assert c.post("/api/snapshots/clean", json={"keep_last": -1}).status_code == 422
+    with SnapshotStore(db) as s:                                      # an artifact uses it: protected
+        s.put_artifact("selection_set", "mine", {"entries": []}, a1)
+    assert c.post("/api/snapshots/clean", json={}).json()["remove"] == []
+    with SnapshotStore(db) as s:
+        s.delete_artifact("selection_set", "mine")
+    done = c.post("/api/snapshots/clean", json={"dry_run": False}).json()
+    assert done["done"] and done["compacted"] and [r["snapshot_id"] for r in done["remove"]] == [a1]
+    assert done["file_bytes_after"] < done["file_bytes"]
+    assert [k for _, k in kinds(c)] == ["checkpoint"]
+    assert c.get("/api/summary").status_code == 200                   # the app still works on what is left
+
+
+def test_snapshot_rows_stay_immutable_outside_discard(env):
+    db, _ = env
+    with SnapshotStore(db) as s:
+        sid = s.latest_snapshot_id()
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            s.connection.execute("DELETE FROM snapshots WHERE snapshot_id=?", (sid,))
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            s.connection.execute("DELETE FROM endpoints WHERE snapshot_id=?", (sid,))
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            s.connection.execute("UPDATE snapshots SET top='x'")
+        assert s.exists(sid)
+
+
+def test_cli_snapshots_list_auto_and_clean(env):
+    db, c = env
+    r = CliRunner()
+    pid = _apply(c)
+    c.post("/api/recompile", json={})
+    out = r.invoke(cli, ["snapshots", "--db", str(db)])
+    assert out.exit_code == 0, out.output
+    assert "checkpoint" in out.output and "working" in out.output and "auto snapshot off" in out.output
+    assert "MB" in out.output
+    assert "auto snapshot on" in r.invoke(cli, ["snapshots", "auto", "on", "--db", str(db)]).output
+    assert "auto snapshot off" in r.invoke(cli, ["snapshots", "auto", "off", "--db", str(db)]).output
+    assert r.invoke(cli, ["snapshots", "auto", "maybe", "--db", str(db)]).exit_code != 0
+    _revert(c, pid)
+    with SnapshotStore(db) as s:                                      # a stale working snapshot left by an old version
+        SS.set_auto(s, True)
+    c.post("/api/recompile", json={})
+    _apply(c)
+    c.post("/api/recompile", json={})
+    _revert(c, pid)
+    c.post("/api/recompile", json={})
+    dry = r.invoke(cli, ["snapshots", "clean", "--db", str(db)])
+    assert dry.exit_code == 0 and "would remove" in dry.output and "Nothing removed" in dry.output
+    done = r.invoke(cli, ["snapshots", "clean", "--yes", "--db", str(db)])
+    assert done.exit_code == 0 and "removed 1 snapshot(s)" in done.output, done.output
+    assert [k for _, k in kinds(c)] == ["checkpoint"]
+
+
+def test_cli_compile_makes_a_checkpoint(design, tmp_path):
+    root = design("soc_v1")
+    db = tmp_path / "d.db"
+    out = CliRunner().invoke(cli, ["compile", str(root / "project.yaml"), "--db", str(db)])
+    assert out.exit_code in (0, 1), out.output
+    with SnapshotStore(db) as s:
+        assert [r["kind"] for r in SS.listing(s)] == ["checkpoint"]
+        assert s.get_artifact("checkpoint", s.latest_snapshot_id())
+
+
+def test_old_database_delete_triggers_are_upgraded_once_even_with_concurrent_openers(env):
+    import threading
+
+    from socrtl.model.persistence.store import TABLES
+
+    db, _ = env
+    with SnapshotStore(db) as s:                                      # put back the pre-cleanup triggers
+        c = s.connection
+        for name in ["snapshots", *[t.name for t in TABLES]]:
+            c.execute(f"DROP TRIGGER trg_{name}_del")
+            c.execute(f"CREATE TRIGGER trg_{name}_del BEFORE DELETE ON {name} BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;")
+    errors: list[BaseException] = []
+
+    def opener() -> None:
+        try:
+            with SnapshotStore(db) as s:
+                s.latest_snapshot_id()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+    threads = [threading.Thread(target=opener) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    with SnapshotStore(db) as s:
+        sql = s.connection.execute("SELECT sql FROM sqlite_master WHERE name='trg_endpoints_del'").fetchone()[0]
+        assert "snapshot_discards" in sql
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            s.connection.execute("DELETE FROM endpoints")
+
+
+def test_a_code_change_under_the_same_version_is_a_new_snapshot(design, tmp_path, monkeypatch):
+    """Byte-identical design files must not reuse a snapshot built by older code (stale findings / black boxes)."""
+    import socrtl.services.compilation_service.manager as M
+    from socrtl.buildinfo import code_fingerprint
+
+    assert len(code_fingerprint()) == 16
+    root = design("soc_v1")
+    with SnapshotStore(tmp_path / "d.db") as st:
+        a = CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+        again = CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+        assert again.model.snapshot_id == a.model.snapshot_id and again.created is False   # same code: reused
+        monkeypatch.setattr(M, "code_fingerprint", lambda: "0123456789abcdef")             # the tool was updated
+        b = CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+        assert b.created is True and b.model.snapshot_id != a.model.snapshot_id
+
+
+def test_cleanup_of_picked_snapshots_any_kind_protected_ones_refused(env):
+    db, c = env
+    first = c.get("/api/snapshots").json()[0]["snapshot_id"]
+    pid = _apply(c)
+    ck = c.post("/api/recompile", json={"checkpoint": True}).json()["snapshot_id"]   # a checkpoint
+    _revert(c, pid)
+    assert c.post("/api/recompile").json()["snapshot_id"] == first                    # latest = the baseline again
+    assert c.post("/api/snapshots/clean", json={}).json()["remove"] == []             # the rules never pick checkpoints
+    r = c.post("/api/snapshots/clean", json={"snapshot_ids": [first]})
+    assert r.status_code == 422 and "latest" in r.json()["detail"] and first in r.json()["detail"]
+    assert c.post("/api/snapshots/clean", json={"snapshot_ids": ["snap-nope"]}).status_code == 422
+    dry = c.post("/api/snapshots/clean", json={"snapshot_ids": [ck], "keep_last": 5}).json()   # picked: rules ignored
+    assert [x["snapshot_id"] for x in dry["remove"]] == [ck] and not dry["done"]
+    assert ck in [s for s, _ in kinds(c)]
+    out = CliRunner().invoke(cli, ["snapshots", "clean", ck, "--yes", "--db", str(db)])
+    assert out.exit_code == 0 and "removed 1 snapshot(s)" in out.output, out.output
+    assert [s for s, _ in kinds(c)] == [first]
+    bad = CliRunner().invoke(cli, ["snapshots", "clean", first, "--db", str(db)])
+    assert bad.exit_code != 0 and "cannot remove" in bad.output

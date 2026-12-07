@@ -138,8 +138,12 @@ def compile_into(project: Path, db: Path, say=print) -> str:
 
     db.parent.mkdir(parents=True, exist_ok=True)
     say(f"compiling {project} ...")
+    from socrtl.services import snapshot_service as SS
+
     with SnapshotStore(db) as st:
+        prev = st.latest_snapshot_id()
         out = CompilationManager(st).compile_project(load_project(project))
+        SS.after_compile(st, prev, out.model.snapshot_id, checkpoint=True)   # opening / rebuilding = a build
     m = out.model
     say(f"snapshot {m.snapshot_id}: {len(m.instances)} instances, {m.error_count} compile error(s), "
         f"{len(m.check_findings)} finding(s)")
@@ -158,8 +162,11 @@ def wait_ready(url: str, timeout_s: float = 60) -> bool:
     return False
 
 
+PORT_BUSY = 5   # exit code of `app --port N` when N is taken (Connect to Server then tries another port)
+
+
 def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = False, window: bool = True,
-            say=print) -> int:
+            say=print, port: int | None = None, exit_on_stdin_close: bool = False) -> int:
     import uvicorn
 
     from socrtl.apps.api import create_app
@@ -170,7 +177,13 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
     if rebuild or not db.is_file():
         compile_into(project, db, say)
     remember(project)
-    port = free_port()
+    if port:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                say(f"port {port} is busy")
+                return PORT_BUSY
+    else:
+        port = free_port()
     url = f"http://127.0.0.1:{port}/"
     server = uvicorn.Server(uvicorn.Config(create_app(db, project, home / "changes", catalogs or None, app_mode=True),
                                            host="127.0.0.1", port=port, log_level="warning"))
@@ -181,6 +194,17 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
         server.should_exit = True
         return 4
     say(f"SoC Builder: {url}   project {project}   database {db}")
+    if exit_on_stdin_close:
+        # started by File > Connect to Server through ssh: when the SSH session ends (window closed, network gone), stdin
+        # reaches EOF and this server stops - it never lingers on the server
+        def _watch() -> None:
+            try:
+                while sys.stdin.read(1024):
+                    pass
+            except (OSError, ValueError):
+                pass
+            server.should_exit = True
+        threading.Thread(target=_watch, daemon=True).start()
     browser = app_browser() if window else None
     try:
         if browser:

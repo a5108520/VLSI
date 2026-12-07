@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { PlanView, usePlan } from "./ConnectPanel";
+import { saveQueueAsRecipe } from "./Recipes";
 
 /* Change set composer: queue any semantic edit (ports, signals, rename, connections, parameters, filelist extraction),
    then ONE preview: a single atomic plan, validated in a temporary copy, reviewed and applied together. */
@@ -52,6 +53,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   const [f, setF] = useState<Record<string, string>>({});
   const [mods, setMods] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const P = usePlan(() => { setQueue([]); onApplied(); });
   useEffect(() => {
     api.definitions().then((ds) => setMods(ds.filter((d: any) => d.kind === "SV_MODULE" && d.elaborated).map((d: any) => d.name).sort())).catch(() => setMods([]));
@@ -121,11 +123,14 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
               <button title="remove" data-testid={`cs-del-${i}`} onClick={() => { setQueue(queue.filter((_, j) => j !== i)); P.reset(); }}>×</button></li>))}</ol>
           <div className="dlg-actions" style={{ gap: 8 }}>
             <button data-testid="cs-clear" disabled={!queue.length} onClick={() => { setQueue([]); P.reset(); }}>Clear</button>
+            <button data-testid="cs-save-recipe" disabled={!queue.length} title="Save these operations as a recipe (one step) to replay on a new design delivery"
+                    onClick={() => saveQueueAsRecipe(queue, (m) => { setErr(null); setSaved(m); }, (m) => setErr(m))}>Save as recipe…</button>
             <button className="primary" data-testid="cs-preview" disabled={!queue.length || P.busy || readOnly} onClick={() => P.preview(queue)}>Preview &amp; validate…</button>
           </div>
           {P.busy && !P.plan && <div className="muted">planning and validating in a temporary copy…</div>}
           {P.err && <div className="err">{P.err}</div>}
           {P.done && <div className="xnote ok" data-testid="cs-done">{P.done}</div>}
+          {saved && <div className="xnote ok" data-testid="cs-recipe-saved">{saved}</div>}
           {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
         </section>
       </div>

@@ -1,0 +1,203 @@
+"""File > Connect to Server: URL check and SSH tunnels (with a stand-in for the ssh client)."""
+
+from __future__ import annotations
+
+import sys
+import textwrap
+import threading
+import warnings
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+from fastapi.testclient import TestClient
+
+from socrtl.apps.api import create_app
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+from socrtl.services.remote_service import RemoteError, Tunnels, check, free_port
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+# a fake "ssh": serves a SoC Builder-like /api/health on the -L local port (as the real tunnel + remote server would),
+# or fails like ssh does without a key
+FAKE_SSH = textwrap.dedent('''
+    import json, sys
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    args = sys.argv[1:]
+    if any(a.endswith("@denied") or a == "denied" for a in args):
+        sys.stderr.write("user@denied: Permission denied (publickey).\\n"); sys.exit(255)
+    lp = int(args[args.index("-L") + 1].split(":")[0])
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = {"/api/health": {"ok": True, "version": "remote-1"},
+                    "/api/summary": {"project": "far_soc", "top": "far_top", "snapshot_id": "snap-x"}}.get(self.path)
+            self.send_response(200 if body else 404); self.end_headers()
+            self.wfile.write(json.dumps(body or {}).encode())
+        def log_message(self, *a): pass
+    HTTPServer(("127.0.0.1", lp), H).serve_forever()
+''')
+
+
+@pytest.fixture
+def fake_ssh(tmp_path):
+    f = tmp_path / "fake_ssh.py"
+    f.write_text(FAKE_SSH)
+    return [sys.executable, str(f)]
+
+
+def test_tunnel_opens_reports_the_remote_server_and_closes(fake_ssh):
+    t = Tunnels()
+    r = t.open("me", "farhost", 8765, None, None, wait_s=20, ssh=fake_ssh)
+    assert r["state"] == "open", r["message"]
+    assert r["server"]["project"] == "far_soc" and r["server"]["version"] == "remote-1"
+    assert r["url"] == f"http://127.0.0.1:{r['local_port']}"
+    assert [x["id"] for x in t.list()] == [r["id"]]
+    assert t.close(r["id"])["state"] == "closed"
+    with pytest.raises(RemoteError):
+        check(r["url"], timeout=1)                                         # gone with the tunnel
+
+
+def test_ssh_without_a_key_says_how_to_fix_it(fake_ssh):
+    r = Tunnels().open("user", "denied", 8765, None, None, wait_s=10, ssh=fake_ssh)
+    assert r["state"] == "failed" and "Permission denied" in r["message"] and "ssh-copy-id" in r["message"]
+
+
+def test_bad_input_and_unreachable_url():
+    with pytest.raises(RemoteError, match="host"):
+        Tunnels().open("me", "bad host;rm", 8765, ssh=["x"])
+    with pytest.raises(RemoteError, match="URL like"):
+        check("ftp://x")
+    with pytest.raises(RemoteError, match="cannot reach"):
+        check(f"http://127.0.0.1:{free_port(9300)}", timeout=1)
+
+
+def test_api_check_a_real_server(design, tmp_path):
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    # the "remote" server: another SoC Builder on a local port
+    import uvicorn
+    port = free_port(9400)
+    srv = uvicorn.Server(uvicorn.Config(create_app(db, project=root / "project.yaml"), host="127.0.0.1", port=port, log_level="warning"))
+    th = threading.Thread(target=srv.run, daemon=True)
+    th.start()
+    try:
+        import time
+        for _ in range(60):
+            if srv.started:
+                break
+            time.sleep(0.25)
+        c = TestClient(create_app(db, project=root / "project.yaml"))
+        r = c.post("/api/remote/check", json={"url": f"http://127.0.0.1:{port}/"}).json()
+        assert r["project"] == "soc_v1" and r["top"] == "soc_top" and r["version"] == r["local_version"]
+        assert c.post("/api/remote/check", json={"url": "http://127.0.0.1:1"}).status_code == 422
+        assert c.get("/api/remote/tunnels").json() == []
+    finally:
+        srv.should_exit = True
+        th.join(5)
+
+
+def test_remote_endpoints_refuse_other_machines(design, tmp_path):
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml"), client=("10.1.2.3", 5000))
+    assert c.post("/api/remote/tunnels", json={"host": "x"}).status_code == 403
+    assert c.post("/api/remote/check", json={"url": "http://x"}).status_code == 403
+
+
+_ = (BaseHTTPRequestHandler, HTTPServer)
+
+
+# a stand-in "ssh" that really runs the remote command on this machine (the "server") and forwards -L like ssh: the
+# whole one-click chain is exercised - socbuilder app compiles and serves, the tunnel connects, closing stops it
+RUN_SSH = textwrap.dedent('''
+    import shlex, socket, subprocess, sys, threading
+    args = sys.argv[1:]
+    lp, _, rp = args[args.index("-L") + 1].split(":")
+    cmd = args[-1]
+    def pipe(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d: break
+                b.sendall(d)
+        except OSError: pass
+        finally:
+            for s in (a, b):
+                try: s.close()
+                except OSError: pass
+    def forward():
+        srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", int(lp))); srv.listen(16)
+        while True:
+            c, _ = srv.accept()
+            try: r = socket.create_connection(("127.0.0.1", int(rp)))
+            except OSError: c.close(); continue
+            threading.Thread(target=pipe, args=(c, r), daemon=True).start()
+            threading.Thread(target=pipe, args=(r, c), daemon=True).start()
+    threading.Thread(target=forward, daemon=True).start()
+    words = shlex.split(cmd)
+    if words[0] == "socbuilder":
+        words = [sys.executable, "-m", "socrtl.apps.cli.main"] + words[1:]
+    try:
+        sys.exit(subprocess.call(words))          # stdin is inherited: closing it stops the server
+    except FileNotFoundError:
+        sys.stderr.write(f"bash: {words[0]}: command not found\n"); sys.exit(127)
+''')
+
+
+def test_one_click_connect_starts_the_server_remotely_and_stops_it_on_close(design, tmp_path, monkeypatch):
+    import os
+    import time
+    from pathlib import Path
+
+    root = design("soc_v1")
+    f = tmp_path / "run_ssh.py"
+    f.write_text(RUN_SSH)
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "server_home"))      # the server user's app folder
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[3]) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    t = Tunnels()
+    with pytest.raises(RemoteError, match="ON THE SERVER"):
+        t.connect("me", "farhost", "project.yaml", ssh=[sys.executable, str(f)])
+    with pytest.raises(RemoteError, match="no shell syntax"):
+        t.connect("me", "farhost", "/p/project.yaml", socbuilder="socbuilder; rm -rf /", ssh=[sys.executable, str(f)])
+    loc = str((root / "project.yaml").resolve()).replace("\\", "/")   # the stand-in "server" is this machine
+    r = _connect_local(t, loc, f)
+    assert r["state"] == "open", r["message"]
+    assert r["server"]["project"] == "soc_v1" and r["project"] == loc
+    assert (tmp_path / "server_home" / "projects").is_dir()                       # compiled on the "server"
+    assert t.close(r["id"])["state"] == "closed"
+    for _ in range(40):
+        try:
+            check(r["url"], timeout=1)
+        except RemoteError:
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("the remote server kept running after the session closed")
+
+
+def _connect_local(t, loc: str, f):
+    """connect() with a local (Windows) path: the PROJECT check wants a server path, so pass the drive path as /C:/..."""
+    import re
+    from socrtl.services import remote_service as RS
+    old = RS.PROJECT
+    RS.PROJECT = re.compile(r"^.+\.ya?ml$")
+    try:
+        return t.connect("me", "farhost", loc, wait_s=240, ssh=[sys.executable, str(f)])
+    finally:
+        RS.PROJECT = old
+
+
+def test_one_click_connect_explains_a_missing_install(tmp_path):
+    f = tmp_path / "run_ssh.py"
+    f.write_text(RUN_SSH)
+    r = Tunnels().connect("me", "farhost", "/proj/soc/project.yaml", socbuilder="/nowhere/socbuilder", wait_s=15,
+                          ssh=[sys.executable, str(f)])
+    assert r["state"] == "failed" and "not installed" in r["message"] and "Advanced" in r["message"], r

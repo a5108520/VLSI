@@ -146,6 +146,10 @@ TABLES: tuple[_Table, ...] = (
 
 
 def _trigger_ddl() -> str:
+    return "\n".join(_trigger_parts())
+
+
+def _trigger_parts() -> list[str]:
     parts = [
         # snapshots: insert unsealed only; the sole legal UPDATE is sealed 0->1.
         "CREATE TRIGGER IF NOT EXISTS trg_snapshots_ins BEFORE INSERT ON snapshots "
@@ -154,7 +158,9 @@ def _trigger_ddl() -> str:
         "WHEN NOT (OLD.sealed = 0 AND NEW.sealed = 1 AND OLD.snapshot_id = NEW.snapshot_id "
         "AND OLD.data = NEW.data) "
         "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+        # delete: only a whole snapshot, only through SnapshotStore.discard (its id is in snapshot_discards)
         "CREATE TRIGGER IF NOT EXISTS trg_snapshots_del BEFORE DELETE ON snapshots "
+        "WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
         "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
     ]
     for t in TABLES:
@@ -165,9 +171,10 @@ def _trigger_ddl() -> str:
             f"CREATE TRIGGER IF NOT EXISTS trg_{t.name}_upd BEFORE UPDATE ON {t.name} "
             f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
             f"CREATE TRIGGER IF NOT EXISTS trg_{t.name}_del BEFORE DELETE ON {t.name} "
+            f"WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
             f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
         ]
-    return "\n".join(parts)
+    return parts
 
 
 def _sql_value(v: Any) -> Any:
@@ -217,7 +224,32 @@ class SnapshotStore:
         self._conn.executescript(ddl)
         for table in rebuilt:
             self._finish_rebuild(table)
+        self._upgrade_delete_triggers()
         self._conn.executescript(_trigger_ddl())
+
+    def _upgrade_delete_triggers(self) -> None:
+        """Databases from before cleanup have delete triggers that refuse everything: replace them once (under a write
+        lock, re-checked, so concurrent openers do not race) by the ones that let ``discard`` remove a whole snapshot."""
+        def old() -> bool:
+            row = self._conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='trg_snapshots_del'").fetchone()
+            return row is not None and "snapshot_discards" not in row[0]
+        if not old():
+            return
+        c = self._conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            if old():
+                for (name,) in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
+                    if name.startswith("trg_") and name.endswith("_del"):
+                        c.execute(f'DROP TRIGGER "{name}"')
+                for ddl in _trigger_parts():          # the new ones in the same transaction: never unprotected
+                    if " BEFORE DELETE " in ddl:
+                        c.execute(ddl)
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
 
     def _prepare_migration(self, ver: int) -> list[str]:
         """Older databases: tables whose shape changed are renamed aside, recreated by the
@@ -286,6 +318,51 @@ class SnapshotStore:
                 c.execute("ROLLBACK")
             raise
         return SaveResult(sid, created=True)
+
+    # ------------------------------------------------------------------ discard (cleanup)
+    def discard(self, snapshot_ids: list[str]) -> list[str]:
+        """Remove whole snapshots (every row of each, its compile-log entries and checkpoint / auto marks) in one
+        transaction. Nothing of a snapshot is ever modified: it exists completely or not at all. Which snapshots may
+        go is decided by the caller (``snapshot_service``: never the latest, nor one an artifact refers to)."""
+        ids = [s for s in dict.fromkeys(snapshot_ids) if self.exists(s)]
+        if not ids:
+            return []
+        c = self._conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO snapshot_discards (snapshot_id) VALUES (?)", [(s,) for s in ids])
+            for sid in ids:
+                for t in TABLES:
+                    c.execute(f"DELETE FROM {t.name} WHERE snapshot_id = ?", (sid,))
+                c.execute("DELETE FROM snapshots WHERE snapshot_id = ?", (sid,))
+                c.execute("DELETE FROM compile_log WHERE snapshot_id = ?", (sid,))
+                c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto') AND name = ?", (sid,))
+            c.execute("DELETE FROM snapshot_discards")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+        return ids
+
+    def file_usage(self) -> dict[str, int]:
+        """Database file: total bytes and bytes in free pages (reused by later snapshots; ``compact`` returns them)."""
+        ps = self._conn.execute("PRAGMA page_size").fetchone()[0]
+        n = self._conn.execute("PRAGMA page_count").fetchone()[0]
+        free = self._conn.execute("PRAGMA freelist_count").fetchone()[0]
+        return {"bytes": ps * n, "free_bytes": ps * free}
+
+    def rows_per_snapshot(self) -> dict[str, int]:
+        """Rows each snapshot holds over all snapshot tables (its share of the file)."""
+        out: dict[str, int] = {}
+        for t in TABLES:
+            for sid, k in self._conn.execute(f"SELECT snapshot_id, COUNT(*) FROM {t.name} GROUP BY snapshot_id"):
+                out[sid] = out.get(sid, 0) + k
+        return out
+
+    def compact(self) -> None:
+        """VACUUM: give the free pages back to the file system (rewrites the file; needs that much free disk)."""
+        self._conn.execute("VACUUM")
 
     # ------------------------------------------------------------------- read
     def exists(self, snapshot_id: str) -> bool:

@@ -137,6 +137,26 @@ def test_environment_variables_in_paths(tmp_path):
     assert c.include_dirs[0].name == "inc" and c.library_files[0].name == "cells.v"
 
 
+def test_project_env_gives_defaults_for_filelist_variables(tmp_path):
+    root = tree(tmp_path, {"ip/gpu/rtl/leaf.sv": LEAF, "ip/gpu/inc/defs.svh": "",
+                           "filelists/top.f": "${GPUBASE}/rtl/leaf.sv\n+incdir+$GPUBASE/inc\ntop.sv\n", "top.sv": TOP})
+    # the project.yaml default (relative to the project, using another variable) when the environment does not set it
+    m = project(root, 'env:\n  IP_ROOT: ip\n  GPUBASE: ${IP_ROOT}/gpu\n')
+    p = load_project(m, env={})
+    assert any(s.path.as_posix().endswith("ip/gpu/rtl/leaf.sv") for s in p.sources)
+    assert p.include_dirs[0].as_posix().endswith("ip/gpu/inc")
+    # the environment wins over the default
+    other = tree(tmp_path / "elsewhere", {"rtl/leaf.sv": LEAF, "inc/x.svh": ""})
+    p2 = load_project(m, env={"GPUBASE": str(other)})
+    assert any(s.path.as_posix().startswith(other.as_posix()) for s in p2.sources)
+    # paths in project.yaml itself are expanded too
+    m3 = project(root, 'env:\n  GPUBASE: ip/gpu\ninclude_dirs: ["${GPUBASE}/inc"]\n')
+    assert load_project(m3, env={}).include_dirs[-1].as_posix().endswith("ip/gpu/inc")
+    # not set anywhere: an explicit error that says how to fix it
+    with pytest.raises(ProjectError, match=r"GPUBASE.*not set.*env:"):
+        load_project(project(root), env={})
+
+
 # ------------------------------------------------------------------------------------- libraries
 def test_makelib_assigns_files_to_libraries(tmp_path):
     root = tree(tmp_path, {

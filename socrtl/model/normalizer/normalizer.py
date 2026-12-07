@@ -98,6 +98,7 @@ class NormalizationContext:
     source_languages: dict[str, Language] = field(default_factory=dict)
     tool_version: str = "0"
     created_at: str | None = None
+    code: str = ""  # socrtl.buildinfo.code_fingerprint(): a code change (same version) is a new snapshot
 
 
 def _unique(store: dict[str, T], key: str, value: T, what: str) -> None:
@@ -285,6 +286,7 @@ class ModelNormalizer:
 
         input_hash = hashlib.sha256(json.dumps({
             "tool": ctx.tool_version,
+            **({"code": ctx.code} if ctx.code else {}),
             "frontends": {e.frontend: e.frontend_version for e in exports},
             "config": ctx.config,
             "files": sorted((f.rel_path, f.sha256) for f in files),

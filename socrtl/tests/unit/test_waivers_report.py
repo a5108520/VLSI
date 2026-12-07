@@ -161,6 +161,11 @@ def test_api_waivers_findings_summary_report(design):
     assert rep.status_code == 200 and "attachment" in rep.headers["content-disposition"] and "tie-offs" in rep.text
     assert c.get("/api/report?format=csv").text.startswith("severity,check_id")
     assert c.get("/api/report?format=pdf").status_code == 422
+    dup = c.post("/api/waivers", json={"check": "CONN007", "reason": "again"})          # nothing new to waive
+    assert dup.status_code == 422 and "already waived" in dup.json()["detail"]
+    nxt = c.post("/api/waivers", json={"check": "CONN001", "reason": "known open input"})  # a second waiver right after the first
+    assert nxt.status_code == 200 and c.get("/api/summary").json()["waived"] == 2 + nxt.json()["covered"]
+    assert c.post("/api/waivers", json={"check": "CONN001", "reason": "x"}).status_code == 422
     (root / "waivers.yaml").write_text("waivers: 3\n")
     w = c.get("/api/waivers").json()
     assert "must be a list" in w["error"] and c.get("/api/summary").json()["issues"]["note"] == 2

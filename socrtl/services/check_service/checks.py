@@ -371,9 +371,9 @@ class OutputToOutput(DesignCheck):
 
 @register
 class UnresolvedInstance(DesignCheck):
-    """An instance of a black-boxed definition (no compiled body), e.g. a VHDL component
-    exposed as a black box. Its internals - and therefore anything beyond its ports - are
-    not analysed."""
+    """An instance of a black-boxed definition (no compiled body). Mixed SV / VHDL designs are elaborated across the
+    language boundary, so a black box is a definition with no source, or one the other compiler could not elaborate
+    (the build says why). Its internals - and anything beyond its ports - are not analysed."""
     check_id, title = "CONN010", "Unresolved instance"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
@@ -385,13 +385,13 @@ class UnresolvedInstance(DesignCheck):
             vhdl = d.language.value == "vhdl"
             out.append(ctx.finding(
                 self, Severity.WARNING, "Unresolved instance",
-                (f"{inst.path} instantiates the VHDL entity '{d.name}': it was analysed (compiled) by GHDL and its ports "
-                 "are checked, but its internals are not elaborated under a SystemVerilog top (mixed-language boundary, "
-                 "black box)." if vhdl else
+                (f"{inst.path} instantiates the VHDL entity '{d.name}': GHDL analysed it (its ports are checked) but "
+                 "could not elaborate it under this instance, so its internals are not checked (black box; the build "
+                 "warning says why)." if vhdl else
                  f"{inst.path} instantiates '{d.name}', which has no compiled body (black box)."),
                 instance=inst, region_id=inst.region_id,
                 evidence={"definition": d.name, "language": d.language.value},
-                actions=(("analyse the entity on its own (make it the top of a VHDL project)",) if vhdl
+                actions=(("fix what the 'mixed-vhdl-not-elaborated' build warning names, then Build & Check",) if vhdl
                          else ("provide the RTL for the definition",)),
                 key=d.name))
         return out

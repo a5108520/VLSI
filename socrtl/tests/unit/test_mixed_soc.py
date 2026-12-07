@@ -79,7 +79,7 @@ def test_findings_cross_the_language_boundary(design, tmp_path):
     assert [f.endpoint_path for f in by["CONN003"]] == ["msoc_top.spare_flag"]        # an SV net nobody drives
     assert [f.instance_path for f in by["CONN005"]] == ["msoc_top.u_fifo"]            # 4 bits into the VHDL din[7:0]
     assert not by.get("CONN010")                                                      # the VHDL is elaborated, not a black box
-    assert {f.endpoint_path for f in by["CONN002"]} >= {"msoc_top.fifo_empty", "msoc_top.fifo_full"}   # driven inside the VHDL
+    assert {f.endpoint_path for f in by["CONN002"]} >= {"msoc_top.u_fifo.empty", "msoc_top.u_fifo.full"}   # driven inside the VHDL
     assert not by.get("CONN004")                                                      # VHDL outputs are not multi-driven
 
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { type SnapRow, api } from "../api";
 import type { EndpointInfo, InstanceDetail, InterfaceLink, Selection } from "../types";
 
 /* Side panels of the workbench: left dock (Explorer, Interfaces, Selection sets, Snapshots), right dock (Outline,
@@ -47,14 +47,88 @@ export function SetsPanel({ onExport }: { onExport: () => void }) {
 
 const fmtWhen = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
   return isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
-export function SnapshotsPanel({ snaps, current, latest, onSwitch }: { snaps: { snapshot_id: string; created_at: string; status: string; checkpoint?: boolean; checkpoint_at?: string }[]; current: string; latest: string | null; onSwitch: (id: string) => void }) {
+const fmtMB = (n?: number | null) => (n == null ? "?" : n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(1)} MB`);
+
+/** Snapshots: kind, estimated size, auto snapshot switch, and a cleanup (preview first, then remove + compact). */
+export function SnapshotsPanel({ snaps, current, latest, onSwitch, autoSnap, onAutoSnap, onCleaned }: {
+  snaps: SnapRow[]; current: string; latest: string | null; onSwitch: (id: string) => void;
+  autoSnap: boolean; onAutoSnap: (on: boolean) => void; onCleaned: (removed: number, message: string) => void }) {
+  const [usage, setUsage] = useState<Awaited<ReturnType<typeof api.snapshotUsage>> | null>(null);
+  const [clean, setClean] = useState(false);
+  const [keepLast, setKeepLast] = useState("0");
+  const [olderThan, setOlderThan] = useState("");
+  const [inclCk, setInclCk] = useState(false);
+  const [keepAuto, setKeepAuto] = useState(false);
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.cleanSnapshots>> | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());   // what Remove removes: pre-ticked by the rules, then by hand
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const ids = snaps.map((s) => s.snapshot_id).join(",");
+  useEffect(() => { api.snapshotUsage().then(setUsage).catch(() => setUsage(null)); }, [ids]);
+  const size = Object.fromEntries((usage?.snapshots ?? []).map((s) => [s.snapshot_id, s]));
+  const opts = () => ({ keep_last: Number(keepLast) || 0, older_than_days: olderThan.trim() ? Number(olderThan) : null, include_checkpoints: inclCk, keep_auto: keepAuto });
+  useEffect(() => {   // the rules pre-select; the boxes on each row then decide
+    if (!clean) return;
+    setErr(null);
+    api.cleanSnapshots({ ...opts(), dry_run: true }).then((p) => { setPreview(p); setPicked(new Set(p.remove.map((r) => r.snapshot_id))); })
+      .catch((e) => { setPreview(null); setErr(e.message); });
+  }, [clean, keepLast, olderThan, inclCk, keepAuto, ids]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const removable = (usage?.snapshots ?? []).filter((s) => !s.protected);
+  const pickedBytes = removable.filter((s) => picked.has(s.snapshot_id)).reduce((n, s) => n + (s.bytes ?? 0), 0);
+  const toggle = (id: string, on: boolean) => setPicked((cur) => { const n = new Set(cur); if (on) n.add(id); else n.delete(id); return n; });
+  const run = () => {
+    const sel = [...picked];
+    const free = usage?.free_bytes ?? 0;
+    if (!sel.length && free < 1048576) return;
+    if (!window.confirm(sel.length ? `Remove ${sel.length} snapshot(s) (about ${fmtMB(pickedBytes)}) and compact the database? This cannot be undone.`
+      : "Compact the database (give its free space back to the disk)?")) return;
+    setBusy(true); setErr(null);
+    api.cleanSnapshots({ snapshot_ids: sel, dry_run: false }).then((r) => {
+      onCleaned(r.remove.length, `Removed ${r.remove.length} snapshot(s): database ${fmtMB(r.file_bytes)} → ${fmtMB(r.file_bytes_after)}.`);
+      setClean(false); setPreview(null); setPicked(new Set());
+      api.snapshotUsage().then(setUsage).catch(() => undefined);
+    }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
   return (
     <div data-testid="snapshots-panel">
-      <div className="muted small" style={{ padding: "4px 10px" }}>Immutable snapshots. An older one is browsed read-only.</div>
+      <div className="muted small" style={{ padding: "4px 10px" }}>
+        Immutable snapshots of the compiled design; an older one is browsed read-only.
+        <b> Checkpoint</b>: Build &amp; Check (kept). <b>Auto</b>: an applied change, auto snapshot on. <b>Working</b>: an applied change, replaced by the next compile.
+      </div>
+      <div className="snap-head">
+        <span data-testid="snap-total">{snaps.length} snapshot{snaps.length === 1 ? "" : "s"} · {fmtMB(usage?.bytes)}{usage && usage.free_bytes > 1048576 ? ` (${fmtMB(usage.free_bytes)} free inside)` : ""}</span>
+        <label title="Keep a snapshot of every applied change (off: only Build & Check keeps one)"><input type="checkbox" data-testid="snap-auto" checked={autoSnap} onChange={(e) => onAutoSnap(e.target.checked)} /> Auto snapshot</label>
+        <button className="small" data-testid="snap-clean" onClick={() => setClean((v) => !v)}>{clean ? "Close cleanup" : "Clean up…"}</button>
+      </div>
+      {clean && <div className="snap-clean" data-testid="snap-clean-box">
+        <div className="xrow"><label>Keep newest</label><input data-testid="snap-keep-last" style={{ width: 44 }} value={keepLast} onChange={(e) => setKeepLast(e.target.value)} />
+          <label>Older than (days)</label><input data-testid="snap-older" style={{ width: 50 }} value={olderThan} placeholder="any" onChange={(e) => setOlderThan(e.target.value)} /></div>
+        <div className="xrow"><label><input type="checkbox" checked={keepAuto} onChange={(e) => setKeepAuto(e.target.checked)} /> keep auto</label>
+          <label><input type="checkbox" data-testid="snap-incl-ck" checked={inclCk} onChange={(e) => setInclCk(e.target.checked)} /> include checkpoints</label></div>
+        <div className="muted small">The options tick snapshots below; tick / untick any row yourself (checkpoints too). Never removable
+          (no box): the latest, the first build, a snapshot a selection set / export plan uses.</div>
+        {err && <div className="xnote bad">{err}</div>}
+        {preview && <div data-testid="snap-preview">{preview.remove.length ? `The options pick ${preview.remove.length} snapshot(s), about ${fmtMB(preview.bytes)}.` : "Nothing to remove with these options."}</div>}
+        <div className="xrow">
+          <button className="small" data-testid="snap-pick-all" onClick={() => setPicked(new Set(removable.map((s) => s.snapshot_id)))}>Select all removable ({removable.length})</button>
+          <button className="small" data-testid="snap-pick-none" onClick={() => setPicked(new Set())}>Select none</button>
+        </div>
+        <div className="dlg-actions">
+          <span data-testid="snap-picked" className="small" style={{ flex: 1 }}>{picked.size ? `${picked.size} selected, about ${fmtMB(pickedBytes)}` : "none selected"}</span>
+          <button className="primary" data-testid="snap-clean-run" disabled={busy || (!picked.size && (usage?.free_bytes ?? 0) < 1048576)} onClick={run}>
+            {busy ? "Removing…" : picked.size ? `Remove ${picked.size} selected and compact` : "Compact only"}</button></div>
+      </div>}
       {[...snaps].reverse().map((s) => (
-        <div key={s.snapshot_id} className={`card-row ${s.snapshot_id === current ? "sel" : ""}`} onClick={() => onSwitch(s.snapshot_id)}>
-          <b>{fmtWhen(s.checkpoint_at ?? s.created_at)}</b> {s.checkpoint ? <span className="tag">checkpoint</span> : <span className="muted small">working</span>} {s.snapshot_id === latest && <span className="tag">latest</span>}
-          <div className="muted small"><code>{s.snapshot_id}</code> · {s.status}</div>
+        <div key={s.snapshot_id} className={`card-row ${s.snapshot_id === current ? "sel" : ""} ${clean && picked.has(s.snapshot_id) ? "snap-picked" : ""}`}
+             data-testid={`snap-row-${s.snapshot_id}`} onClick={() => onSwitch(s.snapshot_id)}>
+          {clean && (size[s.snapshot_id] && !size[s.snapshot_id].protected
+            ? <input type="checkbox" className="snap-pick" data-testid={`snap-pick-${s.snapshot_id}`} checked={picked.has(s.snapshot_id)}
+                     onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(s.snapshot_id, e.target.checked)} title="Remove this snapshot" />
+            : <input type="checkbox" className="snap-pick" disabled onClick={(e) => e.stopPropagation()}
+                     title={size[s.snapshot_id]?.protected ? `Cannot be removed: ${size[s.snapshot_id]?.protected}` : "loading…"} />)}
+          <b>{fmtWhen(s.checkpoint_at ?? s.at ?? s.created_at)}</b> {s.kind === "working" ? <span className="muted small">working</span> : <span className="tag">{s.kind}</span>} {s.snapshot_id === latest && <span className="tag">latest</span>}
+          <span className="muted small" style={{ float: "right" }}>{fmtMB(size[s.snapshot_id]?.bytes)}</span>
+          <div className="muted small"><code>{s.snapshot_id}</code> · {s.status}{s.recipe ? ` · recipe ${s.recipe}` : ""}{size[s.snapshot_id]?.protected ? ` · kept: ${size[s.snapshot_id]?.protected}` : ""}</div>
         </div>))}
     </div>
   );

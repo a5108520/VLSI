@@ -5,7 +5,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { api } from "../api";
 import { layoutDetail, layoutGraph, type Laid, type NodeData, type PinFilter } from "../layout";
-import { highlightFromTrace } from "../model";
+import { highlightFromTrace, signalKey } from "../model";
 import type { DrawnWire, SchEdge, SchGraph, SchNode, TraceResult } from "../types";
 import { edgeTypes } from "./ElkEdge";
 import { nodeTypes, SchematicCtx } from "./Nodes";
@@ -160,15 +160,18 @@ function Canvas(p: Props) {
   const crumbAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[data-testid^="crumb-"]') ?? null;
 
   const edges: Edge[] = useMemo(() => (laid?.edges ?? []).map((e) => {
-    const base = (e.data as { base?: string } | undefined)?.base ?? e.id;
-    const on = hl.edges.has(base) || p.selectedEdgeId === e.id;
-    return on ? { ...e, animated: hl.edges.has(base), style: { ...e.style, stroke: "#1769e0", strokeWidth: 3.2 },
+    const d = e.data as { base?: string; edge?: SchEdge } | undefined;
+    const base = d?.base ?? e.id;
+    // pins view: one wire per signal - lit only if THAT signal is on the trace; grouped view: the bundle carrying it
+    const lit = d?.base ? !!d.edge?.signals.some((s) => hl.signals.has(signalKey(s))) : hl.edges.has(base);
+    const on = lit || p.selectedEdgeId === e.id;
+    return on ? { ...e, animated: lit, style: { ...e.style, stroke: "#1769e0", strokeWidth: 3.2 },
                   className: "edge-on", zIndex: 10 } : e;
   }), [laid, hl, p.selectedEdgeId]);
 
   const selPins = useMemo(() => new Set(p.selPins ?? []), [p.selPins]);
   const ctx = useMemo(() => ({
-    selectedNode: p.selectedPath, highlighted: hl.nodes, onToggle: p.onToggle, onDrill: p.onDrill,
+    selectedNode: p.selectedPath, highlighted: hl.nodes, hlPins: hl.pins, onToggle: p.onToggle, onDrill: p.onDrill,
     onSelectEdge: p.onSelectEdge, onSelectPin: p.onSelectPin, selectedPin: p.selectedPin, selPins,
     onPinClick: (path: string, add: boolean) => (p.onPinClick ? p.onPinClick(path, add) : p.onSelectPin(path)),
     onPinContext: (path: string, x: number, y: number) => p.onContext?.({ kind: "pin", path }, x, y),

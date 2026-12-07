@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 from functools import lru_cache
 from importlib import resources
@@ -14,7 +15,7 @@ from jsonschema import Draft202012Validator
 
 from socrtl.model.schema.enums import Language, SourceOrigin
 
-from .filelist import parse_filelist
+from .filelist import _expand, parse_filelist
 from .models import ProjectError, ResolvedProject, ResolvedSource
 
 _ORIGIN = {
@@ -46,6 +47,16 @@ def validate_manifest(data: Any) -> list[str]:
     ]
 
 
+def project_env(declared: dict[str, str], env: dict[str, str] | None, where: str) -> dict[str, str]:
+    """The variables for ``$VAR`` / ``${VAR}`` / ``$(VAR)``: the environment, plus the project's ``env:`` defaults for
+    the ones it does not set (a value may use variables defined before it or in the environment)."""
+    out = dict(os.environ) if env is None else dict(env)
+    for name, value in declared.items():
+        if name not in out:
+            out[name] = _expand(str(value), f"{where}: env.{name}", out)
+    return out
+
+
 def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -> ResolvedProject:
     mpath = Path(manifest_path).resolve()
     if not mpath.is_file():
@@ -61,6 +72,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         raise ProjectError(f"{mpath}: manifest failed schema validation:\n  - " + "\n  - ".join(problems))
 
     root = mpath.parent
+    env = project_env(data.get("env") or {}, env, str(mpath))
     sources: list[ResolvedSource] = []
     include_dirs: list[Path] = []
     defines: dict[str, str | None] = {}
@@ -72,7 +84,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
     notes: list[str] = []
 
     def rpath(p: str) -> Path:
-        q = Path(p)
+        q = Path(_expand(p, str(mpath), env))
         return (q if q.is_absolute() else root / q).resolve()
 
     for group in data["sources"]:

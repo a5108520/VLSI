@@ -29,12 +29,13 @@ WHY_FIX: dict[str, tuple[str, str]] = {
     "CONN008": ("Driving an input from inside, or a child output into the parent's input, means two drivers fight.",
                 "Fix the direction of the port or the binding shown in the RTL location."),
     "CONN009": ("Two outputs on the same bits is contention.", "Give each output its own net / bit range."),
-    "CONN010": ("Its insides are not checked FROM THIS TOP. For a VHDL entity under a SystemVerilog top this is the "
-                "mixed-language boundary, not a compile failure: GHDL analysed the entity (ports, generics and the binding "
-                "widths are checked), but the SystemVerilog elaboration does not descend into VHDL. Otherwise the definition "
-                "has no source at all.",
-                "VHDL under an SV top: nothing is missing - check the entity's insides in a project whose top is the VHDL "
-                "entity, and waive this finding here. No source at all: add the RTL to the project (Explorer -> Add to project)."),
+    "CONN010": ("Its insides are not checked: only its ports are known. Mixed SystemVerilog / VHDL designs are elaborated "
+                "across the language boundary (GHDL elaborates a VHDL entity under the SV instance that uses it, Slang an SV "
+                "module under a VHDL instance), so this remains only when the other compiler could not elaborate it (the "
+                "build warning 'mixed-vhdl-not-elaborated' / 'mixed-sv-not-elaborated' gives the reason, e.g. an entity "
+                "without architecture or a generic that is not an integer) or the definition has no source at all.",
+                "Mixed language: fix what the build warning names, then Build & Check. No source at all: add the RTL to "
+                "the project (Explorer -> Add to project). Intentional black box (a hard macro): waive it with the reason."),
     "CONN011": ("The binding names a port the black box does not declare: a typo or a stale component.",
                 "Fix the port name, or update the component / definition."),
     "CONN012": ("An assignment silently truncates or extends: upper bits lost or zero/sign filled.",

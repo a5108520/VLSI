@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import socrtl
+from socrtl.buildinfo import code_fingerprint
 from socrtl.frontends.base import (
     CompileRequest,
     FrontendExport,
@@ -89,6 +90,7 @@ class CompilationManager:
             source_origins={s.path.resolve().as_posix(): s.origin for s in project.sources},
             source_languages={s.path.resolve().as_posix(): s.language for s in project.sources},
             tool_version=socrtl.__version__,
+            code=code_fingerprint(),
         )
         model = ModelNormalizer().normalize(exports, ctx)
         if model.compilation.status == SnapshotStatus.OK:

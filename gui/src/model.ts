@@ -51,21 +51,35 @@ export function ownerNode(graph: SchGraph, instPath: string): string | null {
 
 export interface Highlight {
   nodes: Set<string>;
-  edges: Set<string>;
+  edges: Set<string>;     // bundles (grouped view) that carry at least one traced signal
+  signals: Set<string>;   // the traced signals themselves (signalKey): a bundle's OTHER wires stay unlit in the pins view
+  pins: Set<string>;      // traced endpoints (scope port terminals / instance pins), replica indices folded
 }
 
-/** Map a trace result onto the nodes/edges visible in the current scope graph. */
+/** A replicated instance is drawn once (g[0] stands for g[*]): compare paths with the indices folded. */
+export const foldIdx = (path: string) => path.replace(/\[\d+\]/g, "[*]");
+export const signalKey = (s: { driver: string; load: string }) => `${s.driver}>${s.load}`;
+
+/** Map a trace / path result onto the nodes, wires and pins visible in the current scope graph.
+ *  A wire is lit only when BOTH its ends are endpoints of the trace: a net that also goes elsewhere (a clock to 100
+ *  blocks), or the other signals bundled with it, are not part of the path. */
 export function highlightFromTrace(graph: SchGraph, trace: TraceResult | null): Highlight {
-  const out: Highlight = { nodes: new Set(), edges: new Set() };
+  const out: Highlight = { nodes: new Set(), edges: new Set(), signals: new Set(), pins: new Set() };
   if (!trace) return out;
-  const eps = new Set(trace.nodes.map((n) => n.path));
+  const eps = new Set(trace.nodes.map((n) => foldIdx(n.path)));
   for (const n of trace.nodes) {
     const owner = ownerNode(graph, n.instance_path);
     if (owner) out.nodes.add(owner);
   }
+  out.pins = eps;
   for (const e of graph.edges) {
-    const touches = e.signals.some((s) => eps.has(s.driver) || eps.has(s.load) || eps.has(s.name));
-    if (touches && out.nodes.has(e.source) && out.nodes.has(e.target)) out.edges.add(e.id);
+    if (!out.nodes.has(e.source) || !out.nodes.has(e.target)) continue;
+    for (const s of e.signals) {
+      const d = eps.has(foldIdx(s.driver)), l = eps.has(foldIdx(s.load));
+      // logic / constant drivers have no endpoint path of their own: the traced net names them
+      const viaNet = e.kind !== "wire" && e.kind !== "interface" && eps.has(foldIdx(s.name)) && (d || l);
+      if ((d && l) || viaNet) { out.signals.add(signalKey(s)); out.edges.add(e.id); }
+    }
   }
   return out;
 }

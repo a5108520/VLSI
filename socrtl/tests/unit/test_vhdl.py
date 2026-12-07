@@ -148,7 +148,7 @@ def test_mixed_sv_top_elaborates_the_vhdl_entity_under_its_instance(design, tmp_
     assert ("mix_top.u_v.d", "mix_top.u_v.q") in {(e["source"], e["target"]) for e in q["edges"]}     # q <= d inside the VHDL
 
 
-def test_mixed_vhdl_top_says_what_is_not_elaborated(design, tmp_path):
+def test_mixed_vhdl_top_elaborates_the_sv_module_under_it(design, tmp_path):
     def edit(root):
         (root / "rtl/vtop.vhd").write_text(
             "library ieee;\nuse ieee.std_logic_1164.all;\n"
@@ -161,9 +161,10 @@ def test_mixed_vhdl_top_says_what_is_not_elaborated(design, tmp_path):
 
     _, _, m = build(design, tmp_path, name="mixed_sv_vhdl", edit=edit)
     assert m.compilation.status.value == "ok"
-    msgs = " ".join(d.message for d in m.diagnostics)
-    assert "NOT IMPLEMENTED" in msgs and "SystemVerilog" in msgs
     assert sorted(i.path for i in m.instances) == ["vtop", "vtop.u_c"]
+    d = {x.name: (x.kind.value, x.language.value) for x in m.definitions}
+    assert d["sv_cnt"] == ("SV_MODULE", "systemverilog")                     # elaborated by Slang, re-rooted at vtop.u_c
+    assert not [f for f in m.check_findings if f.check_id == "CONN010"]
 
 
 def test_vhdl_export_follows_package_order_and_validates(design, tmp_path):

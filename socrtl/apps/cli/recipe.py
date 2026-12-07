@@ -1,0 +1,173 @@
+"""socbuilder recipe ...: save change sets as a re-playable recipe and replay it on a new delivery of the design."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import TypeAdapter
+
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services import recipe_service as RS
+
+recipe_app = typer.Typer(help="Recipes: saved semantic change sets, replayed (re-planned + validated) on the current design.",
+                         no_args_is_help=True)
+
+ProjectOpt = Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's).")]
+DbOpt = Annotated[Path | None, typer.Option("--db", help="Design database (default: $SOCBUILDER_DB or ./.socrtl/design.db).")]
+
+
+def _fail(msg: str, code: int = 2) -> typer.Exit:
+    typer.echo(f"error: {msg}", err=True)
+    return typer.Exit(code)
+
+
+def _ctx(project: Path | None, db: Path | None):
+    from socrtl.apps.cli.edit import _db, _load_project
+
+    dbp = _db(db)
+    with SnapshotStore(dbp) as s:
+        sid = s.latest_snapshot_id()
+        if sid is None:
+            raise _fail("the database has no snapshots: run 'compile' first")
+        proj = _load_project(project, s.load(sid))
+    return dbp, proj
+
+
+@recipe_app.command("list")
+def list_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """The recipes in recipes/ next to project.yaml."""
+    _, proj = _ctx(project, db)
+    rows = RS.list_recipes(Path(proj.manifest_path))
+    if not rows:
+        typer.echo(f"no recipes in {RS.recipes_dir(Path(proj.manifest_path))}")
+    for r in rows:
+        typer.echo(f"  {r['name']}: ERROR {r['error']}" if "error" in r else
+                   f"  {r['name']}  {r['steps']} step(s)  {r['description']}" + (f"  variables: {', '.join(r['uses'])}" if r["uses"] else ""))
+
+
+@recipe_app.command("show")
+def show_cmd(name: str, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """The steps of a recipe."""
+    _, proj = _ctx(project, db)
+    try:
+        r = RS.load(Path(proj.manifest_path), name)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"{r['name']}: {r['description']}  ({r['file']})")
+    if r["variables"] or r["uses"]:
+        typer.echo("variables: " + ", ".join(f"{k}={r['variables'].get(k, '<required>')}" for k in sorted(set(r["uses"]) | set(r["variables"]))))
+    for i, s in enumerate(r["steps"], 1):
+        typer.echo(f"  {i}. {s['title']}")
+        for op in s["operations"]:
+            typer.echo(f"       {json.dumps(op)}")
+
+
+@recipe_app.command("save")
+def save_cmd(name: str,
+             changes: Annotated[list[Path], typer.Argument(help="Change-set directories, in order (one step each).")],
+             description: Annotated[str, typer.Option("--description", "-d")] = "",
+             var: Annotated[list[str] | None, typer.Option("--var", help="NAME=VALUE default variable (repeatable).")] = None,
+             overwrite: bool = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Save change sets (e.g. the ones applied for a restructuring) as recipe NAME."""
+    from socrtl.services.validation_service import ChangeSetError, load_change_set
+
+    _, proj = _ctx(project, db)
+    try:
+        plans = [load_change_set(c) for c in changes]
+        data = RS.from_change_sets(name, plans, description)
+        data["variables"] = _vars(var)
+        r = RS.save(Path(proj.manifest_path), data, overwrite=overwrite)
+    except (ChangeSetError, RS.RecipeError) as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"saved {r['file']} ({len(r['steps'])} step(s)); edit it to use ${{VARIABLES}}, replay with 'socbuilder recipe run {name}'")
+
+
+def _vars(items: list[str] | None) -> dict[str, str]:
+    out = {}
+    for it in items or []:
+        if "=" not in it:
+            raise _fail(f"--var needs NAME=VALUE, not '{it}'")
+        k, v = it.split("=", 1)
+        out[k.strip()] = v
+    return out
+
+
+@recipe_app.command("run")
+def run_cmd(name: str,
+            yes: Annotated[bool, typer.Option("--yes", help="Apply each validated step (without it: dry run, nothing written).")] = False,
+            var: Annotated[list[str] | None, typer.Option("--var", help="NAME=VALUE (repeatable), overrides the recipe's variables.")] = None,
+            from_step: Annotated[int, typer.Option(help="First step (1-based): continue after fixing a step.")] = 1,
+            to_step: Annotated[int | None, typer.Option(help="Last step.")] = None,
+            continue_on_error: bool = False,
+            stop_if_done: Annotated[bool, typer.Option(help="Stop when a step is already done (default: skip it).")] = False,
+            project: ProjectOpt = None, db: DbOpt = None, json_out: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """Replay recipe NAME on the current design: each step is planned on the latest snapshot, validated in a temporary
+    copy and, with --yes, applied and rebuilt before the next step. A refused / failing step stops the run."""
+    from socrtl.services.compilation_service import CompilationManager
+    from socrtl.services.transformation_service import Operation, TransformationEngine
+    from socrtl.services.validation_service import apply_change_set, validate_plan, write_change_set
+
+    dbp, proj = _ctx(project, db)
+    try:
+        recipe = RS.load(Path(proj.manifest_path), name)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    ta = TypeAdapter(Operation)
+    changes_root = dbp.resolve().parent / "changes"
+
+    def plan_step(ops):
+        with SnapshotStore(dbp) as store:
+            base = store.load(store.latest_snapshot_id())
+            plan = TransformationEngine(base, proj.root_dir, proj).plan([ta.validate_python(o) for o in ops])
+            if plan.status == "PLANNED":
+                plan.validation = validate_plan(plan, base, proj)
+                plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+            write_change_set(plan, changes_root / plan.plan_id)
+            return plan
+
+    def apply_step(plan):
+        from socrtl.services.project_service import load_project
+
+        written = apply_change_set(plan, proj.root_dir, changes_root / plan.plan_id)
+        from socrtl.services import snapshot_service as SS
+
+        with SnapshotStore(dbp) as store:
+            prev = store.latest_snapshot_id()
+            out = CompilationManager(store).compile_project(load_project(proj.manifest_path))
+            SS.after_compile(store, prev, out.model.snapshot_id, recipe=name)
+        return list(written), out.model.snapshot_id
+
+    try:
+        steps = RS.run(recipe, plan_step=plan_step, apply_step=apply_step if yes else None, from_step=from_step,
+                       to_step=to_step, overrides=_vars(var), skip_done=not stop_if_done, continue_on_error=continue_on_error)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    if yes and any(s.status == "APPLIED" for s in steps):
+        from socrtl.services import snapshot_service as SS
+
+        with SnapshotStore(dbp) as store:
+            SS.mark_checkpoint(store, store.latest_snapshot_id(), recipe=name)   # same as the GUI: a run ends with a checkpoint
+    if json_out:
+        from dataclasses import asdict
+        typer.echo(json.dumps([asdict(s) for s in steps], indent=1))
+    else:
+        for s in steps:
+            typer.echo(f"  {s.index}. {s.status:<12} {s.title}" + (f"  - {s.reason}" if s.reason else "")
+                       + (f"  [{', '.join(s.files)}]" if s.files else "") + (f"  ({s.plan_id})" if s.plan_id else ""))
+        if not yes:
+            typer.echo("dry run: nothing written (add --yes to apply each validated step)")
+    if any(s.status in ("FAILED", "REJECTED", "ERROR") for s in steps):
+        raise typer.Exit(1)
+
+
+@recipe_app.command("delete")
+def delete_cmd(name: str, project: ProjectOpt = None, db: DbOpt = None) -> None:
+    _, proj = _ctx(project, db)
+    try:
+        RS.delete(Path(proj.manifest_path), name)
+    except RS.RecipeError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"deleted recipe {name}")

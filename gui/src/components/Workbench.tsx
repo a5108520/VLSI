@@ -278,12 +278,12 @@ export function PathFinderView({ from, onShow, onSelectEndpoint }: { from: strin
         <button className="primary" data-testid="pf-go" disabled={busy || !src.trim() || !dst.trim()} onClick={find}>Find path</button>
       </div>
       <div className="muted small pf-help">Shortest chain of connections from one port / net to another across the hierarchy (through port bindings, assignments and logic).
-        Either side may be a pattern — glob <code>*</code> (one level) <code>**</code> (any levels) <code>?</code>, or regex <code>re:…</code> / <code>/…/</code> — then every matching pair is searched.</div>
+        <b>Hops</b> = connection steps (port binding, assign, logic) along the path. Either side may be a pattern — glob <code>*</code> (one level) <code>**</code> (any levels) <code>?</code>, or regex <code>re:…</code> / <code>/…/</code> — then every matching pair is searched.</div>
       {err && <div className="err" data-testid="pf-error">{err}</div>}
       {many && (
         <div className="pf-many" data-testid="pf-many">
           <div className="pf-sum"><b>{many.found}</b> path{many.found === 1 ? "" : "s"} · {many.sources} source{many.sources === 1 ? "" : "s"}{many.sources_truncated ? "+" : ""} × {many.destinations} destination{many.destinations === 1 ? "" : "s"}{many.destinations_truncated ? "+" : ""} · {many.unconnected_pairs} pair(s) not connected{many.truncated ? " · list truncated" : ""}</div>
-          {many.paths.length > 0 && <div className="xtable pf-list"><table className="grid"><thead><tr><th>Source</th><th /><th>Destination</th><th className="num">Hops</th></tr></thead>
+          {many.paths.length > 0 && <div className="xtable pf-list"><table className="grid"><thead><tr><th>Source</th><th /><th>Destination</th><th className="num" title="A hop is one connection step: a port binding (a net into / out of an instance port), an assign, or a pass through logic. Fewer hops = a more direct connection.">Hops</th></tr></thead>
             <tbody>{many.paths.map((p, i) => (
               <tr key={i} data-testid={`pf-path-${i}`} className={`click ${i === pick ? "on" : ""}`} onClick={() => { setPick(i); setRes(p); }}>
                 <td><code>{p.root}</code></td><td>→</td><td><code>{p.edges.length ? p.edges[p.edges.length - 1].target : p.root}</code></td><td className="num">{p.edges.length}</td>
@@ -294,7 +294,7 @@ export function PathFinderView({ from, onShow, onSelectEndpoint }: { from: strin
         <div data-testid="pf-result">
           {res.edges.length === 0 ? <div className="xnote warn">{res.notes.join(" ") || "No connection between these two points."}</div> : (
             <>
-              <div className="pf-sum"><b>{res.edges.length}</b> hop{res.edges.length > 1 ? "s" : ""} · {new Set(res.edges.map((e) => e.target.split(".").slice(0, -1).join("."))).size} instance(s) crossed
+              <div className="pf-sum" title="A hop is one connection step: a port binding (a net into / out of an instance port), an assign, or a pass through logic. Fewer hops = a more direct connection."><b>{res.edges.length}</b> hop{res.edges.length > 1 ? "s" : ""} · {new Set(res.edges.map((e) => e.target.split(".").slice(0, -1).join("."))).size} instance(s) crossed
                 <button data-testid="pf-show" onClick={() => onShow(res)}>Highlight on schematic</button></div>
               <table className="grid"><thead><tr><th className="num">#</th><th>From</th><th /><th>To</th><th>Kind</th></tr></thead>
                 <tbody>{res.edges.map((e, i) => (
@@ -380,6 +380,16 @@ export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChang
   const [sel, setSel] = useState<string | null>(null);
   const [help, setHelp] = useState<Record<string, CheckHelp>>({});
   const [winfo, setWinfo] = useState<WaiversInfo | null>(null);
+  const [waiveNow, setWaiveNow] = useState(0);            // bumped by a row's Waive… (opens the form in the details pane)
+  const [menu, setMenu] = useState<{ x: number; y: number; f: Finding } | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => { if (!menu) return; const off = () => setMenu(null); window.addEventListener("click", off); return () => window.removeEventListener("click", off); }, [menu]);
+  useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(null), 6000); return () => clearTimeout(t); }, [done]);
+  // why waiving is not possible right now (shown on the disabled buttons instead of hiding them)
+  const cannotWaive = readOnly ? "read-only: you are viewing an older snapshot (switch to the latest)"
+    : winfo && !winfo.file ? "no waivers file: open the design as a project (File > Open Project, or serve --project)"
+    : winfo?.error ? `fix the waivers file first: ${winfo.error}` : null;
+  const startWaive = (f: Finding) => { setSel(f.id); setWaiveNow((n) => n + 1); setMenu(null); };
   useEffect(() => { if (filter !== undefined) setQ(filter); }, [filter]);
   useEffect(() => { checkHelp().then(setHelp); }, []);
   useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [findings]);
@@ -412,13 +422,14 @@ export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChang
         <select data-testid="pb-group" value={group} onChange={(e) => setGroup(e.target.value)}>
           <option value="none">no grouping</option><option value="check">group by check</option><option value="instance">group by instance</option></select>
         <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers.yaml); they do not fail the check">
-          <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> waived ({nWaived})</label>
+          <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> show waived ({nWaived})</label>
         <span className="muted small">{rows.length} of {findings.length}</span>
         <span className="pb-export">
           <a data-testid="pb-report-html" href={reportUrl("html")} download title="Self-contained HTML report: summary by check with explanations, every finding with its RTL lines, waivers">Report</a>
           <a data-testid="pb-report-csv" href={reportUrl("csv")} download title="CSV for spreadsheets">CSV</a>
         </span>
       </div>
+      {done && <div className="pb-note ok" data-testid="pb-waived-msg">{done}</div>}
       {(winfo?.error || stale > 0) && (
         <div className={`pb-note ${winfo?.error ? "bad" : ""}`} data-testid="pb-waiver-note">
           {winfo?.error ? `waivers file ignored: ${winfo.error}` : `${stale} waiver(s) in ${winfo?.file} match no finding any more: ${staleText}`}
@@ -432,26 +443,39 @@ export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChang
                 const i = idx++;
                 return (
                   <div key={f.id} className={`issue ${f.severity}${f.waived ? " waived" : ""}${f.id === sel ? " sel" : ""}`} data-testid={`finding-${f.check_id}-${i}`}
-                       onClick={() => { setSel(f.id); onOpenFinding(f); }}>
+                       onClick={() => { setSel(f.id); onOpenFinding(f); }}
+                       onContextMenu={(e) => { e.preventDefault(); setSel(f.id); setMenu({ x: e.clientX, y: e.clientY, f }); }}>
                     <span className={`sev ${f.severity}`}>{f.severity.toUpperCase()}</span>
                     <span className="cid">{f.check_id}</span>
                     <span className="ititle">{f.title}{f.waived && <span className="wtag" title={f.waiver?.reason}>waived</span>}</span>
                     <span className="imsg">{f.message}</span>
                     <span className="iloc">{f.file ? `${f.file}:${f.line}` : ""}</span>
+                    {!f.waived && <button className="pb-row-waive" data-testid={`pb-row-waive-${i}`} disabled={!!cannotWaive}
+                      title={cannotWaive ?? "Waive this finding (reviewed and accepted): a reason is recorded in waivers.yaml"}
+                      onClick={(e) => { e.stopPropagation(); startWaive(f); }}>Waive…</button>}
                   </div>);
               })}
             </div>))}
           {!rows.length && <div className="empty">No finding matches the filter.</div>}
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
-          onTrace={onTrace} readOnly={readOnly || !winfo?.file} onWaived={() => onChanged?.()} />}
+          onTrace={onTrace} cannotWaive={cannotWaive} waiveNow={waiveNow}
+          onWaived={(n, file) => { setDone(`Waived ${n} finding${n === 1 ? "" : "s"} - recorded in ${file}`); onChanged?.(); }} />}
+        {menu && <div className="ctx-menu pb-menu" data-testid="pb-menu" style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 60 }} onClick={(e) => e.stopPropagation()}>
+          {!menu.f.waived && <div className={`mi${cannotWaive ? " disabled" : ""}`} data-testid="pb-mi-waive" title={cannotWaive ?? ""}
+            onClick={() => { if (!cannotWaive) startWaive(menu.f); }}>Waive…</div>}
+          <div className="mi" data-testid="pb-mi-show" onClick={() => { onOpenFinding(menu.f); setMenu(null); }}>Show in schematic &amp; RTL</div>
+          {menu.f.endpoint_path && onTrace && <div className="mi" onClick={() => { onTrace(menu.f.endpoint_path!); setMenu(null); }}>Trace</div>}
+          <div className="mi" onClick={() => { navigator.clipboard?.writeText(`${menu.f.check_id} ${menu.f.severity}: ${menu.f.message}`); setMenu(null); }}>Copy</div>
+        </div>}
       </div>
     </div>
   );
 }
 
-function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, readOnly }: {
-  f: Finding; help?: CheckHelp; onClose: () => void; onOpen: () => void; onTrace?: (ep: string) => void; onWaived: () => void; readOnly?: boolean;
+function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaive, waiveNow }: {
+  f: Finding; help?: CheckHelp; onClose: () => void; onOpen: () => void; onTrace?: (ep: string) => void;
+  onWaived: (n: number, file: string) => void; cannotWaive: string | null; waiveNow: number;
 }) {
   const [waiving, setWaiving] = useState(false);
   const [scope, setScope] = useState<"one" | "inst" | "all">("one");
@@ -460,12 +484,13 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, readOnly }
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setWaiving(false); setErr(null); setReason(""); setScope("one"); }, [f.id]);
+  useEffect(() => { if (waiveNow && !f.waived && !cannotWaive) setWaiving(true); }, [waiveNow]);  // eslint-disable-line react-hooks/exhaustive-deps
   const submit = () => {
     const w: Waiver = { check: f.check_id, reason: reason.trim(), by: by.trim() || undefined };
     if (scope === "one") w.fingerprint = f.fingerprint;
     if (scope === "inst" && f.instance_path) w.where = f.instance_path;
     setBusy(true); setErr(null);
-    api.addWaiver(w).then(() => { setWaiving(false); onWaived(); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.addWaiver(w).then((r) => { setWaiving(false); onWaived(r.covered ?? 1, r.file ?? "waivers.yaml"); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const ev = Object.keys(f.evidence ?? {});
   return (
@@ -494,14 +519,16 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, readOnly }
         <button data-testid="finding-show" onClick={onOpen}>Show in schematic &amp; RTL</button>
         {f.endpoint_path && onTrace && <button data-testid="finding-trace" onClick={() => onTrace(f.endpoint_path!)}>Trace</button>}
         <button title="Copy a one-line description" onClick={() => navigator.clipboard?.writeText(`${f.check_id} ${f.severity} ${f.endpoint_path ?? f.instance_path ?? ""}: ${f.message} (${f.file ?? ""}:${f.line ?? ""})`)}>Copy</button>
-        {!f.waived && !readOnly && <button data-testid="finding-waive" onClick={() => setWaiving(!waiving)}>Waive…</button>}
+        {!f.waived && <button data-testid="finding-waive" className={waiving ? "primary" : ""} disabled={!!cannotWaive}
+          title={cannotWaive ?? "Accept this finding with a reason (waivers.yaml next to the project)"} onClick={() => setWaiving(!waiving)}>Waive…</button>}
       </div>
       {waiving && (
         <div className="pbd-waive" data-testid="waive-form">
           <label><input type="radio" checked={scope === "one"} onChange={() => setScope("one")} /> this finding only</label>
           {f.instance_path && <label><input type="radio" checked={scope === "inst"} onChange={() => setScope("inst")} /> every {f.check_id} in {f.instance_path} and below</label>}
           <label><input type="radio" checked={scope === "all"} onChange={() => setScope("all")} /> every {f.check_id} in the design</label>
-          <input data-testid="waive-reason" placeholder="Reason (required): why this is acceptable" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input data-testid="waive-reason" autoFocus placeholder="Reason (required): why this is acceptable" value={reason} onChange={(e) => setReason(e.target.value)}
+                 onKeyDown={(e) => { if (e.key === "Enter" && reason.trim() && !busy) submit(); }} />
           <input placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
           <div><button data-testid="waive-ok" className="primary" disabled={!reason.trim() || busy} onClick={submit}>Waive</button>
             <span className="muted small"> recorded in waivers.yaml next to the project; no recompile needed</span></div>

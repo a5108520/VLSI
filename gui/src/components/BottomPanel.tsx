@@ -58,7 +58,7 @@ export function Trace({ trace, error, onSelectEndpoint, onOpenInstance }: {
       {view !== "table" && <TraceSchematic trace={trace} onSelectEndpoint={onSelectEndpoint} onOpenInstance={onOpenInstance} />}
       {view !== "schematic" && <div className="trace-table">
       <table className="grid">
-        <thead><tr><th>Source</th><th></th><th>Target</th><th>Kind</th><th>Hops</th><th>Skipped (pass-through)</th></tr></thead>
+        <thead><tr><th>Source</th><th></th><th>Target</th><th>Kind</th><th title="Connection steps from the traced point (port bindings, assigns, logic); pass-through hierarchy levels hidden in the collapsed view are counted here">Hops</th><th>Skipped (pass-through)</th></tr></thead>
         <tbody>
           {trace.edges.map((e, i) => (
             <tr key={i} data-testid={`trace-edge-${i}`}>

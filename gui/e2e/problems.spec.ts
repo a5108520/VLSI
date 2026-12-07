@@ -61,3 +61,26 @@ test("finding details, waive with a reason, show waived, export the report", asy
   await page.getByTestId("pb-report-csv").click();
   expect((await dl).suggestedFilename()).toMatch(/^findings-soc_v1-.*\.csv$/);
 });
+
+test("waive from the list: the row's Waive… button and the right-click menu open the form; a duplicate is refused", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-issues").click();
+  await page.getByTestId("pb-filter").fill("CONN005");
+  const row = page.locator("[data-testid^=finding-CONN005-]").first();
+  await row.click({ button: "right" });
+  await expect(page.getByTestId("pb-menu")).toBeVisible();
+  await page.getByTestId("pb-mi-waive").click();
+  await expect(page.getByTestId("waive-form")).toBeVisible();
+  await page.getByTestId("finding-detail").getByText("×").click();
+  await row.hover();
+  await page.locator("[data-testid^=pb-row-waive-]").first().click();
+  await expect(page.getByTestId("waive-form")).toBeVisible();
+  await page.getByTestId("waive-reason").fill("width adapt is intended (e2e)");
+  await page.getByTestId("waive-reason").press("Enter");
+  await expect(page.getByTestId("pb-waived-msg")).toContainText("Waived 1 finding");
+  await expect(page.getByTestId("pb-waived-msg")).toContainText("waivers.yaml");
+  await expect(page.locator("[data-testid^=finding-CONN005-]")).toHaveCount(0);
+  const dup = await page.request.post("/api/waivers", { data: { check: "CONN005", reason: "again" } });
+  expect(dup.status()).toBe(422);
+  expect((await dup.json()).detail).toContain("already waived");
+});

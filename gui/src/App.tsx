@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { PATTERN_HELP } from "./pattern";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, setViewSnapshot } from "./api";
+import { type SnapRow, api, setViewSnapshot } from "./api";
 import { Connections, Trace } from "./components/BottomPanel";
 import { CommandPalette, OverviewView, PathFinderView, PortMapView, ProblemsView, SnapshotDiffView, type PaletteCommand } from "./components/Workbench";
 import { ConnectPanel } from "./components/ConnectPanel";
@@ -11,6 +11,8 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import type { AppState } from "./api";
 import { ExportWorkspace } from "./components/ExportWorkspace";
 import { ChangeSetView, HistoryList, type Op } from "./components/ChangeSet";
+import { RecipesPanel } from "./components/Recipes";
+import { RemoteBanner, RemoteDialog } from "./components/RemoteDialog";
 import { Icon } from "./components/Icons";
 import { IpPanel } from "./components/IpPanel";
 import { ConnectivityPanel, InterfacesPanel, OutlinePanel, OutputPanel, SetsPanel, SnapshotsPanel } from "./components/Panels";
@@ -33,18 +35,26 @@ const SourceView = lazy(() => import("./components/SourceView"));   // Monaco is
 
 type TabKind = "schematic" | "rtl" | "trace" | "connect" | "overview" | "ports" | "path" | "diff" | "changes" | "edit";
 interface TabDef { id: string; kind: TabKind; title: string; source?: SourceRef; uid?: number; arg?: string }   // uid: stable React key (a tab that follows navigation changes its id)
-type LeftPanel = "explorer" | "hierarchy" | "ip" | "interfaces" | "sets" | "snapshots";
+type LeftPanel = "explorer" | "hierarchy" | "ip" | "interfaces" | "sets" | "snapshots" | "recipes";
 type RightTab = "properties" | "outline" | "connectivity";
 type BottomTab = "problems" | "output" | "connections";
 
 const SCHEMATIC: TabDef = { id: "schematic", kind: "schematic", title: "Schematic" };
-const ACTIVITY: [LeftPanel, string, string, string][] = [
-  ["explorer", "files", "Explorer (compiled source files)", "act-explorer"],
-  ["hierarchy", "hierarchy", "Elaborated hierarchy", "act-hierarchy"],
-  ["ip", "puzzle", "IP catalog", "tab-ip"],
-  ["interfaces", "plug", "Logical interfaces", "act-interfaces"],
-  ["sets", "layers", "Selection sets", "act-sets"],
-  ["snapshots", "history", "Changes (undo) & snapshots", "act-snapshots"],
+/* Activity bar, top to bottom in the order of the work: overview | navigate (hierarchy, files, search) | what the design
+   holds (interfaces, IP, saved selections) | history (changes & snapshots, compare, recipes). Export sits at the bottom.
+   "-" = a separator. A panel entry toggles the left dock; an action opens a tab / dialog. */
+type ActItem = "-" | { panel?: LeftPanel; action?: "overview" | "diff" | "search"; icon: string; title: string; tid: string };
+const ACTIVITY: ActItem[] = [
+  { action: "overview", icon: "chip", title: "Design overview: modules, instance counts, issues", tid: "act-overview" }, "-",
+  { panel: "hierarchy", icon: "hierarchy", title: "Hierarchy: the elaborated instance tree", tid: "act-hierarchy" },
+  { panel: "explorer", icon: "sources", title: "Explorer: the compiled source files", tid: "act-explorer" },
+  { action: "search", icon: "search", title: "Pattern search & bulk selection (find ports, flip-flops, resets... and export)", tid: "act-search" }, "-",
+  { panel: "interfaces", icon: "bus", title: "Interfaces: logical buses (AXI, APB...) and their links", tid: "act-interfaces" },
+  { panel: "ip", icon: "package", title: "IP catalog: add / replace / upgrade IP blocks", tid: "tab-ip" },
+  { panel: "sets", icon: "checklist", title: "Selection sets: saved selections for export and edits", tid: "act-sets" }, "-",
+  { panel: "snapshots", icon: "camera", title: "Changes & snapshots: undo applied changes, browse / clean up snapshots", tid: "act-snapshots" },
+  { action: "diff", icon: "compare", title: "Compare snapshots: what changed between two builds", tid: "act-diff" },
+  { panel: "recipes", icon: "replay", title: "Recipes: saved changes to replay on a new design delivery", tid: "act-recipes" },
 ];
 
 function drag(onMove: (dx: number, dy: number) => void) {
@@ -101,7 +111,13 @@ export default function App() {
   const [searchInit, setSearchInit] = useState<{ query?: string; source: string } | null>(null);
   // "Bulk connect from here…": Pattern Search with only the source preset; the query and the selection stay the user's
   const openBulkFrom = useCallback((source: string) => { setSearchInit({ source }); setSearchOpen(true); }, []);
-  const [snaps, setSnaps] = useState<{ snapshot_id: string; created_at: string; status: string; checkpoint?: boolean; checkpoint_at?: string }[]>([]);
+  const [snaps, setSnaps] = useState<SnapRow[]>([]);
+  const [autoSnap, setAutoSnap] = useState(false);
+  useEffect(() => { api.snapshotSettings().then((s) => setAutoSnap(s.auto)).catch(() => undefined); }, []);
+  const toggleAutoSnap = (on: boolean) => { setAutoSnap(on); return api.setAutoSnapshot(on).then((s) => {
+    setAutoSnap(s.auto);
+    logOut(s.auto ? "Auto snapshot on: every applied change keeps its snapshot." : "Auto snapshot off: only Build & Check keeps a snapshot; an applied change replaces the working snapshot.");
+  }).catch((e) => { setAutoSnap(!on); setToast(e.message); }); };
   const [viewSnap, setViewSnap] = useState<string | null>(null);   // null = latest
   const [stale, setStale] = useState<string[]>([]);               // IDE sync: files edited outside the GUI
   // ---- schematic editing
@@ -122,6 +138,7 @@ export default function App() {
   // desktop app (`socbuilder app`): File > Open project / New project; plain `serve` has no /api/app endpoints
   const [appState, setAppState] = useState<AppState | null>(null);
   const [projectDlg, setProjectDlg] = useState<"open" | "new" | null>(null);
+  const [remoteDlg, setRemoteDlg] = useState(false);
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
   useEffect(() => {
     Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
@@ -239,7 +256,7 @@ export default function App() {
   }, [epoch]);
 
   const latestId = snaps.length ? snaps[snaps.length - 1].snapshot_id : null;
-  // snapshots are named by date / time; Build & Check makes checkpoints, each apply only a working snapshot (hidden unless "show all")
+  // snapshots are named by date / time; Build & Check makes checkpoints, an apply an auto snapshot (auto snapshot on) or the one working snapshot
   const [showAllSnaps, setShowAllSnaps] = useState(false);
   const snapLabel = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
     return isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
@@ -466,6 +483,7 @@ export default function App() {
           id: `menu-recent-${i}`, label: `Recent: ${r.name}`,
           run: () => { api.appOpen(r.project).then(() => window.location.reload()).catch((e) => setToast(e.message)); } })),
         "-" as const] : []),
+      { id: "menu-connect", label: "Connect to Server…", run: () => setRemoteDlg(true) }, "-",
       { id: "menu-export", label: "Export Design…", run: () => setExportOpen(true) },
       { id: "menu-filelist", label: "Generate Filelist…", run: () => setExportOpen(true) }, "-",
       { id: "menu-edit-rtl", label: "Edit RTL (open the RTL editor)…", run: showRtlPanel }] },
@@ -522,6 +540,7 @@ export default function App() {
     { id: "c-path", label: "Trace: Find connection path", run: () => openPathFinder(selection?.type === "endpoint" ? selection.path : "") },
     { id: "c-ports", label: "Design: Port map of the selected instance", hint: selectedInstance ?? "select an instance first", disabled: !selectedInstance, run: () => { if (selectedInstance) openPortMap(selectedInstance); } },
     { id: "c-changes", label: "Design: Change set", run: () => openChangeSet() },
+    { id: "c-recipes", label: "Design: Recipes (replay saved changes)", run: () => { setLeftPanel("recipes"); setLeftOpen(true); } },
     { id: "c-history", label: "Design: Applied changes (undo)", run: () => { setLeftPanel("snapshots"); setLeftOpen(true); } },
     { id: "c-left", label: "View: Toggle left dock", hint: "Ctrl+B", run: () => setLeftOpen((v) => !v) },
     { id: "c-bottom", label: "View: Toggle bottom dock", hint: "Ctrl+J", run: () => setBottomOpen((v) => !v) },
@@ -585,6 +604,7 @@ export default function App() {
       <header className="hdr2" data-testid="header">
         <div className="menubar">
           <b className="brand"><img className="brand-logo" src={logoUrl} alt="" width={18} height={18} />SoC Builder</b>
+          <RemoteBanner />
           {menus.map((m) => (
             <span className="menu" key={m.name} data-testid={`menu-${m.name.toLowerCase()}`}>
               <button className={`menubtn ${openMenu === m.name ? "open" : ""}`} data-testid={`menu-${m.name.toLowerCase()}-btn`}
@@ -607,15 +627,21 @@ export default function App() {
           <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level"><Icon name="back" size={15} /></button>
           <button className="tbtn run" data-testid="tb-build" disabled={building} onClick={build} title="Build &amp; Check"><Icon name="play" size={13} /> <span>Build &amp; Check</span></button>
           <span className="tb-info">Top <b data-testid="hdr-top">{summary.top}</b></span>
-          <span className={`pill ${summary.compile_pass ? "pass" : "fail"}`} data-testid="hdr-compile">Compile {summary.compile_pass ? "PASS" : "FAIL"}</span>
+          <span className={`pill ${summary.compile_pass ? "pass" : "fail"}`} data-testid="hdr-compile"
+                title={summary.compile_pass ? "Compile PASS: the RTL parsed and elaborated with no compiler errors. It says nothing about design checks: their findings (CONN, IF, ...) are the Issues / Problems." : "Compile FAIL: the compiler reported errors (Output tab); the model may be incomplete."}>Compile {summary.compile_pass ? "PASS" : "FAIL"}</span>
           <span className="tb-info">Snapshot
             <select data-testid="tb-snapshot" data-count={snaps.length} value={viewSnap ?? latestId ?? summary.snapshot_id} onChange={(e) => (e.target.value === "__all" ? setShowAllSnaps((v) => !v) : switchSnapshot(e.target.value))}>
               {snaps.length === 0 && <option>{summary.snapshot_id}</option>}
-              {snaps.map((sn, i) => ({ sn, i })).filter(({ sn, i }) => showAllSnaps || sn.checkpoint || i === snaps.length - 1 || sn.snapshot_id === viewSnap)
+              {snaps.map((sn, i) => ({ sn, i })).filter(({ sn, i }) => showAllSnaps || sn.kind !== "working" || i === snaps.length - 1 || sn.snapshot_id === viewSnap)
                 .map(({ sn, i }) => <option key={sn.snapshot_id} value={sn.snapshot_id} title={sn.snapshot_id}>
-                  {snapLabel(sn.checkpoint_at ?? sn.created_at)}{sn.checkpoint ? " ✓ checkpoint" : " · working"}{i === snaps.length - 1 ? " (latest)" : ""}</option>)}
-              {snaps.some((sn, i) => !sn.checkpoint && i !== snaps.length - 1) && <option value="__all">{showAllSnaps ? "▴ checkpoints only" : `▾ show all ${snaps.length} snapshots`}</option>}
+                  {snapLabel(sn.checkpoint_at ?? sn.at ?? sn.created_at)}{sn.kind === "checkpoint" ? " ✓ checkpoint" : sn.kind === "auto" ? " · auto" : " · working"}{i === snaps.length - 1 ? " (latest)" : ""}</option>)}
+              {snaps.some((sn, i) => sn.kind === "working" && i !== snaps.length - 1) && <option value="__all">{showAllSnaps ? "▴ kept snapshots only" : `▾ show all ${snaps.length} snapshots`}</option>}
             </select></span>
+          <label className="tb-info tb-autosnap" data-testid="tb-autosnap-label"
+                 title={"Auto snapshot. Off (default): only Build & Check keeps a snapshot; after an applied change the design is still recompiled, "
+                   + "but that working snapshot is replaced by the next compile. On: every applied change keeps its snapshot (browse / compare it later; "
+                   + "about one design-model copy each). Clean up old ones in the Snapshots panel."}>
+            <input type="checkbox" data-testid="tb-autosnap" checked={autoSnap} onChange={(e) => toggleAutoSnap(e.target.checked)} /> Auto snapshot</label>
           <span className="muted tb-info" title={summary.snapshot_id}>v{summary.version}</span>
           <span data-testid="hdr-project" className="tb-info">{summary.project}</span>
           <span className={`pill ${issues ? (summary.issues.error ? "fail" : "warn") : "pass"}`} data-testid="hdr-issues"
@@ -631,11 +657,10 @@ export default function App() {
       <div className="workbench" data-testid="workbench">
         {/* ------------------------------------------------------------ activity bar */}
         <aside className="activity" data-testid="activity-bar">
-          {ACTIVITY.map(([p, icon, title, tid]) => (
-            <button key={p} className={`act ${leftOpen && leftPanel === p ? "on" : ""}`} title={title} data-testid={tid} onClick={() => showLeft(p)}><Icon name={icon} size={22} /></button>))}
-          <button className="act" title="Design overview" data-testid="act-overview" onClick={openOverview}><Icon name="dashboard" size={22} /></button>
-          <button className="act" title="Compare snapshots" data-testid="act-diff" onClick={openDiff}><Icon name="diff" size={22} /></button>
-          <button className="act" title="Pattern search & bulk selection" data-testid="act-search" onClick={() => setSearchOpen(true)}><Icon name="search" size={22} /></button>
+          {ACTIVITY.map((a, i) => a === "-" ? <span key={i} className="act-sep" /> : (
+            <button key={a.tid} className={`act ${a.panel && leftOpen && leftPanel === a.panel ? "on" : ""}`} title={a.title} aria-label={a.title} data-testid={a.tid}
+                    onClick={() => a.panel ? showLeft(a.panel) : a.action === "overview" ? openOverview() : a.action === "diff" ? openDiff() : setSearchOpen(true)}>
+              <Icon name={a.icon} size={22} /></button>))}
           <span className="grow" />
           <button className="act" title="Export & filelist" data-testid="act-export" onClick={() => setExportOpen(true)}><Icon name="export" size={22} /></button>
         </aside>
@@ -644,7 +669,7 @@ export default function App() {
         {leftOpen && (
           <>
             <aside className="dock ldock" style={{ width: lw }} data-testid="left-dock">
-              <div className="dock-title">{{ explorer: "EXPLORER", hierarchy: "HIERARCHY", ip: "IP CATALOG", interfaces: "INTERFACES", sets: "SELECTION SETS", snapshots: "CHANGES & SNAPSHOTS" }[leftPanel]}
+              <div className="dock-title">{{ explorer: "EXPLORER", hierarchy: "HIERARCHY", ip: "IP CATALOG", interfaces: "INTERFACES", sets: "SELECTION SETS", snapshots: "CHANGES & SNAPSHOTS", recipes: "RECIPES" }[leftPanel]}
                 <button className="dock-x" title="Close" onClick={() => setLeftOpen(false)}>‹</button></div>
               <div className="dock-body">
                 {leftPanel === "explorer" && <ExplorerPanel onOpenFile={onOpenFile} active={activeFile} runEdit={runEdit} onBuild={build} readOnly={viewingOld} />}
@@ -653,7 +678,10 @@ export default function App() {
                 {leftPanel === "interfaces" && <InterfacesPanel onSelect={(p) => { setSelection({ type: "endpoint", path: p }); setRightTab("connectivity"); setRightOpen(true); }} />}
                 {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)} />}
                 {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} />}
-                {leftPanel === "snapshots" && <SnapshotsPanel snaps={snaps} current={summary.snapshot_id} latest={latestId} onSwitch={switchSnapshot} />}
+                {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld}
+                  onLoadOps={(ops) => { setQueue((q) => [...q, ...ops]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); }} />}
+                {leftPanel === "snapshots" && <SnapshotsPanel snaps={snaps} current={summary.snapshot_id} latest={latestId} onSwitch={switchSnapshot}
+                  autoSnap={autoSnap} onAutoSnap={toggleAutoSnap} onCleaned={(n, msg) => { logOut(msg); setToast(msg); if (n) onApplied(); }} />}
               </div>
             </aside>
             <div className="splitv" title="Drag to resize" onMouseDown={(e) => { const w0 = lw; drag((dx) => setLw(Math.max(200, Math.min(560, w0 + dx))))(e); }} />
@@ -774,6 +802,7 @@ export default function App() {
       {toast && <div className="toast" data-testid="toast" onClick={() => setToast(null)}>{toast}</div>}
       {projectDlg && appState && <ProjectDialog mode={projectDlg} state={appState} onClose={() => setProjectDlg(null)}
         onOpened={() => window.location.reload()} />}
+      {remoteDlg && <RemoteDialog onClose={() => setRemoteDlg(false)} />}
       {dialog && <DesignDialog kind={dialog.kind} instance={dialog.instance} onClose={() => setDialog(null)} onApplied={onApplied} />}
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}
         onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}

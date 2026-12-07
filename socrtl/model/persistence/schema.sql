@@ -383,4 +383,10 @@ CREATE TABLE IF NOT EXISTS artifacts (
     PRIMARY KEY (kind, name)
 );
 
+-- Snapshots being discarded (cleanup / a superseded working snapshot). A snapshot is never modified; the delete
+-- triggers let a WHOLE snapshot go only while its id is listed here, inside SnapshotStore.discard's transaction.
+CREATE TABLE IF NOT EXISTS snapshot_discards (
+    snapshot_id TEXT PRIMARY KEY
+);
+
 PRAGMA user_version = 8;

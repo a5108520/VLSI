@@ -10,6 +10,8 @@ const project4 = process.env.E2E_PROJECT4 ?? "";
 const shot = (page: Page, n: string) => page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/${n}.png` });
 
 test.describe.configure({ mode: "serial" });
+// these tests count one snapshot per applied change: that is auto snapshot ON (the default keeps one working snapshot)
+test.beforeAll(async ({ request }) => { await request.post(`${url}api/snapshots/settings`, { data: { auto: true } }); });
 
 test("pattern search: hierarchy groups, shared statement, partial selection is flagged and expanded only on request", async ({ page }) => {
   await page.goto(url);

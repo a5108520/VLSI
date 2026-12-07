@@ -16,6 +16,7 @@ const port7 = Number(process.env.E2E_PORT7 ?? 8793);   // fresh soc_v1 for the s
 const port8 = Number(process.env.E2E_PORT8 ?? 8792);   // fresh soc_v1 for the restructure test, only when E2E_DB8 is set
 const port9 = Number(process.env.E2E_PORT9 ?? 8791);   // fresh soc_v1 for the problems / waivers test, only when E2E_DB9 is set
 const port10 = Number(process.env.E2E_PORT10 ?? 8790); // fresh soc_v1 for the workspace (Explorer) test, only when E2E_DB10 is set
+const port11 = Number(process.env.E2E_PORT11 ?? 8789); // fresh soc_v1 for the recipes test (it applies changes), only when E2E_DB11 is set
 const server = (p: number, db: string | undefined, project?: string, catalog?: string) => ({
   command: `"${process.env.E2E_PYTHON}" -m socrtl.apps.cli.main serve --port ${p} --db "${db}"${project ? ` --project "${project}"` : ""}${catalog ? ` --catalog "${catalog}"` : ""}`,
   url: `http://127.0.0.1:${p}/api/health`,
@@ -43,5 +44,6 @@ export default defineConfig({
     ...(process.env.E2E_DB7 ? [server(port7, process.env.E2E_DB7, process.env.E2E_PROJECT7)] : []),
     ...(process.env.E2E_DB8 ? [server(port8, process.env.E2E_DB8, process.env.E2E_PROJECT8)] : []),
     ...(process.env.E2E_DB9 ? [server(port9, process.env.E2E_DB9, process.env.E2E_PROJECT9)] : []),
-    ...(process.env.E2E_DB10 ? [server(port10, process.env.E2E_DB10, process.env.E2E_PROJECT10)] : [])],
+    ...(process.env.E2E_DB10 ? [server(port10, process.env.E2E_DB10, process.env.E2E_PROJECT10)] : []),
+    ...(process.env.E2E_DB11 ? [server(port11, process.env.E2E_DB11, process.env.E2E_PROJECT11)] : [])],
 });

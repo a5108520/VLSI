@@ -69,11 +69,37 @@ describe("highlightFromTrace", () => {
   it("highlights owner nodes and only the edges that carry traced endpoints", () => {
     const h = highlightFromTrace(graph, trace);
     expect([...h.nodes].sort()).toEqual(["top.a.g[0].u2", "top.a.u1"]);
-    expect([...h.edges]).toEqual(["top.a.u1>top.a.g[0].u2"]);
+    expect([...h.edges]).toEqual(["top.a.u1>top.a.g[0].u2"]);   // g[1] on the path = the folded g[0] drawing
+    expect([...h.signals]).toEqual(["top.a.u1.q>top.a.g[0].u2.d"]);
+  });
+  it("a path along a fanned-out net lights only its own wire, not the bundle's other signals or the net's other loads", () => {
+    const g: SchGraph = {
+      scope: "top", truncated: false, max_nodes: 500, notes: [],
+      nodes: [node("top.u_many"), node("top.u_x"), node(BOUNDARY, "boundary")] as never,
+      edges: [{
+        id: "b>many", source: BOUNDARY, target: "top.u_many", label: "", signal_count: 3, kind: "wire", issue: null, width: 1,
+        bidirectional: false, interfaces: [], signals: [
+          { name: "top.clk_sys", width: 1, driver: "top.clk_sys", load: "top.u_many.clk" },
+          { name: "top.clk_sys", width: 1, driver: "top.clk_sys", load: "top.u_many.clk_dbg" },   // same net, other pin
+          { name: "top.rst", width: 1, driver: "top.rst", load: "top.u_many.rst" }],
+      }, {
+        id: "b>x", source: BOUNDARY, target: "top.u_x", label: "", signal_count: 1, kind: "wire", issue: null, width: 1,
+        bidirectional: false, interfaces: [], signals: [{ name: "top.clk_sys", width: 1, driver: "top.clk_sys", load: "top.u_x.clk" }],
+      }],
+    };
+    const path = { root: "top.clk_sys", direction: "path", mode: "", max_depth: 0, max_nodes: 0, truncated: false, groups: [], notes: [],
+      edges: [], nodes: [
+        { endpoint_id: "1", path: "top.clk_sys", kind: "PORT", instance_path: "top", width: 1, depth: 0, direction: "root" },
+        { endpoint_id: "2", path: "top.u_many.clk", kind: "PORT", instance_path: "top.u_many", width: 1, depth: 1, direction: "loads" }],
+    } as TraceResult;
+    const h = highlightFromTrace(g, path);
+    expect([...h.edges]).toEqual(["b>many"]);
+    expect([...h.signals]).toEqual(["top.clk_sys>top.u_many.clk"]);
+    expect(h.pins.has("top.clk_sys") && h.pins.has("top.u_many.clk") && !h.pins.has("top.rst")).toBe(true);
   });
   it("no trace, no highlight", () => {
     const h = highlightFromTrace(graph, null);
-    expect(h.nodes.size + h.edges.size).toBe(0);
+    expect(h.nodes.size + h.edges.size + h.signals.size + h.pins.size).toBe(0);
   });
 });
 

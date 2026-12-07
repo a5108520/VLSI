@@ -50,11 +50,25 @@ my_soc/
 Already have a simulator list? `socbuilder project init sim.f --top soc_top` writes a `project.yaml` that
 *references* it (nothing is copied). Work from the project folder: the database goes to `./.socrtl`.
 
+**Variables** (`$VAR`, `${VAR}`, `$(VAR)`) are expanded in filelists and in the paths of `project.yaml` (`files`, `filelist`,
+`include_dirs`, `library_dirs`, `library_files`, VHDL libraries). They come from the environment; `env:` in `project.yaml` gives
+defaults for the ones the environment does not set - needed for the desktop app, which does not inherit a shell's variables:
+
+```yaml
+env:
+  IP_ROOT: /proj/ip                 # a set environment variable wins over this default
+  GPUBASE: ${IP_ROOT}/gpu/v3        # may use variables defined before it; relative = from the project folder
+sources:
+  - {language: systemverilog, filelist: filelists/rtl.f}      # rtl.f: ${GPUBASE}/rtl/gpu_top.sv
+include_dirs: ["${GPUBASE}/inc"]    # quote ${...} inside [ ] (YAML flow lists)
+```
+A variable set nowhere is an error naming it and how to define it.
+
 **Filelists** (`filelist:` in a `sources` group) are VCS / xrun / Questa style:
 
 | In the `.f` | Meaning |
 |---|---|
-| `file.sv`, `"dir with space/f.sv"`, `$VAR/f.sv` | sources (env vars expanded; undefined = error) |
+| `file.sv`, `"dir with space/f.sv"`, `$VAR/f.sv`, `${GPUBASE}/rtl/a.sv`, `$(VAR)/b.sv` | sources (variables expanded, see below; undefined = error) |
 | `+incdir+a+b`, `-incdir a`, `-I a` | include directories |
 | `+define+A=1+B`, `-define A=1`, `-D A=1` | defines |
 | `-f other.f` / `-F other.f` | nested list; relative paths from the project root / from that list |
@@ -89,6 +103,33 @@ SQLite locking is unreliable on NFS/SMB: if you see "database is locked", set `S
 local disk (e.g. `/tmp/$USER/design.db`). WAL is intentionally off. `latest` snapshot = what the last
 compile produced, even when it reused an older snapshot.
 
+### Snapshots: what is kept, and cleaning up
+
+Each snapshot is a complete copy of the compiled design model (about 19 MB for the 244-instance showcase SoC; it grows with
+the design). Kinds:
+
+| Kind | Made by | Kept? |
+|---|---|---|
+| **checkpoint** | GUI *Build & Check*, `socbuilder compile`, opening a project in the desktop app, the end of a recipe run (the first build is the baseline) | yes, until a cleanup with `--checkpoints` |
+| **auto** | an applied change (apply, revert, recipe step) while **auto snapshot** is on | yes, until a cleanup |
+| **working** | an applied change while auto snapshot is off (default) | no: the next compile discards it (at most one exists) |
+
+The design is still recompiled after every applied change (the views must follow the files), but by default only Build &
+Check adds a snapshot that stays. Turn **Auto snapshot** on (toolbar check box, Snapshots panel, `socbuilder snapshots auto on`,
+stored in the database) to keep every applied change for browsing / comparing later.
+
+Cleanup: `socbuilder snapshots clean` lists what would go (working and auto snapshots); `--yes` removes them and compacts the
+file (VACUUM; `--no-compact` skips it: the space is then reused by later snapshots but the file does not shrink). Options:
+`--keep-last N` (keep the N newest candidates), `--older-than DAYS`, `--keep-auto`, `--checkpoints` (checkpoints too). Never
+removed: the latest snapshot, the first build, and any snapshot a selection set / export plan refers to.
+`socbuilder snapshots clean ID [ID...] --yes` removes exactly the snapshots you name (any kind, checkpoints too; refused with
+the reason if one of them is protected; the rule options are then ignored). In the GUI: **Snapshots** panel → *Clean up…*:
+every removable snapshot gets a tick box (protected ones a disabled box saying why); the options pre-tick what they would
+pick, *Select all removable* / *Select none*, tick or untick any rows (multiple selection), then *Remove N selected and compact*. `socbuilder snapshots` lists each snapshot with
+its kind, estimated size and why it is kept. A snapshot is removed whole or not at all; its content is never modified (the
+delete triggers allow only this path). Replaying an old change set (`socbuilder replay`) needs its base snapshot: keep it as a
+checkpoint or auto snapshot if you need that.
+
 ## Showcase SoC (`showcase_soc`): every feature in one design
 
 `socrtl/tests/regression_designs/showcase_soc` is ONE SoC with all the demo scenarios (244 instances, 34 definitions, compiles in ~25 s).
@@ -100,7 +141,7 @@ The smaller designs it is assembled from stay unchanged as regression fixtures (
 | `soc_v1` (CPU, GPU cluster, NoC, SMMU, DDR; 4 generate copies) | `soc_top.u_cpu`, `u_cluster`, `u_noc`, ... | schematic editing, restructuring (Ctrl+G, drag & drop, Ungroup), path finder, port map, IP add / replace |
 | deep `rs` fan-out | 4 x `...u_gpu.g_gpc[*].u_gpc.rs`, `...u_accel.u_pwr0/1.rs` | add top port `rs`, then *Bulk connect from here…* (steps below) |
 | AXI / APB subsystem | `soc_top.u_axi` | Interfaces panel, interface edges, compatibility table, IF findings |
-| mixed VHDL + SystemVerilog | `soc_top.u_mixed` (VHDL `uart_tx`, `fifo_sync`, `mux4`) | language markers, VHDL ports in the schematic, defects to triage |
+| mixed VHDL + SystemVerilog | `soc_top.u_mixed` (VHDL `uart_tx`, `fifo_sync`, `mux4`) | `VHDL` tags, the VHDL insides elaborated under the SV instances (trace into `u_fifo`), defects to triage |
 | 100-core array | `soc_top.u_many` | big-scope layout: wrapping, net flags for `clk` / `rst_n` / `cfg_i` / `scan_en`, level of detail |
 | 10-level always-on branch | `soc_top.u_aon.u_pmu.u_pwr_seq.u_dom_ctl.u_isl.g_bank[1].u_sw_bank.u_sw_grp.u_sw_cell.u_rst_sync.u_ff` (and `g_bank[0]`) | deep hierarchy: tree, breadcrumbs, drilling down, a 10-hop path, an open `wake_i` at the bottom of each bank |
 | findings from every part | Problems | 28 findings: 16 errors, 7 warnings, 5 notes (CONN001 / 003 / 005 / 007, IF004...) |
@@ -138,7 +179,7 @@ socbuilder serve                                   # GUI: http://127.0.0.1:8765/
 ```
 
 `socrtl/tests/unit/test_acceptance_soc.py` is the same story in 30 asserted steps. On a remote host
-tunnel the GUI: `ssh -L 8765:127.0.0.1:8765 host`.
+tunnel the GUI: `ssh -L 8765:127.0.0.1:8765 host`, or use **File > Connect to Server** ([Remote Linux server](#remote-linux-server-file--connect-to-server)).
 
 ### Deep fan-out demo (`soc_v1_rs`): one top port to many dangling deep inputs
 
@@ -182,8 +223,9 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 
 | Command | What it does |
 |---|---|
-| `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot (exit 1 on errors) |
-| `snapshots` | list recorded snapshots |
+| `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors) |
+| `snapshots [--no-sizes]` | list snapshots: kind (checkpoint / auto / working), estimated size, why one is kept; database size, auto snapshot on/off |
+| `snapshots clean [ID...] [--yes] [--keep-last N] [--older-than DAYS] [--keep-auto] [--checkpoints] [--no-compact]`, `snapshots auto [on\|off]` | [remove old snapshots](#snapshots-what-is-kept-and-cleaning-up): the ids given, or by rule (dry run without `--yes`; then VACUUM); keep a snapshot of every applied change or not |
 | `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window]` | desktop mode: compiles if needed (database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`), serves on a free local port and opens an Edge / Chrome app window; closing it stops the server; no argument = the last project |
 | `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
@@ -206,6 +248,8 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `edit convert-named --instance I` | rewrite positional, `.name` and `.*` connections as explicit `.port(expr)`; connectivity proven unchanged |
 | `edit extract-filelist --source S ... --filelist filelists/new.f` | restructure a `.f`: move adjacent sources into a NEW nested filelist (`-f` in their place); minimal patch, effective build compared by validation (EXPORT acceptance test 6) |
 | `edit set-parameter` | one instance parameter override, with hierarchy/connectivity delta |
+| `recipe save NAME CHANGES... [-d TEXT] [--var K=V]`, `recipe list`, `recipe show NAME`, `recipe delete NAME` | save applied change sets as a re-playable [recipe](#recipes-replay-saved-changes-on-a-new-design-delivery) (`recipes/NAME.yaml`) |
+| `recipe run NAME [--yes] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails) |
 | `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
@@ -258,7 +302,7 @@ Every check explains itself: **what** it detects, **why** it matters and **how t
 **Waivers** record findings that were reviewed and accepted, with the reason, in `waivers.yaml` next to `project.yaml`
 (or `--waivers FILE` / `$SOCBUILDER_WAIVERS`). They are applied whenever findings are shown and never stored in a snapshot, so
 snapshots stay immutable and a new waiver needs no recompile. A waived finding no longer fails `socbuilder check` (CI) and no
-longer colours the hierarchy / schematic, but it stays listable (`--show-waived`, the *waived* toggle in Problems) with its reason.
+longer colours the hierarchy / schematic, but it stays listable (`--show-waived`, the *show waived* toggle in Problems) with its reason.
 
 ```yaml
 waivers:
@@ -272,8 +316,12 @@ waivers:
 
 Waivers that match nothing any more are reported as **stale** (CLI footer, a Problems banner, the report), expired ones are not
 applied, and a malformed file is refused with the line at fault (`check` exits 2; the GUI shows the error and ignores the file) -
-never silently. `socbuilder waive` and the GUI *Waive…* button append to the file after validating the entry and checking that it
-covers at least one finding of the snapshot.
+never silently. `socbuilder waive` and the GUI *Waive…* append to the file after validating the entry and checking that it
+covers at least one finding of the snapshot that is not already waived (a duplicate is refused with "already waived").
+In the GUI: hover a row in Problems and press its **Waive…** button, right-click a row → *Waive…*, or select it and use *Waive…* in
+the details pane; choose the scope (this finding / every CHECK in an instance and below / every CHECK in the design), give the
+reason (Enter submits). A confirmation names the file; *show waived (N)* lists waived findings with their reason. When waiving is not
+possible the buttons are disabled and say why (older snapshot, no project file, malformed waivers file).
 
 **Reports**: `socbuilder check --format html --out report.html` (or *Report* in the Problems bar, `GET /api/report?format=html`)
 writes ONE self-contained HTML file: totals, a summary per check with the explanation, then every finding with its location,
@@ -332,6 +380,9 @@ The schematic stays responsive on large designs. Measured with a generated SoC o
 Pins view of hundreds of instances still works but is heavy; the banner suggests the grouped view, a pin filter or drilling in.
 
 ## GUI (`socbuilder serve`)
+
+Header: **Compile PASS / FAIL** is the compiler result only (the RTL parsed and elaborated without compiler errors); design-check
+findings (CONN, IF, ...) are counted separately in **Issues: N** and listed in Problems, so a design can be Compile PASS with errors.
 
 Hierarchy tree with search and issue badges; trace; issues that jump to the RTL (Monaco, bundled
 locally, no CDN). The schematic has two views (toolbar **Grouped | Pins**):
@@ -414,10 +465,12 @@ Properties panel buttons *Replace IP…*, *Remove…*, *Parameters…*):
 (compile/elaboration errors block it; new findings are reported), shows the diff and the hierarchy/findings delta, and writes only on Apply
 (operation `edit_file`). **IDE sync**: files edited outside the GUI are detected (`GET /api/stale`, polled) and a banner offers Build & Check.
 **Snapshot switcher** (toolbar): browse any earlier snapshot read-only; edits are disabled until you return to the latest.
-Snapshots are listed by date and time (`2026-12-04 11:22:48 ✓ checkpoint`). **Build & Check** makes a *checkpoint*
-(`POST /api/recompile` with `{"checkpoint": true}`; the first compile is one too); the rebuild after each apply is only a *working*
-snapshot, hidden from the list except for the latest (*show all N snapshots* lists them all). Snapshot ids stay content hashes
-(immutable, shown in the tooltip and the Snapshots panel); `GET /api/snapshots` returns `checkpoint` / `checkpoint_at`.
+Snapshots are listed by date and time (`2026-12-04 11:22:48 ✓ checkpoint`, `· auto`, `· working`). **Build & Check** makes a
+*checkpoint* (`POST /api/recompile` with `{"checkpoint": true}`; the first compile is one too). The rebuild after an applied change
+is an *auto* snapshot when the toolbar **Auto snapshot** box is ticked, otherwise the one *working* snapshot, replaced by the next
+compile ([what is kept](#snapshots-what-is-kept-and-cleaning-up)). The **Snapshots** panel shows each one's kind and estimated
+size, the database size, the auto snapshot switch and *Clean up…*. Snapshot ids stay content hashes (shown in the tooltip and
+the panel); `GET /api/snapshots` returns `kind`, `checkpoint_at`, `protected`.
 **RTL editor, VS Code-like**: every Monaco editor command (Ctrl+Shift+Enter / Ctrl+Enter insert a line above / below, Alt+Up/Down move
 lines, Shift+Alt+Up/Down copy them, Ctrl+/ comment, Ctrl+D next match, Ctrl+Shift+K delete line, Ctrl+F / Ctrl+H, folding, bracket
 matching, Alt+click multi-cursor). Completion while typing (`wir` → Tab → `wire`): keywords, snippets (`always_ff`, `module`, `process`,
@@ -433,9 +486,11 @@ module, instance or port is refused with the reason. Navigation is disabled whil
 **Theme** (toolbar / View menu): dark (default) or light, remembered. The RTL editor (Monaco, ~2 MB) is loaded only when the RTL source tab is first opened, so the first screen loads lighter.
 **Workbench** (VS Code style; every panel reads the real backend):
 
-* *Activity bar* switches the *left dock*: **Explorer** (the project folder, see *Workspace* below), **Hierarchy**,
-  **IP catalog**, **Interfaces**, **Selection sets** (export sets and saved search selections), **Snapshots**; the magnifier opens Pattern Search,
-  the last button the export workspace.
+* *Activity bar*, top to bottom in the order of the work (separators between the groups; hover = what each does):
+  **Design overview** (chip) | **Hierarchy** (tree), **Explorer** (the project folder, see *Workspace* below), **Pattern search**
+  (magnifier) | **Interfaces** (bus), **IP catalog** (package), **Selection sets** (export sets and saved search selections) |
+  **Changes & snapshots** (camera), **Compare snapshots**, **Recipes**; at the bottom the export workspace. The panel entries switch the
+  *left dock*; Design overview, Compare snapshots and Pattern search open a tab / dialog.
 * *Editor area*: tabs for the Schematic, any number of RTL files, the Trace and the Connection composer; tabs close with ×; **Split editor**
   (button at the right of the tab strip, or View → Split editor) shows a second group.
 * **Trace schematic**: the Trace tab draws the trace as a temporary schematic next to the table (*Schematic + table* / *Schematic* /
@@ -468,7 +523,11 @@ module, instance or port is refused with the reason. Navigation is disabled whil
 * **Port map** (Properties → *Port map*, Go menu): every port of an instance with direction, width, what it is connected to, driver / load
   counts and a status (unconnected / unloaded / partially driven); filter, sort, export CSV, trace any row, click to inspect.
 * **Path finder** (Trace → *Find connection path*, Properties → *Path to…*): the shortest chain of connections between two ports / nets
-  across the hierarchy, hop by hop with bit ranges, highlighted on the schematic (`GET /api/path`). Either side may be a glob or regex
+  across the hierarchy, hop by hop with bit ranges (a **hop** = one connection step: a port binding, an assign or a pass through
+  logic; the Trace table's *Hops* column counts the same, including pass-through levels hidden in the collapsed view).
+  *Highlight on schematic* lights exactly the path: the blocks it crosses, the port terminals and instance pins on it, and in the
+  Pins view only its own wire - not the other signals bundled with it, nor the other loads of a fanned-out net (a clock to
+  many blocks); in the Grouped view the bundle that carries it (`GET /api/path`). Either side may be a glob or regex
   (`soc_top.u_cpu.m_*` → `soc_top.u_noc.**`): every matching pair is searched, the paths are listed shortest first with the count of pairs
   that are not connected, and clicking one shows its hops (`GET /api/paths`).
 * **Compare snapshots** (activity bar / View menu): what changed between two builds - instances, modules, ports, connections, parameters,
@@ -539,14 +598,14 @@ The built bundle is committed (`socrtl/apps/api/static`); Node is only needed to
 
 ## REST API (OpenAPI at `/docs`)
 
-Read: `/api/health`, `/api/snapshots`, `/api/summary`, `hierarchy`, `children`, `instance`, `endpoint`, `graph`, `trace`, `drivers`,
+Read: `/api/health`, `/api/snapshots`, `GET /api/snapshots/usage` (database size, per-snapshot estimate), `GET /api/snapshots/settings`, `POST /api/snapshots/settings` (`auto`), `POST /api/snapshots/clean` (`snapshot_ids` = exactly these, or the rules `keep_last`, `older_than_days`, `keep_auto`, `include_checkpoints`; `dry_run` = true by default, `compact`), `/api/summary`, `hierarchy`, `children`, `instance`, `endpoint`, `graph`, `trace`, `drivers`,
 `loads`, `path` (patterns: every matching pair), `paths`, `source`, `file`, `findings` (each with `waived` / `waiver`; `?waived=false` = active only),
 `checks` (what / why / how to fix), `waivers` (GET: entries, findings covered, stale / expired, file error; POST: add one, reason required),
 `report?format=html|csv|json` (download), `interfaces`, `interface_links`, `references`, `ip`,
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
 stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`;
 VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `GET /api/edit/plans/{id}/override` (can it be applied after review, and the blockers), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
-`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion). Sets and plans live in the design database (schema v8, table `artifacts`).
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), recipes: `GET /api/recipes`, `GET /api/recipes/{name}`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/check` (`url`), `GET /api/remote/tunnels`, `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`. Sets and plans live in the design database (schema v8, table `artifacts`).
 
 ## Export and selected-block filelists
 
@@ -630,10 +689,15 @@ so every VHDL compile / dependency scan runs in its own worker process.
   The worker command is used for every VHDL compile and dependency scan; `socbuilder doctor` tests it with a real compile. There is no
   VHDL fallback without GHDL: VHDL is never parsed by hand, so without a working libghdl a VHDL project fails with `frontend 'ghdl'
   unavailable` (and SystemVerilog projects are unaffected).
-* **Mixed language**: with a **SystemVerilog top**, VHDL entities are ports-only black boxes (BLACKBOX definitions of language vhdl;
-  generics become parameters with their defaults); their ports and connections are real, their internals are not elaborated into the
-  SV hierarchy (finding CONN010 says so). With a **VHDL top** the SystemVerilog sources are NOT elaborated under it (warning); instances
-  of SV modules are black boxes.
+* **Mixed language: one elaborated design across the boundary.** With a **SystemVerilog top**, Slang first sees each VHDL entity
+  as a ports-only declaration (from GHDL's analysis); then GHDL elaborates every VHDL entity that an SV instance uses **at that
+  instance's path with its generics** (SV literals such as `32'sd8` are handed over), and the whole VHDL hierarchy (signals,
+  processes, sub-entities) is merged under the SV instance: trace, schematic, checks (CONN001-003, ...) and `driver:` search go
+  inside the VHDL. With a **VHDL top**, Slang elaborates every SV module that a VHDL instance uses as a top with the instance's
+  generics as parameter overrides (integers / booleans) and the result is re-rooted at the VHDL instance's path. When the other
+  compiler cannot elaborate one (an entity without architecture, a non-integer generic, a compile error), it stays a BLACKBOX
+  (ports only, CONN010) and the build warning `mixed-vhdl-not-elaborated` / `mixed-sv-not-elaborated` says why. A VHDL entity
+  under an SV module under a VHDL top (three levels of alternation) is not descended into.
 * **Demo designs** (`socrtl/tests/language_corpus/`): `mixed_soc` = SV top (`msoc_top`) with VHDL `uart_tx` / `fifo_sync` / `mux4`, a VHDL package, an SV generate array of 4 lanes and deliberate defects (open VHDL input, 4 bits into an 8-bit VHDL port, an undriven SV net); `mixed_vhdl_led` = VHDL top with a generate of `uart_tx` and an SV module; `vhdl_soc` = pure VHDL (packages, generics, `for` / `if` generate, case process). Try `socrtl compile socrtl/tests/language_corpus/mixed_soc/project.yaml` then `socrtl check`.
 * **Editing**: semantic edits (add/remove port, connect, ...) refuse VHDL definitions (no syntax anchors; "only SystemVerilog modules
   can be edited"). A text edit of a `.vhd` file (`edit_file`, RTL editor) is validated by recompiling with GHDL like any other file.
@@ -646,6 +710,57 @@ so every VHDL compile / dependency scan runs in its own worker process.
 Export: boundary actions `KEEP_INTERFACE` / `BLACKBOX_BOUNDARY`; source-template (generate) based export; closure edges for macros, types and configurations; manifest restructuring other than `edit extract-filelist` (merge / flatten / move between filelists, project.yaml sources, conditionals, non-default libraries). VHDL features listed in the VHDL section; filelist options that change parsing beyond the table above (`+libext`/`-y` are supported; `-y` on VHDL is not); interface ports; promotion to output destinations or through generate scopes (a module with other instances on the route needs `shared_tie`); `add-ip` for IPs with include dirs/defines
 or two new-source IPs in one plan; same-module `replace-ip` while another instance uses the module;
 `remove-ip` of generate/array instances; positional `set-parameter`; flattening modules with logic of their own; conditional (parameter / generate-if) mapping of shared templates. Not in the GUI: stored export plans. Full list: [docs/SOC_BUILDER.md](docs/SOC_BUILDER.md).
+
+## Remote Linux server (File > Connect to Server)
+
+The design stays on the Linux server; a SoC Builder server runs there and this window shows its GUI. On the server:
+`socbuilder serve --project project.yaml --port 8765` (it listens on 127.0.0.1 there only). Then, in the local app,
+**File > Connect to Server…**:
+
+* **SSH tunnel**: user, host, remote port (default 8765), local port (default: a free one). The app runs
+  `ssh -N -L <local>:127.0.0.1:<remote port> user@host` and waits until a SoC Builder server answers through it.
+  Login must be key-based (no password prompt: `ssh-keygen`, then `ssh-copy-id user@host`; on refusal the message says so).
+  New host keys are accepted on first use (`StrictHostKeyChecking=accept-new`). Optional **remote command**, run in the same
+  ssh session, e.g. `cd /proj/my_soc && socbuilder serve --project project.yaml --port 8765`: the server then runs only while
+  the tunnel is open. Needs `ssh` on PATH (built into Windows 10/11).
+* **URL**: a server you can already reach (a tunnel opened in a terminal, VS Code port forwarding, a reachable host).
+  *Check* shows its version, project and top; a version different from the local one is flagged.
+* *Open remote design* switches this window to the remote GUI; a **remote: host** badge in the menu bar has
+  **← back to local**. The dialog lists the tunnels this app opened (Open / Close) and recent servers (stored in the browser).
+  Tunnels close when the local app exits.
+* Starting ssh and probing URLs are refused (403) for any browser not on this machine.
+
+## Recipes: replay saved changes on a new design delivery
+
+A **recipe** is a list of steps; each step is the semantic operations of one change set (connect, move_instances,
+add_port, bulk_connect, ...), never a text patch. Make a restructuring once, save it, and replay it each time a new version of
+the original design is delivered: every step is re-planned on the CURRENT design, validated in a temporary copy like any edit,
+and applied only when it validates - so it survives unrelated changes in the new delivery.
+
+```yaml
+# recipes/hook_dft.yaml (next to project.yaml; reviewable, versionable)
+name: hook_dft
+description: scan_mode to the GPU
+variables: {SRC: soc_top.scan_mode}          # defaults; ${SRC} in any string of the operations, overridable per run
+steps:
+  - title: connect scan_mode
+    operations:
+      - {operation: connect, source: "${SRC}", destination: soc_top.u_cluster.u_accel.u_gpu.scan_mode, strategy: PROMOTE_THROUGH_PORTS}
+```
+
+* **Save**: GUI **Recipes** panel (activity bar) → *New recipe from History…* (tick applied changes, oldest first: one step each),
+  or *Save as recipe…* in the Change set (the queued operations as one step); CLI `socbuilder recipe save NAME changes/<id> ...`.
+  Edit the YAML afterwards to turn fixed names into `${VARIABLES}`.
+* **Replay**: open the recipe in the panel (its steps, the operations of each, the variables - required ones must be filled)
+  → *Dry run* (plans and validates the first step, writes nothing; later steps need the earlier ones applied) or *Run (apply)*:
+  each validated step is applied and the design rebuilt before the next; the run ends with a Build & Check checkpoint.
+  CLI `socbuilder recipe run NAME --yes`.
+* **Per-step status**: APPLIED, VALIDATED (dry run), ALREADY_DONE (the engine says the result is already there, e.g. "already
+  exists" - skipped), REJECTED (the plan is refused on this design; the reason says what changed), FAILED (validation failed),
+  ERROR (cannot be planned), SKIPPED (after a stop). A refused / failing step stops the run unless *continue on error*.
+* **Fix and continue**: *→ Change set* puts a step's operations into the Change set to adjust and apply by hand; then
+  *continue from step N* / *skip it* (or `--from-step N`). Every applied step is an ordinary change set: History, Revert.
+* A replay proves structure and connectivity like every edit, NOT functional equivalence.
 
 ## Releases
 
@@ -668,7 +783,7 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 | `services/project_service` | YAML manifest + JSON Schema, `.f` filelists, defines, includes, top, params; `workspace.py` (Explorer listing, new folder / file outside the build) | done |
 | `frontends/base` | `HdlFrontend` ABC, request DTO, plain-data export DTOs | done |
 | `frontends/slang` | Slang adapter, the **only** module importing `pyslang` | done |
-| `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, mixed-language black boxes; `runtime.py` preloads the GNAT runtime (`SOCRTL_GHDL_LIBS`) | done (see VHDL section) |
+| `frontends/ghdl` | GHDL adapter (libghdl), the **only** module importing `pyGHDL`; VHDL hierarchy, connectivity, VHDL elaborated at SV instance paths (`graft`), black-box stubs for Slang; `runtime.py` preloads the GNAT runtime (`SOCRTL_GHDL_LIBS`) | done (see VHDL section) |
 | `model/schema` | Pydantic entities, enums, deterministic ID helpers | done |
 | `model/normalizer` | raw export -> `DesignModel` (IDs, regions, origin policy, integrity) | done |
 | `model/persistence` | SQLite schema, immutable snapshot store | done |
@@ -689,11 +804,14 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 * **IDs are semantic paths**, not row ids or hashes of absolute paths: `def:sv:work:gpu_top/port:clk`,
   `inst:gpu_top.u_gpc0/conn:rst_n`, `file:rtl/gpu_top.sv`. A snapshot built from a temp copy of the
   workspace gets the same IDs (tested). Source regions are keyed by offsets and are per-snapshot.
-* **Snapshot ID = hash of (tool version, frontend versions, resolved config, file content hashes)**.
-  Identical inputs reuse the stored snapshot; any change yields a new one.
+* **Snapshot ID = hash of (tool version, code fingerprint, frontend versions, resolved config, file content hashes)**.
+  Identical inputs reuse the stored snapshot; any change yields a new one. The code fingerprint (`socrtl/buildinfo.py`: the
+  package's Python / SQL / schema files) makes a tool update under the same version rebuild instead of reusing a snapshot
+  made by the older code (its findings would come back for unchanged design files).
 * **Immutability is enforced by SQLite triggers**, not convention: UPDATE/DELETE are rejected on every
   table, INSERT into a sealed snapshot is rejected, a snapshot is sealed in the same transaction that
-  fills it (tested).
+  fills it (tested). The one exception is removing a WHOLE snapshot (cleanup, a superseded working
+  snapshot) through `SnapshotStore.discard`, which lists it in `snapshot_discards` inside its transaction.
 * **Failed compiles are recorded** as `status=failed` snapshots with located diagnostics and *no partial
   model*. Exit code 1.
 * **Edit eligibility** (`SourceMap.check_editable`) returns reason codes: `ORIGIN_NOT_DIRECT:*`,

@@ -74,7 +74,8 @@ def _expand(token: str, where: str, env: dict[str, str]) -> str:
     def sub(m: re.Match[str]) -> str:
         name = next(g for g in m.groups() if g)
         if name not in env:
-            raise ProjectError(f"{where}: environment variable '{name}' is not set")
+            raise ProjectError(f"{where}: environment variable '{name}' is not set "
+                               f"(set it in the environment, or give a default in project.yaml: env: {{{name}: <path>}})")
         return env[name]
 
     return _ENV.sub(sub, token)

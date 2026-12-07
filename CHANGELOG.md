@@ -32,6 +32,49 @@ First calendar release (previously 0.6.0).
 **Look**
 - Application logo (title bar, favicon / app window, Windows shortcut icon `socrtl/assets/socbuilder.ico`).
 
+- The Compile PASS / FAIL badge explains (tooltip) that it is the compiler result, not the design checks.
+
+**GUI**
+- Fix: *Highlight on schematic* (path finder / trace) lit every wire of a bundle and every port terminal of the scope (a path
+  `clk_sys` → `u_many.clk` lit the other inputs too). Now only the path's own wires, terminals and pins are lit.
+- Activity bar reordered by workflow (Design overview first; navigate | design content | history) with icons drawn for each
+  job and separators; *Hops* explained (tooltips, path finder help).
+
+**Snapshots: what is kept, cleanup**
+- Fix: after a tool update with the same version, Build & Check on unchanged (or restored) design files reused the
+  snapshot built by the OLD code, so fixed findings came back (e.g. CONN010 on a VHDL entity under an SV top). The
+  snapshot id now includes a fingerprint of the tool's code.
+- Only Build & Check (and `socbuilder compile`, desktop open, the end of a recipe run) keeps a snapshot (checkpoint). After an
+  applied change the design is recompiled into the one *working* snapshot, replaced by the next compile, unless **Auto
+  snapshot** is on (toolbar / Snapshots panel / `socbuilder snapshots auto on`): then each applied change is kept (*auto*).
+- `socbuilder snapshots clean` (dry run; `--yes`, `--keep-last`, `--older-than`, `--keep-auto`, `--checkpoints`,
+  `--no-compact`) and Snapshots panel *Clean up…*: remove old snapshots and compact the database. Never the latest, the first
+  build, or one a selection set / export plan uses. Pick exactly which ones (multiple selection: tick boxes in the panel,
+  pre-ticked by the options; `socbuilder snapshots clean ID...`). `socbuilder snapshots` shows kind and estimated size.
+  `/api/snapshots/usage`, `/api/snapshots/settings`, `/api/snapshots/clean`.
+
+**Connect to Server**
+- File > Connect to Server: open the GUI of a SoC Builder server on a Linux host, through an SSH tunnel the app opens
+  (key-based login, optional remote command to start `socbuilder serve`) or a URL; version check, tunnel list, recent
+  servers, a "back to local" badge. `/api/remote/*` (local clients only).
+
+**Recipes**
+- Save applied change sets (or the Change set) as a recipe (`recipes/*.yaml`, semantic operations, `${VARIABLES}`) and replay
+  it on a new delivery of the original design: each step re-planned, validated and applied only if it validates, per-step
+  status, continue from a step, a step into the Change set. GUI Recipes panel, `socbuilder recipe ...`, `/api/recipes`.
+
+**Mixed language**
+- VHDL under a SystemVerilog top is elaborated (GHDL, at the SV instance's path with its generics) and merged into the
+  hierarchy; SV modules under a VHDL top are elaborated by Slang and re-rooted. CONN010 remains only for real black boxes,
+  with a build warning saying why.
+
+**Projects**
+- `env:` in project.yaml: defaults for `$VAR` / `${VAR}` / `$(VAR)` in filelists and project paths (the environment wins).
+
+**Findings**
+- Waive from the Problems list: a Waive… button on each row, right-click → Waive…, Enter submits, a confirmation names the
+  file; disabled buttons say why waiving is not possible; a waiver that adds nothing is refused ("already waived").
+
 **Snapshots**
 - Named by date and time; Build & Check makes a checkpoint, each apply only a working snapshot (hidden except the latest,
   *show all* lists every one). `GET /api/snapshots` returns `checkpoint` / `checkpoint_at`; `POST /api/recompile`

@@ -1,12 +1,13 @@
 import { createContext, memo, useContext } from "react";
 import { Handle, Position, useStore, type Node, type NodeProps } from "@xyflow/react";
 import { PIN_H, PIN_HEAD, pinSide, pinY, visiblePins, type NodeData } from "../layout";
-import { worstSeverity } from "../model";
+import { foldIdx, worstSeverity } from "../model";
 import { NEW_PIN, type PortGroupInfo, type SchEdge, type SchPin } from "../types";
 
 export interface SchematicCtxValue {
   selectedNode: string | null;
   highlighted: Set<string>;
+  hlPins?: Set<string>;   // traced endpoints (replica indices folded): only these port terminals / pins are lit
   onToggle: (id: string) => void;
   onDrill: (id: string) => void;
   onSelectEdge: (e: SchEdge) => void;
@@ -145,7 +146,7 @@ export const PortTerm = memo(function PortTerm({ id, data }: P) {
   const side = pinSide(data.node, p);
   const input = side === "right";
   const cls = ["port-term", input ? "in" : p.direction === "inout" ? "io" : "out", p.connected ? "" : "unconn",
-               ctx.selectedPin === p.path || ctx.selPins.has(p.path) ? "psel" : "", ctx.highlighted.has(data.node.id) ? "hl" : ""].join(" ");
+               ctx.selectedPin === p.path || ctx.selPins.has(p.path) ? "psel" : "", ctx.hlPins?.has(foldIdx(p.path)) ? "hl" : ""].join(" ");
   return (
     <div className={cls} data-testid={`pin-${p.path}`} data-node={id}
          title={`port ${p.name} · ${p.direction}${rangeText(p)} · right-click: edit · Ctrl+click: multi-select`}
@@ -216,7 +217,7 @@ function PinNode({ id, data }: P) {
       {pins.map((p) => {
         const side = pinSide(n, p);
         return (
-          <div key={p.path} className={`pin-row ${side} ${p.connected ? "" : "unconn"} ${ctx.selectedPin === p.path || ctx.selPins.has(p.path) ? "psel" : ""}`}
+          <div key={p.path} className={`pin-row ${side} ${p.connected ? "" : "unconn"} ${ctx.selectedPin === p.path || ctx.selPins.has(p.path) ? "psel" : ""} ${ctx.hlPins?.has(foldIdx(p.path)) ? "phl" : ""}`}
                style={{ height: PIN_H }} data-testid={`pin-${p.path}`}
                title={`${p.name} · ${p.direction}${rangeText(p)} ${p.expression ? "= " + p.expression : p.connected ? "" : "(unconnected)"} · right-click: edit · Ctrl+click: multi-select`}
                onClick={(e) => { e.stopPropagation(); ctx.onPinClick(p.path, e.ctrlKey || e.metaKey || e.shiftKey); }}

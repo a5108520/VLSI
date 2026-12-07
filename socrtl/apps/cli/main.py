@@ -42,6 +42,8 @@ from socrtl.apps.cli.dbpath import DEFAULT_DB, record_compile, resolve_db  # noq
 app.add_typer(edit_app, name="edit")
 app.add_typer(ip_app, name="ip")
 app.add_typer(project_app, name="project")
+from socrtl.apps.cli.recipe import recipe_app  # noqa: E402
+app.add_typer(recipe_app, name="recipe")
 from socrtl.apps.cli.export import build_graph_cmd, export_app, filelist_cmd  # noqa: E402
 app.add_typer(export_app, name="export")
 app.command("filelist")(filelist_cmd)
@@ -162,8 +164,12 @@ def compile(
     env_db = os.environ.get("SOCBUILDER_DB")
     db_path = db or (Path(env_db) if env_db else DEFAULT_DB)  # same default as every other command: ./.socrtl/design.db
     try:
+        from socrtl.services import snapshot_service as SS
+
         with SnapshotStore(db_path) as store:
+            prev = store.latest_snapshot_id()
             outcome = CompilationManager(store, isolation=isolation).compile_project(resolved)  # type: ignore[arg-type]
+            SS.after_compile(store, prev, outcome.model.snapshot_id, checkpoint=True)  # an explicit build is a checkpoint
     except UnsupportedProjectError as exc:
         raise fail(str(exc), 3) from exc
     except CompilationError as exc:
@@ -238,6 +244,9 @@ def app_cmd(
     catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable).")] = None,
     rebuild: Annotated[bool, typer.Option("--rebuild", help="Compile again before opening.")] = False,
     no_window: Annotated[bool, typer.Option("--no-window", help="Only serve; print the URL.")] = False,
+    port: Annotated[int | None, typer.Option("--port", help="Serve on this port (exit code 5 if it is busy; default: a free one).")] = None,
+    exit_on_stdin_close: Annotated[bool, typer.Option("--exit-on-stdin-close", help="Stop when stdin closes (used by File > Connect to "
+                                                      "Server: the server lives as long as the SSH session).")] = False,
 ) -> None:
     """Open a project as a desktop app: compile if needed (database in the per-user app folder), serve, open an app window."""
     try:
@@ -252,7 +261,8 @@ def app_cmd(
     if not p.is_file():
         raise fail(f"project file not found: {p}")
     try:
-        code = run_app(p, catalog, rebuild=rebuild, window=not no_window, say=typer.echo)
+        code = run_app(p, catalog, rebuild=rebuild, window=not no_window, say=typer.echo, port=port,
+                       exit_on_stdin_close=exit_on_stdin_close)
     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
         raise fail(str(exc)) from None
     raise typer.Exit(code)
@@ -271,13 +281,73 @@ def doctor(
     raise typer.Exit(0 if rep.ok else 1)
 
 
-@app.command()
-def snapshots(db: DbOpt = None) -> None:
-    """List recorded snapshots."""
+snapshots_app = typer.Typer(help="List snapshots (kind, estimated size), clean up old ones, auto snapshot on/off.",
+                             invoke_without_command=True, no_args_is_help=False)
+app.add_typer(snapshots_app, name="snapshots")
+
+
+@snapshots_app.callback()
+def snapshots(ctx: typer.Context, db: DbOpt = None,
+              sizes: Annotated[bool, typer.Option("--sizes/--no-sizes", help="Estimate each snapshot's size.")] = True) -> None:
+    """List recorded snapshots: kind (checkpoint / auto / working), estimated size, why one is protected."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from socrtl.services import snapshot_service as SS
+
     with SnapshotStore(query_db(db)) as s:
-        for r in s.list_snapshots():
-            typer.echo(f"{r['snapshot_id']}  {r['status']:6}  {r['project_name']}  "
-                       f"top={r['top']}  {r['created_at']}")
+        rows = SS.listing(s, sizes=sizes)
+        use, st = s.file_usage(), SS.settings(s)
+    for r in rows:
+        typer.echo(f"{r['snapshot_id']}  {r['created_at'][:19]}  {r['kind']:<10} {r['status']:6} "
+                   + (f"{SS.mb(r['bytes']):>10}  " if sizes else "") + f"{r['project_name']}  top={r['top']}"
+                   + (f"  [kept: {r['protected']}]" if r["protected"] else ""))
+    typer.echo(f"{len(rows)} snapshot(s); database {SS.mb(use['bytes'])} ({SS.mb(use['free_bytes'])} free inside); "
+               f"auto snapshot {'on' if st['auto'] else 'off'}")
+
+
+@snapshots_app.command("clean")
+def snapshots_clean(
+    ids: Annotated[list[str] | None, typer.Argument(help="Remove exactly these snapshot ids (any kind; see `socbuilder snapshots`). "
+                                                        "Without: the rule options below choose.")] = None,
+    db: DbOpt = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Remove them (without: only list what would go).")] = False,
+    keep_last: Annotated[int, typer.Option("--keep-last", help="Keep the N newest of the candidates.")] = 0,
+    older_than: Annotated[float | None, typer.Option("--older-than", help="Only snapshots older than DAYS.")] = None,
+    include_checkpoints: Annotated[bool, typer.Option("--checkpoints", help="Checkpoints are candidates too.")] = False,
+    keep_auto: Annotated[bool, typer.Option("--keep-auto", help="Keep auto snapshots.")] = False,
+    no_compact: Annotated[bool, typer.Option("--no-compact", help="Do not VACUUM afterwards (the space is reused, the file does not shrink).")] = False,
+) -> None:
+    """Remove snapshots: the ids given, or by rule working and auto ones (never the latest, the first, or one a selection
+    set / export plan uses)."""
+    from socrtl.services import snapshot_service as SS
+
+    kw = {"keep_last": keep_last, "older_than_days": older_than, "include_checkpoints": include_checkpoints, "keep_auto": keep_auto,
+          "ids": list(ids) if ids else None}
+    with SnapshotStore(query_db(db)) as s:
+        try:
+            p = SS.clean(s, compact=not no_compact, **kw) if yes else SS.plan_clean(s, **kw)
+        except SS.SnapshotPolicyError as exc:
+            raise fail(str(exc)) from exc
+    for r in p.remove:
+        typer.echo(f"  {'removed' if yes else 'would remove'}  {r['snapshot_id']}  {r['created_at'][:19]}  {r['kind']:<10} {SS.mb(r['bytes'])}")
+    if not yes:
+        typer.echo(f"{len(p.remove)} snapshot(s), about {SS.mb(p.bytes)}; {len(p.keep)} kept. Nothing removed: re-run with --yes.")
+    else:
+        typer.echo(f"removed {len(p.remove)} snapshot(s); database {SS.mb(p.file_bytes)} -> {SS.mb(p.file_bytes_after)}"
+                   + ("" if p.compacted else " (not compacted: the space is reused by later snapshots)"))
+
+
+@snapshots_app.command("auto")
+def snapshots_auto(state: Annotated[str | None, typer.Argument(help="on | off (omit: show).")] = None, db: DbOpt = None) -> None:
+    """Auto snapshot: keep a snapshot of every applied change (off: only Build & Check / compile make one to keep)."""
+    from socrtl.services import snapshot_service as SS
+
+    with SnapshotStore(query_db(db)) as s:
+        if state is not None:
+            if state not in ("on", "off"):
+                raise fail("state must be on or off")
+            SS.set_auto(s, state == "on")
+        typer.echo(f"auto snapshot {'on' if SS.settings(s)['auto'] else 'off'}")
 
 
 # ------------------------------------------------------------------- query

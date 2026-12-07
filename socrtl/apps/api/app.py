@@ -17,7 +17,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -138,8 +138,59 @@ class SearchExportIn(BaseModel):
     snapshot: str | None = None
 
 
+class RemoteCheckIn(BaseModel):
+    url: str
+
+
+class ConnectIn(BaseModel):
+    host: str
+    project: str                      # project.yaml path ON THE SERVER
+    user: str = ""
+    socbuilder: str = "socbuilder"    # how SoC Builder is started there (a full path if it is not on PATH)
+
+
+class TunnelIn(BaseModel):
+    host: str
+    user: str = ""
+    remote_port: int = 8765
+    local_port: int | None = None
+    command: str | None = None     # run on the remote side in the same session (e.g. start socbuilder serve)
+
+
+class RecipeSaveIn(BaseModel):
+    name: str
+    description: str = ""
+    plan_ids: list[str] | None = None       # from change sets (History), oldest first
+    steps: list[dict[str, Any]] | None = None  # or explicit steps [{title, operations}]
+    variables: dict[str, Any] | None = None
+    overwrite: bool = False
+
+
+class RecipeRunIn(BaseModel):
+    from_step: int = 1
+    to_step: int | None = None
+    variables: dict[str, Any] | None = None
+    apply: bool = True                      # False: dry run (plan + validate the first runnable step only)
+    skip_done: bool = True
+    continue_on_error: bool = False
+
+
 class RecompileIn(BaseModel):
     checkpoint: bool = False
+
+
+class SnapSettingsIn(BaseModel):
+    auto: bool
+
+
+class SnapCleanIn(BaseModel):
+    keep_last: int = 0
+    older_than_days: float | None = None
+    include_checkpoints: bool = False
+    keep_auto: bool = False
+    snapshot_ids: list[str] | None = None   # exactly these (picked in the GUI); the rules above are then ignored
+    dry_run: bool = True
+    compact: bool = True
 
 
 class ApplyRequest(BaseModel):
@@ -311,16 +362,55 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/snapshots", tags=["meta"])
     def snapshots() -> list[dict[str, Any]]:
-        """Every snapshot (oldest first) with ``checkpoint``: made by Build & Check (or the first compile) - the GUI lists
-        checkpoints and the latest working snapshot; the snapshots of each apply stay available (``show all``)."""
+        """Every snapshot (oldest first) with ``kind``: ``checkpoint`` (Build & Check, first build, end of a recipe run),
+        ``auto`` (an applied change while auto snapshot is on) or ``working`` (an applied change otherwise: replaced by the
+        next compile), and ``protected`` (why it is never cleaned up, or null)."""
+        from socrtl.services import snapshot_service as SS
+
         with SnapshotStore(db()) as s:
-            rows = s.list_snapshots()
-            marks = {a["name"]: a for a in s.list_artifacts("checkpoint")}
-        for i, r in enumerate(rows):
-            r["checkpoint"] = i == 0 or r["snapshot_id"] in marks
-            if r["snapshot_id"] in marks:
-                r["checkpoint_at"] = marks[r["snapshot_id"]].get("at")
-        return rows
+            return SS.listing(s)
+
+    @app.get("/api/snapshots/usage", tags=["meta"])
+    def snapshots_usage() -> dict[str, Any]:
+        """Database size, free space inside it, the auto-snapshot setting, and every snapshot with an estimated size."""
+        from socrtl.services import snapshot_service as SS
+
+        with SnapshotStore(db()) as s:
+            return {**s.file_usage(), "database": str(db()), "settings": SS.settings(s), "snapshots": SS.listing(s, sizes=True)}
+
+    @app.get("/api/snapshots/settings", tags=["meta"])
+    def snapshots_settings() -> dict[str, Any]:
+        from socrtl.services import snapshot_service as SS
+
+        with SnapshotStore(db()) as s:
+            return SS.settings(s)
+
+    @app.post("/api/snapshots/settings", tags=["meta"])
+    def snapshots_settings_set(b: SnapSettingsIn) -> dict[str, Any]:
+        """``auto``: keep a snapshot of every applied change (otherwise only Build & Check makes one to keep)."""
+        from socrtl.services import snapshot_service as SS
+
+        with lock, SnapshotStore(db()) as s:
+            return SS.set_auto(s, b.auto)
+
+    @app.post("/api/snapshots/clean", tags=["meta"])
+    def snapshots_clean(b: SnapCleanIn) -> dict[str, Any]:
+        """Remove old snapshots: ``snapshot_ids`` (exactly these, any kind; refused if one is protected), or by rule:
+        working and auto ones (``keep_auto``: not auto; ``include_checkpoints``: checkpoints too), never the latest, the
+        first or one an artifact uses; ``keep_last`` newest candidates kept; ``older_than_days``.
+        ``dry_run`` (default) only lists them; otherwise they are discarded and the file compacted (``compact``)."""
+        from socrtl.services import snapshot_service as SS
+
+        kw = {"keep_last": b.keep_last, "older_than_days": b.older_than_days,
+              "include_checkpoints": b.include_checkpoints, "keep_auto": b.keep_auto, "ids": b.snapshot_ids}
+        with lock, SnapshotStore(db()) as s:
+            try:
+                p = SS.plan_clean(s, **kw) if b.dry_run else SS.clean(s, compact=b.compact, **kw)
+            except SS.SnapshotPolicyError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        if not b.dry_run:
+            cache.clear()
+        return p.as_dict()
 
     @app.get("/api/summary", response_model=Summary, tags=["meta"])
     def summary(snapshot: Snap = None) -> Summary:
@@ -688,11 +778,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         covered = [f for f, x in apply(q.model.check_findings, [w]).rows if x is not None]
         if not covered:
             raise HTTPException(422, "this waiver covers no finding of the snapshot")
+        already = {f.id for f, x in wv["applied"].rows if x is not None}
+        if all(f.id in already for f in covered):
+            raise HTTPException(422, f"already waived: the {len(covered)} finding(s) it covers are waived by waivers.yaml")
         with lock:
             try:
                 add(wv["file"], entry)
             except WaiverError as exc:
                 raise HTTPException(422, str(exc)) from None
+            wcache.clear()   # never trust the file's time stamp right after writing it (network shares cache it)
         return {**waivers_payload(q), "covered": len(covered)}
 
     @app.get("/api/report", tags=["checks"])
@@ -971,24 +1065,199 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """Change sets applied (and reverted) through this server, newest first."""
         return change_history(changes_root())
 
+    # ------------------------------------------------------------------ remote servers (File > Connect to Server)
+    def local_only(request: Request) -> None:
+        """Starting ssh / probing URLs is for the person at this machine only (never for a remote browser)."""
+        host = request.client.host if request.client else ""
+        if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(403, "only from this machine")
+
+    @app.post("/api/remote/check", tags=["remote"])
+    def remote_check(b: RemoteCheckIn, request: Request) -> dict[str, Any]:
+        """Is there a SoC Builder server at this URL (e.g. an SSH tunnel's local end)? Its version, project, top."""
+        from socrtl.services.remote_service import RemoteError, check
+
+        local_only(request)
+        try:
+            return {**check(b.url), "local_version": socrtl.__version__}
+        except RemoteError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/remote/connect", tags=["remote"])
+    def remote_connect(b: ConnectIn, request: Request) -> dict[str, Any]:
+        """One click: over SSH (key-based login) start SoC Builder on the server for ``project`` and forward a local port to
+        it. ``state`` open / starting (first compile: poll ``GET /api/remote/tunnels``) / failed with the reason."""
+        from socrtl.services.remote_service import TUNNELS, RemoteError
+
+        local_only(request)
+        try:
+            return TUNNELS.connect(b.user.strip(), b.host.strip(), b.project, b.socbuilder)
+        except RemoteError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/remote/tunnels", tags=["remote"])
+    def remote_tunnels(request: Request) -> list[dict[str, Any]]:
+        from socrtl.services.remote_service import TUNNELS
+
+        local_only(request)
+        return TUNNELS.list()
+
+    @app.post("/api/remote/tunnels", tags=["remote"])
+    def remote_tunnel_open(b: TunnelIn, request: Request) -> dict[str, Any]:
+        """Open ``ssh -N -L <local>:127.0.0.1:<remote_port> user@host`` (key-based login; optionally running ``command``
+        there, e.g. ``cd /proj/soc && socbuilder serve --port 8765``) and wait until a SoC Builder server answers."""
+        from socrtl.services.remote_service import TUNNELS, RemoteError
+
+        local_only(request)
+        try:
+            return TUNNELS.open(b.user, b.host, b.remote_port, b.local_port, (b.command or "").strip() or None)
+        except RemoteError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/remote/tunnels/{tid}", tags=["remote"])
+    def remote_tunnel_close(tid: str, request: Request) -> dict[str, Any]:
+        from socrtl.services.remote_service import TUNNELS, RemoteError
+
+        local_only(request)
+        try:
+            return TUNNELS.close(tid)
+        except RemoteError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    # ------------------------------------------------------------------ recipes (re-playable change sets)
+    def recipe_project() -> Path:
+        with SnapshotStore(db()) as store:
+            sid = store.latest_snapshot_id()
+            if sid is None:
+                raise HTTPException(404, "no snapshots in the database")
+            return Path(project_for(store.load(sid)).manifest_path)
+
+    @app.get("/api/recipes", tags=["recipes"])
+    def recipes_list() -> dict[str, Any]:
+        """Recipes in ``recipes/*.yaml`` next to project.yaml (a broken file is listed with its error)."""
+        from socrtl.services import recipe_service as RS
+
+        pf = recipe_project()
+        return {"dir": RS.recipes_dir(pf).as_posix(), "recipes": RS.list_recipes(pf)}
+
+    @app.get("/api/recipes/{name}", tags=["recipes"])
+    def recipe_get(name: str) -> dict[str, Any]:
+        from socrtl.services import recipe_service as RS
+
+        try:
+            return RS.load(recipe_project(), name)
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/recipes", tags=["recipes"])
+    def recipe_save(b: RecipeSaveIn) -> dict[str, Any]:
+        """Save a recipe: from change sets (``plan_ids``, e.g. picked in History, oldest first) or explicit ``steps``."""
+        from socrtl.services import recipe_service as RS
+
+        try:
+            if b.plan_ids:
+                plans = []
+                for pid in b.plan_ids:
+                    try:
+                        plans.append(load_change_set(plan_dir(pid)))
+                    except ChangeSetError as exc:
+                        raise RS.RecipeError(str(exc)) from None
+                data = RS.from_change_sets(b.name, plans, b.description)
+                if b.variables:
+                    data["variables"] = b.variables
+            elif b.steps:
+                data = {"name": b.name, "description": b.description, "steps": b.steps, "variables": b.variables or {}}
+            else:
+                raise RS.RecipeError("give plan_ids (change sets) or steps")
+            return RS.save(recipe_project(), data, overwrite=b.overwrite)
+        except RS.RecipeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/recipes/{name}", tags=["recipes"])
+    def recipe_delete(name: str) -> dict[str, Any]:
+        from socrtl.services import recipe_service as RS
+
+        try:
+            RS.delete(recipe_project(), name)
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"deleted": name}
+
+    @app.post("/api/recipes/{name}/run", tags=["recipes"])
+    def recipe_run(name: str, b: RecipeRunIn) -> dict[str, Any]:
+        """Replay a recipe on the CURRENT design: each step is planned on the latest snapshot, validated in a temporary
+        copy and (``apply``) applied + rebuilt before the next one; a step that is refused or fails stops the run.
+        Each applied step is an ordinary change set (History, revert). Ends with a Build & Check checkpoint."""
+        from dataclasses import asdict as _asdict
+
+        from socrtl.services import recipe_service as RS
+        from socrtl.services.transformation_service import Operation as _Op
+        from pydantic import TypeAdapter as _TA
+
+        try:
+            recipe = RS.load(recipe_project(), name)
+        except RS.RecipeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        ta = _TA(_Op)
+
+        def plan_step(ops: list[dict[str, Any]]):
+            with lock, SnapshotStore(db()) as store:
+                base = store.load(store.latest_snapshot_id())
+                project = project_for(base)
+                plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan([ta.validate_python(o) for o in ops])
+                if plan.status == "PLANNED":
+                    plan.validation = validate_plan(plan, base, project)
+                    plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+                write_change_set(plan, plan_dir(plan.plan_id))
+                return plan
+
+        def apply_step(plan) -> tuple[list[str], str]:
+            from socrtl.services import snapshot_service as SS
+
+            with lock, SnapshotStore(db()) as store:
+                project = project_for(store.load(plan.base_snapshot))
+                written = apply_change_set(plan, project.root_dir, plan_dir(plan.plan_id))
+                prev = store.latest_snapshot_id()
+                out = CompilationManager(store).compile_project(project)
+                SS.after_compile(store, prev, out.model.snapshot_id, recipe=name)
+                cache.clear()
+                return list(written), out.model.snapshot_id
+
+        try:
+            steps = RS.run(recipe, plan_step=plan_step, apply_step=apply_step if b.apply else None,
+                           from_step=max(1, b.from_step), to_step=b.to_step, overrides=b.variables,
+                           skip_done=b.skip_done, continue_on_error=b.continue_on_error)
+        except RS.RecipeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        applied = [s for s in steps if s.status == "APPLIED"]
+        if applied:
+            from socrtl.services import snapshot_service as SS
+
+            with SnapshotStore(db()) as store:
+                SS.mark_checkpoint(store, store.latest_snapshot_id(), recipe=name)
+        ok = all(s.status in ("APPLIED", "VALIDATED", "ALREADY_DONE") for s in steps)
+        return {"recipe": name, "ok": ok, "applied": len(applied), "steps": [_asdict(s) for s in steps],
+                "recompile_required": False}
+
     @app.post("/api/recompile", tags=["edit"])
     def recompile(b: RecompileIn | None = None) -> dict[str, Any]:
-        """Compile the project's current files into the database (after an apply: a working snapshot).
-        ``checkpoint=true`` (Build & Check): the snapshot is also marked as a checkpoint, listed by default."""
+        """Compile the project's current files into the database. ``checkpoint=true`` (Build & Check): the snapshot is
+        kept as a checkpoint. Otherwise (after an apply / revert) it is an ``auto`` snapshot when auto snapshot is on, else
+        the ``working`` snapshot. With auto snapshot off a superseded working snapshot is discarded (``discarded``)."""
+        from socrtl.services import snapshot_service as SS
+
         with lock, SnapshotStore(db()) as store:
             latest = store.latest_snapshot_id()
             if latest is None:
                 raise HTTPException(404, "no snapshots in the database")
             project = project_for(store.load(latest))
             out = CompilationManager(store).compile_project(project)
-            cache.clear()
             m = out.model
-            if b is not None and b.checkpoint:
-                import datetime as _dt
-                store.put_artifact("checkpoint", m.snapshot_id,
-                                   {"at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")}, m.snapshot_id)
-            return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value,
-                    "errors": m.error_count, "findings": len(m.check_findings), "reused": bool(getattr(out, "reused", False))}
+            pol = SS.after_compile(store, latest, m.snapshot_id, checkpoint=bool(b is not None and b.checkpoint))
+            cache.clear()
+            return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value, "kind": pol["kind"],
+                    "discarded": pol["discarded"], "errors": m.error_count, "findings": len(m.check_findings),
+                    "reused": bool(getattr(out, "reused", False))}
 
     # ------------------------------------------------------------------ export / filelist
     from socrtl.services.export_service import (

@@ -43,6 +43,10 @@ export interface PathsResult {
   found: number; unconnected_pairs: number; truncated: boolean; paths: TraceResult[];
 }
 
+/** A design snapshot: checkpoint (Build & Check, kept), auto (an applied change, auto snapshot on), working (replaced by the next compile). */
+export interface SnapRow { snapshot_id: string; status: string; project_name: string; top: string; created_at: string;
+  kind: "checkpoint" | "auto" | "working"; checkpoint?: boolean; checkpoint_at?: string; at?: string; recipe?: string; protected?: string | null; bytes?: number }
+
 async function get<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
   if (viewSnapshot && params.snapshot === undefined && !SNAP_FREE.has(path) && !path.startsWith("ip/")) params = { ...params, snapshot: viewSnapshot };
   const q = new URLSearchParams();
@@ -104,7 +108,7 @@ export const api = {
   wsText: (path: string) => get<WorkspaceText>("workspace/text", { path }),
   wsSave: (path: string, text: string, base_sha256: string) => post<{ saved: string }>("workspace/save", { path, text, base_sha256 }),
   overrideCheck: (plan_id: string) => get<{ validated: boolean; allowed: boolean; blockers: string[] }>(`edit/plans/${plan_id}/override`),
-  recompile: (checkpoint = false) => post<{ snapshot_id: string; status: string; findings: number }>("recompile", { checkpoint }),
+  recompile: (checkpoint = false) => post<{ snapshot_id: string; status: string; findings: number; kind: string; discarded: string[] }>("recompile", { checkpoint }),
   search: (q: string) => get<any>("search", { q, limit: 3000 }),
   /** Write search results to a file and download it (every hit, or only `paths`). Resolves to the row count. */
   exportSearch: async (query: string, format: string, paths: string[] | null, filename: string): Promise<number> => {
@@ -128,9 +132,33 @@ export const api = {
   path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
   paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
   history: () => get<any[]>("edit/history"),
+  recipes: () => get<{ dir: string; recipes: import("./components/Recipes").RecipeRow[] }>("recipes"),
+  recipe: (name: string) => get<import("./components/Recipes").Recipe>(`recipes/${encodeURIComponent(name)}`),
+  saveRecipe: (body: { name: string; description?: string; plan_ids?: string[]; steps?: { title?: string; operations: unknown[] }[]; overwrite?: boolean }) =>
+    post<{ name: string; file: string }>("recipes", body),
+  runRecipe: (name: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean }) =>
+    post<{ ok: boolean; applied: number; steps: import("./components/Recipes").StepResult[] }>(`recipes/${encodeURIComponent(name)}/run`, body),
+  deleteRecipe: async (name: string) => {
+    const r = await fetch(`api/recipes/${encodeURIComponent(name)}`, { method: "DELETE" });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new ApiError(r.status, m); }
+    return r.json();
+  },
+  remoteCheck: (url: string) => post<{ url: string; version: string; project?: string; top?: string; local_version?: string }>("remote/check", { url }),
+  tunnels: () => get<any[]>("remote/tunnels"),
+  openTunnel: (b: { user: string; host: string; remote_port: number; local_port: number | null; command: string | null }) => post<any>("remote/tunnels", b),
+  closeTunnel: async (tid: string) => {
+    const r = await fetch(`api/remote/tunnels/${encodeURIComponent(tid)}`, { method: "DELETE" });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new ApiError(r.status, m); }
+    return r.json();
+  },
   revert: (plan_id: string) => post<{ reverted: boolean; files: string[] }>("edit/revert", { plan_id, confirm: true }),
   stale: () => get<{ snapshot_id: string; changed: { rel_path: string; state: string }[] }>("stale"),
-  snapshots: () => get<{ snapshot_id: string; status: string; project_name: string; top: string; created_at: string; checkpoint?: boolean; checkpoint_at?: string }[]>("snapshots"),
+  snapshots: () => get<SnapRow[]>("snapshots"),
+  snapshotUsage: () => get<{ bytes: number; free_bytes: number; database: string; settings: { auto: boolean }; snapshots: SnapRow[] }>("snapshots/usage"),
+  snapshotSettings: () => get<{ auto: boolean }>("snapshots/settings"),
+  setAutoSnapshot: (auto: boolean) => post<{ auto: boolean }>("snapshots/settings", { auto }),
+  cleanSnapshots: (b: { keep_last?: number; older_than_days?: number | null; include_checkpoints?: boolean; keep_auto?: boolean; snapshot_ids?: string[]; dry_run: boolean }) =>
+    post<{ remove: SnapRow[]; keep: SnapRow[]; bytes: number; file_bytes: number; free_bytes: number; done: boolean; compacted: boolean; file_bytes_after: number | null }>("snapshots/clean", b),
   exportPlan: (b: Record<string, unknown>) => post<ExportOut>("export/plan", b),
   exportRun: (b: Record<string, unknown>) => post<ExportOut>("export/run", b),
   exportValidate: (b: Record<string, unknown>) => post<ExportOut>("export/validate", b),

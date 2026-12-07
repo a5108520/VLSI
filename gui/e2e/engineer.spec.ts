@@ -75,6 +75,14 @@ test("path finder: hop-by-hop connection from a top port to a generate copy, hig
   await page.getByTestId("pf-show").click();
   await expect(page.getByTestId("schematic")).toBeVisible();
   await page.getByTestId("pf-to").isHidden();
+  // only the path is lit: in the pins view one wire and one port terminal (dft_en), not the other wires of the bundle
+  // or the other loads of the net
+  await page.getByTestId("view-pins").click();
+  await expect(page.locator(".port-term.hl")).toHaveCount(1);
+  await expect(page.locator(".port-term.hl")).toContainText("dft_en");
+  await expect(page.locator(".react-flow__edge.edge-on")).toHaveCount(1);
+  await shot(page, "53-path-highlight");
+  await page.getByTestId("view-grouped").click();
 });
 
 test("path finder over patterns: glob destination = every matching pair, shortest first, pick one to see its hops", async ({ page }) => {
