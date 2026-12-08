@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Tasks</title>
+<!-- My_Task page of the dashboard. Needs redmine_dashboard_server.py (open it as http://<host>:<port>/My_Task.html).
+     Tasks are stored on the server in my_tasks.json, one list per logged-in user. IPs come from master_ip_list.json,
+     which the summary script writes when --master_mod_list_url is given. -->
+<style>
+    :root { --primary:#2563eb; --primary-light:#eff6ff; --s50:#f8fafc; --s100:#f1f5f9; --s200:#e2e8f0; --s400:#94a3b8; --s500:#64748b; --s700:#334155; --s800:#1e293b;
+            --red:#e11d48; --green:#059669; --amber:#d97706; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; background:var(--s100); color:var(--s800); font-size:14px; }
+    .top { display:flex; align-items:center; gap:24px; padding:12px 24px; background:var(--s800); color:#fff; position:sticky; top:0; z-index:20; }
+    .top h1 { margin:0; font-size:1.15rem; }
+    .top .who { color:var(--s400); font-size:.85rem; margin-left:8px; font-weight:400; }
+    .top nav { display:flex; gap:6px; margin-left:auto; }
+    .top nav a { color:#cbd5e1; text-decoration:none; padding:7px 14px; border-radius:8px; font-weight:600; font-size:.9rem; }
+    .top nav a:hover { background:#334155; color:#fff; }
+    .top nav a.active { background:var(--primary); color:#fff; }
+    main { padding:18px 24px 40px; }
+    .banner { margin:14px 24px 0; padding:12px 16px; border-radius:10px; background:#fef3c7; color:#92400e; font-weight:600; }
+    .banner.err { background:#ffe4e6; color:#9f1239; }
+    .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:16px; }
+    .tile { background:#fff; border-radius:12px; padding:14px 16px; border:1px solid var(--s200); }
+    .tile .n { font-size:1.8rem; font-weight:800; line-height:1.1; }
+    .tile .l { color:var(--s500); font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+    .tile.bad .n { color:var(--red); } .tile.warn .n { color:var(--amber); }
+    .bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; background:#fff; border:1px solid var(--s200); border-radius:12px; padding:10px 14px; margin-bottom:12px; }
+    .chips { display:flex; gap:6px; flex-wrap:wrap; }
+    .fchip { border:1px solid var(--s200); background:var(--s50); color:var(--s700); border-radius:999px; padding:5px 12px; cursor:pointer; font-weight:600; font-size:.82rem; }
+    .fchip.on { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .bar input[type=search], .bar select { padding:6px 10px; border:1px solid var(--s200); border-radius:8px; font-size:.85rem; background:#fff; }
+    .bar label { display:flex; align-items:center; gap:5px; font-size:.82rem; color:var(--s700); }
+    .btn { background:#fff; color:var(--s700); border:1px solid var(--s200); border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer; font-size:.85rem; }
+    .btn:hover { background:var(--s50); }
+    .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .btn.danger { color:var(--red); }
+    .btn.sm { padding:3px 9px; font-size:.78rem; }
+    .spacer { flex:1; }
+    .wrap { background:#fff; border:1px solid var(--s200); border-radius:12px; overflow:auto; max-height:calc(100vh - 290px); }
+    table { width:100%; border-collapse:separate; border-spacing:0; }
+    th { position:sticky; top:0; background:var(--s800); color:#fff; text-align:left; padding:9px 10px; font-size:.7rem; text-transform:uppercase; letter-spacing:.05em; cursor:pointer; white-space:nowrap; z-index:2; }
+    th .ar { opacity:.7; }
+    td { padding:8px 10px; border-bottom:1px solid var(--s200); vertical-align:top; }
+    tr.task:hover td { background:var(--primary-light); }
+    td.id { font-weight:700; white-space:nowrap; }
+    td.title { min-width:260px; max-width:420px; cursor:pointer; }
+    td.title:hover { color:var(--primary); }
+    td.due.over { color:var(--red); font-weight:700; }
+    .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.74rem; font-weight:700; background:var(--s100); color:var(--s700); white-space:nowrap; }
+    .st-New { background:#dbeafe; color:#1d4ed8; } .st-InReview, .st-Approved { background:#ede9fe; color:#6d28d9; }
+    .st-InProgress { background:#fef3c7; color:#92400e; } .st-Blocked { background:#ffe4e6; color:#9f1239; }
+    .st-Resolved, .st-Closed { background:#d1fae5; color:#047857; } .st-Cancelled { background:#e2e8f0; color:#64748b; text-decoration:line-through; }
+    .rv-badge { display:inline-block; margin:0 6px 2px 0; padding:2px 9px; border-radius:999px; font-size:.72rem; font-weight:700; white-space:nowrap; cursor:pointer; }
+    .rv-new { background:#dbeafe; color:#1d4ed8; } .rv-upd { background:#ffedd5; color:#9a3412; } .rv-rev { background:#d1fae5; color:#047857; }
+    .rv-badge.hasnote::after { content:" \270E"; }
+    .rvpop { position:fixed; z-index:60; width:300px; background:#fff; border:1px solid var(--s200); border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.25); padding:12px; }
+    .rvpop textarea { width:100%; margin:8px 0; padding:6px 8px; border:1px solid var(--s200); border-radius:8px; font:inherit; resize:vertical; }
+    .rvpop .rvb { display:flex; gap:6px; flex-wrap:wrap; }
+    .tkb { margin-top:12px; padding:10px 14px; background:#fff; border:1px solid var(--s200); border-radius:10px; }
+    .tkb h4 { margin:10px 0 3px; font-size:.7rem; text-transform:uppercase; color:var(--s500); letter-spacing:.05em; }
+    .tkh { font-size:.95rem; } .tkm { display:flex; gap:4px 18px; flex-wrap:wrap; color:var(--s700); font-size:.82rem; margin-top:3px; }
+    .tkb { border-top:2px solid var(--s200); border-radius:0; border-left:0; border-right:0; border-bottom:0; padding:12px 0 0; background:none; margin-top:18px; }
+    .wiki-block { word-break:break-word; line-height:1.5; }
+    .wiki-block p { margin:0 0 8px; } .wiki-block a { color:var(--primary); text-decoration:underline; } .wiki-block img { max-width:100%; height:auto; }
+    .wiki-block pre, .wiki-block code { background:var(--s100); border-radius:6px; font-family:Consolas, monospace; font-size:.8rem; }
+    .wiki-block pre { padding:8px 10px; overflow-x:auto; white-space:pre; } .wiki-block code { padding:1px 4px; } .wiki-block pre code { padding:0; background:none; }
+    .wiki-block table { border-collapse:collapse; margin:6px 0; display:block; overflow-x:auto; }
+    #detailBody .wiki-block th, #detailBody .wiki-block td { position:static; border:1px solid var(--s200); padding:4px 8px; background:#fff; color:var(--s800); font-size:.8rem; text-transform:none; letter-spacing:0; white-space:normal; text-align:left; cursor:default; }
+    #detailBody .wiki-block th { background:var(--s100); font-weight:700; }
+    .wiki-block blockquote { border-left:3px solid var(--s200); margin:6px 0; padding-left:10px; color:var(--s500); }
+    .wiki-block ul, .wiki-block ol { padding-left:22px; margin:0 0 8px; }
+    .wiki-block h1, .wiki-block h2, .wiki-block h3, .wiki-block h4 { font-size:.95rem; text-transform:none; letter-spacing:0; color:var(--s800); margin:12px 0 6px; }
+    .jr { border-left:3px solid var(--primary); padding:6px 0 6px 12px; margin-bottom:12px; }
+    .jr-meta { font-size:.75rem; color:var(--s500); margin-bottom:4px; } .jr-meta strong { color:var(--s800); }
+    .jc { font-size:.78rem; color:var(--s700); margin:2px 0; word-break:break-word; } .tkb del { color:var(--red); } .tkb ins { color:var(--green); text-decoration:none; }
+    .muted { color:var(--s400); font-style:italic; }
+    body.embed .top { display:none; }
+    /* small charts on top of the table + tooltip (same look as the Overview tab) */
+    .strip { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(250px, .85fr) minmax(250px, .85fr); gap:12px; margin-bottom:14px; align-items:stretch; }
+    @media (max-width: 1150px) { .strip { grid-template-columns:1fr; } }
+    .strip .tiles { margin:0; grid-template-columns:repeat(auto-fit, minmax(105px, 1fr)); align-content:start; }
+    .chcard { background:#fff; border-radius:14px; padding:12px 14px; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.05); }
+    .chcard h3 { margin:0 0 8px; font-size:.7rem; text-transform:uppercase; letter-spacing:.08em; color:var(--s500); }
+    .chrow { display:flex; align-items:center; gap:12px; }
+    .chleg { display:grid; gap:3px; font-size:.78rem; flex:1; }
+    .chleg > div { display:flex; align-items:center; gap:6px; padding:1px 5px; border-radius:6px; cursor:pointer; }
+    .chleg > div:hover { background:var(--s100); } .chleg b { margin-left:auto; padding-left:8px; }
+    .cdot { width:9px; height:9px; border-radius:3px; flex:none; display:inline-block; }
+    .mw { display:flex; gap:4px; align-items:flex-end; height:104px; }
+    .mw .mc { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:stretch; height:100%; min-width:0; cursor:pointer; border-radius:6px; }
+    .mw .mc:hover { background:var(--s50); }
+    .mw .mc .n { text-align:center; font-size:.7rem; font-weight:800; height:15px; }
+    .mw .mc .bar { display:flex; flex-direction:column-reverse; margin:0 12%; border-radius:5px 5px 0 0; overflow:hidden; box-shadow:0 1px 4px rgba(15,23,42,.15); }
+    .mw .mc .bar i { display:block; background-image:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,0) 70%); }
+    .mw .mc .lab { text-align:center; font-size:.6rem; color:var(--s500); margin-top:3px; white-space:nowrap; }
+    .mw .mc.bad .n, .mw .mc.bad .lab { color:var(--red); font-weight:800; }
+    #tip { position:fixed; z-index:100; pointer-events:none; display:none; max-width:280px; background:rgba(15,23,42,.95); color:#fff; border-radius:10px; padding:9px 13px; font-size:.78rem; box-shadow:0 10px 28px rgba(0,0,0,.3); }
+    #tip b { display:block; margin-bottom:4px; font-size:.82rem; }
+    #tip .r { display:flex; align-items:center; gap:7px; margin-top:3px; } #tip .r i { width:9px; height:9px; border-radius:50%; flex:none; }
+    #tip .r span:last-child { margin-left:auto; padding-left:14px; font-weight:800; }
+    #tip .r.sum { border-top:1px solid rgba(255,255,255,.2); margin-top:6px; padding-top:5px; }
+    svg .sl { transition:stroke-width .18s ease, opacity .18s ease; cursor:pointer; } svg .sl:hover { stroke-width:17; }
+    .chrow:hover svg .sl:not(:hover) { opacity:.55; }
+    /* Excel-style column filters */
+    th .fl { margin-left:6px; opacity:.55; font-size:.72rem; padding:1px 3px; border-radius:4px; }
+    th .fl:hover { opacity:1; background:rgba(255,255,255,.18); }
+    th .fl.on { color:#fbbf24; opacity:1; }
+    .fpop { position:fixed; z-index:70; width:250px; background:#fff; border:1px solid var(--s200); border-radius:10px; box-shadow:0 12px 34px rgba(15,23,42,.28); padding:10px; color:var(--s800); }
+    .fpop input[type=search] { width:100%; padding:6px 9px; border:1px solid var(--s200); border-radius:8px; font:inherit; font-size:.82rem; margin-bottom:6px; }
+    .fpop .fall { display:flex; gap:6px; align-items:center; font-size:.82rem; font-weight:700; padding:3px 2px 5px; border-bottom:1px solid var(--s100); }
+    .fpop .flist { max-height:240px; overflow:auto; margin:4px 0; }
+    .fpop .flist label { display:flex; gap:6px; align-items:center; font-size:.82rem; padding:2px 2px; cursor:pointer; border-radius:5px; }
+    .fpop .flist label:hover { background:var(--s100); } .fpop .flist label span { margin-left:auto; color:var(--s400); font-size:.72rem; }
+    .fpop .fb { display:flex; gap:6px; justify-content:flex-end; margin-top:8px; }
+    tr.grp td { background:var(--s100); padding:8px 12px; cursor:pointer; position:sticky; top:34px; z-index:1; border-bottom:2px solid var(--s200); }
+    tr.grp:hover td { background:var(--primary-light); }
+    tr.grp .car { color:var(--s500); display:inline-block; width:14px; } tr.grp .gc { color:var(--s500); font-weight:600; font-size:.78rem; margin-left:10px; }
+    .late { color:var(--red); font-weight:700; }
+    tr.task { cursor:pointer; }
+    tr.task.row-selected td { background:var(--primary-light) !important; }
+    #detailPanel { position:fixed; top:0; right:0; height:100vh; width:min(640px, 94vw); background:#fff; box-shadow:-8px 0 30px rgba(15,23,42,.18); transform:translateX(105%); transition:transform .25s ease; z-index:40; display:flex; flex-direction:column; }
+    #detailPanel.open { transform:translateX(0); }
+    #detailHead { padding:14px 18px; border-bottom:1px solid var(--s200); display:flex; gap:8px; align-items:flex-start; }
+    #detailHead h3 { font-size:1rem; margin:0; flex:1; color:var(--s800); word-break:break-word; }
+    #detailClose { border:none; background:var(--s100); border-radius:8px; width:32px; height:32px; cursor:pointer; font-size:1.1rem; }
+    #detailBody { padding:6px 18px 40px; overflow-y:auto; flex:1; font-size:.86rem; }
+    #detailBody h4 { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--s500); margin:16px 0 6px; }
+    #detailBody .pgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:4px 16px; margin-top:12px; }
+    #detailBody .pgrid h4 { margin:6px 0 1px; }
+    #detailBody .txt { white-space:pre-wrap; word-break:break-word; background:var(--s50); border:1px solid var(--s200); border-radius:10px; padding:8px 12px; }
+    #detailBody .tkb { margin-top:10px; }
+    .pr-Critical { background:#ffe4e6; color:#9f1239; } .pr-High { background:#ffedd5; color:#9a3412; }
+    .ty-Bug { background:#ffe4e6; color:#9f1239; } .ty-SCR { background:#e0f2fe; color:#075985; }
+    .ty-Requirement { background:#ede9fe; color:#6d28d9; } .ty-Action { background:#d1fae5; color:#047857; } .ty-Redmine { background:#fef3c7; color:#92400e; }
+    a.lk { display:inline-block; margin:1px 3px 1px 0; padding:2px 8px; border-radius:6px; background:var(--s100); color:var(--primary); text-decoration:none; font-size:.76rem; font-weight:600; }
+    a.lk b { color:var(--s700); }
+    a.lk.bad { color:var(--red); }
+    tr.detail td { background:var(--s50); }
+    .dgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px 24px; }
+    .dgrid h4 { margin:0 0 3px; font-size:.7rem; text-transform:uppercase; color:var(--s500); letter-spacing:.05em; }
+    .dgrid div.t { white-space:pre-wrap; word-break:break-word; }
+    .empty { padding:40px; text-align:center; color:var(--s500); }
+    .modal { position:fixed; inset:0; background:rgba(15,23,42,.55); z-index:50; display:flex; align-items:flex-start; justify-content:center; overflow:auto; padding:30px 12px; }
+    .dlg { background:#fff; border-radius:14px; width:min(900px, 100%); padding:20px 22px; box-shadow:0 20px 50px rgba(0,0,0,.3); }
+    .dlg h2 { margin:0 0 12px; font-size:1.1rem; }
+    .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px 14px; }
+    .fgrid label { display:flex; flex-direction:column; gap:3px; font-size:.72rem; font-weight:700; color:var(--s500); text-transform:uppercase; letter-spacing:.04em; }
+    .fgrid label.wide { grid-column:1 / -1; }
+    .fgrid input, .fgrid select, .fgrid textarea { padding:7px 9px; border:1px solid var(--s200); border-radius:8px; font:inherit; font-size:.88rem; text-transform:none; letter-spacing:0; font-weight:400; color:var(--s800); }
+    .fgrid textarea { resize:vertical; }
+    .fgrid input[readonly] { background:var(--s100); }
+    .hint { font-size:.76rem; color:var(--s500); text-transform:none; letter-spacing:0; font-weight:400; }
+    .hint.ok { color:var(--green); } .hint.no { color:var(--red); }
+    .acts { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; align-items:center; }
+    .err { color:var(--red); font-weight:600; margin-right:auto; }
+    #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--s800); color:#fff; padding:10px 18px; border-radius:10px; display:none; z-index:99; max-width:80vw; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header class="top">
+    <h1>My Tasks <span class="who" id="who"></span></h1>
+    <nav>
+        <a href="Summary.html">Ticket dashboard</a>
+        <a href="My_Work.html#tasks" class="active">My Work</a>
+    </nav>
+</header>
+<div id="banner" class="banner" style="display:none"></div>
+<main>
+    <div class="strip"><div class="tiles" id="tiles"></div><div class="chcard" id="chDonut"></div><div class="chcard" id="chDue"></div></div>
+    <div class="bar">
+        <div class="chips" id="viewChips" title="View"></div>
+        <span id="grpBtns"><button class="btn sm" id="bExpand" title="Open all groups">Expand all</button> <button class="btn sm" id="bCollapse" title="Close all groups">Collapse all</button></span>
+        <div class="chips" id="typeChips"></div>
+        <input type="search" id="q" placeholder="Search ID, title, IP, owner, reference...">
+        <select id="fStatus"></select>
+        <select id="fTeam"></select>
+        <label><input type="checkbox" id="fHide" checked> Hide closed / resolved / cancelled</label>
+        <label><input type="checkbox" id="fOver"> Overdue only</label>
+        <label><input type="checkbox" id="fCrit"> Critical only</label>
+        <span id="idsNote" style="display:none" class="hint">Showing <b>0</b> tasks of one IP <a href="#" id="idsClear" style="color:var(--primary);font-weight:700">show all</a></span>
+        <span class="spacer"></span>
+        <button class="btn sm" id="bClearCF" style="display:none" title="Remove the column filters (the ▾ buttons in the table header)">Clear column filters</button>
+        <button class="btn" id="bRefresh" title="Read the live status of the linked Redmine / Jira tickets">Refresh linked tickets</button>
+        <button class="btn" id="bCsv">Export CSV</button>
+        <button class="btn primary" id="bAdd">+ Add task</button>
+    </div>
+    <div class="wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+</main>
+
+<div class="modal" id="modal" style="display:none">
+    <div class="dlg">
+        <h2 id="dlgTitle">Add task</h2>
+        <div class="fgrid" id="form">
+            <label>Activity type<select id="f_type"></select></label>
+            <label>Status<select id="f_status"></select></label>
+            <label>Priority<select id="f_priority"></select></label>
+            <label>Severity<select id="f_severity"></select></label>
+            <label class="wide">Title<input type="text" id="f_title" maxlength="300"></label>
+            <label class="wide">IP ID (module names from the master module list, comma separated; * ? re:regex allowed)
+                <input type="text" id="f_ip_id" list="ipList" autocomplete="off" placeholder="e.g. u7808hrgx000top0_jones, u7808habapvtop0">
+                <span class="hint" id="ipHint"></span></label>
+            <label>IP name<input type="text" id="f_ip_name"></label>
+            <label>Hierarchy<input type="text" id="f_hier"></label>
+            <label>Function team<input type="text" id="f_team"></label>
+            <label>Function leader<input type="text" id="f_leader"></label>
+            <label>Receptionist<input type="text" id="f_receptionist"></label>
+            <label>Owner<input type="text" id="f_owner"></label>
+            <label>Source<select id="f_source"></select></label>
+            <label>Raised date<input type="date" id="f_raised"></label>
+            <label>Due date<input type="date" id="f_due"></label>
+            <label class="wide">Reference (Redmine #id or issue link, Jira key such as OTLINT-123, any link)<input type="text" id="f_reference"></label>
+            <label class="wide">Description<textarea id="f_description" rows="4"></textarea></label>
+            <label class="wide">Decision / Action<textarea id="f_decision" rows="2"></textarea></label>
+            <label class="wide">Notes<textarea id="f_notes" rows="2"></textarea></label>
+        </div>
+        <datalist id="ipList"></datalist>
+        <div class="acts">
+            <span class="err" id="formErr"></span>
+            <button class="btn" id="bCancel">Cancel</button>
+            <button class="btn primary" id="bSave">Save</button>
+        </div>
+    </div>
+</div>
+<!-- details panel (same look and behaviour as the ticket panel of the dashboard pages) -->
+<div id="detailPanel" aria-hidden="true">
+    <div id="detailHead">
+        <h3 id="detailTitle"></h3>
+        <button id="detailReview" class="btn sm primary" style="display:none"></button>
+        <button id="detailRel" class="btn sm" title="Add a release plan entry for this IP, linked to the same tickets">+ Release</button>
+        <button id="detailEdit" class="btn sm">Edit</button>
+        <button id="detailClose" title="Close (Esc)">&times;</button>
+    </div>
+    <div id="detailBody"></div>
+</div>
+<div id="tip"></div>
+<div id="toast"></div>
+
+<script>
+(function () {
+    'use strict';
+    var HDR = { 'X-Requested-By': 'dashboard' };
+    var TASKS = [], ENUMS = {}, TYPES = [], IPS = [], CFG = {}, INFO = {}, ME = '';
+    var CLOSED = ['Closed', 'Resolved', 'Cancelled'];
+    var EMBED = window.self !== window.top;          // shown as a tab of My_Work.html: no own header
+    if (EMBED) document.body.classList.add('embed');
+    var PLANS = [];                                  // release plan entries (Release plan tab): shown per IP next to the tasks
+    var F = { type: '', q: '', status: '', team: '', hide: true, over: false, crit: false, ids: null, hier: '' };
+    function go(tab, qs) {                           // open another tab of My Work (with a filter)
+        if (EMBED) parent.postMessage({ go: tab, qs: qs || '' }, location.origin);
+        else location.href = 'My_Work.html#' + tab + (qs ? '?' + qs : '');
+    }
+    var SORT = { k: 'id', dir: 1 };
+    var OPEN = {};                  // task id -> details row shown
+    var EDIT = null;                // id of the task in the form (null = new)
+    var COLS = [['id', 'ID'], ['type', 'Type'], ['ip_name', 'IP'], ['team', 'Function Team'], ['receptionist', 'Receptionist'], ['title', 'Title'], ['review', 'Review'], ['owner', 'Owner'],
+                ['due', 'Due Date'], ['status', 'Status'], ['priority', 'Priority'], ['severity', 'Severity'], ['links', 'Linked tickets'], ['release', 'Release plan'],
+                ['updated', 'Last Updated'], ['', '']];
+    var REVIEW = { state: {}, info: {}, live: false };     // review marks of the dashboard (New / Updated / Reviewed) of the logged-in user
+    var DET = {};                                           // ticket id -> description + journals read for the details row
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+    function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._h); e._h = setTimeout(function () { e.style.display = 'none'; }, ms || 3500); }
+    function api(path, body) {
+        var opt = { headers: Object.assign({}, HDR) };
+        if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+        return fetch(path, opt).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+    }
+    // Bug / SCR / Redmine tasks follow the status of their linked Redmine / Jira ticket(s) when the server could read them
+    var LINKED_TYPES = ['Bug', 'SCR', 'Redmine'];
+    function liveInfos(t) {              // the readable linked tickets of a Bug / SCR / Redmine task
+        if (LINKED_TYPES.indexOf(t.type) < 0) return [];
+        return linksOf(t).map(function (id) { return INFO[id]; }).filter(function (i) { return i && !i.error && i.status; });
+    }
+    function tk(t) {
+        var infos = liveInfos(t);
+        if (!infos.length) return null;                                 // no ticket / not readable: the manual status is used
+        var open = infos.filter(function (i) { return !i.closed; });    // done only when every linked ticket is closed
+        return open.length ? { closed: false, status: open[0].status } : { closed: true, status: infos[0].status };
+    }
+    function effStatus(t) { var k = tk(t); return k ? k.status : t.status; }
+    function isDone(t) { var k = tk(t); return k ? k.closed : CLOSED.indexOf(t.status) >= 0; }
+    // due date, owner and priority are inherited from the linked ticket(s): the ticket's due date wins (earliest of the open tickets),
+    // the owner / priority of the task are used when it has its own and the ticket gives none
+    function effDue(t) {
+        var infos = liveInfos(t).filter(function (i) { return i.due; });
+        if (!infos.length) return { d: t.due || '', live: false };
+        var open = infos.filter(function (i) { return !i.closed; }), pool = open.length ? open : infos;
+        return { d: pool.map(function (i) { return i.due; }).sort()[0], live: true };
+    }
+    function effOwner(t) { return t.owner || (liveInfos(t).map(function (i) { return i.assignee; }).filter(Boolean)[0] || ''); }
+    function effPriority(t) { return t.priority || (liveInfos(t).map(function (i) { return i.priority; }).filter(Boolean)[0] || ''); }
+    function isOver(t) { var d = effDue(t).d; return !isDone(t) && d && d < today(); }
+
+    // ---- IP info from the master module list ----
+    function inf(m, keys) {
+        var ks = Object.keys(m.info || {});
+        for (var i = 0; i < keys.length; i++) {
+            var k = ks.filter(function (x) { return x.toLowerCase().replace(/\s+/g, ' ').trim() === keys[i]; })[0];
+            if (k) return String(m.info[k]);
+        }
+        return '';
+    }
+    function matchIPs(spec) {         // tokens like the Activity Log: exact name, wildcards * ?, or re:regular expression
+        var out = [];
+        String(spec || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean).forEach(function (tok) {
+            var re = null, exact = null;
+            if (tok.toLowerCase().indexOf('re:') === 0) { try { re = new RegExp(tok.slice(3), 'i'); } catch (e) { return; } }
+            else if (/[*?]/.test(tok)) re = new RegExp('^' + tok.replace(/[.+^${}()|\[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+            else exact = tok.toLowerCase();
+            IPS.forEach(function (m) {         // the module name, else its instance name / abbreviation
+                var names = [m.name, inf(m, ['instance name']).toLowerCase(), inf(m, ['abbreviation (this shall consists from only large capital)']).toLowerCase()];
+                var hit = names.some(function (n) { return n && (re ? re.test(n) : n === exact); });
+                if (hit && out.indexOf(m) < 0) out.push(m);
+            });
+        });
+        return out;
+    }
+    function guessIPs(text) {           // module names written in a ticket subject / title
+        var toks = String(text || '').toLowerCase().split(/[^a-z0-9_]+/).filter(function (x) { return x.length > 4; }), seen = {}, out = [];
+        toks.forEach(function (x) { seen[x] = 1; });
+        IPS.forEach(function (m) { if (seen[m.name]) out.push(m.name); });
+        return out.slice(0, 8);
+    }
+    function uniq(a) { var o = []; a.forEach(function (x) { if (x && o.indexOf(x) < 0) o.push(x); }); return o; }
+    function fillFromIP() {
+        var ms = matchIPs($('f_ip_id').value), h = $('ipHint');
+        if (!$('f_ip_id').value.trim()) { h.textContent = ''; h.className = 'hint'; return; }
+        if (!IPS.length) { h.textContent = 'The IP list is not available (run the summary script with --master_mod_list_url): type the fields by hand.'; h.className = 'hint no'; return; }
+        if (!ms.length) { h.textContent = 'No module of the master list matches.'; h.className = 'hint no'; return; }
+        h.textContent = ms.length + ' module' + (ms.length > 1 ? 's' : '') + ' matched' + (ms.length <= 4 ? ': ' + ms.map(function (m) { return m.name; }).join(', ') : '') + ' (fields below filled; you can still edit them)';
+        h.className = 'hint ok';
+        $('f_ip_name').value = uniq(ms.map(function (m) { return inf(m, ['instance name', 'abbreviation (this shall consists from only large capital)']) || m.name; })).join(', ');
+        $('f_hier').value = uniq(ms.map(function (m) { return m.hier; })).join(', ');
+        $('f_team').value = uniq(ms.map(function (m) { return (m.teams && m.teams.length ? m.teams.join('/') : inf(m, ['function team'])); })).join(', ');
+        $('f_leader').value = uniq(ms.map(function (m) { return inf(m, ['function leader']); })).join(', ');
+        $('f_receptionist').value = uniq(ms.map(function (m) { return inf(m, ['receptionist']); })).join(', ');
+    }
+
+    // ---- linked Redmine / Jira tickets: found in Reference, Title, Description ----
+    var SITES = {};                 // Jira key -> Jira site (from a /browse/ link in the task); other keys use the server's default Jira
+    function linksOf(t) {
+        var txt = [t.reference, t.title, t.description].join(' '), out = [], m;
+        var re1 = /\/issues\/(\d+)|#(\d{3,8})\b/g, re2 = /\b([A-Z][A-Z0-9_]+-\d+)\b/g;
+        while ((m = re1.exec(txt))) { var id = m[1] || m[2]; if (out.indexOf(id) < 0) out.push(id); }
+        while ((m = re2.exec(txt))) { if (out.indexOf(m[1]) < 0) out.push(m[1]); }
+        var rs = /(https?:\/\/[^\s,;]+?)\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)/g;          // a Jira link names the Jira site of the key
+        while ((m = rs.exec(txt))) { SITES[m[2]] = m[1]; if (out.indexOf(m[2]) < 0) out.push(m[2]); }
+        String(t.reference || '').split(/[\s,;]+/).forEach(function (w) { if (/^\d{3,8}$/.test(w) && out.indexOf(w) < 0) out.push(w); });     // a bare Redmine id in Reference
+        return out.slice(0, 6);
+    }
+    function linkHtml(id) {
+        var i = INFO[id], isR = /^\d+$/.test(id);
+        var url = (i && i.url) || (isR ? (CFG.base_redmine_url || '') + '/issues/' + id : (SITES[id] || CFG.jira_url || '') + '/browse/' + id);
+        var label = (isR ? '#' : '') + id;
+        if (!i) return '<a class="lk" target="_blank" href="' + esc(url) + '">' + esc(label) + '</a>';
+        if (i.error) return '<a class="lk bad" target="_blank" href="' + esc(url) + '" title="' + esc(i.error) + '">' + esc(label) + ' ?</a>';
+        return '<a class="lk" target="_blank" href="' + esc(url) + '" title="' + esc(i.subject + ' | ' + (i.assignee || 'unassigned') + (i.due ? ' | due ' + i.due : '') + ' | updated ' + i.updated) + '">' + esc(label) + ' <b>' + esc(i.status) + '</b></a>';
+    }
+    function refreshInfo(all) {
+        var ids = [];
+        TASKS.forEach(function (t) { linksOf(t).forEach(function (id) { if (ids.indexOf(id) < 0 && (all || !INFO[id])) ids.push(id); }); });
+        if (!ids.length) { if (all) toast('No linked ticket found in the tasks.'); return Promise.resolve(); }
+        var chunks = [], bySite = {};
+        ids.forEach(function (id) { var s = SITES[id] || ''; (bySite[s] = bySite[s] || []).push(id); });          // one request per Jira site
+        Object.keys(bySite).forEach(function (s) {
+            for (var i = 0; i < bySite[s].length; i += 30) chunks.push({ ids: bySite[s].slice(i, i + 30), site: s });
+        });
+        return Promise.all(chunks.map(function (c) {
+            return api('/api/ticketinfo?ids=' + encodeURIComponent(c.ids.join(',')) + (c.site ? '&site=' + encodeURIComponent(c.site) : '')).then(function (j) { Object.assign(INFO, j.tickets || {}); }).catch(function (e) { toast('Linked tickets: ' + e.message, 6000); });
+        })).then(function () { render(); if (all) toast('Linked tickets refreshed (' + ids.length + ').'); });
+    }
+
+    // ---- tooltip + small charts (same look as the Overview tab) ----
+    var tipEl = $('tip');
+    function tipRow(color, label, val) { return '<div class="r"><i style="background:' + color + '"></i><span>' + esc(label) + '</span><span>' + val + '</span></div>'; }
+    function placeTip(e) {
+        var w = tipEl.offsetWidth, h = tipEl.offsetHeight, x = e.clientX + 14, y = e.clientY + 14;
+        if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+        if (y + h > window.innerHeight - 8) y = e.clientY - h - 14;
+        tipEl.style.left = Math.max(4, x) + 'px'; tipEl.style.top = Math.max(4, y) + 'px';
+    }
+    document.addEventListener('mouseover', function (e) {
+        var t = e.target.closest ? e.target.closest('[data-tip]') : null;
+        if (!t) { tipEl.style.display = 'none'; return; }
+        tipEl.innerHTML = t.getAttribute('data-tip'); tipEl.style.display = 'block'; placeTip(e);
+    });
+    document.addEventListener('mousemove', function (e) { if (tipEl.style.display === 'block') placeTip(e); });
+    document.addEventListener('mouseout', function (e) { if (!e.relatedTarget) tipEl.style.display = 'none'; });
+    function miniDonut(segs, total, size, big, cap) {          // segs: [value, colour, qs, label]; a click filters the table (qs)
+        var r = size / 2 - 10, c = 2 * Math.PI * r, cx = size / 2, acc = 0;
+        var s = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '"><circle cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="none" stroke="#eef2f7" stroke-width="13"/>';
+        segs.forEach(function (g) {
+            if (!g[0] || !total) return;
+            var len = c * g[0] / total, d = Math.max(0, len - 2);
+            s += '<circle class="sl" data-f="' + esc(g[2]) + '" data-tip="' + esc('<b>' + esc(g[3]) + '</b>' + tipRow(g[1], g[0] + ' of ' + total, Math.round(100 * g[0] / total) + '%')) + '" cx="' + cx + '" cy="' + cx + '" r="' + r +
+                '" fill="none" stroke="' + g[1] + '" stroke-width="13" stroke-dasharray="' + d + ' ' + (c - d) + '" stroke-dashoffset="' + (-acc - 1) + '" transform="rotate(-90 ' + cx + ' ' + cx + ')"></circle>';
+            acc += len;
+        });
+        return s + '<text x="' + cx + '" y="' + (cx + 3) + '" text-anchor="middle" font-size="' + Math.round(size / 4.6) + '" font-weight="800" fill="#1e293b">' + big + '</text>' +
+            '<text x="' + cx + '" y="' + (cx + Math.round(size / 7) + 5) + '" text-anchor="middle" font-size="8.5" font-weight="700" fill="#64748b" letter-spacing=".8">' + cap + '</text></svg>';
+    }
+    function miniCols(items) {          // items: [{lab, qs, bad, segs: [[value, colour, name]]}]: stacked columns, a click filters the table (qs)
+        var mx = Math.max.apply(null, items.map(function (x) { return x.segs.reduce(function (a, g) { return a + g[0]; }, 0); }).concat([1]));
+        return '<div class="mw">' + items.map(function (x) {
+            var n = x.segs.reduce(function (a, g) { return a + g[0]; }, 0);
+            var tip = '<b>' + esc(x.title || x.lab) + '</b>' + x.segs.filter(function (g) { return g[0]; }).map(function (g) { return tipRow(g[1], g[2], g[0]); }).join('') + '<div class="r sum"><span>Total</span><span>' + n + '</span></div>';
+            return '<div class="mc' + (x.bad ? ' bad' : '') + '"' + (n ? ' data-f="' + esc(x.qs) + '" data-tip="' + esc(tip) + '"' : '') + '><div class="n">' + (n || '') + '</div><div class="bar" style="height:' + Math.round(70 * n / mx) + 'px">' +
+                x.segs.map(function (g) { return g[0] ? '<i style="height:' + (100 * g[0] / n) + '%;background-color:' + g[1] + '"></i>' : ''; }).join('') + '</div><div class="lab">' + esc(x.lab) + '</div></div>';
+        }).join('') + '</div>';
+    }
+    // ---- Excel-style column filters: click the ▾ in a column header, tick the values to show (several at once) ----
+    var CF = {};                                    // column key -> list of the values that stay visible (no entry = no filter)
+    var FILTER_COLS = ['type', 'ip_name', 'team', 'receptionist', 'review', 'owner', 'due', 'status', 'priority', 'severity', 'release', 'updated'];
+    function colVal(t, k) {                         // the text of a cell, as the filter list shows it
+        switch (k) {
+            case 'ip_name': return t.ip_name || t.ip_id || '';
+            case 'owner': return effOwner(t);
+            case 'due': return effDue(t).d || '';
+            case 'status': return effStatus(t);
+            case 'priority': return effPriority(t);
+            case 'updated': return String(t.updated || '').slice(0, 10);
+            case 'review':
+                var st = linksOf(t).map(rvStatus).filter(Boolean);
+                return !st.length ? '' : st.indexOf('Updated') >= 0 ? 'Updated' : st.indexOf('New') >= 0 ? 'New' : 'Reviewed';
+            case 'release': var n = plansOf(t).filter(function (p) { return !p.actual; })[0]; return n ? n.milestone + ' ' + (n.eta || 'no ETA') : (plansOf(t).length ? 'Released' : '');
+            default: return String(t[k] == null ? '' : t[k]);
+        }
+    }
+    function passCF(row, skip) { for (var k in CF) { if (k !== skip && CF[k] && CF[k].indexOf(colVal(row, k)) < 0) return false; } return true; }
+    function thFilter(k) { return FILTER_COLS.indexOf(k) >= 0 ? '<span class="fl' + (CF[k] ? ' on' : '') + '" data-fk="' + k + '" title="Filter this column (select several values)">&#9662;</span>' : ''; }
+    var FPOP = null;
+    function closeFilter() { if (FPOP) { FPOP.remove(); FPOP = null; } }
+    function openFilter(k, anchor) {
+        closeFilter();
+        var counts = {}; visible(k).forEach(function (r) { var v = colVal(r, k); counts[v] = (counts[v] || 0) + 1; });
+        var vals = Object.keys(counts).sort(function (a, b) { return a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true }); });
+        var sel = {}; (CF[k] || []).forEach(function (v) { sel[v] = true; });      // no filter yet = nothing ticked: tick the values you want (nothing ticked = all rows)
+        var pop = document.createElement('div'); pop.className = 'fpop';
+        pop.innerHTML = '<input type="search" placeholder="Search..."><label class="fall"><input type="checkbox" class="fa"> (Select all)</label><div class="flist"></div>' +
+            '<div class="fb"><button class="btn sm" data-a="clear">Clear</button><button class="btn sm" data-a="cancel">Cancel</button><button class="btn sm primary" data-a="ok">OK</button></div>';
+        var list = pop.querySelector('.flist'), q = pop.querySelector('input[type=search]'), fa = pop.querySelector('.fa');
+        function shown() { var s = q.value.toLowerCase(); return vals.filter(function (v) { return (v === '' ? '(blanks)' : v.toLowerCase()).indexOf(s) >= 0; }); }
+        function paint() {
+            var sh = shown();
+            list.innerHTML = sh.map(function (v) { return '<label><input type="checkbox" data-v="' + esc(v) + '"' + (sel[v] ? ' checked' : '') + '> ' + esc(v === '' ? '(Blanks)' : v) + '<span>' + counts[v] + '</span></label>'; }).join('') || '<div class="hint" style="padding:6px">No value</div>';
+            fa.checked = sh.length > 0 && sh.every(function (v) { return sel[v]; });
+        }
+        q.addEventListener('input', paint);
+        q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('[data-a=ok]').click(); } });
+        fa.addEventListener('change', function () { shown().forEach(function (v) { sel[v] = fa.checked; }); paint(); });
+        list.addEventListener('change', function (e) { var c = e.target; if (c.getAttribute('data-v') !== null) { sel[c.getAttribute('data-v')] = c.checked; fa.checked = shown().every(function (v) { return sel[v]; }); } });
+        pop.addEventListener('click', function (e) {
+            var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (!a) return;
+            if (a === 'ok') { if (!vals.some(function (v) { return sel[v]; }) && q.value.trim()) shown().forEach(function (v) { sel[v] = true; });      // a typed value and nothing ticked: all the values found
+                var ch = vals.filter(function (v) { return sel[v]; }); if (!ch.length || ch.length === vals.length) delete CF[k]; else CF[k] = ch; }
+            if (a === 'clear') delete CF[k];
+            closeFilter(); render();
+        });
+        document.body.appendChild(pop); paint();
+        var rc = anchor.getBoundingClientRect();
+        pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - 260, rc.left)) + 'px';
+        FPOP = pop; q.focus();
+    }
+    document.addEventListener('mousedown', function (e) { if (FPOP && !FPOP.contains(e.target) && !e.target.closest('.fl')) closeFilter(); });
+    // ---- table ----
+    function visible(skip) {                       // skip = a column key whose Excel filter is ignored (to list its values)
+        var q = F.q.toLowerCase();
+        return TASKS.filter(function (t) {
+            if (!passCF(t, skip)) return false;
+            if (F.dfrom && !(effDue(t).d && effDue(t).d >= F.dfrom)) return false;
+            if (F.dto && !(effDue(t).d && effDue(t).d <= F.dto)) return false;
+            if (F.done && !isDone(t)) return false;
+            if (F.nodue && (isDone(t) || effDue(t).d)) return false;
+            if (F.type && t.type !== F.type) return false;
+            if (F.status && effStatus(t) !== F.status) return false;
+            if (F.team && (t.team || '').split(/\s*[,\/]\s*/).indexOf(F.team) < 0) return false;
+            if (F.hide && isDone(t)) return false;
+            if (F.over && !isOver(t)) return false;
+            if (F.crit && (isDone(t) || effPriority(t) !== 'Critical')) return false;
+            if (F.ids && F.ids.indexOf(t.id) < 0) return false;
+            if (F.hier && groupKeysOf(t, 'hier').indexOf(F.hier) < 0) return false;
+            if (q && [t.id, t.title, t.ip_id, t.ip_name, t.hier, t.team, t.receptionist, t.owner, t.reference, t.description, t.notes].join(' ').toLowerCase().indexOf(q) < 0) return false;
+            return true;
+        });
+    }
+    // ---- release plan of the IP(s) of a task (entries of the Release plan tab) ----
+    var IPN = {};                                   // IP ID spec of a task -> lower case module names (cached: matching is slow)
+    function ipNames(spec) {
+        if (IPN[spec] === undefined) IPN[spec] = matchIPs(spec).map(function (m) { return m.name; }).concat(String(spec || '').split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean));
+        return IPN[spec];
+    }
+    function plansOf(t) {
+        if (!t.ip_id || !PLANS.length) return [];
+        var names = ipNames(t.ip_id);
+        return PLANS.filter(function (p) { return p.status !== 'Cancelled' && names.indexOf(String(p.ip_id).toLowerCase()) >= 0; })
+            .sort(function (a, b) { return String(a.eta || '9').localeCompare(String(b.eta || '9')) || a.milestone.localeCompare(b.milestone); });
+    }
+    function planHealth(p) {
+        if (p.actual) return 'Released';
+        if (!p.eta) return 'No date';
+        var d = Math.round((new Date(p.eta + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
+        return d < 0 ? 'Overdue' : d <= 14 ? 'Due soon' : 'On track';
+    }
+    var PH_COL = { Released: '#047857', Overdue: '#be123c', 'Due soon': '#b45309', 'On track': '#1d4ed8', 'No date': '#64748b' };
+    function planChip(p) {
+        var h = planHealth(p);
+        return '<span class="badge" data-go="plan" data-qs="id=' + esc(encodeURIComponent(p.id)) + '" style="cursor:pointer;color:' + PH_COL[h] + '" title="' + esc(p.id + ': ' + p.milestone + ' - ' + h + (p.eta ? ', ETA ' + p.eta : '') + (p.actual ? ', released ' + p.actual : '') + ' (open in Release plan)') + '">' +
+            esc(p.milestone) + ' ' + esc(p.actual ? '✓ ' + p.actual : (p.eta || 'no ETA')) + '</span> ';
+    }
+    function releaseCell(t) {
+        var ps = plansOf(t); if (!ps.length) return '-';
+        var next = ps.filter(function (p) { return !p.actual; })[0];
+        return next ? planChip(next) + (ps.length > 1 ? '<span class="hint">+' + (ps.length - 1) + '</span>' : '') : planChip(ps[ps.length - 1]);
+    }
+    function sortKey(t, k) {
+        if (k === 'release') { var n = plansOf(t).filter(function (p) { return !p.actual; })[0]; return n ? (n.eta || '9998') : '9999'; }
+        if (k === 'links') return linksOf(t).length;
+        if (k === 'due') return effDue(t).d || '9999-99-99';
+        if (k === 'owner') return effOwner(t).toLowerCase();
+        if (k === 'priority') return effPriority(t).toLowerCase();
+        if (k === 'status') return effStatus(t).toLowerCase();
+        if (k === 'review') return linksOf(t).filter(function (id) { var s = rvStatus(id); return s && s !== 'Reviewed'; }).length;
+        return String(t[k] == null ? '' : t[k]).toLowerCase();
+    }
+
+    // ---- review marks of the linked tickets (same marks as the Review column of the dashboard) ----
+    function rvStatus(id) {
+        var i = INFO[id]; if (!i || i.error || !i.upd) return null;
+        var s = REVIEW.state[id];
+        return s === undefined ? 'New' : (s === i.upd ? 'Reviewed' : 'Updated');
+    }
+    function rvBadge(id) {
+        var st = rvStatus(id); if (!st) return '';
+        var inf = REVIEW.info[id] || {}, tip = id + ': ' + st + (st === 'Updated' ? ' (changed since you reviewed it)' : '') + (inf.at && st !== 'New' ? '\nReviewed: ' + inf.at : '') + (inf.note ? '\nNote: ' + inf.note : '') + '\n(click to edit the note / change the review)';
+        return '<span class="rv-badge rv-' + st.toLowerCase().slice(0, 3) + (inf.note ? ' hasnote' : '') + '" data-rv="' + esc(id) + '" title="' + esc(tip) + '">' + esc(/^\d+$/.test(id) ? '#' + id : id) + ' ' + st + '</span>';
+    }
+    function loadReview() {
+        return api('/api/review').then(function (j) { REVIEW = { state: j.reviewed || {}, info: j.info || {}, live: true }; render(); }).catch(function () { });
+    }
+    function rvPost(action, id, note) {
+        var item = { id: id, upd: (INFO[id] || {}).upd || '' };
+        if (note !== undefined) item.note = note;
+        return api('/api/review', { action: action, items: [item] }).then(loadReview).then(function () { return true; })
+            .catch(function (e) { toast('Review: ' + e.message, 6000); return false; });
+    }
+    var RVPOP = null;
+    function closeRv() { if (RVPOP) { RVPOP.remove(); RVPOP = null; } }
+    function openRv(id, anchor) {
+        closeRv();
+        var st = rvStatus(id), inf = REVIEW.info[id] || {}, pop = document.createElement('div');
+        pop.className = 'rvpop';
+        pop.innerHTML = '<b>' + esc(id) + ' - ' + st + '</b>' + (inf.at && st !== 'New' ? '<div class="hint">Reviewed on ' + esc(inf.at) + '</div>' : '') +
+            (st === 'Updated' ? '<div class="hint">The ticket changed after your review.</div>' : '') +
+            '<textarea rows="4" placeholder="Review note...">' + esc(inf.note || '') + '</textarea><div class="rvb"></div>';
+        var ta = pop.querySelector('textarea'), row = pop.querySelector('.rvb');
+        function mk(label, fn, primary) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm' + (primary ? ' primary' : ''); b.textContent = label; b.onclick = function () { fn().then(function (ok) { if (ok) closeRv(); }); }; row.appendChild(b); }
+        if (st !== 'Reviewed') mk(st === 'Updated' ? 'Mark reviewed (this version)' : 'Mark reviewed', function () { return rvPost('mark', id, ta.value.trim()); }, true);
+        if (st !== 'New') { mk('Save note', function () { return rvPost('note', id, ta.value.trim()); }); mk('Undo review', function () { return rvPost('unmark', id); }); }
+        document.body.appendChild(pop);
+        var rc = anchor.getBoundingClientRect();
+        pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 10, rc.left)) + 'px';
+        RVPOP = pop;
+    }
+    document.addEventListener('mousedown', function (e) { if (RVPOP && !RVPOP.contains(e.target) && !e.target.closest('.rv-badge')) closeRv(); });
+
+    // ---- details of the linked tickets (description + journals), read when the row is opened ----
+    function loadDetail(id) {
+        if (DET[id]) return;
+        DET[id] = { loading: true };
+        var jira = !/^\d+$/.test(id);
+        api((jira ? '/api/jira/issue/' : '/api/issue/') + encodeURIComponent(id) + (jira && SITES[id] ? '?site=' + encodeURIComponent(SITES[id]) : ''))
+            .then(function (j) { DET[id] = { desc: j.desc, desc_html: j.desc_html, journals: j.journals || [], attachments: j.attachments || [], render_error: j.render_error || '' }; })
+            .catch(function (e) { DET[id] = { error: e.message }; }).then(render);
+    }
+    // Redmine text (textile / markdown) shown as HTML when the server could not read Redmine's rendered page:
+    // |tables|, h1. headings, * / # lists, *bold*, _italic_, @code@ and links
+    function liteWiki(src) {
+        function inline(s) {
+            s = esc(s).replace(/(https?:\/\/[^\s<]+)/g, function (u) { var t = u.replace(/[.,;)]+$/, ''); return '<a href="' + t + '" target="_blank">' + t + '</a>' + u.slice(t.length); });
+            return s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:]|$)/g, '$1<b>$2</b>').replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:]|$)/g, '$1<i>$2</i>').replace(/@([^@\n]+)@/g, '<code>$1</code>');
+        }
+        var lines = String(src || '').replace(/\r/g, '').split('\n'), out = [], tbl = [], lst = null, para = [];
+        function flushPara() { if (para.length) { out.push('<p>' + para.join('<br>') + '</p>'); para = []; } }
+        function flushTbl() {
+            if (!tbl.length) return;
+            out.push('<table>' + tbl.map(function (cells) {
+                return '<tr>' + cells.map(function (c) { var h = /^_\./.test(c); return '<' + (h ? 'th' : 'td') + '>' + inline(h ? c.slice(2).trim() : c) + '</' + (h ? 'th' : 'td') + '>'; }).join('') + '</tr>';
+            }).join('') + '</table>');
+            tbl = [];
+        }
+        function flushList() { if (lst) { out.push('<' + lst.t + '>' + lst.items.map(function (i) { return '<li>' + inline(i) + '</li>'; }).join('') + '</' + lst.t + '>'); lst = null; } }
+        lines.forEach(function (ln) {
+            var m;
+            if (/^\s*\|.*\|\s*$/.test(ln)) {                                   // table row
+                flushPara(); flushList();
+                if (/^\s*\|?[\s:|-]+\|?\s*$/.test(ln) && /-/.test(ln)) return;  // markdown separator row |---|---|
+                tbl.push(ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); }));
+                return;
+            }
+            flushTbl();
+            if ((m = /^\s*([*#-])\s+(.*)$/.exec(ln))) {                         // list item
+                flushPara(); var t = m[1] === '#' ? 'ol' : 'ul';
+                if (lst && lst.t !== t) flushList();
+                if (!lst) lst = { t: t, items: [] };
+                lst.items.push(m[2]); return;
+            }
+            flushList();
+            if ((m = /^h([1-6])\.\s+(.*)$/.exec(ln)) || (m = /^(#{1,6})\s+(.*)$/.exec(ln))) { flushPara(); var lv = String(m[1]).length > 1 ? m[1].length : m[1]; out.push('<h' + lv + '>' + inline(m[2]) + '</h' + lv + '>'); return; }
+            if (!ln.trim()) { flushPara(); return; }
+            para.push(inline(ln));
+        });
+        flushPara(); flushList(); flushTbl();
+        return out.join('');
+    }
+    function ticketBlock(id) {
+        var i = INFO[id] || {}, d = DET[id] || {}, isR = /^\d+$/.test(id);
+        var url = i.url || (isR ? (CFG.base_redmine_url || '') + '/issues/' + id : (SITES[id] || CFG.jira_url || '') + '/browse/' + id);
+        var meta = [['Status', i.status], ['Assignee', i.assignee], ['Priority', i.priority], ['Start', i.start], ['Due', i.due], ['Updated', i.updated]]
+            .filter(function (x) { return x[1]; }).map(function (x) { return '<span><b>' + x[0] + ':</b> ' + esc(x[1]) + '</span>'; }).join('');
+        var h = '<div class="tkb"><div class="tkh"><a class="lk" target="_blank" href="' + esc(url) + '">' + esc(isR ? '#' + id : id) + ' &#8599;</a> ' + rvBadge(id) + ' <b>' + esc(i.subject || '') + '</b>' +
+                (i.error ? ' <span class="hint no">' + esc(i.error) + '</span>' : '') + '</div><div class="tkm">' + meta + '</div>';
+        if (d.loading) h += '<div class="hint">Loading description and journals...</div>';
+        else if (d.error) h += '<div class="hint no">Could not load the details: ' + esc(d.error) + '</div>';
+        else if (DET[id]) {
+            // same layout as the detail panel of the ticket pages: rendered description, attachments, journals (all of them, oldest first)
+            h += '<h4>Description</h4>' + (d.desc_html ? '<div class="wiki-block">' + d.desc_html + '</div>' : (d.desc ? '<div class="wiki-block">' + liteWiki(d.desc) + '</div>' +
+                (d.render_error ? '<div class="hint" title="' + esc(d.render_error) + '">Formatted by this page: the server could not read Redmine\'s rendered text (hover for the reason; see the server log).</div>' : '') : '<div class="muted">No description</div>'));
+            var atts = d.attachments || [];
+            if (atts.length) h += '<h4>Attachments (' + atts.length + ')</h4>' + atts.map(function (a) {
+                return '<div>' + (/^https?:/i.test(a.url || '') ? '<a class="lk" target="_blank" href="' + esc(a.url) + '">' + esc(a.name) + '</a>' : esc(a.name)) +
+                    ' <span class="hint">' + Math.round((a.size || 0) / 1024) + ' KB' + (a.by ? ' - ' + esc(a.by) : '') + (a.date ? ' - ' + esc(a.date) : '') + '</span></div>';
+            }).join('');
+            var js = d.journals || [];
+            h += '<h4>Journals (' + js.length + ')</h4>' + (js.length ? '' : '<div class="muted">No journals</div>') + js.map(function (j) {
+                return '<div class="jr"><div class="jr-meta"><strong>' + esc(j.user) + '</strong>  ' + esc(j.date) + '</div>' + (j.changes || []).map(function (c) {
+                    return '<div class="jc"><b>' + esc(c.name) + ':</b> ' + (c.old ? '<del>' + esc(c.old) + '</del>' : '') + (c.old && c.new ? ' &rarr; ' : '') + (c.new ? '<ins>' + esc(c.new) + '</ins>' : '') + '</div>';
+                }).join('') + (j.notes_html ? '<div class="wiki-block">' + j.notes_html + '</div>' : (j.notes ? '<div class="wiki-block">' + liteWiki(j.notes) + '</div>' : '')) + '</div>';
+            }).join('');
+        }
+        return h + '</div>';
+    }
+    // ---- views like the Redmine dashboard: by hierarchy / by function team / flat ----
+    var VIEW = 'hier', COLLAPSED = {};
+    function groupKeysOf(t, view) {                  // a task with several hierarchies / teams is listed in each group
+        var raw = view === 'hier' ? t.hier : t.team, ks = uniq(String(raw || '').split(/\s*[,\/]\s*/));
+        return ks.length ? ks : [view === 'hier' ? '(no hierarchy)' : '(no function team)'];
+    }
+    function groupKeys(rows, view) { return uniq([].concat.apply([], rows.map(function (t) { return groupKeysOf(t, view); }))); }
+    function groupHtml(rows, fn, keysOf, ncols, stats) {
+        if (VIEW === 'flat') return rows.map(fn).join('');
+        var groups = {}, order = [];
+        rows.forEach(function (r) { keysOf(r).forEach(function (k) { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(r); }); });
+        order.sort(function (a, b) { var na = a.charAt(0) === '(', nb = b.charAt(0) === '('; return na !== nb ? (na ? 1 : -1) : a.localeCompare(b); });
+        return order.map(function (k) {
+            var gid = VIEW + '|' + k, col = F.q ? COLLAPSED[gid] === true : COLLAPSED[gid] !== false;
+            return '<tr class="grp" data-g="' + esc(gid) + '"><td colspan="' + ncols + '"><span class="car">' + (col ? '&#9656;' : '&#9662;') + '</span> <b>' + esc(k) + '</b> <span class="gc">' + stats(groups[k]) + '</span></td></tr>' +
+                (col ? '' : groups[k].map(fn).join(''));
+        }).join('');
+    }
+    function render() {
+        // tiles
+        var open = TASKS.filter(function (t) { return !isDone(t); });
+        var tiles = [['Total tasks', TASKS.length, ''], ['Open', open.length, ''], ['Overdue', TASKS.filter(isOver).length, 'bad'],
+                     ['Critical open', open.filter(function (t) { return t.priority === 'Critical'; }).length, 'warn'],
+                     ['Blocked', TASKS.filter(function (t) { return t.status === 'Blocked'; }).length, 'warn']];
+        $('tiles').innerHTML = tiles.map(function (x) { return '<div class="tile ' + x[2] + '"><div class="n">' + x[1] + '</div><div class="l">' + x[0] + '</div></div>'; }).join('');
+        // small charts: click a slice / column to filter the table
+        var odn = TASKS.filter(isOver).length, closedn = TASKS.length - open.length;
+        var TCOL = { Bug: '#e11d48', SCR: '#0284c7', Requirement: '#7c3aed', Action: '#059669', Redmine: '#d97706' };
+        var dsegs = [[closedn, '#10b981', 'done=1', 'Closed'], [open.length - odn, '#38bdf8', '', 'Open, not overdue'], [odn, '#f43f5e', 'overdue=1', 'Overdue']];
+        $('chDonut').innerHTML = '<h3>Status of all tasks</h3><div class="chrow">' + miniDonut(dsegs, TASKS.length, 104, open.length, 'OPEN') +
+            '<div class="chleg">' + dsegs.map(function (g) { return '<div data-f="' + esc(g[2]) + '"><i class="cdot" style="background:' + g[1] + '"></i>' + g[3] + '<b>' + g[0] + '</b></div>'; }).join('') +
+            '<div data-f="nodue=1"><i class="cdot" style="background:#cbd5e1"></i>Open, no due date<b>' + TASKS.filter(function (t) { return !isDone(t) && !effDue(t).d; }).length + '</b></div></div></div>';
+        var pad2 = function (n) { return ('0' + n).slice(-2); }, iso2 = function (d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+        var mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7)); mon.setHours(0, 0, 0, 0);
+        var types2 = uniq(TASKS.map(function (t) { return t.type; })), dueItems = [];
+        function typeSegs(set) { return types2.map(function (ty) { return [set.filter(function (t) { return t.type === ty; }).length, TCOL[ty] || '#64748b', ty]; }); }
+        var openT = TASKS.filter(function (t) { return !isDone(t) && effDue(t).d; });
+        dueItems.push({ lab: 'Overdue', bad: true, qs: 'overdue=1', segs: typeSegs(openT.filter(function (t) { return effDue(t).d < today(); })) });
+        for (var wi = 0; wi < 8; wi++) {
+            var a = new Date(mon.getTime()); a.setDate(a.getDate() + 7 * wi); var b = new Date(a.getTime()); b.setDate(b.getDate() + 6);
+            var fa = iso2(a), fb = iso2(b);
+            dueItems.push({ lab: pad2(a.getDate()) + '/' + pad2(a.getMonth() + 1), title: 'Due in the week of ' + fa, qs: 'dfrom=' + (fa < today() ? today() : fa) + '&dto=' + fb, segs: typeSegs(openT.filter(function (t) { var d = effDue(t).d; return d >= fa && d <= fb && d >= today(); })) });
+        }
+        $('chDue').innerHTML = '<h3>Open tasks by due week</h3>' + miniCols(dueItems);
+        // type chips
+        var chips = [['', 'All']].concat(TYPES.map(function (t) { return [t, t]; }));
+        $('typeChips').innerHTML = chips.map(function (c) {
+            var n = TASKS.filter(function (t) { return !c[0] || t.type === c[0]; }).length;
+            return '<button type="button" class="fchip' + (F.type === c[0] ? ' on' : '') + '" data-type="' + esc(c[0]) + '">' + esc(c[1]) + ' (' + n + ')</button>';
+        }).join('');
+        // team select (rebuilt only when the list changes)
+        var teams = uniq([].concat.apply([], TASKS.map(function (t) { return (t.team || '').split(/\s*[,\/]\s*/); }))).sort();
+        var sig = teams.join('|');
+        if ($('fTeam')._sig !== sig) { $('fTeam').innerHTML = '<option value="">All teams</option>' + teams.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join(''); $('fTeam')._sig = sig; $('fTeam').value = F.team; }
+        // status select: the manual statuses + the statuses read from the linked tickets (rebuilt only when the list changes)
+        var sts = uniq(ENUMS.status.concat(TASKS.map(effStatus))), ssig = sts.join('|');
+        if ($('fStatus')._sig !== ssig) { $('fStatus').innerHTML = '<option value="">All statuses</option>' + sts.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join(''); $('fStatus')._sig = ssig; $('fStatus').value = F.status; }
+        // rows
+        var rows = visible().sort(function (a, b) { var x = sortKey(a, SORT.k), y = sortKey(b, SORT.k); return (x < y ? -1 : x > y ? 1 : 0) * SORT.dir; });
+        $('tbl').tHead.innerHTML = '<tr>' + COLS.map(function (c) {
+            return '<th data-k="' + c[0] + '">' + esc(c[1]) + (SORT.k === c[0] && c[0] ? ' <span class="ar">' + (SORT.dir > 0 ? '▲' : '▼') + '</span>' : '') + thFilter(c[0]) + '</th>';
+        }).join('') + '</tr>';
+        var ncf = Object.keys(CF).length; $('bClearCF').style.display = ncf ? '' : 'none'; $('bClearCF').textContent = 'Clear column filters (' + ncf + ')';
+        function taskRow(t) {
+            var over = isOver(t), due = effDue(t), own = effOwner(t), pri = effPriority(t);
+            var r = '<tr class="task' + (PANEL === t.id ? ' row-selected' : '') + '" data-id="' + esc(t.id) + '">' +
+                '<td class="id">' + esc(t.id) + '</td>' +
+                '<td><span class="badge ty-' + esc(t.type) + '">' + esc(t.type) + '</span></td>' +
+                '<td title="' + esc(t.ip_id) + '">' + esc(t.ip_name || t.ip_id) + '</td>' +
+                '<td>' + esc(t.team) + '</td>' +
+                '<td>' + esc(t.receptionist) + '</td>' +
+                '<td class="title" title="Click the row to open the details panel">' + esc(t.title) + '</td>' +
+                '<td>' + (linksOf(t).map(rvBadge).join('') || '-') + '</td>' +
+                '<td' + (!t.owner && own ? ' title="Assignee of the linked ticket" style="font-style:italic"' : '') + '>' + esc(own) + '</td>' +
+                '<td class="due' + (over ? ' over' : '') + '"' + (due.live ? ' title="Due date of the linked ticket' + (t.due ? ' (manual due date: ' + esc(t.due) + ')' : '') + '"' : '') + '>' +
+                    esc(due.d || '-') + (due.live ? ' &#8645;' : '') + (over ? ' (overdue)' : '') + '</td>' +
+                (function () {
+                    var k = tk(t), s = k ? k.status : t.status, cls = k ? (k.closed ? 'Closed' : 'InProgress') : (t.status || '').replace(/\s+/g, '');
+                    return '<td><span class="badge st-' + esc(cls) + '"' + (k ? ' title="Status of the linked ticket (manual status: ' + esc(t.status) + ')"' : '') + '>' + esc(s) + (k ? ' &#8645;' : '') + '</span></td>';
+                })() +
+                '<td><span class="badge pr-' + esc(pri) + '"' + (!t.priority && pri ? ' title="Priority of the linked ticket"' : '') + '>' + esc(pri || '-') + '</span></td>' +
+                '<td>' + esc(t.severity || '-') + '</td>' +
+                '<td>' + linksOf(t).map(linkHtml).join('') + '</td>' +
+                '<td>' + releaseCell(t) + '</td>' +
+                '<td>' + esc(t.updated) + '</td>' +
+                '<td style="white-space:nowrap"><button class="btn sm" data-act="edit">Edit</button> <button class="btn sm danger" data-act="del">Remove</button>' +
+                    (t.ip_id ? ' <button class="btn sm" data-act="rel" title="Add a release plan entry (DF1 / DF2 / CF) for this IP, linked to the same tickets">+ Release</button>' : '') + '</td></tr>';
+            return r;
+        }
+        $('viewChips').innerHTML = [['hier', 'By hierarchy', groupKeys(rows, 'hier').length], ['team', 'By function team', groupKeys(rows, 'team').length], ['flat', 'Flat', rows.length]].map(function (v) {
+            return '<button type="button" class="fchip' + (VIEW === v[0] ? ' on' : '') + '" data-view="' + v[0] + '" title="' + (v[0] === 'flat' ? 'One list' : 'Group the tasks (a task with several values is listed in each group)') + '">' + v[1] + ' (' + v[2] + ')</button>';
+        }).join('');
+        $('grpBtns').style.display = VIEW === 'flat' ? 'none' : '';
+        var html = groupHtml(rows, taskRow, function (t) { return groupKeysOf(t, VIEW); }, COLS.length, function (g) {
+            var done = g.filter(isDone).length;
+            return g.length + ' task' + (g.length > 1 ? 's' : '') + ' &middot; ' + (g.length - done) + ' open &middot; ' + done + ' closed' + (g.filter(isOver).length ? ' &middot; <span class="late">' + g.filter(isOver).length + ' overdue</span>' : '');
+        });
+        $('tbl').tBodies[0].innerHTML = html || '<tr><td colspan="' + COLS.length + '" class="empty">' +
+            (TASKS.length ? 'No task matches the filters.' : 'No task yet. Press "+ Add task" to create the first one.') + '</td></tr>';
+        renderPanel();
+    }
+
+    // ---- details panel on the right (same behaviour as the ticket pages of the dashboard): click a row, Esc / x closes ----
+    var PANEL = null;                                // id of the task shown in the panel
+    function openPanel(id) { PANEL = id; var t = TASKS.filter(function (x) { return x.id === id; })[0]; if (t) linksOf(t).forEach(loadDetail); $('detailBody').scrollTop = 0; render(); }
+    function closePanel() { if (PANEL === null) return; PANEL = null; render(); }
+    function rvPostMany(action, ids) {
+        var items = ids.map(function (id) { return { id: id, upd: (INFO[id] || {}).upd || '' }; });
+        return api('/api/review', { action: action, items: items }).then(loadReview).catch(function (e) { toast('Review: ' + e.message, 6000); });
+    }
+    function renderPanel() {
+        var p = $('detailPanel'), t = PANEL && TASKS.filter(function (x) { return x.id === PANEL; })[0];
+        if (!t) { PANEL = null; p.classList.remove('open'); p.setAttribute('aria-hidden', 'true'); return; }
+        var body = $('detailBody'), sc = body.scrollTop, ids = linksOf(t);
+        $('detailTitle').textContent = t.id + '  ' + t.title;
+        // review button: marks every linked ticket that is New / Updated (or undoes the review when all are reviewed)
+        var rv = $('detailReview'), sts = ids.map(rvStatus).filter(Boolean);
+        if (!sts.length || !REVIEW.live) rv.style.display = 'none';
+        else {
+            var done = sts.every(function (s) { return s === 'Reviewed'; });
+            rv.style.display = ''; rv.textContent = done ? 'Reviewed ✓ (click to undo)' : 'Mark reviewed';
+            rv.onclick = function () { rvPostMany(done ? 'unmark' : 'mark', ids.filter(function (id) { return rvStatus(id); })); };
+        }
+        var k = tk(t), due = effDue(t);
+        var summary = [['Type', t.type], ['Status', k ? k.status + ' (ticket)' : t.status], ['Priority', effPriority(t)], ['Severity', t.severity], ['Owner', effOwner(t)],
+                       ['Due', due.d ? due.d + (due.live ? ' (ticket)' : '') : ''], ['IP', t.ip_name || t.ip_id], ['Hierarchy', t.hier], ['Function team', t.team], ['Function leader', t.leader],
+                       ['Receptionist', t.receptionist], ['Source', t.source], ['Raised', t.raised], ['Updated', t.updated]];
+        var texts = [['Description', t.description], ['Decision / Action', t.decision], ['Notes', t.notes], ['IP ID', t.ip_id], ['Reference', t.reference]];
+        body.innerHTML = '<div class="pgrid">' + summary.filter(function (x) { return x[1]; }).map(function (x) { return '<div><h4>' + x[0] + '</h4><div>' + esc(x[1]) + '</div></div>'; }).join('') + '</div>' +
+            texts.filter(function (x) { return x[1]; }).map(function (x) { return '<h4>' + x[0] + '</h4><div class="txt">' + esc(x[1]) + '</div>'; }).join('') +
+            (plansOf(t).length ? '<h4>Release plan of ' + esc(t.ip_name || t.ip_id) + '</h4>' + plansOf(t).map(function (pl) {
+                return '<div>' + planChip(pl) + '<span class="hint">' + esc(pl.id + ' - ' + pl.status + (pl.owner ? ' - ' + pl.owner : '') + ' - ' + (+pl.progress || 0) + '%') + '</span></div>';
+            }).join('') : '') +
+            (ids.length ? '<h4>Linked tickets (' + ids.length + ')</h4>' + ids.map(ticketBlock).join('') : '');
+        body.scrollTop = sc;
+        $('detailEdit').onclick = function () { openForm(t); };
+        $('detailRel').style.display = t.ip_id ? '' : 'none';
+        $('detailRel').onclick = function () { go('plan', 'add=1&ip=' + encodeURIComponent(t.ip_id) + (t.reference ? '&ref=' + encodeURIComponent(t.reference.replace(/[\s;]+/g, ',')) : '')); };
+        p.classList.add('open'); p.setAttribute('aria-hidden', 'false');
+    }
+
+    // ---- form ----
+    function fillSelect(id, list, first) { $(id).innerHTML = (first === undefined ? '' : '<option value="">' + first + '</option>') + list.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join(''); }
+    var FIELDS = ['status', 'priority', 'severity', 'source', 'title', 'ip_id', 'ip_name', 'hier', 'team', 'leader', 'receptionist', 'owner', 'raised', 'due', 'reference', 'description', 'decision', 'notes'];
+    function openForm(t) {
+        EDIT = t ? t.id : null;
+        $('dlgTitle').textContent = t ? 'Edit ' + t.id : 'Add task';
+        $('f_type').value = t ? t.type : (F.type || TYPES[0]);
+        FIELDS.forEach(function (k) { $('f_' + k).value = t ? (t[k] || '') : ''; });
+        if (!t) { $('f_status').value = 'New'; $('f_raised').value = today(); $('f_owner').value = ME; }
+        var lk = t ? tk(t) : null;                                       // status comes from the linked ticket: not editable here
+        $('f_status').disabled = !!lk;
+        $('f_status').title = lk ? 'Taken from the linked ticket (' + lk.status + '); the manual status is used when no ticket can be read' : '';
+        $('ipHint').textContent = ''; $('formErr').textContent = '';
+        $('modal').style.display = 'flex';
+        $('f_title').focus();
+    }
+    function closeForm() { $('modal').style.display = 'none'; EDIT = null; }
+    function saveForm() {
+        var body = { type: $('f_type').value };
+        FIELDS.forEach(function (k) { body[k] = $('f_' + k).value; });
+        if (!body.title.trim()) { $('formErr').textContent = 'The title is required.'; return; }
+        $('bSave').disabled = true;
+        api('/api/tasks', { action: EDIT ? 'update' : 'add', id: EDIT, task: body }).then(function (j) {
+            var t = j.task, i = TASKS.findIndex(function (x) { return x.id === t.id; });
+            if (t.previous_id) TASKS = TASKS.filter(function (x) { return x.id !== t.previous_id; });      // the type changed: new ID
+            i = TASKS.findIndex(function (x) { return x.id === t.id; });
+            if (i >= 0) TASKS[i] = t; else TASKS.push(t);
+            closeForm(); render(); refreshInfo(false); toast('Saved ' + t.id);
+        }).catch(function (e) { $('formErr').textContent = e.message; }).then(function () { $('bSave').disabled = false; });
+    }
+    function removeTask(id) {
+        if (!confirm('Remove task ' + id + '? This cannot be undone.')) return;
+        api('/api/tasks', { action: 'delete', id: id }).then(function () {
+            TASKS = TASKS.filter(function (t) { return t.id !== id; }); render(); toast('Removed ' + id);
+        }).catch(function (e) { toast('Error: ' + e.message, 6000); });
+    }
+
+    // ---- CSV export of what is shown (same columns as the Activity Log of the GPC workbook) ----
+    function exportCsv() {
+        var cols = [['id', 'Activity ID'], ['type', 'Activity Type'], ['ip_id', 'IP ID'], ['ip_name', 'IP Name'], ['team', 'Function Team'], ['leader', 'Function leader'],
+                    ['receptionist', 'Receptionist'], ['title', 'Title'], ['description', 'Description'], ['owner', 'Owner'], ['raised', 'Raised Date'], ['due', 'Due Date'],
+                    ['status', 'Status'], ['priority', 'Priority'], ['severity', 'Severity'], ['source', 'Source'], ['reference', 'Reference'], ['decision', 'Decision / Action'],
+                    ['updated', 'Last Updated'], ['notes', 'Notes']];
+        function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+        var lines = [cols.map(function (c) { return q(c[1]); }).join(',')];
+        visible().forEach(function (t) { lines.push(cols.map(function (c) { return q(c[0] === 'status' ? effStatus(t) : c[0] === 'due' ? effDue(t).d : c[0] === 'owner' ? effOwner(t) : c[0] === 'priority' ? effPriority(t) : t[c[0]]); }).join(',')); });
+        var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'my_tasks_' + today() + '.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+    }
+
+    // ---- start ----
+    function init() {
+        fillSelect('f_type', TYPES); fillSelect('f_status', ENUMS.status); fillSelect('f_priority', ENUMS.priority, '');
+        fillSelect('f_severity', ENUMS.severity, ''); fillSelect('f_source', ENUMS.source, '');
+        $('fStatus').innerHTML = '<option value="">All statuses</option>' + ENUMS.status.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('');
+        $('ipList').innerHTML = IPS.slice(0, 5000).map(function (m) { return '<option value="' + esc(m.name) + '">'; }).join('');
+        $('who').textContent = ME ? '(' + ME + ')' : '';
+        filtersFromQuery();
+        render(); refreshInfo(false).then(loadReview);
+        fromQuery();
+    }
+    // filters given by a link (Overview tab, Release plan tab): ?type= &status= &team= &q= &ip= &id= &overdue=1 &critical=1 &show=all
+    function resetFilters() {                          // before a chart click applies its own filter
+        F = { type: '', q: '', status: '', team: '', hide: true, over: false, crit: false, ids: null, hier: '', done: false, nodue: false, dfrom: '', dto: '' };
+        CF = {}; PANEL = null;
+        $('q').value = ''; $('fOver').checked = false; $('fCrit').checked = false; $('fHide').checked = true; $('fStatus').value = ''; $('fTeam').value = ''; $('idsNote').style.display = 'none';
+    }
+    function chartFilter(qs) { resetFilters(); filtersFromQuery(qs); render(); }
+    document.addEventListener('click', function (e) { var f = e.target.closest('[data-f]'); if (f) chartFilter(f.getAttribute('data-f')); });
+    function filtersFromQuery(qs) {
+        var p = new URLSearchParams(qs === undefined ? location.search : qs);
+        if (p.get('add')) return;                      // ?add=1 opens the form instead (see fromQuery)
+        if (p.get('done')) { F.done = true; F.hide = false; $('fHide').checked = false; }
+        if (p.get('nodue')) F.nodue = true;
+        if (p.get('dfrom')) F.dfrom = p.get('dfrom');
+        if (p.get('dto')) F.dto = p.get('dto');
+        if (p.get('type') && TYPES.indexOf(p.get('type')) >= 0) F.type = p.get('type');
+        if (p.get('status')) { F.status = p.get('status'); }
+        if (p.get('team')) { F.team = p.get('team'); VIEW = 'team'; }
+        if (p.get('hier')) { F.hier = p.get('hier'); VIEW = 'hier'; }
+        if (p.get('overdue')) { F.over = true; $('fOver').checked = true; }
+        if (p.get('critical')) { F.crit = true; $('fCrit').checked = true; }
+        if (p.get('ids')) {                            // the tasks of one IP (link from the Release plan tab)
+            F.ids = p.get('ids').split(',').filter(Boolean);
+            var note = $('idsNote'); note.style.display = ''; note.querySelector('b').textContent = F.ids.length;
+        }
+        if (p.get('show') === 'all' || p.get('status') || p.get('id') || p.get('ip') || p.get('ids')) { F.hide = false; $('fHide').checked = false; }
+        var q = p.get('id') || p.get('ip') || p.get('q') || '';
+        if (q) { F.q = q; $('q').value = q; }
+        var id = p.get('id');
+        if (id) { PANEL = id; var t = TASKS.filter(function (x) { return x.id === id; })[0]; if (t) linksOf(t).forEach(loadDetail); }      // shown in the panel by render()
+    }
+    // "Add to My Tasks" button of the ticket panel opens this page with ?add=1&ref=<id or key>&title=...&type=...&ip=...
+    function fromQuery() {
+        var p = new URLSearchParams(location.search);
+        if (!p.get('add')) return;
+        var ref = (p.get('ref') || '').trim();
+        history.replaceState(null, '', location.pathname);          // a reload must not open the form again
+        var refs = ref.split(',').map(function (x) { x = x.trim(); var m = /\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(x); return m ? m[1] : x; }).filter(Boolean);
+        var dup = refs.length && TASKS.filter(function (t) { var l = linksOf(t); return refs.some(function (r) { return l.indexOf(r) >= 0; }); });
+        if (dup && dup.length && !p.get('nodup')) {
+            F.q = refs[0]; $('q').value = refs[0]; F.type = ''; F.status = ''; $('fStatus').value = ''; F.hide = false; $('fHide').checked = false; render();
+            toast(ref + ' is already linked to ' + dup.map(function (t) { return t.id; }).join(', ') + ' (shown below).', 7000);
+            return;
+        }
+        openForm(null);
+        if (TYPES.indexOf(p.get('type')) >= 0) $('f_type').value = p.get('type');
+        $('f_reference').value = ref.split(',').map(function (x) { x = x.trim(); return /^\d+$/.test(x) ? '#' + x : x; }).join(', ');
+        $('f_title').value = p.get('title') || '';
+        $('f_description').value = p.get('desc') || '';
+        var ip = p.get('ip') || guessIPs(p.get('title')).join(', ');
+        if (ip) { $('f_ip_id').value = ip; fillFromIP(); }
+    }
+    $('f_ip_id').addEventListener('input', function () { clearTimeout(this._h); this._h = setTimeout(fillFromIP, 400); });
+    $('typeChips').addEventListener('click', function (e) { var b = e.target.closest('[data-type]'); if (b) { F.type = b.getAttribute('data-type'); render(); } });
+    $('viewChips').addEventListener('click', function (e) { var b = e.target.closest('[data-view]'); if (b) { VIEW = b.getAttribute('data-view'); render(); } });
+    $('bExpand').addEventListener('click', function () { groupKeys(visible(), VIEW).forEach(function (k) { COLLAPSED[VIEW + "|" + k] = false; }); render(); });
+    $('bCollapse').addEventListener('click', function () {
+        groupKeys(visible(), VIEW).forEach(function (k) { COLLAPSED[VIEW + '|' + k] = true; }); render();
+    });
+    $('tbl').tBodies[0].addEventListener('click', function (e) {
+        var g = e.target.closest('tr.grp'); if (!g) return;
+        var id = g.getAttribute('data-g'); COLLAPSED[id] = F.q ? !(COLLAPSED[id] === true) : (COLLAPSED[id] === false); render();
+    });
+    $('q').addEventListener('input', function () { F.q = this.value; render(); });
+    $('fStatus').addEventListener('change', function () { F.status = this.value; render(); });
+    $('fTeam').addEventListener('change', function () { F.team = this.value; render(); });
+    $('fHide').addEventListener('change', function () { F.hide = this.checked; render(); });
+    $('fOver').addEventListener('change', function () { F.over = this.checked; render(); });
+    $('fCrit').addEventListener('change', function () { F.crit = this.checked; render(); });
+    $('idsClear').addEventListener('click', function (e) { e.preventDefault(); F.ids = null; $('idsNote').style.display = 'none'; render(); });
+    document.addEventListener('click', function (e) { var a = e.target.closest('[data-go]'); if (a) go(a.getAttribute('data-go'), a.getAttribute('data-qs')); });
+    $('bAdd').addEventListener('click', function () { openForm(null); });
+    $('bCsv').addEventListener('click', exportCsv);
+    $('bRefresh').addEventListener('click', function () { DET = {}; refreshInfo(true).then(loadReview); });
+    $('bCancel').addEventListener('click', closeForm);
+    $('bSave').addEventListener('click', saveForm);
+    $('f_ip_id').addEventListener('change', fillFromIP);
+    $('modal').addEventListener('mousedown', function (e) { if (e.target === this) closeForm(); });
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape') return;
+        if (FPOP) closeFilter(); else if ($('modal').style.display !== 'none') closeForm(); else if (RVPOP) closeRv(); else closePanel();
+    });
+    $('detailClose').addEventListener('click', closePanel);
+    $('bClearCF').addEventListener('click', function () { CF = {}; render(); });
+    $('tbl').tHead.addEventListener('click', function (e) {
+        var fl = e.target.closest('.fl'); if (fl) { openFilter(fl.getAttribute('data-fk'), fl.closest('th')); return; }       // the ▾ opens the value list, it does not sort
+        var th = e.target.closest('th'); if (!th || !th.getAttribute('data-k')) return;
+        var k = th.getAttribute('data-k'); SORT = { k: k, dir: SORT.k === k ? -SORT.dir : 1 }; render();
+    });
+    $('tbl').tBodies[0].addEventListener('click', function (e) {
+        var tr = e.target.closest('tr.task'); if (!tr) return;
+        var id = tr.getAttribute('data-id'), t = TASKS.filter(function (x) { return x.id === id; })[0];
+        var act = e.target.getAttribute('data-act');
+        if (act === 'edit') openForm(t);
+        else if (act === 'del') removeTask(id);
+        else if (act === 'rel') go('plan', 'add=1&ip=' + encodeURIComponent(t.ip_id) + (t.reference ? '&ref=' + encodeURIComponent(t.reference.replace(/[\s;]+/g, ',')) : ''));
+        else if (!e.target.closest('a, button, input, select, label, .rv-badge, [data-go]')) openPanel(id);      // like the ticket pages: the row opens the panel
+    });
+    $('tbl').tBodies[0].addEventListener('click', function (e) {
+        var b = e.target.closest('.rv-badge'); if (b) openRv(b.getAttribute('data-rv'), b);
+    });
+
+    $('tbl').tHead.innerHTML = '<tr><th>Loading...</th></tr>';
+    api('/api/tasks').then(function (j) {
+        TASKS = j.tasks || []; ENUMS = j.enums; TYPES = j.types; CFG = j; ME = j.user;
+        return Promise.all([api('/api/ips').catch(function () { return { modules: [] }; }), api('/api/plans').catch(function () { return { plans: [] }; })]);
+    }).then(function (r) {
+        var ips = r[0]; PLANS = r[1].plans || [];
+        IPS = ips.modules || [];
+        if (ips.note) { var b = $('banner'); b.textContent = ips.note; b.style.display = 'block'; }
+        init();
+    }).catch(function (e) {
+        var b = $('banner'); b.className = 'banner err'; b.style.display = 'block';
+        b.textContent = 'Cannot load the tasks (' + e.message + '). Start the dashboard server (run_dashboard_server.csh) and open this page from its address, for example http://<host>:8765/My_Task.html - it cannot work when opened as a file.';
+        $('tbl').tHead.innerHTML = '';
+    });
+})();
+</script>
+</body>
+</html>

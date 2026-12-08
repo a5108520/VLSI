@@ -1,0 +1,27 @@
+EXAMPLE ONLY (made-up IPs and numbers): proposed layout of an IP release ticket that can hold several IPs, as ONE plain table. Paste the DESCRIPTION into a Redmine ticket and press Preview.
+Plain Textile only (header cells `_.`, no colours or styles): easy to write by hand and easy for the dashboard scripts (ip_release_sum, BOM check, DFT summary) to read.
+One row per BOM file (the hierarchy and the revision belong to the file), SORTED BY HIERARCHY so that each hierarchy lead finds their rows together. The facts of an IP (release number, updates, bugs, designer) are repeated on each of its rows.
+"Updates" lists only the changes that are YES (RTL, IO, BBOX, Port list, META FLOP, DRC, SDC, TMR, Filelist, DFT spec, MASTER_TIMING (SDC), SYN_CONSTRAINTS, MASTER_LAYOUT); "None" when nothing changed.
+
+===== SUBJECT =====
+
+IP release for X5Lv2 >> RSC, Wave6
+
+===== DESCRIPTION =====
+
+*Project:* X5Lv2 | *Release date:* 2026-11-18 | *Requested by:* Thanh Ngo (thanh.ngo.xm@renesas.com)
+
+|_. Hierarchy |_. IP Name |_. IP Release No. |_. BOM file |_. BOM file path |_. IP TOP RTL name |_. BOM file revision |_. DFT spec file (revision) |_. Updates |_. Design bugs fixed |_. Design bugs open |_. UT verification |_. Designer |
+| CMN | RSC | 1.00 | u7797hrsccmntop0.csh | http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrsccmntop0.csh | u7797hrsc*.v | "r347":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrsccmntop0.csh?p=347 | u7797_cmn_DFTSPEC.xlsx r41500 | DFT spec | None | None | None | Thanh Ngo |
+| DDR | RSC | 1.00 | u7797hrscddrtop0.csh | http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrscddrtop0.csh | u7797hrsc*.v | "r347":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrscddrtop0.csh?p=347 | - | DFT spec | None | None | None | Thanh Ngo |
+| GPC | RSC | 1.00 | u7797hrscgpctop0.csh | http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrscgpctop0.csh | u7797hrsc*.v | "r347":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7797hrscgpctop0.csh?p=347 | - | DFT spec | None | None | None | Thanh Ngo |
+| WAVE6 | Wave6 | 1.0 | u780xhwave_vcu.csh | http://masl002.eda.renesas.com/svn/shura/common/shura/trunk_IP/VNET/IP_BOM/u780xhwave_vcu.csh | u780xhwave_vcu.v | "r41759":http://masl002.eda.renesas.com/svn/shura/common/shura/trunk_IP/VNET/IP_BOM/u780xhwave_vcu.csh?p=41759 | - | None | None | None | None | Nhan Huynh |
+
+===== CHECKLIST (items of the Redmine checklist of the ticket, created together with it) =====
+
+[ ] CMN: lead (Nhan Huynh) has grabbed this release
+[ ] DDR: lead (Thanh Ngo) has grabbed this release
+[ ] GPC: lead (Tai Le) has grabbed this release
+[ ] WAVE6: lead (Minh Vo) has grabbed this release
+
+(one item per hierarchy of the table, named after the hierarchy lead of the master module list; a lead ticks the item of their hierarchy in Redmine, and the dashboard shows who has ticked)

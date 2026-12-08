@@ -1,0 +1,284 @@
+<!-- IP release pages: tick release tickets -> "Add to hier BOM": the IPs of the ticked tickets are put into their hierarchy BOM (.bom) at the revision of the release,
+     the text can be edited, and the dashboard server commits it to SVN with YOUR login (same server calls as "Edit & commit to SVN" of the BOM page).
+     Active only when the rows carry data-hb (IP release tickets and BOM data of the same run). -->
+<style>
+#hbbar{display:none;position:fixed;left:24px;bottom:24px;z-index:60;align-items:center;gap:16px;background:#0f172a;color:#fff;border-radius:16px;padding:12px 18px;box-shadow:0 12px 34px rgba(15,23,42,.45);font-size:.9rem}
+#hbbar .hbmsg b{font-size:1.25rem;color:#fbbf24;margin-right:4px}
+#hbbar a{color:#cbd5e1;font-size:.8rem;cursor:pointer;text-decoration:underline}
+.hbgo{border:0;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border-radius:12px;padding:12px 22px;font-size:1rem;font-weight:800;cursor:pointer;box-shadow:0 6px 16px rgba(37,99,235,.45);animation:hbpulse 2s infinite}
+.hbgo:hover{filter:brightness(1.1);transform:translateY(-1px)}
+@keyframes hbpulse{0%{box-shadow:0 0 0 0 rgba(14,165,233,.6)}70%{box-shadow:0 0 0 14px rgba(14,165,233,0)}100%{box-shadow:0 0 0 0 rgba(14,165,233,0)}}
+#hbp{position:fixed;top:0;right:-760px;width:740px;max-width:96vw;height:100vh;background:#fff;box-shadow:-8px 0 30px rgba(15,23,42,.18);transition:right .25s;z-index:70;display:flex;flex-direction:column;font-family:inherit}
+#hbp.open{right:0}
+#hbh{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid #e2e8f0;background:#f8fafc}
+#hbt{flex:1;font-weight:700;color:#0f172a;font-size:1.02rem}
+#hbh button{border:1px solid #e2e8f0;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;color:#334155}
+#hbb{padding:16px 20px;overflow-y:auto;font-size:.86rem;color:#334155}
+#hbb h4{margin:18px 0 6px;font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
+#hbb a{color:#2563eb;text-decoration:none;font-weight:600}#hbb a:hover{text-decoration:underline}
+#hbb .hbg{border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;margin:10px 0}
+#hbb table{width:100%;border-collapse:collapse;font-size:.82rem}
+#hbb th{text-align:left;color:#64748b;font-weight:600;padding:4px 6px;border-bottom:1px solid #e2e8f0}
+#hbb td{padding:4px 6px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+#hbb .bd{display:inline-block;border-radius:999px;padding:1px 9px;font-size:.72rem;font-weight:700;border:1px solid transparent}
+#hbb .bd-ok{background:#dcfce7;color:#166534;border-color:#86efac}
+#hbb .bd-warn{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+#hbb .bd-bad{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+#hbb .btns{display:flex;gap:8px;margin:8px 0}
+#hbb .btns button{border:1px solid #e2e8f0;background:#fff;border-radius:8px;padding:6px 14px;cursor:pointer;font-weight:600;color:#334155}
+#hbb .btns button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+#hbb textarea{width:100%;height:300px;font-family:Consolas,monospace;font-size:12px;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px}
+#hbb input[type=text]{border:1.5px solid #e2e8f0;border-radius:6px;padding:4px 7px;font-size:.84rem;width:78%}
+#hbb .meta{color:#64748b;font-size:.78rem}
+#hbb .bdiff{border:1px solid #e2e8f0;border-radius:8px;max-height:280px;overflow:auto;font:12px/1.55 Consolas,monospace;white-space:pre;background:#fff}
+#hbb .bdiff .dl{padding:0 10px}#hbb .dl-add{background:#dcfce7;color:#166534}#hbb .dl-del{background:#fee2e2;color:#991b1b}#hbb .dl-ctx{color:#64748b}
+#hbb .dl-add b{background:#86efac;color:#14532d;border-radius:3px}#hbb .dl-del b{background:#fca5a5;color:#7f1d1d;border-radius:3px}
+#hbb .dl-skip{color:#94a3b8;background:#f8fafc;font-style:italic;padding:0 10px}
+</style>
+<script>
+(function () {
+    var HDR = {'Content-Type': 'application/json', 'X-Requested-By': 'dashboard'};
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+    function allRows() {            /* every row of the table, also those of the other pages of DataTables */
+        try { if (window.jQuery && jQuery.fn.dataTable.isDataTable('#ticketTable')) return jQuery('#ticketTable').DataTable().rows().nodes().toArray(); } catch (e) {}
+        return [].slice.call(document.querySelectorAll('#ticketTable tbody tr'));
+    }
+    function tickets() { return allRows().filter(function (tr) { return tr.hasAttribute && tr.hasAttribute('data-hb'); }); }
+    function isTicked(tr) {         /* the page keeps the ticked ids in the Set "selected" (bulk edit); else the check box */
+        try { if (typeof selected !== 'undefined' && selected && selected.has) return selected.has(String(tr.getAttribute('data-tid'))); } catch (e) {}
+        var c = tr.querySelector('input.rowsel'); return !!(c && c.checked);
+    }
+    function ticked() { return tickets().filter(isTicked); }
+    function data(tr) { try { return JSON.parse(tr.getAttribute('data-hb')); } catch (e) { return null; } }
+    if (!document.querySelector('tr[data-hb]')) { /* rows are in the DOM at load: nothing to do on other pages */ }
+
+    var bar = document.createElement('div');
+    bar.id = 'hbbar';
+    bar.innerHTML = '<span class="hbmsg" id="hbmsg"><b id="hbn">0</b> release ticket(s) ticked</span><button type="button" class="hbgo" id="hbgo">+ Add to hier BOM</button><a id="hbclr">clear</a>';
+    var pan = document.createElement('div');
+    pan.id = 'hbp';
+    pan.innerHTML = '<div id="hbh"><span id="hbt"></span><button type="button" id="hbx">Close &times;</button></div><div id="hbb"></div>';
+    document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(bar); document.body.appendChild(pan); wire(); });
+    if (document.readyState !== 'loading') { document.body.appendChild(bar); document.body.appendChild(pan); wire(); }
+
+    function wire() {
+        document.getElementById('hbx').onclick = function () { pan.className = ''; };
+        document.getElementById('hbclr').onclick = function () {
+            try { if (typeof selected !== 'undefined' && selected && selected.clear) { selected.clear(); if (typeof syncChecks === 'function') syncChecks(); } } catch (e) {}
+            tickets().forEach(function (tr) { var c = tr.querySelector('input.rowsel'); if (c) c.checked = false; });
+            upd();
+        };
+        document.getElementById('hbgo').onclick = openPanel;
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') pan.className = ''; });
+        document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('rowsel')) upd(); });
+        setInterval(upd, 800);          /* "Select visible" / "Clear selection" tick boxes without a change event */
+        upd();
+    }
+    function upd() {
+        var n = ticked().length, all = allRows().filter(isTicked).length;
+        document.getElementById('hbn').textContent = n;
+        document.getElementById('hbgo').style.display = n ? '' : 'none';
+        document.getElementById('hbmsg').innerHTML = n ? '<b id="hbn">' + n + '</b> release ticket(s) ticked' :
+            '<b id="hbn">0</b> of ' + all + ' ticked ticket(s) can be added: they carry no BOM data (the IP of the ticket is not in the BOM page of the last run). Re-run the summary script with the BOM options, or check the IP name of the ticket.';
+        bar.style.display = all ? 'flex' : 'none';
+    }
+
+    var G = {};          /* hier BOM url -> {hier, hurl, rows:[...]} */
+    var OFFST = ['closed', 'approved&closed'], REJST = ['aborted', 'stopped', 'rejected', 'cancelled', 'canceled'];
+    function norm(s) { return String(s || '').split(' ').join('').toLowerCase(); }
+    function liveState(tid) {            /* the CURRENT status and checklist of a ticket, read from Redmine through the dashboard server (the page itself only knows the state of its last run) */
+        return fetch('/api/issue/' + encodeURIComponent(tid), {headers: {'X-Requested-By': 'dashboard'}})
+            .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+            .then(function (x) { return x.ok ? {st: x.j.status || '', ck: x.j.checklist || []} : null; })
+            .catch(function () { return null; });
+    }
+    function offFor(it, d, live) {       /* accepted by the hierarchy of the row: its checklist item ticked, else (no checklist) the ticket Closed / Approved&Closed; a rejected ticket never */
+        if (!live) return !!it.off;       /* no live answer: the state of the last run */
+        if (REJST.indexOf(norm(live.st)) >= 0) return false;
+        if (d.ck && d.ck.length && live.ck && live.ck.length) {
+            var done = {}; live.ck.forEach(function (c) { done[c.subject] = !!c.is_done; });
+            return d.ck.some(function (p) { return p[1] === it.hk && done[p[0]]; });
+        }
+        return OFFST.indexOf(norm(live.st)) >= 0;
+    }
+    function openPanel() {
+        var trs = ticked();
+        pan.className = 'open';
+        document.getElementById('hbt').textContent = 'Add to hier BOM';
+        document.getElementById('hbb').innerHTML = '<p class="meta">Reading the current status and checklist of the ' + trs.length + ' ticket(s) from Redmine ...</p>';
+        var livep = fetch('/api/live', {headers: {'X-Requested-By': 'dashboard'}}).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
+        Promise.all([livep].concat(trs.map(function (tr) { return liveState(tr.getAttribute('data-tid')); }))).then(function (all) {
+            var lv = (all[0] && all[0].bom) || {}, lives = all.slice(1);
+            var stale = lives.some(function (l) { return !l; });
+            trs.forEach(function (tr) {           /* hier BOMs committed through the dashboard after the last run: what they list now */
+                var d = data(tr); if (!d) return;
+                (d.items || []).forEach(function (it) {
+                    var e = it.hurl && lv[it.hurl]; if (!e || !e.ips) return;
+                    var k = String(it.ip).toLowerCase();
+                    if (Object.prototype.hasOwnProperty.call(e.ips, k)) { it.listed = true; it.cur = e.ips[k]; it.fresh = e.rev; }
+                });
+            });
+            G = {};
+            trs.forEach(function (tr, ti) {
+                var d = data(tr); if (!d) return;
+                var live = lives[ti], a = tr.querySelector('a[href]'), tid = tr.getAttribute('data-tid');
+                (d.items || []).forEach(function (it) {
+                    var k = it.hurl || ('?' + it.hier);
+                    var g = G[k] = G[k] || {hier: it.hier, hurl: it.hurl, rows: []};
+                    var off = offFor(it, d, live);
+                    var inc = off && (!it.listed || it.cur == null || it.cur < it.rev);
+                    g.rows.push({ip: it.ip, typ: it.typ, tid: tid, turl: a ? a.href : '', rev: it.rev, soc: d.soc || '', off: off, cur: it.cur, listed: it.listed, inc: inc, st: live ? live.st : d.st, xl: !!it.xl});
+                });
+            });
+            render(stale);
+        });
+    }
+    function curTxt(r) { return !r.listed ? '<span class="bd bd-bad">not in the hier BOM</span>' : (r.cur == null ? 'HEAD' : 'r' + r.cur); }
+    /* the summary table also shows what was committed through the dashboard after the last run (column "Revision in hier BOM") */
+    fetch('/api/live', {headers: {'X-Requested-By': 'dashboard'}}).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
+        var lv = (j && j.bom) || {}, th = [].slice.call(document.querySelectorAll('#ticketTable thead tr:first-child th')), ci = -1;
+        th.forEach(function (h, i) { if (/revision in hier/i.test(h.textContent)) ci = i; });
+        if (ci < 0 || !Object.keys(lv).length) return;
+        tickets().forEach(function (tr) {
+            var d = data(tr), td = tr.children[ci]; if (!d || !td) return;
+            var parts = [];
+            (d.items || []).forEach(function (it) {
+                var e = it.hurl && lv[it.hurl], k = String(it.ip).toLowerCase();
+                if (!e || !e.ips || !Object.prototype.hasOwnProperty.call(e.ips, k)) return;
+                var c = e.ips[k];
+                parts.push(it.ip + ': ' + (c == null ? 'HEAD' : 'r' + c) + (c != null && it.rev != null && c >= it.rev ? ' (accepted)' : ''));
+            });
+            if (parts.length) { td.textContent = parts.join(' | '); td.title = 'updated through the dashboard after the last run'; }
+        });
+    }).catch(function () {});
+    function actTxt(r) {
+        if (r.rev == null) return '<span class="bd bd-bad">ticket has no revision</span>';
+        if (!r.listed) return '<span class="bd bd-warn">add</span>';
+        if (r.cur == null) return '<span class="bd bd-warn">HEAD: set r' + r.rev + '</span>';
+        if (r.cur === r.rev) return '<span class="bd bd-ok">already r' + r.rev + '</span>';
+        return r.cur < r.rev ? '<span class="bd bd-warn">update r' + r.cur + ' &rarr; r' + r.rev + '</span>' : '<span class="bd bd-bad">hier BOM has a NEWER r' + r.cur + '</span>';
+    }
+    function render(stale) {
+        var keys = Object.keys(G), h = '<p class="meta">The IPs of the ticked release tickets go into their hierarchy BOM at the revision of the release. A ticket that is not closed yet (or whose hierarchy has not ticked its checklist item) is not ticked here: add it only if you really want it. Nothing is changed in SVN before you press <b>Commit to SVN</b> in the preview of a hierarchy BOM.</p>';
+        h = (stale ? '<p><span class="bd bd-warn">The current status / checklist could not be read from Redmine (is the dashboard server running?): the state of the last run of the summary script is shown.</span></p>' : '<p class="meta">Status and checklist read from Redmine just now: a lead who ticked the item, or a ticket closed a minute ago, counts at once (no re-run needed).</p>') + h;
+        if (!keys.length) h += '<p><span class="bd bd-bad">The ticked tickets have no BOM files known to this page (the page needs the BOM data of the same run).</span></p>';
+        keys.forEach(function (k, gi) {
+            var g = G[k];
+            h += '<div class="hbg"><b>' + esc(g.hier) + '</b> &mdash; ' + (g.hurl ? '<a href="' + esc(g.hurl) + '" target="_blank">' + esc(g.hurl.split('/').pop()) + '</a>' : '<span class="bd bd-bad">hier BOM not found in SVN</span>') +
+                '<table><thead><tr><th></th><th>IP</th><th>Ticket</th><th>Release</th><th>SOCTAG</th><th>In hier BOM now</th><th>Action</th></tr></thead><tbody>' +
+                g.rows.map(function (r, ri) {
+                    return '<tr><td><input type="checkbox" class="hbc" data-g="' + gi + '" data-r="' + ri + '"' + (r.inc ? ' checked' : '') + (r.rev == null ? ' disabled' : '') + '></td><td>' + esc(r.ip) + (r.xl ? ' <span class="bd bd-warn" title="The master module list does not put this IP in ' + esc(g.hier) + ', but the checklist of the release ticket names it as impacted: please add it to the master list">from checklist</span>' : '') + '</td><td><a href="' + esc(r.turl) + '" target="_blank">#' + esc(r.tid) + '</a> <span class="meta">' + esc(r.st) + '</span></td><td>' +
+                        (r.rev == null ? '-' : 'r' + r.rev) + (r.off ? '' : ' <span class="bd bd-warn">not accepted</span>') + '</td><td>' + esc(r.soc || '-') + '</td><td>' + curTxt(r) + '</td><td>' + actTxt(r) + '</td></tr>';
+                }).join('') + '</tbody></table>' +
+                (g.hurl ? '<div class="btns"><button type="button" class="primary hbpv" data-g="' + gi + '">Preview &amp; edit the hier BOM</button></div><div class="hbed" id="hbed' + gi + '"></div>' : '') + '</div>';
+        });
+        document.getElementById('hbt').textContent = 'Add to hier BOM';
+        document.getElementById('hbb').innerHTML = h;
+        [].forEach.call(document.querySelectorAll('#hbb .hbc'), function (c) { c.onchange = function () { G[Object.keys(G)[+c.getAttribute('data-g')]].rows[+c.getAttribute('data-r')].inc = c.checked; }; });
+        [].forEach.call(document.querySelectorAll('#hbb .hbpv'), function (b) { b.onclick = function () { preview(+b.getAttribute('data-g')); }; });
+    }
+
+    function applyHB(text, ents) {      /* ents: [{ip, rev, typ, soc, tid}]: change the revision of the listed IPs, add the others at the end of Section 1 */
+        var nl = text.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+        var lines = text.replace(/\r\n/g, '\n').split('\n'), sec = 0, last = -1, sec2 = -1, done = {}, by = {};
+        ents.forEach(function (e) { by[e.ip.toLowerCase()] = e; });
+        function soc(line, e) {
+            line = line.replace(/\s+#\s*SOCTAG:.*$/, '');
+            return (e.soc && line.indexOf('#') < 0) ? line + '   # SOCTAG: ' + e.soc + ' [release #' + e.tid + ']' : line;
+        }
+        for (var i = 0; i < lines.length; i++) {
+            var raw = lines[i], t = raw.replace(/#.*$/, '').trim();
+            if (!t) continue;
+            if (t.charAt(0) === '!') { var m = /!\s*section\s*(\d+)/i.exec(t); sec = m ? +m[1] : -1; if (sec === 2 && sec2 < 0) sec2 = i; continue; }
+            if (sec === 2) continue;
+            last = i;
+            var tk = t.split(/\s+/), e = by[tk[0].toLowerCase()];
+            if (e && tk.length > 1) {
+                var rv = /^r\d+$/i.test(tk[1]) ? 'r' + e.rev : String(e.rev);
+                lines[i] = soc(raw.replace(/^(\s*\S+\s+)\S+/, function (a, p1) { return p1 + rv; }), e);
+                done[e.ip.toLowerCase()] = 1;
+            }
+        }
+        var add = ents.filter(function (e) { return !done[e.ip.toLowerCase()]; }).map(function (e) { return soc(e.ip + '\t' + e.rev + '\t' + e.typ, e); });
+        if (add.length) {
+            var pos = last >= 0 ? last + 1 : (sec2 >= 0 ? sec2 : lines.length);
+            Array.prototype.splice.apply(lines, [pos, 0].concat(add));
+        }
+        return lines.join(nl).replace(/\s+$/, '') + nl;
+    }
+
+function bomDiffHtml(a,b){      /* coloured line diff of a BOM file: green = added / new value, red = removed / old value; unchanged lines are folded except 2 around each change */
+  var NL=String.fromCharCode(10),CR=String.fromCharCode(13);
+  var A=String(a).split(NL).map(function(l){return l.split(CR).join('')}),B=String(b).split(NL).map(function(l){return l.split(CR).join('')});
+  while(A.length&&A[A.length-1]==='')A.pop();
+  while(B.length&&B[B.length-1]==='')B.pop();
+  var n=A.length,m=B.length,L=[],i,j;
+  if(n*m>1500000)return '<p class="meta">The file is too large to show the changes.</p>';
+  for(i=0;i<=n;i++){var row=[];for(j=0;j<=m;j++)row.push(0);L.push(row)}
+  for(i=n-1;i>=0;i--)for(j=m-1;j>=0;j--)L[i][j]=A[i]===B[j]?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
+  var o=[];i=0;j=0;
+  while(i<n&&j<m){if(A[i]===B[j]){o.push([' ',A[i]]);i++;j++}else if(L[i+1][j]>=L[i][j+1]){o.push(['-',A[i]]);i++}else{o.push(['+',B[j]]);j++}}
+  while(i<n)o.push(['-',A[i++]]);
+  while(j<m)o.push(['+',B[j++]]);
+  var na=0,nr=0;o.forEach(function(x){if(x[0]==='+')na++;else if(x[0]==='-')nr++});
+  if(!na&&!nr)return '<p class="meta">No change yet: the text is the same as in SVN.</p>';
+  var near=o.map(function(x,k){if(x[0]!==' ')return true;for(var d=-2;d<=2;d++){if(o[k+d]&&o[k+d][0]!==' ')return true}return false});
+  var h='<p class="meta"><span class="bd bd-ok">'+na+' line(s) added / changed</span> <span class="bd bd-bad">'+nr+' line(s) removed / replaced</span></p><div class="bdiff">',skip=0;
+  function mid(x,y){      /* the part that differs between an old and a new line, in bold */
+    var p=0,s=0;while(p<x.length&&p<y.length&&x.charAt(p)===y.charAt(p))p++;
+    while(s<x.length-p&&s<y.length-p&&x.charAt(x.length-1-s)===y.charAt(y.length-1-s))s++;
+    return [esc(x.slice(0,p))+'<b>'+esc(x.slice(p,x.length-s))+'</b>'+esc(x.slice(x.length-s)),esc(y.slice(0,p))+'<b>'+esc(y.slice(p,y.length-s))+'</b>'+esc(y.slice(y.length-s))];
+  }
+  o.forEach(function(x,k){
+    if(!near[k]){skip++;return}
+    if(skip){h+='<div class="dl dl-skip">... '+skip+' unchanged line(s) ...</div>';skip=0}
+    var t=x[1],pair=null;
+    if(x[0]==='-'&&o[k+1]&&o[k+1][0]==='+'&&(k===0||o[k-1][0]!=='-')&&(!o[k+2]||o[k+2][0]!=='+'))pair=mid(t,o[k+1][1]);
+    if(x[0]==='+'&&k>0&&o[k-1][0]==='-'&&(k<2||o[k-2][0]!=='-')&&(!o[k+1]||o[k+1][0]!=='+'))pair=mid(o[k-1][1],t);
+    var txt=pair?(x[0]==='-'?pair[0]:pair[1]):esc(t);
+    h+='<div class="dl '+(x[0]==='+'?'dl-add':x[0]==='-'?'dl-del':'dl-ctx')+'">'+(x[0]===' '?'&nbsp;':x[0])+' '+txt+'</div>';
+  });
+  if(skip)h+='<div class="dl dl-skip">... '+skip+' unchanged line(s) ...</div>';
+  return h+'</div>';
+}
+    function preview(gi) {
+        var g = G[Object.keys(G)[gi]], box = document.getElementById('hbed' + gi);
+        var pick = {};          /* per IP the highest revision of the ticked rows */
+        g.rows.forEach(function (r) { if (r.inc && r.rev != null && (!pick[r.ip] || pick[r.ip].rev < r.rev)) pick[r.ip] = r; });
+        var ents = Object.keys(pick).map(function (k) { return {ip: k, rev: pick[k].rev, typ: pick[k].typ, soc: pick[k].soc, tid: pick[k].tid}; });
+        if (!ents.length) { box.innerHTML = '<p><span class="bd bd-warn">Tick at least one IP above.</span></p>'; return; }
+        box.innerHTML = '<p class="meta">Reading the hier BOM from SVN ...</p>';
+        fetch('/api/bom/read', {method: 'POST', headers: HDR, body: JSON.stringify({url: g.hurl})})
+            .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+            .then(function (x) {
+                if (!x.ok || !x.j.ok) { box.innerHTML = '<p><span class="bd bd-bad">' + esc((x.j && x.j.error) || 'cannot read the file') + '</span></p>'; return; }
+                var base = x.j.rev, cur = x.j.text, nt = applyHB(cur, ents);
+                var tids = Object.keys(ents.reduce(function (o, e) { o[e.tid] = 1; return o; }, {})).map(function (t) { return '#' + t; }).join(', ');
+                box.innerHTML = '<h4>' + esc(g.hurl.split('/').pop()) + ' at r' + base + ' &mdash; the commit is made in <b>your name</b>; refused when somebody changed the file after r' + base + '</h4>' +
+                    '<h4>Changes <span class="meta">(green = new, red = old; it updates while you type)</span></h4><div id="hbdf' + gi + '"></div><h4>Text of the file (editable)</h4>' +
+                    '<textarea id="hbt' + gi + '" spellcheck="false"></textarea>' +
+                    '<p>Commit message: <input type="text" id="hbm' + gi + '"></p>' +
+                    '<div class="btns"><button type="button" class="primary" id="hbg' + gi + '">Commit to SVN</button> <span id="hbs' + gi + '" class="meta"></span></div>';
+                var ta = document.getElementById('hbt' + gi), df = document.getElementById('hbdf' + gi); ta.value = nt;
+                var ud = function () { df.innerHTML = bomDiffHtml(cur, ta.value); }; ta.oninput = ud; ud();
+                document.getElementById('hbm' + gi).value = 'Add IPs of release ticket(s) ' + tids + ' to ' + g.hurl.split('/').pop() + ': ' + ents.map(function (e) { return e.ip + ' r' + e.rev; }).join(', ');
+                document.getElementById('hbg' + gi).onclick = function () {
+                    var b = this, st = document.getElementById('hbs' + gi), m = document.getElementById('hbm' + gi).value.trim();
+                    if (!m) { st.textContent = 'Write a commit message first.'; return; }
+                    if (ta.value.trim() === cur.trim()) { st.textContent = 'No change: the text is the same as in SVN.'; return; }
+                    if (!confirm('Commit ' + g.hurl.split('/').pop() + ' to SVN in your name?\n' + g.hurl + '\nbase revision r' + base + '\n' + m)) return;
+                    b.disabled = true; st.textContent = 'Committing ...';
+                    fetch('/api/bom/commit', {method: 'POST', headers: HDR, body: JSON.stringify({url: g.hurl, base_rev: base, text: ta.value, message: m})})
+                        .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+                        .then(function (y) {
+                            b.disabled = false;
+                            if (!y.ok || !y.j.ok) { st.innerHTML = '<span class="bd bd-bad">' + esc((y.j && y.j.error) || 'commit failed') + '</span>'; return; }
+                            st.innerHTML = '<span class="bd bd-ok">Committed ' + (y.j.rev ? 'r' + y.j.rev : '') + '</span> the pages show it after the next run of the summary script'; b.style.display = 'none';
+                        })
+                        .catch(function (e) { b.disabled = false; st.innerHTML = '<span class="bd bd-bad">Cannot reach the dashboard server (' + esc(e.message) + '). Open this page from the dashboard server address.</span>'; });
+                };
+            })
+            .catch(function (e) { box.innerHTML = '<p><span class="bd bd-bad">Cannot reach the dashboard server (' + esc(e.message) + '). Open this page from the dashboard server address.</span></p>'; });
+    }
+})();
+</script>

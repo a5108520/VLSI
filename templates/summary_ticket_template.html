@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Redmine Ticket Monitoring Dashboard</title>
+    
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+    <!-- Bootstrap CSS (for grid & collapse) -->
+    <link href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css" rel="stylesheet">
+
+    <!-- jQuery and Bootstrap JS -->
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.bundle.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1d4ed8;
+            --primary-light: #eff6ff;
+            --slate-900: #0f172a;
+            --slate-800: #1e293b;
+            --slate-700: #334155;
+            --slate-600: #475569;
+            --slate-500: #64748b;
+            --slate-400: #94a3b8;
+            --slate-200: #e2e8f0;
+            --slate-100: #f1f5f9;
+            --slate-50: #f8fafc;
+            --emerald-600: #059669;
+            --emerald-100: #d1fae5;
+            --emerald-50: #ecfdf5;
+            --amber-600: #d97706;
+            --amber-100: #fef3c7;
+            --amber-50: #fffbeb;
+            --rose-600: #e11d48;
+            --rose-100: #ffe4e6;
+            --rose-50: #fff1f2;
+            --card-radius: 14px;
+            --transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f1f5f9;
+            background-image: 
+                radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.05) 0px, transparent 50%),
+                radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.05) 0px, transparent 50%),
+                linear-gradient(rgba(241, 245, 249, 0.94), rgba(241, 245, 249, 0.94)),
+                url('./templates/background1.jpg');
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            color: var(--slate-800);
+            margin: 0;
+            padding: 24px 16px;
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .dashboard-container {
+            max-width: 1440px;
+            margin: 0 auto;
+        }
+
+        /* -------------------------------------------
+           HERO & HEADER
+        ------------------------------------------- */
+        .dashboard-header {
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(226, 232, 240, 0.8);
+            border-radius: var(--card-radius);
+            padding: 24px 28px;
+            margin-bottom: 24px;
+            box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
+        }
+
+        .header-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        .header-brand {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .header-logo-icon {
+            width: 48px;
+            height: 48px;
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+        }
+
+        .header-title-text h1 {
+            font-size: 1.55rem;
+            font-weight: 800;
+            color: var(--slate-900);
+            margin: 0 0 4px 0;
+            letter-spacing: -0.02em;
+        }
+
+        .header-time-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--slate-100);
+            color: var(--slate-600);
+            font-size: 0.82rem;
+            font-weight: 500;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            border: 1px solid var(--slate-200);
+        }
+
+        .live-dot {
+            width: 8px;
+            height: 8px;
+            background-color: var(--emerald-600);
+            border-radius: 50%;
+            display: inline-block;
+            box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.7);
+            animation: pulse-green 2s infinite;
+        }
+
+        @keyframes pulse-green {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.7);
+            }
+            70% {
+                transform: scale(1);
+                box-shadow: 0 0 0 6px rgba(5, 150, 105, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(5, 150, 105, 0);
+            }
+        }
+
+        .header-actions {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .btn-action {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid var(--slate-200);
+            background: white;
+            color: var(--slate-700);
+            cursor: pointer;
+            transition: var(--transition);
+        }
+
+        .btn-action:hover {
+            background: var(--slate-50);
+            border-color: var(--slate-300);
+            color: var(--slate-900);
+            text-decoration: none;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+        }
+
+        /* -------------------------------------------
+           KPI STAT CARDS
+        ------------------------------------------- */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+        }
+
+        .kpi-card {
+            background: white;
+            border: 1px solid var(--slate-200);
+            border-radius: 12px;
+            padding: 16px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            transition: var(--transition);
+        }
+
+        .kpi-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 14px rgba(0, 0, 0, 0.04);
+        }
+
+        .kpi-card.kpi-alert {
+            border-color: #fecaca;
+            background: linear-gradient(to right, #fff, var(--rose-50));
+        }
+
+        .kpi-label {
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--slate-500);
+            margin-bottom: 4px;
+        }
+
+        .kpi-value {
+            font-size: 1.85rem;
+            font-weight: 800;
+            color: var(--slate-900);
+            line-height: 1.1;
+        }
+
+        .kpi-value.val-open { color: #b45309; }
+        .kpi-value.val-closed { color: #047857; }
+        .kpi-value.val-overdue { color: #b91c1c; }
+
+        .kpi-icon-wrap {
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+        }
+
+        .icon-groups { background: var(--slate-100); color: var(--slate-700); }
+        .icon-tickets { background: var(--primary-light); color: var(--primary); }
+        .icon-open { background: var(--amber-50); color: #b45309; border: 1px solid var(--amber-100); }
+        .icon-closed { background: var(--emerald-50); color: #047857; border: 1px solid var(--emerald-100); }
+        .icon-overdue { background: var(--rose-50); color: #b91c1c; border: 1px solid var(--rose-100); }
+
+        /* -------------------------------------------
+           CONTROLS & SEARCH BAR
+        ------------------------------------------- */
+        .controls-card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(226, 232, 240, 0.8);
+            border-radius: var(--card-radius);
+            padding: 16px 20px;
+            margin-bottom: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 14px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+        }
+
+        .search-wrapper {
+            position: relative;
+            flex: 1;
+            min-width: 280px;
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 14px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--slate-400);
+            pointer-events: none;
+            display: flex;
+        }
+
+        #searchInput {
+            width: 100%;
+            padding: 10px 40px 10px 42px;
+            font-size: 0.92rem;
+            font-weight: 500;
+            color: var(--slate-900);
+            background: var(--slate-50);
+            border: 1.5px solid var(--slate-200);
+            border-radius: 10px;
+            transition: var(--transition);
+        }
+
+        #searchInput:focus {
+            outline: none;
+            background: white;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+
+        .search-clear-btn {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            color: var(--slate-400);
+            font-size: 1.1rem;
+            cursor: pointer;
+            display: none;
+            padding: 0 4px;
+            line-height: 1;
+        }
+
+        .search-clear-btn:hover {
+            color: var(--slate-700);
+        }
+
+        .filter-tabs {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .filter-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            border-radius: 9999px;
+            border: 1px solid var(--slate-200);
+            background: white;
+            color: var(--slate-600);
+            cursor: pointer;
+            transition: var(--transition);
+        }
+
+        .filter-chip:hover {
+            background: var(--slate-100);
+            color: var(--slate-900);
+        }
+
+        .filter-chip.active {
+            background: var(--slate-900);
+            color: white;
+            border-color: var(--slate-900);
+        }
+
+        .filter-chip.chip-overdue.active {
+            background: #b91c1c;
+            border-color: #b91c1c;
+            color: white;
+        }
+
+        .filter-chip.chip-open.active {
+            background: #b45309;
+            border-color: #b45309;
+            color: white;
+        }
+
+        .results-counter {
+            font-size: 0.82rem;
+            font-weight: 500;
+            color: var(--slate-500);
+            white-space: nowrap;
+        }
+
+        /* -------------------------------------------
+           COLLAPSIBLE GROUP CARDS
+        ------------------------------------------- */
+        .groups-container {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .group-card {
+            background: rgba(255, 255, 255, 0.98);
+            border: 1px solid var(--slate-200);
+            border-radius: var(--card-radius);
+            box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+            overflow: hidden;
+            transition: var(--transition);
+        }
+
+        .group-card:hover {
+            border-color: #cbd5e1;
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+        }
+
+        .group-card-header {
+            padding: 16px 20px;
+            background: white;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            user-select: none;
+            transition: var(--transition);
+            border-left: 5px solid var(--primary);
+        }
+
+        .group-card-header:hover {
+            background: var(--slate-50);
+        }
+
+        .group-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .vlink { display: inline-flex; align-items: center; padding: 7px 15px; border-radius: 9999px; border: 1px solid var(--primary); background: var(--primary-light); color: var(--primary); font-weight: 600; font-size: 0.84rem; text-decoration: none; margin-left: 6px; }
+        .vlink:hover { background: var(--primary); color: #fff; text-decoration: none; }
+        /* Inline stacked progress bar in group header */
+        /* the header is a grid (title | bar | pills): every group has its bar at the same place and with the same width, whatever the length of its name */
+        .group-card-header { display: grid; grid-template-columns: minmax(220px, 1fr) 300px 520px; column-gap: 20px; }   /* 3rd column has a FIXED width: the bars of all groups start at the same x, whatever the pill numbers are */
+        .group-badges-wrap { justify-content: flex-end; }
+        .group-badges-wrap .group-pill { min-width: 104px; box-sizing: border-box; justify-content: center; text-align: center; white-space: nowrap; }
+        .gp { display: flex; align-items: center; gap: 10px; margin: 0; min-width: 0; }
+        .gp-bar { position: relative; flex: 1; height: 20px; border-radius: 999px; background: #e2e8f0; overflow: hidden; display: flex; min-width: 150px; }   /* same height as the bars of the hierarchy rows */
+        .gp-txt { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 0.72rem; font-weight: 700; line-height: 20px; color: #0f172a; text-shadow: 0 0 3px rgba(255,255,255,.85); pointer-events: none; }
+        .gp-seg { height: 100%; transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+        .gp-closed { background: #10b981; }
+        .gp-open { background: #f59e0b; }
+        .gp-overdue { background: #f43f5e; }
+        .gp-pct { font-size: 0.82rem; font-weight: 700; color: var(--slate-700); white-space: nowrap; min-width: 36px; text-align: right; }
+        .group-card-header.gh-done { border-left-color: #10b981; }
+        .group-card-header.gh-good { border-left-color: #84cc16; }
+        .group-card-header.gh-wip  { border-left-color: #f59e0b; }
+        .group-card-header.gh-late { border-left-color: #f43f5e; }
+        .group-card-header.gh-none { border-left-color: #cbd5e1; }
+        @media (max-width: 1100px) { .group-card-header { grid-template-columns: minmax(160px, 1fr) 180px 400px; } .group-badges-wrap .group-pill { min-width: 0; } }
+        @media (max-width: 760px) { .gp { display: none; } .group-card-header { grid-template-columns: 1fr auto; } }
+
+        .group-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            background: var(--primary-light);
+            color: var(--primary);
+            border-radius: 8px;
+            font-size: 0.95rem;
+        }
+
+        .group-name {
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--slate-900);
+            letter-spacing: -0.01em;
+        }
+
+        .group-count-badge {
+            font-size: 0.75rem;
+            font-weight: 600;
+            padding: 3px 10px;
+            border-radius: 9999px;
+            background: var(--slate-100);
+            color: var(--slate-600);
+            border: 1px solid var(--slate-200);
+        }
+
+        .group-badges-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .group-pill {
+            font-size: 0.78rem;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .group-pill.pill-open {
+            background: var(--amber-50);
+            color: #b45309;
+            border: 1px solid #fde68a;
+        }
+
+        .group-pill.pill-closed {
+            background: var(--emerald-50);
+            color: #047857;
+            border: 1px solid #a7f3d0;
+        }
+
+        .group-pill.pill-overdue {
+            background: var(--rose-50);
+            color: #b91c1c;
+            border: 1px solid #fca5a5;
+        }
+
+        .group-pill.pill-rejected {
+            background: #fff1f2;
+            color: #9f1239;
+            border: 1px dashed #fb7185;
+            font-weight: 700;
+        }
+
+        .group-pill.is-zero {
+            background: var(--slate-100);
+            color: var(--slate-500);
+            border: 1px solid var(--slate-200);
+            opacity: 0.75;
+        }
+
+        .toggle-icon {
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--slate-100);
+            color: var(--slate-600);
+            transition: transform 0.25s ease;
+            margin-left: 4px;
+        }
+
+        .group-card-header[aria-expanded="true"] .toggle-icon,
+        .group-card-header.active .toggle-icon {
+            transform: rotate(180deg);
+            background: var(--primary-light);
+            color: var(--primary);
+        }
+
+        /* -------------------------------------------
+           TABLE STYLING
+        ------------------------------------------- */
+        .table-responsive {
+            border-top: 1px solid var(--slate-200);
+            margin-bottom: 0;
+            overflow-x: auto;
+        }
+
+        table.ticketSummaryTable {
+            width: 100% !important;
+            margin-bottom: 0 !important;
+            border-collapse: separate !important;
+            border-spacing: 0 !important;
+            border: none !important;
+            font-size: 0.88rem;
+        }
+
+        table.ticketSummaryTable title,
+        table.ticketSummaryTable caption {
+            display: none !important;
+        }
+
+        table.ticketSummaryTable th {
+            background-color: var(--slate-800) !important;
+            color: white !important;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 12px 16px !important;
+            border: none !important;
+            white-space: nowrap;
+        }
+
+        table.ticketSummaryTable th:nth-child(1) { width: 9%; }
+        table.ticketSummaryTable th:nth-child(2) { width: 44%; }
+        table.ticketSummaryTable th:nth-child(3) { width: 23%; }
+        table.ticketSummaryTable th:nth-child(4) { width: 8%; text-align: center; }
+        table.ticketSummaryTable th:nth-child(5) { width: 8%; text-align: center; }
+        table.ticketSummaryTable th:nth-child(6) { width: 8%; text-align: center; }
+
+        /* sub-group of a sheet = "Name" column of the Configuration sheet */
+        table.ticketSummaryTable tr.subgroup-row th {
+            width: auto !important;
+            text-align: left !important;
+            background-color: var(--slate-100) !important;
+            color: var(--slate-700) !important;
+            border-top: 2px solid var(--slate-300, #cbd5e1) !important;
+            font-size: 0.78rem;
+            padding: 9px 16px !important;
+        }
+        table.ticketSummaryTable tr.subgroup-row th { cursor: pointer; user-select: none; }
+        table.ticketSummaryTable tr.subgroup-row th::before { content: "\25BE"; display: inline-block; width: 1.2em; }
+        table.ticketSummaryTable tr.subgroup-row.collapsed th::before { content: "\25B8"; }
+        table.ticketSummaryTable tr.subgroup-row:hover th { background-color: var(--slate-200, #e2e8f0) !important; }
+        table.ticketSummaryTable tr.sub-hidden { display: none !important; }
+        table.ticketSummaryTable .subgroup-count {
+            display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 10px;
+            background: var(--slate-700); color: #fff; font-size: 0.7rem; letter-spacing: 0;
+        }
+
+        table.ticketSummaryTable td {
+            padding: 11px 16px !important;
+            border: none !important;
+            border-bottom: 1px solid var(--slate-200) !important;
+            vertical-align: middle;
+            color: var(--slate-700);
+        }
+
+        table.ticketSummaryTable tr:last-child td {
+            border-bottom: none !important;
+        }
+
+        table.ticketSummaryTable tr:nth-child(even) {
+            background-color: #fafbfc;
+        }
+
+        table.ticketSummaryTable tr:hover {
+            background-color: #f0f7ff !important;
+        }
+
+        /* ID Column */
+        table.ticketSummaryTable td:nth-child(1) a {
+            font-family: 'JetBrains Mono', Consolas, monospace;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--primary);
+            background: var(--primary-light);
+            border: 1px solid #bfdbfe;
+            padding: 3px 8px;
+            border-radius: 6px;
+            display: inline-block;
+            text-decoration: none;
+            transition: var(--transition);
+        }
+
+        table.ticketSummaryTable td:nth-child(1) a:hover {
+            background: #dbeafe;
+            color: var(--primary-dark);
+            box-shadow: 0 1px 3px rgba(37, 99, 235, 0.15);
+        }
+
+        /* Subject Column */
+        table.ticketSummaryTable td:nth-child(2) a.ticket-link {
+            font-weight: 600;
+            color: var(--slate-900);
+            text-decoration: none;
+            transition: var(--transition);
+        }
+
+        table.ticketSummaryTable td:nth-child(2) a.ticket-link:hover {
+            color: var(--primary);
+            text-decoration: underline;
+        }
+
+        /* Assignee Column */
+        table.ticketSummaryTable td:nth-child(3) {
+            font-size: 0.84rem;
+            color: var(--slate-600);
+        }
+
+        /* Status Badge Columns */
+        table.ticketSummaryTable td:nth-child(4),
+        table.ticketSummaryTable td:nth-child(5),
+        table.ticketSummaryTable td:nth-child(6) {
+            text-align: center !important;
+        }
+
+        .badge-pill-counter {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 32px;
+            height: 26px;
+            padding: 0 8px;
+            border-radius: 9999px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            text-decoration: none !important;
+            transition: var(--transition);
+        }
+
+        .status-open a,
+        .badge-open {
+            background: var(--amber-100);
+            color: #b45309;
+            border: 1px solid #fde68a;
+        }
+        .status-open a:hover {
+            background: #fde68a;
+            color: #92400e;
+        }
+
+        .status-closed a,
+        .badge-closed {
+            background: var(--emerald-100);
+            color: #047857;
+            border: 1px solid #a7f3d0;
+        }
+        .status-closed a:hover {
+            background: #a7f3d0;
+            color: #065f46;
+        }
+
+        .status-overduedate a,
+        .badge-overdue {
+            background: var(--rose-100);
+            color: #b91c1c;
+            border: 1px solid #fca5a5;
+        }
+        .status-overduedate a:hover {
+            background: #fecaca;
+            color: #991b1b;
+        }
+
+        /* Rejected (aborted / stopped): rose pill with a dashed border, so it is not mistaken for Overdue */
+        .badge-rejected {
+            background: #fff1f2;
+            color: #9f1239;
+            border: 1px dashed #fb7185;
+        }
+        .badge-rejected:hover {
+            background: #ffe4e6;
+            color: #881337;
+        }
+
+        /* Empty / Zero Counter Style */
+        .badge-zero {
+            background: var(--slate-100) !important;
+            color: var(--slate-400) !important;
+            border: 1px solid var(--slate-200) !important;
+            font-weight: 500 !important;
+        }
+        .badge-zero:hover {
+            color: var(--slate-600) !important;
+            background: var(--slate-200) !important;
+        }
+
+        .text-placeholder {
+            color: var(--slate-400);
+            font-style: italic;
+        }
+
+        /* Back to top button */
+        .back-to-top {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            width: 44px;
+            height: 44px;
+            background: var(--slate-900);
+            color: white;
+            border: none;
+            border-radius: 50%;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+            z-index: 1000;
+            transition: var(--transition);
+        }
+
+        .back-to-top:hover {
+            background: var(--primary);
+            transform: translateY(-2px);
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 768px) {
+            body {
+                padding: 12px 8px;
+            }
+            .dashboard-header {
+                padding: 16px;
+            }
+            .header-top {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            .kpi-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        /* ---- Bug analysis dashboard ---- */
+        .bug-pbar { position: relative; background: #e2e8f0; border-radius: 999px; height: 20px; min-width: 150px; overflow: hidden; }
+        .bug-pbar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #34d399, #059669); border-radius: 999px; }
+        .bug-pbar span { position: relative; z-index: 1; display: block; text-align: center; font-size: 0.72rem; font-weight: 700; line-height: 20px; color: #0f172a; }
+        /* ---- bug / IP release groups: hierarchy view <-> flat list ---- */
+        .view-toggle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--slate-200); background: var(--slate-50); font-size: 0.85rem; }
+        .view-toggle span { color: var(--slate-500); font-weight: 600; }
+        .view-toggle a { margin-left: auto; font-weight: 600; }
+        .vt-btn { border: 1px solid var(--slate-200); background: #fff; color: var(--slate-700); border-radius: 999px; padding: 5px 14px; font-weight: 600; font-size: 0.82rem; cursor: pointer; }
+        .vt-btn:hover { border-color: var(--primary); color: var(--primary); }
+        .vt-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+        .flat-wrap { overflow: auto; max-height: 560px; }
+        .flatTable { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
+        .flatTable th { position: sticky; top: 0; background: var(--slate-800); color: #fff; text-align: left; padding: 9px 12px; font-size: 0.72rem; text-transform: uppercase; letter-spacing: .05em; }
+        .flatTable td { padding: 7px 12px; border-bottom: 1px solid var(--slate-200); vertical-align: top; }
+        .flatTable tr:hover td { background: var(--primary-light); }
+        /* the count cells of the other views (function team / assignee) look like those of the hierarchy table: round pills, grey when 0 */
+        .flatTable td.status-open, .flatTable td.status-closed, .flatTable td.status-overduedate { text-align: center; }
+        .flatTable td.status-open a, .flatTable td.status-closed a, .flatTable td.status-overduedate a { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 26px; padding: 0 8px; border-radius: 9999px; font-size: 0.8rem; font-weight: 700; text-decoration: none !important; box-sizing: border-box; }
+        html body .flatTable td a.z0 { background: #f1f5f9 !important; color: #94a3b8 !important; border: 1px solid #e2e8f0 !important; }
+        .flatTable td.fl-open { color: #1d4ed8; font-weight: 600; }
+        .flatTable td.fl-closed { color: #059669; font-weight: 600; }
+        .flatTable td.fl-overdue { color: #e11d48; font-weight: 700; }
+        /* ---- review status badges (hierarchy table / flat list) ---- */
+        .rv-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 700; white-space: nowrap; }
+        .rv-new { background: #dbeafe; color: #1d4ed8; }
+        .rv-upd { background: #fef3c7; color: #b45309; }
+        .rv-rev, .rv-ok { background: #d1fae5; color: #047857; }
+    </style>
+    <style id="dash-theme">{% include 'partials/theme.css' %}</style>
+</head>
+<body>
+
+<div class="dashboard-container">
+    <!-- Main Dashboard Header -->
+    <header class="dashboard-header">
+        <div class="header-top">
+            <div class="header-brand">
+                <div class="header-logo-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+                    </svg>
+                </div>
+                <div class="header-title-text">
+                    <h1>Redmine Ticket Monitoring</h1>
+                    <div class="header-time-badge">
+                        <span class="live-dot"></span>
+                        <span>Updated: {{date}}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="header-actions">
+                <a class="btn-action" href="My_Work.html" style="text-decoration:none" title="Your own overview, tasks and release plan: needs the dashboard server">
+                    <span>My Work</span>
+                </a>
+                <a class="btn-action" href="Chip_Explorer.html" style="text-decoration:none" title="Explore the chip structure of the master module list, with the live IP status: needs the dashboard server"><span>Chip Explorer</span></a>
+                <button class="btn-action" id="btnExpandAll" title="Expand all ticket groups">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <polyline points="9 21 3 21 3 15"></polyline>
+                        <line x1="21" y1="3" x2="14" y2="10"></line>
+                        <line x1="3" y1="21" x2="10" y2="14"></line>
+                    </svg>
+                    <span>Expand All</span>
+                </button>
+                <button class="btn-action" id="btnCollapseAll" title="Collapse all ticket groups">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="4 14 10 14 10 20"></polyline>
+                        <polyline points="20 10 14 10 14 4"></polyline>
+                        <line x1="14" y1="10" x2="21" y2="3"></line>
+                        <line x1="3" y1="21" x2="10" y2="14"></line>
+                    </svg>
+                    <span>Collapse All</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- KPI Summary Cards -->
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div>
+                    <div class="kpi-label">Categories</div>
+                    <div class="kpi-value" id="kpiTotalGroups">0</div>
+                </div>
+                <div class="kpi-icon-wrap icon-groups">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div>
+                    <div class="kpi-label">Tracked Tickets</div>
+                    <div class="kpi-value" id="kpiTotalTickets">0</div>
+                </div>
+                <div class="kpi-icon-wrap icon-tickets">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="16" y1="13" x2="8" y2="13"></line>
+                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div>
+                    <div class="kpi-label">Open Subtickets</div>
+                    <div class="kpi-value val-open" id="kpiTotalOpen">0</div>
+                </div>
+                <div class="kpi-icon-wrap icon-open">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div>
+                    <div class="kpi-label">Closed Subtickets</div>
+                    <div class="kpi-value val-closed" id="kpiTotalClosed">0</div>
+                </div>
+                <div class="kpi-icon-wrap icon-closed">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="kpi-card" id="kpiOverdueCard">
+                <div>
+                    <div class="kpi-label">Overdue Subtickets</div>
+                    <div class="kpi-value val-overdue" id="kpiTotalOverdue">0</div>
+                </div>
+                <div class="kpi-icon-wrap icon-overdue">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                        <line x1="12" y1="9" x2="12" y2="13"></line>
+                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                    </svg>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    {% if overview_json %}
+    <!-- Overview cards (real data of this run: ticket_index) -->
+    <section class="ov" id="ov">
+        <div class="ov-grid">
+            <div class="ov-hero">
+                <div><div class="lbl">Open tickets</div><div class="big" id="ovOpen">-</div><div class="lbl" id="ovSub"></div></div>
+                <div class="mid"><svg id="ovGauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="ovPct">-</div><div class="s">closed</div><div class="s" id="ovDelta" style="margin-top:6px;font-weight:600"></div></div></div>
+                <svg id="ovSpark" width="100%" height="46" viewBox="0 0 300 46" preserveAspectRatio="none" style="display:none"></svg>
+                <div class="foot"><span id="ovGroups"></span><span><b id="ovSoon"></b> &nbsp; <span class="neg" id="ovOver"></span></span></div>
+            </div>
+            <div class="ov-card w8" id="ovWeeksCard" style="display:none"><h3>Tickets closed and created per week <small>last 12 weeks</small></h3>
+                <svg id="ovWeeks" width="100%" height="220" viewBox="0 0 760 220"></svg>
+                <div class="ov-leg" style="display:flex;gap:20px;margin-top:6px"><div><i style="background:#16256b"></i>Closed</div><div><i style="background:#7cc4f5"></i>Created</div></div></div>
+            <div class="ov-card"><h3>Tickets by status <small>all groups</small></h3>
+                <div class="ov-dn"><svg id="ovDonut" width="190" height="190" viewBox="0 0 190 190"></svg><div class="ov-leg" id="ovLeg"></div></div></div>
+            <div class="ov-card"><h3>Closed by hierarchy <small id="ovGs"></small></h3><div id="ovGoals" class="ov-scroll"></div></div>
+            <div class="ov-card" id="ovMonthsCard" style="display:none"><h3>Created vs closed <small>last 12 months</small></h3>
+                <svg id="ovMonths" width="100%" height="200" viewBox="0 0 330 200"></svg>
+                <div class="ov-leg" style="display:flex;gap:18px;margin-top:6px"><div><i style="background:#7cc4f5"></i>Created</div><div><i style="background:#2f6fdc"></i>Closed</div></div></div>
+            <div class="ov-card wide"><h3>Overdue by assignee <small>top 8 &middot; <a href="output/Tickets.html#assignee&chip=overdue">all assignees</a></small></h3><div class="ov-asg" id="ovAsg"></div></div>
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- Toolbar & Filter Controls -->
+    <div class="controls-card">
+        <div class="search-wrapper">
+            <span class="search-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+            </span>
+            <input type="text" id="searchInput" placeholder="Search tickets by ID, name, assignee...">
+            <button class="search-clear-btn" id="searchClearBtn" title="Clear search">&times;</button>
+        </div>
+
+        <div class="filter-tabs">
+            <button class="filter-chip active" data-filter="all">All Items</button>
+            <button class="filter-chip chip-overdue" data-filter="overdue">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                Has Overdue
+            </button>
+            <button class="filter-chip chip-open" data-filter="open">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+                Has Open
+            </button>
+            <button class="filter-chip" data-filter="closed">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                Completed
+            </button>
+            <a class="vlink" href="output/Tickets.html#assignee" title="Every ticket, grouped by the person it is assigned to">By assignee</a>
+            <a class="vlink" href="output/Tickets.html#flat" title="Every ticket of every group in one list, with search and filters">All tickets (flat)</a>
+        </div>
+
+        <div class="results-counter" id="resultsCounter">Loading summary...</div>
+    </div>
+
+    <!-- Groups Container -->
+    <div class="groups-container" id="groupsContainer">
+        {% for group,table in groups.items() %}
+        <!-- Group: {{group}} -->
+        <div class="group-card" id="card_{{group}}">
+            <div class="group-card-header" data-toggle="collapse" data-target="#collapse{{group}}" aria-expanded="false" aria-controls="collapse{{group}}">
+                <div class="group-title-wrap">
+                    <span class="group-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                    </span>
+                    <span class="group-name">{{ group }}</span>
+                    <span class="group-count-badge group-ticket-count">...</span>
+                </div>
+                <div class="group-badges-wrap">
+                    <span class="group-pill pill-open">0 open</span>
+                    <span class="group-pill pill-closed">0 closed</span>
+                    <span class="group-pill pill-overdue">0 overdue</span>
+                    <span class="group-pill pill-rejected" title="aborted or stopped tickets (counted once; they are also counted in closed)">0 rejected</span>
+                    <div class="toggle-icon">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+            <div class="collapse" id="collapse{{group}}">
+                {% if extras and extras.get(group) %}{{ extras[group].html }}{% endif %}
+                <div class="table-responsive">
+                    <table class="ticketSummaryTable" id="table{{group}}" data-rej="{{ rejs.get(group, 0) if rejs else 0 }}" style="width:100%"{% if extras and extras.get(group) %} data-total="{{ extras[group].total }}" data-open="{{ extras[group].open }}" data-closed="{{ extras[group].closed }}" data-overdue="{{ extras[group].overdue }}" data-rejected="{{ extras[group].rejected|default(0) }}"{% endif %}>
+                        {{table}}
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- Back to top button -->
+<button class="back-to-top" id="backToTopBtn" title="Back to top">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="18 15 12 9 6 15"></polyline>
+    </svg>
+</button>
+
+{% if overview_json %}
+<script>
+// Overview cards: plain SVG, no library
+(function () {
+    const OV = {{ overview_json }};
+    window.OVDATA = OV;                                  // the KPI cards at the top use the same numbers (each ticket counted once)
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    $('ovOpen').textContent = OV.open.toLocaleString('en-US');
+    $('ovSub').textContent = 'of ' + OV.total.toLocaleString('en-US') + ' tickets, ' + document.querySelectorAll('.group-card').length + ' categories, ' + OV.assignees + ' assignees';
+    const pct = OV.total ? Math.round(100 * OV.closed / OV.total) : 0;
+    $('ovPct').textContent = pct + '%';
+    $('ovGroups').textContent = OV.closed.toLocaleString('en-US') + ' closed';
+    $('ovSoon').textContent = OV.soon + ' due in 7 days';
+    $('ovOver').textContent = OV.overdue + ' overdue';
+    const r = 34, c = 2 * Math.PI * r;
+    $('ovGauge').innerHTML = '<circle cx="43" cy="43" r="' + r + '" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="' + r + '" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + (c * pct / 100) + ' ' + c + '" transform="rotate(-90 43 43)"/><text x="43" y="48" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">' + pct + '%</text>';
+    // status donut
+    const cols = ['#16256b', '#2f6fdc', '#26b5cf', '#f5a524', '#8b5cf6', '#94a3b8'];
+    const tot = OV.status.reduce((a, s) => a + s[1], 0) || 1, R = 70, C = 2 * Math.PI * R;
+    let off = 0, h = '<circle cx="95" cy="95" r="' + R + '" fill="none" stroke="#e2e8f4" stroke-width="26"/>';
+    OV.status.forEach((s, i) => { const l = C * s[1] / tot; h += '<circle cx="95" cy="95" r="' + R + '" fill="none" stroke="' + cols[i % cols.length] + '" stroke-width="26" stroke-dasharray="' + Math.max(0, l - 2) + ' ' + (C - l + 2) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 95 95)"><title>' + esc(s[0]) + ': ' + s[1] + '</title></circle>'; off += l; });
+    h += '<text x="95" y="93" text-anchor="middle" font-size="26" font-weight="800" fill="#101a3d">' + OV.total.toLocaleString('en-US') + '</text><text x="95" y="113" text-anchor="middle" font-size="11" fill="#7b88a6">tickets</text>';
+    $('ovDonut').innerHTML = h;
+    $('ovLeg').innerHTML = OV.status.map((s, i) => '<div><i style="background:' + cols[i % cols.length] + '"></i>' + esc(s[0]) + '<span>' + s[1] + '</span></div>').join('');
+    // goals by hierarchy
+    const gc = ['#3d7bea', '#26b5cf', '#8b5cf6', '#f59e0b', '#22b07d', '#ef5b6b'];
+    let tc = 0, tt = 0;
+    $('ovGoals').innerHTML = OV.goals.length ? OV.goals.map((g, i) => { tc += g[2]; tt += g[1]; const p = g[1] ? Math.round(100 * g[2] / g[1]) : 0;
+        return '<div class="ov-goal"><div class="ic" style="background:' + gc[i % gc.length] + '">' + esc(g[0].charAt(0)) + '</div><div class="nm">' + esc(g[0]) + '<span>' + g[2] + ' / ' + g[1] + '</span></div><div class="pc">' + p + '%</div><div class="track"><i style="width:' + p + '%"></i></div></div>'; }).join('')
+        : '<div style="color:#6b7794;font-size:.85rem">No hierarchy sheet in this run.</div>';
+    $('ovGs').textContent = tt ? tc + ' / ' + tt + '  ' + Math.round(100 * tc / tt) + '%' : '';
+    // bar charts (weeks / months) from the created and closed dates of the tickets; the trend line from history.json (one point per day)
+    function bars(el, labels, series, W, H) {
+        const pl = 34, pb = 24, pt = 8, mxv = Math.max(1, ...series.flatMap(s => s.v)) * 1.12;
+        const top = Math.ceil(mxv / 4) * 4, gw = (W - pl - 8) / labels.length, bw = Math.min(30, gw * 0.7 / series.length);
+        let g = '';
+        for (let i = 0; i <= 4; i++) { const t = Math.round(top * i / 4), y = H - pb - (H - pb - pt) * t / top;
+            g += '<line x1="' + pl + '" x2="' + (W - 6) + '" y1="' + y + '" y2="' + y + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + t + '</text>'; }
+        labels.forEach((l, i) => { const x0 = pl + gw * i + (gw - bw * series.length) / 2;
+            series.forEach((s, k) => { const v = s.v[i], bh = (H - pb - pt) * v / top, x = x0 + bw * k, y = H - pb - bh;
+                g += '<path d="M' + x + ',' + (H - pb) + ' V' + (y + 5) + ' Q' + x + ',' + y + ' ' + (x + 5) + ',' + y + ' H' + (x + bw - 5) + ' Q' + (x + bw) + ',' + y + ' ' + (x + bw) + ',' + (y + 5) + ' V' + (H - pb) + ' Z" fill="' + s.c + '"><title>' + esc(s.n) + ' ' + esc(l) + ': ' + v + '</title></path>'; });
+            g += '<text x="' + (pl + gw * i + gw / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + esc(l) + '</text>'; });
+        $(el).innerHTML = g;
+    }
+    if (OV.weeks && OV.weeks.length) { $('ovWeeksCard').style.display = ''; bars('ovWeeks', OV.weeks.map(w => w[0]), [{ n: 'Closed', v: OV.weeks.map(w => w[1]), c: '#16256b' }, { n: 'Created', v: OV.weeks.map(w => w[2]), c: '#7cc4f5' }], 760, 220); }
+    if (OV.months && OV.months.length) { $('ovMonthsCard').style.display = ''; bars('ovMonths', OV.months.map(m => m[0]), [{ n: 'Created', v: OV.months.map(m => m[1]), c: '#7cc4f5' }, { n: 'Closed', v: OV.months.map(m => m[2]), c: '#2f6fdc' }], 330, 200); }
+    if (OV.trend && OV.trend.length > 1) {          // open tickets per day (needs two runs on different days)
+        const v = OV.trend.map(x => x[1]), mxs = Math.max(...v), mns = Math.min(...v);
+        const p = v.map((y, i) => [i * 300 / (v.length - 1), 40 - 34 * (y - mns) / ((mxs - mns) || 1)]);
+        $('ovSpark').style.display = '';
+        $('ovSpark').innerHTML = '<polyline fill="none" stroke="#7cc4f5" stroke-width="2.5" points="' + p.map(a => a.join(',')).join(' ') + '"/><circle cx="' + p[p.length - 1][0] + '" cy="' + p[p.length - 1][1] + '" r="5" fill="#7cc4f5"/>';
+        $('ovSpark').insertAdjacentHTML('afterend', '');
+    }
+
+    if (OV.trend && OV.trend.length > 1) {          // change since the last day: closed % in points, and open tickets
+        const a = OV.trend[OV.trend.length - 2], b = OV.trend[OV.trend.length - 1];
+        const pc = x => (x[3] > 0 ? 100 * (x[3] - x[1]) / x[3] : null);
+        const pa = pc(a), pb = pc(b), dOpen = b[1] - a[1];
+        let h = '';
+        if (pa !== null && pb !== null) { const d = Math.round((pb - pa) * 10) / 10; h += '<span style="color:' + (d > 0 ? '#7ee2a8' : d < 0 ? '#ff8a8a' : '#aab4d4') + '">' + (d > 0 ? '▲ +' : d < 0 ? '▼ ' : '± ') + d.toFixed(1) + ' pts</span>'; }
+        h += '<span style="color:#aab4d4;font-weight:400"> ' + (dOpen > 0 ? '(+' : dOpen < 0 ? '(' : '(±') + dOpen + ' open) vs ' + esc(a[0].slice(5)) + '</span>';
+        $('ovDelta').innerHTML = h; $('ovDelta').title = 'Closed % today ' + (pb === null ? '-' : pb.toFixed(1)) + '% vs ' + (pa === null ? '-' : pa.toFixed(1)) + '% on ' + a[0] + '; open tickets ' + a[1] + ' -> ' + b[1];
+    }
+    // overdue by assignee
+    const mx = Math.max(1, ...OV.asg.map(a => a[1]));
+    $('ovAsg').innerHTML = OV.asg.length ? OV.asg.map(a => { const ini = a[0].split(' ').map(w => w.charAt(0)).join('').slice(0, 2).toUpperCase();
+        return '<div class="r"><div class="av">' + esc(ini) + '</div><div><b>' + esc(a[0]) + '</b><div class="track"><i style="width:' + Math.round(100 * a[1] / mx) + '%"></i></div></div><div style="text-align:right;font-weight:700">' + a[1] + '<div style="font-size:.72rem;color:#6b7794">of ' + a[2] + ' open</div></div></div>'; }).join('')
+        : '<div style="color:#22b07d;font-weight:700">Nothing is overdue.</div>';
+})();
+</script>
+{% endif %}
+<script>
+    let activeFilter = 'all';
+
+    // On page load, calculate all statistics & enrich UI
+    document.addEventListener("DOMContentLoaded", function () {
+        initDashboard();
+    });
+
+    function initDashboard() {
+        let totalCategories = 0;
+        let grandTickets = 0;
+        let grandOpen = 0;
+        let grandClosed = 0;
+        let grandOverdue = 0;
+
+        const groupCards = document.querySelectorAll('.group-card');
+        totalCategories = groupCards.length;
+        groupCards.forEach(card => {
+            const table = card.querySelector('.ticketSummaryTable');
+            if (!table) return;
+
+            let groupTicketCount = 0;
+            let groupOpenCount = 0;
+            let groupClosedCount = 0;
+            let groupOverdueCount = 0;
+
+            const rows = table.querySelectorAll('tr');
+            rows.forEach((row, index) => {
+                // Skip header row
+                if (row.querySelector('th')) return;
+
+                const cells = row.querySelectorAll('td');
+                if (cells.length < 6) return;
+
+                groupTicketCount++;
+
+                // Format ID cell if empty or missing text
+                const idCell = cells[0];
+                const subjectCell = cells[1];
+                const assigneeCell = cells[2];
+                const openCell = cells[3];
+                const closeCell = cells[4];
+                const overdueCell = cells[5];
+
+                // If ID is blank, try extracting ticket ID from links inside row
+                if (!idCell.textContent.trim()) {
+                    let extractedId = '';
+                    const anyLink = row.querySelector('a[href*="_subticket_summary.html"]');
+                    if (anyLink) {
+                        const m = anyLink.getAttribute('href').match(/(\d+)/);
+                        if (m) extractedId = m[1];
+                    }
+                    if (extractedId) {
+                        idCell.innerHTML = `<span class="badge-pill-counter" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-family:monospace;">${extractedId}</span>`;
+                    } else {
+                        idCell.innerHTML = `<span class="text-placeholder">-</span>`;
+                    }
+                }
+
+                if (!subjectCell.textContent.trim()) {
+                    subjectCell.innerHTML = `<span class="text-placeholder">No Subject</span>`;
+                }
+
+                if (!assigneeCell.textContent.trim() || assigneeCell.textContent.trim() === 'Unassigned') {
+                    assigneeCell.innerHTML = `<span class="text-placeholder">Unassigned</span>`;
+                }
+
+                // Process Open count
+                const openVal = parseInt(openCell.textContent.trim(), 10) || 0;
+                groupOpenCount += openVal;
+                const openLink = openCell.querySelector('a');
+                if (openLink) {
+                    openLink.className = `badge-pill-counter ${openVal > 0 ? 'badge-open' : 'badge-zero'}`;
+                }
+
+                // Process Close count
+                const closeVal = parseInt(closeCell.textContent.trim(), 10) || 0;
+                groupClosedCount += closeVal;
+                const closeLink = closeCell.querySelector('a');
+                if (closeLink) {
+                    closeLink.className = `badge-pill-counter ${closeVal > 0 ? 'badge-closed' : 'badge-zero'}`;
+                }
+
+                // Process Overdue count
+                const overdueVal = parseInt(overdueCell.textContent.trim(), 10) || 0;
+                groupOverdueCount += overdueVal;
+                const overdueLink = overdueCell.querySelector('a');
+                if (overdueLink) {
+                    overdueLink.className = `badge-pill-counter ${overdueVal > 0 ? 'badge-overdue' : 'badge-zero'}`;
+                }
+
+                // Set row data attributes for quick filtering
+                row.setAttribute('data-open', openVal);
+                row.setAttribute('data-closed', closeVal);
+                row.setAttribute('data-overdue', overdueVal);
+            });
+
+            const dataTotal = parseInt(table.getAttribute("data-total"), 10);
+            if (dataTotal) groupTicketCount = dataTotal;   // bug sheets: rows are hierarchies, not tickets
+            // bug / IP release sheets: a ticket listed under several hierarchies is still counted once
+            if (table.hasAttribute("data-open")) {
+                groupOpenCount = parseInt(table.getAttribute("data-open"), 10) || 0;
+                groupClosedCount = parseInt(table.getAttribute("data-closed"), 10) || 0;
+                groupOverdueCount = parseInt(table.getAttribute("data-overdue"), 10) || 0;
+            }
+
+            // Update card header stats
+            const countBadge = card.querySelector('.group-ticket-count');
+            if (countBadge) {
+                countBadge.textContent = `${groupTicketCount} ticket${groupTicketCount === 1 ? '' : 's'}`;
+            }
+
+            const pillOpen = card.querySelector('.pill-open');
+            if (pillOpen) {
+                pillOpen.textContent = `${groupOpenCount} Open`;
+                if (groupOpenCount === 0) pillOpen.classList.add('is-zero');
+            }
+
+            const pillClosed = card.querySelector('.pill-closed');
+            if (pillClosed) {
+                pillClosed.textContent = `${groupClosedCount} Closed`;
+                if (groupClosedCount === 0) pillClosed.classList.add('is-zero');
+            }
+
+            const pillOverdue = card.querySelector('.pill-overdue');
+            if (pillOverdue) {
+                pillOverdue.textContent = `${groupOverdueCount} Overdue`;
+                if (groupOverdueCount === 0) pillOverdue.classList.add('is-zero');
+                else pillOverdue.style.fontWeight = '700';
+            }
+
+            // rejected (aborted / stopped) tickets of the group: hierarchy sheets give the number of tickets (counted once); the sum of the "Rejected" column otherwise
+            const pillRej = card.querySelector('.pill-rejected');
+            if (pillRej) {
+                let rejN = 0;
+                if (table.hasAttribute('data-rejected')) {
+                    rejN = parseInt(table.getAttribute('data-rejected'), 10) || 0;          // hierarchy sheets: tickets counted once
+                } else {
+                    rejN = parseInt(table.getAttribute('data-rej'), 10) || 0;               // the other groups: their Aborted / Stopped tickets
+                }
+                pillRej.textContent = `${rejN} Rejected`;
+                if (rejN === 0) pillRej.classList.add('is-zero');
+            }
+
+            card.setAttribute('data-group-tickets', groupTicketCount);
+            card.setAttribute('data-group-open', groupOpenCount);
+            card.setAttribute('data-group-overdue', groupOverdueCount);
+
+            // Pure CSS stacked progress bar in the header
+            const header = card.querySelector('.group-card-header');
+            if (header && !header.querySelector('.gp')) {
+                const tot = groupClosedCount + groupOpenCount;
+                const pc = tot ? Math.round(100 * groupClosedCount / tot) : 0;
+                const od = Math.min(groupOverdueCount, groupOpenCount);
+                const op = groupOpenCount - od;
+                const pClosed  = tot ? (100 * groupClosedCount / tot) : 0;
+                const pOpen    = tot ? (100 * op / tot) : 0;
+                const pOverdue = tot ? (100 * od / tot) : 0;
+
+                const gp = document.createElement('div');
+                gp.className = 'gp';
+                gp.title = `${groupClosedCount} closed, ${op} open, ${od} overdue`;
+                gp.innerHTML = `<div class="gp-bar"><div class="gp-seg gp-closed" style="width:${pClosed.toFixed(1)}%"></div><div class="gp-seg gp-open" style="width:${pOpen.toFixed(1)}%"></div><div class="gp-seg gp-overdue" style="width:${pOverdue.toFixed(1)}%"></div><span class="gp-txt">${tot ? pc + '% closed' : 'no tickets'}</span></div>`;
+                header.insertBefore(gp, header.querySelector('.group-badges-wrap'));
+
+                const health = !tot ? 'gh-none' : (od > 0 ? 'gh-late' : (groupOpenCount === 0 ? 'gh-done' : (pc >= 50 ? 'gh-good' : 'gh-wip')));
+                header.classList.add(health);
+                card.setAttribute('data-group-pct', pc);
+            }
+
+            grandTickets += groupTicketCount;
+            grandOpen += groupOpenCount;
+            grandClosed += groupClosedCount;
+            grandOverdue += groupOverdueCount;
+        });
+
+        // Set global KPI numbers
+        document.getElementById('kpiTotalGroups').textContent = totalCategories;
+        // With the overview cards the top numbers count every ticket ONCE (a ticket that is in two groups or two hierarchies is one ticket);
+        // the numbers of each group below still count it in every group it belongs to.
+        const U = window.OVDATA;
+        if (U) { grandTickets = U.total; grandOpen = U.open; grandClosed = U.closed; grandOverdue = U.overdue; }
+        document.getElementById('kpiTotalTickets').textContent = grandTickets;
+        document.getElementById('kpiTotalOpen').textContent = grandOpen;
+        document.getElementById('kpiTotalClosed').textContent = grandClosed;
+        document.getElementById('kpiTotalOverdue').textContent = grandOverdue;
+
+        if (U && U.trend && U.trend.length > 1) {      // change of each number since the last day (green = better: closed up, open / overdue down)
+            const a = U.trend[U.trend.length - 2];
+            [['kpiTotalTickets', U.total - a[3], 0], ['kpiTotalOpen', U.open - a[1], -1], ['kpiTotalClosed', U.closed - (a[3] - a[1]), 1], ['kpiTotalOverdue', U.overdue - a[2], -1]].forEach(([id, d, good]) => {
+                if (!a[3] && id !== 'kpiTotalOpen' && id !== 'kpiTotalOverdue') return;
+                const el = document.getElementById(id); if (!el) return;
+                const col = d === 0 || good === 0 ? '#64748b' : (d * good > 0 ? '#047857' : '#b91c1c');
+                el.insertAdjacentHTML('afterend', '<div class="kpi-delta" style="font-size:.74rem;font-weight:600;margin-top:3px;color:' + col + '" title="Change since ' + a[0] + '">' + (d > 0 ? '▲ +' : d < 0 ? '▼ ' : '± ') + d + ' <span style="font-weight:400;color:#94a3b8">vs ' + a[0].slice(5) + '</span></div>');
+            });
+        }
+        if (U) document.querySelectorAll('.kpi-card').forEach(c => { c.title = 'Every ticket of every group counted once (a ticket in several groups is one ticket). The numbers of a group below count it in each of its groups.'; });
+
+        if (grandOverdue > 0) {
+            document.getElementById('kpiOverdueCard').classList.add('kpi-alert');
+        }
+
+        updateResultsCounter(grandTickets, totalCategories);
+        setAllSubGroups(document, true);          // everything starts folded: cards (above) and Name sub-groups; click to open, or Expand all
+        setupEvents();
+    }
+
+    // Sub-groups (Name column of the Configuration sheet): click the grey header to fold / unfold its rows
+    function setSubGroup(subRow, collapsed) {
+        subRow.classList.toggle('collapsed', collapsed);
+        let r = subRow.nextElementSibling;
+        while (r && !r.classList.contains('subgroup-row')) {
+            r.classList.toggle('sub-hidden', collapsed);
+            r = r.nextElementSibling;
+        }
+    }
+    function setAllSubGroups(root, collapsed) {
+        root.querySelectorAll('tr.subgroup-row').forEach(s => setSubGroup(s, collapsed));
+    }
+    document.addEventListener('click', function (e) {
+        const th = e.target.closest ? e.target.closest('tr.subgroup-row th') : null;
+        if (th) setSubGroup(th.parentElement, !th.parentElement.classList.contains('collapsed'));
+    });
+
+    function setupEvents() {
+        const searchInput = document.getElementById("searchInput");
+        const clearBtn = document.getElementById("searchClearBtn");
+
+        searchInput.addEventListener("input", function () {
+            if (this.value.length > 0) {
+                clearBtn.style.display = "block";
+            } else {
+                clearBtn.style.display = "none";
+            }
+            filterData();
+        });
+
+        clearBtn.addEventListener("click", function () {
+            searchInput.value = "";
+            clearBtn.style.display = "none";
+            filterData();
+            searchInput.focus();
+        });
+
+        // Filter tabs click
+        const filterChips = document.querySelectorAll(".filter-chip");
+        filterChips.forEach(chip => {
+            chip.addEventListener("click", function () {
+                filterChips.forEach(c => c.classList.remove("active"));
+                this.classList.add("active");
+                activeFilter = this.getAttribute("data-filter");
+                filterData();
+            });
+        });
+
+        // Expand All / Collapse All
+        document.getElementById("btnExpandAll").addEventListener("click", function () {
+            setAllSubGroups(document, false);
+            $('.collapse').collapse('show');
+            document.querySelectorAll('.group-card-header').forEach(h => {
+                h.setAttribute('aria-expanded', 'true');
+                h.classList.add('active');
+            });
+        });
+
+        document.getElementById("btnCollapseAll").addEventListener("click", function () {
+            $('.collapse').collapse('hide');
+            document.querySelectorAll('.group-card-header').forEach(h => {
+                h.setAttribute('aria-expanded', 'false');
+                h.classList.remove('active');
+            });
+        });
+
+        // Sync header state on collapse events
+        $('.collapse').on('show.bs.collapse', function () {
+            const header = $(this).prev('.group-card-header');
+            header.attr('aria-expanded', 'true');
+            header.addClass('active');
+        });
+
+        $('.collapse').on('hide.bs.collapse', function () {
+            const header = $(this).prev('.group-card-header');
+            header.attr('aria-expanded', 'false');
+            header.removeClass('active');
+        });
+
+        // Back to top button
+        const backToTopBtn = document.getElementById("backToTopBtn");
+        window.addEventListener("scroll", function () {
+            if (window.scrollY > 300) {
+                backToTopBtn.style.display = "flex";
+            } else {
+                backToTopBtn.style.display = "none";
+            }
+        });
+
+        backToTopBtn.addEventListener("click", function () {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+    }
+
+    function filterData() {
+        const query = document.getElementById("searchInput").value.trim().toUpperCase();
+        const cards = document.querySelectorAll('.group-card');
+        let visibleTickets = 0;
+        let visibleGroups = 0;
+
+        cards.forEach(card => {
+            const table = card.querySelector('.ticketSummaryTable');
+            const collapseElem = card.querySelector('.collapse');
+            const rows = table.querySelectorAll('tr');
+            let groupMatchingRows = 0;
+
+            rows.forEach((row, idx) => {
+                if (row.querySelector('th')) return; // keep header
+
+                const text = row.textContent.toUpperCase();
+                const openVal = parseInt(row.getAttribute('data-open') || '0', 10);
+                const closedVal = parseInt(row.getAttribute('data-closed') || '0', 10);
+                const overdueVal = parseInt(row.getAttribute('data-overdue') || '0', 10);
+
+                // Check text query
+                const matchesQuery = query === '' || text.indexOf(query) > -1;
+
+                // Check active filter tab
+                let matchesFilter = true;
+                if (activeFilter === 'overdue') {
+                    matchesFilter = overdueVal > 0;
+                } else if (activeFilter === 'open') {
+                    matchesFilter = openVal > 0;
+                } else if (activeFilter === 'closed') {
+                    matchesFilter = openVal === 0 && overdueVal === 0 && closedVal > 0;
+                }
+
+                if (matchesQuery && matchesFilter) {
+                    row.style.display = "";
+                    groupMatchingRows++;
+                    visibleTickets++;
+                } else {
+                    row.style.display = "none";
+                }
+            });
+
+            // Sub-group headers (Name column): shown only while at least one of their rows is visible
+            let subRow = null, subShown = false;
+            const closeSub = () => { if (subRow) subRow.style.display = subShown ? "" : "none"; };
+            rows.forEach(row => {
+                if (row.classList.contains('subgroup-row')) {
+                    closeSub();
+                    subRow = row;
+                    subShown = false;
+                } else if (subRow && !row.querySelector('th') && row.style.display !== 'none') {
+                    subShown = true;
+                }
+            });
+            closeSub();
+
+            // Card visibility
+            if (groupMatchingRows > 0) {
+                card.style.display = "";
+                visibleGroups++;
+                // If actively searching or filtering, automatically expand group to show matches
+                if (query !== '' || activeFilter !== 'all') {
+                    setAllSubGroups(card, false);      // matches inside a folded sub-group must be visible
+                    $(collapseElem).collapse('show');
+                }
+            } else {
+                card.style.display = "none";
+            }
+        });
+
+        updateResultsCounter(visibleTickets, visibleGroups);
+    }
+
+    function updateResultsCounter(ticketCount, groupCount) {
+        const counter = document.getElementById("resultsCounter");
+        if (ticketCount === 0) {
+            counter.innerHTML = `<span style="color:var(--rose-600); font-weight:600;">No matching tickets found</span>`;
+        } else {
+            counter.innerHTML = `Showing <strong>${ticketCount}</strong> ticket${ticketCount === 1 ? '' : 's'} across <strong>${groupCount}</strong> group${groupCount === 1 ? '' : 's'}`;
+        }
+    }
+</script>
+
+    {% include "partials/hl_cols.html" %}
+    <script>
+    (function () {      /* a count of 0 in the Open / Close / OverDueDate cells of the function team / assignee views is a grey pill */
+        [].forEach.call(document.querySelectorAll('.flatTable td.status-open a, .flatTable td.status-closed a, .flatTable td.status-overduedate a'), function (a) {
+            if (a.textContent.trim() === '0') a.classList.add('z0');
+        });
+    })();
+    </script>
+    {% include "partials/sort_tables.html" %}
+</body>
+</html>

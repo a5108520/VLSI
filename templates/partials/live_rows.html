@@ -1,0 +1,33 @@
+<!-- Tickets edited through the dashboard (status, checklist) after the last run of the summary script: the server lists them (/api/live), the status of those rows is re-read from Redmine,
+     so everybody sees the change after a reload, without a re-run. Counts, charts and group tables still change with the next run. -->
+<script>
+(function () {
+    function go() {
+        var tb = document.querySelector('#ticketTable');
+        if (!tb || !window.fetch) return;
+        fetch('/api/live', {headers: {'X-Requested-By': 'dashboard'}}).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
+            var ids = Object.keys((j && j.tickets) || {});
+            if (!ids.length) return;
+            var th = [].slice.call(tb.querySelectorAll('thead tr:first-child th')), ci = -1;
+            th.forEach(function (h, i) { if (ci < 0 && /^\s*status\s*$/i.test(h.textContent)) ci = i; });
+            var rows = {};
+            var all = (window.jQuery && jQuery.fn.dataTable.isDataTable('#ticketTable')) ? jQuery('#ticketTable').DataTable().rows().nodes().toArray() : [].slice.call(tb.querySelectorAll('tbody tr'));
+            all.forEach(function (tr) { var t = tr.getAttribute && tr.getAttribute('data-tid'); if (t) rows[t] = tr; });
+            ids.filter(function (t) { return rows[t]; }).slice(0, 40).forEach(function (t) {
+                fetch('/api/issue/' + encodeURIComponent(t), {headers: {'X-Requested-By': 'dashboard'}})
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (d) {
+                        if (!d || !d.status) return;
+                        var tr = rows[t], td = ci >= 0 ? tr.children[ci] : null;
+                        if (td) {
+                            var b = td.querySelector('span') || td;
+                            if (b.textContent.trim() !== d.status) { b.textContent = d.status; td.title = 'changed through the dashboard after the last run (by ' + j.tickets[t].by + ')'; }
+                        }
+                        try { var h = JSON.parse(tr.getAttribute('data-hb') || 'null'); if (h) { h.st = d.status; tr.setAttribute('data-hb', JSON.stringify(h)); } } catch (e) {}
+                    }).catch(function () {});
+            });
+        }).catch(function () {});
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+})();
+</script>

@@ -1,0 +1,99 @@
+/* ===== Dashboard theme (see Dashboard_Preview.html): soft light page, raised rounded cards, navy table headers, pill buttons =====
+   One file for every page. It is loaded LAST, so it overrides the older look of each page; to go back to the old look remove the include / this file. */
+:root{--th-card:#f6f8fd;--th-ink:#101a3d;--th-mut:#6b7794;--th-navy:#16256b;--th-navy2:#0d1a52;--th-blue:#2f6fdc;--th-teal:#26b5cf;--th-red:#ef5b6b;--th-amber:#f5a524;--th-green:#22b07d;
+  --th-sh:8px 8px 22px rgba(150,166,196,.38),-6px -6px 18px rgba(255,255,255,.9);--th-shi:inset 3px 3px 8px rgba(150,166,196,.28),inset -3px -3px 8px rgba(255,255,255,.9)}
+html body{background:linear-gradient(135deg,#dde6f4,#f4f7fc) fixed !important;color:var(--th-ink)}
+
+/* ---- cards ---- */
+.dashboard-header,.kpi-card,.controls-card,.group-card,.header-card,.table-card,.card,.tile,main > .bar,main .wrap,.ms,.dlg,.tc,.gcard,.hero,.chcard,.chart-card,.cards > div,.kp{
+  background:var(--th-card) !important;border:0 !important;border-radius:24px !important;box-shadow:var(--th-sh) !important}
+main > .bar{padding:12px 18px !important}
+.cards > div{border-radius:18px !important;padding:12px 18px !important}
+.kp{border-radius:18px !important;border-left:0 !important}
+.kp.k-o b{color:var(--th-amber)}.kp.k-c b{color:var(--th-green)}
+#pnl,#detailPanel{background:var(--th-card) !important;border-radius:26px 0 0 26px;box-shadow:-14px 0 40px rgba(60,80,130,.28) !important}
+#ph{background:transparent !important;border-bottom:1px solid #dfe6f3 !important}
+.fpop,.rvpop,#msg,.mspop{background:var(--th-card) !important;border:0 !important;border-radius:18px !important;box-shadow:0 16px 40px rgba(60,80,130,.35) !important}
+tr.grp td{background:#e8eef9 !important;border-bottom:0 !important}
+tr.grp:hover td{background:#dce6f8 !important}
+.fchip{border:0 !important;border-radius:999px !important;background:var(--th-card) !important;color:#4a5878 !important;box-shadow:var(--th-sh) !important;font-weight:600}
+.fchip.on{background:linear-gradient(135deg,#5b8def,#2f6fdc) !important;color:#fff !important;box-shadow:0 8px 20px rgba(47,111,220,.4) !important}
+.msb{border:0 !important;border-radius:12px !important;background-color:var(--th-card) !important;box-shadow:var(--th-sh) !important}
+.msb.on{background-color:#e3ebfa !important;box-shadow:var(--th-shi) !important}
+a.lk{background:#e3ebfa !important;border-radius:999px !important}
+.badge,.bd{box-shadow:none}
+.kpi-card.kpi-alert{box-shadow:var(--th-sh),0 0 0 2px rgba(239,91,107,.45) !important}
+.group-card{overflow:hidden}.group-card-header{background:transparent !important}
+.group-card-header:hover{background:rgba(255,255,255,.55) !important}
+.kpi-value,.tile .n{letter-spacing:-.02em}
+.dlg{box-shadow:0 24px 60px rgba(40,60,110,.35) !important}
+
+/* ---- top bars and tabs (My Work, My Task, Release plan, Overview) ---- */
+.top{background:var(--th-card) !important;color:var(--th-ink) !important;border-radius:0 0 26px 26px;box-shadow:var(--th-sh);margin-bottom:10px}
+.top h1{color:var(--th-ink) !important}.top .who{color:var(--th-mut) !important}
+.top nav a,.tabs a,.top .back{color:var(--th-mut) !important;background:var(--th-card);border:0 !important;border-radius:999px !important;box-shadow:var(--th-sh);padding:8px 18px !important;margin:6px 0}
+.top nav a:hover,.tabs a:hover,.top .back:hover{color:var(--th-blue) !important;background:var(--th-card) !important}
+.top nav a.active,.tabs a.on{background:linear-gradient(135deg,#5b8def,#2f6fdc) !important;color:#fff !important;box-shadow:0 8px 20px rgba(47,111,220,.4)}
+.tabs{align-items:center !important}
+
+/* ---- buttons and chips: pills ---- */
+.btn-action,.filter-chip,.vt-btn,.vlink,#backButton,a.back,.clear-filters,.chip,.vb,.btn,.back-to-top{
+  border:0 !important;border-radius:999px !important;background:var(--th-card) !important;color:#4a5878 !important;box-shadow:var(--th-sh) !important;font-weight:600}
+.btn-action:hover,.filter-chip:hover,.vt-btn:hover,.vlink:hover,#backButton:hover,a.back:hover,.clear-filters:hover,.chip:hover,.vb:hover,.btn:hover{color:var(--th-blue) !important;background:var(--th-card) !important}
+.filter-chip.active,.vt-btn.active,.vb.on,.chip.on,.btn.primary,.filter-chip.chip-overdue.active,.filter-chip.chip-open.active{
+  background:linear-gradient(135deg,#5b8def,#2f6fdc) !important;color:#fff !important;box-shadow:0 8px 20px rgba(47,111,220,.4) !important}
+.btn.danger{color:var(--th-red) !important}
+.group-pill,.rv-badge{box-shadow:none}
+
+/* ---- inputs ---- */
+#searchInput,.dataTables_filter input,.dataTables_length select,.bar input,.bar select,#q,.mss{
+  background:#fff !important;border:0 !important;border-radius:14px !important;box-shadow:var(--th-shi) !important;outline:none}
+#searchInput:focus,.dataTables_filter input:focus,#q:focus{box-shadow:var(--th-shi),0 0 0 2px rgba(47,111,220,.35) !important}
+
+/* ---- tables ---- */
+table#ticketTable th,.flatTable th,.ticketSummaryTable th,table.t th,main .wrap th{background:var(--th-navy) !important;color:#fff !important;border:0 !important}
+table#ticketTable thead:nth-of-type(2) th,table.t thead tr.flt th{background:#e6ecf8 !important}
+table#ticketTable,.ticketSummaryTable,.flatTable,table.t{border-radius:16px;overflow:hidden}
+table#ticketTable tr:nth-child(even),.flatTable tr:nth-child(even) td{background:#f3f6fc}
+table#ticketTable tr:hover,.ticketSummaryTable tr:hover td,.flatTable tr:hover td,table.t tr:hover td{background:#e8f0ff !important}
+.dataTables_wrapper .dataTables_paginate .paginate_button.current{background:var(--th-navy) !important;color:#fff !important;border:0 !important;border-radius:10px !important}
+.dataTables_wrapper .dataTables_paginate .paginate_button:hover{background:#e3ebfa !important;color:var(--th-blue) !important;border:0 !important;border-radius:10px !important}
+
+/* ---- progress bars: inset track, soft gradient ---- */
+.bug-pbar,.gp-bar,.gbar,.track,.progress-bar-container{box-shadow:var(--th-shi);background:#dfe6f3 !important}
+.bug-pbar-fill{background:linear-gradient(90deg,#3d7bea,#26b5cf) !important}
+
+/* ---- overview section of Summary.html ---- */
+.ov{margin:22px 0 6px}
+.ov-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:22px}
+.ov-card{grid-column:span 4;background:var(--th-card);border-radius:24px;padding:22px 24px;box-shadow:var(--th-sh)}
+.ov-card.wide{grid-column:span 12}.ov-card.w8{grid-column:span 8}.ov-card h3{margin:0 0 14px;font-size:1.02rem;font-weight:700;display:flex;gap:10px;align-items:center;color:var(--th-ink)}
+.ov-card h3 small{margin-left:auto;font-weight:600;font-size:.78rem;color:var(--th-mut)}
+@media(max-width:1100px){.ov-card,.ov-card.w8{grid-column:span 12}}
+.ov-hero{grid-column:span 4;background:linear-gradient(150deg,var(--th-navy),var(--th-navy2));color:#fff;border-radius:24px;padding:22px 24px;position:relative;overflow:hidden;box-shadow:0 14px 34px rgba(22,37,107,.35);display:flex;flex-direction:column;justify-content:space-between;min-height:230px}
+.ov-hero:before{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:rgba(124,196,245,.12)}
+@media(max-width:1100px){.ov-hero{grid-column:span 12}}
+.ov-hero .lbl{font-size:.85rem;opacity:.8}.ov-hero .big{font-size:2.4rem;font-weight:800;line-height:1.1;margin:2px 0 4px}
+.ov-hero .mid{display:flex;align-items:center;gap:18px;position:relative}.ov-hero .mid .n{font-size:1.5rem;font-weight:800}.ov-hero .mid .s{font-size:.78rem;opacity:.75}
+.ov-hero .foot{display:flex;justify-content:space-between;font-size:.8rem;position:relative}.ov-hero .foot .neg{color:#ff9aa6}.ov-hero .foot b{color:#7fe0b6}
+.ov-dn{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.ov-leg{display:grid;gap:9px;font-size:.84rem}.ov-leg div{display:flex;align-items:center;gap:9px;font-weight:600;color:#2c3860}.ov-leg i{width:11px;height:11px;border-radius:50%}.ov-leg span{margin-left:auto;color:var(--th-mut);padding-left:16px}
+.ov-scroll{max-height:330px;overflow-y:auto;padding-right:8px}
+.ov-scroll::-webkit-scrollbar{width:6px}.ov-scroll::-webkit-scrollbar-thumb{background:#c5d0e6;border-radius:6px}
+.ov-goal{display:grid;grid-template-columns:34px 1fr auto;gap:4px 12px;align-items:center;margin:12px 0}
+.ov-goal .ic{width:34px;height:34px;border-radius:10px;color:#fff;font-weight:800;font-size:.9rem;display:flex;align-items:center;justify-content:center;grid-row:span 2}
+.ov-goal .nm{font-size:.82rem;font-weight:600;display:flex;justify-content:space-between;color:#2c3860}.ov-goal .nm span{color:var(--th-mut)}
+.ov-goal .pc{font-size:.82rem;font-weight:700;grid-row:span 2}
+.ov-goal .track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#3d7bea,#26b5cf)}
+.ov-goal .track{height:8px;border-radius:99px;overflow:hidden}
+.ov-asg{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:6px 34px}
+.ov-asg .r{display:grid;grid-template-columns:30px 1fr auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #dfe6f3;font-size:.86rem}
+.ov-asg .av{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#5b8def,#26b5cf);color:#fff;font-weight:700;font-size:.72rem;display:flex;align-items:center;justify-content:center}
+.ov-asg .track{height:7px;border-radius:99px;margin-top:6px;overflow:hidden}.ov-asg .track i{display:block;height:100%;background:linear-gradient(90deg,#f5a524,#ef5b6b)}
+
+/* ---- columns about a revision / version / SOCTAG stand out in every table (class added by partials/hl_cols.html) ---- */
+td.hlc { background:#ecfdf5 !important; color:#064e3b; border-left:1px solid #99f6e4; border-right:1px solid #99f6e4; }
+tr:hover td.hlc { background:#d1fae5 !important; }
+/* more specific than the navy header rule above (table.t th ...), so the green header shows in every table, like the one of the IP release tickets */
+html body table thead th.hlc { background:#0f766e !important; color:#fff !important; border:0 !important; box-shadow: inset 0 -3px 0 #f59e0b; }
+html body table.t thead tr.flt th.hlc { background:#99f6e4 !important; box-shadow:none; }

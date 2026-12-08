@@ -1,0 +1,152 @@
+@@ANCHOR
+if(kind==='role')return ROLE_COL[v]||'#b8bfcc';
+@@TEXT
+if(kind==='role')return ROLE_COL[v]||'#b8bfcc';if(kind==='status')return ST_COL[v]||'#b8bfcc';if(kind==='release'||kind==='soctag')return REL_COL[v]||'#b8bfcc';if(kind==='bugs')return BUG_COL[v]||'#b8bfcc';
+@@END
+@@ANCHOR
+let tmMode='unit',filt=null;
+@@TEXT
+let tmMode='unit',filt=null;
+@@INCLUDE main.js
+@@END
+@@ANCHOR
+${Object.keys(ATTR).map(x=>
+@@TEXT
+${Object.keys(ATTR).filter(liveOn).map(x=>
+@@END
+@@ANCHOR
+title="Role: ${esc(r.role)}">${esc(r.role)}</span>`}
+@@TEXT
+title="Role: ${esc(r.role)}">${esc(r.role)}</span>`;s+=stDot(r)}
+@@END
+@@ANCHOR
+  else{if(n.wrap)s+=`<span class="rtag ${roleCls(n.wrap.role)}"
+@@TEXT
+  else{if(n.isUnit){const b=bgOf(n.name);if(b&&b.open)s+=`<span class="bdg e" title="${b.open} open bugs (${b.overdue} overdue) of ${b.total}">${b.open}</span>`}
+    if(n.wrap)s+=`<span class="rtag ${roleCls(n.wrap.role)}"
+@@END
+@@ANCHOR
+['Gate release','Gate',0]];
+@@TEXT
+['Gate release','Gate',0],['status','Dashboard status',0],['soctag','SOCTAG',0]];
+@@END
+@@ANCHOR
+function modVal(r,k,iss){if(k==='hier1')return firstHier(r);
+@@TEXT
+function modVal(r,k,iss){if(k==='status'){const s=stOf(r);return s?s.cat:''}if(k==='soctag'){const s=stOf(r);return s&&s.rel?(s.rel.soctag||''):''}if(k==='hier1')return firstHier(r);
+@@END
+@@ANCHOR
+    if(k==='n')return `<td style="text-align:right"><span class="cnum">${v}</span></td>`;
+@@TEXT
+    if(k==='n')return `<td style="text-align:right"><span class="cnum">${v}</span></td>`;
+    if(k==='status'){const s=stOf(r);return `<td>${s?`<span class="tag" style="background:${ST_COL[s.cat]||'#8d96a8'}" title="${esc((s.probs||[]).join('\n'))}">${esc(s.cat)}</span>`:'<span class="mut">—</span>'}</td>`}
+    if(k==='soctag'){const s=stOf(r),rl=s&&s.rel;return `<td class="mono">${rl&&rl.soctag?`${esc(rl.soctag)}${rl.tag_ok===false?' <span class="bdg e">bad</span>':''}`:(rl&&rl.id?'<span class="bdg w">none</span>':'<span class="mut">—</span>')}</td>`}
+@@END
+@@ANCHOR
+      ${sec('Placement',
+@@TEXT
+      ${stSec(r)}
+      ${sec('Placement',
+@@END
+@@ANCHOR
+     ${sub.length?`<div class="sec wide"><h4>Sub-blocks (
+@@TEXT
+     ${(n.isUnit&&BG.d)?`<div class="secs" style="margin:0 0 14px">${bgSec(n.name)}</div>`:''}
+     ${sub.length?`<div class="sec wide"><h4>Sub-blocks (
+@@END
+@@ANCHOR
+  <div class="grid cols">
+   <div class="card"><h3>Instances by 1st-level unit</h3>
+@@TEXT
+  <div class="grid cols">
+   ${bugCard()}
+   <div class="card"><h3>Instances by 1st-level unit</h3>
+@@END
+@@ANCHOR
+  $('#s-overview').querySelectorAll('.bar').forEach(b=>b.onclick=()=>{filt={f:b.dataset.f,v:b.dataset.v};rMods();showTab('mods')})}
+@@TEXT
+  $('#s-overview').querySelectorAll('.bar').forEach(b=>b.onclick=()=>{filt={f:b.dataset.f,v:b.dataset.v};rMods();showTab('mods')});
+  $('#s-overview').querySelectorAll('.bgr[data-u]').forEach(b=>b.onclick=()=>{sel=b.dataset.u;openNode()})}
+@@END
+@@ANCHOR
+.tag{display:inline-block;padding:0 7px;
+@@TEXT
+@@INCLUDE css.txt
+.tag{display:inline-block;padding:0 7px;
+@@END
+@@ANCHOR
+<span class="src" id="src">No file loaded</span><span class="sp"></span>
+@@TEXT
+<span class="src" id="src">No file loaded</span><span class="src" id="stInfo"></span><select id="stProj" style="display:none" title="project of the dashboard status"></select><select id="bgSheet" style="display:none" title="bug sheet"></select><a class="btn" id="back" href="/Summary.html" style="display:none">&larr; Dashboard</a><span class="sp"></span>
+@@END
+@@ANCHOR
+renderNav();
+</script>
+@@TEXT
+renderNav();
+@@INCLUDE loader.js
+</script>
+@@END
+@@ANCHOR
+['teams','Teams'],['checks','Checks']
+@@TEXT
+['teams','Teams'],['clock','Clock'],['checks','Checks']
+@@END
+@@ANCHOR
+<section id="s-teams"></section>
+@@TEXT
+<section id="s-teams"></section><section id="s-clock"></section>
+@@END
+@@ANCHOR
+if(t==='overview'&&D)drawTM()}
+@@TEXT
+if(t==='overview'&&D)drawTM();if(t==='clock'){ckShow();ckAuto()}}
+@@END
+@@ANCHOR
+async function loadFiles(files){
+@@TEXT
+async function loadFiles(files){
+  const ckf=files.filter(f=>/clock/i.test(f.name)&&/\.xls[xm]$/i.test(f.name));      // a clock spec workbook goes to the Clock tab
+  if(ckf.length){files=files.filter(f=>!ckf.includes(f));for(const f of ckf)await ckLoad(f);if(!files.length)return}
+@@END
+@@ANCHOR
+/* ========= loading ========= */
+@@TEXT
+/* ========= loading ========= */
+@@INCLUDE clock.js
+@@END
+@@ANCHOR
+const isRep=r=>!!cleanV(r.rep)||/repeat/i.test(r.func||'')||((r.role==='1st hier'||r.role==='Wrapper')&&r.names.length>1);
+@@TEXT
+const instCount=r=>(r.insts||[]).length||(r.names||[]).length;   // instances of a row: its instance names x grouping paths (the "Number of instance" number is only checked by the sheet checks)
+const isRep=r=>!!cleanV(r.rep)||/repeat/i.test(r.func||'')||(r.role==='1st hier'&&instCount(r)>1)||(r.role==='Wrapper'&&r.names.length>1);   // a 1st hier with several instances is a repeated 1st hier
+@@END
+@@ANCHOR
+  for(const n of D.nodes)if(n.isUnit&&n.wrap&&n.wrap.names.length>1){n.rep=n.wrap.names.length;n.repWhy=`${n.wrap.names.length} instances (${n.wrap.names.join(', ')})`}
+@@TEXT
+  {const ui=new Map();for(const r of D.recs)if(r.role==='1st hier'){const e=ui.get(r.unitName)||new Set();for(const i of (r.insts||[]))e.add(i.name+(i.gsegs.length?' @ '+i.gsegs.join('/'):''));if(!(r.insts||[]).length)for(const nm of r.names)e.add(nm);ui.set(r.unitName,e)}   // the DISTINCT instances (name + grouping path) of all the rows of a 1st hier: a row listed twice counts once
+   for(const n of D.nodes)if(n.isUnit&&n.wrap){const e=[...(ui.get(n.name)||[])],k=e.length;
+     if(k>1){n.rep=k;n.repWhy=`${k} instances of this 1st hier (${e.slice(0,6).join(', ')}${k>6?', …':''})`}}}
+@@END
+@@ANCHOR
+const sh=await xml(t);if(!sh)continue;
+@@TEXT
+if(!z[t])continue;const txt=await z[t]();if(txt.length>60e6){toast('Sheet "'+name+'" skipped: '+Math.round(txt.length/1e6)+' MB is too large for the browser (it would crash the page)');continue}out.push({name,rows:ckSheetDense(txt,sst)});continue;// the sheet is read by scanning its text (no DOM node per cell); the DOM loop below is not used any more
+    const sh=null;
+@@END
+@@ANCHOR
+  const ckf=files.filter(f=>/clock/i.test(f.name)&&/\.xls[xm]$/i.test(f.name));      // a clock spec workbook goes to the Clock tab
+@@TEXT
+  const ckf=[];for(const f of files){if(!/\.xls[xm]$/i.test(f.name))continue;if(/clock/i.test(f.name)){ckf.push(f);continue}
+    if(f.size>6e6){try{const b=await ckBook(f);if(b.sheets['Clock_USER'])ckf.push(f)}catch(e){}}}      // a big workbook with a Clock_USER sheet is a clock spec whatever its name (the master list reader would crash on it)
+@@END
+@@ANCHOR
+<title>MMS Chip Dashboard</title>
+@@TEXT
+<title>Chip Explorer Dashboard</title>
+@@END
+@@ANCHOR
+<h1>MMS Chip Dashboard</h1><span class="src" id="src">No file loaded</span>
+@@TEXT
+<h1>Chip Explorer Dashboard</h1><span class="src" id="src">No file loaded</span><span class="src" id="ckInfo"></span>
+@@END

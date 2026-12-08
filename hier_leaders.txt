@@ -1,0 +1,19 @@
+# Leader (owner) of each 1st-level hierarchy, from X5Lv2_Hierarchy_Leader.xlsx.
+# One line per hierarchy:  <hierarchy> | <e-mail> [/ <e-mail> ...]      (# = comment; a hierarchy without e-mail is skipped)
+# The hierarchy name is matched without the leading number and without _ - and case: "02_VIO" = "VIO" = "vio", "12_HSC_UCI" = "HSCUCI".
+# Ticket creation: the FIRST e-mail of the first hierarchy (sorted) becomes the assignee, ALL e-mails of the hierarchies in the ticket become watchers.
+# The e-mail must be known in redmine_email_data.json (Redmine user list of the dashboard); unknown ones are reported in the form.
+02_VIORX | an.nguyen.vz@renesas.com
+02_VIOTX | an.nguyen.vz@renesas.com
+05_GPC | bao.phan.uj@renesas.com
+06_NPU | gaurav.pratap-singh.wj@renesas.com
+Wave6 | akanksha.singh.jc@renesas.com
+08_DDR | niranchan.iyer.xd@renesas.com
+11_HSCN | anup.singh.vx@renesas.com
+12_HSC_UCI | gourav-kumar.soni.eb@renesas.com
+13_PER_STORAGE | vu.tran.yw@renesas.com
+14_PER_MP_IF | shivam.agarwal.zc@renesas.com
+15_RT | akanksha.singh.jc@renesas.com
+20_APU | jagdeep.singh.yb@renesas.com
+21_CMN | an.le.px@renesas.com/tushar.tyagi.xv@renesas.com
+TOP | gaurav.pratap-singh.wj@renesas.com

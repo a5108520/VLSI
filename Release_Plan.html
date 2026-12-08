@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release Plan</title>
+<!-- Release_Plan page of the dashboard. Needs redmine_dashboard_server.py (open it as http://<host>:<port>/Release_Plan.html).
+     One entry = one IP + one milestone (DF1 / DF2 / CF) with owner, start, ETA (target), actual date, status, progress and linked
+     tickets (Redmine, Jira or any link). Entries are stored on the server in my_tasks.json, one list per logged-in user. -->
+<style>
+    :root { --primary:#2563eb; --primary-light:#eff6ff; --s50:#f8fafc; --s100:#f1f5f9; --s200:#e2e8f0; --s400:#94a3b8; --s500:#64748b; --s700:#334155; --s800:#1e293b;
+            --red:#e11d48; --green:#059669; --amber:#d97706; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; background:var(--s100); color:var(--s800); font-size:14px; }
+    .top { display:flex; align-items:center; gap:24px; padding:12px 24px; background:var(--s800); color:#fff; position:sticky; top:0; z-index:20; }
+    .top h1 { margin:0; font-size:1.15rem; }
+    .top .who { color:var(--s400); font-size:.85rem; margin-left:8px; font-weight:400; }
+    .top nav { display:flex; gap:6px; margin-left:auto; }
+    .top nav a { color:#cbd5e1; text-decoration:none; padding:7px 14px; border-radius:8px; font-weight:600; font-size:.9rem; }
+    .top nav a:hover { background:#334155; color:#fff; }
+    .top nav a.active { background:var(--primary); color:#fff; }
+    main { padding:18px 24px 40px; }
+    .banner { margin:14px 24px 0; padding:12px 16px; border-radius:10px; background:#fef3c7; color:#92400e; font-weight:600; }
+    .banner.err { background:#ffe4e6; color:#9f1239; }
+    .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:16px; }
+    .tile { background:#fff; border-radius:12px; padding:14px 16px; border:1px solid var(--s200); }
+    .tile .n { font-size:1.8rem; font-weight:800; line-height:1.1; }
+    .tile .l { color:var(--s500); font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+    .tile.bad .n { color:var(--red); } .tile.warn .n { color:var(--amber); } .tile.good .n { color:var(--green); }
+    .bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; background:#fff; border:1px solid var(--s200); border-radius:12px; padding:10px 14px; margin-bottom:12px; }
+    .chips { display:flex; gap:6px; flex-wrap:wrap; }
+    .fchip { border:1px solid var(--s200); background:var(--s50); color:var(--s700); border-radius:999px; padding:5px 12px; cursor:pointer; font-weight:600; font-size:.82rem; }
+    .fchip.on { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .bar input[type=search], .bar select, .bar input[type=date] { padding:6px 10px; border:1px solid var(--s200); border-radius:8px; font-size:.85rem; background:#fff; }
+    .bar label { display:flex; align-items:center; gap:5px; font-size:.82rem; color:var(--s700); }
+    .btn { background:#fff; color:var(--s700); border:1px solid var(--s200); border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer; font-size:.85rem; }
+    .btn:hover { background:var(--s50); }
+    .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .btn.danger { color:var(--red); }
+    .btn.sm { padding:3px 9px; font-size:.78rem; }
+    .spacer { flex:1; }
+    .wrap { background:#fff; border:1px solid var(--s200); border-radius:12px; overflow:auto; max-height:calc(100vh - 290px); }
+    table { width:100%; border-collapse:separate; border-spacing:0; }
+    th { position:sticky; top:0; background:var(--s800); color:#fff; text-align:left; padding:9px 10px; font-size:.7rem; text-transform:uppercase; letter-spacing:.05em; cursor:pointer; white-space:nowrap; z-index:2; }
+    th.wk { padding:9px 2px; text-align:center; font-size:.6rem; cursor:default; min-width:34px; }
+    th .ar { opacity:.7; }
+    td { padding:7px 10px; border-bottom:1px solid var(--s200); vertical-align:top; }
+    td.wk { padding:3px 1px; text-align:center; border-left:1px solid var(--s100); }
+    tr.plan:hover td { background:var(--primary-light); }
+    td.id { font-weight:700; white-space:nowrap; }
+    td.ip { min-width:140px; cursor:pointer; font-weight:600; }
+    td.ip:hover { color:var(--primary); }
+    td.over { color:var(--red); font-weight:700; }
+    .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.74rem; font-weight:700; background:var(--s100); color:var(--s700); white-space:nowrap; }
+    .ms-DF1 { background:#dbeafe; color:#1d4ed8; } .ms-DF2 { background:#ede9fe; color:#6d28d9; } .ms-CF { background:#d1fae5; color:#047857; }
+    .st-NotStarted { background:#e2e8f0; color:#475569; } .st-InProgress { background:#fef3c7; color:#92400e; } .st-Atrisk { background:#ffedd5; color:#9a3412; }
+    .st-Delayed { background:#ffe4e6; color:#9f1239; } .st-Released { background:#d1fae5; color:#047857; } .st-Cancelled { background:#e2e8f0; color:#64748b; text-decoration:line-through; }
+    .h-Overdue { background:#ffe4e6; color:#9f1239; } .h-Duesoon { background:#fef3c7; color:#92400e; } .h-Ontrack { background:#dbeafe; color:#1d4ed8; }
+    .h-Released { background:#d1fae5; color:#047857; } .h-Nodate { background:#e2e8f0; color:#475569; } .h-Cancelled { background:#e2e8f0; color:#64748b; }
+    .cell { display:inline-block; min-width:30px; padding:1px 3px; border-radius:5px; font-size:.64rem; font-weight:800; }
+    .prog { width:70px; height:8px; background:var(--s200); border-radius:5px; overflow:hidden; display:inline-block; vertical-align:middle; }
+    .prog i { display:block; height:100%; background:var(--green); }
+    a.lk { display:inline-block; margin:0 6px 2px 0; padding:1px 8px; border-radius:999px; background:var(--primary-light); color:var(--primary); text-decoration:none; font-size:.76rem; font-weight:600; white-space:nowrap; }
+    a.lk b { color:var(--s700); }
+    a.lk.bad { color:var(--red); } a.lk.ext { background:var(--s100); color:var(--s700); }
+    tr.detail td { background:var(--s50); }
+    .dgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px 24px; }
+    .dgrid h4 { margin:0 0 3px; font-size:.7rem; text-transform:uppercase; color:var(--s500); letter-spacing:.05em; }
+    .dgrid div.t { white-space:pre-wrap; word-break:break-word; }
+    .empty { padding:40px; text-align:center; color:var(--s500); }
+    .modal { position:fixed; inset:0; background:rgba(15,23,42,.55); z-index:50; display:flex; align-items:flex-start; justify-content:center; overflow:auto; padding:30px 12px; }
+    .dlg { background:#fff; border-radius:14px; width:min(900px, 100%); padding:20px 22px; box-shadow:0 20px 50px rgba(0,0,0,.3); }
+    .dlg h2 { margin:0 0 12px; font-size:1.1rem; }
+    .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px 14px; }
+    .fgrid label { display:flex; flex-direction:column; gap:3px; font-size:.72rem; font-weight:700; color:var(--s500); text-transform:uppercase; letter-spacing:.04em; }
+    .fgrid label.wide { grid-column:1 / -1; }
+    .fgrid input, .fgrid select, .fgrid textarea { padding:7px 9px; border:1px solid var(--s200); border-radius:8px; font:inherit; font-size:.88rem; text-transform:none; letter-spacing:0; font-weight:400; color:var(--s800); }
+    .fgrid textarea { resize:vertical; }
+    .hint { font-size:.76rem; color:var(--s500); text-transform:none; letter-spacing:0; font-weight:400; }
+    .hint.ok { color:var(--green); } .hint.no { color:var(--red); }
+    .chk { display:flex; gap:14px; flex-wrap:wrap; }
+    .chk label { flex-direction:row; align-items:center; gap:5px; text-transform:none; letter-spacing:0; font-size:.88rem; color:var(--s800); }
+    .acts { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; align-items:center; }
+    .err { color:var(--red); font-weight:600; margin-right:auto; }
+    body.embed .top { display:none; }
+    /* small charts on top of the table + tooltip (same look as the Overview tab) */
+    .strip { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(250px, .85fr) minmax(250px, .85fr); gap:12px; margin-bottom:14px; align-items:stretch; }
+    @media (max-width: 1150px) { .strip { grid-template-columns:1fr; } }
+    .strip .tiles { margin:0; grid-template-columns:repeat(auto-fit, minmax(105px, 1fr)); align-content:start; }
+    .chcard { background:#fff; border-radius:14px; padding:12px 14px; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.05); }
+    .chcard h3 { margin:0 0 8px; font-size:.7rem; text-transform:uppercase; letter-spacing:.08em; color:var(--s500); }
+    .chrow { display:flex; align-items:center; gap:12px; }
+    .chleg { display:grid; gap:3px; font-size:.78rem; flex:1; }
+    .chleg > div { display:flex; align-items:center; gap:6px; padding:1px 5px; border-radius:6px; cursor:pointer; }
+    .chleg > div:hover { background:var(--s100); } .chleg b { margin-left:auto; padding-left:8px; }
+    .cdot { width:9px; height:9px; border-radius:3px; flex:none; display:inline-block; }
+    .mw { display:flex; gap:4px; align-items:flex-end; height:104px; }
+    .mw .mc { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:stretch; height:100%; min-width:0; cursor:pointer; border-radius:6px; }
+    .mw .mc:hover { background:var(--s50); }
+    .mw .mc .n { text-align:center; font-size:.7rem; font-weight:800; height:15px; }
+    .mw .mc .bar { display:flex; flex-direction:column-reverse; margin:0 12%; border-radius:5px 5px 0 0; overflow:hidden; box-shadow:0 1px 4px rgba(15,23,42,.15); }
+    .mw .mc .bar i { display:block; background-image:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,0) 70%); }
+    .mw .mc .lab { text-align:center; font-size:.6rem; color:var(--s500); margin-top:3px; white-space:nowrap; }
+    .mw .mc.bad .n, .mw .mc.bad .lab { color:var(--red); font-weight:800; }
+    #tip { position:fixed; z-index:100; pointer-events:none; display:none; max-width:280px; background:rgba(15,23,42,.95); color:#fff; border-radius:10px; padding:9px 13px; font-size:.78rem; box-shadow:0 10px 28px rgba(0,0,0,.3); }
+    #tip b { display:block; margin-bottom:4px; font-size:.82rem; }
+    #tip .r { display:flex; align-items:center; gap:7px; margin-top:3px; } #tip .r i { width:9px; height:9px; border-radius:50%; flex:none; }
+    #tip .r span:last-child { margin-left:auto; padding-left:14px; font-weight:800; }
+    #tip .r.sum { border-top:1px solid rgba(255,255,255,.2); margin-top:6px; padding-top:5px; }
+    svg .sl { transition:stroke-width .18s ease, opacity .18s ease; cursor:pointer; } svg .sl:hover { stroke-width:17; }
+    .chrow:hover svg .sl:not(:hover) { opacity:.55; }
+    /* Excel-style column filters */
+    th .fl { margin-left:6px; opacity:.55; font-size:.72rem; padding:1px 3px; border-radius:4px; }
+    th .fl:hover { opacity:1; background:rgba(255,255,255,.18); }
+    th .fl.on { color:#fbbf24; opacity:1; }
+    .fpop { position:fixed; z-index:70; width:250px; background:#fff; border:1px solid var(--s200); border-radius:10px; box-shadow:0 12px 34px rgba(15,23,42,.28); padding:10px; color:var(--s800); }
+    .fpop input[type=search] { width:100%; padding:6px 9px; border:1px solid var(--s200); border-radius:8px; font:inherit; font-size:.82rem; margin-bottom:6px; }
+    .fpop .fall { display:flex; gap:6px; align-items:center; font-size:.82rem; font-weight:700; padding:3px 2px 5px; border-bottom:1px solid var(--s100); }
+    .fpop .flist { max-height:240px; overflow:auto; margin:4px 0; }
+    .fpop .flist label { display:flex; gap:6px; align-items:center; font-size:.82rem; padding:2px 2px; cursor:pointer; border-radius:5px; }
+    .fpop .flist label:hover { background:var(--s100); } .fpop .flist label span { margin-left:auto; color:var(--s400); font-size:.72rem; }
+    .fpop .fb { display:flex; gap:6px; justify-content:flex-end; margin-top:8px; }
+    tr.grp td { background:var(--s100); padding:8px 12px; cursor:pointer; position:sticky; top:34px; z-index:1; border-bottom:2px solid var(--s200); }
+    tr.grp:hover td { background:var(--primary-light); }
+    tr.grp .car { color:var(--s500); display:inline-block; width:14px; } tr.grp .gc { color:var(--s500); font-weight:600; font-size:.78rem; margin-left:10px; }
+    .late { color:var(--red); font-weight:700; }
+    #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--s800); color:#fff; padding:10px 18px; border-radius:10px; display:none; z-index:99; max-width:80vw; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header class="top">
+    <h1>Release Plan <span class="who" id="who"></span></h1>
+    <nav>
+        <a href="Summary.html">Ticket dashboard</a>
+        <a href="My_Work.html#plan" class="active">My Work</a>
+    </nav>
+</header>
+<div id="banner" class="banner" style="display:none"></div>
+<main>
+    <div class="strip"><div class="tiles" id="tiles"></div><div class="chcard" id="chDonut"></div><div class="chcard" id="chEta"></div></div>
+    <div class="bar">
+        <div class="chips" id="viewChips" title="View"></div>
+        <span id="grpBtns"><button class="btn sm" id="bExpand" title="Open all groups">Expand all</button> <button class="btn sm" id="bCollapse" title="Close all groups">Collapse all</button></span>
+        <div class="chips" id="msChips"></div>
+        <input type="search" id="q" placeholder="Search IP, team, owner, reference, notes...">
+        <select id="fTeam"></select>
+        <select id="fHealth"></select>
+        <label><input type="checkbox" id="fHide" checked> Hide released / cancelled</label>
+        <span id="etaNote" style="display:none" class="hint">ETA <b></b> <a href="#" id="etaClear" style="color:var(--primary);font-weight:700">show all</a></span>
+        <label title="First week of the 13-week timeline">Timeline from <input type="date" id="tlFrom"></label>
+        <span class="spacer"></span>
+        <button class="btn sm" id="bClearCF" style="display:none" title="Remove the column filters (the ▾ buttons in the table header)">Clear column filters</button>
+        <button class="btn" id="bRefresh" title="Read the live status of the linked Redmine / Jira tickets">Refresh linked tickets</button>
+        <button class="btn" id="bCsv">Export CSV</button>
+        <button class="btn" id="bMany" title="Create DF1 / DF2 / CF entries for many IPs of the master module list at once">+ Milestones for IPs</button>
+        <button class="btn primary" id="bAdd">+ Add entry</button>
+    </div>
+    <div class="wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+</main>
+
+<div class="modal" id="modal" style="display:none">
+    <div class="dlg">
+        <h2 id="dlgTitle">Add release plan entry</h2>
+        <div class="fgrid">
+            <label class="wide">IP ID (module name from the master module list; * ? re:regex matches several)
+                <input type="text" id="f_ip_id" list="ipList" autocomplete="off" placeholder="e.g. u7808hrgx000top0_jones">
+                <span class="hint" id="ipHint"></span></label>
+            <label>IP name<input type="text" id="f_ip_name"></label>
+            <label>Hierarchy<input type="text" id="f_hier"></label>
+            <label>Function team<input type="text" id="f_team"></label>
+            <label>Function leader<input type="text" id="f_leader"></label>
+            <label>Receptionist<input type="text" id="f_receptionist"></label>
+            <label>Milestone<select id="f_milestone"></select></label>
+            <label>Owner<input type="text" id="f_owner"></label>
+            <label>Status<select id="f_status"></select></label>
+            <label>Start<input type="date" id="f_start"></label>
+            <label>ETA (target)<input type="date" id="f_eta"></label>
+            <label>Actual release<input type="date" id="f_actual"></label>
+            <label>Progress (%)<input type="number" id="f_progress" min="0" max="100" step="5"></label>
+            <label class="wide">Linked release ticket / Jira / any link (Redmine #id or issue link, Jira key or /browse/ link, any URL; separate with spaces or commas)
+                <input type="text" id="f_reference"></label>
+            <label class="wide">Exit criteria<input type="text" id="f_exit" placeholder="e.g. Initial design package for review"></label>
+            <label class="wide">Notes<textarea id="f_notes" rows="3"></textarea></label>
+        </div>
+        <datalist id="ipList"></datalist>
+        <div class="acts">
+            <span class="err" id="formErr"></span>
+            <button class="btn" id="bCancel">Cancel</button>
+            <button class="btn primary" id="bSave">Save</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="modalMany" style="display:none">
+    <div class="dlg">
+        <h2>Add milestones for several IPs</h2>
+        <div class="fgrid">
+            <label class="wide">IP IDs (comma separated; * ? re:regex allowed, e.g. <code>u7800hfbusgpc*</code>)
+                <input type="text" id="m_ips" list="ipList" autocomplete="off">
+                <span class="hint" id="m_hint"></span></label>
+            <label class="wide">Milestones to create<span class="chk" id="m_ms"></span>
+                <button type="button" class="btn sm" id="mNew" title="Create a new milestone name (any text); it is then available to everybody and cannot be removed">+ New milestone</button></label>
+            <span id="m_etas" style="display:contents"></span>
+            <label>Owner (empty = the IP's function leader)<input type="text" id="m_owner"></label>
+        </div>
+        <div class="hint" style="margin-top:8px">An IP that already has the milestone is skipped. Dates, owner, links and notes can be edited per entry afterwards.</div>
+        <div class="acts">
+            <span class="err" id="m_err"></span>
+            <button class="btn" id="mCancel">Cancel</button>
+            <button class="btn primary" id="mSave">Create</button>
+        </div>
+    </div>
+</div>
+<div id="tip"></div>
+<div id="toast"></div>
+
+<script>
+(function () {
+    'use strict';
+    var HDR = { 'X-Requested-By': 'dashboard' };
+    var EMBED = window.self !== window.top;          // shown as a tab of My_Work.html: no own header
+    if (EMBED) document.body.classList.add('embed');
+    function go(tab, qs) {                           // open another tab of My Work (with a filter)
+        if (EMBED) parent.postMessage({ go: tab, qs: qs || '' }, location.origin);
+        else location.href = 'My_Work.html#' + tab + (qs ? '?' + qs : '');
+    }
+    var TASKS = [], TASK_IPS = {};                   // tasks of the Tasks tab, grouped by the IPs they name (lower case module name -> tasks)
+    var PLANS = [], ENUMS = {}, IPS = [], CFG = {}, INFO = {}, ME = '', SITES = {};
+    var F = { ms: '', q: '', team: '', health: '', hide: true, hier: '', from: '', to: '' };
+    var SORT = { k: 'eta', dir: 1 };
+    var OPEN = {}, EDIT = null;
+    var WEEKS = 13;
+    var COLS = [['id', 'ID'], ['ip_name', 'IP'], ['team', 'Function Team'], ['milestone', 'Milestone'], ['owner', 'Owner'], ['start', 'Start'], ['eta', 'ETA'],
+                ['actual', 'Actual'], ['status', 'Status'], ['health', 'Health'], ['progress', 'Progress'], ['links', 'Linked tickets'], ['tasks', 'Tasks']];
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function cls(s) { return String(s || '').replace(/[^A-Za-z0-9]/g, ''); }
+    // free-style milestone names: the three built-in ones keep their colours (CSS .ms-DF1 ...), a new name gets a colour from its text
+    function msHsl(m, l) { var h = 0; String(m).split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 360; }); return 'hsl(' + h + ',65%,' + l + '%)'; }
+    function msStyle(m) { return ['DF1', 'DF2', 'CF'].indexOf(m) >= 0 ? '' : ' style="background:' + msHsl(m, 90) + ';color:' + msHsl(m, 30) + '"'; }
+    function pad(n) { return ('0' + n).slice(-2); }
+    function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function today() { return iso(new Date()); }
+    function pd(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+    function addDays(d, n) { var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
+    function monday(d) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+    function daysTo(s) { var d = pd(s), t = pd(today()); return d ? Math.round((d - t) / 86400000) : null; }
+    function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._h); e._h = setTimeout(function () { e.style.display = 'none'; }, ms || 3500); }
+    function api(path, body) {
+        var opt = { headers: Object.assign({}, HDR) };
+        if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+        return fetch(path, opt).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+    }
+    function uniq(a) { var o = []; a.forEach(function (x) { if (x && o.indexOf(x) < 0) o.push(x); }); return o; }
+
+    // Health of an entry: Released (actual date), Overdue (ETA passed), Due soon (14 days), On track, No date
+    function health(p) {
+        if (p.status === 'Cancelled') return 'Cancelled';
+        if (p.actual) return 'Released';
+        if (!p.eta) return 'No date';
+        var d = daysTo(p.eta);
+        return d < 0 ? 'Overdue' : d <= 14 ? 'Due soon' : 'On track';
+    }
+    function isDone(p) { return p.status === 'Cancelled' || !!p.actual || p.status === 'Released'; }
+
+    // ---- IP info from the master module list (same matching as My Tasks) ----
+    function inf(m, keys) {
+        var ks = Object.keys(m.info || {});
+        for (var i = 0; i < keys.length; i++) {
+            var k = ks.filter(function (x) { return x.toLowerCase().replace(/\s+/g, ' ').trim() === keys[i]; })[0];
+            if (k) return String(m.info[k]);
+        }
+        return '';
+    }
+    function matchIPs(spec) {
+        var out = [];
+        String(spec || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean).forEach(function (tok) {
+            var re = null, exact = null;
+            if (tok.toLowerCase().indexOf('re:') === 0) { try { re = new RegExp(tok.slice(3), 'i'); } catch (e) { return; } }
+            else if (/[*?]/.test(tok)) re = new RegExp('^' + tok.replace(/[.+^${}()|\[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+            else exact = tok.toLowerCase();
+            IPS.forEach(function (m) {
+                var names = [m.name, inf(m, ['instance name']).toLowerCase(), inf(m, ['abbreviation (this shall consists from only large capital)']).toLowerCase()];
+                if (names.some(function (n) { return n && (re ? re.test(n) : n === exact); }) && out.indexOf(m) < 0) out.push(m);
+            });
+        });
+        return out;
+    }
+    function ipFields(ms) {
+        return {
+            ip_name: uniq(ms.map(function (m) { return inf(m, ['instance name', 'abbreviation (this shall consists from only large capital)']) || m.name; })).join(', '),
+            hier: uniq(ms.map(function (m) { return m.hier; })).join(', '),
+            team: uniq(ms.map(function (m) { return (m.teams && m.teams.length ? m.teams.join('/') : inf(m, ['function team'])); })).join(', '),
+            leader: uniq(ms.map(function (m) { return inf(m, ['function leader']); })).join(', '),
+            receptionist: uniq(ms.map(function (m) { return inf(m, ['receptionist']); })).join(', ')
+        };
+    }
+    function fillFromIP() {
+        var v = $('f_ip_id').value, ms = matchIPs(v), h = $('ipHint');
+        if (!v.trim()) { h.textContent = ''; h.className = 'hint'; return; }
+        if (!IPS.length) { h.textContent = 'The IP list is not available (run the summary script with --master_mod_list_url): type the fields by hand.'; h.className = 'hint no'; return; }
+        if (!ms.length) { h.textContent = 'No module of the master list matches.'; h.className = 'hint no'; return; }
+        h.textContent = ms.length + ' module' + (ms.length > 1 ? 's' : '') + ' matched' + (ms.length <= 4 ? ': ' + ms.map(function (m) { return m.name; }).join(', ') : '') + ' (fields filled; you can still edit them)';
+        h.className = 'hint ok';
+        var f = ipFields(ms);
+        ['ip_name', 'hier', 'team', 'leader', 'receptionist'].forEach(function (k) { $('f_' + k).value = f[k]; });
+        if (!$('f_owner').value) $('f_owner').value = f.leader.split(',')[0].trim();
+    }
+
+    // ---- linked tickets: Redmine #id, Jira key / /browse/ link, any other link ----
+    function linksOf(p) {
+        var txt = [p.reference, p.notes].join(' '), out = [], m;
+        var re1 = /\/issues\/(\d+)|#(\d{3,8})\b/g, re2 = /\b([A-Z][A-Z0-9_]+-\d+)\b/g, rs = /(https?:\/\/[^\s,;]+?)\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)/g;
+        while ((m = re1.exec(txt))) { var id = m[1] || m[2]; if (out.indexOf(id) < 0) out.push(id); }
+        while ((m = re2.exec(txt))) { if (out.indexOf(m[1]) < 0) out.push(m[1]); }
+        while ((m = rs.exec(txt))) { SITES[m[2]] = m[1]; if (out.indexOf(m[2]) < 0) out.push(m[2]); }
+        String(p.reference || '').split(/[\s,;]+/).forEach(function (w) { if (/^\d{3,8}$/.test(w) && out.indexOf(w) < 0) out.push(w); });
+        return out.slice(0, 6);
+    }
+    function otherLinks(p) {          // any other URL of the Reference (not a Redmine issue / Jira issue)
+        var out = [];
+        (String(p.reference || '').match(/https?:\/\/[^\s,;]+/g) || []).forEach(function (u) { if (!/\/issues\/\d+|\/browse\/[A-Za-z][A-Za-z0-9_]*-\d+/.test(u)) out.push(u); });
+        return out.slice(0, 4);
+    }
+    function linkHtml(id) {
+        var i = INFO[id], isR = /^\d+$/.test(id);
+        var url = (i && i.url) || (isR ? (CFG.base_redmine_url || '') + '/issues/' + id : (SITES[id] || CFG.jira_url || '') + '/browse/' + id);
+        var label = (isR ? '#' : '') + id;
+        if (!i) return '<a class="lk" target="_blank" href="' + esc(url) + '">' + esc(label) + '</a>';
+        if (i.error) return '<a class="lk bad" target="_blank" href="' + esc(url) + '" title="' + esc(i.error) + '">' + esc(label) + ' ?</a>';
+        return '<a class="lk" target="_blank" href="' + esc(url) + '" title="' + esc(i.subject + ' | ' + (i.assignee || 'unassigned') + ' | updated ' + i.updated) + '">' + esc(label) + ' <b>' + esc(i.status) + '</b></a>';
+    }
+    function extHtml(u) { var h = u.replace(/^https?:\/\//, '').split('/')[0]; return '<a class="lk ext" target="_blank" href="' + esc(u) + '" title="' + esc(u) + '">' + esc(h) + ' &#8599;</a>'; }
+    function refreshInfo(all) {
+        var ids = [];
+        PLANS.forEach(function (p) { linksOf(p).forEach(function (id) { if (ids.indexOf(id) < 0 && (all || !INFO[id])) ids.push(id); }); });
+        if (!ids.length) { if (all) toast('No linked ticket found in the entries.'); return Promise.resolve(); }
+        var chunks = [], bySite = {};
+        ids.forEach(function (id) { var s = SITES[id] || ''; (bySite[s] = bySite[s] || []).push(id); });
+        Object.keys(bySite).forEach(function (s) { for (var i = 0; i < bySite[s].length; i += 30) chunks.push({ ids: bySite[s].slice(i, i + 30), site: s }); });
+        return Promise.all(chunks.map(function (c) {
+            return api('/api/ticketinfo?ids=' + encodeURIComponent(c.ids.join(',')) + (c.site ? '&site=' + encodeURIComponent(c.site) : '')).then(function (j) { Object.assign(INFO, j.tickets || {}); })
+                .catch(function (e) { toast('Linked tickets: ' + e.message, 6000); });
+        })).then(function () { render(); if (all) toast('Linked tickets refreshed (' + ids.length + ').'); });
+    }
+
+    // ---- tooltip + small charts (same look as the Overview tab) ----
+    var tipEl = $('tip');
+    function tipRow(color, label, val) { return '<div class="r"><i style="background:' + color + '"></i><span>' + esc(label) + '</span><span>' + val + '</span></div>'; }
+    function placeTip(e) {
+        var w = tipEl.offsetWidth, h = tipEl.offsetHeight, x = e.clientX + 14, y = e.clientY + 14;
+        if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+        if (y + h > window.innerHeight - 8) y = e.clientY - h - 14;
+        tipEl.style.left = Math.max(4, x) + 'px'; tipEl.style.top = Math.max(4, y) + 'px';
+    }
+    document.addEventListener('mouseover', function (e) {
+        var t = e.target.closest ? e.target.closest('[data-tip]') : null;
+        if (!t) { tipEl.style.display = 'none'; return; }
+        tipEl.innerHTML = t.getAttribute('data-tip'); tipEl.style.display = 'block'; placeTip(e);
+    });
+    document.addEventListener('mousemove', function (e) { if (tipEl.style.display === 'block') placeTip(e); });
+    document.addEventListener('mouseout', function (e) { if (!e.relatedTarget) tipEl.style.display = 'none'; });
+    function miniDonut(segs, total, size, big, cap) {          // segs: [value, colour, qs, label]; a click filters the table (qs)
+        var r = size / 2 - 10, c = 2 * Math.PI * r, cx = size / 2, acc = 0;
+        var s = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '"><circle cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="none" stroke="#eef2f7" stroke-width="13"/>';
+        segs.forEach(function (g) {
+            if (!g[0] || !total) return;
+            var len = c * g[0] / total, d = Math.max(0, len - 2);
+            s += '<circle class="sl" data-f="' + esc(g[2]) + '" data-tip="' + esc('<b>' + esc(g[3]) + '</b>' + tipRow(g[1], g[0] + ' of ' + total, Math.round(100 * g[0] / total) + '%')) + '" cx="' + cx + '" cy="' + cx + '" r="' + r +
+                '" fill="none" stroke="' + g[1] + '" stroke-width="13" stroke-dasharray="' + d + ' ' + (c - d) + '" stroke-dashoffset="' + (-acc - 1) + '" transform="rotate(-90 ' + cx + ' ' + cx + ')"></circle>';
+            acc += len;
+        });
+        return s + '<text x="' + cx + '" y="' + (cx + 3) + '" text-anchor="middle" font-size="' + Math.round(size / 4.6) + '" font-weight="800" fill="#1e293b">' + big + '</text>' +
+            '<text x="' + cx + '" y="' + (cx + Math.round(size / 7) + 5) + '" text-anchor="middle" font-size="8.5" font-weight="700" fill="#64748b" letter-spacing=".8">' + cap + '</text></svg>';
+    }
+    function miniCols(items) {          // items: [{lab, qs, bad, segs: [[value, colour, name]]}]: stacked columns, a click filters the table (qs)
+        var mx = Math.max.apply(null, items.map(function (x) { return x.segs.reduce(function (a, g) { return a + g[0]; }, 0); }).concat([1]));
+        return '<div class="mw">' + items.map(function (x) {
+            var n = x.segs.reduce(function (a, g) { return a + g[0]; }, 0);
+            var tip = '<b>' + esc(x.title || x.lab) + '</b>' + x.segs.filter(function (g) { return g[0]; }).map(function (g) { return tipRow(g[1], g[2], g[0]); }).join('') + '<div class="r sum"><span>Total</span><span>' + n + '</span></div>';
+            return '<div class="mc' + (x.bad ? ' bad' : '') + '"' + (n ? ' data-f="' + esc(x.qs) + '" data-tip="' + esc(tip) + '"' : '') + '><div class="n">' + (n || '') + '</div><div class="bar" style="height:' + Math.round(70 * n / mx) + 'px">' +
+                x.segs.map(function (g) { return g[0] ? '<i style="height:' + (100 * g[0] / n) + '%;background-color:' + g[1] + '"></i>' : ''; }).join('') + '</div><div class="lab">' + esc(x.lab) + '</div></div>';
+        }).join('') + '</div>';
+    }
+    // ---- Excel-style column filters: click the ▾ in a column header, tick the values to show (several at once) ----
+    var CF = {};                                    // column key -> list of the values that stay visible (no entry = no filter)
+    var FILTER_COLS = ['ip_name', 'team', 'milestone', 'owner', 'start', 'eta', 'actual', 'status', 'health', 'progress', 'tasks'];
+    function colVal(p, k) {                         // the text of a cell, as the filter list shows it
+        switch (k) {
+            case 'ip_name': return p.ip_name || p.ip_id || '';
+            case 'health': return health(p);
+            case 'progress': return (+p.progress || 0) + '%';
+            case 'tasks': var n = tasksOf(p).length; return n ? n + (n > 1 ? ' tasks' : ' task') : 'none';
+            default: return String(p[k] == null ? '' : p[k]);
+        }
+    }
+    function passCF(row, skip) { for (var k in CF) { if (k !== skip && CF[k] && CF[k].indexOf(colVal(row, k)) < 0) return false; } return true; }
+    function thFilter(k) { return FILTER_COLS.indexOf(k) >= 0 ? '<span class="fl' + (CF[k] ? ' on' : '') + '" data-fk="' + k + '" title="Filter this column (select several values)">&#9662;</span>' : ''; }
+    var FPOP = null;
+    function closeFilter() { if (FPOP) { FPOP.remove(); FPOP = null; } }
+    function openFilter(k, anchor) {
+        closeFilter();
+        var counts = {}; visible(k).forEach(function (r) { var v = colVal(r, k); counts[v] = (counts[v] || 0) + 1; });
+        var vals = Object.keys(counts).sort(function (a, b) { return a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true }); });
+        var sel = {}; (CF[k] || []).forEach(function (v) { sel[v] = true; });      // no filter yet = nothing ticked: tick the values you want (nothing ticked = all rows)
+        var pop = document.createElement('div'); pop.className = 'fpop';
+        pop.innerHTML = '<input type="search" placeholder="Search..."><label class="fall"><input type="checkbox" class="fa"> (Select all)</label><div class="flist"></div>' +
+            '<div class="fb"><button class="btn sm" data-a="clear">Clear</button><button class="btn sm" data-a="cancel">Cancel</button><button class="btn sm primary" data-a="ok">OK</button></div>';
+        var list = pop.querySelector('.flist'), q = pop.querySelector('input[type=search]'), fa = pop.querySelector('.fa');
+        function shown() { var s = q.value.toLowerCase(); return vals.filter(function (v) { return (v === '' ? '(blanks)' : v.toLowerCase()).indexOf(s) >= 0; }); }
+        function paint() {
+            var sh = shown();
+            list.innerHTML = sh.map(function (v) { return '<label><input type="checkbox" data-v="' + esc(v) + '"' + (sel[v] ? ' checked' : '') + '> ' + esc(v === '' ? '(Blanks)' : v) + '<span>' + counts[v] + '</span></label>'; }).join('') || '<div class="hint" style="padding:6px">No value</div>';
+            fa.checked = sh.length > 0 && sh.every(function (v) { return sel[v]; });
+        }
+        q.addEventListener('input', paint);
+        q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('[data-a=ok]').click(); } });
+        fa.addEventListener('change', function () { shown().forEach(function (v) { sel[v] = fa.checked; }); paint(); });
+        list.addEventListener('change', function (e) { var c = e.target; if (c.getAttribute('data-v') !== null) { sel[c.getAttribute('data-v')] = c.checked; fa.checked = shown().every(function (v) { return sel[v]; }); } });
+        pop.addEventListener('click', function (e) {
+            var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (!a) return;
+            if (a === 'ok') { if (!vals.some(function (v) { return sel[v]; }) && q.value.trim()) shown().forEach(function (v) { sel[v] = true; });      // a typed value and nothing ticked: all the values found
+                var ch = vals.filter(function (v) { return sel[v]; }); if (!ch.length || ch.length === vals.length) delete CF[k]; else CF[k] = ch; }
+            if (a === 'clear') delete CF[k];
+            closeFilter(); render();
+        });
+        document.body.appendChild(pop); paint();
+        var rc = anchor.getBoundingClientRect();
+        pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - 260, rc.left)) + 'px';
+        FPOP = pop; q.focus();
+    }
+    document.addEventListener('mousedown', function (e) { if (FPOP && !FPOP.contains(e.target) && !e.target.closest('.fl')) closeFilter(); });
+    // ---- table ----
+    function visible(skip) {                       // skip = a column key whose Excel filter is ignored (to list its values)
+        var q = F.q.toLowerCase();
+        return PLANS.filter(function (p) {
+            if (!passCF(p, skip)) return false;
+            if (F.ms && p.milestone !== F.ms) return false;
+            if (F.team && (p.team || '').split(/\s*[,\/]\s*/).indexOf(F.team) < 0) return false;
+            if (F.hier && groupKeysOf(p, 'hier').indexOf(F.hier) < 0) return false;
+            if (F.health && health(p) !== F.health) return false;
+            if (F.from && (!p.eta || p.eta < F.from)) return false;
+            if (F.to && (!p.eta || p.eta > F.to)) return false;
+            if (F.hide && isDone(p)) return false;
+            if (q && [p.id, p.ip_id, p.ip_name, p.hier, p.team, p.owner, p.reference, p.notes, p.exit].join(' ').toLowerCase().indexOf(q) < 0) return false;
+            return true;
+        });
+    }
+    function tasksOf(p) { return TASK_IPS[String(p.ip_id || '').toLowerCase()] || []; }
+    function buildTaskIps() {
+        TASK_IPS = {};
+        TASKS.forEach(function (t) {
+            if (!t.ip_id) return;
+            var names = matchIPs(t.ip_id).map(function (m) { return m.name; }).concat(String(t.ip_id).split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean));
+            uniq(names).forEach(function (n) { (TASK_IPS[n] = TASK_IPS[n] || []).push(t); });
+        });
+    }
+    function sortKey(p, k) {
+        if (k === 'tasks') return tasksOf(p).length;
+        if (k === 'health') return ['Overdue', 'Due soon', 'On track', 'No date', 'Released', 'Cancelled'].indexOf(health(p));
+        if (k === 'links') return linksOf(p).length;
+        if (k === 'progress') return +p.progress || 0;
+        if ((k === 'eta' || k === 'start' || k === 'actual') && !p[k]) return '9999-99-99';          // empty dates last
+        return String(p[k] == null ? '' : p[k]).toLowerCase();
+    }
+    function timeline(p, from) {
+        var h = health(p), out = '';
+        var eta = pd(p.eta), act = pd(p.actual);
+        for (var i = 0; i < WEEKS; i++) {
+            var a = addDays(from, 7 * i), b = addDays(a, 6), c = '';
+            if (act && act >= a && act <= b) c = '<span class="cell h-Released" title="Released ' + esc(p.actual) + '">&#10003; ' + esc(p.milestone) + '</span>';
+            else if (eta && !act && eta >= a && eta <= b) c = '<span class="cell h-' + cls(h) + '" title="ETA ' + esc(p.eta) + '">' + esc(p.milestone) + '</span>';
+            out += '<td class="wk">' + c + '</td>';
+        }
+        return out;
+    }
+    // ---- views like the Redmine dashboard: by hierarchy / by function team / flat ----
+    var VIEW = 'hier', COLLAPSED = {};
+    function groupKeysOf(p, view) {                  // an entry with several hierarchies / teams is listed in each group
+        var raw = view === 'hier' ? p.hier : p.team, ks = uniq(String(raw || '').split(/\s*[,\/]\s*/));
+        return ks.length ? ks : [view === 'hier' ? '(no hierarchy)' : '(no function team)'];
+    }
+    function groupKeys(rows, view) { return uniq([].concat.apply([], rows.map(function (p) { return groupKeysOf(p, view); }))); }
+    function groupHtml(rows, fn, keysOf, ncols, stats) {
+        if (VIEW === 'flat') return rows.map(fn).join('');
+        var groups = {}, order = [];
+        rows.forEach(function (r) { keysOf(r).forEach(function (k) { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(r); }); });
+        order.sort(function (a, b) { var na = a.charAt(0) === '(', nb = b.charAt(0) === '('; return na !== nb ? (na ? 1 : -1) : a.localeCompare(b); });
+        return order.map(function (k) {
+            var gid = VIEW + '|' + k, col = F.q ? COLLAPSED[gid] === true : COLLAPSED[gid] !== false;
+            return '<tr class="grp" data-g="' + esc(gid) + '"><td colspan="' + ncols + '"><span class="car">' + (col ? '&#9656;' : '&#9662;') + '</span> <b>' + esc(k) + '</b> <span class="gc">' + stats(groups[k]) + '</span></td></tr>' +
+                (col ? '' : groups[k].map(fn).join(''));
+        }).join('');
+    }
+    function render() {
+        var live = PLANS.filter(function (p) { return p.status !== 'Cancelled'; });
+        var hc = function (h) { return live.filter(function (p) { return health(p) === h; }).length; };
+        var rel = hc('Released');
+        var tiles = [['Entries', live.length, ''], ['Released', rel, 'good'], ['Overdue', hc('Overdue'), 'bad'], ['Due in 14 days', hc('Due soon'), 'warn'], ['No ETA', hc('No date'), 'warn'],
+                     ['Release %', live.length ? Math.round(100 * rel / live.length) + '%' : '-', '']];
+        $('tiles').innerHTML = tiles.map(function (x) { return '<div class="tile ' + x[2] + '"><div class="n">' + x[1] + '</div><div class="l">' + x[0] + '</div></div>'; }).join('');
+        // small charts: click a slice / column to filter the table
+        var HC = { 'Released': '#10b981', 'On track': '#38bdf8', 'Due soon': '#f59e0b', 'Overdue': '#f43f5e', 'No date': '#cbd5e1' }, HL = { 'Released': 'Released', 'On track': 'On track', 'Due soon': 'Due in 14 days', 'Overdue': 'Overdue', 'No date': 'No ETA' };
+        var hsegs = ['Released', 'On track', 'Due soon', 'Overdue', 'No date'].map(function (h) { return [hc(h), HC[h], 'health=' + encodeURIComponent(h) + '&all=1', HL[h]]; });
+        $('chDonut').innerHTML = '<h3>Health of all milestones</h3><div class="chrow">' + miniDonut(hsegs, live.length, 104, live.length ? Math.round(100 * rel / live.length) + '%' : '-', 'RELEASED') +
+            '<div class="chleg">' + hsegs.map(function (g) { return '<div data-f="' + esc(g[2]) + '"><i class="cdot" style="background:' + g[1] + '"></i>' + g[3] + '<b>' + g[0] + '</b></div>'; }).join('') + '</div></div>';
+        var MSC = { DF1: '#2563eb', DF2: '#7c3aed', CF: '#059669' }, mss = ENUMS.milestone || [];
+        mss.forEach(function (m) { if (!MSC[m]) MSC[m] = msHsl(m, 45); });
+        var upc = live.filter(function (p) { return !p.actual && p.eta; }), etaItems = [];
+        function msSegs(set) { return mss.map(function (m) { return [set.filter(function (p) { return p.milestone === m; }).length, MSC[m] || '#64748b', m]; }); }
+        etaItems.push({ lab: 'Overdue', bad: true, qs: 'health=Overdue', segs: msSegs(upc.filter(function (p) { return p.eta < today(); })) });
+        var mon0 = monday(new Date());
+        for (var wi = 0; wi < 8; wi++) {
+            var wa = addDays(mon0, 7 * wi), wb = addDays(wa, 6), fa = iso(wa), fb = iso(wb);
+            etaItems.push({ lab: pad(wa.getDate()) + '/' + pad(wa.getMonth() + 1), title: 'ETA in the week of ' + fa, qs: 'from=' + (fa < today() ? today() : fa) + '&to=' + fb, segs: msSegs(upc.filter(function (p) { return p.eta >= fa && p.eta <= fb && p.eta >= today(); })) });
+        }
+        $('chEta').innerHTML = '<h3>Upcoming releases by ETA week</h3>' + miniCols(etaItems);
+        var chips = [['', 'All']].concat((ENUMS.milestone || []).map(function (t) { return [t, t]; }));
+        $('msChips').innerHTML = chips.map(function (c) {
+            var n = PLANS.filter(function (p) { return !c[0] || p.milestone === c[0]; }).length;
+            return '<button type="button" class="fchip' + (F.ms === c[0] ? ' on' : '') + '" data-ms="' + esc(c[0]) + '">' + esc(c[1]) + ' (' + n + ')</button>';
+        }).join('');
+        var teams = uniq([].concat.apply([], PLANS.map(function (p) { return (p.team || '').split(/\s*[,\/]\s*/); }))).sort(), sig = teams.join('|');
+        if ($('fTeam')._sig !== sig) { $('fTeam').innerHTML = '<option value="">All teams</option>' + teams.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join(''); $('fTeam')._sig = sig; $('fTeam').value = F.team; }
+        var from = pd($('tlFrom').value) || monday(new Date());
+        var rows = visible().sort(function (a, b) { var x = sortKey(a, SORT.k), y = sortKey(b, SORT.k); return (x < y ? -1 : x > y ? 1 : 0) * SORT.dir; });
+        var wkHead = '';
+        for (var i = 0; i < WEEKS; i++) { var d = addDays(from, 7 * i); wkHead += '<th class="wk" title="Week of ' + iso(d) + '">' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '</th>'; }
+        $('tbl').tHead.innerHTML = '<tr>' + COLS.map(function (c) {
+            return '<th data-k="' + c[0] + '">' + esc(c[1]) + (SORT.k === c[0] ? ' <span class="ar">' + (SORT.dir > 0 ? '▲' : '▼') + '</span>' : '') + thFilter(c[0]) + '</th>';
+        }).join('') + '<th></th>' + wkHead + '</tr>';
+        var ncf = Object.keys(CF).length; $('bClearCF').style.display = ncf ? '' : 'none'; $('bClearCF').textContent = 'Clear column filters (' + ncf + ')';
+        var ncol = COLS.length + 1 + WEEKS;
+        function planRow(p) {
+            var h = health(p), over = h === 'Overdue';
+            var r = '<tr class="plan" data-id="' + esc(p.id) + '">' +
+                '<td class="id">' + esc(p.id) + '</td>' +
+                '<td class="ip" title="' + esc(p.ip_id) + ' - click to show / hide the details">' + esc(p.ip_name || p.ip_id) + '</td>' +
+                '<td>' + esc(p.team) + '</td>' +
+                '<td><span class="badge ms-' + cls(p.milestone) + '"' + msStyle(p.milestone) + '>' + esc(p.milestone) + '</span></td>' +
+                '<td>' + esc(p.owner) + '</td>' +
+                '<td>' + esc(p.start || '-') + '</td>' +
+                '<td class="' + (over ? 'over' : '') + '">' + esc(p.eta || '-') + (over ? ' (' + (-daysTo(p.eta)) + ' d late)' : '') + '</td>' +
+                '<td>' + esc(p.actual || '-') + '</td>' +
+                '<td><span class="badge st-' + cls(p.status) + '">' + esc(p.status) + '</span></td>' +
+                '<td><span class="badge h-' + cls(h) + '">' + esc(h) + '</span></td>' +
+                '<td><span class="prog" title="' + (+p.progress || 0) + '%"><i style="width:' + (+p.progress || 0) + '%"></i></span> ' + (+p.progress || 0) + '%</td>' +
+                '<td>' + linksOf(p).map(linkHtml).join('') + otherLinks(p).map(extHtml).join('') + '</td>' +
+                '<td>' + (function () {
+                    var ts = tasksOf(p);
+                    return ts.length ? '<span class="badge" style="cursor:pointer;background:#e0f2fe;color:#075985" data-go="tasks" data-qs="ids=' + esc(encodeURIComponent(ts.map(function (t) { return t.id; }).join(','))) +
+                        '" title="' + esc(ts.map(function (t) { return t.id + ' ' + t.title; }).join('\n')) + '">' + ts.length + ' task' + (ts.length > 1 ? 's' : '') + '</span>' : '-';
+                })() + '</td>' +
+                '<td style="white-space:nowrap"><button class="btn sm" data-act="edit">Edit</button> <button class="btn sm danger" data-act="del">Remove</button> ' +
+                    '<button class="btn sm" data-act="task" title="Add a task for this IP and milestone">+ Task</button></td>' +
+                timeline(p, from) + '</tr>';
+            if (OPEN[p.id]) {
+                r += '<tr class="detail"><td colspan="' + ncol + '"><div class="dgrid">' +
+                    [['Exit criteria', p.exit], ['Notes', p.notes], ['IP ID', p.ip_id], ['Hierarchy', p.hier], ['Function leader', p.leader], ['Receptionist', p.receptionist],
+                     ['Reference', p.reference], ['Created', p.created], ['Last updated', p.updated]]
+                        .filter(function (x) { return x[1]; }).map(function (x) { return '<div><h4>' + x[0] + '</h4><div class="t">' + esc(x[1]) + '</div></div>'; }).join('') +
+                    '</div>' + (tasksOf(p).length ? '<div style="margin-top:10px"><h4 style="margin:0 0 4px;font-size:.7rem;text-transform:uppercase;color:var(--s500)">Tasks of this IP (My Tasks tab)</h4>' +
+                        tasksOf(p).map(function (t) { return '<div><a class="lk" data-go="tasks" data-qs="id=' + esc(encodeURIComponent(t.id)) + '" style="cursor:pointer">' + esc(t.id) + '</a> ' + esc(t.title) + ' <span class="hint">' + esc(t.status + (t.due ? ' - due ' + t.due : '')) + '</span></div>'; }).join('') + '</div>' : '') + '</td></tr>';
+            }
+            return r;
+        }
+        $('viewChips').innerHTML = [['hier', 'By hierarchy', groupKeys(rows, 'hier').length], ['team', 'By function team', groupKeys(rows, 'team').length], ['flat', 'Flat', rows.length]].map(function (v) {
+            return '<button type="button" class="fchip' + (VIEW === v[0] ? ' on' : '') + '" data-view="' + v[0] + '" title="' + (v[0] === 'flat' ? 'One list' : 'Group the entries (an entry with several values is listed in each group)') + '">' + v[1] + ' (' + v[2] + ')</button>';
+        }).join('');
+        $('grpBtns').style.display = VIEW === 'flat' ? 'none' : '';
+        var html = groupHtml(rows, planRow, function (p) { return groupKeysOf(p, VIEW); }, ncol, function (g) {
+            var rel = g.filter(function (p) { return health(p) === 'Released'; }).length, od = g.filter(function (p) { return health(p) === 'Overdue'; }).length;
+            var cnt = (ENUMS.milestone || []).map(function (m) { return m + ' ' + g.filter(function (p) { return p.milestone === m; }).length; }).join(' / ');
+            return g.length + ' entr' + (g.length > 1 ? 'ies' : 'y') + ' (' + cnt + ') &middot; ' + rel + ' released (' + Math.round(100 * rel / g.length) + '%)' + (od ? ' &middot; <span class="late">' + od + ' overdue</span>' : '');
+        });
+        $('tbl').tBodies[0].innerHTML = html || '<tr><td colspan="' + ncol + '" class="empty">' +
+            (PLANS.length ? 'No entry matches the filters.' : 'No release plan entry yet. Press "+ Milestones for IPs" to create DF1 / DF2 / CF for many IPs, or "+ Add entry".') + '</td></tr>';
+    }
+
+    // ---- form ----
+    function fillSelect(id, list) { $(id).innerHTML = list.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join(''); }
+    var FIELDS = ['ip_id', 'ip_name', 'hier', 'team', 'leader', 'receptionist', 'milestone', 'owner', 'status', 'start', 'eta', 'actual', 'progress', 'reference', 'exit', 'notes'];
+    function openForm(p) {
+        EDIT = p ? p.id : null;
+        $('dlgTitle').textContent = p ? 'Edit ' + p.id : 'Add release plan entry';
+        FIELDS.forEach(function (k) { $('f_' + k).value = p ? (p[k] == null ? '' : p[k]) : ''; });
+        if (!p) { $('f_status').value = 'Not started'; $('f_milestone').value = F.ms || ENUMS.milestone[0]; $('f_progress').value = 0; $('f_owner').value = ME; }
+        $('ipHint').textContent = ''; $('formErr').textContent = '';
+        $('modal').style.display = 'flex';
+        $('f_ip_id').focus();
+    }
+    function closeForm() { $('modal').style.display = 'none'; EDIT = null; }
+    function saveForm() {
+        var body = {};
+        FIELDS.forEach(function (k) { body[k] = $('f_' + k).value; });
+        if (!body.ip_id.trim() && !body.ip_name.trim()) { $('formErr').textContent = 'The IP is required.'; return; }
+        if (body.actual && $('f_status').value !== 'Released' && $('f_status').value !== 'Cancelled') $('f_status').value = body.status = 'Released';      // an actual date means released
+        if (!EDIT && PLANS.some(function (p) { return p.ip_id === body.ip_id && p.milestone === body.milestone && body.ip_id; }) &&
+            !confirm('There is already a ' + body.milestone + ' entry for ' + body.ip_id + '. Add another one?')) return;
+        $('bSave').disabled = true;
+        api('/api/plans', { action: EDIT ? 'update' : 'add', id: EDIT, plan: body }).then(function (j) {
+            var p = j.plan, i = PLANS.findIndex(function (x) { return x.id === p.id; });
+            if (i >= 0) PLANS[i] = p; else PLANS.push(p);
+            closeForm(); render(); refreshInfo(false); toast('Saved ' + p.id);
+        }).catch(function (e) { $('formErr').textContent = e.message; }).then(function () { $('bSave').disabled = false; });
+    }
+    function removePlan(id) {
+        if (!confirm('Remove release plan entry ' + id + '? This cannot be undone.')) return;
+        api('/api/plans', { action: 'delete', id: id }).then(function () {
+            PLANS = PLANS.filter(function (p) { return p.id !== id; }); render(); toast('Removed ' + id);
+        }).catch(function (e) { toast('Error: ' + e.message, 6000); });
+    }
+
+    // ---- several IPs at once ----
+    function manyHint() {
+        var v = $('m_ips').value, ms = matchIPs(v), h = $('m_hint');
+        if (!v.trim()) { h.textContent = ''; return; }
+        h.textContent = ms.length ? ms.length + ' module' + (ms.length > 1 ? 's' : '') + ' matched' : 'No module of the master list matches.';
+        h.className = 'hint ' + (ms.length ? 'ok' : 'no');
+    }
+    function saveMany() {
+        var ms = matchIPs($('m_ips').value), mss = (ENUMS.milestone || []).filter(function (m) { return $('m_chk_' + m).checked; });
+        if (!ms.length) { $('m_err').textContent = 'No module matches.'; return; }
+        if (!mss.length) { $('m_err').textContent = 'Select at least one milestone.'; return; }
+        var items = [];
+        ms.forEach(function (m) {
+            var f = ipFields([m]);
+            mss.forEach(function (k) {
+                if (PLANS.some(function (p) { return p.ip_id === m.name && p.milestone === k; })) return;
+                items.push({ ip_id: m.name, ip_name: f.ip_name, hier: f.hier, team: f.team, leader: f.leader, receptionist: f.receptionist, milestone: k,
+                             owner: $('m_owner').value.trim() || f.leader.split(',')[0].trim(), eta: $('m_eta_' + k).value, status: 'Not started', progress: 0 });
+            });
+        });
+        if (!items.length) { $('m_err').textContent = 'All these IPs already have the selected milestones.'; return; }
+        if (items.length > 300 && !confirm('Create ' + items.length + ' entries?')) return;
+        $('mSave').disabled = true; $('m_err').textContent = '';
+        api('/api/plans', { action: 'add_many', plans: items }).then(function (j) {
+            PLANS = PLANS.concat(j.plan.plans); $('modalMany').style.display = 'none'; render(); toast(j.plan.count + ' entries created.');
+        }).catch(function (e) { $('m_err').textContent = e.message; }).then(function () { $('mSave').disabled = false; });
+    }
+
+    // ---- CSV export of what is shown ----
+    function exportCsv() {
+        var cols = [['id', 'ID'], ['ip_id', 'IP ID'], ['ip_name', 'IP Name'], ['hier', 'Hierarchy'], ['team', 'Function Team'], ['leader', 'Function leader'], ['receptionist', 'Receptionist'],
+                    ['milestone', 'Milestone'], ['owner', 'Owner'], ['start', 'Start'], ['eta', 'ETA'], ['actual', 'Actual'], ['status', 'Status'], ['health', 'Health'],
+                    ['progress', 'Progress %'], ['reference', 'Reference'], ['exit', 'Exit criteria'], ['notes', 'Notes']];
+        function q(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+        var lines = [cols.map(function (c) { return q(c[1]); }).join(',')];
+        visible().forEach(function (p) { lines.push(cols.map(function (c) { return q(c[0] === 'health' ? health(p) : p[c[0]]); }).join(',')); });
+        var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'release_plan_' + today() + '.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+    }
+
+    // ---- start ----
+    var NEWMS = '__new_milestone__';
+    function buildMilestoneUi(select) {        // the milestone list can grow while the page is open: rebuild every place that shows it
+        var keep = {}, chk = {}, eta = {};
+        ENUMS.milestone.forEach(function (m) { var c = $('m_chk_' + m), e = $('m_eta_' + m); if (c) chk[m] = c.checked; if (e) eta[m] = e.value; });
+        var cur = $('f_milestone').value;
+        $('f_milestone').innerHTML = ENUMS.milestone.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '<option value="' + NEWMS + '">+ New milestone...</option>';
+        $('f_milestone').value = select || (cur && cur !== NEWMS ? cur : ENUMS.milestone[0]);
+        $('m_ms').innerHTML = ENUMS.milestone.map(function (m) { return '<label><input type="checkbox" id="m_chk_' + esc(m) + '"' + (chk[m] === false ? '' : ' checked') + '> ' + esc(m) + '</label>'; }).join('');
+        $('m_etas').innerHTML = ENUMS.milestone.map(function (m) { return '<label>ETA ' + esc(m) + '<input type="date" id="m_eta_' + esc(m) + '" value="' + esc(eta[m] || '') + '"></label>'; }).join('');
+    }
+    function newMilestone(then) {              // free style name; it is stored for everybody and can not be removed
+        var name = prompt('Name of the new milestone (any text, max 40 characters).\nIt will be available to everybody and cannot be removed afterwards:', '');
+        if (name == null || !name.trim()) return then(null);
+        api('/api/plans', { action: 'add_milestone', name: name }).then(function (j) {
+            ENUMS.milestone = j.plan.milestones; buildMilestoneUi(j.plan.name); render(); then(j.plan.name);
+        }).catch(function (e) { toast('Error: ' + e.message, 6000); then(null); });
+    }
+    function init() {
+        fillSelect('f_status', ENUMS.status);
+        buildMilestoneUi();
+        $('f_milestone').addEventListener('change', function () {
+            if (this.value === NEWMS) newMilestone(function (n) { if (!n) $('f_milestone').value = ENUMS.milestone[0]; });
+        });
+        $('mNew').addEventListener('click', function () { newMilestone(function (n) { if (n) $('m_chk_' + n).checked = true; }); });
+        $('fHealth').innerHTML = '<option value="">All health</option>' + ['Overdue', 'Due soon', 'On track', 'No date', 'Released', 'Cancelled'].map(function (x) { return '<option>' + x + '</option>'; }).join('');
+        $('ipList').innerHTML = IPS.slice(0, 5000).map(function (m) { return '<option value="' + esc(m.name) + '">'; }).join('');
+        $('tlFrom').value = iso(monday(new Date()));
+        $('who').textContent = ME ? '(' + ME + ')' : '';
+        filtersFromQuery();
+        render(); refreshInfo(false); fromQuery();
+    }
+    // filters given by a link (Overview tab, Tasks tab): ?ms= &team= &health= &q= &id= &all=1
+    function resetFilters() {                          // before a chart click applies its own filter
+        F = { ms: '', q: '', team: '', health: '', hide: true, hier: '', from: '', to: '' };
+        CF = {};
+        $('q').value = ''; $('fHide').checked = true; $('fHealth').value = ''; $('fTeam').value = ''; $('etaNote').style.display = 'none';
+    }
+    function chartFilter(qs) { resetFilters(); filtersFromQuery(qs); render(); }
+    document.addEventListener('click', function (e) { var f = e.target.closest('[data-f]'); if (f) chartFilter(f.getAttribute('data-f')); });
+    function filtersFromQuery(qs) {
+        var p = new URLSearchParams(qs === undefined ? location.search : qs);
+        if (p.get('add')) return;                       // ?add=1 opens the form instead (see fromQuery)
+        if ((ENUMS.milestone || []).indexOf(p.get('ms')) >= 0) F.ms = p.get('ms');
+        if (p.get('team')) { F.team = p.get('team'); VIEW = 'team'; }
+        if (p.get('hier')) { F.hier = p.get('hier'); VIEW = 'hier'; }
+        if (p.get('from') || p.get('to')) {              // ETA between two dates (week bars of the Overview)
+            F.from = p.get('from') || ''; F.to = p.get('to') || '';
+            $('etaNote').style.display = ''; $('etaNote').querySelector('b').textContent = (F.from || '...') + ' to ' + (F.to || '...');
+        }
+        if (p.get('health')) { F.health = p.get('health'); $('fHealth').value = F.health; }
+        if (p.get('all') || p.get('health') === 'Released' || p.get('health') === 'Cancelled' || p.get('id')) { F.hide = false; $('fHide').checked = false; }
+        var q = p.get('id') || p.get('q') || '';
+        if (q) { F.q = q; $('q').value = q; }
+        if (p.get('id')) OPEN[p.get('id')] = true;
+    }
+    // opened with ?add=1&ref=<ticket>&ip=<ids>&milestone=DF1 (a link from a ticket): the form is filled
+    function fromQuery() {
+        var p = new URLSearchParams(location.search);
+        if (!p.get('add')) return;
+        history.replaceState(null, '', location.pathname);
+        openForm(null);
+        if ((ENUMS.milestone || []).indexOf(p.get('milestone')) >= 0) $('f_milestone').value = p.get('milestone');
+        $('f_reference').value = (p.get('ref') || '').split(',').map(function (x) { x = x.trim(); return /^\d+$/.test(x) ? '#' + x : x; }).join(', ');
+        if (p.get('ip')) { $('f_ip_id').value = p.get('ip'); fillFromIP(); }
+    }
+    $('msChips').addEventListener('click', function (e) { var b = e.target.closest('[data-ms]'); if (b) { F.ms = b.getAttribute('data-ms'); render(); } });
+    $('viewChips').addEventListener('click', function (e) { var b = e.target.closest('[data-view]'); if (b) { VIEW = b.getAttribute('data-view'); render(); } });
+    $('bExpand').addEventListener('click', function () { groupKeys(visible(), VIEW).forEach(function (k) { COLLAPSED[VIEW + "|" + k] = false; }); render(); });
+    $('bCollapse').addEventListener('click', function () {
+        groupKeys(visible(), VIEW).forEach(function (k) { COLLAPSED[VIEW + '|' + k] = true; }); render();
+    });
+    $('tbl').tBodies[0].addEventListener('click', function (e) {
+        var g = e.target.closest('tr.grp'); if (!g) return;
+        var id = g.getAttribute('data-g'); COLLAPSED[id] = F.q ? !(COLLAPSED[id] === true) : (COLLAPSED[id] === false); render();
+    });
+    $('q').addEventListener('input', function () { F.q = this.value; render(); });
+    $('fTeam').addEventListener('change', function () { F.team = this.value; render(); });
+    $('fHealth').addEventListener('change', function () { F.health = this.value; render(); });
+    $('fHide').addEventListener('change', function () { F.hide = this.checked; render(); });
+    document.addEventListener('click', function (e) { var a = e.target.closest('[data-go]'); if (a) go(a.getAttribute('data-go'), a.getAttribute('data-qs')); });
+    $('tlFrom').addEventListener('change', render);
+    $('etaClear').addEventListener('click', function (e) { e.preventDefault(); F.from = F.to = ''; $('etaNote').style.display = 'none'; render(); });
+    $('bAdd').addEventListener('click', function () { openForm(null); });
+    $('bMany').addEventListener('click', function () { $('m_err').textContent = ''; $('m_hint').textContent = ''; $('modalMany').style.display = 'flex'; $('m_ips').focus(); });
+    $('mCancel').addEventListener('click', function () { $('modalMany').style.display = 'none'; });
+    $('mSave').addEventListener('click', saveMany);
+    $('m_ips').addEventListener('input', manyHint);
+    $('bCsv').addEventListener('click', exportCsv);
+    $('bRefresh').addEventListener('click', function () { refreshInfo(true); });
+    $('bCancel').addEventListener('click', closeForm);
+    $('bSave').addEventListener('click', saveForm);
+    $('f_ip_id').addEventListener('change', fillFromIP);
+    $('f_ip_id').addEventListener('input', function () { clearTimeout(this._h); this._h = setTimeout(fillFromIP, 400); });
+    $('modal').addEventListener('mousedown', function (e) { if (e.target === this) closeForm(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if (FPOP) { closeFilter(); return; } closeForm(); $('modalMany').style.display = 'none'; } });
+    $('bClearCF').addEventListener('click', function () { CF = {}; render(); });
+    $('tbl').tHead.addEventListener('click', function (e) {
+        var fl = e.target.closest('.fl'); if (fl) { openFilter(fl.getAttribute('data-fk'), fl.closest('th')); return; }       // the ▾ opens the value list, it does not sort
+        var th = e.target.closest('th'); if (!th || !th.getAttribute('data-k')) return;
+        var k = th.getAttribute('data-k'); SORT = { k: k, dir: SORT.k === k ? -SORT.dir : 1 }; render();
+    });
+    $('tbl').tBodies[0].addEventListener('click', function (e) {
+        var tr = e.target.closest('tr.plan'); if (!tr) return;
+        var id = tr.getAttribute('data-id'), p = PLANS.filter(function (x) { return x.id === id; })[0];
+        var act = e.target.getAttribute('data-act');
+        if (act === 'edit') openForm(p);
+        else if (act === 'del') removePlan(id);
+        else if (act === 'task') go('tasks', 'add=1&nodup=1&type=Action&ip=' + encodeURIComponent(p.ip_id || p.ip_name) + '&title=' + encodeURIComponent(p.milestone + ' release: ' + (p.ip_name || p.ip_id)) +
+                                    (p.reference ? '&ref=' + encodeURIComponent(p.reference.replace(/[\s;]+/g, ',')) : ''));
+        else if (e.target.closest('td.ip')) { OPEN[id] = !OPEN[id]; render(); }
+    });
+
+    $('tbl').tHead.innerHTML = '<tr><th>Loading...</th></tr>';
+    api('/api/plans').then(function (j) {
+        PLANS = j.plans || []; ENUMS = j.enums; CFG = j; ME = j.user;
+        return Promise.all([api('/api/ips').catch(function () { return { modules: [] }; }), api('/api/tasks').catch(function () { return { tasks: [] }; })]);
+    }).then(function (r) {
+        var ips = r[0]; TASKS = r[1].tasks || [];
+        IPS = ips.modules || [];
+        buildTaskIps();
+        if (ips.note) { var b = $('banner'); b.textContent = ips.note; b.style.display = 'block'; }
+        init();
+    }).catch(function (e) {
+        var b = $('banner'); b.className = 'banner err'; b.style.display = 'block';
+        b.textContent = 'Cannot load the release plan (' + e.message + '). Start the dashboard server (run_dashboard_server.csh) and open this page from its address, for example http://<host>:8765/Release_Plan.html - it cannot work when opened as a file.';
+        $('tbl').tHead.innerHTML = '';
+    });
+})();
+</script>
+</body>
+</html>

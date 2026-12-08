@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview</title>
+<!-- Overview tab of My Work (My_Work.html): release progress, milestones (DF1 / DF2 / CF), upcoming releases per week, tasks and
+     what needs attention. Every number, bar and row is a link that opens the matching filtered list in the Tasks or Release plan tab.
+     Needs redmine_dashboard_server.py (open My_Work.html through it). -->
+<style>
+    :root { --primary:#2563eb; --primary-light:#eff6ff; --s50:#f8fafc; --s100:#f1f5f9; --s200:#e2e8f0; --s300:#cbd5e1; --s400:#94a3b8; --s500:#64748b; --s700:#334155; --s800:#1e293b;
+            --red:#e11d48; --green:#059669; --amber:#d97706;
+            --df1:#2563eb; --df2:#7c3aed; --cf:#059669;                       /* one colour per milestone, used everywhere */
+            --h-rel:#10b981; --h-on:#38bdf8; --h-soon:#f59e0b; --h-over:#f43f5e; --h-none:#cbd5e1; }   /* health colours */
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; background:#eef2f7; color:var(--s800); font-size:14px; }
+    .top { display:flex; align-items:center; gap:24px; padding:12px 24px; background:var(--s800); color:#fff; }
+    .top h1 { margin:0; font-size:1.15rem; } .top nav { display:flex; gap:6px; margin-left:auto; }
+    .top nav a { color:#cbd5e1; text-decoration:none; padding:7px 14px; border-radius:8px; font-weight:600; font-size:.9rem; }
+    body.embed .top { display:none; }
+    main { padding:18px 24px 44px; max-width:1560px; margin:0 auto; }
+    .banner { margin:14px 24px 0; padding:12px 16px; border-radius:10px; background:#ffe4e6; color:#9f1239; font-weight:600; }
+    [data-go] { cursor:pointer; }
+    .card { background:#fff; border-radius:16px; padding:16px 18px; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.05); }
+    .card > h2 { margin:0 0 12px; font-size:.74rem; text-transform:uppercase; letter-spacing:.09em; color:var(--s500); display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+    .card > h2 a { font-size:.76rem; text-transform:none; letter-spacing:0; color:var(--primary); font-weight:700; }
+    .sub { color:var(--s500); font-size:.8rem; margin:-6px 0 12px; }
+    .hero { display:grid; grid-template-columns:minmax(250px, 300px) minmax(480px, 1fr) minmax(250px, 300px); gap:16px; margin-bottom:14px; }
+    @media (max-width: 1100px) { .hero { grid-template-columns:1fr; } }
+    /* donut cards */
+    .donut { display:flex; gap:16px; align-items:center; }
+    .donut svg { flex:none; }
+    .leg { display:grid; gap:5px; font-size:.82rem; flex:1; }
+    .leg > div { display:flex; align-items:center; gap:7px; padding:2px 6px; border-radius:6px; }
+    .leg > div:hover { background:var(--s100); }
+    .leg b { margin-left:auto; padding-left:8px; }
+    .dot { width:10px; height:10px; border-radius:3px; flex:none; }
+    .mini { display:flex; justify-content:space-between; margin-top:14px; padding-top:12px; border-top:1px solid var(--s100); font-size:.8rem; color:var(--s500); }
+    .mini b { display:block; font-size:1.25rem; color:var(--s800); }
+    .mini .bad b { color:var(--red); } .mini .warn b { color:var(--amber); }
+    /* milestone cards */
+    .ms3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
+    @media (max-width: 800px) { .ms3 { grid-template-columns:1fr; } }
+    .ms { border:1px solid var(--s200); border-radius:14px; overflow:hidden; background:#fff; }
+    .ms:hover { box-shadow:0 4px 16px rgba(15,23,42,.12); }
+    .ms .hd { padding:9px 14px; color:#fff; font-weight:800; display:flex; justify-content:space-between; align-items:center; letter-spacing:.04em; }
+    .ms .hd small { font-weight:600; opacity:.9; letter-spacing:0; }
+    .ms.DF1 .hd { background:var(--df1); } .ms.DF2 .hd { background:var(--df2); } .ms.CF .hd { background:var(--cf); }
+    .ms .bd { padding:12px 14px 14px; }
+    .ms .big { display:flex; align-items:baseline; gap:8px; }
+    .ms .big span { font-size:2.1rem; font-weight:800; line-height:1; }
+    .ms.DF1 .big span { color:var(--df1); } .ms.DF2 .big span { color:var(--df2); } .ms.CF .big span { color:var(--cf); }
+    .ms .big em { color:var(--s500); font-style:normal; font-size:.78rem; }
+    .stack { display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--s100); margin:10px 0 8px; }
+    .stack i { display:block; height:100%; }
+    .chips { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:.74rem; color:var(--s700); }
+    .chips span { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border-radius:999px; background:var(--s50); }
+    .chips span:hover { background:var(--s100); }
+    .nxt { margin-top:10px; font-size:.78rem; color:var(--s500); }
+    .nxt b { color:var(--s800); }
+    .gap { padding:11px 18px; border-radius:12px; background:#fef3c7; color:#92400e; font-weight:600; margin-bottom:14px; }
+    .gap.ok { background:#d1fae5; color:#047857; }
+    .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(480px, 1fr)); gap:16px; margin-bottom:16px; }
+    /* weekly forecast */
+    .weeks { display:flex; gap:6px; align-items:flex-end; height:190px; padding-top:6px; }
+    .wk { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:stretch; height:100%; min-width:0; border-radius:8px; padding:0 2px; }
+    .wk:hover { background:var(--s50); }
+    .wk .n { text-align:center; font-weight:800; font-size:.82rem; height:18px; }
+    .wk .col { display:flex; flex-direction:column-reverse; border-radius:6px 6px 0 0; overflow:hidden; }
+    .wk .col i { display:block; }
+    .wk .lab { text-align:center; font-size:.66rem; color:var(--s500); margin-top:5px; white-space:nowrap; }
+    .wk.over .n, .wk.over .lab { color:var(--red); font-weight:800; }
+    .wk.now .lab { color:var(--primary); font-weight:800; }
+    .legend2 { display:flex; gap:14px; margin-top:10px; font-size:.76rem; color:var(--s500); flex-wrap:wrap; }
+    .legend2 .dot { display:inline-block; vertical-align:middle; margin-right:4px; }
+    /* task bars */
+    .brow { display:grid; grid-template-columns:130px 1fr 34px; gap:10px; align-items:center; margin:6px 0; font-size:.85rem; padding:3px 6px; border-radius:8px; }
+    .brow:hover { background:var(--s50); }
+    .brow .t { height:14px; background:var(--s100); border-radius:7px; overflow:hidden; display:flex; }
+    .brow .t i { display:block; height:100%; }
+    .brow .v { text-align:right; font-weight:800; }
+    /* ---- chart look (amCharts style): tooltip, entry animation, hover effects, gradient columns ---- */
+    #tip { position:fixed; z-index:100; pointer-events:none; display:none; max-width:280px; background:rgba(15,23,42,.95); color:#fff; border-radius:10px; padding:9px 13px; font-size:.78rem; box-shadow:0 10px 28px rgba(0,0,0,.3); }
+    #tip b { display:block; margin-bottom:4px; font-size:.82rem; }
+    #tip .r { display:flex; align-items:center; gap:7px; margin-top:3px; }
+    #tip .r i { width:9px; height:9px; border-radius:50%; flex:none; }
+    #tip .r span:last-child { margin-left:auto; padding-left:14px; font-weight:800; }
+    #tip .r.sum { border-top:1px solid rgba(255,255,255,.2); margin-top:6px; padding-top:5px; }
+    @keyframes growY { from { transform:scaleY(0); } to { transform:scaleY(1); } }
+    @keyframes growX { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+    @keyframes reveal { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0 0 0 0); } }
+    @keyframes donutIn { from { stroke-dasharray:0 var(--c); } to { stroke-dasharray:var(--d) var(--c); } }
+    @keyframes lineIn { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+    .anim .wk .col i { transform-origin:bottom; animation:growY .8s cubic-bezier(.2,.8,.2,1) both; }
+    .anim .stack i { transform-origin:left; animation:growX .9s cubic-bezier(.2,.8,.2,1) both; }
+    .anim .pb i { transform-origin:left; animation:growX 1s cubic-bezier(.2,.8,.2,1) both; }
+    .anim svg .sl { animation:donutIn 1s cubic-bezier(.3,.7,.2,1) both; }
+    .anim svg .plot { animation:reveal 1.1s ease-out both; }
+    .anim svg .ln { animation:lineIn 1.4s ease-out .2s both; }
+    @media (prefers-reduced-motion: reduce) { .anim *, .anim svg * { animation:none !important; } }
+    svg .sl { transition:stroke-width .18s ease, opacity .18s ease; }
+    svg .sl:hover { stroke-width:20; }
+    .donut:hover svg .sl:not(:hover) { opacity:.55; }
+    .wk .col { box-shadow:0 2px 6px rgba(15,23,42,.12); margin:0 14%; border-radius:7px 7px 0 0; }
+    .wk .col i { background-image:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,0) 70%); }
+    .wk:hover .col { filter:brightness(1.08); }
+    .stack i { background-image:linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0)); transition:filter .15s; }
+    .stack i:hover { filter:brightness(1.12); }
+    .hv .cl, .hv .bu { opacity:0; transition:opacity .12s; }
+    .hv:hover .cl, .hv:hover .bu { opacity:1; }
+    .lg { cursor:pointer; user-select:none; transition:opacity .15s; }
+    .lg.off { opacity:.4; text-decoration:line-through; }
+    .vsw { margin-left:10px; text-transform:none; letter-spacing:0; }
+    .vbtn { border:1px solid var(--s200); background:var(--s50); color:var(--s700); border-radius:999px; padding:3px 12px; cursor:pointer; font-weight:700; font-size:.76rem; margin-right:4px; }
+    .vbtn.on { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .weeks.st .wk .lab { white-space:normal; line-height:1.15; min-height:26px; }
+    /* team table */
+    .tblw { overflow:auto; }
+    table { width:100%; border-collapse:separate; border-spacing:0; }
+    th { padding:9px 10px; font-size:.7rem; text-transform:uppercase; letter-spacing:.06em; text-align:center; white-space:nowrap; color:#fff; background:var(--s700); }
+    th.l, td.l { text-align:left; }
+    th.m-DF1 { background:var(--df1); } th.m-DF2 { background:var(--df2); } th.m-CF { background:var(--cf); }
+    td { padding:9px 10px; border-bottom:1px solid var(--s100); text-align:center; vertical-align:middle; }
+    td.l { font-weight:700; }
+    td[data-go]:hover, tr.tm:hover td.l { background:var(--primary-light); }
+    tr.total td { font-weight:800; background:var(--s50); border-top:2px solid var(--s200); }
+    .pb { height:9px; background:var(--s100); border-radius:5px; overflow:hidden; position:relative; min-width:90px; }
+    .pb i { position:absolute; left:0; top:0; height:100%; }
+    .pbl { font-size:.74rem; color:var(--s700); margin-top:3px; white-space:nowrap; }
+    .pbl em { color:var(--red); font-style:normal; font-weight:700; margin-left:6px; cursor:pointer; }
+    .pct { display:inline-block; min-width:50px; padding:3px 9px; border-radius:999px; font-weight:800; font-size:.8rem; background:var(--s100); }
+    .pct.hi { background:#d1fae5; color:#047857; } .pct.mid { background:#fef3c7; color:#92400e; } .pct.lo { background:#ffe4e6; color:#9f1239; }
+    td.bad { color:var(--red); font-weight:800; }
+    /* attention lists */
+    .att { display:grid; grid-template-columns:auto 1fr auto; gap:2px 12px; padding:10px 12px; border-radius:10px; margin-bottom:7px; background:var(--s50); border-left:4px solid var(--amber); }
+    .att.crit { border-left-color:var(--red); } .att:hover { background:var(--primary-light); }
+    .att .m { color:var(--s500); font-size:.8rem; grid-column:2 / 4; }
+    .late { color:var(--red); font-weight:800; } .soon { color:var(--amber); font-weight:800; } .okc { color:var(--green); font-weight:700; }
+    .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.7rem; font-weight:800; color:#fff; letter-spacing:.03em; }
+    .b-DF1 { background:var(--df1); } .b-DF2 { background:var(--df2); } .b-CF { background:var(--cf); }
+    .none { color:var(--s500); padding:8px 4px; }
+</style>
+</head>
+<body>
+<header class="top">
+    <h1>Overview</h1>
+    <nav><a href="Summary.html">Ticket dashboard</a><a href="My_Work.html#overview">My Work</a></nav>
+</header>
+<div id="banner" class="banner" style="display:none"></div>
+<main id="main" style="display:none">
+    <div class="hero">
+        <div class="card"><h2>Release progress <a data-go="plan" data-qs="all=1">Release plan &rsaquo;</a></h2><div id="heroRel"></div></div>
+        <div class="card"><h2>Milestones <span style="font-weight:600;text-transform:none;letter-spacing:0">released / total entries - click a card to open it</span></h2><div class="ms3" id="msCards"></div></div>
+        <div class="card"><h2>Tasks <a data-go="tasks" data-qs="">Task list &rsaquo;</a></h2><div id="heroTask"></div></div>
+    </div>
+    <div class="gap" id="gap"></div>
+
+    <div class="grid2">
+        <div class="card"><h2>Upcoming releases per week <span style="font-weight:600;text-transform:none;letter-spacing:0">not released yet, by ETA</span></h2><div class="weeks" id="weeks"></div>
+            <div class="legend2"><span><i class="dot" style="background:var(--df1)"></i>DF1</span><span><i class="dot" style="background:var(--df2)"></i>DF2</span><span><i class="dot" style="background:var(--cf)"></i>CF</span></div></div>
+        <div class="card"><h2>Open tasks per week <span style="font-weight:600;text-transform:none;letter-spacing:0">open at week end by type, red line = overdue, estimated from created / last-update dates; click the legend to hide a type</span></h2><div id="byStatus"></div><div class="legend2" id="lgType"></div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px"><h2><span id="grpTitle">Release plan by function team</span> <span class="vsw" id="grpSw"></span></h2>
+        <div class="sub">Each bar = released (dark) and planned with an ETA (light) out of the IPs of the group &bull; red "no ETA" = milestones without a target date &bull; click a bar, a team or a number</div>
+        <div class="tblw"><table id="teamTbl"></table></div></div>
+
+    <div class="grid2">
+        <div class="card"><h2>Tasks needing attention <a data-go="tasks" data-qs="overdue=1">All overdue &rsaquo;</a></h2><div class="sub" id="taSub"></div><div id="ta"></div></div>
+        <div class="card"><h2>Releases needing attention <a data-go="plan" data-qs="health=Overdue">All overdue &rsaquo;</a></h2><div class="sub" id="raSub"></div><div id="ra"></div></div>
+    </div>
+</main>
+
+<div id="tip"></div>
+<script>
+(function () {
+    'use strict';
+    var EMBED = window.self !== window.top;
+    if (EMBED) document.body.classList.add('embed');
+    var HDR = { 'X-Requested-By': 'dashboard' };
+    var TASKS = [], PLANS = [], MS = ['DF1', 'DF2', 'CF'], INFO = {}, SITES = {}, ME = '';
+    var DONE = ['Closed', 'Resolved', 'Cancelled'], LINKED = ['Bug', 'SCR', 'Redmine'];
+    var MS_COL = { DF1: '#2563eb', DF2: '#7c3aed', CF: '#059669' };
+    var H_COL = { 'Released': '#10b981', 'On track': '#38bdf8', 'Due soon': '#f59e0b', 'Overdue': '#f43f5e', 'No date': '#cbd5e1' };
+    var H_LAB = { 'Released': 'Released', 'On track': 'On track', 'Due soon': 'Due in 14 days', 'Overdue': 'Overdue', 'No date': 'No ETA' };
+    var H_ORD = ['Released', 'On track', 'Due soon', 'Overdue', 'No date'];
+    var TYPE_COL = { Bug: '#e11d48', SCR: '#0284c7', Requirement: '#7c3aed', Action: '#059669', Redmine: '#d97706' };
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function enc(s) { return encodeURIComponent(s); }
+    function pad(n) { return ('0' + n).slice(-2); }
+    function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function today() { return iso(new Date()); }
+    function pd(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+    function addDays(d, n) { var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
+    function monday(d) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+    function daysTo(s) { var d = pd(s), t = pd(today()); return d ? Math.round((d - t) / 86400000) : null; }
+    function uniq(a) { var o = []; a.forEach(function (x) { if (x && o.indexOf(x) < 0) o.push(x); }); return o; }
+    function pct(n, d) { return d ? Math.round(100 * n / d) : 0; }
+    function api(path) {
+        return fetch(path, { headers: HDR }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+    }
+    function go(tab, qs) {            // open the Tasks / Release plan tab with a filter
+        if (EMBED) parent.postMessage({ go: tab, qs: qs || '' }, location.origin);
+        else location.href = 'My_Work.html#' + tab + (qs ? '?' + qs : '');
+    }
+    function L(tab, qs) { return ' data-go="' + tab + '" data-qs="' + esc(qs) + '"'; }
+
+    // ---- task status / due date from the linked tickets (same rules as the Tasks tab) ----
+    function linksOf(t) {
+        var txt = [t.reference, t.title, t.description].join(' '), out = [], m;
+        var re1 = /\/issues\/(\d+)|#(\d{3,8})\b/g, re2 = /\b([A-Z][A-Z0-9_]+-\d+)\b/g, rs = /(https?:\/\/[^\s,;]+?)\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)/g;
+        while ((m = re1.exec(txt))) { var id = m[1] || m[2]; if (out.indexOf(id) < 0) out.push(id); }
+        while ((m = re2.exec(txt))) { if (out.indexOf(m[1]) < 0) out.push(m[1]); }
+        while ((m = rs.exec(txt))) { SITES[m[2]] = m[1]; if (out.indexOf(m[2]) < 0) out.push(m[2]); }
+        String(t.reference || '').split(/[\s,;]+/).forEach(function (w) { if (/^\d{3,8}$/.test(w) && out.indexOf(w) < 0) out.push(w); });
+        return out.slice(0, 6);
+    }
+    function liveInfos(t) { return LINKED.indexOf(t.type) < 0 ? [] : linksOf(t).map(function (id) { return INFO[id]; }).filter(function (i) { return i && !i.error && i.status; }); }
+    function tk(t) {
+        var infos = liveInfos(t); if (!infos.length) return null;
+        var open = infos.filter(function (i) { return !i.closed; });
+        return open.length ? { closed: false, status: open[0].status } : { closed: true, status: infos[0].status };
+    }
+    function effStatus(t) { var k = tk(t); return k ? k.status : t.status; }
+    function tDone(t) { var k = tk(t); return k ? k.closed : DONE.indexOf(t.status) >= 0; }
+    function effDue(t) {
+        var infos = liveInfos(t).filter(function (i) { return i.due; });
+        if (!infos.length) return t.due || '';
+        var open = infos.filter(function (i) { return !i.closed; });
+        return (open.length ? open : infos).map(function (i) { return i.due; }).sort()[0];
+    }
+    function tOver(t) { var d = effDue(t); return !tDone(t) && d && d < today(); }
+    function effPriority(t) { return t.priority || (liveInfos(t).map(function (i) { return i.priority; }).filter(Boolean)[0] || ''); }
+
+    function health(p) {
+        if (p.status === 'Cancelled') return 'Cancelled';
+        if (p.actual) return 'Released';
+        if (!p.eta) return 'No date';
+        var d = daysTo(p.eta);
+        return d < 0 ? 'Overdue' : d <= 14 ? 'Due soon' : 'On track';
+    }
+    function ipKey(p) { return p.ip_id || p.ip_name; }
+    var HIDE = {};               // task types hidden in the open-tasks chart (legend click)
+    var GROUP = 'team';          // the team table is grouped by function team ('team') or by hierarchy ('hier')
+    function teamsOf(p) { var t = uniq((p[GROUP] || '').split(/\s*[,\/]\s*/)); return t.length ? t : [GROUP === 'hier' ? '(no hierarchy)' : '(no team)']; }
+
+    // donut with several segments: segs = [[value, colour, qs], ...]; centre text = big label + small caption
+    function tipRow(color, label, val) { return '<div class="r"><i style="background:' + color + '"></i><span>' + esc(label) + '</span><span>' + val + '</span></div>'; }
+    function donut(segs, total, size, big, cap) {          // segs: [value, colour, qs, tab, label]; hover = tooltip + the slice grows, the others fade
+        var r = size / 2 - 12, c = 2 * Math.PI * r, cx = size / 2, acc = 0;
+        var s = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '"><circle cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="none" stroke="#eef2f7" stroke-width="16"/>';
+        segs.forEach(function (g) {
+            if (!g[0] || !total) return;
+            var len = c * g[0] / total, d = Math.max(0, len - 2.5);
+            s += '<circle class="sl"' + (g[2] !== undefined ? L(g[3] || 'plan', g[2]) : '') + ' data-tip="' + esc((g[4] ? '<b>' + esc(g[4]) + '</b>' : '') + tipRow(g[1], g[0] + ' of ' + total, Math.round(100 * g[0] / total) + '%')) +
+                '" cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="none" stroke="' + g[1] + '" stroke-width="16" style="--d:' + d + ';--c:' + c + (g[2] !== undefined ? ';cursor:pointer' : '') + '" stroke-dasharray="' + d + ' ' + (c - d) +
+                '" stroke-dashoffset="' + (-acc - 1.25) + '" transform="rotate(-90 ' + cx + ' ' + cx + ')"></circle>';
+            acc += len;
+        });
+        return s + '<text x="' + cx + '" y="' + (cx + 2) + '" text-anchor="middle" font-size="' + Math.round(size / 5) + '" font-weight="800" fill="#1e293b">' + big + '</text>' +
+            '<text x="' + cx + '" y="' + (cx + Math.round(size / 8) + 6) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#64748b" letter-spacing="1">' + cap + '</text></svg>';
+    }
+    function stack(segs, total) {      // [[value, colour, qs], ...]
+        return '<div class="stack">' + segs.map(function (g) {
+            return g[0] ? '<i' + L('plan', g[2]) + ' data-tip="' + esc((g[3] ? '<b>' + esc(g[3]) + '</b>' : '') + tipRow(g[1], g[0] + ' of ' + total, Math.round(100 * g[0] / (total || 1)) + '%')) +
+                '" style="width:' + (100 * g[0] / (total || 1)) + '%;background-color:' + g[1] + '"></i>' : '';
+        }).join('') + '</div>';
+    }
+    function pctClass(v) { return v >= 80 ? 'hi' : v >= 40 ? 'mid' : 'lo'; }
+
+    function render() {
+        var open = TASKS.filter(function (t) { return !tDone(t); }), over = TASKS.filter(tOver);
+        var crit = open.filter(function (t) { return effPriority(t) === 'Critical'; });
+        var live = PLANS.filter(function (p) { return p.status !== 'Cancelled'; });
+        var H = function (set, h) { return set.filter(function (p) { return health(p) === h; }).length; };
+
+        // 1) overall release progress: donut by health + plan %
+        var rel = H(live, 'Released'), planned = live.filter(function (p) { return p.eta || p.actual; }).length;
+        var qh = function (h) { return 'health=' + enc(h) + (h === 'Released' ? '&all=1' : ''); };
+        $('heroRel').innerHTML = live.length ? '<div class="donut">' + donut(H_ORD.map(function (h) { return [H(live, h), H_COL[h], qh(h), 'plan', H_LAB[h]]; }), live.length, 132, pct(rel, live.length) + '%', 'RELEASED') +
+            '<div class="leg">' + H_ORD.map(function (h) { return '<div' + L('plan', qh(h)) + '><i class="dot" style="background:' + H_COL[h] + '"></i>' + H_LAB[h] + '<b>' + H(live, h) + '</b></div>'; }).join('') + '</div></div>' +
+            '<div class="mini"><div><b>' + live.length + '</b>entries</div><div><b>' + uniq(live.map(ipKey)).length + '</b>IPs</div><div><b>' + pct(planned, live.length) + '%</b>have an ETA</div></div>'
+            : '<div class="none">No release plan entries yet.<br>Open the Release plan tab and use "+ Milestones for IPs".</div>';
+
+        // 2) one card per milestone
+        $('msCards').innerHTML = MS.map(function (m) {
+            var of = live.filter(function (p) { return p.milestone === m; }), n = of.length, r = H(of, 'Released');
+            var nextP = of.filter(function (p) { return !p.actual && p.eta; }).sort(function (a, b) { return a.eta.localeCompare(b.eta); })[0];
+            var q = function (h) { return 'ms=' + enc(m) + '&' + qh(h); };
+            return '<div class="ms ' + m.replace(/[^A-Za-z0-9]/g, '') + '"><div class="hd"' + L('plan', 'ms=' + enc(m) + '&all=1') + ' style="background:' + MS_COL[m] + '"><span>' + esc(m) + '</span><small>' + n + ' entries</small></div><div class="bd">' +
+                '<div class="big"' + L('plan', 'ms=' + enc(m) + '&all=1') + '><span style="color:' + MS_COL[m] + '">' + pct(r, n) + '%</span><em>released (' + r + ' / ' + n + ')</em></div>' +
+                stack(H_ORD.map(function (h) { return [H(of, h), H_COL[h], q(h), m + ' - ' + H_LAB[h]]; }), n) +
+                '<div class="chips">' + H_ORD.filter(function (h) { return H(of, h); }).map(function (h) { return '<span' + L('plan', q(h)) + '><i class="dot" style="background:' + H_COL[h] + '"></i>' + H(of, h) + ' ' + H_LAB[h] + '</span>'; }).join('') + '</div>' +
+                '<div class="nxt">' + (nextP ? 'Next ETA <b>' + esc(nextP.eta) + '</b> &middot; ' + esc(nextP.ip_name || nextP.ip_id) : (n ? 'No upcoming ETA' : 'No entries')) + '</div></div></div>';
+        }).join('');
+
+        // 3) tasks: donut open / closed
+        var done = TASKS.length - open.length, blocked = TASKS.filter(function (t) { return t.status === 'Blocked'; }).length;
+        $('heroTask').innerHTML = TASKS.length ? '<div class="donut">' + donut([[done, '#10b981', 'show=all&status=Closed', 'tasks', 'Closed'], [open.length - over.length, '#38bdf8', '', 'tasks', 'Open, not overdue'], [over.length, '#f43f5e', 'overdue=1', 'tasks', 'Overdue']], TASKS.length, 132, open.length, 'OPEN') +
+            '<div class="leg"><div' + L('tasks', 'show=all') + '><i class="dot" style="background:#94a3b8"></i>Total<b>' + TASKS.length + '</b></div>' +
+            '<div' + L('tasks', '') + '><i class="dot" style="background:#38bdf8"></i>Open<b>' + open.length + '</b></div>' +
+            '<div' + L('tasks', 'overdue=1') + '><i class="dot" style="background:#f43f5e"></i>Overdue<b>' + over.length + '</b></div>' +
+            '<div' + L('tasks', 'show=all&status=Closed') + '><i class="dot" style="background:#10b981"></i>Closed<b>' + done + '</b></div></div></div>' +
+            '<div class="mini"><div class="warn"' + L('tasks', 'critical=1') + '><b>' + crit.length + '</b>critical open</div><div class="bad"' + L('tasks', 'status=Blocked') + '><b>' + blocked + '</b>blocked</div><div><b>' + pct(done, TASKS.length) + '%</b>closed</div></div>'
+            : '<div class="none">No tasks yet.</div>';
+
+        // planning gap
+        var noEta = live.filter(function (p) { return !p.eta && !p.actual; });
+        var per = MS.map(function (m) { return m + ' ' + pct(live.filter(function (p) { return p.milestone === m && (p.eta || p.actual); }).length, live.filter(function (p) { return p.milestone === m; }).length) + '% planned'; }).join(' &middot; ');
+        var g = $('gap');
+        g.className = 'gap' + (noEta.length || !live.length ? '' : ' ok');
+        g.innerHTML = !live.length ? 'No release plan entries yet.' : (noEta.length ? '<b>' + noEta.length + '</b> release milestones have no target date. ' : 'Every milestone has a target date. ') + per;
+        if (noEta.length) { g.setAttribute('data-go', 'plan'); g.setAttribute('data-qs', 'health=No date'); } else g.removeAttribute('data-go');
+
+        // upcoming releases per week (13 weeks) stacked by milestone; first column = overdue, last = later
+        var w0 = monday(new Date()), wk = [], upc = live.filter(function (p) { return !p.actual && p.eta; });
+        wk.push({ lab: 'Overdue', cls: 'over', qs: 'health=Overdue', set: upc.filter(function (p) { return p.eta < today(); }) });
+        for (var i = 0; i < 13; i++) {
+            var a = addDays(w0, 7 * i), b = addDays(a, 6), fa = iso(a), fb = iso(b);
+            wk.push({ lab: pad(a.getDate()) + '/' + pad(a.getMonth() + 1), cls: i === 0 ? 'now' : '', qs: 'from=' + fa + '&to=' + fb, set: upc.filter(function (p) { return p.eta >= fa && p.eta <= fb && p.eta >= today(); }) });
+        }
+        var lastDay = iso(addDays(w0, 91));
+        wk.push({ lab: 'Later', cls: '', qs: 'from=' + lastDay, set: upc.filter(function (p) { return p.eta >= lastDay; }) });
+        var mx = Math.max.apply(null, wk.map(function (x) { return x.set.length; }).concat([1]));
+        $('weeks').innerHTML = upc.length ? wk.map(function (x) {
+            var h = Math.round(140 * x.set.length / mx);
+            var tip = '<b>' + (x.lab === 'Overdue' ? 'Overdue releases' : x.lab === 'Later' ? 'Later than 13 weeks' : 'Week of ' + x.lab) + '</b>' +
+                MS.map(function (m) { var c = x.set.filter(function (p) { return p.milestone === m; }).length; return c ? tipRow(MS_COL[m], m, c) : ''; }).join('') +
+                '<div class="r sum"><span>Total</span><span>' + x.set.length + '</span></div>' + (x.set.length ? '<div class="r"><span style="opacity:.7">click to list them</span></div>' : '');
+            return '<div class="wk ' + x.cls + '"' + (x.set.length ? L('plan', x.qs) + ' data-tip="' + esc(tip) + '"' : '') + '><div class="n">' + (x.set.length || '') + '</div>' +
+                '<div class="col" style="height:' + h + 'px">' + MS.map(function (m) { var c = x.set.filter(function (p) { return p.milestone === m; }).length; return c ? '<i style="height:' + (100 * c / x.set.length) + '%;background-color:' + MS_COL[m] + '"></i>' : ''; }).join('') + '</div>' +
+                '<div class="lab">' + x.lab + '</div></div>';
+        }).join('') : '<div class="none">Nothing planned yet (no ETA entered).</div>';
+
+        // tasks by status (stacked by type)
+        var types = uniq(TASKS.map(function (t) { return t.type; }));
+        var sts = uniq(TASKS.map(effStatus)).sort(function (a, b) { return TASKS.filter(function (t) { return effStatus(t) === b; }).length - TASKS.filter(function (t) { return effStatus(t) === a; }).length; });
+        // open tasks per week (last 13 weeks): bars = open tasks at the end of the week, stacked by type; red line = of those, overdue.
+        // The history is not stored: a task is open from its created date until its last update when it is closed (ticket update for linked tasks).
+        function doneAt(t) {
+            if (!tDone(t)) return '';
+            var u = liveInfos(t).map(function (i) { return String(i.updated || '').slice(0, 10); }).filter(Boolean).sort().pop();
+            return u || String(t.updated || '').slice(0, 10) || '0000-00-00';
+        }
+        var openPts = [];
+        for (var wi = 12; wi >= 0; wi--) {
+            var ws = addDays(w0, -7 * wi), we = wi === 0 ? today() : iso(addDays(ws, 6));
+            var op = TASKS.filter(function (t) {
+                var cr = String(t.created || t.raised || '').slice(0, 10);
+                if (!cr || cr > we) return false;
+                var d = doneAt(t); return !d || d > we;
+            });
+            openPts.push({ lab: pad(ws.getDate()) + '/' + pad(ws.getMonth() + 1), set: op, od: op.filter(function (t) { var d = effDue(t); return d && d < we; }).length });
+        }
+        // amCharts-style stacked smooth area chart: one gradient layer per task type (click a legend entry to hide / show it),
+        // a red line with bullets for the overdue tasks, a hover cursor with a tooltip per week
+        var vis = types.filter(function (ty) { return !HIDE[ty]; });
+        var W = 620, HH = 236, pl = 34, pr = 12, pt = 14, pb = 28, n = openPts.length, stp = (W - pl - pr) / Math.max(1, n - 1);
+        var cnt = openPts.map(function (p) { var o = {}; types.forEach(function (ty) { o[ty] = p.set.filter(function (t) { return t.type === ty; }).length; }); return o; });
+        var tot = cnt.map(function (o) { return vis.reduce(function (a, ty) { return a + o[ty]; }, 0); });
+        var rawMax = Math.max.apply(null, tot.concat(openPts.map(function (p) { return p.od; })).concat([1])), tick = Math.max(1, Math.ceil(rawMax / 4)), top = tick * 4;
+        var px = function (i) { return pl + i * stp; }, py = function (v) { return pt + (HH - pt - pb) * (1 - v / top); };
+        function curve(p, noMove) {            // smooth line through the points (Catmull-Rom converted to Bezier curves)
+            var d = (noMove ? 'L' : 'M') + p[0][0] + ',' + p[0][1];
+            for (var k = 0; k < p.length - 1; k++) {
+                var p0 = p[k - 1] || p[k], p1 = p[k], p2 = p[k + 1], p3 = p[k + 2] || p2;
+                d += ' C' + (p1[0] + (p2[0] - p0[0]) / 6) + ',' + (p1[1] + (p2[1] - p0[1]) / 6) + ' ' + (p2[0] - (p3[0] - p1[0]) / 6) + ',' + (p2[1] - (p3[1] - p1[1]) / 6) + ' ' + p2[0] + ',' + p2[1];
+            }
+            return d;
+        }
+        var svg = '<svg viewBox="0 0 ' + W + ' ' + HH + '" width="100%" style="display:block"><defs>' + types.map(function (ty, k) {
+            var c = TYPE_COL[ty] || '#64748b';
+            return '<linearGradient id="ga' + k + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + c + '" stop-opacity=".85"/><stop offset="1" stop-color="' + c + '" stop-opacity=".35"/></linearGradient>';
+        }).join('') + '</defs>';
+        for (var gi = 0; gi <= 4; gi++) {
+            var gv = tick * gi;
+            svg += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + py(gv) + '" y2="' + py(gv) + '" stroke="#e8edf3" stroke-dasharray="' + (gi ? '3 4' : '0') + '"/><text x="' + (pl - 7) + '" y="' + (py(gv) + 3) + '" text-anchor="end" font-size="9.5" fill="#94a3b8">' + gv + '</text>';
+        }
+        openPts.forEach(function (p, i) { if (i % 2 === 0 || i === n - 1) svg += '<text x="' + px(i) + '" y="' + (HH - 9) + '" text-anchor="middle" font-size="9.5" fill="' + (i === n - 1 ? '#2563eb' : '#64748b') + '" font-weight="' + (i === n - 1 ? 700 : 400) + '">' + p.lab + '</text>'; });
+        var base = openPts.map(function () { return 0; }), layers = [];
+        vis.forEach(function (ty) {
+            var topV = base.map(function (b, i) { return b + cnt[i][ty]; });
+            layers.push({ ty: ty, top: topV.map(function (v, i) { return [px(i), py(v)]; }), bot: base.map(function (v, i) { return [px(i), py(v)]; }) });
+            base = topV;
+        });
+        svg += '<g class="plot">';
+        layers.forEach(function (ly) {
+            svg += '<path d="' + curve(ly.top) + ' ' + curve(ly.bot.slice().reverse(), true) + ' Z" fill="url(#ga' + types.indexOf(ly.ty) + ')"/>' +
+                '<path d="' + curve(ly.top) + '" fill="none" stroke="' + (TYPE_COL[ly.ty] || '#64748b') + '" stroke-width="1.8"/>';
+        });
+        svg += '</g><path class="ln" pathLength="1" d="' + curve(openPts.map(function (p, i) { return [px(i), py(p.od)]; })) + '" fill="none" stroke="#f43f5e" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1" stroke-dashoffset="0"/>';
+        openPts.forEach(function (p, i) {
+            var tip = '<b>Week of ' + p.lab + (i === n - 1 ? ' (now)' : '') + '</b>' + vis.map(function (ty) { return tipRow(TYPE_COL[ty] || '#64748b', ty, cnt[i][ty]); }).join('') +
+                '<div class="r sum"><span>Open tasks</span><span>' + tot[i] + '</span></div>' + tipRow('#f43f5e', 'of which overdue', p.od);
+            svg += '<g class="hv"><line class="cl" x1="' + px(i) + '" x2="' + px(i) + '" y1="' + pt + '" y2="' + (HH - pb) + '" stroke="#64748b" stroke-dasharray="3 3"/>' +
+                layers.map(function (ly) { return '<circle class="bu" cx="' + ly.top[i][0] + '" cy="' + ly.top[i][1] + '" r="4" fill="#fff" stroke="' + (TYPE_COL[ly.ty] || '#64748b') + '" stroke-width="2.2"/>'; }).join('') +
+                '<circle class="bu" cx="' + px(i) + '" cy="' + py(p.od) + '" r="4.5" fill="#fff" stroke="#f43f5e" stroke-width="2.4"/>' +
+                '<rect x="' + (px(i) - stp / 2) + '" y="0" width="' + stp + '" height="' + (HH - pb) + '" fill="transparent"' + (i === n - 1 ? L('tasks', '') + ' style="cursor:pointer"' : '') + ' data-tip="' + esc(tip) + '"/></g>';
+        });
+        svg += openPts.map(function (p, i) { return '<circle cx="' + px(i) + '" cy="' + py(p.od) + '" r="3" fill="#fff" stroke="#f43f5e" stroke-width="2"/>'; }).join('') + '</svg>';
+        $('byStatus').innerHTML = TASKS.length ? svg : '<div class="none">No tasks yet.</div>';
+        $('lgType').innerHTML = types.map(function (ty) {
+            return '<span class="lg' + (HIDE[ty] ? ' off' : '') + '" data-tog="' + esc(ty) + '" title="Click to ' + (HIDE[ty] ? 'show' : 'hide') + ' this type in the chart"><i class="dot" style="background:' + (TYPE_COL[ty] || '#64748b') + '"></i>' +
+                esc(ty) + ' (' + TASKS.filter(function (t) { return t.type === ty; }).length + ')</span>';
+        }).join('') + '<span><i class="dot" style="background:#f43f5e;height:3px;width:16px"></i>Overdue</span>';
+
+        // release plan by function team: one coloured bar per milestone
+        var teams = uniq([].concat.apply([], live.map(teamsOf))).sort();
+        function msCell(set, m, team) {
+            var of = set.filter(function (p) { return p.milestone === m; }), ipn = uniq(set.map(ipKey)).length;
+            var re = of.filter(function (p) { return p.actual; }).length, pl = of.filter(function (p) { return p.eta || p.actual; }).length, no = Math.max(0, ipn - pl);
+            var base = (team ? GROUP + '=' + enc(team) + '&' : '') + 'ms=' + m;
+            return '<td><div class="pb"' + L('plan', base + '&all=1') + '><i style="width:' + pct(pl, ipn) + '%;background:' + MS_COL[m] + ';opacity:.28"></i><i style="width:' + pct(re, ipn) + '%;background:' + MS_COL[m] + '"></i></div>' +
+                '<div class="pbl"><b>' + re + '</b> / ' + ipn + ' released' + (no ? '<em' + L('plan', base + '&health=No date') + '>' + no + ' no ETA</em>' : '') + '</div></td>';
+        }
+        function row(label, set, cls, team) {
+            var ipn = uniq(set.map(ipKey)).length, tot = ipn * MS.length, planned2 = 0, released2 = 0;
+            MS.forEach(function (m) { var of = set.filter(function (p) { return p.milestone === m; }); planned2 += of.filter(function (p) { return p.eta || p.actual; }).length; released2 += of.filter(function (p) { return p.actual; }).length; });
+            var od = set.filter(function (p) { return health(p) === 'Overdue'; }).length, tq = team ? GROUP + '=' + enc(team) + '&' : '';
+            return '<tr class="' + (cls || 'tm') + '"><td class="l"' + L('plan', tq + 'all=1') + '>' + esc(label) + '</td><td>' + ipn + '</td>' + MS.map(function (m) { return msCell(set, m, team); }).join('') +
+                '<td' + (od ? ' class="bad"' + L('plan', tq + 'health=Overdue') : '') + '>' + (od || '<span style="color:var(--s400)">0</span>') + '</td>' +
+                '<td><span class="pct ' + pctClass(pct(planned2, tot)) + '">' + pct(planned2, tot) + '%</span></td><td><span class="pct ' + pctClass(pct(released2, tot)) + '">' + pct(released2, tot) + '%</span></td></tr>';
+        }
+        $('grpTitle').textContent = 'Release plan by ' + (GROUP === 'hier' ? 'hierarchy' : 'function team');
+        $('grpSw').innerHTML = [['hier', 'By hierarchy'], ['team', 'By function team']].map(function (v) {
+            return '<button type="button" class="vbtn' + (GROUP === v[0] ? ' on' : '') + '" data-grp="' + v[0] + '">' + v[1] + ' (' + uniq([].concat.apply([], live.map(function (p) { var s = GROUP; GROUP = v[0]; var k = teamsOf(p); GROUP = s; return k; }))).length + ')</button>';
+        }).join('');
+        $('teamTbl').innerHTML = live.length ? '<tr><th class="l">' + (GROUP === 'hier' ? 'Hierarchy' : 'Team') + '</th><th>IPs</th>' + MS.map(function (m) { return '<th style="background:' + MS_COL[m] + '">' + esc(m) + '</th>'; }).join('') + '<th>Overdue</th><th>Plan %</th><th>Release %</th></tr>' +
+            teams.map(function (t) { return row(t, live.filter(function (p) { return teamsOf(p).indexOf(t) >= 0; }), '', t); }).join('') + row('ALL', live, 'total', '')
+            : '<tr><td class="l none">No release plan entries yet.</td></tr>';
+
+        // attention lists
+        var pri = open.filter(function (t) { return tOver(t) || effPriority(t) === 'Critical'; });
+        pri.sort(function (a, b) { return (tOver(b) ? 1 : 0) - (tOver(a) ? 1 : 0) || String(effDue(a) || '9').localeCompare(String(effDue(b) || '9')); });
+        $('taSub').textContent = pri.length + ' open overdue or critical' + (pri.length > 8 ? ' - first 8 shown' : '');
+        $('ta').innerHTML = pri.slice(0, 8).map(function (t) {
+            var due = effDue(t), d = daysTo(due), late = tOver(t);
+            return '<div class="att' + (effPriority(t) === 'Critical' ? ' crit' : '') + '"' + L('tasks', 'id=' + enc(t.id)) + '><b>' + esc(t.id) + '</b><span><b>' + esc(t.title) + '</b></span><span class="' + (late ? 'late' : 'okc') + '">' +
+                (late ? (-d) + ' d overdue' : (due ? 'due ' + esc(due) : 'no due date')) + '</span><span class="m">' + esc(t.ip_name || t.ip_id || '-') + ' &middot; ' + esc(effStatus(t)) + (effPriority(t) ? ' / ' + esc(effPriority(t)) : '') + (t.owner ? ' &middot; ' + esc(t.owner) : '') + '</span></div>';
+        }).join('') || '<div class="none">Nothing overdue or critical.</div>';
+        var ra = live.filter(function (p) { var h = health(p); return h === 'Overdue' || h === 'Due soon'; }).sort(function (a, b) { return String(a.eta).localeCompare(String(b.eta)); });
+        $('raSub').textContent = ra.length + ' overdue or due in 14 days' + (ra.length > 8 ? ' - first 8 shown' : '');
+        $('ra').innerHTML = ra.slice(0, 8).map(function (p) {
+            var d = daysTo(p.eta), late = d < 0;
+            return '<div class="att' + (late ? ' crit' : '') + '"' + L('plan', 'id=' + enc(p.id)) + '><span class="badge" style="background:' + (MS_COL[p.milestone] || '#64748b') + '">' + esc(p.milestone) + '</span><span><b>' + esc(p.ip_name || p.ip_id) + '</b></span><span class="' + (late ? 'late' : 'soon') + '">' +
+                (late ? (-d) + ' d late' : 'in ' + d + ' d') + ' (' + esc(p.eta) + ')</span><span class="m">' + esc(p.team || '-') + (p.owner ? ' &middot; ' + esc(p.owner) : '') + ' &middot; ' + esc(p.status) + ' &middot; ' + (+p.progress || 0) + '%</span></div>';
+        }).join('') || '<div class="none">No release is overdue or due in the next 14 days.</div>';
+        $('main').style.display = 'block';
+    }
+
+    function refreshInfo() {         // live ticket status / due date for the Bug / SCR / Redmine tasks
+        var ids = [], bySite = {}, jobs = [];
+        TASKS.forEach(function (t) { if (LINKED.indexOf(t.type) >= 0) linksOf(t).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); });
+        ids.forEach(function (id) { var s = SITES[id] || ''; (bySite[s] = bySite[s] || []).push(id); });
+        Object.keys(bySite).forEach(function (s) {
+            for (var i = 0; i < bySite[s].length; i += 30) jobs.push(api('/api/ticketinfo?ids=' + enc(bySite[s].slice(i, i + 30).join(',')) + (s ? '&site=' + enc(s) : ''))
+                .then(function (j) { Object.assign(INFO, j.tickets || {}); }).catch(function () {}));
+        });
+        return Promise.all(jobs);
+    }
+    // tooltip: any element with data-tip (HTML built by this page from escaped values)
+    var tipEl = $('tip');
+    function placeTip(e) {
+        var w = tipEl.offsetWidth, h = tipEl.offsetHeight, x = e.clientX + 14, y = e.clientY + 14;
+        if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+        if (y + h > window.innerHeight - 8) y = e.clientY - h - 14;
+        tipEl.style.left = Math.max(4, x) + 'px'; tipEl.style.top = Math.max(4, y) + 'px';
+    }
+    document.addEventListener('mouseover', function (e) {
+        var t = e.target.closest ? e.target.closest('[data-tip]') : null;
+        if (!t) { tipEl.style.display = 'none'; return; }
+        tipEl.innerHTML = t.getAttribute('data-tip'); tipEl.style.display = 'block'; placeTip(e);
+    });
+    document.addEventListener('mousemove', function (e) { if (tipEl.style.display === 'block') placeTip(e); });
+    document.addEventListener('mouseout', function (e) { if (!e.relatedTarget) tipEl.style.display = 'none'; });
+    document.addEventListener('click', function (e) {
+        var tg = e.target.closest('[data-tog]'); if (tg) { var ty = tg.getAttribute('data-tog'); HIDE[ty] = !HIDE[ty]; render(); return; }
+        var v = e.target.closest('[data-grp]'); if (v) { GROUP = v.getAttribute('data-grp'); render(); return; }
+        var a = e.target.closest('[data-go]'); if (a) go(a.getAttribute('data-go'), a.getAttribute('data-qs'));
+    });
+
+    Promise.all([api('/api/tasks'), api('/api/plans')]).then(function (r) {
+        TASKS = r[0].tasks || []; PLANS = r[1].plans || []; ME = r[0].user; MS = (r[1].enums && r[1].enums.milestone) || MS;
+        MS.forEach(function (m) {          // free-style milestones: a colour from the name (DF1 / DF2 / CF keep theirs)
+            if (!MS_COL[m]) { var h = 0; m.split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 360; }); MS_COL[m] = 'hsl(' + h + ',65%,45%)'; }
+        });
+        $('main').classList.add('anim');                 // entry animation of the charts, only for the first drawing
+        render();
+        return refreshInfo().then(function () { $('main').classList.remove('anim'); render(); });
+    }).catch(function (e) {
+        var b = $('banner'); b.style.display = 'block';
+        b.textContent = 'Cannot load the data (' + e.message + '). Start the dashboard server (run_dashboard_server.csh) and open My_Work.html from its address, for example http://<host>:8765/My_Work.html - it cannot work when opened as a file.';
+    });
+})();
+</script>
+</body>
+</html>

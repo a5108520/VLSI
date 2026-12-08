@@ -1,0 +1,231 @@
+{# Excel-style column filters for the ticket tables (included at the end of the bug and the normal detail pages).
+   The single-select dropdowns of the second header row are replaced by a button that opens a list of the column's values:
+   tick several, search, select all. The filtering is done through DataTables (a search function), so it covers every page of
+   the table, not only the rows that are currently shown. The old functions applyDropdownFilters / updateDropdownFilters /
+   clearAllFilters of the page are replaced here (the buttons and onchange handlers of the pages keep working). #}
+<style>
+    button.mf { width: 100%; min-width: 70px; padding: 4px 22px 4px 8px; background: #fff url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%2364748b'/></svg>") no-repeat right 8px center;
+        border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: .76rem; color: #334155; font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button.mf:hover { border-color: #2563eb; }
+    button.mf.on { border-color: #2563eb; background-color: #eff6ff; color: #1d4ed8; font-weight: 700; }
+    .mfpop { position: fixed; z-index: 3000; width: 270px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 12px 34px rgba(15,23,42,.28); padding: 10px; color: #1e293b; font-size: .82rem; }
+    .mfpop input[type=search] { width: 100%; padding: 6px 9px; border: 1px solid #e2e8f0; border-radius: 8px; font: inherit; margin-bottom: 6px; }
+    .mfpop .fall { display: flex; gap: 6px; align-items: center; font-weight: 700; padding: 3px 2px 5px; border-bottom: 1px solid #f1f5f9; }
+    .mfpop .flist { max-height: 260px; overflow: auto; margin: 4px 0; }
+    .mfpop .flist label { display: flex; gap: 6px; align-items: center; padding: 2px; cursor: pointer; border-radius: 5px; }
+    .mfpop .flist label:hover { background: #f1f5f9; }
+    .mfpop .flist label span { margin-left: auto; color: #94a3b8; font-size: .72rem; padding-left: 8px; }
+    .mfpop .fb { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+    .mfpop .fb button { border: 1px solid #e2e8f0; background: #fff; border-radius: 8px; padding: 4px 12px; font-weight: 700; cursor: pointer; font-size: .78rem; }
+    .mfpop .fb button.ok { background: #2563eb; border-color: #2563eb; color: #fff; }
+</style>
+<script>
+(function () {
+    if (!window.jQuery || !jQuery.fn.dataTable) return;
+    var MF = {};                                   // column index -> list of the cell texts that stay visible (no entry = no filter)
+    var BLANK = '(Blanks)';
+    function cellText(tr, c) { var td = tr && tr.cells ? tr.cells[c] : null; return td ? td.textContent.trim() : ''; }
+    function passes(tr, skip) {
+        for (var k in MF) { if (MF[k] && +k !== skip && MF[k].indexOf(cellText(tr, +k)) < 0) return false; }
+        return true;
+    }
+    // DataTables asks this for every row of the table (all pages) at each draw
+    jQuery.fn.dataTable.ext.search.push(function (settings, data, idx) {
+        if (settings.nTable.id !== 'ticketTable') return true;
+        var row = settings.aoData[idx];
+        return passes(row && row.nTr, -1);
+    });
+    function dt() { return jQuery('#ticketTable').DataTable(); }
+    function draw() { try { dt().draw(); } catch (e) {} }
+    function buttons() { return document.querySelectorAll('#ticketTable thead button.mf'); }
+    function refresh() {
+        Array.prototype.forEach.call(buttons(), function (b) {
+            var f = MF[b.dataset.col];
+            b.classList.toggle('on', !!f);
+            b.textContent = !f ? 'All' : f.length === 1 ? (f[0] === '' ? BLANK : f[0]) : f.length + ' selected';
+            b.title = f ? f.map(function (v) { return v === '' ? BLANK : v; }).join('\n') : 'Filter this column (select several values)';
+        });
+    }
+    // the page's own functions are replaced: same names, so every button / onchange of the pages keeps working
+    window.applyDropdownFilters = function () {
+        if (typeof colVisible !== 'undefined') Object.keys(MF).forEach(function (k) { if (colVisible[+k] === false) delete MF[k]; });     // a hidden column cannot keep a filter
+        refresh(); draw();
+    };
+    window.updateDropdownFilters = function () { refresh(); };
+    window.updateFilterOptions = function () {};
+    window.clearAllFilters = function () { MF = {}; closePop(); refresh(); draw(); };
+
+    var pop = null;
+    function closePop() { if (pop) { pop.remove(); pop = null; } }
+    function openPop(col, anchor) {
+        closePop();
+        var counts = {}, vals = [];
+        dt().rows().every(function () {
+            var tr = this.node();
+            if (!passes(tr, col)) return;
+            var v = cellText(tr, col);
+            if (counts[v] === undefined) { counts[v] = 0; vals.push(v); }
+            counts[v]++;
+        });
+        vals.sort(function (a, b) { return a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true }); });
+        var sel = {}; (MF[col] || []).forEach(function (v) { sel[v] = true; });      // no filter yet = nothing ticked: tick the values you want (nothing ticked = all rows)
+        pop = document.createElement('div'); pop.className = 'mfpop';
+        pop.innerHTML = '<input type="search" placeholder="Search..."><label class="fall"><input type="checkbox" class="fa"> (Select all)</label><div class="flist"></div>' +
+            '<div class="fb"><button data-a="clear">Clear</button><button data-a="cancel">Cancel</button><button class="ok" data-a="ok">OK</button></div>';
+        var list = pop.querySelector('.flist'), q = pop.querySelector('input[type=search]'), fa = pop.querySelector('.fa');
+        function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+        function shown() { var s = q.value.toLowerCase(); return vals.filter(function (v) { return (v === '' ? BLANK.toLowerCase() : v.toLowerCase()).indexOf(s) >= 0; }); }
+        function paint() {
+            var sh = shown();
+            list.innerHTML = sh.map(function (v) { return '<label><input type="checkbox" data-v="' + esc(v) + '"' + (sel[v] ? ' checked' : '') + '> ' + esc(v === '' ? BLANK : v) + '<span>' + counts[v] + '</span></label>'; }).join('') || '<div style="padding:6px;color:#94a3b8">No value</div>';
+            fa.checked = sh.length > 0 && sh.every(function (v) { return sel[v]; });
+        }
+        q.addEventListener('input', paint);
+        q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('[data-a=ok]').click(); } });
+        fa.addEventListener('change', function () { shown().forEach(function (v) { sel[v] = fa.checked; }); paint(); });
+        list.addEventListener('change', function (e) { var c = e.target; if (c.getAttribute('data-v') !== null) { sel[c.getAttribute('data-v')] = c.checked; fa.checked = shown().every(function (v) { return sel[v]; }); } });
+        pop.addEventListener('click', function (e) {
+            var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (!a) return;
+            if (a === 'ok') { if (!vals.some(function (v) { return sel[v]; }) && q.value.trim()) shown().forEach(function (v) { sel[v] = true; });      // a typed value and nothing ticked: all the values found
+                var ch = vals.filter(function (v) { return sel[v]; }); if (!ch.length || ch.length === vals.length) delete MF[col]; else MF[col] = ch; }
+            if (a === 'clear') delete MF[col];
+            closePop(); refresh(); draw();
+        });
+        document.body.appendChild(pop); paint();
+        var rc = anchor.getBoundingClientRect();
+        pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - 280, rc.left)) + 'px';
+        q.focus();
+    }
+    document.addEventListener('mousedown', function (e) { if (pop && !pop.contains(e.target) && !e.target.closest('button.mf')) closePop(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePop(); });
+
+    // ---- saved views: the filters (column values, search box, sort order, page length) can be saved under a name, opened again with one
+    //      choice, set as the DEFAULT (opens automatically) and shared as a link. A view is saved either for THIS page or for ALL ticket pages
+    //      (hierarchies, sheets: the same filter across every group). Stored per user by the helper server (saved_views.json) when it serves
+    //      the page, else in this browser (localStorage). Columns are saved by their title, not their position; a column the page does not
+    //      have is skipped. ----
+    var PAGE = location.pathname.split('/').pop() || 'page';
+    var SCOPES = { p: PAGE, a: '*' };                 // scope -> key used by the server / localStorage ('*' = all pages)
+    var views = { p: {}, a: {} }, viewsLive = false;
+    function labels() { return Array.prototype.map.call(document.querySelectorAll('#ticketTable thead:first-of-type tr:first-child th'), function (t) { return t.textContent.trim(); }); }
+    function note(t) { if (typeof toast === 'function') toast(t); else alert(t); }
+    function getView() {
+        var L = labels(), mf = {};
+        Object.keys(MF).forEach(function (k) { if (MF[k] && L[+k]) mf[L[+k]] = MF[k]; });
+        var ord = dt().order().map(function (o) { return [L[o[0]] || '', o[1]]; }).filter(function (o) { return o[0]; });
+        return { mf: mf, search: dt().search() || '', order: ord, len: dt().page.len() };
+    }
+    function applyView(v) {
+        var L = labels(), miss = [];
+        MF = {};
+        Object.keys(v.mf || {}).forEach(function (lab) { var i = L.indexOf(lab); if (i < 0) miss.push(lab); else MF[i] = v.mf[lab]; });
+        var t = dt();
+        t.search(v.search || '');
+        jQuery('.dataTables_filter input').val(v.search || '');
+        var ord = (v.order || []).map(function (o) { return [L.indexOf(o[0]), o[1]]; }).filter(function (o) { return o[0] >= 0; });
+        if (ord.length) t.order(ord);
+        if (v.len) t.page.len(v.len);
+        refresh(); draw();
+        if (miss.length) note('Columns not on this page, their filters were skipped: ' + miss.join(', '));
+    }
+    function storeLocal(sc) { try { localStorage.setItem('savedViews_' + SCOPES[sc], JSON.stringify(views[sc])); } catch (e) {} }
+    function post(sc, body) {
+        body.page = SCOPES[sc];
+        return fetch('/api/views', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); });
+    }
+    function chosen() {                                // the entry picked in the list: {sc, name} or null
+        var s = document.getElementById('svSel'); if (!s || !s.value) return null;
+        var i = s.value.indexOf('|'); return { sc: s.value.slice(0, i), name: s.value.slice(i + 1) };
+    }
+    function paintViews(keep) {
+        var s = document.getElementById('svSel'); if (!s) return;
+        var cur = keep || s.value, h = '<option value="">Saved views...</option>';
+        ['p', 'a'].forEach(function (sc) {
+            Object.keys(views[sc]).sort().forEach(function (n) {
+                h += '<option value="' + sc + '|' + n.replace(/"/g, '&quot;') + '">' + (views[sc][n].default ? '★ ' : '') + (sc === 'a' ? '[all pages] ' : '') + n.replace(/</g, '&lt;') + '</option>';
+            });
+        });
+        s.innerHTML = h;
+        s.value = cur; if (s.value !== cur) s.value = '';
+    }
+    function change(sc, body, local) {                 // server when it is serving the page, else the browser
+        if (viewsLive) return post(sc, body).then(function (j) { views[sc] = j.views || {}; paintViews(); });
+        local(); storeLocal(sc); paintViews(); return Promise.resolve();
+    }
+    function buildBar() {
+        var bar = document.querySelector('.action-bar'); if (!bar || document.getElementById('svSel')) return;
+        var wrap = document.createElement('span'); wrap.style.cssText = 'display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;';
+        wrap.innerHTML = '<select id="svSel" title="Your saved filters: for this page, or [all pages]" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;"></select>' +
+            '<button class="clear-filters" data-sv="save" title="Save the current filters, search and sort under a name (for this page or for all pages)">Save view</button>' +
+            '<button class="clear-filters" data-sv="def" title="Open the chosen view automatically each time (choose it, press again to switch off)">&#9733; Default</button>' +
+            '<button class="clear-filters" data-sv="del" title="Delete the chosen view">Delete view</button>' +
+            '<button class="clear-filters" data-sv="link" title="Copy a link that opens this page with the current filters (to share)">Copy link</button>';
+        bar.appendChild(wrap);
+        document.getElementById('svSel').addEventListener('change', function () { var c = chosen(); if (c && views[c.sc][c.name]) applyView(views[c.sc][c.name].view); });
+        wrap.addEventListener('click', function (e) {
+            var a = e.target.closest('button') && e.target.closest('button').getAttribute('data-sv'); if (!a) return;
+            var c = chosen();
+            if (a === 'save') {
+                var n = prompt('Name of this view (an existing name is replaced):', c ? c.name : '');
+                if (!n || !n.trim()) return; n = n.trim().slice(0, 60);
+                var sc = confirm('Use "' + n + '" on ALL ticket pages (every hierarchy / sheet)?\n\nOK = all pages\nCancel = this page only') ? 'a' : 'p';
+                var v = getView();
+                change(sc, { action: 'save', name: n, view: v }, function () { views[sc][n] = { view: v, default: !!(views[sc][n] && views[sc][n].default) }; })
+                    .then(function () { paintViews(sc + '|' + n); note('View saved: ' + n + (sc === 'a' ? ' (all pages)' : ' (this page)')); }).catch(function (er) { note('Error: ' + er.message); });
+            } else if (a === 'def') {
+                if (!c) { note('Choose a view first.'); return; }
+                var off = views[c.sc][c.name].default, nm = off ? '' : c.name;
+                change(c.sc, { action: 'default', name: nm }, function () { Object.keys(views[c.sc]).forEach(function (k) { views[c.sc][k].default = !off && k === c.name; }); })
+                    .then(function () { note(off ? 'No default view' : 'Default view: ' + c.name + (c.sc === 'a' ? ' (all pages, unless this page has its own default)' : '')); }).catch(function (er) { note('Error: ' + er.message); });
+            } else if (a === 'del') {
+                if (!c || !confirm('Delete the view "' + c.name + '"' + (c.sc === 'a' ? ' (for all pages)' : '') + '?')) return;
+                change(c.sc, { action: 'delete', name: c.name }, function () { delete views[c.sc][c.name]; }).catch(function (er) { note('Error: ' + er.message); });
+            } else if (a === 'link') {
+                var url = location.origin + location.pathname + '#view=' + btoa(unescape(encodeURIComponent(JSON.stringify(getView()))));
+                (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { note('Link copied'); }, function () { prompt('Copy this link:', url); });
+            }
+        });
+        paintViews();
+    }
+    function fromHash() {
+        var m = /[#&]view=([^&]+)/.exec(location.hash); if (!m) return null;
+        try { return JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch (e) { return null; }
+    }
+    function loadScope(sc) {                           // the views of one scope: from the server, else from this browser
+        return fetch('/api/views?page=' + encodeURIComponent(SCOPES[sc]), { headers: { 'X-Requested-By': 'dashboard' } })
+            .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+            .then(function (j) { views[sc] = j.views || {}; viewsLive = true; },
+                  function () { try { views[sc] = JSON.parse(localStorage.getItem('savedViews_' + SCOPES[sc]) || '{}'); } catch (e) { views[sc] = {}; } });
+    }
+    function initViews() {
+        buildBar();
+        Promise.all([loadScope('p'), loadScope('a')]).then(function () {
+            paintViews();
+            var h = fromHash();                                       // a shared link wins over the default views
+            if (h) { applyView(h); return; }
+            var pick = null;                                          // this page's default, else the default of the all-pages views
+            ['p', 'a'].forEach(function (sc) {
+                if (pick) return;
+                var d = Object.keys(views[sc]).filter(function (k) { return views[sc][k].default; })[0];
+                if (d) pick = { sc: sc, name: d };
+            });
+            if (pick) { document.getElementById('svSel').value = pick.sc + '|' + pick.name; applyView(views[pick.sc][pick.name].view); }
+        });
+    }
+
+    // after the page's own DataTables initialisation: swap the dropdowns of the second header row for the buttons
+    jQuery(function () {
+        Array.prototype.forEach.call(document.querySelectorAll('#ticketTable thead:nth-of-type(2) th'), function (th) {
+            var sel = th.querySelector('select'); if (!sel) return;
+            sel.style.display = 'none'; sel.value = '';
+            var b = document.createElement('button'); b.type = 'button'; b.className = 'mf'; b.dataset.col = th.cellIndex; b.textContent = 'All';
+            b.addEventListener('click', function (e) { e.stopPropagation(); openPop(+b.dataset.col, b); });
+            th.appendChild(b);
+        });
+        refresh();
+        initViews();
+    });
+})();
+</script>

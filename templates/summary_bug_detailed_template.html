@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{report_name}} Summary - #{{issue_id}}</title>
+    
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+    <!-- DataTables CSS -->
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.11.5/css/jquery.dataTables.min.css">
+    
+    <!-- jQuery and DataTables JS -->
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://cdn.datatables.net/1.11.5/js/jquery.dataTables.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1d4ed8;
+            --primary-light: #eff6ff;
+            --slate-900: #0f172a;
+            --slate-800: #1e293b;
+            --slate-700: #334155;
+            --slate-600: #475569;
+            --slate-500: #64748b;
+            --slate-400: #94a3b8;
+            --slate-200: #e2e8f0;
+            --slate-100: #f1f5f9;
+            --slate-50: #f8fafc;
+            --emerald-600: #059669;
+            --emerald-100: #d1fae5;
+            --emerald-50: #ecfdf5;
+            --amber-600: #d97706;
+            --amber-100: #fef3c7;
+            --amber-50: #fffbeb;
+            --rose-600: #e11d48;
+            --rose-100: #ffe4e6;
+            --rose-50: #fff1f2;
+            --purple-600: #7c3aed;
+            --purple-50: #f5f3ff;
+            --card-radius: 14px;
+            --transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f1f5f9;
+            background-image: 
+                radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.05) 0px, transparent 50%),
+                radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.05) 0px, transparent 50%),
+                linear-gradient(rgba(241, 245, 249, 0.94), rgba(241, 245, 249, 0.94)),
+                url('../templates/background1.jpg');
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            color: var(--slate-800);
+            margin: 0;
+            padding: 24px 20px;
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .details-container {
+            max-width: 1800px;
+            margin: 0 auto;
+        }
+
+        /* Top Bar */
+        .top-nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        #backButton {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: white;
+            color: var(--slate-700);
+            border: 1px solid var(--slate-200);
+            border-radius: 10px;
+            padding: 9px 16px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+            transition: var(--transition);
+        }
+
+        #backButton:hover {
+            background: var(--slate-50);
+            color: var(--primary);
+            border-color: var(--primary);
+            transform: translateX(-2px);
+        }
+
+        /* Header Card */
+        .header-card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(226, 232, 240, 0.8);
+            border-radius: var(--card-radius);
+            padding: 22px 26px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+        }
+
+        .header-card h1 {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: var(--slate-900);
+            margin: 0;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .header-card h1 a {
+            color: var(--slate-900);
+            text-decoration: none;
+            transition: var(--transition);
+        }
+
+        .header-card h1 a:hover {
+            color: var(--primary);
+        }
+
+        .issue-tag {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.88rem;
+            background: var(--rose-50);
+            color: var(--rose-600);
+            border: 1px solid var(--rose-100);
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-weight: 700;
+        }
+
+        .badge-bug-analysis {
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: linear-gradient(135deg, #e11d48, #be123c);
+            color: white;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .action-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid var(--slate-200);
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .clear-filters {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: white;
+            color: var(--slate-700);
+            border: 1px solid var(--slate-200);
+            border-radius: 8px;
+            padding: 7px 14px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: var(--transition);
+        }
+
+        .clear-filters:hover {
+            background: var(--slate-100);
+            color: var(--slate-900);
+        }
+
+        /* Table Card Container */
+        .table-card {
+            background: rgba(255, 255, 255, 0.98);
+            border: 1px solid var(--slate-200);
+            border-radius: var(--card-radius);
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+            padding: 16px 20px 24px 20px;
+            overflow-x: auto;
+        }
+
+        /* Table Styling */
+        table#ticketTable {
+            width: 100% !important;
+            border-collapse: separate !important;
+            border-spacing: 0 !important;
+            margin-bottom: 16px !important;
+            font-size: 0.84rem;
+            border: 1px solid var(--slate-200);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        table#ticketTable th {
+            background-color: var(--slate-800);
+            color: white;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 11px 12px;
+            border: none;
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+
+        /* ---- IP release pages: the columns IP release, BOM version, revision in hier BOM and SOCTAG stand out ---- */
+        table#ticketTable thead th.hl-col { background:#0f766e !important; color:#fff !important; box-shadow: inset 0 -3px 0 #f59e0b; }
+        table#ticketTable tbody td.hl-col { background:#ecfdf5 !important; color:#064e3b; border-left:1px solid #99f6e4; border-right:1px solid #99f6e4; }
+        table#ticketTable tbody tr:hover td.hl-col { background:#d1fae5 !important; }
+
+        /* ---- coloured YES / NO cells and coloured status ---- */
+        .yn { display:inline-block; padding:1px 9px; border-radius:999px; font-size:11px; font-weight:700; border:1px solid transparent; }
+        .yn-yes { background:#fef3c7; color:#92400e; border-color:#fcd34d; }
+        .yn-no  { background:#dcfce7; color:#166534; border-color:#86efac; }
+        .stb { display:inline-block; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; background:#e2e8f0; color:#334155; border:1px solid #cbd5e1; }
+        .st-new { background:#dbeafe; color:#1e40af; border-color:#93c5fd; }
+        .st-in-progress, .st-assigned { background:#fef3c7; color:#92400e; border-color:#fcd34d; }
+        .st-resolved, .st-ready-for-review, .st-in-review, .st-feedback { background:#ede9fe; color:#5b21b6; border-color:#c4b5fd; }
+        .st-closed { background:#dcfce7; color:#166534; border-color:#86efac; }
+        .st-approved-closed { background:#bbf7d0; color:#14532d; border-color:#4ade80; }
+        .st-rejected { background:#fee2e2; color:#991b1b; border-color:#fca5a5; text-decoration:line-through; }
+
+        /* ---- Bug pages: first columns stay visible when scrolling right (Project, ID, Tracker, Subject) ---- */
+        table#ticketTable th:nth-child(1), table#ticketTable td:nth-child(1) { min-width: 120px; }
+        table#ticketTable th:nth-child(3), table#ticketTable td:nth-child(3) { min-width: 100px; }
+        table#ticketTable th:nth-child(4), table#ticketTable td:nth-child(4) { min-width: 260px; max-width: 340px; white-space: normal; }
+        table#ticketTable tbody td:nth-child(-n+5) { position: sticky; background: #fff; z-index: 2; }
+        table#ticketTable thead th:nth-child(-n+5) { z-index: 5; }
+        table#ticketTable th:nth-child(5), table#ticketTable td:nth-child(5) { min-width: 118px; box-shadow: 2px 0 0 var(--slate-200); }
+
+        /* Filter header row */
+        table#ticketTable thead:nth-of-type(2) th {
+            background-color: var(--slate-100);
+            padding: 6px 8px;
+            border-bottom: 2px solid var(--slate-200);
+        }
+
+        table#ticketTable th select {
+            width: 100%;
+            min-width: 70px;
+            padding: 4px 6px;
+            background-color: white;
+            border: 1.5px solid var(--slate-300);
+            border-radius: 6px;
+            font-size: 0.76rem;
+            color: var(--slate-700);
+            font-weight: 500;
+            outline: none;
+            transition: var(--transition);
+        }
+
+        table#ticketTable th select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+        }
+
+        table#ticketTable td {
+            padding: 9px 12px;
+            border: none;
+            border-bottom: 1px solid var(--slate-200);
+            color: var(--slate-700);
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+
+        table#ticketTable tr:nth-child(even) {
+            background-color: #fafbfc;
+        }
+
+        table#ticketTable tr:hover {
+            background-color: #f0f7ff !important;
+        }
+
+        /* Links */
+        table#ticketTable a {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        table#ticketTable a:hover {
+            text-decoration: underline;
+        }
+
+        /* Hierarchy Badge */
+        .badge-hier {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.78rem;
+            font-weight: 700;
+            background: #ecfdf5;
+            color: #047857;
+            border: 1px solid #a7f3d0;
+            padding: 2px 7px;
+            border-radius: 6px;
+            display: inline-block;
+        }
+
+        /* Fix Type Badge */
+        .badge-fix-type {
+            font-size: 0.76rem;
+            font-weight: 600;
+            background: var(--purple-50);
+            color: var(--purple-600);
+            border: 1px solid #ddd6fe;
+            padding: 2px 7px;
+            border-radius: 6px;
+            display: inline-block;
+        }
+
+        /* Progress Bar */
+        .progress-bar-container {
+            width: 100%;
+            min-width: 80px;
+            background-color: var(--slate-100);
+            border-radius: 9999px;
+            overflow: hidden;
+            position: relative;
+            height: 20px;
+            border: 1px solid var(--slate-200);
+        }
+
+        .progress-bar {
+            height: 100%;
+            border-radius: 9999px;
+            text-align: center;
+            line-height: 18px;
+            padding: 0 4px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            transition: width 0.3s ease;
+        }
+
+        .progress-low {
+            background-color: #fecaca;
+            color: #991b1b;
+        }
+
+        .progress-medium {
+            background-color: #fef08a;
+            color: #854d0e;
+        }
+
+        .progress-high {
+            background-color: #bbf7d0;
+            color: #166534;
+        }
+
+        .status-open {
+            color: #b45309;
+            font-weight: 600;
+        }
+
+        .status-closed {
+            color: #047857;
+            font-weight: 600;
+        }
+
+        /* DataTables Controls Overrides */
+        .dataTables_wrapper .dataTables_length,
+        .dataTables_wrapper .dataTables_filter,
+        .dataTables_wrapper .dataTables_info,
+        .dataTables_wrapper .dataTables_paginate {
+            font-size: 0.82rem;
+            color: var(--slate-600) !important;
+            margin-bottom: 12px;
+        }
+
+        .dataTables_wrapper .dataTables_filter input {
+            border: 1.5px solid var(--slate-200);
+            border-radius: 8px;
+            padding: 5px 8px;
+            outline: none;
+        }
+
+        .dataTables_wrapper .dataTables_filter input:focus {
+            border-color: var(--primary);
+        }
+
+        .dataTables_wrapper .dataTables_paginate .paginate_button.current {
+            background: var(--primary) !important;
+            color: white !important;
+            border: 1px solid var(--primary) !important;
+            border-radius: 6px;
+        }
+
+        .dataTables_wrapper .dataTables_paginate .paginate_button:hover {
+            background: var(--slate-100) !important;
+            color: var(--slate-900) !important;
+            border: 1px solid var(--slate-300) !important;
+            border-radius: 6px;
+        }
+    </style>
+    <style id="dash-theme">{% include 'partials/theme.css' %}</style>
+</head>
+<body>
+    <div class="details-container">
+        <!-- Top Nav -->
+        <div class="top-nav">
+            <button id="backButton">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                </svg>
+                <span>Back to Summary</span>
+            </button>
+            <div class="badge-bug-analysis">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+                </svg>
+                {{report_name}}
+            </div>
+        </div>
+
+        <!-- Header Card -->
+        <div class="header-card">
+            <h1>
+                <span class="issue-tag">#{{issue_id}}</span>
+                <a href="{{base_redmine_url}}/issues/{{issue_id}}" target="_blank" title="Open ticket in Redmine">
+                    {{issue_subject}}
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -1px; margin-left: 4px;">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                </a>
+            </h1>
+
+            <div class="action-bar">
+                <button class="clear-filters" onclick="clearAllFilters()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="1 4 1 10 7 10"></polyline>
+                        <polyline points="23 20 23 14 17 14"></polyline>
+                        <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"></path>
+                    </svg>
+                    <span>Reset All Filters</span>
+                </button>
+                <button class="clear-filters" onclick="copyVisible()" title="Copy the visible columns and filtered rows (tab separated: paste into Excel)">Copy</button>
+                <button class="clear-filters" onclick="exportVisible()" title="Download the visible columns and filtered rows as CSV (opens in Excel)">Export CSV</button>
+                <button class="clear-filters rv-only" onclick="markVisibleReviewed()" title="Mark every ticket currently shown (after search / filters, all table pages) as reviewed">&#10003; Mark visible as reviewed</button>
+                <button class="clear-filters edit-only" onclick="selectVisible()" title="Tick all rows currently shown on this page (set the table length to 'All' to cover every ticket)">Select visible</button>
+                <button class="clear-filters edit-only" onclick="clearSelection()">Clear selection</button>
+                <button class="clear-filters edit-only" onclick="openBulk()">&#9998; Bulk edit (<span id="selCount">0</span>)</button>
+                <button class="clear-filters edit-only" onclick="addSelectedToTasks()" title="One My Tasks entry linked to all ticked tickets">+ My Tasks (ticked)</button>
+                <button class="clear-filters cl-only cl-btn" onclick="classifySelected()" title="Put the ticked tickets into an existing or a new hierarchy">&#8644; Set hierarchy of ticked rows</button>
+                <button class="clear-filters" onclick="toggleChooser()" id="chooserBtn"{% if light %} style="display:none"{% endif %}>
+                    <span>&#9776; Columns (<span id="visCount"></span>/<span id="totCount"></span>)</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Column chooser -->
+        <div class="header-card" id="chooserPanel" style="display:none;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+                <strong>Select Redmine custom fields to display</strong>
+                <input type="text" id="chooserSearch" placeholder="Search field..." oninput="filterChooser()" style="padding:6px 10px;border:1px solid var(--slate-200);border-radius:8px;">
+                <button class="clear-filters" onclick="setCols('default')">Default</button>
+                <button class="clear-filters" onclick="setCols('all')">Select all</button>
+                <button class="clear-filters" onclick="setCols('core')">Core only</button>
+            </div>
+            <div id="chooserList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px;max-height:320px;overflow:auto;"></div>
+        </div>
+        <!-- Table Card -->
+        <div class="table-card">
+            <table id="ticketTable">
+                {{thead}}
+                <tbody>
+                {{table}}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% include "partials/ticket_panel.html" %}
+    <script>
+        // Back button functionality
+        document.getElementById('backButton').addEventListener('click', function() {
+            if (window.history.length > 1) {
+                window.history.back();
+            } else {
+                window.location.href = '../Summary.html';
+            }
+        });
+
+        // DataTables init
+        $(document).ready(function() {
+            $('#ticketTable').DataTable({
+                "paging": true,
+                "searching": true,
+                "ordering": true,
+                "info": true,
+                "autoWidth": false,
+                "lengthMenu": [[10, 25, 50, -1], [10, 25, 50, "All"]],
+                "dom": 'lfrtip'
+            });
+        });
+
+        const colMeta = {{col_meta}};
+        const filterColDefs = colMeta.map((m, i) => ({ index: i, id: "colFilter" + i }));
+
+        function applyDropdownFilters() {
+            let table = document.getElementById("ticketTable");
+            let tr = table.getElementsByTagName("tr");
+
+            let activeVals = {};
+            filterColDefs.forEach(f => {
+                let elem = document.getElementById(f.id);
+                activeVals[f.index] = elem ? elem.value : '';
+            });
+
+            for (let i = 2; i < tr.length; i++) {
+                let td = tr[i].getElementsByTagName("td");
+                let rowVisible = true;
+
+                for (let c = 0; c < filterColDefs.length; c++) {
+                    let colIdx = filterColDefs[c].index;
+                    let targetVal = activeVals[colIdx];
+                    if (targetVal && td[colIdx]) {
+                        if (td[colIdx].textContent.trim() !== targetVal) {
+                            rowVisible = false;
+                            break;
+                        }
+                    }
+                }
+                tr[i].style.display = rowVisible ? "" : "none";
+            }
+            updateDropdownFilters();
+        }
+
+        function updateDropdownFilters() {
+            filterColDefs.forEach(filter => {
+                if (colVisible[filter.index]) updateFilterOptions(filter.index, filter.id);
+            });
+        }
+
+        function updateFilterOptions(columnIndex, filterId) {
+            let table = document.getElementById('ticketTable');
+            let filter = document.getElementById(filterId);
+            if (!filter) return;
+            let uniqueValues = new Set();
+            let currentFilterValue = filter.value;
+
+            filter.innerHTML = '<option value="">All</option>';
+
+            for (let i = 2; i < table.rows.length; i++) {
+                if (table.rows[i].style.display !== 'none' && table.rows[i].cells[columnIndex]) {
+                    let cellValue = table.rows[i].cells[columnIndex].textContent.trim();
+                    if (cellValue) uniqueValues.add(cellValue);
+                }
+            }
+
+            uniqueValues.forEach(value => {
+                let option = document.createElement('option');
+                option.value = value;
+                option.textContent = value;
+                filter.appendChild(option);
+            });
+
+            if (currentFilterValue) {
+                filter.style.borderColor = 'var(--primary)';
+                filter.style.backgroundColor = 'var(--primary-light)';
+            } else {
+                filter.style.borderColor = '';
+                filter.style.backgroundColor = '';
+            }
+
+            if (uniqueValues.has(currentFilterValue)) {
+                filter.value = currentFilterValue;
+            } else {
+                filter.value = '';
+            }
+        }
+
+        // ---- Column chooser: CSS hiding keeps DOM column indexes stable for the dropdown filters ----
+        const STORE_KEY = 'bugCols_' + location.pathname;
+        let colVisible = colMeta.map(m => m.visible);
+        try {
+            const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+            if (saved && saved.length === colMeta.length) colVisible = saved;
+        } catch (e) {}
+
+        function applyColVisibility() {
+            let css = '';
+            colVisible.forEach((v, i) => {
+                if (!v) css += '#ticketTable th:nth-child(' + (i + 1) + '), #ticketTable td:nth-child(' + (i + 1) + ') { display:none; }\n';
+            });
+            let st = document.getElementById('colStyle');
+            if (!st) { st = document.createElement('style'); st.id = 'colStyle'; document.head.appendChild(st); }
+            st.textContent = css;
+            document.getElementById('visCount').textContent = colVisible.filter(Boolean).length;
+            document.getElementById('totCount').textContent = colVisible.length;
+            try { localStorage.setItem(STORE_KEY, JSON.stringify(colVisible)); } catch (e) {}
+            if (typeof applyStickyCols === 'function') applyStickyCols();
+        }
+        function buildChooser() {
+            const list = document.getElementById('chooserList');
+            list.innerHTML = '';
+            colMeta.forEach((m, i) => {
+                const lab = document.createElement('label');
+                lab.style.fontSize = '0.85rem';
+                lab.dataset.name = m.label.toLowerCase();
+                const chk = document.createElement('input');
+                chk.type = 'checkbox'; chk.id = 'chk' + i; chk.checked = colVisible[i];
+                chk.addEventListener('change', e => {
+                    colVisible[i] = e.target.checked;
+                    if (!e.target.checked) { const f = document.getElementById('colFilter' + i); if (f) f.value = ''; }
+                    applyColVisibility(); applyDropdownFilters();
+                });
+                lab.appendChild(chk);
+                lab.appendChild(document.createTextNode(' ' + m.label + (m.core ? ' (core)' : '')));
+                list.appendChild(lab);
+            });
+        }
+        function setCols(mode) {
+            colVisible = colMeta.map(m => m.core || mode === 'all' || (mode === 'default' && m.visible));
+            colVisible.forEach((v, i) => {
+                const c = document.getElementById('chk' + i); if (c) c.checked = v;
+                if (!v) { const f = document.getElementById('colFilter' + i); if (f) f.value = ''; }
+            });
+            applyColVisibility(); applyDropdownFilters();
+        }
+        function filterChooser() {
+            const q = document.getElementById('chooserSearch').value.toLowerCase();
+            document.querySelectorAll('#chooserList label').forEach(l => {
+                l.style.display = l.dataset.name.includes(q) ? '' : 'none';
+            });
+        }
+        function toggleChooser() {
+            const p = document.getElementById('chooserPanel');
+            p.style.display = p.style.display === 'none' ? '' : 'none';
+        }
+        buildChooser();
+        applyColVisibility();
+
+        // ---- sticky left columns: offsets = widths of the columns before (measured, so they follow the real layout) ----
+        function applyStickyCols() {
+            const ths = document.querySelectorAll('#ticketTable thead:first-of-type tr:first-child th');
+            let left = 0, css = '';
+            for (let i = 0; i < 5 && i < ths.length; i++) {
+                css += '#ticketTable th:nth-child(' + (i + 1) + '), #ticketTable td:nth-child(' + (i + 1) + ') { position: sticky; left: ' + left + 'px; }\n';
+                left += ths[i].getBoundingClientRect().width;
+            }
+            let st = document.getElementById('stickyStyle');
+            if (!st) { st = document.createElement('style'); st.id = 'stickyStyle'; document.head.appendChild(st); }
+            st.textContent = css;
+        }
+        window.addEventListener('load', applyStickyCols);
+        window.addEventListener('resize', applyStickyCols);
+        $(function () { applyStickyCols(); $('#ticketTable').on('draw.dt', applyStickyCols); });
+
+        window.onload = function() {
+            updateDropdownFilters();
+        };
+
+        function clearAllFilters() {
+            filterColDefs.forEach(f => {
+                let elem = document.getElementById(f.id);
+                if (elem) {
+                    elem.value = "";
+                    elem.style.borderColor = '';
+                    elem.style.backgroundColor = '';
+                }
+            });
+            applyDropdownFilters();
+        }
+    </script>
+    {% include "partials/multi_filter.html" %}
+    {% include "partials/hier_bom_add.html" %}
+    {% include "partials/hl_cols.html" %}
+    {% include "partials/live_rows.html" %}
+</body>
+</html>

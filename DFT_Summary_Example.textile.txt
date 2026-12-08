@@ -1,0 +1,35 @@
+EXAMPLE ONLY (made-up IPs and numbers, same layout as the script writes). Paste each part into a Redmine ticket and press Preview to check how Redmine shows it.
+A change is recorded only when an IP release ticket is involved: an official release (Closed / Approved&Closed), or a release ticket that is issued but not closed yet. A DFT spec change with no IP release ticket is not shown and updates nothing.
+
+===== PART 1: the DESCRIPTION of the DFT summary ticket =====
+
+<!-- DFTSPEC-SUMMARY-BEGIN -->
+
+h2. DFT spec summary
+
+_Updated by the script on 2026-11-17 10:30: 4 IPs list a DFTSPEC file in their IP BOM, 4 of them with an official release ticket; 1 changed with a release ticket issued but not closed yet (amber rows); 1 changed in their last official release (blue rows); 1 had it taken out in an official release (red rows)._
+
+_BOM Revision (released) is the revision of the IP BOM in its last official release ticket (Closed / Approved&Closed); "-" when the IP has no official release. How to read Change Points: "r40027 -> r41500" means the revision of the DFT spec file listed in the IP BOM changed from r40027 to r41500. Each line starts with the official release (Closed / Approved&Closed IP release ticket) that contains the change, newest first. Amber lines are changes not released yet: they appear only when an IP release ticket is issued for them. A DFT spec change with no IP release ticket is not shown here and does not update this ticket._
+
+|_{background:#1e3a8a;color:#ffffff;}. Hierarchy |_{background:#1e3a8a;color:#ffffff;}. IP |_{background:#1e3a8a;color:#ffffff;}. Receptionist |_{background:#1e3a8a;color:#ffffff;}. BOM Revision (released) |_{background:#1e3a8a;color:#ffffff;}. DFT Spec Revision (released) |_{background:#1e3a8a;color:#ffffff;}. Change Points |
+|{background:#dbeafe;}. CMN |{background:#dbeafe;}. @u7800hmsyscmnntop0@ |{background:#dbeafe;}. Nhan Huynh |{background:#dbeafe;}. "r720":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7800hmsyscmnntop0.csh?p=720 |{background:#dbeafe;}. u7800_cmn_DFTSPEC.xlsx "r41500":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/DFT/u7800_cmn_DFTSPEC.xlsx?p=41500 |{background:#dbeafe;}. *Release* "#350334":http://masl002.eda.renesas.com/issues/350334 (v1.0, r720, 2026-11-10): DFT spec file *u7800_cmn_DFTSPEC.xlsx* updated, r40027 -> r41500
+*Release* "#349100":http://masl002.eda.renesas.com/issues/349100 (v0.9, r650, 2026-10-02): DFT spec file *u7800_cmn_DFTSPEC.xlsx* added to the IP BOM |
+|{background:#fef3c7;}. DDR |{background:#fef3c7;}. @u7800hmsysddrtop0@ |{background:#fef3c7;}. Thanh Ngo |{background:#fef3c7;}. "r700":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7800hmsysddrtop0.csh?p=700 |{background:#fef3c7;}. u7800_ddr_DFTSPEC.xlsx "r30100":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/DFT/u7800_ddr_DFTSPEC.xlsx?p=30100 |{background:#fef3c7;}. %{color:#b45309;} *Not released yet:* the DFT spec in the IP BOM differs from the last official release "#348800":http://masl002.eda.renesas.com/issues/348800 (r700).%
+%{color:#b45309;} DFT spec file *u7800_ddr_DFTSPEC.xlsx*: r30100 in the release, r30250 now%
+%{color:#b45309;} Release ticket issued: "#350500":http://masl002.eda.renesas.com/issues/350500 (In Progress)%
+*Release* "#348800":http://masl002.eda.renesas.com/issues/348800 (v1.2, r700, 2026-09-20): DFT spec file *u7800_ddr_DFTSPEC.xlsx* updated, r29900 -> r30100 |
+|{background:#ffffff;}. GPC |{background:#ffffff;}. @u7808hrgx000top0_con@ |{background:#ffffff;}. Tai Le |{background:#ffffff;}. "r42000":http://masl002.eda.renesas.com/svn/shura/common/shura/trunk_IP/VNET/IP_BOM/u7808hrgx000top0_con.csh?p=42000 |{background:#ffffff;}. u7808_con_DFTSPEC.xlsx "r41990":http://masl002.eda.renesas.com/svn/shura/common/shura/trunk_IP/VNET/DFT/u7808_con_DFTSPEC.xlsx?p=41990 |{background:#ffffff;}. - |
+|{background:#fee2e2;}. RT |{background:#fee2e2;}. @u7800hmsysrttop0@ |{background:#fee2e2;}. Minh Vo |{background:#fee2e2;}. "r600":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7800hmsysrttop0.csh?p=600 |{background:#fee2e2;}. u7800_rt_DFTSPEC.xlsx "r28800":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/DFT/u7800_rt_DFTSPEC.xlsx?p=28800 |{background:#fee2e2;}. *Release* "#347000":http://masl002.eda.renesas.com/issues/347000 (v2.0, r600, 2026-08-15): DFT spec file *u7800_rt_DFTSPEC.xlsx* taken out of the IP BOM |
+
+<!-- DFTSPEC-SUMMARY-END -->
+
+
+===== PART 2: a JOURNAL note when an IP release ticket brings a DFT spec change (only the changed IPs) =====
+
+h3. DFTSPEC changed, with an IP release ticket (1 IP, 2026-11-17 10:30)
+
+|_{background:#1e3a8a;color:#ffffff;}. Hierarchy |_{background:#1e3a8a;color:#ffffff;}. IP |_{background:#1e3a8a;color:#ffffff;}. Receptionist |_{background:#1e3a8a;color:#ffffff;}. BOM Revision (released) |_{background:#1e3a8a;color:#ffffff;}. DFT Spec Revision (released) |_{background:#1e3a8a;color:#ffffff;}. Change Points |
+|{background:#fef3c7;}. DDR |{background:#fef3c7;}. @u7800hmsysddrtop0@ |{background:#fef3c7;}. Thanh Ngo |{background:#fef3c7;}. "r700":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/u7800hmsysddrtop0.csh?p=700 |{background:#fef3c7;}. u7800_ddr_DFTSPEC.xlsx "r30100":http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/DFT/u7800_ddr_DFTSPEC.xlsx?p=30100 |{background:#fef3c7;}. %{color:#b45309;} *Not released yet:* the DFT spec in the IP BOM differs from the last official release "#348800":http://masl002.eda.renesas.com/issues/348800 (r700).%
+%{color:#b45309;} DFT spec file *u7800_ddr_DFTSPEC.xlsx*: r30100 in the release, r30250 now%
+%{color:#b45309;} Release ticket issued: "#350500":http://masl002.eda.renesas.com/issues/350500 (In Progress)%
+*Release* "#348800":http://masl002.eda.renesas.com/issues/348800 (v1.2, r700, 2026-09-20): DFT spec file *u7800_ddr_DFTSPEC.xlsx* updated, r29900 -> r30100 |

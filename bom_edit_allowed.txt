@@ -1,0 +1,11 @@
+# SVN address prefixes where the dashboard may edit BOM files (.bom, .csh) - one per line, # = comment.
+# Only files below one of these addresses can be edited and committed from the dashboard (the commit is made with the login of the person who clicks Commit).
+# Without any line here, only files on the Redmine host can be edited.
+# The server reads the copy in its data folder (--data_dir) first, then the one next to the script: keep ONE copy, or the same content in both.
+
+# SOC SVN: project BOM, hierarchy BOMs (.bom), SOC_IP_BOM (.csh)
+http://masl002.eda.renesas.com/svn/rcarx5l_v2/common/rcarx5l_v2/trunk/VNET/SOC_BOM/
+# IP SVN: IP BOMs (.csh)
+http://masl002.eda.renesas.com/svn/shura/common/shura/trunk_IP/VNET/IP_BOM/
+# Secured repository (only if BOMs (.bom / .csh) are kept there and must be editable; the files listed IN a BOM are never edited here):
+# http://masl002.eda.renesas.com/svn/shura_sec/trunk_IP/

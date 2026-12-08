@@ -1,0 +1,5 @@
+# Files listed in a BOM whose address is NOT <root>/<path> (<root> = IP SVN / SOC SVN of Configuration.xlsx, cut before /VNET or after trunk_IP / trunk).
+# One mapping per line:   <folder at the start of the BOM path> = <SVN address of that folder>      (# = comment)
+# A BOM path that starts with the left side (whole folder name, case ignored) is read from the right side; the longest left side wins.
+# Example: the BOM line  MASTER_CONF_RTL_IP/shipm/u7808hshipm0top0.v  is checked at  <right side>/shipm/u7808hshipm0top0.v
+MASTER_CONF_RTL_IP = http://masl002.eda.renesas.com/svn/shura_sec/trunk_IP/MASTER_CONF_RTL_IP

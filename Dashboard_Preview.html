@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ticket dashboard - style preview (sample data)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!--
+  DRY RUN: a style preview of the new dashboard look, with SAMPLE data only (nothing here is read from Redmine / Jira).
+  Plain HTML + CSS + SVG: no library, no CDN, works when opened from disk.
+  After approval the same layout is generated from the real data of the run (ticket_index, hierarchies, release plan, BOM check).
+-->
+<style>
+:root{
+  --bg1:#dde6f4; --bg2:#f4f7fc; --card:#f6f8fd; --ink:#101a3d; --mut:#6b7794;
+  --navy:#16256b; --navy2:#0d1a52; --blue:#2f6fdc; --sky:#7cc4f5; --teal:#26b5cf; --red:#ef5b6b; --amber:#f5a524; --green:#22b07d;
+  --sh:8px 8px 22px rgba(150,166,196,.38), -6px -6px 18px rgba(255,255,255,.9);
+  --shi:inset 3px 3px 8px rgba(150,166,196,.28), inset -3px -3px 8px rgba(255,255,255,.9);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Inter',-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);
+  background:linear-gradient(135deg,var(--bg1),var(--bg2));min-height:100vh;padding:26px}
+.sheet{max-width:1380px;margin:0 auto;background:linear-gradient(160deg,#eef2fa,#e3eaf6);border-radius:30px;padding:26px 28px 30px;box-shadow:0 20px 60px rgba(60,80,130,.18)}
+.bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.logo{display:flex;align-items:center;gap:12px;font-weight:700;font-size:1.05rem}
+.logo i{display:flex;gap:3px;align-items:flex-end;height:26px}.logo i b{width:6px;border-radius:2px;background:var(--blue)}
+.logo i b:nth-child(1){height:12px}.logo i b:nth-child(2){height:22px;background:var(--teal)}.logo i b:nth-child(3){height:17px}
+.tabs{display:flex;gap:12px;margin-left:18px;flex-wrap:wrap}
+.tab{border:0;cursor:pointer;font:600 .86rem 'Inter',sans-serif;color:var(--mut);padding:11px 26px;border-radius:999px;background:var(--card);box-shadow:var(--sh);transition:.2s}
+.tab:hover{color:var(--blue)}.tab.on{background:linear-gradient(135deg,#5b8def,#2f6fdc);color:#fff;box-shadow:0 8px 20px rgba(47,111,220,.4)}
+.tag{margin-left:auto;font-size:.72rem;font-weight:700;color:#9a6a00;background:#fff3cf;border:1px solid #f3d98a;border-radius:999px;padding:6px 14px}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:22px}
+.card{background:var(--card);border-radius:24px;padding:22px 24px;box-shadow:var(--sh)}
+.card h3{margin:0 0 14px;font-size:1.02rem;font-weight:700;display:flex;align-items:center;gap:10px}
+.card h3 small{margin-left:auto;font-weight:600;font-size:.78rem;color:var(--mut)}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c3{grid-column:span 3}
+@media(max-width:1100px){.c4,.c5,.c6,.c7,.c8,.c3{grid-column:span 12}}
+/* hero */
+.hero{background:linear-gradient(150deg,var(--navy),var(--navy2));color:#fff;position:relative;overflow:hidden;min-height:250px;display:flex;flex-direction:column;justify-content:space-between}
+.hero:before{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:rgba(124,196,245,.12)}
+.hero .top{display:flex;justify-content:space-between;align-items:flex-start;position:relative}
+.hero .lbl{font-size:.85rem;opacity:.8}.hero .big{font-size:2.3rem;font-weight:800;line-height:1.1;margin:2px 0 4px}
+.hero .chip{width:44px;height:44px;border-radius:12px;background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;font-size:1.3rem}
+.hero .mid{display:flex;align-items:center;gap:18px;position:relative;margin:6px 0}
+.hero .mid .n{font-size:1.5rem;font-weight:800}.hero .mid .s{font-size:.78rem;opacity:.75}
+.hero .foot{display:flex;justify-content:space-between;font-size:.8rem;position:relative}.hero .foot b{color:#7fe0b6}.hero .foot .neg{color:#ff9aa6}
+/* month pills */
+.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pill{min-width:46px;text-align:center;padding:8px 0;border-radius:10px;border:0;cursor:pointer;background:#fff;color:var(--mut);font:600 .85rem 'Inter',sans-serif;box-shadow:var(--shi)}
+.pill.on{background:var(--navy);color:#fff;box-shadow:0 6px 14px rgba(22,37,107,.35)}
+/* goals */
+.goal{display:grid;grid-template-columns:34px 1fr auto;gap:4px 12px;align-items:center;margin:12px 0}
+.goal .ic{width:34px;height:34px;border-radius:10px;color:#fff;font-weight:800;font-size:.9rem;display:flex;align-items:center;justify-content:center;grid-row:span 2}
+.goal .nm{font-size:.82rem;font-weight:600;display:flex;justify-content:space-between;color:#2c3860}.goal .nm span{color:var(--mut)}
+.goal .pc{font-size:.82rem;font-weight:700;grid-row:span 2}
+.track{height:8px;border-radius:99px;background:#dfe6f3;overflow:hidden;box-shadow:var(--shi)}.track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#3d7bea,#26b5cf)}
+/* donut + legend */
+.dn{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.leg{display:grid;gap:9px;font-size:.84rem}.leg div{display:flex;align-items:center;gap:9px;font-weight:600;color:#2c3860}.leg i{width:11px;height:11px;border-radius:50%}.leg span{margin-left:auto;color:var(--mut);padding-left:16px}
+svg text{font-family:'Inter',sans-serif}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+.kv div{background:#fff;border-radius:16px;padding:12px 14px;box-shadow:var(--shi)}.kv b{display:block;font-size:1.35rem}.kv span{font-size:.74rem;color:var(--mut);font-weight:600}
+.list .r{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #dfe6f3;font-size:.86rem}
+.list .r:last-child{border:0}.av{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#5b8def,#26b5cf);color:#fff;font-weight:700;font-size:.72rem;display:flex;align-items:center;justify-content:center}
+.view{display:none}.view.on{display:block}
+.note{margin-top:20px;font-size:.78rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="bar">
+    <div class="logo"><i><b></b><b></b><b></b></i>Ticket dashboard</div>
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-v="ov">Overview</button>
+      <button class="tab" data-v="st">Structure</button>
+      <button class="tab" data-v="as">Assignees</button>
+    </div>
+    <div class="tag">STYLE PREVIEW - SAMPLE DATA</div>
+  </div>
+
+  <!-- ===== Overview ===== -->
+  <div class="view on" id="v-ov"><div class="grid">
+    <div class="card hero c4">
+      <div class="top"><div><div class="lbl">Open tickets</div><div class="big">789</div><div class="lbl">of 2,310 tickets in 6 groups</div></div><div class="chip">&#127915;</div></div>
+      <div class="mid"><svg id="gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n">66%</div><div class="s">closed &middot; target 70%</div></div></div>
+      <svg id="spark" width="100%" height="46" viewBox="0 0 300 46" preserveAspectRatio="none"></svg>
+      <div class="foot"><span>Last 30 days</span><span><b>+112 closed</b> &nbsp; <span class="neg">-37 new overdue</span></span></div>
+    </div>
+
+    <div class="card c8">
+      <h3>Closed tickets per week <small>vs target 120</small></h3>
+      <svg id="weeks" width="100%" height="230" viewBox="0 0 760 230"></svg>
+      <div class="pills" id="pw"></div>
+    </div>
+
+    <div class="card c4">
+      <h3>Goals by hierarchy <small id="gsum"></small></h3>
+      <div id="goals"></div>
+    </div>
+
+    <div class="card c4">
+      <h3>Tickets by status <small>all groups</small></h3>
+      <div class="dn"><svg id="donut" width="190" height="190" viewBox="0 0 190 190"></svg><div class="leg" id="dleg"></div></div>
+    </div>
+
+    <div class="card c4">
+      <h3>At a glance</h3>
+      <div class="kv">
+        <div><b style="color:var(--red)">211</b><span>overdue</span></div><div><b style="color:var(--amber)">42</b><span>due in 7 days</span></div>
+        <div><b>38</b><span>assignees</span></div><div><b style="color:var(--green)">16</b><span>IPs fully OK (BOM)</span></div>
+      </div>
+      <div class="pills" style="margin-top:16px"><button class="pill on" style="min-width:auto;padding:8px 14px">All</button><button class="pill" style="min-width:auto;padding:8px 14px">Mine</button><button class="pill" style="min-width:auto;padding:8px 14px">Overdue</button></div>
+    </div>
+
+    <div class="card c8">
+      <h3>Created vs closed vs overdue <small>last 12 months</small></h3>
+      <svg id="combo" width="100%" height="230" viewBox="0 0 760 230"></svg>
+      <div class="leg" style="display:flex;gap:20px;margin-top:6px"><div><i style="background:var(--sky)"></i>Created</div><div><i style="background:var(--blue)"></i>Closed</div><div><i style="background:var(--amber)"></i>Overdue</div></div>
+    </div>
+
+    <div class="card c4">
+      <h3>Release plan <small>DF1 / DF2 / CF</small></h3>
+      <svg id="plan" width="100%" height="190" viewBox="0 0 330 190"></svg>
+      <div class="leg" style="display:flex;gap:18px;margin-top:6px"><div><i style="background:var(--navy)"></i>Planned</div><div><i style="background:var(--teal)"></i>Released</div></div>
+    </div>
+  </div></div>
+
+  <!-- ===== Structure ===== -->
+  <div class="view" id="v-st"><div class="grid" id="st"></div></div>
+
+  <!-- ===== Assignees ===== -->
+  <div class="view" id="v-as"><div class="grid">
+    <div class="card c7"><h3>Overdue by assignee <small>top 8</small></h3><svg id="asb" width="100%" height="300" viewBox="0 0 700 300"></svg></div>
+    <div class="card c5"><h3>Busiest assignees</h3><div class="list" id="asl"></div></div>
+  </div></div>
+
+  <div class="note">Dry run with invented numbers. Layout, colours and charts are what the real dashboard would look like; after your approval the cards are filled with the data of each run (tickets, hierarchies, release plan, BOM check) and the existing pages stay as they are.</div>
+</div>
+
+<script>
+var $=function(s){return document.querySelector(s)};
+var NAVY='#16256b',BLUE='#2f6fdc',SKY='#7cc4f5',TEAL='#26b5cf',AMBER='#f5a524',RED='#ef5b6b',GREEN='#22b07d';
+// ---------- sample data ----------
+var WEEKS=['W41','W42','W43','W44','W45','W46','W47','W48'], CLOSED=[96,118,104,131,126,142,119,152], TARGET=120;
+var HIER=[['G','GPC',612,498,'#3d7bea'],['W','WAVE6',402,310,'#26b5cf'],['H','HSCN',388,241,'#8b5cf6'],['R','RT',301,226,'#f59e0b'],['P','PER_STORAGE',260,142,'#22b07d'],['T','TOP',347,103,'#ef5b6b']];
+var STATUS=[['Closed',1520,NAVY],['In progress',410,BLUE],['Open',236,TEAL],['Blocked',144,AMBER]];
+var MONTHS=['J','F','M','A','M','J','J','A','S','O','N','D'], CREATED=[180,210,175,240,260,230,250,270,222,300,280,310], CL2=[150,190,170,215,240,236,244,252,225,268,262,290], OVER=[20,26,31,35,42,48,55,61,70,88,120,211];
+var PLAN=[['DF1',42,40],['DF2',58,41],['CF',36,12]];
+var ASG=[['Deepti Khurana',26,31],['Tung Nguyen',22,28],['Bao Phan',17,22],['Hung Tran',15,19],['Minh Le',12,25],['Giang Le',11,14],['Thanh Nguyen',9,18],['Kohei Wakahara',7,12]];
+
+// ---------- tiny SVG helpers ----------
+function ticks(max,n){var o=[];for(var i=0;i<=n;i++)o.push(Math.round(max*i/n));return o}
+function grid(W,H,pl,pb,pt,max,n){var h='';ticks(max,n).forEach(function(t){var y=H-pb-(H-pb-pt)*t/max;h+='<line x1="'+pl+'" x2="'+(W-8)+'" y1="'+y+'" y2="'+y+'" stroke="#dbe3f1"/><text x="'+(pl-8)+'" y="'+(y+4)+'" text-anchor="end" font-size="11" fill="#7b88a6">'+t+'</text>'});return h}
+function bars(el,labels,series,o){
+  var W=o.w,H=o.h,pl=36,pb=26,pt=10,max=o.max,gw=(W-pl-10)/labels.length,bw=Math.min(34,gw*.62/series.length),h=grid(W,H,pl,pb,pt,max,4);
+  labels.forEach(function(l,i){var x0=pl+gw*i+(gw-bw*series.length)/2;
+    series.forEach(function(s,k){var v=s.v[i],bh=(H-pb-pt)*v/max,x=x0+bw*k,y=H-pb-bh,c=(o.sel===undefined||o.sel===i||s.keep)?s.c:(s.dim||s.c);
+      h+='<path d="M'+x+','+(H-pb)+' V'+(y+6)+' Q'+x+','+y+' '+(x+6)+','+y+' H'+(x+bw-6)+' Q'+(x+bw)+','+y+' '+(x+bw)+','+(y+6)+' V'+(H-pb)+' Z" fill="'+c+'"><title>'+s.n+' '+l+': '+v+'</title></path>'});
+    h+='<text x="'+(pl+gw*i+gw/2)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="#7b88a6">'+l+'</text>'});
+  if(o.line){var pts=o.line.v.map(function(v,i){return [pl+gw*i+gw/2,H-pb-(H-pb-pt)*v/max]});
+    h+='<polyline fill="none" stroke="'+o.line.c+'" stroke-width="2.5" stroke-dasharray="'+(o.line.dash||'')+'" points="'+pts.map(function(p){return p.join(',')}).join(' ')+'"/>'+
+       pts.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3.5" fill="#fff" stroke="'+o.line.c+'" stroke-width="2"/>'}).join('')}
+  $(el).innerHTML=h}
+function donut(el,parts,center,sub){var r=70,c=2*Math.PI*r,tot=parts.reduce(function(a,p){return a+p[1]},0),off=0,h='<circle cx="95" cy="95" r="'+r+'" fill="none" stroke="#e2e8f4" stroke-width="26"/>';
+  parts.forEach(function(p){var l=c*p[1]/tot;h+='<circle cx="95" cy="95" r="'+r+'" fill="none" stroke="'+p[2]+'" stroke-width="26" stroke-dasharray="'+(l-2)+' '+(c-l+2)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 95 95)"><title>'+p[0]+': '+p[1]+'</title></circle>';off+=l});
+  h+='<text x="95" y="93" text-anchor="middle" font-size="26" font-weight="800" fill="#101a3d">'+center+'</text><text x="95" y="113" text-anchor="middle" font-size="11" fill="#7b88a6">'+sub+'</text>';$(el).innerHTML=h}
+function gauge(el,pct){var r=34,c=2*Math.PI*r;$(el).innerHTML='<circle cx="43" cy="43" r="'+r+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+r+'" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(c*pct/100)+' '+c+'" transform="rotate(-90 43 43)"/><text x="43" y="48" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">'+pct+'%</text>'}
+function spark(el,v){var W=300,H=46,mx=Math.max.apply(null,v),mn=Math.min.apply(null,v),p=v.map(function(y,i){return [i*W/(v.length-1),H-6-(H-14)*(y-mn)/(mx-mn||1)]});
+  $(el).innerHTML='<polyline fill="none" stroke="#7cc4f5" stroke-width="2.5" points="'+p.map(function(a){return a.join(',')}).join(' ')+'"/><circle cx="'+p[p.length-1][0]+'" cy="'+p[p.length-1][1]+'" r="5" fill="#7cc4f5"/>'}
+
+// ---------- overview ----------
+var WIN=8;
+function drawWeeks(sel){var n=WIN,l=WEEKS.slice(-n),v=CLOSED.slice(-n);
+  bars('#weeks',l,[{n:'Closed',v:v,c:NAVY,dim:'#aab4d4'}],{w:760,h:230,max:180,sel:sel,line:{v:v.map(function(){return TARGET}),c:AMBER,dash:'6 5'}})}
+function pillsWeeks(){var h='';[1,2,3,4,5,6,7,8].forEach(function(n){h+='<button class="pill'+(n===WIN?' on':'')+'" data-n="'+n+'">'+n+'</button>'});$('#pw').innerHTML=h;
+  $('#pw').onclick=function(e){var b=e.target.closest('.pill');if(!b)return;WIN=+b.getAttribute('data-n');pillsWeeks();drawWeeks()}}
+function goals(){var tc=0,tt=0,h='';HIER.forEach(function(x){tc+=x[3];tt+=x[2];var p=Math.round(100*x[3]/x[2]);
+  h+='<div class="goal"><div class="ic" style="background:'+x[4]+'">'+x[0]+'</div><div class="nm">'+x[1]+'<span>'+x[3]+' / '+x[2]+'</span></div><div class="pc">'+p+'%</div><div class="track"><i style="width:'+p+'%"></i></div></div>'});
+  $('#goals').innerHTML=h;$('#gsum').textContent=tc+' / '+tt+'  '+Math.round(100*tc/tt)+'%'}
+function overview(){gauge('#gauge',66);spark('#spark',[40,44,43,52,50,58,57,66,70,69,78,84,90]);drawWeeks();pillsWeeks();goals();
+  var tot=STATUS.reduce(function(a,s){return a+s[1]},0);donut('#donut',STATUS,tot.toLocaleString('en-US'),'tickets');
+  $('#dleg').innerHTML=STATUS.map(function(s){return '<div><i style="background:'+s[2]+'"></i>'+s[0]+'<span>'+s[1]+'</span></div>'}).join('');
+  bars('#combo',MONTHS,[{n:'Created',v:CREATED,c:SKY},{n:'Closed',v:CL2,c:BLUE}],{w:760,h:230,max:350,line:{v:OVER.map(function(v){return v*1.4}),c:AMBER}});
+  bars('#plan',PLAN.map(function(p){return p[0]}),[{n:'Planned',v:PLAN.map(function(p){return p[1]}),c:NAVY},{n:'Released',v:PLAN.map(function(p){return p[2]}),c:TEAL}],{w:330,h:190,max:70})}
+
+// ---------- structure + assignees ----------
+function structure(){$('#st').innerHTML=HIER.map(function(x){var p=Math.round(100*x[3]/x[2]),od=Math.round(x[2]*.07);
+  return '<div class="card c4"><h3><span class="av" style="background:'+x[4]+';width:34px;height:34px;border-radius:10px">'+x[0]+'</span>'+x[1]+'<small>'+x[2]+' tickets</small></h3>'+
+  '<div class="track" style="height:12px"><i style="width:'+p+'%"></i></div><div style="display:flex;justify-content:space-between;margin-top:10px;font-size:.82rem;font-weight:600;color:#2c3860"><span>'+p+'% closed</span><span style="color:'+RED+'">'+od+' overdue</span><span style="color:var(--mut)">'+(x[2]-x[3])+' open</span></div></div>'}).join('')}
+function assignees(){bars('#asb',ASG.map(function(a){return a[0].split(' ')[0]}),[{n:'Overdue',v:ASG.map(function(a){return a[1]}),c:RED},{n:'Open',v:ASG.map(function(a){return a[2]}),c:SKY}],{w:700,h:300,max:40});
+  $('#asl').innerHTML=ASG.map(function(a){var ini=a[0].split(' ').map(function(w){return w[0]}).join('');return '<div class="r"><div class="av">'+ini+'</div><div><b>'+a[0]+'</b><div class="track" style="margin-top:6px"><i style="width:'+Math.min(100,a[2]*3)+'%"></i></div></div><div style="text-align:right;font-weight:700">'+(a[1]+a[2])+'<div style="font-size:.72rem;color:'+RED+'">'+a[1]+' overdue</div></div></div>'}).join('')}
+
+$('#tabs').onclick=function(e){var b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(function(t){t.classList.toggle('on',t===b)});
+  document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id==='v-'+b.getAttribute('data-v'))})};
+overview();structure();assignees();
+</script>
+</body>
+</html>

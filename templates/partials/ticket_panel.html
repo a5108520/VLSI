@@ -1,0 +1,1613 @@
+{# Shared by the bug and normal detail pages: ticket detail panel + interactive editing (needs redmine_dashboard_server.py) #}
+<style>
+        :root { --primary:#2563eb; --primary-light:#eff6ff; --slate-50:#f8fafc; --slate-100:#f1f5f9; --slate-200:#e2e8f0; --slate-400:#94a3b8; --slate-500:#64748b; --slate-600:#475569; --slate-700:#334155; --slate-800:#1e293b; --slate-900:#0f172a; --rose-600:#e11d48; --emerald-600:#059669; }
+        /* Click-to-open ticket detail panel */
+        table#ticketTable tbody tr { cursor: pointer; }
+        table#ticketTable tbody tr.row-selected td { background-color: var(--primary-light) !important; }
+        #detailPanel { position: fixed; top: 0; right: 0; height: 100vh; width: min(640px, 94vw); background: #fff;
+            box-shadow: -8px 0 30px rgba(15,23,42,0.18); transform: translateX(105%); transition: transform .25s ease;
+            z-index: 1000; display: flex; flex-direction: column; }
+        #detailPanel.open { transform: translateX(0); }
+        #detailHead { padding: 16px 20px; border-bottom: 1px solid var(--slate-200); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
+        #detailHead h3 { font-size: 1rem; margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; color: var(--slate-900); }
+        #detailHead a, #detailHead button { flex-shrink: 0; }
+        #detailHead a { font-size: .8rem; white-space: nowrap; }
+        #detailClose { border: none; background: var(--slate-100); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; font-size: 1.1rem; }
+        #detailBody { padding: 16px 20px 40px; overflow-y: auto; flex: 1; font-size: .86rem; }
+        #detailBody h4 { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--slate-500); margin: 18px 0 8px; }
+        .chk-row { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; border-bottom: 1px solid var(--slate-100); cursor: pointer; }
+        .chk-row input { margin-top: 3px; cursor: pointer; }
+        .chk-done { color: var(--slate-500); text-decoration: line-through; }
+        .txt-block { white-space: pre-wrap; word-break: break-word; background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: 10px; padding: 10px 12px; }
+        /* Interactive editing (visible only when redmine_dashboard_server.py is serving this page) */
+        .edit-only { display: none !important; }
+        body.can-edit .edit-only { display: inline-flex !important; }
+        a.addtask { margin-left: 6px; padding: 0 5px; border: 1px solid var(--slate-200); border-radius: 5px; font-weight: 700; font-size: .75rem; text-decoration: none; }
+        a.addtask:hover { background: var(--primary-light); }
+        .rowsel { display: none; margin-right: 6px; vertical-align: middle; }
+        body.can-edit .rowsel { display: inline-block; }
+        .cell-updated { background-color: #fef9c3 !important; }
+        details.editor { border: 1px solid var(--slate-200); border-radius: 12px; padding: 8px 12px; margin-bottom: 14px; background: var(--slate-50); }
+        details.editor > summary { cursor: pointer; font-weight: 700; color: var(--slate-800); }
+        .ed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; margin: 10px 0; }
+        .ed-f { display: flex; flex-direction: column; font-size: .75rem; color: var(--slate-500); font-weight: 600; gap: 3px; }
+        .ed-f input, .ed-f select, .ed-f textarea { font-size: .84rem; padding: 5px 8px; border: 1px solid var(--slate-200); border-radius: 8px; background: #fff; color: var(--slate-800); font-weight: 400; }
+        .ed-f.wide { grid-column: 1 / -1; }
+        .ed-save { background: var(--primary); color: #fff; border: none; border-radius: 10px; padding: 8px 18px; font-weight: 700; cursor: pointer; }
+        .ed-save:disabled { opacity: .6; cursor: wait; }
+        #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--slate-900); color: #fff; padding: 10px 18px;
+            border-radius: 10px; z-index: 2000; font-size: .85rem; max-width: 80vw; display: none; white-space: pre-wrap; }
+        .jr-acts { float: right; }
+        .jr-act { border: 1px solid var(--slate-200); background: #fff; border-radius: 6px; font-size: .72rem; padding: 1px 8px; margin-left: 4px; cursor: pointer; color: var(--slate-600); }
+        .jr-act:hover { border-color: var(--primary); color: var(--primary); }
+        .jira-login { margin-top: 8px; }
+        .jira-login .jl-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+        .jira-login input, .jira-login select { padding: 5px 8px; border: 1.5px solid #fdba74; border-radius: 8px; font-size: .82rem; background: #fff; min-width: 130px; }
+        .jira-ro { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; font-size: .82rem; }
+        .rm-row { padding: 3px 0; font-size: .84rem; }
+        .rm-row .jr-act { margin-left: 8px; }
+        .rm-add { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; align-items: center; }
+        .rm-add input, .rm-add select { font-size: .8rem; padding: 4px 6px; border: 1px solid var(--slate-200); border-radius: 6px; }
+        .jr-priv { color: var(--rose-600); font-size: .75rem; }
+        .jr-edit-b { margin-top: 6px; display: flex; gap: 8px; }
+        .wiki-block { word-break: break-word; line-height: 1.5; }
+        .wiki-block p { margin: 0 0 8px; }
+        .wiki-block a { color: var(--primary); text-decoration: underline; }
+        .wiki-block img { max-width: 100%; height: auto; }
+        .wiki-block pre, .wiki-block code { background: var(--slate-100); border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: .8rem; }
+        .wiki-block pre { padding: 8px 10px; overflow-x: auto; white-space: pre; }
+        .wiki-block code { padding: 1px 4px; } .wiki-block pre code { padding: 0; background: none; }
+        .wiki-block table { border-collapse: collapse; margin: 6px 0; display: block; overflow-x: auto; }
+        .wiki-block th, .wiki-block td { border: 1px solid var(--slate-200); padding: 4px 8px; background: #fff; color: var(--slate-800); font-size: .8rem; text-transform: none; letter-spacing: 0; white-space: normal; }
+        .wiki-block th { background: var(--slate-100); font-weight: 700; }
+        .wiki-block blockquote { border-left: 3px solid var(--slate-200); margin: 6px 0; padding-left: 10px; color: var(--slate-600); }
+        .wiki-block ul, .wiki-block ol { padding-left: 22px; margin: 0 0 8px; }
+        .wiki-block h1, .wiki-block h2, .wiki-block h3, .wiki-block h4 { font-size: .95rem; text-transform: none; letter-spacing: 0; color: var(--slate-900); margin: 12px 0 6px; }
+        .jr { border-left: 3px solid var(--primary); padding: 6px 0 6px 12px; margin-bottom: 12px; }
+        .jr-meta { font-size: .75rem; color: var(--slate-500); margin-bottom: 4px; }
+        .jr-meta strong { color: var(--slate-800); }
+        .jr-chg { font-size: .78rem; color: var(--slate-600); margin: 2px 0; word-break: break-word; }
+        .jr-chg del { color: var(--rose-600); } .jr-chg ins { color: var(--emerald-600); text-decoration: none; }
+        .muted { color: var(--slate-400); font-style: italic; }
+
+
+        /* ---- Sticky table header + no-wrap ID cell (shared by the bug and normal detail pages) ---- */
+        /* the table card becomes the scroll container, so a sticky header stays visible while the rows scroll */
+        .table-card { overflow: auto !important; max-height: calc(100vh - 56px); }
+        table#ticketTable { overflow: visible !important; }
+        table#ticketTable thead th { position: sticky; top: 0; z-index: 3; }
+        table#ticketTable thead:nth-of-type(2) th { top: calc(var(--hdr1, 40px) - 1px); z-index: 3; }
+        /* tick box and ticket ID on the same line */
+        table#ticketTable th:nth-child(2), table#ticketTable td:nth-child(2) { min-width: 104px; white-space: nowrap; }
+        table#ticketTable td:nth-child(2) .rowsel { margin: 0 6px 0 0; vertical-align: middle; }
+
+        /* ---- Review column: New / Updated / Reviewed ---- */
+        .rv-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 700; white-space: nowrap; }
+        .rv-new { background: #dbeafe; color: #1d4ed8; }
+        .rv-upd { background: #fef3c7; color: #b45309; }
+        .rv-rev, .rv-ok { background: #d1fae5; color: #047857; }
+        .rv-only { display: none !important; }
+        body.can-review .rv-only { display: inline-flex !important; }
+        .rv-btn { border: 1px solid var(--slate-200); background: #fff; border-radius: 6px; width: 24px; height: 24px; margin-left: 6px; cursor: pointer; vertical-align: middle; color: var(--slate-600); padding: 0; line-height: 1; }
+        .rv-btn:hover { border-color: var(--primary); color: var(--primary); }
+        .rv-btn[data-act="mark"]::before { content: "\2713"; }
+        .rv-btn[data-act="unmark"]::before { content: "\2715"; }
+        td.rv-cell { white-space: nowrap; }
+        .rv-oth { margin-left: 6px; font-size: .72rem; padding: 1px 7px; border-radius: 999px; background: #e0e7ff; color: #3730a3; cursor: help; font-weight: 600; }
+        .rv-oth.stale { background: #f1f5f9; color: #64748b; }
+        .rv-oth::after { content: attr(data-n); }
+        /* ---- watchers editor ---- */
+        .wchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+        .wchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--slate-100); border: 1px solid var(--slate-200); font-size: .78rem; font-weight: 600; color: var(--slate-700); }
+        .wchip.wadd { background: #d1fae5; border-color: #6ee7b7; color: #047857; }
+        .wchip.wrem { background: #ffe4e6; border-color: #fda4af; color: #be123c; text-decoration: line-through; }
+        .wchip .wx { border: none; background: transparent; cursor: pointer; font-size: .95rem; line-height: 1; color: inherit; padding: 0 4px; }
+        .wrow { display: flex; gap: 6px; flex-wrap: wrap; }
+        .wrow input { flex: 1; min-width: 180px; }
+        /* ---- review note popover + attachment list ---- */
+        .rv-badge { cursor: pointer; }
+        .rv-has-note::after { content: " \270E"; }
+        .rv-pop { position: fixed; z-index: 3000; width: 310px; background: #fff; border: 1px solid var(--slate-200); border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,.22); padding: 12px 14px; font-size: .84rem; }
+        .rv-pop-h { font-weight: 700; color: var(--slate-900); margin-bottom: 4px; }
+        .rv-pop-s { color: var(--slate-500); font-size: .76rem; margin-bottom: 4px; }
+        .rv-pop-note { white-space: pre-wrap; word-break: break-word; background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: 8px; padding: 8px 10px; }
+        .rv-pop textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--slate-200); border-radius: 8px; padding: 6px 8px; font-size: .84rem; margin-top: 6px; }
+        .rv-pop-b { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+        .att-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+        .att-row a { color: var(--primary); font-weight: 600; word-break: break-all; }
+        /* ---- manual classification ---- */
+        .cl-only { display: none !important; }
+        body.can-classify .cl-only { display: inline-flex !important; }
+        body.can-classify td.hier-cell { cursor: pointer; text-decoration: underline dotted; }
+        table#ticketTable td.wc { max-width: 320px; white-space: normal; word-break: break-word; }      /* extra columns (was an inline style on every cell) */
+        table#ticketTable td.wc .cl { max-height: 84px; overflow-y: auto; line-height: 1.35; }           /* long values scroll inside the cell */
+        td.hier-note::after { content: " \24D8"; color: #64748b; font-size: .85em; cursor: help; }
+        td.hier-prop::after { content: " \2192 " attr(data-prop) " (proposed)"; color: #b45309; font-style: italic; }
+        .hier-manual::after { content: " \270E"; color: var(--primary); }
+        .hier-pop { width: 340px; }
+        .hier-list { max-height: 210px; overflow: auto; border: 1px solid var(--slate-200); border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+        .hier-opt { display: block; font-size: .84rem; padding: 2px 0; cursor: pointer; }
+</style>
+    <!-- Ticket detail panel (opened by clicking a row) -->
+    <div id="detailPanel" aria-hidden="true">
+        <div id="detailHead">
+            <button id="detailBack" title="Back to the previous ticket" style="display:none;border:1px solid var(--slate-200);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;color:var(--slate-700)">&larr; Back</button>
+            <h3 id="detailTitle"></h3>
+            <button id="detailReview" class="ed-save" style="display:none;"></button>
+            <a id="detailTask" href="#" target="_blank" title="Create a task in My Tasks linked to this ticket (or show the task that already links it)">+ My Tasks</a>
+            <a id="detailLink" href="#" target="_blank">Open in Redmine &#8599;</a>
+            <button id="detailClose" title="Close (Esc)">&times;</button>
+        </div>
+        <div id="detailBody"></div>
+    </div>
+
+<script>
+        // ---- Ticket detail panel: description + journals ----
+        const ticketStory = {{story}};
+        function el(tag, cls, text) {
+            const e = document.createElement(tag);
+            if (cls) e.className = cls;
+            if (text !== undefined) e.textContent = text;
+            return e;
+        }
+        function wiki(html) {            // HTML rendered by Redmine itself (markdown/textile, links, tables...)
+            const d = el('div', 'wiki-block');
+            d.innerHTML = html;
+            return d;
+        }
+        let currentTid = null;
+        // ---- add to My Tasks: Bug = Redmine ticket of a bug_sum sheet, SCR = Jira ticket, Redmine = any other Redmine ticket ----
+        const TASK_RM = '{{task_type}}';
+        function taskUrl(tids) {            // My_Task page (served by the helper server) opens with the form filled; the IP is guessed from the title
+            const first = tids[0], s = ticketStory[first] || {};
+            const title = (s.subject || '') + (tids.length > 1 ? '  (+' + (tids.length - 1) + ' more tickets)' : '');
+            return '/My_Work.html#tasks?add=1&type=' + (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(String(first)) ? 'SCR' : TASK_RM) + '&ref=' + encodeURIComponent(tids.map(t => (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(String(t)) ? siteOf(t) + '/browse/' + t : t)).join(',')) + '&title=' + encodeURIComponent(title);
+        }
+        function addSelectedToTasks() {
+            if (!selected.size) { toast('Tick some rows first (checkbox before the ticket ID).'); return; }
+            window.open(taskUrl(Array.from(selected)), '_blank');
+        }
+        function openDetail(tid) {
+            const s = ticketStory[tid];
+            if (!s) return;
+            currentTid = tid;
+            document.getElementById('detailTitle').textContent = '#' + tid + '  ' + s.subject;
+            const dl = document.getElementById('detailLink');            // link to the ticket in the system it belongs to
+            if (isJira(tid)) { dl.href = siteOf(tid) + '/browse/' + tid; dl.textContent = 'Open in Jira \u2197'; }
+            else { dl.href = '{{base_redmine_url}}/issues/' + tid; dl.textContent = 'Open in Redmine \u2197'; }
+            document.getElementById('detailLink').style.display = '';
+            document.getElementById('detailTask').style.display = '';
+            document.getElementById('detailTask').href = taskUrl([tid]);
+            setupDetailReview(tid);
+            const body = document.getElementById('detailBody');
+            body.innerHTML = '';
+            if (live(tid)) body.appendChild(buildEditor([tid]));
+            const extra = el('div'); extra.id = 'detailExtra';       // description + journals (filled separately so a late load never wipes the form)
+            body.appendChild(extra);
+            renderExtra(tid);
+            if (isJira(tid)) checkJiraSite(tid);
+            // the description / journals (and the 'updated' value used by the edit-conflict check) are re-read when older than 30 s
+            if (live(tid) && !s.loading && (!s.loaded || !s.loadedAt || Date.now() - s.loadedAt > 30000)) loadDetails(tid);
+            document.querySelectorAll('#ticketTable tr.row-selected').forEach(r => r.classList.remove('row-selected'));
+            const row = document.querySelector('#ticketTable tr[data-tid="' + tid + '"]');
+            if (row) row.classList.add('row-selected');
+            const p = document.getElementById('detailPanel');
+            p.classList.add('open'); p.setAttribute('aria-hidden', 'false');
+            body.scrollTop = 0;
+        }
+        // description + journals are loaded on demand from the helper server unless the page was generated with --embed_details yes
+        function loadDetails(tid) {
+            const s = ticketStory[tid];
+            s.loading = true; s.loadError = '';
+            fetch((isJira(tid) ? '/api/jira/issue/' : '/api/issue/') + tid + (isJira(tid) ? siteQ(tid) : ''), { headers: { 'X-Requested-By': 'dashboard' } })
+                .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                .then(x => {
+                    if (x.ok) {
+                        // The page may already hold the RENDERED text (--embed_details yes). When the server could not render it itself
+                        // (no beautifulsoup4 / web login on the server host) its answer is plain text: keep the rendered version we have.
+                        const oldDesc = s.desc, oldHtml = s.desc_html, oldJ = {};
+                        const jk = j => (j.user || '') + '|' + (j.date || '') + '|' + String(j.notes || '').replace(/\r/g, '').trim();
+                        (s.journals || []).forEach(j => { if (j.notes_html) oldJ[jk(j)] = j.notes_html; });
+                        (x.j.journals || []).forEach(j => { if (!j.notes_html) { const h = oldJ[jk(j)]; if (h) j.notes_html = h; } });
+                        s.desc = x.j.desc; s.desc_html = x.j.desc_html || (oldHtml && String(oldDesc || '').replace(/\r/g, '').trim() === String(x.j.desc || '').replace(/\r/g, '').trim() ? oldHtml : x.j.desc_html); s.journals = x.j.journals; s.loaded = true;
+                        ['attachments', 'checklist', 'checklist_note', 'relations', 'children', 'time_entries', 'activities', 'upd', 'jlinks', 'jsubtasks', 'jworklog', 'project'].forEach(k => { if (x.j[k] !== undefined) s[k] = x.j[k]; });
+                        s.loadedAt = Date.now();
+                        if (isJira(tid) && !s.jmeta) loadJiraMeta(tid);
+                    }
+                    else { s.loadError = x.j.error || 'error'; }
+                })
+                .catch(e => { s.loadError = String(e); })
+                .then(() => { s.loading = false; if (currentTid === tid) renderExtra(tid); });
+        }
+        function ckSet(tid, c, cb) {          // tick / untick one checklist item in Redmine (the server answers with the checklist read back)
+            const want = cb.checked; cb.disabled = true;
+            fetch('/api/checklist', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify({ id: tid, item: c.id, done: want }) })
+                .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                .then(x => {
+                    if (!x.ok || !x.j.ok) { cb.checked = !want; alert('Not saved: ' + ((x.j && x.j.error) || 'error')); }
+                    else { ticketStory[tid].checklist = x.j.checklist; }
+                    cb.disabled = false; if (currentTid === tid) renderExtra(tid);
+                })
+                .catch(e => { cb.checked = !want; cb.disabled = false; alert('Cannot reach the dashboard server (' + e + ')'); });
+        }
+        function renderExtra(tid) {
+            const s = ticketStory[tid];
+            const body = document.getElementById('detailExtra');
+            if (!body || !s) return;
+            body.innerHTML = '';
+            if (isJira(tid) && !live(tid) && API) {         // the helper server runs but Jira refused the login / is unreachable: read-only, with the reason
+                const why = jiraBad(tid) || (JIRA ? '' : JIRA_ERR);
+                if (why) {
+                    const b = el('div', 'jira-ro');
+                    b.appendChild(el('strong', null, 'Jira is read-only here. '));
+                    b.appendChild(document.createTextNode(why.slice(0, 300) + '  You can still open the ticket in Jira with the link above.'));
+                    if (/HTTP 40[13]|login|credential|unauthorized|authentication/i.test(why)) b.appendChild(jiraLoginForm(tid, why));      // the browser login is not a Jira login: type the Jira one
+                    body.appendChild(b);
+                }
+            }
+            if (!s.loaded) {
+                body.appendChild(el('h4', null, 'Description & journals'));
+                body.appendChild(el('div', 'muted', s.loadError ? 'Could not load: ' + s.loadError :
+                    (live(tid) ? 'Loading...' : 'Not embedded in this page. Open the page through redmine_dashboard_server.py to see them (or run the script with --embed_details yes).')));
+                return;
+            }
+            const journals = s.journals || [];
+            body.appendChild(el('h4', null, 'Description'));
+            body.appendChild(s.desc_html ? wiki(s.desc_html) : (s.desc ? el('div', 'txt-block', s.desc) : el('div', 'muted', 'No description')));
+            const cl = s.checklist || [];          // the Checklists plugin items (IP release tickets: one per impacted hierarchy lead): tick them here
+            if (cl.length) {
+                body.appendChild(el('h4', null, 'Checklist (' + cl.filter(c => c.is_done).length + ' / ' + cl.length + ' ticked)'));
+                const cbox = el('div', 'chk-list');
+                cl.forEach(c => {
+                    const row = el('label', 'chk-row');
+                    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!c.is_done; cb.disabled = !live(tid);
+                    cb.title = live(tid) ? 'Tick when you have grabbed this release (saved in Redmine in your name)' : 'Open the page through the dashboard server to tick';
+                    cb.addEventListener('change', () => ckSet(tid, c, cb));
+                    row.appendChild(cb);
+                    row.appendChild(el('span', c.is_done ? 'chk-done' : null, c.subject));
+                    cbox.appendChild(row);
+                });
+                body.appendChild(cbox);
+            } else if (s.checklist_note) {            // no checklist could be read: say why (usually the Checklists plugin does not answer the REST call)
+                body.appendChild(el('h4', null, 'Checklist'));
+                body.appendChild(el('div', 'muted', 'Not available: ' + s.checklist_note));
+            }
+            const atts = s.attachments || [];
+            if (atts.length) {
+                body.appendChild(el('h4', null, 'Attachments (' + atts.length + ')'));
+                const box = el('div', 'att-list');
+                atts.forEach(a => {
+                    const row = el('div', 'att-row');
+                    const lk = el('a', null, a.name);
+                    if (/^https?:/i.test(a.url || '')) { lk.href = a.url; lk.target = '_blank'; }
+                    row.appendChild(lk);
+                    row.appendChild(el('span', 'muted', '  ' + Math.round((a.size || 0) / 1024) + ' KB' + (a.by ? ' - ' + a.by : '') + (a.date ? ' - ' + a.date : '')));
+                    if (a.id && live(tid)) {
+                        const d = el('button', 'jr-act', 'Delete'); d.type = 'button';
+                        d.addEventListener('click', () => { if (confirm('Delete the attachment ' + a.name + '?')) rmCall(tid, { action: 'del_attachment', attachment_id: a.id }, 'Attachment deleted'); });
+                        row.appendChild(d);
+                    }
+                    box.appendChild(row);
+                });
+                body.appendChild(box);
+            }
+            if (isJira(tid)) renderJiraSections(tid, s, body); else renderRmSections(tid, s, body);
+            body.appendChild(el('h4', null, 'Journals (' + journals.length + ')'));
+            if (!journals.length) body.appendChild(el('div', 'muted', 'No journals'));
+            journals.forEach(j => {
+                const box = el('div', 'jr');
+                const meta = el('div', 'jr-meta');
+                meta.appendChild(el('strong', null, j.user));
+                meta.appendChild(document.createTextNode('  ' + j.date));
+                box.appendChild(meta);
+                (j.changes || []).forEach(c => {
+                    const line = el('div', 'jr-chg');
+                    line.appendChild(el('b', null, c.name + ': '));
+                    if (c.old) line.appendChild(el('del', null, c.old));
+                    if (c.old && c.new) line.appendChild(document.createTextNode(' \u2192 '));
+                    if (c.new) line.appendChild(el('ins', null, c.new));
+                    box.appendChild(line);
+                });
+                const noteBox = el('div', 'jr-note');
+                if (j.notes_html) noteBox.appendChild(wiki(j.notes_html));
+                else if (j.notes) noteBox.appendChild(el('div', 'txt-block', j.notes));
+                box.appendChild(noteBox);
+                if (j.private) meta.appendChild(el('span', 'jr-priv', ' (private)'));
+                if (j.notes && j.id && live(tid)) {        // edit / delete / quote a Redmine note or Jira comment, as on the Redmine page
+                    const acts = el('span', 'jr-acts');
+                    const ab = (label, title, fn) => { const b = el('button', 'jr-act', label); b.type = 'button'; b.title = title; b.addEventListener('click', fn); acts.appendChild(b); };
+                    ab('Edit', 'Edit this note (Redmine decides whether you may)', () => editJournal(tid, j, noteBox));
+                    ab('Quote', 'Quote this note in a new note', () => quoteJournal(j));
+                    ab('Delete', 'Delete this note', () => deleteJournal(tid, j));
+                    meta.appendChild(acts);
+                }
+                body.appendChild(box);
+            });
+        }
+        // ---- subtasks, related issues, spent time and attachments of a Redmine ticket (the server forwards them with your account) ----
+        async function rmCall(tid, body, okMsg) {
+            const jira = isJira(tid);
+            if (jira) { body.key = tid; body.site = siteOf(tid); } else body.issue_id = Number(tid);
+            try {
+                const r = await fetch(jira ? '/api/jrm' : '/api/rm', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify(body) });
+                const x = await r.json();
+                if (!r.ok) { toast('Error: ' + (x.error || r.status), 9000); if (jira) jiraSiteFailed(tid, x.error); return false; }
+                toast(okMsg + (x.id ? ' (' + (jira ? '' : '#') + x.id + ')' : ''));
+                if (x.upd && typeof keepReviewAfterEdit === 'function' && !jira) await keepReviewAfterEdit([{ id: tid, ok: true, upd: x.upd }]);
+                const s = ticketStory[tid];
+                if (s) { s.loaded = false; if (currentTid === tid) loadDetails(tid); }
+                return true;
+            } catch (e) { toast('Error: ' + e, 9000); return false; }
+        }
+        const REL_LABEL = { relates: 'Related to', duplicates: 'Duplicates', duplicated: 'Duplicated by', blocks: 'Blocks', blocked: 'Blocked by',
+                            precedes: 'Precedes', follows: 'Follows', copied_to: 'Copied to', copied_from: 'Copied from' };
+        function renderRmSections(tid, s, body) {
+            const canEdit = live(tid) && !isJira(tid);
+            const link = id => { const a = el('a', null, '#' + id); a.href = '{{base_redmine_url}}/issues/' + id; a.target = '_blank'; return a; };
+            const inp = (type, ph, w) => { const i = document.createElement('input'); i.type = type; if (ph) i.placeholder = ph; i.style.width = w || '110px'; return i; };
+            const selOf = (map, blank) => { const x = document.createElement('select'); if (blank !== undefined) { const o = el('option', null, blank); o.value = ''; x.appendChild(o); }
+                Object.keys(map || {}).sort((a, b) => a.localeCompare(b)).forEach(n => { const o = el('option', null, n); o.value = String(map[n]); x.appendChild(o); }); return x; };
+            const addRow = (...nodes) => { const r = el('div', 'rm-add'); nodes.forEach(n => r.appendChild(n)); return r; };
+            const btn = (label, fn) => { const b = el('button', 'jr-act', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
+            const delBtn = fn => btn('Delete', fn);
+
+            // subtasks
+            const kids = s.children || [];
+            if (kids.length || canEdit) {
+                body.appendChild(el('h4', null, 'Subtasks (' + kids.length + ')'));
+                kids.forEach(c => { const r = el('div', 'rm-row'); r.appendChild(link(c.id)); r.appendChild(document.createTextNode('  ' + (c.tracker ? c.tracker + ': ' : '') + c.subject)); body.appendChild(r); });
+                if (canEdit) {
+                    const sub = inp('text', 'Subject of the new subtask', '260px'), asg = selOf(API.users, '(unassigned)'), due = inp('date');
+                    asg.style.maxWidth = '150px';
+                    body.appendChild(addRow(sub, asg, due, btn('Add subtask', async () => {
+                        if (!sub.value.trim()) { toast('Give the subtask a subject.'); return; }
+                        await rmCall(tid, { action: 'add_subtask', subject: sub.value.trim(), assigned_to_id: asg.value, due_date: due.value }, 'Subtask created');
+                    })));
+                }
+            }
+            // related issues
+            const rels = s.relations || [];
+            if (rels.length || canEdit) {
+                body.appendChild(el('h4', null, 'Related issues (' + rels.length + ')'));
+                rels.forEach(x => {
+                    const r = el('div', 'rm-row');
+                    r.appendChild(el('span', 'muted', (REL_LABEL[x.type] || x.type) + (x.delay ? ' (' + x.delay + ' days)' : '') + ' '));
+                    r.appendChild(link(x.to));
+                    r.appendChild(document.createTextNode('  ' + (x.subject || '') + (x.status ? ' [' + x.status + ']' : '')));
+                    if (canEdit) r.appendChild(delBtn(() => { if (confirm('Remove this relation?')) rmCall(tid, { action: 'del_relation', relation_id: x.id }, 'Relation removed'); }));
+                    body.appendChild(r);
+                });
+                if (canEdit) {
+                    const typ = selOf(Object.keys(REL_LABEL).reduce((m, k) => { m[REL_LABEL[k]] = k; return m; }, {})), to = inp('number', 'Ticket #', '90px'), delay = inp('number', 'days', '60px');
+                    body.appendChild(addRow(typ, to, delay, btn('Add relation', async () => {
+                        if (!to.value) { toast('Give the number of the other ticket.'); return; }
+                        await rmCall(tid, { action: 'add_relation', to_id: to.value, type: typ.value, delay: delay.value }, 'Relation added');
+                    })));
+                }
+            }
+            // spent time
+            const tes = s.time_entries || [];
+            if (tes.length || canEdit) {
+                const total = tes.reduce((a, t) => a + (Number(t.hours) || 0), 0);
+                body.appendChild(el('h4', null, 'Spent time (' + total.toFixed(2).replace(/\.?0+$/, '') + ' h)'));
+                tes.forEach(t => {
+                    const r = el('div', 'rm-row', t.date + '  ' + t.hours + ' h  ' + t.activity + '  ' + t.user + (t.comments ? '  - ' + t.comments : ''));
+                    if (canEdit) r.appendChild(delBtn(() => { if (confirm('Delete this time entry?')) rmCall(tid, { action: 'del_time', time_id: t.id }, 'Time entry deleted'); }));
+                    body.appendChild(r);
+                });
+                if (canEdit) {
+                    const hrs = inp('number', 'hours', '70px'); hrs.step = '0.25'; hrs.min = '0';
+                    const act = selOf(s.activities, '(default activity)'), day = inp('date'), com = inp('text', 'comment', '180px');
+                    day.value = new Date().toISOString().slice(0, 10);
+                    body.appendChild(addRow(hrs, act, day, com, btn('Log time', async () => {
+                        if (!(Number(hrs.value) > 0)) { toast('Give the hours spent.'); return; }
+                        await rmCall(tid, { action: 'add_time', hours: hrs.value, activity_id: act.value, spent_on: day.value, comments: com.value }, 'Time logged');
+                    })));
+                }
+            }
+        }
+
+        // ---- Jira: sub-tasks, issue links and worklog (the same things as above for Redmine) ----
+        function loadJiraMeta(tid) {               // link types and sub-task types of this Jira (once per ticket)
+            const s = ticketStory[tid];
+            if (!s || s.jmeta || !live(tid)) return;
+            s.jmeta = { link_types: [], subtask_types: [] };
+            fetch('/api/jrm', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify({ action: 'meta', site: siteOf(tid) }) })
+                .then(r => (r.ok ? r.json() : null))
+                .then(m => { if (m) { s.jmeta = m; if (currentTid === tid) renderExtra(tid); } })
+                .catch(() => {});
+        }
+        function renderJiraSections(tid, s, body) {
+            const canEdit = live(tid);
+            const link = k => { const a = el('a', null, k); a.href = siteOf(k) + '/browse/' + k; a.target = '_blank'; return a; };
+            const inp = (type, ph, w) => { const i = document.createElement('input'); i.type = type; if (ph) i.placeholder = ph; i.style.width = w || '110px'; return i; };
+            const addRow = (...nodes) => { const r = el('div', 'rm-add'); nodes.forEach(n => r.appendChild(n)); return r; };
+            const btn = (label, fn) => { const b = el('button', 'jr-act', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
+            const jm = s.jmeta || { link_types: [], subtask_types: [] };
+            // sub-tasks
+            const kids = s.jsubtasks || [];
+            if (kids.length || canEdit) {
+                body.appendChild(el('h4', null, 'Sub-tasks (' + kids.length + ')'));
+                kids.forEach(c => { const r = el('div', 'rm-row'); r.appendChild(link(c.key)); r.appendChild(document.createTextNode('  ' + c.subject + (c.status ? ' [' + c.status + ']' : ''))); body.appendChild(r); });
+                if (canEdit) {
+                    const sub = inp('text', 'Summary of the new sub-task', '260px'), asg = inp('text', 'assignee (me / name)', '130px');
+                    const typ = document.createElement('select');
+                    (jm.subtask_types.length ? jm.subtask_types : ['(default sub-task type)']).forEach(t => { const o = el('option', null, t); o.value = jm.subtask_types.length ? t : ''; typ.appendChild(o); });
+                    body.appendChild(addRow(sub, typ, asg, btn('Add sub-task', async () => {
+                        if (!sub.value.trim()) { toast('Give the sub-task a summary.'); return; }
+                        await rmCall(tid, { action: 'add_subtask', summary: sub.value.trim(), type: typ.value, assignee: asg.value, project: s.project || '' }, 'Sub-task created');
+                    })));
+                }
+            }
+            // issue links
+            const links = s.jlinks || [];
+            if (links.length || canEdit) {
+                body.appendChild(el('h4', null, 'Issue links (' + links.length + ')'));
+                links.forEach(x => {
+                    const r = el('div', 'rm-row');
+                    r.appendChild(el('span', 'muted', x.type + ' '));
+                    r.appendChild(link(x.key));
+                    r.appendChild(document.createTextNode('  ' + (x.subject || '') + (x.status ? ' [' + x.status + ']' : '')));
+                    if (canEdit) { const d = el('button', 'jr-act', 'Delete'); d.type = 'button'; d.addEventListener('click', () => { if (confirm('Remove this link?')) rmCall(tid, { action: 'del_link', link_id: x.id }, 'Link removed'); }); r.appendChild(d); }
+                    body.appendChild(r);
+                });
+                if (canEdit) {
+                    const typ = document.createElement('select');
+                    jm.link_types.forEach(t => {
+                        [['outward', t.outward], ['inward', t.inward]].forEach(p => { if (!p[1]) return; const o = el('option', null, p[1]); o.value = t.name + '|' + p[0]; typ.appendChild(o); });
+                    });
+                    if (!typ.options.length) typ.appendChild(el('option', null, '(link types not available)'));
+                    const to = inp('text', 'ABC-123', '110px');
+                    body.appendChild(addRow(typ, to, btn('Add link', async () => {
+                        if (!to.value.trim() || !typ.value.includes('|')) { toast('Choose the link type and give the other issue key.'); return; }
+                        const p = typ.value.split('|');
+                        await rmCall(tid, { action: 'add_link', type: p[0], direction: p[1], other: to.value.trim() }, 'Link added');
+                    })));
+                }
+            }
+            // worklog
+            const wl = s.jworklog || [];
+            if (wl.length || canEdit) {
+                const total = wl.reduce((a, w) => a + (Number(w.seconds) || 0), 0) / 3600;
+                body.appendChild(el('h4', null, 'Worklog (' + total.toFixed(2).replace(/\.?0+$/, '') + ' h)'));
+                wl.forEach(w => {
+                    const r = el('div', 'rm-row', w.date + '  ' + (w.time || '') + '  ' + w.user + (w.comments ? '  - ' + w.comments : ''));
+                    if (canEdit) { const d = el('button', 'jr-act', 'Delete'); d.type = 'button'; d.addEventListener('click', () => { if (confirm('Delete this worklog entry?')) rmCall(tid, { action: 'del_worklog', worklog_id: w.id }, 'Worklog deleted'); }); r.appendChild(d); }
+                    body.appendChild(r);
+                });
+                if (canEdit) {
+                    const hrs = inp('number', 'hours', '70px'); hrs.step = '0.25'; hrs.min = '0';
+                    const day = inp('date'), com = inp('text', 'comment', '180px');
+                    day.value = new Date().toISOString().slice(0, 10);
+                    body.appendChild(addRow(hrs, day, com, btn('Log work', async () => {
+                        if (!(Number(hrs.value) > 0)) { toast('Give the hours spent.'); return; }
+                        await rmCall(tid, { action: 'add_worklog', hours: hrs.value, date: day.value, comment: com.value }, 'Work logged');
+                    })));
+                }
+            }
+        }
+
+        // ---- journals: edit / delete / quote a note of a Redmine ticket (the server edits it through the Redmine web page, with your account) ----
+        async function journalPost(tid, j, notes, privateNote) {
+            if (isJira(tid)) {            // a Jira comment: edit, or delete when emptied
+                return rmCall(tid, notes.trim() ? { action: 'edit_comment', comment_id: j.id, body: notes } : { action: 'del_comment', comment_id: j.id }, 'Comment saved');
+            }
+            const body = { issue_id: Number(tid), id: j.id, notes: notes, expected_notes: j.notes || '' };   // expected_notes: refuse when somebody changed it meanwhile
+            if (privateNote !== undefined) body.private_notes = privateNote;
+            try {
+                const send = async () => { const r = await fetch('/api/journal', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify(body) }); return { r: r, x: await r.json() }; };
+                let { r, x } = await send();
+                if (r.status === 409 && x.conflict) {
+                    if (!confirm('This note was ' + (x.conflict.deleted ? 'deleted' : 'changed') + ' by someone else after you opened it.\n\nOK = save anyway (overwrites their version)\nCancel = do not save, reload')) {
+                        const s0 = ticketStory[tid]; if (s0) { s0.loaded = false; loadDetails(tid); }
+                        return false;
+                    }
+                    body.force = true; ({ r, x } = await send());
+                }
+                if (!r.ok) { toast('Error: ' + (x.error || r.status), 9000); return false; }
+                const s = ticketStory[tid];
+                if (s) { s.loaded = false; if (currentTid === tid) loadDetails(tid); }
+                if (x.upd && typeof keepReviewAfterEdit === 'function') await keepReviewAfterEdit([{ id: tid, ok: true, upd: x.upd }]);
+                return true;
+            } catch (e) { toast('Error: ' + e, 9000); return false; }
+        }
+        function editJournal(tid, j, noteBox) {
+            noteBox.innerHTML = '';
+            const ta = document.createElement('textarea');
+            ta.rows = Math.min(14, Math.max(4, (j.notes || '').split('\n').length + 1));
+            ta.style.width = '100%'; ta.value = j.notes || '';
+            noteBox.appendChild(ta);
+            const priv = document.createElement('input'); priv.type = 'checkbox'; priv.checked = !!j.private;
+            const pl = el('label', 'muted'); pl.appendChild(priv); pl.appendChild(document.createTextNode(' Private note'));
+            noteBox.appendChild(pl);
+            const row = el('div', 'jr-edit-b');
+            const save = el('button', 'ed-save', 'Save'); save.type = 'button';
+            const cancel = el('button', 'clear-filters', 'Cancel'); cancel.type = 'button';
+            save.addEventListener('click', async () => {
+                const v = ta.value.trim();
+                if (!v && !confirm('The note is empty: Redmine deletes a journal that has no note and no field change. Continue?')) return;
+                save.disabled = true;
+                const ok = await journalPost(tid, j, ta.value, priv.checked === !!j.private ? undefined : priv.checked);
+                if (ok) toast(v ? 'Note saved' : 'Note deleted'); else save.disabled = false;
+            });
+            cancel.addEventListener('click', () => renderExtra(tid));
+            row.appendChild(save); row.appendChild(cancel);
+            noteBox.appendChild(row);
+            ta.focus();
+        }
+        async function deleteJournal(tid, j) {
+            if (!confirm('Delete this note by ' + j.user + ' (' + j.date + ')?\n\nA journal that has field changes keeps them; only the note text is removed.')) return;
+            if (await journalPost(tid, j, '')) toast('Note deleted');
+        }
+        function quoteJournal(j) {                  // "<user> wrote:" + the quoted text goes into the Note field of the editor
+            const ta = document.querySelector('#detailBody details.editor textarea[placeholder^="Add a note"]');
+            if (!ta) { toast('Open the Edit ticket box first.'); return; }
+            const q = String(j.notes || '').replace(/\r/g, '').split('\n').map(l => '> ' + l).join('\n');
+            ta.value = (ta.value ? ta.value.replace(/\s*$/, '\n\n') : '') + j.user + ' wrote:\n' + q + '\n\n';
+            const d = ta.closest('details.editor'); if (d) d.open = true;
+            ta.scrollIntoView({ block: 'center' }); ta.focus();
+            ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+        // ---- links inside the panel: a ticket of this page opens IN the panel with a Back button; any other link opens in a new tab (the page and the panel stay) ----
+        const detailBack = [];
+        function syncBack() { const b = document.getElementById('detailBack'); if (b) b.style.display = detailBack.length ? '' : 'none'; }
+        document.getElementById('detailBack').addEventListener('click', () => { const t = detailBack.pop(); syncBack(); if (t) openDetail(t); });
+        document.getElementById('detailBody').addEventListener('click', e => {
+            const a = e.target.closest('a[href]');
+            if (!a || e.ctrlKey || e.metaKey || e.shiftKey || a.getAttribute('href').charAt(0) === '#') return;
+            const m = /\/issues\/(\d+)(?:[?#].*)?$/.exec(a.getAttribute('href'));
+            if (m && ticketStory[m[1]] && currentTid && m[1] !== String(currentTid)) {
+                e.preventDefault();
+                detailBack.push(currentTid); syncBack();
+                openDetail(m[1]);
+            } else if (!a.target) {
+                a.target = '_blank'; a.rel = 'noopener';
+            }
+        });
+        function closeDetail() {
+            detailBack.length = 0; syncBack();
+            currentTid = null;
+            const p = document.getElementById('detailPanel');
+            p.classList.remove('open'); p.setAttribute('aria-hidden', 'true');
+            document.querySelectorAll('#ticketTable tr.row-selected').forEach(r => r.classList.remove('row-selected'));
+        }
+        document.getElementById('detailClose').addEventListener('click', closeDetail);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
+        document.querySelector('#ticketTable tbody').addEventListener('click', e => {
+            if (e.target.closest('a, select, button, input, label, .rv-badge') || (classifyLive && e.target.closest('td.hier-cell'))) return;      // keep links / checkboxes working
+            const tr = e.target.closest('tr[data-tid]');
+            if (tr) openDetail(tr.dataset.tid);
+        });
+
+        // a "+" after the ticket ID of every row: add that ticket to My Tasks without opening the panel
+        document.querySelectorAll('#ticketTable tbody tr[data-tid]').forEach(tr => {
+            const a = tr.querySelector('td a[href]');
+            if (!a || tr.querySelector('a.addtask')) return;
+            const b = el('a', 'addtask', '+');
+            b.href = taskUrl([tr.dataset.tid]); b.target = '_blank'; b.title = 'Add to My Tasks';
+            a.insertAdjacentElement('afterend', b);
+        });
+
+        // ---- Interactive editing: active only when this page is served by redmine_dashboard_server.py ----
+        let API = null;                       // {user, statuses, priorities, users, cf_values}
+        const selected = new Set();           // ticket ids ticked for bulk edit
+        const CLOSED_STATUS = ['Closed', 'Aborted', 'Stopped', 'Approved&Closed'];
+
+        fetch('/api/meta', { headers: { 'X-Requested-By': 'dashboard' } })
+            .then(r => (r.ok ? r.json() : null))
+            .then(m => { if (m && m.statuses) { API = m; document.body.classList.add('can-edit'); } })
+            .catch(() => {});                 // opened from disk / no server: stay read-only
+
+        function toast(text, ms) {
+            let t = document.getElementById('toast');
+            if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+            t.textContent = text; t.style.display = 'block';
+            clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, ms || 4000);
+        }
+        function headerIdx(names) {        // column index by header text (works for both the bug and the normal tables)
+            const ths = document.querySelectorAll('#ticketTable thead tr:first-child th');
+            for (let i = 0; i < ths.length; i++) { if (names.indexOf(ths[i].textContent.trim().toLowerCase()) >= 0) return i; }
+            return -1;
+        }
+        function coreIdx(label) { return headerIdx(label === 'Assigned To' ? ['assigned to', 'assignee'] : [label.toLowerCase()]); }
+        function cfIdx(cid) { return (typeof colMeta !== 'undefined') ? colMeta.findIndex(m => m.cid === Number(cid)) : -1; }
+        function cfList() {                // custom fields offered by the editor
+            if (typeof colMeta !== 'undefined') return colMeta.filter(m => m.cid !== undefined && m.cid !== null).map(m => ({ cid: String(m.cid), label: m.label }));
+            const seen = {}, out = [];
+            Object.values(ticketStory).forEach(t => Object.keys(t.cfn || {}).forEach(c => { if (!seen[c]) { seen[c] = 1; out.push({ cid: c, label: t.cfn[c] }); } }));
+            return out.sort((a, b) => a.label.localeCompare(b.label));
+        }
+        function nameOf(map, id) { return Object.keys(map).find(k => String(map[k]) === String(id)) || String(id); }
+        function observedValues(cid) {
+            const s = new Set();
+            Object.values(ticketStory).forEach(t => { const v = t.cf && t.cf[cid]; if (v) s.add(v); });
+            return Array.from(s).sort();
+        }
+
+        function buildEditor(tids) {
+            if (isJira(tids[0])) return buildJiraEditor(tids);
+            const single = tids.length === 1;
+            const s = single ? ticketStory[tids[0]] : null;
+            const box = document.createElement('details');
+            box.className = 'editor';
+            box.open = !single;
+            box.appendChild(el('summary', null, (single ? 'Edit ticket' : 'Bulk edit ' + tids.length + ' tickets') + '  (as ' + API.user + ')'));
+            const grid = el('div', 'ed-grid');
+            box.appendChild(grid);
+            const inputs = {};
+            function addField(grp, key, label, input, orig, wide) {
+                const w = el('label', 'ed-f' + (wide ? ' wide' : ''));
+                w.appendChild(el('span', null, label));
+                w.appendChild(input);
+                grp.appendChild(w);
+                inputs[key] = { input: input, orig: orig };
+            }
+            function sel(map, current) {
+                const x = document.createElement('select');
+                const o0 = el('option', null, single ? '(unchanged)' : '(no change)'); o0.value = '';
+                x.appendChild(o0);
+                Object.keys(map).sort((a, b) => a.localeCompare(b)).forEach(n => {
+                    const o = el('option', null, n); o.value = String(map[n]); x.appendChild(o);
+                });
+                x.value = (current !== null && current !== undefined) ? String(current) : '';
+                return x;
+            }
+            addField(grid, 'status_id', 'Status', sel(API.statuses, single ? s.status_id : null), single ? s.status_id : null);
+            addField(grid, 'priority_id', 'Priority', sel(API.priorities, single ? s.priority_id : null), single ? s.priority_id : null);
+            addField(grid, 'assigned_to_id', 'Assignee', sel(API.users, single ? s.assignee_id : null), single ? s.assignee_id : null);
+            const due = document.createElement('input'); due.type = 'date'; due.value = single ? (s.due || '') : '';
+            addField(grid, 'due', 'Due date' + (single ? '' : ' (empty = no change)'), due, single ? (s.due || '') : '');
+            const note = document.createElement('textarea'); note.rows = 3; note.placeholder = 'Add a note (journal)...';
+            addField(grid, 'notes', 'Note', note, '', true);
+            const priv = document.createElement('input'); priv.type = 'checkbox';
+            addField(grid, 'priv', 'Private note (only users allowed to see private notes)', priv, '', false);
+            const files = fileField();
+            addField(grid, 'files', 'Attach files (uploaded when you press Save)', files, '', true);
+
+            // watchers: remove current ones (single ticket) or add / remove users (also for several tickets); applied by Save
+            const wAdd = {}, wRem = {};              // user id -> name, pending changes
+            let wCurrent = [];                       // [{id, name}] current watchers (single ticket only)
+            const wBox = el('div', 'ed-f wide');
+            wBox.appendChild(el('span', null, 'Watchers' + (single ? '' : ' (added to / removed from every selected ticket)')));
+            const wChips = el('div', 'wchips');
+            wBox.appendChild(wChips);
+            function userOf(text) {                  // user name, e-mail, or a unique part of a name -> {id, name}
+                const t = text.trim().toLowerCase();
+                if (!t) return null;
+                const names = Object.keys(API.users || {}), mails = Object.keys(API.emails || {});
+                let n = names.find(k => k.toLowerCase() === t);
+                if (n) return { id: API.users[n], name: n };
+                n = mails.find(k => k.toLowerCase() === t);
+                if (n) return { id: API.emails[n], name: n };
+                const hits = names.filter(k => k.toLowerCase().indexOf(t) >= 0);
+                return hits.length === 1 ? { id: API.users[hits[0]], name: hits[0] } : null;
+            }
+            function chip(text, cls, symbol, onclick) {
+                const c = el('span', 'wchip ' + cls, text + ' ');
+                const b = el('button', 'wx', symbol); b.type = 'button'; b.addEventListener('click', onclick);
+                c.appendChild(b);
+                return c;
+            }
+            function drawChips() {
+                wChips.innerHTML = '';
+                wCurrent.forEach(w => {
+                    const removing = wRem[w.id] !== undefined;
+                    wChips.appendChild(chip(w.name, removing ? 'wrem' : '', removing ? '\u21B6' : '\u00D7',
+                        () => { if (removing) delete wRem[w.id]; else wRem[w.id] = w.name; drawChips(); }));
+                });
+                Object.keys(wAdd).forEach(id => wChips.appendChild(chip('+ ' + wAdd[id], 'wadd', '\u00D7', () => { delete wAdd[id]; drawChips(); })));
+                Object.keys(wRem).filter(id => !wCurrent.some(w => String(w.id) === id)).forEach(id =>
+                    wChips.appendChild(chip('- ' + wRem[id], 'wrem', '\u00D7', () => { delete wRem[id]; drawChips(); })));
+            }
+            if (single) {
+                wChips.appendChild(el('span', 'muted', 'loading watchers...'));
+                fetch('/api/watchers/' + tids[0], { headers: { 'X-Requested-By': 'dashboard' } })
+                    .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                    .then(x => { if (x.ok) { wCurrent = x.j.watchers || []; drawChips(); } else { wChips.innerHTML = ''; wChips.appendChild(el('span', 'muted', 'watchers not readable: ' + (x.j.error || 'error'))); } })
+                    .catch(() => { wChips.innerHTML = ''; });
+            }
+            const wRow = el('div', 'wrow');
+            const wIn = document.createElement('input'); wIn.type = 'text'; wIn.setAttribute('list', 'dl_users');
+            wIn.placeholder = 'user name or e-mail';
+            if (!document.getElementById('dl_users')) {
+                const dl = document.createElement('datalist'); dl.id = 'dl_users';
+                Object.keys(API.users || {}).sort().forEach(n => { const o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+                document.body.appendChild(dl);
+            }
+            function pick(map, other) {
+                const u = userOf(wIn.value);
+                if (!u) { toast('User not found (or not unique): ' + wIn.value, 5000); return; }
+                delete other[u.id]; map[u.id] = u.name; wIn.value = ''; drawChips();
+            }
+            const bAdd = el('button', 'clear-filters', '+ Add'); bAdd.type = 'button'; bAdd.addEventListener('click', () => pick(wAdd, wRem));
+            wRow.appendChild(wIn); wRow.appendChild(bAdd);
+            if (!single) { const bRem = el('button', 'clear-filters', '- Remove'); bRem.type = 'button'; bRem.addEventListener('click', () => pick(wRem, wAdd)); wRow.appendChild(bRem); }
+            wBox.appendChild(wRow);
+            grid.appendChild(wBox);
+
+            // custom fields (free text + suggestions: Redmine's allowed values when readable, else values seen on this page)
+            const cfBox = document.createElement('details');
+            cfBox.appendChild(el('summary', null, 'Custom fields'));
+            const cfGrid = el('div', 'ed-grid');
+            cfBox.appendChild(cfGrid);
+            cfList().forEach(m => {
+                const cid = m.cid;
+                if (single && !(cid in s.cf)) return;          // the field does not exist on this ticket
+                const inp = document.createElement('input'); inp.type = 'text';
+                inp.setAttribute('list', 'dl_' + cid);
+                inp.value = single ? (s.cf[cid] || '') : '';
+                if (!single) inp.placeholder = '(no change)';
+                if (!document.getElementById('dl_' + cid)) {
+                    const dl = document.createElement('datalist'); dl.id = 'dl_' + cid;
+                    ((API.cf_values && API.cf_values[cid]) || observedValues(cid)).forEach(v => {
+                        const o = document.createElement('option'); o.value = v; dl.appendChild(o);
+                    });
+                    document.body.appendChild(dl);
+                }
+                addField(cfGrid, 'cf' + cid, m.label, inp, single ? (s.cf[cid] || '') : '');
+            });
+            box.appendChild(cfBox);
+
+            // ---- more fields: subject, description, tracker, % done, dates, estimate, version, category, parent, custom fields ----
+            const moreBox = document.createElement('details');
+            moreBox.appendChild(el('summary', null, single ? 'More fields (subject, description, tracker, % done, dates, version, category, parent...)'
+                                                          : 'More fields (tracker, % done, start date, estimate)'));
+            const moreGrid = el('div', 'ed-grid');
+            moreBox.appendChild(moreGrid);
+            const more = {};                       // key -> { input, orig, multiple }
+            function s0(x) { return (x === null || x === undefined) ? '' : String(x); }
+            function addMore(key, label, input, orig, wide) {
+                const w = el('label', 'ed-f' + (wide ? ' wide' : ''));
+                w.appendChild(el('span', null, label));
+                w.appendChild(input);
+                moreGrid.appendChild(w);
+                more[key] = { input: input, orig: orig };
+            }
+            function moreSel(pairs, cur, allowNone) {          // pairs: [[value, label], ...]
+                const x = document.createElement('select');
+                if (!single) { const k = el('option', null, '(no change)'); k.value = '__keep'; x.appendChild(k); }
+                if (allowNone) { const n = el('option', null, '(none)'); n.value = ''; x.appendChild(n); }
+                pairs.forEach(p => { const o = el('option', null, p[1]); o.value = String(p[0]); x.appendChild(o); });
+                const c = s0(cur);
+                if (single && c !== '' && !pairs.some(p => String(p[0]) === c)) { const o = el('option', null, c); o.value = c; x.appendChild(o); }
+                x.value = single ? c : '__keep';
+                return x;
+            }
+            function moreText(type, val, ph) { const i = document.createElement('input'); i.type = type; i.value = val; if (ph) i.placeholder = ph; return i; }
+            function trackerPairs() { return Object.keys(API.trackers || {}).sort((a, b) => a.localeCompare(b)).map(n => [API.trackers[n], n]); }
+            const donePairs = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(n => [n, n + '%']);
+            function buildBulkMore() {
+                addMore('tracker_id', 'Tracker', moreSel(trackerPairs(), null, false), '__keep');
+                addMore('done_ratio', '% Done', moreSel(donePairs, null, false), '__keep');
+                addMore('start_date', 'Start date (empty = no change)', moreText('date', ''), '');
+                addMore('estimated_hours', 'Estimated hours (empty = no change)', moreText('number', '', 'hours'), '');
+            }
+            function fillSingleMore(m) {
+                moreGrid.innerHTML = '';
+                Object.keys(more).forEach(k => { delete more[k]; });
+                addMore('subject', 'Subject', moreText('text', m.subject), m.subject, true);
+                const d = document.createElement('textarea'); d.rows = 8; d.value = m.description;
+                addMore('description', 'Description', d, m.description, true);
+                addMore('tracker_id', 'Tracker', moreSel(trackerPairs(), m.tracker_id, false), s0(m.tracker_id));
+                addMore('done_ratio', '% Done', moreSel(donePairs, m.done_ratio, false), s0(m.done_ratio));
+                addMore('start_date', 'Start date', moreText('date', m.start_date), m.start_date);
+                addMore('estimated_hours', 'Estimated hours', moreText('number', s0(m.estimated_hours)), s0(m.estimated_hours));
+                addMore('fixed_version_id', 'Target version', moreSel(m.versions.map(v => [v.id, v.name]), m.fixed_version_id, true), s0(m.fixed_version_id));
+                addMore('category_id', 'Category', moreSel(m.categories.map(c => [c.id, c.name]), m.category_id, true), s0(m.category_id));
+                addMore('parent_issue_id', 'Parent ticket (id, empty = none)', moreText('number', s0(m.parent_id)), s0(m.parent_id));
+                if (typeof colMeta === 'undefined') {          // pages without a custom-field table: every custom field of the ticket
+                    m.custom_fields.forEach(cf => {
+                        const cur = Array.isArray(cf.value) ? cf.value.join(', ') : s0(cf.value);
+                        const inp = (cf.allowed && cf.allowed.length && !cf.multiple) ? moreSel(cf.allowed.map(v => [v, v]), cur, true)
+                                                                                      : moreText('text', cur, cf.multiple ? 'comma separated values' : '');
+                        addMore('mcf' + cf.id, cf.name, inp, cur);
+                        more['mcf' + cf.id].multiple = !!cf.multiple;
+                    });
+                }
+            }
+            if (single) {
+                let moreLoaded = false;
+                const fail = msg => { moreLoaded = false; moreGrid.innerHTML = ''; moreGrid.appendChild(el('span', 'muted', 'cannot load: ' + msg)); };
+                moreGrid.appendChild(el('span', 'muted', 'open this section to load the current values'));
+                moreBox.addEventListener('toggle', () => {         // loaded on demand: one request for the ticket + its project choices
+                    if (!moreBox.open || moreLoaded) return;
+                    moreLoaded = true;
+                    moreGrid.innerHTML = ''; moreGrid.appendChild(el('span', 'muted', 'loading...'));
+                    fetch('/api/editmeta/' + tids[0], { headers: { 'X-Requested-By': 'dashboard' } })
+                        .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                        .then(x => { if (x.ok) fillSingleMore(x.j); else fail(x.j.error || 'error'); })
+                        .catch(e => fail(String(e)));
+                });
+            } else { buildBulkMore(); }
+            box.appendChild(moreBox);
+
+            const btn = el('button', 'ed-save', 'Save to Redmine');
+            btn.addEventListener('click', async () => {
+                const ch = {};
+                ['status_id', 'priority_id', 'assigned_to_id'].forEach(k => {
+                    const f = inputs[k];
+                    if (f.input.value !== '' && f.input.value !== String(f.orig === null || f.orig === undefined ? '' : f.orig)) ch[k] = f.input.value;
+                });
+                if (single ? inputs.due.input.value !== inputs.due.orig : inputs.due.input.value !== '') ch.due_date = inputs.due.input.value;
+                const cfs = [];
+                Object.keys(inputs).filter(k => k.indexOf('cf') === 0).forEach(k => {
+                    const f = inputs[k];
+                    if (single ? f.input.value !== f.orig : f.input.value !== '') cfs.push({ id: k.slice(2), value: f.input.value });
+                });
+                Object.keys(more).forEach(k => {               // the 'More fields' section: only what was changed
+                    const f = more[k];
+                    if (f.input.value === f.orig) return;
+                    if (k.indexOf('mcf') === 0) cfs.push({ id: k.slice(3), value: f.multiple ? f.input.value.split(',').map(t => t.trim()).filter(Boolean) : f.input.value });
+                    else ch[k] = f.input.value;
+                });
+                if (cfs.length) ch.custom_fields = cfs;
+                if (inputs.notes.input.value.trim()) { ch.notes = inputs.notes.input.value.trim(); if (priv.checked) ch.private_notes = true; }
+                if (Object.keys(wAdd).length) ch.watchers_add = Object.keys(wAdd).map(Number);
+                if (Object.keys(wRem).length) ch.watchers_remove = Object.keys(wRem).map(Number);
+                if (files.files.length) { try { toast('Uploading files...', 60000); ch.attach = await stageFiles(files); } catch (e) { toast('Error: ' + e.message, 8000); return; } }
+                if (!Object.keys(ch).length) { toast('Nothing changed.'); return; }
+                if (!single && !confirm('Apply these changes to ' + tids.length + ' tickets in Redmine?')) return;
+                btn.disabled = true; toast('Saving...', 60000);
+                try {
+                    const body = { ids: tids.map(Number), changes: ch };
+                    if (single && s && s.upd) body.expected_upd = s.upd;          // the server warns when somebody else changed the ticket since
+                    const x0 = await postUpdate('/api/update', body, tids[0]);
+                    if (x0.cancelled) { btn.disabled = false; return; }
+                    const r = x0.r, j = x0.j;
+                    if (!r.ok) { toast('Error: ' + (j.error || r.status), 8000); }
+                    else {
+                        const bad = j.results.filter(x => !x.ok);
+                        j.results.filter(x => x.ok).forEach(x => { if (single && s && x.upd) s.upd = x.upd; applyLocal(String(x.id), ch); });
+                        await keepReviewAfterEdit(j.results.filter(x => x.ok));
+                        toast('Saved ' + (j.results.length - bad.length) + ' / ' + j.results.length + ' ticket(s)' +
+                              bad.map(x => '\n#' + x.id + ': ' + x.error).join(''), bad.length ? 10000 : 4000);
+                        if (ch.attach) tids.forEach(t => { if (ticketStory[t]) ticketStory[t].loaded = false; });   // re-read the attachment list
+                        if (single && !bad.length) openDetail(tids[0]);
+                    }
+                } catch (e) { toast('Error: ' + e, 8000); }
+                btn.disabled = false;
+            });
+            box.appendChild(btn);
+            return box;
+        }
+
+        // Edit-conflict check: the panel sends the 'updated' value it loaded; when somebody else changed the ticket since, the server answers
+        // with a conflict instead of overwriting, and the user chooses: save anyway (force) or reload the ticket.
+        async function postUpdate(url, body, tid) {
+            const send = async () => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify(body) }); return { r: r, j: await r.json() }; };
+            let x = await send();
+            const cf = x.r.ok && x.j.results ? x.j.results.find(y => y.conflict) : null;
+            if (cf) {
+                const c = cf.conflict;
+                const go = confirm('#' + tid + ' was changed by ' + c.by + (c.at ? ' at ' + c.at : '') + (c.fields && c.fields.length ? ' (' + c.fields.join(', ') + ')' : '') +
+                                   ' after you opened it.\n\nOK = save anyway (this overwrites their change)\nCancel = do not save, reload the ticket');
+                if (!go) {
+                    const s = ticketStory[tid]; if (s) s.loaded = false;
+                    toast('Not saved: the ticket was reloaded.', 6000);
+                    openDetail(tid);
+                    return { cancelled: true };
+                }
+                body.force = true; x = await send();
+            }
+            return x;
+        }
+
+        // Saving a ticket changes its updated_on in Redmine. Without this, the page keeps the old value: marking the ticket
+        // afterwards stores a stale value and the next run shows "Updated". A ticket that was Reviewed stays Reviewed after your own edit.
+        async function keepReviewAfterEdit(results) {
+            const marks = [];
+            results.forEach(x => {
+                if (!x.upd) return;
+                const td = rvCell(x.id);
+                if (!td) return;
+                const was = reviewStatus(String(x.id), td.dataset.upd);
+                td.dataset.upd = x.upd;
+                if (was === 'Reviewed') marks.push({ id: String(x.id), upd: x.upd });
+            });
+            if (marks.length && reviewLive) await reviewPost('mark', marks); else renderReviewCells();
+        }
+
+        // reflect a successful save in the table and in the panel data (the HTML file itself is regenerated on the next run)
+        function applyLocal(tid, ch) {
+            const s = ticketStory[tid];
+            const tr = document.querySelector('#ticketTable tr[data-tid="' + tid + '"]');
+            function setCell(idx, text, cls) {
+                if (!tr || idx < 0) return;
+                const td = tr.cells[idx];
+                td.textContent = text;
+                td.className = 'cell-updated' + (cls ? ' ' + cls : '');
+            }
+            if (ch.status_id) {
+                s.status_id = Number(ch.status_id);
+                const n = nameOf(API.statuses, ch.status_id);
+                setCell(coreIdx('Status'), n, CLOSED_STATUS.indexOf(n) >= 0 ? 'status-closed' : 'status-open');
+            }
+            if (ch.priority_id) { s.priority_id = Number(ch.priority_id); setCell(coreIdx('Priority'), nameOf(API.priorities, ch.priority_id)); }
+            if (ch.assigned_to_id) { s.assignee_id = Number(ch.assigned_to_id); setCell(coreIdx('Assigned To'), nameOf(API.users, ch.assigned_to_id)); }
+            if ('due_date' in ch) { s.due = ch.due_date; setCell(coreIdx('Due Date'), ch.due_date || 'No Due Date'); }
+            if (ch.subject) { s.subject = ch.subject; setCell(coreIdx('Subject'), ch.subject); }
+            if (ch.tracker_id) setCell(coreIdx('Tracker'), nameOf(API.trackers || {}, ch.tracker_id));
+            if (ch.done_ratio !== undefined) setCell(coreIdx('% Done'), ch.done_ratio + '%');
+            if ('start_date' in ch) setCell(coreIdx('Start Date'), ch.start_date || '-');
+            if ('description' in ch || ch.subject) s.loaded = false;          // the side panel re-reads the description
+            (ch.custom_fields || []).forEach(c => {
+                if (!(c.id in s.cf)) return;                       // Redmine ignores fields the ticket does not have
+                s.cf[c.id] = c.value; setCell(cfIdx(c.id), c.value || '-');
+            });
+            if (ch.notes) {                          // re-read the journals from Redmine: the new note then has its id and can be edited
+                s.loaded = false;
+                if (currentTid === tid && !s.loading) loadDetails(tid);
+            }
+            try { $('#ticketTable').DataTable().rows().invalidate('dom'); } catch (e) {}
+            if (typeof updateDropdownFilters === 'function') updateDropdownFilters();
+        }
+
+        // ---- bulk selection ----
+        function updateSelCount() { const c = document.getElementById('selCount'); if (c) c.textContent = selected.size; }
+        function syncChecks() { document.querySelectorAll('.rowsel').forEach(c => { c.checked = selected.has(c.dataset.tid); }); updateSelCount(); }
+        function selectVisible() {
+            document.querySelectorAll('#ticketTable tbody tr[data-tid]').forEach(tr => { if (tr.style.display !== 'none') selected.add(tr.dataset.tid); });
+            syncChecks();
+        }
+        function clearSelection() { selected.clear(); syncChecks(); }
+        function openBulk() {
+            currentTid = null;
+            if (!API && !JIRA) return;
+            if (!selected.size) { toast('Tick some rows first (checkbox before the ticket ID).'); return; }
+            const tids = Array.from(selected);
+            document.getElementById('detailTitle').textContent = 'Bulk edit: ' + tids.length + ' tickets';
+            document.getElementById('detailLink').style.display = 'none';
+            document.getElementById('detailTask').style.display = 'none';
+            document.getElementById('detailReview').style.display = 'none';
+            const body = document.getElementById('detailBody');
+            body.innerHTML = '';
+            body.appendChild(buildEditor(tids));
+            body.appendChild(el('h4', null, 'Selected tickets'));
+            body.appendChild(el('div', 'txt-block', tids.map(t => '#' + t + '  ' + (ticketStory[t] ? ticketStory[t].subject : '')).join('\n')));
+            const p = document.getElementById('detailPanel');
+            p.classList.add('open'); p.setAttribute('aria-hidden', 'false');
+        }
+        document.querySelector('#ticketTable tbody').addEventListener('change', e => {
+            const c = e.target.closest('.rowsel');
+            if (!c) return;
+            if (c.checked) selected.add(c.dataset.tid); else selected.delete(c.dataset.tid);
+            updateSelCount();
+        });
+        $(function () { $('#ticketTable').on('draw.dt', syncChecks); });
+
+
+        // ---- keep the second (filter) header row right below the first one ----
+        function setHdr1() {
+            const t = document.querySelector('#ticketTable thead');
+            if (t) document.documentElement.style.setProperty('--hdr1', t.getBoundingClientRect().height + 'px');
+        }
+        window.addEventListener('load', setHdr1);
+        window.addEventListener('resize', setHdr1);
+        $(function () { setHdr1(); $('#ticketTable').on('draw.dt', setHdr1); });
+
+        // ---- Copy / export the data currently visible: visible columns x rows passing the search and dropdown filters ----
+        function collectVisible() {
+            const ths = Array.from(document.querySelectorAll('#ticketTable thead:first-of-type tr:first-child th'));
+            const cols = [];
+            ths.forEach((th, i) => { if (getComputedStyle(th).display !== 'none') cols.push(i); });
+            const header = cols.map(i => ths[i].textContent.trim());
+            let nodes;
+            try { nodes = $('#ticketTable').DataTable().rows({ search: 'applied' }).nodes().toArray(); }   // all pages, not only the current one
+            catch (e) { nodes = Array.from(document.querySelectorAll('#ticketTable tbody tr')); }
+            const rows = [];
+            // the Review column is exported with its NOTE and the time of the review (columns "Review note" / "Reviewed on" right after it)
+            const ri = header.indexOf('Review');
+            if (ri >= 0) header.splice(ri + 1, 0, 'Review notes (all reviewers)', 'Reviewed on', 'Reviewed by others');
+            nodes.forEach(tr => {
+                if (tr.style.display === 'none') return;                  // hidden by the column dropdown filters
+                const row = cols.map(i => (tr.cells[i] ? tr.cells[i].textContent : '').replace(/\s+/g, ' ').trim());
+                if (ri >= 0) {
+                    const tid = tr.getAttribute('data-tid');
+                    const inf = (typeof reviewInfo !== 'undefined' && reviewInfo[tid]) || {};
+                    const upd = (tr.querySelector('td.rv-cell') || {}).dataset ? tr.querySelector('td.rv-cell').dataset.upd : '';
+                    const oth = (typeof othersOf === 'function') ? othersOf(tid, upd) : { all: [], tip: '' };
+                    const names = oth.all.map(o => o[0] + ' (' + (o[2] || '?') + (o[1] === upd ? '' : ', an older version') + ')').join('; ');
+                    row.splice(ri + 1, 0, (typeof notesText === 'function' ? notesText(tid, upd, '; ') : String(inf.note || '')), inf.at || '', names);
+                }
+                rows.push(row);
+            });
+            return { header: header, rows: rows };
+        }
+        function sheetSafe(v) {                                           // stop Excel from evaluating text as a formula
+            return /^[=+@]|^-[A-Za-z(]/.test(v) ? "'" + v : v;
+        }
+        function fallbackCopy(text, done) {
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed: ' + e, 6000); }
+            document.body.removeChild(ta);
+        }
+        function copyVisible() {
+            const d = collectVisible();
+            const text = [d.header].concat(d.rows).map(r => r.map(v => sheetSafe(v)).join('\t')).join('\n');
+            const done = () => toast('Copied ' + d.rows.length + ' rows x ' + d.header.length + ' columns (paste into Excel)');
+            if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+            else fallbackCopy(text, done);                                // plain http pages have no clipboard API
+        }
+        function exportVisible() {
+            const d = collectVisible();
+            const q = v => '"' + sheetSafe(v).replace(/"/g, '""') + '"';
+            const csv = '\ufeff' + [d.header].concat(d.rows).map(r => r.map(q).join(',')).join('\r\n');   // BOM: Excel reads UTF-8
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+            a.download = (document.title || 'tickets').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60) + '.csv';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            toast('Exported ' + d.rows.length + ' rows x ' + d.header.length + ' columns');
+        }
+
+        // ---- Review marks: New (never reviewed) / Updated (changed since reviewed) / Reviewed, each with an optional note ----
+        const reviewSnap = {{review_snap}};          // marks known when the page was generated (static fallback)
+        const reviewInfoSnap = {{review_info}};      // their notes: ticket id -> {note, at}
+        let reviewState = Object.assign({}, reviewSnap);       // ticket id -> updated_on seen when it was reviewed
+        let reviewInfo = Object.assign({}, reviewInfoSnap);    // ticket id -> {note, at}
+        let reviewLive = false;                      // true when redmine_dashboard_server.py keeps the marks
+        let reviewOthers = {};                       // what the OTHER people reviewed: ticket id -> [[user, updated_on they saw, when, note]]
+        function othersOf(tid, upd) {                // {cur: reviewers who saw the current version, all: every other reviewer, tip: text}
+            const all = (reviewOthers[tid] || []).slice().sort((a, b) => String(b[2]).localeCompare(String(a[2])));
+            const cur = all.filter(o => o[1] === upd);
+            return { cur: cur, all: all, tip: all.map(o => o[0] + ' (' + (o[2] || '?') + (o[1] === upd ? '' : ', an older version') + ')' + (o[3] ? ': ' + o[3] : '')).join('\n') };
+        }
+
+        function mergedNotes(tid, upd) {             // ALL the review notes of a ticket, yours and the others', newest first: [{who, at, note, cur}]
+            const out = [];
+            const me = reviewInfo[tid];
+            if (me && me.note) out.push({ who: 'You', at: me.at || '', note: me.note, cur: true });
+            (reviewOthers[tid] || []).forEach(o => { if (o[3]) out.push({ who: o[0], at: o[2] || '', note: o[3], cur: o[1] === upd }); });
+            return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        }
+        function notesText(tid, upd, sep) {
+            return mergedNotes(tid, upd).map(n => n.who + ' (' + (n.at || '?') + (n.cur ? '' : ', an older version') + '): ' + String(n.note).replace(/\s+/g, ' ').trim()).join(sep);
+        }
+
+        function reviewStatus(tid, upd) {
+            const s = reviewState[tid];
+            return s === undefined ? 'New' : (s === upd ? 'Reviewed' : 'Updated');
+        }
+        function badgeTip(tid, st, upd) {            // text shown when the mouse rests on the badge
+            const i = reviewInfo[tid] || {};
+            let t = st + (st === 'Updated' ? ' (changed since you reviewed it)' : '');
+            if (i.at && st !== 'New') t += '\nReviewed: ' + i.at;
+            const notes = notesText(tid, upd, '\n');
+            if (notes) t += '\nReview notes:\n' + notes;                     // yours and the notes of the other reviewers, merged
+            return t + ((reviewLive || notes) ? '\n(click to ' + (reviewLive ? 'read all the notes, edit yours / change the review' : 'read them') + ')' : '');
+        }
+        function rvCells() {                         // the Review cells of ALL rows: DataTables keeps rows of other pages / filtered-out rows outside the DOM
+            try {
+                if ($.fn.dataTable.isDataTable('#ticketTable'))
+                    return $('#ticketTable').DataTable().rows().nodes().toArray().map(tr => tr.querySelector('td.rv-cell')).filter(Boolean);
+            } catch (e) {}
+            return Array.from(document.querySelectorAll('#ticketTable td.rv-cell'));
+        }
+        function rvCell(tid) { return rvCells().find(td => td.dataset.tid === String(tid)) || null; }
+        function renderReviewCells() {
+            rvCells().forEach(td => {
+                const tid = td.dataset.tid, st = reviewStatus(tid, td.dataset.upd);
+                td.innerHTML = '';
+                const hasNote = mergedNotes(tid, td.dataset.upd).length > 0;      // a note of anybody
+                const badge = el('span', 'rv-badge rv-' + st.toLowerCase().slice(0, 3) + (hasNote ? ' rv-has-note' : ''), st);
+                badge.title = badgeTip(tid, st, td.dataset.upd);
+                td.appendChild(badge);
+                const oth = othersOf(tid, td.dataset.upd);       // the reviews of the other people, visible to everybody (the status above stays personal)
+                if (oth.all.length) {
+                    const ob = el('span', 'rv-oth' + (oth.cur.length ? '' : ' stale'));
+                    ob.dataset.n = '\u{1F465} ' + oth.cur.length;      // drawn by CSS: the text of the cell (used by the filters) stays "New / Reviewed / Updated"
+                    ob.title = 'Reviewed by others (' + oth.cur.length + ' of the current version, ' + oth.all.length + ' in all):\n' + oth.tip;
+                    td.appendChild(ob);
+                }
+                if (reviewLive) {
+                    const b = el('button', 'rv-btn');
+                    b.type = 'button';
+                    b.dataset.act = st === 'Reviewed' ? 'unmark' : 'mark';
+                    b.title = st === 'Reviewed' ? 'Mark as not reviewed' : 'Mark as reviewed';
+                    td.appendChild(b);
+                }
+            });
+            document.body.classList.toggle('can-review', reviewLive);
+            try { if ($.fn.dataTable.isDataTable('#ticketTable')) $('#ticketTable').DataTable().rows().invalidate('dom'); } catch (e) {}
+            if (typeof updateDropdownFilters === 'function') updateDropdownFilters();
+            if (typeof currentTid !== 'undefined' && currentTid) setupDetailReview(currentTid);     // keep the open panel's button in step
+        }
+        async function reviewReload() {              // read the marks (and notes) back from the server
+            const r = await fetch('/api/review', { headers: { 'X-Requested-By': 'dashboard' } });
+            if (r.ok) {
+                const j = await r.json();
+                if (j && j.reviewed) { reviewState = j.reviewed; reviewInfo = j.info || {}; reviewOthers = j.others || {}; reviewLive = true; }
+            }
+            renderReviewCells();
+        }
+        async function reviewPost(action, items) {   // items: [{id, upd, note?}]; action: mark | unmark | note
+            try {
+                const r = await fetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' },
+                                                       body: JSON.stringify({ action: action, items: items }) });
+                const j = await r.json();
+                if (!r.ok) { toast('Error: ' + (j.error || r.status), 8000); return false; }
+                await reviewReload();
+                return true;
+            } catch (e) { toast('Error: ' + e, 8000); return false; }
+        }
+        function markVisibleReviewed() {             // every row passing the search / dropdown filters (all table pages)
+            let nodes;
+            try { nodes = $('#ticketTable').DataTable().rows({ search: 'applied' }).nodes().toArray(); }
+            catch (e) { nodes = Array.from(document.querySelectorAll('#ticketTable tbody tr')); }
+            const items = [];
+            nodes.forEach(tr => {
+                if (tr.style.display === 'none') return;
+                const td = tr.querySelector('td.rv-cell');
+                if (td && reviewStatus(td.dataset.tid, td.dataset.upd) !== 'Reviewed') items.push({ id: td.dataset.tid, upd: td.dataset.upd });
+            });
+            if (!items.length) { toast('Nothing to mark: all visible tickets are already reviewed.'); return; }
+            const note = prompt('Mark ' + items.length + ' visible ticket(s) as reviewed.\nOptional review note for all of them (leave empty for none, Cancel to stop):', '');
+            if (note === null) return;
+            if (note.trim()) items.forEach(it => { it.note = note.trim(); });
+            reviewPost('mark', items).then(ok => { if (ok) toast('Marked ' + items.length + ' ticket(s) as reviewed'); });
+        }
+        function setupDetailReview(tid) {            // button in the side panel
+            const btn = document.getElementById('detailReview');
+            if (!btn) return;
+            const td = rvCell(tid);
+            if (!td || !reviewLive) { btn.style.display = 'none'; return; }
+            const done = reviewStatus(tid, td.dataset.upd) === 'Reviewed';
+            btn.style.display = '';
+            btn.textContent = done ? 'Reviewed \u2713 (click to undo)' : 'Mark reviewed';
+            btn.onclick = () => reviewPost(done ? 'unmark' : 'mark', [{ id: tid, upd: td.dataset.upd }]).then(ok => { if (ok) setupDetailReview(tid); });
+        }
+
+        // click on a Review badge: read / edit the review note, mark or undo the review
+        let rvPop = null;
+        function closeRvPop() { if (rvPop) { rvPop.remove(); rvPop = null; } }
+        function openRvPop(td) {
+            closeRvPop();
+            const tid = td.dataset.tid, upd = td.dataset.upd, st = reviewStatus(tid, upd), info = reviewInfo[tid] || {};
+            const pop = el('div', 'rv-pop');
+            pop.appendChild(el('div', 'rv-pop-h', tid + '  -  ' + st));
+            if (info.at && st !== 'New') pop.appendChild(el('div', 'rv-pop-s', 'Reviewed on ' + info.at));
+            if (st === 'Updated') pop.appendChild(el('div', 'rv-pop-s', 'The ticket changed after your review.'));
+            const others = mergedNotes(tid, upd).filter(n => n.who !== 'You');          // the notes of the other reviewers, merged (yours is edited below)
+            if (others.length) {
+                pop.appendChild(el('div', 'rv-pop-h', 'Notes of the other reviewers (' + others.length + ')'));
+                others.forEach(n => pop.appendChild(el('div', 'rv-pop-note', n.who + '  ·  ' + (n.at || '?') + (n.cur ? '' : '  ·  an older version') + '\n' + n.note)));
+            }
+            if (reviewLive) {
+                const ta = document.createElement('textarea');
+                ta.rows = 4; ta.placeholder = 'Review note...'; ta.value = info.note || '';
+                pop.appendChild(ta);
+                const row = el('div', 'rv-pop-b');
+                const mk = (label, fn, cls) => {
+                    const b = el('button', cls || 'clear-filters', label);
+                    b.type = 'button';
+                    b.addEventListener('click', async () => { if (await fn()) closeRvPop(); });
+                    row.appendChild(b);
+                };
+                if (st !== 'Reviewed') mk(st === 'Updated' ? 'Mark reviewed (this version)' : 'Mark reviewed',
+                                          () => reviewPost('mark', [{ id: tid, upd: upd, note: ta.value.trim() }]), 'ed-save');
+                if (st !== 'New') mk('Save note', () => reviewPost('note', [{ id: tid, upd: upd, note: ta.value.trim() }]));
+                if (st !== 'New') mk('Undo review', () => reviewPost('unmark', [{ id: tid, upd: upd }]));
+                pop.appendChild(row);
+            } else {
+                pop.appendChild(el('div', 'rv-pop-note', info.note || (st === 'New' ? 'Not reviewed yet.' : 'No note.')));
+            }
+            document.body.appendChild(pop);
+            const rc = td.getBoundingClientRect();
+            pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+            pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 10, rc.left)) + 'px';
+            rvPop = pop;
+        }
+        document.addEventListener('mousedown', e => { if (rvPop && !rvPop.contains(e.target) && !e.target.closest('.rv-badge')) closeRvPop(); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRvPop(); });
+        document.querySelector('#ticketTable tbody').addEventListener('click', e => {
+            const bd = e.target.closest('.rv-badge');
+            if (bd) { openRvPop(bd.closest('td')); return; }
+            const b = e.target.closest('.rv-btn');
+            if (!b) return;
+            const td = b.closest('td');
+            reviewPost(b.dataset.act, [{ id: td.dataset.tid, upd: td.dataset.upd }]);
+        });
+        renderReviewCells();                         // static badges first, live ones when the server answers
+        reviewReload().catch(() => {});
+
+        // ---- attachments: the chosen files are sent once to the helper server, which attaches them to every selected ticket ----
+        function fileField() { const f = document.createElement('input'); f.type = 'file'; f.multiple = true; return f; }
+        async function stageFiles(input) {           // returns the server-side ids of the uploaded files
+            const ids = [];
+            for (const f of Array.from(input.files || [])) {
+                if (f.size > 25 * 1024 * 1024) throw new Error(f.name + ' is larger than 25 MB');
+                const r = await fetch('/api/stage?filename=' + encodeURIComponent(f.name), { method: 'POST',
+                    headers: { 'X-Requested-By': 'dashboard', 'Content-Type': f.type || 'application/octet-stream' }, body: f });
+                const j = await r.json();
+                if (!r.ok) throw new Error(f.name + ': ' + (j.error || r.status));
+                ids.push(j.id);
+            }
+            return ids;
+        }
+
+        // ---- Jira tickets (keys like ABC-123): details and editing go through /api/jira/* of the helper server ----
+        let JIRA = null;                                  // {user, priorities, cloud} when the server can reach Jira
+        const JIRA_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+        function isJira(tid) { return JIRA_KEY_RE.test(String(tid)); }
+        // each Jira ticket knows its own Jira site (the JiraUrl column of its sheet row); the helper server only accepts its --jira_url sites
+        function siteOf(tid) { const s = ticketStory[tid]; return ((s && s.jira_url) || '{{jira_url}}').replace(/\/+$/, ''); }
+        function siteQ(tid) { return '?site=' + encodeURIComponent(siteOf(tid)); }
+        // A Jira site that refuses the user's login (or cannot be reached) makes ITS tickets read-only, with a message; other sites keep working.
+        let JIRA_ERR = '';                                // why the default Jira site is unusable
+        const jiraSite = {};                              // site -> 'checking' | 'ok' | error text
+        function jiraBad(tid) { const v = jiraSite[siteOf(tid)]; return (v && v !== 'ok' && v !== 'checking') ? v : ''; }
+        function live(tid) { return isJira(tid) ? (!!JIRA && !jiraBad(tid)) : API; }       // is the helper server usable for this kind of ticket?
+        function jiraSiteFailed(tid, msg) {
+            if (/HTTP 40[13]|login|credential/i.test(msg || '')) { jiraSite[siteOf(tid)] = msg; if (currentTid === tid) openDetail(tid); }
+        }
+        fetch('/api/jira/meta', { headers: { 'X-Requested-By': 'dashboard' } })
+            .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+            .then(x => {
+                if (x.ok && x.j.priorities) { JIRA = x.j; jiraSite[(x.j.site || '').replace(/\/+$/, '')] = 'ok'; document.body.classList.add('can-edit'); }
+                else JIRA_ERR = (x.j && x.j.error) || 'Jira is not available';
+            })
+            .catch(e => { JIRA_ERR = String(e); });
+        // "Log in to Jira": the server keeps this person's Jira login (memory only) and uses it for this Jira site from now on
+        function jiraLoginForm(tid, why) {
+            const f = el('div', 'jira-login');
+            f.appendChild(el('div', 'muted', 'Your dashboard login (Redmine) is not accepted by this Jira. Log in to Jira once; it is kept by the server in memory only, until the server restarts.'));
+            const row = el('div', 'jl-row');
+            const u = document.createElement('input'); u.placeholder = 'Jira user name'; u.autocomplete = 'username';
+            const m = document.createElement('select');
+            m.innerHTML = '<option value="password">Password</option><option value="token">Personal access token</option>';
+            if (/basic authentication/i.test(why || '')) m.value = 'token';        // this Jira only accepts tokens
+            const p = document.createElement('input'); p.type = 'password'; p.placeholder = 'password or token'; p.autocomplete = 'current-password';
+            const b = el('button', 'btn', 'Log in to Jira'); b.type = 'button';
+            const msg = el('span', 'muted', '');
+            const send = () => {
+                msg.textContent = 'checking...';
+                fetch('/api/jira/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' },
+                    body: JSON.stringify({ site: siteOf(tid), mode: m.value, user: u.value.trim(), secret: p.value }) })
+                    .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                    .then(x => {
+                        if (!x.ok) { msg.textContent = (x.j && x.j.error) || 'refused'; return null; }
+                        p.value = '';
+                        return fetch('/api/jira/meta' + siteQ(tid), { headers: { 'X-Requested-By': 'dashboard' } })
+                            .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                            .then(y => {
+                                const site = siteOf(tid);
+                                if (y.ok && y.j.priorities) { JIRA = JIRA || y.j; jiraSite[site] = 'ok'; JIRA_ERR = ''; document.body.classList.add('can-edit'); const st = ticketStory[tid]; if (st && !st.embeddedDesc) st.loaded = false; }
+                                else jiraSite[site] = (y.j && y.j.error) || 'refused';
+                                if (currentTid === tid) openDetail(tid);
+                            });
+                    })
+                    .catch(e => { msg.textContent = String(e); });
+            };
+            b.onclick = send;
+            p.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+            [u, m, p, b, msg].forEach(x => row.appendChild(x));
+            f.appendChild(row);
+            return f;
+        }
+        function checkJiraSite(tid) {                     // first time a ticket of another Jira site is opened: does that site accept this login?
+            const site = siteOf(tid);
+            if (!JIRA || jiraSite[site]) return;
+            jiraSite[site] = 'checking';
+            fetch('/api/jira/meta' + siteQ(tid), { headers: { 'X-Requested-By': 'dashboard' } })
+                .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                .then(x => { jiraSite[site] = x.ok ? 'ok' : ((x.j && x.j.error) || 'refused'); if (!x.ok && currentTid === tid) openDetail(tid); })
+                .catch(() => { jiraSite[site] = 'ok'; });
+        }
+
+        function buildJiraEditor(tids) {
+            const single = tids.length === 1;
+            const s = single ? ticketStory[tids[0]] : null;
+            const box = document.createElement('details');
+            box.className = 'editor';
+            box.open = !single;
+            box.appendChild(el('summary', null, (single ? 'Edit ticket' : 'Bulk edit ' + tids.length + ' tickets') + '  (Jira, as ' + JIRA.user + ')'));
+            const grid = el('div', 'ed-grid');
+            box.appendChild(grid);
+            const inputs = {};
+            function addField(key, label, input, wide) {
+                const w = el('label', 'ed-f' + (wide ? ' wide' : ''));
+                w.appendChild(el('span', null, label));
+                w.appendChild(input);
+                grid.appendChild(w);
+                inputs[key] = input;
+            }
+            if (single) {      // the possible transitions depend on the current status: loaded for this ticket only
+                const t = document.createElement('select');
+                const first = el('option', null, 'Loading transitions...'); first.value = '';
+                t.appendChild(first);
+                fetch('/api/jira/transitions/' + tids[0] + siteQ(tids[0]), { headers: { 'X-Requested-By': 'dashboard' } })
+                    .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                    .then(x => {
+                        t.innerHTML = '';
+                        const none = el('option', null, x.ok ? '(no transition)' : '(transitions unavailable: ' + (x.j.error || 'error') + ')');
+                        none.value = '';
+                        t.appendChild(none);
+                        if (x.ok) x.j.transitions.forEach(tr => {
+                            const o = el('option', null, tr.name + (tr.to ? ' \u2192 ' + tr.to : ''));
+                            o.value = tr.id; o.dataset.to = tr.to || '';
+                            t.appendChild(o);
+                        });
+                    })
+                    .catch(() => { t.innerHTML = '<option value="">(transitions unavailable)</option>'; });
+                addField('transition', 'Status change (transition)', t);
+            } else {           // bulk: one status change by name, applied to every issue that allows it (the others report an error)
+                const t = document.createElement('input'); t.type = 'text'; t.setAttribute('list', 'dl_jtrans');
+                t.placeholder = 'transition or target status name, e.g. Done (empty = no change)';
+                if (!document.getElementById('dl_jtrans')) { const dl = document.createElement('datalist'); dl.id = 'dl_jtrans'; document.body.appendChild(dl); }
+                tids.slice(0, 3).forEach(k => {               // suggestions: the transitions of the first issues
+                    fetch('/api/jira/transitions/' + k + siteQ(k), { headers: { 'X-Requested-By': 'dashboard' } })
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(j => {
+                            const dl = document.getElementById('dl_jtrans');
+                            const have = new Set(Array.from(dl.options).map(o => o.value));
+                            ((j && j.transitions) || []).forEach(x => [x.name, x.to].forEach(n => {
+                                if (n && !have.has(n)) { have.add(n); const o = document.createElement('option'); o.value = n; dl.appendChild(o); }
+                            }));
+                        }).catch(() => {});
+                });
+                addField('transition_name', 'Status change (name of the transition or of the new status)', t, true);
+            }
+            const pr = document.createElement('select');
+            const p0 = el('option', null, single ? '(unchanged)' : '(no change)'); p0.value = '';
+            pr.appendChild(p0);
+            const fillPrio = names => (names || []).forEach(n => { const o = el('option', null, n); o.value = n; pr.appendChild(o); });
+            fillPrio(JIRA.priorities);
+            if (single && s.priority) pr.value = s.priority;
+            if (single && siteOf(tids[0]) !== JIRA.site) {       // another Jira site can have other priority names
+                fetch('/api/jira/meta' + siteQ(tids[0]), { headers: { 'X-Requested-By': 'dashboard' } })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(m => { if (m && m.priorities) { while (pr.options.length > 1) pr.remove(1); fillPrio(m.priorities); if (s.priority) pr.value = s.priority; } })
+                    .catch(() => {});
+            }
+            addField('priority', 'Priority', pr);
+            const asg = document.createElement('input'); asg.type = 'text';
+            asg.placeholder = 'me, ' + (JIRA.cloud ? 'account id' : 'user name') + ' or - to unassign';
+            addField('assignee', 'Assignee (empty = unchanged)', asg);
+            const due = document.createElement('input'); due.type = 'date'; due.value = single ? (s.due || '') : '';
+            addField('due', 'Due date' + (single ? '' : ' (empty = no change)'), due);
+            const note = document.createElement('textarea'); note.rows = 3; note.placeholder = 'Add a comment...';
+            addField('comment', 'Comment', note, true);
+            const files = fileField();
+            addField('files', 'Attach files (uploaded when you press Save)', files, true);
+
+            // ---- more fields: summary, description, labels, components, versions and custom fields, from Jira's edit metadata ----
+            const moreBox = document.createElement('details');
+            moreBox.appendChild(el('summary', null, single ? 'More fields (summary, description, labels, components, versions, custom fields...)'
+                                                          : 'More fields (labels, components, versions, custom fields; taken from the first ticked issue)'));
+            const moreGrid = el('div', 'ed-grid');
+            moreBox.appendChild(moreGrid);
+            const more = {};                       // field id -> { f, input, orig }
+            function jiraCur(f, inp) {             // the value of an input as a comparable string
+                if (f.kind === 'multi') return JSON.stringify(Array.from(inp.selectedOptions).map(o => o.value).sort());
+                return inp.value;
+            }
+            function jiraPayload(f, inp) {         // the value in the shape Jira's REST API wants
+                const v = inp.value;
+                if (f.kind === 'multi') return Array.from(inp.selectedOptions).map(o => ({ id: o.value }));
+                if (f.kind === 'select') return v === '' ? null : { id: v };
+                if (f.kind === 'number') return v === '' ? null : Number(v);
+                if (f.kind === 'date') return v === '' ? null : v;
+                if (f.kind === 'labels') return v.split(/[,\s]+/).map(t => t.trim()).filter(Boolean);
+                return v;
+            }
+            function addJiraMore(f) {
+                const w = el('label', 'ed-f' + ((f.kind === 'textarea' || f.id === 'summary') ? ' wide' : ''));
+                w.appendChild(el('span', null, f.name + (f.required ? ' *' : '')));
+                let inp, orig;
+                if (f.kind === 'textarea') { inp = document.createElement('textarea'); inp.rows = f.id === 'description' ? 8 : 3; inp.value = single ? f.value : ''; orig = single ? f.value : ''; }
+                else if (f.kind === 'select') {
+                    inp = document.createElement('select');
+                    const first = el('option', null, single ? '(none)' : '(no change)'); first.value = single ? '' : '__keep'; inp.appendChild(first);
+                    f.allowed.forEach(a => { const o = el('option', null, a.label); o.value = a.id; inp.appendChild(o); });
+                    inp.value = single ? f.value : '__keep'; orig = single ? f.value : '__keep';
+                    if (inp.value !== (single ? f.value : '__keep')) { inp.value = single ? '' : '__keep'; orig = inp.value; }
+                } else if (f.kind === 'multi') {
+                    inp = document.createElement('select'); inp.multiple = true; inp.size = Math.min(6, Math.max(3, f.allowed.length));
+                    f.allowed.forEach(a => { const o = el('option', null, a.label); o.value = a.id; o.selected = single && f.value.indexOf(a.id) >= 0; inp.appendChild(o); });
+                    orig = single ? JSON.stringify(f.value.slice().sort()) : '[]';
+                    w.appendChild(el('small', 'muted', single ? ' (Ctrl+click to choose several)' : ' (none chosen = no change)'));
+                } else {
+                    inp = document.createElement('input');
+                    inp.type = f.kind === 'number' ? 'number' : (f.kind === 'date' ? 'date' : 'text');
+                    if (f.kind === 'number') inp.step = 'any';
+                    if (f.kind === 'labels') inp.placeholder = 'comma separated labels';
+                    inp.value = single ? f.value : ''; orig = single ? f.value : '';
+                }
+                w.appendChild(inp);
+                moreGrid.appendChild(w);
+                more[f.id] = { f: f, input: inp, orig: orig };
+            }
+            let moreLoaded = false;
+            const jfail = msg => { moreLoaded = false; moreGrid.innerHTML = ''; moreGrid.appendChild(el('span', 'muted', 'cannot load: ' + msg)); };
+            moreGrid.appendChild(el('span', 'muted', 'open this section to load the fields Jira lets you edit'));
+            moreBox.addEventListener('toggle', () => {
+                if (!moreBox.open || moreLoaded) return;
+                moreLoaded = true;
+                moreGrid.innerHTML = ''; moreGrid.appendChild(el('span', 'muted', 'loading...'));
+                fetch('/api/jira/editmeta/' + tids[0] + siteQ(tids[0]), { headers: { 'X-Requested-By': 'dashboard' } })
+                    .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+                    .then(x => {
+                        if (!x.ok) { jfail(x.j.error || 'error'); return; }
+                        moreGrid.innerHTML = '';
+                        x.j.fields.filter(f => single || (f.id !== 'summary' && f.id !== 'description')).forEach(addJiraMore);
+                        if (!moreGrid.children.length) moreGrid.appendChild(el('span', 'muted', 'no other editable field'));
+                    })
+                    .catch(e => jfail(String(e)));
+            });
+            box.appendChild(moreBox);
+
+            const btn = el('button', 'ed-save', 'Save to Jira');
+            btn.addEventListener('click', async () => {
+                const ch = {};
+                if (inputs.transition && inputs.transition.value) ch.transition = inputs.transition.value;
+                if (inputs.transition_name && inputs.transition_name.value.trim()) ch.transition_name = inputs.transition_name.value.trim();
+                const fl = {};
+                Object.keys(more).forEach(id => {              // only the fields that were changed
+                    const m = more[id];
+                    if (jiraCur(m.f, m.input) !== m.orig) fl[id] = jiraPayload(m.f, m.input);
+                });
+                if (Object.keys(fl).length) ch.fields = fl;
+                if (inputs.priority.value && (!single || inputs.priority.value !== (s.priority || ''))) ch.priority = inputs.priority.value;
+                if (inputs.assignee.value.trim()) ch.assignee = inputs.assignee.value.trim();
+                if (single ? inputs.due.value !== (s.due || '') : inputs.due.value !== '') ch.due_date = inputs.due.value;
+                if (inputs.comment.value.trim()) ch.comment = inputs.comment.value.trim();
+                if (files.files.length) { try { toast('Uploading files...', 60000); ch.attach = await stageFiles(files); } catch (e) { toast('Error: ' + e.message, 8000); return; } }
+                if (!Object.keys(ch).length) { toast('Nothing changed.'); return; }
+                if (new Set(tids.map(siteOf)).size > 1) { toast('The ticked Jira issues belong to different Jira sites: tick the tickets of one site only.', 8000); return; }
+                if (!single && !confirm('Apply these changes to ' + tids.length + ' Jira issues?')) return;
+                const picked = inputs.transition ? inputs.transition.selectedOptions[0] : null;
+                const toName = picked ? (picked.dataset.to || '') : '';
+                btn.disabled = true; toast('Saving...', 60000);
+                try {
+                    const body = { ids: tids, changes: ch, site: siteOf(tids[0]) };
+                    if (single && s && s.upd) body.expected_upd = s.upd;
+                    const x0 = await postUpdate('/api/jira/update', body, tids[0]);
+                    if (x0.cancelled) { btn.disabled = false; return; }
+                    const r = x0.r, j = x0.j;
+                    if (!r.ok) { toast('Error: ' + (j.error || r.status), 8000); jiraSiteFailed(tids[0], j.error); }
+                    else {
+                        const bad = j.results.filter(x => !x.ok);
+                        j.results.filter(x => x.ok).forEach(x => { if (single && s && x.upd) s.upd = x.upd; applyLocalJira(String(x.id), ch, toName); });
+                        toast('Saved ' + (j.results.length - bad.length) + ' / ' + j.results.length + ' issue(s)' +
+                              bad.map(x => '\n' + x.id + ': ' + x.error).join(''), bad.length ? 10000 : 4000);
+                        if (ch.attach) tids.forEach(t => { if (ticketStory[t]) ticketStory[t].loaded = false; });   // re-read the attachment list
+                        if (single && !bad.length) openDetail(tids[0]);
+                    }
+                } catch (e) { toast('Error: ' + e, 8000); }
+                btn.disabled = false;
+            });
+            box.appendChild(btn);
+            return box;
+        }
+
+        // reflect a successful Jira save in the table (the page itself is regenerated by the next run of the script)
+        function applyLocalJira(tid, ch, toName) {
+            const s = ticketStory[tid];
+            const tr = document.querySelector('#ticketTable tr[data-tid="' + tid + '"]');
+            function setCell(idx, text, cls) {
+                if (!tr || idx < 0) return;
+                const td = tr.cells[idx];
+                td.textContent = text;
+                td.className = 'cell-updated' + (cls ? ' ' + cls : '');
+            }
+            if (ch.transition && toName) {
+                s.status = toName;
+                setCell(coreIdx('Status'), toName, /^(done|closed|resolved|complete)/i.test(toName) ? 'status-closed' : 'status-open');
+            }
+            if (ch.priority) { s.priority = ch.priority; setCell(coreIdx('Priority'), ch.priority); }
+            if (ch.assignee) {
+                const n = ch.assignee.toLowerCase() === 'me' ? JIRA.user : (ch.assignee === '-' ? 'Unassigned' : ch.assignee);
+                s.assignee = n; setCell(coreIdx('Assigned To'), n);
+            }
+            if ('due_date' in ch) { s.due = ch.due_date; setCell(coreIdx('Due Date'), ch.due_date || 'No Due Date'); }
+            if (ch.fields) {
+                if (typeof ch.fields.summary === 'string' && ch.fields.summary) { s.subject = ch.fields.summary; setCell(coreIdx('Subject'), ch.fields.summary); }
+                s.loaded = false;                                  // the side panel re-reads the description / fields
+            }
+            if (ch.comment && s.loaded) s.journals.push({ user: JIRA.user, date: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                                                           notes: ch.comment, changes: [], notes_html: null });
+            try { if ($.fn.dataTable.isDataTable('#ticketTable')) $('#ticketTable').DataTable().rows().invalidate('dom'); } catch (e) {}
+            if (typeof updateDropdownFilters === 'function') updateDropdownFilters();
+        }
+
+        // ---- manual classification: put tickets into an existing hierarchy or a new one (bug / IP release pages) ----
+        const hierList = {{hier_list}};               // hierarchies known when the page was generated
+        let classifyLive = false;                     // true when the helper server can store the choice
+        fetch('/api/classify', { headers: { 'X-Requested-By': 'dashboard' } })
+            .then(r => (r.ok ? r.json() : null))
+            .then(j => { if (j && j.tickets) { classifyLive = true; document.body.classList.add('can-classify'); } })
+            .catch(() => {});
+        let hierPop = null;
+        function closeHierPop() { if (hierPop) { hierPop.remove(); hierPop = null; } }
+        function normHier(t) { return t.toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, ''); }
+        function allHiers() {                         // known hierarchies + the ones visible in this table
+            const s = new Set(hierList);
+            document.querySelectorAll('#ticketTable td.hier-cell').forEach(td => td.textContent.split(',').forEach(h => {
+                h = h.trim();
+                if (h && h !== 'UNKNOWN' && h.charAt(0) !== '(') s.add(h);
+            }));
+            return Array.from(s).sort();
+        }
+        function openHierPop(tids, anchor) {
+            closeHierPop();
+            const pop = el('div', 'rv-pop hier-pop');
+            pop.appendChild(el('div', 'rv-pop-h', 'Classify ' + tids.length + ' ticket' + (tids.length === 1 ? '' : 's')));
+            pop.appendChild(el('div', 'rv-pop-s', 'Tick one or more hierarchies, or add a new one. Your choice replaces the automatic classification.'));
+            const list = el('div', 'hier-list');
+            pop.appendChild(list);
+            const checks = {};
+            let current = [];
+            if (tids.length === 1) {
+                const td = document.querySelector('#ticketTable td.hier-cell[data-tid="' + tids[0] + '"]');
+                if (td) current = td.textContent.split(',').map(h => h.trim());
+            }
+            function addOption(h, checked) {
+                if (checks[h]) { if (checked) checks[h].checked = true; return; }
+                const lab = el('label', 'hier-opt');
+                const cb = document.createElement('input');
+                cb.type = 'checkbox'; cb.checked = !!checked; checks[h] = cb;
+                lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + h));
+                list.appendChild(lab);
+            }
+            allHiers().forEach(h => addOption(h, current.indexOf(h) >= 0));
+            const row = el('div', 'wrow');
+            const inp = document.createElement('input');
+            inp.type = 'text'; inp.placeholder = 'new hierarchy (e.g. PER_NEW)';
+            const add = el('button', 'clear-filters', '+ Add'); add.type = 'button';
+            add.addEventListener('click', () => { const h = normHier(inp.value); if (!h) return; addOption(h, true); inp.value = ''; });
+            inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+            row.appendChild(inp); row.appendChild(add);
+            pop.appendChild(row);
+            async function apply(hiers) {
+                try {
+                    const r = await fetch('/api/classify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' },
+                                                             body: JSON.stringify({ ids: tids, hiers: hiers }) });
+                    const j = await r.json();
+                    if (!r.ok) { toast('Error: ' + (j.error || r.status), 8000); return; }
+                    tids.forEach(t => {
+                        const td = document.querySelector('#ticketTable td.hier-cell[data-tid="' + t + '"]');
+                        if (!td) return;
+                        td.textContent = j.hiers.length ? j.hiers.join(', ') : '(automatic after the next run)';
+                        td.classList.toggle('hier-manual', j.hiers.length > 0);
+                        if (j.hiers.length) { td.classList.remove('hier-prop'); td.classList.remove('hier-note'); td.removeAttribute('title'); }
+                        td.classList.add('cell-updated');
+                    });
+                    try { if ($.fn.dataTable.isDataTable('#ticketTable')) $('#ticketTable').DataTable().rows().invalidate('dom'); } catch (e) {}
+                    if (typeof updateDropdownFilters === 'function') updateDropdownFilters();
+                    closeHierPop();
+                    toast((j.hiers.length ? 'Saved: ' + j.hiers.join(', ') : 'Back to automatic classification') +
+                          '. Run the script again to move the ticket(s) in Summary.html.', 9000);
+                } catch (e) { toast('Error: ' + e, 8000); }
+            }
+            const b = el('div', 'rv-pop-b');
+            const ok = el('button', 'ed-save', 'Apply'); ok.type = 'button';
+            ok.addEventListener('click', () => {
+                const hs = Object.keys(checks).filter(h => checks[h].checked);
+                if (!hs.length) { toast('Tick or add a hierarchy, or use "Use automatic"'); return; }
+                apply(hs);
+            });
+            const auto = el('button', 'clear-filters', 'Use automatic'); auto.type = 'button';
+            auto.addEventListener('click', () => apply([]));
+            const cancel = el('button', 'clear-filters', 'Cancel'); cancel.type = 'button';
+            cancel.addEventListener('click', closeHierPop);
+            b.appendChild(ok); b.appendChild(auto); b.appendChild(cancel);
+            pop.appendChild(b);
+            document.body.appendChild(pop);
+            const rc = anchor ? anchor.getBoundingClientRect() : { left: window.innerWidth / 2 - 165, bottom: 120 };
+            pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 10, rc.bottom + 4)) + 'px';
+            pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 10, rc.left)) + 'px';
+            hierPop = pop;
+        }
+        document.addEventListener('mousedown', e => { if (hierPop && !hierPop.contains(e.target) && !e.target.closest('td.hier-cell, .cl-btn')) closeHierPop(); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeHierPop(); });
+        document.querySelector('#ticketTable tbody').addEventListener('click', e => {
+            const td = e.target.closest('td.hier-cell');
+            if (td && classifyLive) openHierPop([td.dataset.tid], td);
+        });
+        function classifySelected() {                 // toolbar button: the ticked rows
+            if (!selected.size) { toast('Tick some rows first (checkbox before the ticket ID; "Select visible" ticks all shown).', 6000); return; }
+            openHierPop(Array.from(selected), document.querySelector('.cl-btn'));
+        }
+</script>

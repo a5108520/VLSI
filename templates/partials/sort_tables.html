@@ -1,0 +1,70 @@
+<!-- Summary page: click a header of a group table or of a view table (by hierarchy, function team, assignee, flat list) to sort it; click again to reverse.
+     Progress sorts by its percentage, counts by their number, the other columns as text. Rows stay inside their sub-group (Name) block. -->
+<style>
+th.srt { cursor: pointer; user-select: none; white-space: nowrap; }
+th.srt:after { content: " \2195"; opacity: .4; font-size: .85em; }
+th.srt.asc:after { content: " \25B2"; opacity: 1; }
+th.srt.desc:after { content: " \25BC"; opacity: 1; }
+</style>
+<script>
+(function () {
+    function num(t) {
+        var s = String(t).replace(/,/g, '');
+        if (/no tickets/i.test(s)) return -1;
+        var m = /^\s*(-?\d+(?:\.\d+)?)/.exec(s);
+        return m ? parseFloat(m[1]) : null;
+    }
+    function val(td) { var d = td.getAttribute('data-sort'); return d != null ? d : td.textContent.trim(); }
+    function headerRow(t) {
+        for (var i = 0; i < t.rows.length; i++) {
+            var r = t.rows[i];
+            if (r.classList.contains('subgroup-row') || !r.cells.length) continue;
+            return r.cells[0].tagName === 'TH' ? r : null;
+        }
+        return null;
+    }
+    function sortTable(t, h, col, th, force) {
+        var dir = force || (th.classList.contains('asc') ? 'desc' : 'asc');
+        [].forEach.call(h.cells, function (x) { x.classList.remove('asc', 'desc'); });
+        th.classList.add(dir);
+        var rows = [].slice.call(t.rows).filter(function (r) { return r !== h && r.cells.length && r.cells[0].tagName !== 'TH' || r.classList.contains('subgroup-row'); });
+        var blocks = [], cur = null;
+        rows.forEach(function (r) {
+            if (r.classList.contains('subgroup-row')) { cur = { head: r, rows: [] }; blocks.push(cur); }
+            else { if (!cur) { cur = { head: null, rows: [] }; blocks.push(cur); } cur.rows.push(r); }
+        });
+        blocks.forEach(function (b) {
+            var vals = b.rows.map(function (r) { return val(r.cells[col] || r.cells[0]); });
+            var numeric = vals.filter(function (v) { return num(v) !== null; }).length >= vals.length / 2;
+            var keyed = b.rows.map(function (r, i) { var v = vals[i], n = num(v); return { r: r, n: n === null ? -1 : n, s: v, i: i }; });
+            keyed.sort(function (a, c) {
+                var d = numeric ? (a.n - c.n) : a.s.localeCompare(c.s, undefined, { numeric: true, sensitivity: 'base' });
+                return (dir === 'asc' ? d : -d) || (a.i - c.i);
+            });
+            b.rows = keyed.map(function (k) { return k.r; });
+        });
+        var parent = rows.length ? rows[0].parentNode : null;
+        if (!parent) return;
+        blocks.forEach(function (b) {
+            if (b.head) parent.appendChild(b.head);
+            b.rows.forEach(function (r) { parent.appendChild(r); });
+        });
+    }
+    function prepare(t) {
+        var h = headerRow(t);
+        if (!h || h.getAttribute('data-srt')) return;
+        h.setAttribute('data-srt', '1');
+        var progress = null;
+        [].forEach.call(h.cells, function (th, i) {
+            th.classList.add('srt');
+            th.title = 'Click to sort, click again to reverse';
+            th.addEventListener('click', function () { sortTable(t, h, i, th); });
+            if (th.textContent.trim() === 'Progress') progress = { i: i, th: th };
+        });
+        if (progress) sortTable(t, h, progress.i, progress.th, 'desc');          /* default order: the most advanced first (highest progress -> lowest) */
+    }
+    function all() { [].forEach.call(document.querySelectorAll('table.ticketSummaryTable, table.flatTable'), prepare); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { all(); setTimeout(all, 600); });
+    else { all(); setTimeout(all, 600); }
+})();
+</script>

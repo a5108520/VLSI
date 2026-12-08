@@ -1,0 +1,66 @@
+<style>
+html body table td.badsoc, html body table tr:hover td.badsoc { background: #fee2e2 !important; color: #991b1b !important; font-weight: 800 !important; box-shadow: inset 0 0 0 2px #ef4444; }
+html body table td.badsoc::before { content: "\26A0\00a0"; }
+</style>
+<script id="hl-cols">
+/* Every table: a column whose header is about a revision, a version or the SOCTAG (also release no. / number) gets the class hlc (teal header, light green cells; see theme.css).
+   Runs at load, after every DataTables redraw and when a panel adds a table (change log, history ...). Tables with the id ticketTable have their own highlight. */
+(function () {
+    var RX = /soctag|trace.?tag|revision|version|release.?(no|number)|(^|[^a-z])rev([^a-z]|$)/i;
+    function mark(t) {
+        if (!t.tHead || !t.tHead.rows.length || !t.tBodies.length || t.id === 'ticketTable') return;
+        var hr = t.tHead.rows[0], idx = [], i;
+        for (i = 0; i < hr.cells.length; i++) {
+            var c = hr.cells[i];
+            if (c.colSpan === 1 && RX.test(c.textContent) && !/^\s*(no|bad|missing)\s+(soctag|trace)/i.test(c.textContent)) { idx.push(i); c.classList.add('hlc'); }      /* not the count columns "No SOCTAG" / "Bad SOCTAG" */
+        }
+        if (!idx.length) return;
+        for (var r = 1; r < t.tHead.rows.length; r++) idx.forEach(function (k) { var c = t.tHead.rows[r].cells[k]; if (c) c.classList.add('hlc'); });   /* the filter row under the header */
+        [].forEach.call(t.tBodies, function (b) {
+            [].forEach.call(b.rows, function (row) {
+                if (row.cells.length < hr.cells.length) return;               /* group / sub-group header rows */
+                idx.forEach(function (k) { if (row.cells[k]) row.cells[k].classList.add('hlc'); });
+            });
+        });
+    }
+    /* SOCTAG columns of EVERY table (also ticketTable): a value that is not SOCRTL_x.y.z (e.g. SOCRTL_0.1, free text) is shown in red with a warning, so it gets fixed.
+       Per-IP cells "ip: SOCRTL_0.1.0 | ip2: ..." are checked tag by tag; empty / "-" is not a bad format (missing tags are counted elsewhere). */
+    var SRX = /soctag|trace.?tag/i, GOOD = /SOCRTL_\d+\.\d+\.\d+/gi, EMPTY = /^(|-|n\/a|none|no soctag|missing)$/i;
+    function badText(s, composite) {
+        /* composite = a BOM-page cell: the tag plus a ticket link and the IP name ("SOCRTL_0.1.0 #351450 ip"): only a SOCRTL_... word of a wrong format counts as bad there */
+        s = String(s || '').replace(/\s+/g, ' ').trim();
+        if (EMPTY.test(s)) return false;
+        var t = s.replace(GOOD, ' ');
+        if (/socrtl\w*[\d._]*/i.test(t)) return true;                 /* a tag that is almost right: SOCRTL_0.1, SOCRTL0.1.0 ... */
+        if (composite || GOOD.test(s)) { GOOD.lastIndex = 0; return false; }
+        GOOD.lastIndex = 0;
+        t = t.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[A-Za-z0-9_.\-\/]+:/g, ' ').replace(/#\d+/g, ' ').replace(/[|,;\/]|\band\b|\blatest\b|\bofficial\b|\bnot\b|\byet\b|\bno\b|\btag\b/gi, ' ').replace(/\s+/g, ' ').trim();
+        return t !== '' && !EMPTY.test(t);
+    }
+    function bad(t) {
+        if (!t.tHead || !t.tHead.rows.length || !t.tBodies.length) return;
+        var hr = t.tHead.rows[0], idx = [], i;
+        for (i = 0; i < hr.cells.length; i++) if (hr.cells[i].colSpan === 1 && SRX.test(hr.cells[i].textContent) && !/^\s*(no|bad|missing)\s/i.test(hr.cells[i].textContent)) idx.push(i);      /* "No SOCTAG" / "Bad SOCTAG" are COUNT columns, not tag values */
+        if (!idx.length) return;
+        [].forEach.call(t.tBodies, function (b) {
+            [].forEach.call(b.rows, function (row) {
+                if (row.cells.length < hr.cells.length) return;
+                idx.forEach(function (k) {
+                    var c = row.cells[k]; if (!c) return;
+                    var isBad = badText(c.textContent, !!c.querySelector('a'));
+                    if (isBad !== c.classList.contains('badsoc')) {
+                        c.classList.toggle('badsoc', isBad);
+                        if (isBad) c.title = 'Wrong SOCTAG format: it must be SOCRTL_x.y.z (e.g. SOCRTL_0.1.0). Please fix it in the release ticket.';
+                    }
+                });
+            });
+        });
+    }
+    function all() { [].forEach.call(document.querySelectorAll('table'), function (t) { mark(t); bad(t); }); }
+    var timer = null;
+    function later() { clearTimeout(timer); timer = setTimeout(all, 150); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', all); else all();
+    try { new MutationObserver(later).observe(document.body, {childList: true, subtree: true}); } catch (e) {}
+    try { if (window.jQuery) jQuery(document).on('draw.dt', later); } catch (e) {}
+})();
+</script>

@@ -1,0 +1,811 @@
+Jira https://jira.global.renesas.com, logged in as Bao Phan
+
+FIELDS: write the name in quotes in a JQL, e.g.  "Device Version" ~ "WS2"   (custom = added by your Jira admins)
+  (svn) Version Affected                   | id customfield_16150  | JQL name: (svn) Version Affected, cf[16150] | custom | searchable
+  (svn) Version Fixed                      | id customfield_15262  | JQL name: (svn) Version Fixed, cf[15262] | custom | searchable
+  8D Report                                | id customfield_13624  | JQL name: 8D Report, cf[13624]           | custom | searchable
+  [CHART] Date of First Response           | id customfield_12351  | JQL name: [CHART] Date of First Response, cf[12351] | custom | searchable
+  [CHART] Time in status                   | id customfield_12350  | JQL name: [CHART] Time in status, cf[12350] | custom | searchable
+  Activity                                 | id customfield_11451  | JQL name: Activity, cf[11451]            | custom | searchable
+  Actual results                           | id customfield_15850  | JQL name: Actual results, cf[15850]      | custom | searchable
+  Address                                  | id customfield_15815  | JQL name: Address, cf[15815]             | custom | searchable
+  Adesto Device P/N                        | id customfield_13860  | JQL name: Adesto Device P/N, cf[13860]   | custom | searchable
+  Affected Silicon version                 | id customfield_14757  | JQL name: Affected Silicon version, cf[14757] | custom | searchable
+  Affects Version/s                        | id versions           | JQL name: affectedVersion                | system | searchable
+  AGC Version                              | id customfield_15768  | JQL name: AGC Version, cf[15768]         | custom | searchable
+  Ambient Temperature                      | id customfield_13862  | JQL name: Ambient Temperature, cf[13862] | custom | searchable
+  Analogue Issue Picker                    | id customfield_14156  | JQL name: Analogue Issue Picker, cf[14156] | custom | searchable
+  Antennas                                 | id customfield_15819  | JQL name: Antennas, cf[15819]            | custom | searchable
+  Antennas quantity                        | id customfield_15823  | JQL name: Antennas quantity, cf[15823]   | custom | searchable
+  Application                              | id customfield_10550  | JQL name: Application, cf[10550]         | custom | searchable
+  Application Category                     | id customfield_16683  | JQL name: Application Category, cf[16683] | custom | searchable
+  ApplicationAdesto                        | id customfield_13855  | JQL name: ApplicationAdesto, cf[13855]   | custom | searchable
+  Approval Count                           | id customfield_17254  | JQL name: Approval Count, cf[17254]      | custom | searchable
+  Approval Document                        | id customfield_16650  | JQL name: Approval Document, cf[16650]   | custom | searchable
+  Approved                                 | id customfield_17255  | JQL name: Approved, cf[17255]            | custom | searchable
+  Approved by                              | id customfield_17252  | JQL name: Approved by, cf[17252]         | custom | searchable
+  Approvers                                | id customfield_15250  | JQL name: Approvers, cf[15250]           | custom | searchable
+  Archived                                 | id archiveddate       | JQL name:                                | system | searchable
+  Archiver                                 | id archivedby         | JQL name:                                | system | searchable
+  Are other projects impacted              | id customfield_14850  | JQL name: Are other projects impacted, cf[14850] | custom | searchable
+  Assembled PCBA Qty 1                     | id customfield_11370  | JQL name: Assembled PCBA Qty 1, cf[11370] | custom | searchable
+  Assembled PCBA Qty 2                     | id customfield_11371  | JQL name: Assembled PCBA Qty 2, cf[11371] | custom | searchable
+  Assert type                              | id customfield_15931  | JQL name: Assert type, cf[15931]         | custom | searchable
+  Assigned Team                            | id customfield_17055  | JQL name: Assigned Team, cf[17055]       | custom | searchable
+  Assignee                                 | id assignee           | JQL name: assignee                       | system | searchable
+  Assy PO number                           | id customfield_11355  | JQL name: Assy PO number, cf[11355]      | custom | searchable
+  Assy supplier                            | id customfield_11352  | JQL name: Assy supplier, cf[11352]       | custom | searchable
+  Attachment                               | id attachment         | JQL name: attachments                    | system | searchable
+  Band                                     | id customfield_15844  | JQL name: Band, cf[15844]                | custom | searchable
+  Baseline end date                        | id customfield_15864  | JQL name: Baseline end date, cf[15864]   | custom | searchable
+  Baseline start date                      | id customfield_15863  | JQL name: Baseline start date, cf[15863] | custom | searchable
+  BitBucket Repository                     | id customfield_16154  | JQL name: BitBucket Repository, cf[16154] | custom | searchable
+  Block                                    | id customfield_15756  | JQL name: Block, cf[15756]               | custom | searchable
+  Block Name                               | id customfield_13487  | JQL name: Block Name, cf[13487]          | custom | searchable
+  Board Serial Number                      | id customfield_15873  | JQL name: Board Serial Number, cf[15873] | custom | searchable
+  Bug Platform                             | id customfield_15843  | JQL name: Bug Platform, cf[15843]        | custom | searchable
+  Bug Resolution Classification            | id customfield_15751  | JQL name: Bug Resolution Classification, cf[15751] | custom | searchable
+  Bug Type                                 | id customfield_16750  | JQL name: Bug Type, cf[16750]            | custom | searchable
+  BUG: Module                              | id customfield_15854  | JQL name: BUG: Module, cf[15854]         | custom | searchable
+  BUG: Severity                            | id customfield_15891  | JQL name: BUG: Severity, cf[15891]       | custom | searchable
+  Bugzilla ID                              | id customfield_15777  | JQL name: Bugzilla ID, cf[15777]         | custom | searchable
+  Build Fixed In                           | id customfield_13651  | JQL name: Build Fixed In, cf[13651]      | custom | searchable
+  Build Found In                           | id customfield_13668  | JQL name: Build Found In, cf[13668]      | custom | searchable
+  Business Division                        | id customfield_14759  | JQL name: Business Division, cf[14759]   | custom | searchable
+  CA/PA Comment                            | id customfield_13599  | JQL name: CA/PA Comment, cf[13599]       | custom | searchable
+  CAB                                      | id customfield_15257  | JQL name: CAB, cf[15257]                 | custom | searchable
+  CAL Files                                | id customfield_14754  | JQL name: CAL Files, cf[14754]           | custom | searchable
+  Category                                 | id customfield_14755  | JQL name: cf[14755]                      | custom | searchable
+  Category Details                         | id customfield_14756  | JQL name: Category Details, cf[14756]    | custom | searchable
+  CDOX                                     | id customfield_13617  | JQL name: CDOX, cf[13617]                | custom | searchable
+  Celeno Driver Version                    | id customfield_15880  | JQL name: Celeno Driver Version, cf[15880] | custom | searchable
+  Celeno Project                           | id customfield_15866  | JQL name: Celeno Project, cf[15866]      | custom | searchable
+  cf_issue_description                     | id customfield_14181  | JQL name: cf[14181], cf_issue_description | custom | searchable
+  CFAR                                     | id customfield_13863  | JQL name: cf[13863], CFAR                | custom | searchable
+  Change managers                          | id customfield_15256  | JQL name: cf[15256], Change managers     | custom | searchable
+  Change reason                            | id customfield_15255  | JQL name: cf[15255], Change reason       | custom | searchable
+  Change risk                              | id customfield_15254  | JQL name: cf[15254], Change risk         | custom | searchable
+  Change start date                        | id customfield_15258  | JQL name: cf[15258], Change start date   | custom | searchable
+  Change type                              | id customfield_15251  | JQL name: cf[15251], Change type         | custom | searchable
+  Checklist account/software               | id customfield_15151  | JQL name: cf[15151], Checklist account/software | custom | searchable
+  Chip Date Code                           | id customfield_15875  | JQL name: cf[15875], Chip Date Code      | custom | searchable
+  Chip Lot #                               | id customfield_15874  | JQL name: cf[15874], Chip Lot #          | custom | searchable
+  Chip P/N                                 | id customfield_15872  | JQL name: cf[15872], Chip P/N            | custom | searchable
+  Chipset                                  | id customfield_13873  | JQL name: cf[13873], Chipset             | custom | searchable
+  CI Supplier Qualified                    | id customfield_13592  | JQL name: cf[13592], CI Supplier Qualified | custom | searchable
+  Closed in version                        | id customfield_15893  | JQL name: cf[15893], Closed in version   | custom | searchable
+  CloudALM ID                              | id customfield_17053  | JQL name: cf[17053], CloudALM ID         | custom | searchable
+  CN Source                                | id customfield_13613  | JQL name: cf[13613], CN Source           | custom | searchable
+  CN Type                                  | id customfield_13620  | JQL name: cf[13620], CN Type             | custom | searchable
+  Command Line                             | id customfield_15757  | JQL name: cf[15757], Command Line        | custom | searchable
+  Comment                                  | id comment            | JQL name: comment                        | system | searchable
+  Commit Number                            | id customfield_15835  | JQL name: cf[15835], Commit Number       | custom | searchable
+  Committed Fix Release                    | id customfield_13674  | JQL name: cf[13674], Committed Fix Release | custom | searchable
+  Communicate to Customer                  | id customfield_12255  | JQL name: cf[12255], Communicate to Customer | custom | searchable
+  Complaint resolution                     | id customfield_13621  | JQL name: cf[13621], Complaint resolution | custom | searchable
+  Component/s                              | id components         | JQL name: component                      | system | searchable
+  Components sent to Assy                  | id customfield_11374  | JQL name: cf[11374], Components sent to Assy | custom | searchable
+  Condition                                | id customfield_12851  | JQL name: cf[12851], Condition           | custom | searchable
+  Contact Name                             | id customfield_15940  | JQL name: cf[15940], Contact Name        | custom | searchable
+  Correction                               | id customfield_13607  | JQL name: cf[13607], Correction          | custom | searchable
+  Created                                  | id created            | JQL name: created, createdDate           | system | searchable
+  Creator                                  | id creator            | JQL name: creator                        | system | searchable
+  CS Application_csl                       | id customfield_11458  | JQL name: cf[11458], CS Application_csl  | custom | searchable
+  CS Customer_csl                          | id customfield_11459  | JQL name: cf[11459], CS Customer_csl     | custom | searchable
+  CS Date                                  | id customfield_10370  | JQL name: cf[10370], CS Date             | custom | searchable
+  CS Device_csl                            | id customfield_11460  | JQL name: cf[11460], CS Device_csl       | custom | searchable
+  CS Number                                | id customfield_10365  | JQL name: cf[10365], CS Number           | custom | searchable
+  Customer                                 | id customfield_10159  | JQL name: cf[10159], Customer            | custom | searchable
+  Customer                                 | id customfield_15848  | JQL name: cf[15848], Customer            | custom | searchable
+  Customer Company                         | id customfield_16350  | JQL name: cf[16350], Customer Company    | custom | searchable
+  Customer Internal RMA                    | id customfield_15871  | JQL name: cf[15871], Customer Internal RMA | custom | searchable
+  Customer Issue                           | id customfield_13161  | JQL name: cf[13161], Customer Issue      | custom | searchable
+  Customer Issue ID                        | id customfield_14158  | JQL name: cf[14158], Customer Issue ID   | custom | searchable
+  Customer Name                            | id customfield_14551  | JQL name: cf[14551], Customer Name       | custom | searchable
+  Customer Version                         | id customfield_15840  | JQL name: cf[15840], Customer Version    | custom | searchable
+  Customer/Account                         | id customfield_16652  | JQL name: cf[16652], Customer/Account    | custom | searchable
+  Customer?                                | id customfield_13661  | JQL name: cf[13661], Customer?           | custom | searchable
+  Cyber Vulnerability Evaluation           | id customfield_15837  | JQL name: cf[15837], Cyber Vulnerability Evaluation | custom | searchable
+  Date Code (if applicable)                | id customfield_13866  | JQL name: cf[13866], Date Code (if applicable) | custom | searchable
+  Date resolved                            | id customfield_13612  | JQL name: cf[13612], Date resolved       | custom | searchable
+  Decoupling Capacitor                     | id customfield_13869  | JQL name: cf[13869], Decoupling Capacitor | custom | searchable
+  Defect ID                                | id customfield_15857  | JQL name: cf[15857], Defect ID           | custom | searchable
+  Defected Phenomenon                      | id customfield_15879  | JQL name: cf[15879], Defected Phenomenon | custom | searchable
+  Description                              | id description        | JQL name: description                    | system | searchable
+  Description of Goods                     | id customfield_15934  | JQL name: cf[15934], Description of Goods | custom | searchable
+  Detect How                               | id customfield_14851  | JQL name: cf[14851], Detect How          | custom | searchable
+  Detect When                              | id customfield_14852  | JQL name: cf[14852], Detect When         | custom | searchable
+  Detected How                             | id customfield_12253  | JQL name: cf[12253], Detected How        | custom | searchable
+  Detected in customer version             | id customfield_15868  | JQL name: cf[15868], Detected in customer version | custom | searchable
+  Detected in driver version               | id customfield_15867  | JQL name: cf[15867], Detected in driver version | custom | searchable
+  Detected In Release                      | id customfield_15853  | JQL name: cf[15853], Detected In Release | custom | searchable
+  Detected in Version                      | id customfield_15851  | JQL name: cf[15851], Detected in Version | custom | searchable
+  Detected Level                           | id customfield_12256  | JQL name: cf[12256], Detected Level      | custom | searchable
+  Detected on Date                         | id customfield_15860  | JQL name: cf[15860], Detected on Date    | custom | searchable
+  Detected When                            | id customfield_12254  | JQL name: cf[12254], Detected When       | custom | searchable
+  Development                              | id customfield_13050  | JQL name: cf[13050], Development         | custom | searchable
+  Development End Date                     | id customfield_15861  | JQL name: cf[15861], Development End Date | custom | searchable
+  Development Start Date                   | id customfield_15897  | JQL name: cf[15897], Development Start Date | custom | searchable
+  Development Type                         | id customfield_14173  | JQL name: cf[14173], Development Type    | custom | searchable
+  Device                                   | id customfield_10551  | JQL name: cf[10551], Device              | custom | searchable
+  Device Clock Frequency [fSCK]            | id customfield_13868  | JQL name: cf[13868], Device Clock Frequency [fSCK] | custom | searchable
+  Device Family                            | id customfield_13859  | JQL name: cf[13859], Device Family       | custom | searchable
+  Device Family Memory                     | id customfield_13625  | JQL name: cf[13625], Device Family Memory | custom | searchable
+  Device Package                           | id customfield_13861  | JQL name: cf[13861], Device Package      | custom | searchable
+  Device Power Supply Type                 | id customfield_13871  | JQL name: cf[13871], Device Power Supply Type | custom | searchable
+  Device Pullups                           | id customfield_13872  | JQL name: cf[13872], Device Pullups      | custom | searchable
+  Device Voltage [VCC]                     | id customfield_13867  | JQL name: cf[13867], Device Voltage [VCC] | custom | searchable
+  Die Type                                 | id customfield_15776  | JQL name: cf[15776], Die Type            | custom | searchable
+  Digital Issue Picker                     | id customfield_14154  | JQL name: cf[14154], Digital Issue Picker | custom | searchable
+  Document Handling                        | id customfield_16553  | JQL name: cf[16553], Document Handling   | custom | searchable
+  Document Type                            | id customfield_16551  | JQL name: cf[16551], Document Type       | custom | searchable
+  Documentation                            | id customfield_13672  | JQL name: cf[13672], Documentation       | custom | searchable
+  DoD                                      | id customfield_15933  | JQL name: cf[15933], DoD                 | custom | searchable
+  Domain                                   | id customfield_12252  | JQL name: cf[12252], Domain              | custom | searchable
+  DoxBox ID                                | id customfield_16051  | JQL name: cf[16051], DoxBox ID           | custom | searchable
+  DPPM Ratio                               | id customfield_15876  | JQL name: cf[15876], DPPM Ratio          | custom | searchable
+  DSP VER                                  | id customfield_15890  | JQL name: cf[15890], DSP VER             | custom | searchable
+  DSP Version                              | id customfield_15767  | JQL name: cf[15767], DSP Version         | custom | searchable
+  Due Date                                 | id duedate            | JQL name: due, duedate                   | system | searchable
+  DueTime                                  | id customfield_11762  | JQL name: cf[11762], DueTime             | custom | searchable
+  DVT in place                             | id customfield_15778  | JQL name: cf[15778], DVT in place        | custom | searchable
+  Effort redesign [MW]                     | id customfield_10953  | JQL name: cf[10953], Effort redesign [MW] | custom | searchable
+  Effort root cause analysis [MW]          | id customfield_10951  | JQL name: cf[10951], Effort root cause analysis [MW] | custom | searchable
+  Email                                    | id customfield_13585  | JQL name: cf[13585], Email               | custom | searchable
+  End Customer                             | id customfield_13864  | JQL name: cf[13864], End Customer        | custom | searchable
+  End date                                 | id customfield_14152  | JQL name: cf[14152], End date            | custom | searchable
+  ENG Division Name                        | id customfield_17968  | JQL name: cf[17968], ENG Division Name   | custom | searchable
+  Engage ID                                | id customfield_13517  | JQL name: cf[13517], Engage ID           | custom | searchable
+  Environment                              | id environment        | JQL name: environment                    | system | searchable
+  Environment                              | id customfield_16651  | JQL name: cf[16651]                      | custom | searchable
+  Epic Color                               | id customfield_11767  | JQL name: cf[11767], Epic Color          | custom | searchable
+  Epic Link                                | id customfield_11764  | JQL name: cf[11764], Epic Link           | custom | searchable
+  Epic Name                                | id customfield_11766  | JQL name: cf[11766], Epic Name           | custom | searchable
+  Epic Status                              | id customfield_11765  | JQL name: cf[11765], Epic Status         | custom | searchable
+  EPR Events                               | id customfield_13664  | JQL name: cf[13664], EPR Events          | custom | searchable
+  EQ Cal Agency                            | id customfield_13505  | JQL name: cf[13505], EQ Cal Agency       | custom | searchable
+  EQ Cal Cert                              | id customfield_13506  | JQL name: cf[13506], EQ Cal Cert         | custom | searchable
+  EQ Cal Date                              | id customfield_13507  | JQL name: cf[13507], EQ Cal Date         | custom | searchable
+  EQ Cal Due                               | id customfield_13508  | JQL name: cf[13508], EQ Cal Due          | custom | searchable
+  EQ Cal Freq                              | id customfield_13509  | JQL name: cf[13509], EQ Cal Freq         | custom | searchable
+  EQ Cal Reqd                              | id customfield_13510  | JQL name: cf[13510], EQ Cal Reqd         | custom | searchable
+  EQ Deviation                             | id customfield_13511  | JQL name: cf[13511], EQ Deviation        | custom | searchable
+  EQ Lab                                   | id customfield_13512  | JQL name: cf[13512], EQ Lab              | custom | searchable
+  EQ Leased                                | id customfield_13513  | JQL name: cf[13513], EQ Leased           | custom | searchable
+  EQ Leasing Company                       | id customfield_13514  | JQL name: cf[13514], EQ Leasing Company  | custom | searchable
+  EQ Manufacturer                          | id customfield_13515  | JQL name: cf[13515], EQ Manufacturer     | custom | searchable
+  EQ Serial No                             | id customfield_13516  | JQL name: cf[13516], EQ Serial No        | custom | searchable
+  Errata Product                           | id customfield_15773  | JQL name: cf[15773], Errata Product      | custom | searchable
+  Errata Step                              | id customfield_15774  | JQL name: cf[15774], Errata Step         | custom | searchable
+  Errata Work Around Definition            | id customfield_15758  | JQL name: cf[15758], Errata Work Around Definition | custom | searchable
+  Escalated                                | id customfield_15869  | JQL name: cf[15869], Escalated           | custom | searchable
+  Escalated on date                        | id customfield_15870  | JQL name: cf[15870], Escalated on date   | custom | searchable
+  Estimated Effort (days)                  | id customfield_18354  | JQL name: cf[18354], Estimated Effort (days) | custom | searchable
+  Estimated Effort [days]                  | id customfield_10161  | JQL name: cf[10161], Estimated Effort [days] | custom | searchable
+  Evaluation status                        | id customfield_12860  | JQL name: cf[12860], Evaluation status   | custom | searchable
+  Evaluation Status                        | id customfield_13163  | JQL name: cf[13163], Evaluation Status   | custom | searchable
+  Expected Date                            | id customfield_10020  | JQL name: cf[10020], Expected Date       | custom | searchable
+  Expected End Date                        | id customfield_14451  | JQL name: cf[14451], Expected End Date   | custom | searchable
+  Expected Results                         | id customfield_15847  | JQL name: cf[15847], Expected Results    | custom | searchable
+  Expected Start Date                      | id customfield_14450  | JQL name: cf[14450], Expected Start Date | custom | searchable
+  External issue ID                        | id customfield_16250  | JQL name: cf[16250], External issue ID   | custom | searchable
+  External issue ID                        | id customfield_14950  | JQL name: cf[14950], External issue ID   | custom | searchable
+  External issue ID                        | id customfield_15450  | JQL name: cf[15450], External issue ID   | custom | searchable
+  External Reference                       | id customfield_13601  | JQL name: cf[13601], External Reference  | custom | searchable
+  FA Report                                | id customfield_13623  | JQL name: cf[13623], FA Report           | custom | searchable
+  Failure Rate                             | id customfield_13857  | JQL name: cf[13857], Failure Rate        | custom | searchable
+  Fix as Work Around                       | id customfield_15782  | JQL name: cf[15782], Fix as Work Around  | custom | searchable
+  Fix Description                          | id customfield_13667  | JQL name: cf[13667], Fix Description     | custom | searchable
+  Fix Version/s                            | id fixVersions        | JQL name: fixVersion                     | system | searchable
+  Fixed Date                               | id customfield_13752  | JQL name: cf[13752], Fixed Date          | custom | searchable
+  Fixed Duration                           | id customfield_14157  | JQL name: cf[14157], Fixed Duration      | custom | searchable
+  Flagged                                  | id customfield_11950  | JQL name: cf[11950], Flagged             | custom | searchable
+  Found by Customer                        | id customfield_15858  | JQL name: cf[15858], Found by Customer   | custom | searchable
+  FT Report                                | id customfield_14554  | JQL name: cf[14554], FT Report           | custom | searchable
+  FTE redesign                             | id customfield_10954  | JQL name: cf[10954], FTE redesign        | custom | searchable
+  FTE root cause analysis                  | id customfield_10952  | JQL name: cf[10952], FTE root cause analysis | custom | searchable
+  Global Ranking                           | id customfield_13659  | JQL name: cf[13659], Global Ranking      | custom | searchable
+  Handled                                  | id customfield_10368  | JQL name: cf[10368], Handled             | custom | searchable
+  Handled by                               | id customfield_10369  | JQL name: cf[10369], Handled by          | custom | searchable
+  Hardware Change                          | id customfield_13157  | JQL name: cf[13157], Hardware Change     | custom | searchable
+  Has Specification                        | id customfield_14174  | JQL name: cf[14174], Has Specification   | custom | searchable
+  HDK in place                             | id customfield_15779  | JQL name: cf[15779], HDK in place        | custom | searchable
+  High Estimate                            | id customfield_13753  | JQL name: cf[13753], High Estimate       | custom | searchable
+  History                                  | id customfield_10359  | JQL name: cf[10359], History             | custom | searchable
+  Host board                               | id customfield_15817  | JQL name: cf[15817], Host board          | custom | searchable
+  Host board price                         | id customfield_15935  | JQL name: cf[15935], Host board price    | custom | searchable
+  Host board quantity                      | id customfield_15821  | JQL name: cf[15821], Host board quantity | custom | searchable
+  Host Package                             | id customfield_15765  | JQL name: cf[15765], Host Package        | custom | searchable
+  HW Version/Model                         | id customfield_15764  | JQL name: cf[15764], HW Version/Model    | custom | searchable
+  HW_Block                                 | id customfield_15274  | JQL name: cf[15274], HW_Block            | custom | searchable
+  IC samples needed on                     | id customfield_11367  | JQL name: cf[11367], IC samples needed on | custom | searchable
+  Images                                   | id thumbnail          | JQL name:                                | system | not searchable
+  Impact                                   | id customfield_15252  | JQL name: cf[15252], Impact              | custom | searchable
+  Impact Assessment                        | id customfield_13593  | JQL name: cf[13593], Impact Assessment   | custom | searchable
+  In Development Estimation                | id customfield_15838  | JQL name: cf[15838], In Development Estimation | custom | searchable
+  In-system or external programmer?        | id customfield_13874  | JQL name: cf[13874], In-system or external programmer? | custom | searchable
+  Internal                                 | id customfield_13598  | JQL name: cf[13598], Internal            | custom | searchable
+  INTERNAL TESTING Start Date              | id customfield_15862  | JQL name: cf[15862], INTERNAL TESTING Start Date | custom | searchable
+  INV: Device Oper Status                  | id customfield_15799  | JQL name: cf[15799], INV: Device Oper Status | custom | searchable
+  INV: Device RMA                          | id customfield_15797  | JQL name: cf[15797], INV: Device RMA     | custom | searchable
+  IP_Area                                  | id customfield_11474  | JQL name: cf[11474], IP_Area             | custom | searchable
+  ISO13485 Requirement Type                | id customfield_13608  | JQL name: cf[13608], ISO13485 Requirement Type | custom | searchable
+  Issue Type                               | id issuetype          | JQL name: issuetype, type                | system | searchable
+  issueFunction                            | id customfield_10950  | JQL name: cf[10950], issueFunction       | custom | searchable
+  Items received                           | id customfield_13875  | JQL name: cf[13875], Items received      | custom | searchable
+  Key                                      | id issuekey           | JQL name: id, issue, issuekey, key       | system | not searchable
+  Knowledge Database                       | id customfield_13652  | JQL name: cf[13652], Knowledge Database  | custom | searchable
+  Labels                                   | id labels             | JQL name: labels                         | system | searchable
+  Last Viewed                              | id lastViewed         | JQL name: lastViewed                     | system | not searchable
+  Layout approved date                     | id customfield_11653  | JQL name: cf[11653], Layout approved date | custom | searchable
+  Layout Due Date                          | id customfield_12661  | JQL name: cf[12661], Layout Due Date     | custom | searchable
+  Lesson Learned needed                    | id customfield_14765  | JQL name: cf[14765], Lesson Learned needed | custom | searchable
+  Link-confirm                             | id customfield_10371  | JQL name: cf[10371], Link-confirm        | custom | searchable
+  Link-in                                  | id customfield_10360  | JQL name: cf[10360], Link-in             | custom | searchable
+  Link-out                                 | id customfield_10362  | JQL name: cf[10362], Link-out            | custom | searchable
+  Linked Issues                            | id issuelinks         | JQL name:                                | system | searchable
+  LinkToSpec                               | id customfield_16151  | JQL name: cf[16151], LinkToSpec          | custom | searchable
+  LocationEchCorp                          | id customfield_13665  | JQL name: cf[13665], LocationEchCorp     | custom | searchable
+  Log Work                                 | id worklog            | JQL name:                                | system | searchable
+  Lot Number (if applicable)               | id customfield_13865  | JQL name: cf[13865], Lot Number (if applicable) | custom | searchable
+  Low Estimate                             | id customfield_13754  | JQL name: cf[13754], Low Estimate        | custom | searchable
+  MAC-FW version                           | id customfield_15766  | JQL name: cf[15766], MAC-FW version      | custom | searchable
+  Matlab Version                           | id customfield_15770  | JQL name: cf[15770], Matlab Version      | custom | searchable
+  Max                                      | id customfield_12852  | JQL name: cf[12852], Max                 | custom | searchable
+  Memory Size                              | id customfield_13626  | JQL name: cf[13626], Memory Size         | custom | searchable
+  Milestone Date                           | id customfield_14182  | JQL name: cf[14182], Milestone Date      | custom | searchable
+  Min                                      | id customfield_12853  | JQL name: cf[12853], Min                 | custom | searchable
+  Model Number                             | id customfield_15878  | JQL name: cf[15878], Model Number        | custom | searchable
+  Modified                                 | id customfield_17554  | JQL name: cf[17554], Modified            | custom | searchable
+  Modified By                              | id customfield_13755  | JQL name: cf[13755], Modified By         | custom | searchable
+  Modified Date                            | id customfield_13757  | JQL name: cf[13757], Modified Date       | custom | searchable
+  Module                                   | id customfield_15763  | JQL name: cf[15763], Module              | custom | searchable
+  Module (1)                               | id customfield_15818  | JQL name: cf[15818], Module (1)          | custom | searchable
+  Module (1) price                         | id customfield_15936  | JQL name: cf[15936], Module (1) price    | custom | searchable
+  Module (2)                               | id customfield_15826  | JQL name: cf[15826], Module (2)          | custom | searchable
+  Module (2) price                         | id customfield_15937  | JQL name: cf[15937], Module (2) price    | custom | searchable
+  Module quantity (1)                      | id customfield_15824  | JQL name: cf[15824], Module quantity (1) | custom | searchable
+  Module quantity (2)                      | id customfield_15825  | JQL name: cf[15825], Module quantity (2) | custom | searchable
+  MRK: AI needed                           | id customfield_15813  | JQL name: cf[15813], MRK: AI needed      | custom | searchable
+  MRK: Before/Decided                      | id customfield_15791  | JQL name: cf[15791], MRK: Before/Decided | custom | searchable
+  MRK: Branch # Help (CL8K)                | id customfield_15784  | JQL name: cf[15784], MRK: Branch # Help (CL8K) | custom | searchable
+  MRK: Bug found by Customer               | id customfield_15790  | JQL name: cf[15790], MRK: Bug found by Customer | custom | searchable
+  MRK: Category                            | id customfield_15859  | JQL name: cf[15859], MRK: Category       | custom | searchable
+  MRK: CCB                                 | id customfield_15795  | JQL name: cf[15795], MRK: CCB            | custom | searchable
+  MRK: Chip/Product flavor (CL6K)          | id customfield_15915  | JQL name: cf[15915], MRK: Chip/Product flavor (CL6K) | custom | searchable
+  MRK: Chip/Product flavor (CL8K)          | id customfield_15898  | JQL name: cf[15898], MRK: Chip/Product flavor (CL8K) | custom | searchable
+  MRK: Close description                   | id customfield_15892  | JQL name: cf[15892], MRK: Close description | custom | searchable
+  MRK: Close GA number (CL6K)              | id customfield_15907  | JQL name: cf[15907], MRK: Close GA number (CL6K) | custom | searchable
+  MRK: Close GA number (CL8K)              | id customfield_15922  | JQL name: cf[15922], MRK: Close GA number (CL8K) | custom | searchable
+  MRK: Close R&D number (CL6K)             | id customfield_15908  | JQL name: cf[15908], MRK: Close R&D number (CL6K) | custom | searchable
+  MRK: Close R&D number (CL8K)             | id customfield_15924  | JQL name: cf[15924], MRK: Close R&D number (CL8K) | custom | searchable
+  MRK: Create GA number (CL8K)             | id customfield_15785  | JQL name: cf[15785], MRK: Create GA number (CL8K) | custom | searchable
+  MRK: Create R&D number (CL6K)            | id customfield_15803  | JQL name: cf[15803], MRK: Create R&D number (CL6K) | custom | searchable
+  MRK: Create R&D number (CL8K)            | id customfield_15882  | JQL name: cf[15882], MRK: Create R&D number (CL8K) | custom | searchable
+  MRK: Customer Severity                   | id customfield_15884  | JQL name: cf[15884], MRK: Customer Severity | custom | searchable
+  MRK: DSP version                         | id customfield_15788  | JQL name: cf[15788], MRK: DSP version    | custom | searchable
+  MRK: Everest/Denali                      | id customfield_15812  | JQL name: cf[15812], MRK: Everest/Denali | custom | searchable
+  MRK: Fixed Description                   | id customfield_15894  | JQL name: cf[15894], MRK: Fixed Description | custom | searchable
+  MRK: Fixed GA number (CL6K)              | id customfield_15910  | JQL name: cf[15910], MRK: Fixed GA number (CL6K) | custom | searchable
+  MRK: Fixed GA number (CL8K)              | id customfield_15925  | JQL name: cf[15925], MRK: Fixed GA number (CL8K) | custom | searchable
+  MRK: Fixed R&D number (CL6K)             | id customfield_15911  | JQL name: cf[15911], MRK: Fixed R&D number (CL6K) | custom | searchable
+  MRK: Fixed R&D number (CL8K)             | id customfield_15927  | JQL name: cf[15927], MRK: Fixed R&D number (CL8K) | custom | searchable
+  MRK: FW version                          | id customfield_15787  | JQL name: cf[15787], MRK: FW version     | custom | searchable
+  MRK: HO Sprint name                      | id customfield_15918  | JQL name: cf[15918], MRK: HO Sprint name | custom | searchable
+  MRK: Host board                          | id customfield_15804  | JQL name: cf[15804], MRK: Host board     | custom | searchable
+  MRK: HW interface                        | id customfield_15809  | JQL name: cf[15809], MRK: HW interface   | custom | searchable
+  MRK: Labels                              | id customfield_15885  | JQL name: cf[15885], MRK: Labels         | custom | searchable
+  MRK: Link to TC in Testrail              | id customfield_15834  | JQL name: cf[15834], MRK: Link to TC in Testrail | custom | searchable
+  MRK: Module Name                         | id customfield_15810  | JQL name: cf[15810], MRK: Module Name    | custom | searchable
+  MRK: Operation mode (CL6K)               | id customfield_15806  | JQL name: cf[15806], MRK: Operation mode (CL6K) | custom | searchable
+  MRK: Operation mode (CL8K)               | id customfield_15800  | JQL name: cf[15800], MRK: Operation mode (CL8K) | custom | searchable
+  MRK: Priority                            | id customfield_15932  | JQL name: cf[15932], MRK: Priority       | custom | searchable
+  MRK: Reject Reason                       | id customfield_15901  | JQL name: cf[15901], MRK: Reject Reason  | custom | searchable
+  MRK: Reject Reason Description           | id customfield_15902  | JQL name: cf[15902], MRK: Reject Reason Description | custom | searchable
+  MRK: Reopen GA number (CL6K)             | id customfield_15913  | JQL name: cf[15913], MRK: Reopen GA number (CL6K) | custom | searchable
+  MRK: Reopen GA number (CL8K)             | id customfield_15928  | JQL name: cf[15928], MRK: Reopen GA number (CL8K) | custom | searchable
+  MRK: Reopen R&D number (CL6K)            | id customfield_15914  | JQL name: cf[15914], MRK: Reopen R&D number (CL6K) | custom | searchable
+  MRK: Reopen R&D number (CL8K)            | id customfield_15930  | JQL name: cf[15930], MRK: Reopen R&D number (CL8K) | custom | searchable
+  MRK: Reopen Reason                       | id customfield_15895  | JQL name: cf[15895], MRK: Reopen Reason  | custom | searchable
+  MRK: Reopen Reason Description           | id customfield_15896  | JQL name: cf[15896], MRK: Reopen Reason Description | custom | searchable
+  MRK: Repeatability                       | id customfield_15808  | JQL name: cf[15808], MRK: Repeatability  | custom | searchable
+  MRK: RFIC version                        | id customfield_15792  | JQL name: cf[15792], MRK: RFIC version   | custom | searchable
+  MRK: Root Cause                          | id customfield_15811  | JQL name: cf[15811], MRK: Root Cause     | custom | searchable
+  MRK: SDK version                         | id customfield_15786  | JQL name: cf[15786], MRK: SDK version    | custom | searchable
+  MRK: Severity                            | id customfield_15783  | JQL name: cf[15783], MRK: Severity       | custom | searchable
+  MRK: Show Stopper                        | id customfield_15793  | JQL name: cf[15793], MRK: Show Stopper   | custom | searchable
+  MRK: Source department                   | id customfield_15789  | JQL name: cf[15789], MRK: Source department | custom | searchable
+  MRK: Status meeting attendance           | id customfield_15904  | JQL name: cf[15904], MRK: Status meeting attendance | custom | searchable
+  MRK: Status meeting date                 | id customfield_15903  | JQL name: cf[15903], MRK: Status meeting date | custom | searchable
+  MRK: Status meeting decision             | id customfield_15900  | JQL name: cf[15900], MRK: Status meeting decision | custom | searchable
+  MRK: Stress script used                  | id customfield_15816  | JQL name: cf[15816], MRK: Stress script used | custom | searchable
+  MRK: Sub-category                        | id customfield_15919  | JQL name: cf[15919], MRK: Sub-category   | custom | searchable
+  MRK: Target GA release (CL6K)            | id customfield_15805  | JQL name: cf[15805], MRK: Target GA release (CL6K) | custom | searchable
+  MRK: Target GA Release (CL8K)            | id customfield_15796  | JQL name: cf[15796], MRK: Target GA Release (CL8K) | custom | searchable
+  MRK: Task/BUG description                | id customfield_15798  | JQL name: cf[15798], MRK: Task/BUG description | custom | searchable
+  MRK: WFA Sprint name                     | id customfield_15917  | JQL name: cf[15917], MRK: WFA Sprint name | custom | searchable
+  MRK: Wireless technology                 | id customfield_15807  | JQL name: cf[15807], MRK: Wireless technology | custom | searchable
+  Need to set target release               | id customfield_15865  | JQL name: cf[15865], Need to set target release | custom | searchable
+  Notify List                              | id customfield_13662  | JQL name: cf[13662], Notify List         | custom | searchable
+  Notify List (Remedy)                     | id customfield_13756  | JQL name: cf[13756], Notify List (Remedy)  | custom | searchable
+  Number Of Devices Related To This RMA    | id customfield_15877  | JQL name: cf[15877], Number Of Devices Related To This RMA | custom | searchable
+  Original Estimate                        | id timeoriginalestimate | JQL name: originalEstimate, timeoriginalestimate | system | not searchable
+  Original story points                    | id customfield_14254  | JQL name: cf[14254], Original story points | custom | searchable
+  OSS: Antennas                            | id customfield_16558  | JQL name: cf[16558], OSS: Antennas       | custom | searchable
+  OSS: Antennas quantity                   | id customfield_16557  | JQL name: cf[16557], OSS: Antennas quantity | custom | searchable
+  OSS: Assembling notes                    | id customfield_15951  | JQL name: cf[15951], OSS: Assembling notes | custom | searchable
+  OSS: Automation bring up script          | id customfield_15944  | JQL name: cf[15944], OSS: Automation bring up script | custom | searchable
+  OSS: Cables (1)                          | id customfield_15820  | JQL name: cf[15820], OSS: Cables (1)     | custom | searchable
+  OSS: Cables (2)                          | id customfield_15952  | JQL name: cf[15952], OSS: Cables (2)     | custom | searchable
+  OSS: Cables quantity (1)                 | id customfield_15822  | JQL name: cf[15822], OSS: Cables quantity (1) | custom | searchable
+  OSS: City                                | id customfield_15948  | JQL name: cf[15948], OSS: City           | custom | searchable
+  OSS: Country                             | id customfield_15949  | JQL name: cf[15949], OSS: Country        | custom | searchable
+  OSS: Customer source                     | id customfield_15947  | JQL name: cf[15947], OSS: Customer source | custom | searchable
+  OSS: Fan assembly                        | id customfield_15953  | JQL name: cf[15953], OSS: Fan assembly   | custom | searchable
+  OSS: Help for shipping price             | id customfield_15886  | JQL name: cf[15886], OSS: Help for shipping price | custom | searchable
+  OSS: Help Testing instructions           | id customfield_15831  | JQL name: cf[15831], OSS: Help Testing instructions | custom | searchable
+  OSS: Host board quantity                 | id customfield_16554  | JQL name: cf[16554], OSS: Host board quantity | custom | searchable
+  OSS: Host board S/N                      | id customfield_15827  | JQL name: cf[15827], OSS: Host board S/N | custom | searchable
+  OSS: Interface specification (1)         | id customfield_15954  | JQL name: cf[15954], OSS: Interface specification (1) | custom | searchable
+  OSS: Interface specification (2)         | id customfield_15955  | JQL name: cf[15955], OSS: Interface specification (2) | custom | searchable
+  OSS: Module (1) S/N                      | id customfield_15828  | JQL name: cf[15828], OSS: Module (1) S/N | custom | searchable
+  OSS: Module (2) S/N                      | id customfield_15829  | JQL name: cf[15829], OSS: Module (2) S/N | custom | searchable
+  OSS: Module quantity (1)                 | id customfield_16556  | JQL name: cf[16556], OSS: Module quantity (1) | custom | searchable
+  OSS: Module quantity (2)                 | id customfield_16555  | JQL name: cf[16555], OSS: Module quantity (2) | custom | searchable
+  OSS: Postal Code                         | id customfield_15950  | JQL name: cf[15950], OSS: Postal Code    | custom | searchable
+  OSS: Project Name                        | id customfield_15943  | JQL name: cf[15943], OSS: Project Name   | custom | searchable
+  OSS: Source department                   | id customfield_15942  | JQL name: cf[15942], OSS: Source department | custom | searchable
+  OSS: Tax Id / Vat number                 | id customfield_15946  | JQL name: cf[15946], OSS: Tax Id / Vat number | custom | searchable
+  OSS: Testing Instruction                 | id customfield_15814  | JQL name: cf[15814], OSS: Testing Instruction | custom | searchable
+  Overall status                           | id customfield_12251  | JQL name: cf[12251], Overall status      | custom | searchable
+  Pages Updated                            | id customfield_17650  | JQL name: cf[17650], Pages Updated       | custom | searchable
+  Pages/Topics Updated                     | id customfield_17253  | JQL name: cf[17253], Pages/Topics Updated | custom | searchable
+  Palladium/Protium Model                  | id customfield_15772  | JQL name: cf[15772], Palladium/Protium Model | custom | searchable
+  Parent Link                              | id customfield_14251  | JQL name: cf[14251], Parent Link         | custom | searchable
+  Parts needed by                          | id customfield_12651  | JQL name: cf[12651], Parts needed by     | custom | searchable
+  Parts Owner                              | id customfield_12653  | JQL name: cf[12653], Parts Owner         | custom | searchable
+  Parts Sent                               | id customfield_12652  | JQL name: cf[12652], Parts Sent          | custom | searchable
+  Payment Standard                         | id customfield_16452  | JQL name: cf[16452], Payment Standard    | custom | searchable
+  PCB Board Type                           | id customfield_10752  | JQL name: cf[10752], PCB Board Type      | custom | searchable
+  PCB due date                             | id customfield_11651  | JQL name: cf[11651], PCB due date        | custom | searchable
+  PCB Number                               | id customfield_11553  | JQL name: cf[11553], PCB Number          | custom | searchable
+  PCB PO number                            | id customfield_11354  | JQL name: cf[11354], PCB PO number       | custom | searchable
+  PCB Qty                                  | id customfield_11361  | JQL name: cf[11361], PCB Qty             | custom | searchable
+  PCB received date                        | id customfield_11652  | JQL name: cf[11652], PCB received date   | custom | searchable
+  PCB supplier                             | id customfield_11351  | JQL name: cf[11351], PCB supplier        | custom | searchable
+  PCBA Actual Delivery Date                | id customfield_12658  | JQL name: cf[12658], PCBA Actual Delivery Date | custom | searchable
+  PCBA Number                              | id customfield_13156  | JQL name: cf[13156], PCBA Number         | custom | searchable
+  PCBA received date 1                     | id customfield_11365  | JQL name: cf[11365], PCBA received date 1 | custom | searchable
+  PCBA received date 2                     | id customfield_11366  | JQL name: cf[11366], PCBA received date 2 | custom | searchable
+  PCBA Trending Delivery Date              | id customfield_12657  | JQL name: cf[12657], PCBA Trending Delivery Date | custom | searchable
+  PercentDone                              | id customfield_11761  | JQL name: cf[11761], PercentDone         | custom | searchable
+  Performance results                      | id customfield_15830  | JQL name: cf[15830], Performance results | custom | searchable
+  Phone                                    | id customfield_15941  | JQL name: cf[15941], Phone               | custom | searchable
+  Platform                                 | id customfield_14550  | JQL name: cf[14550], Platform            | custom | searchable
+  Platform Type/Version                    | id customfield_16153  | JQL name: cf[16153], Platform Type/Version | custom | searchable
+  Post Implementation Risk Comment         | id customfield_13591  | JQL name: cf[13591], Post Implementation Risk Comment | custom | searchable
+  Post Implementation Risk Identified      | id customfield_13610  | JQL name: cf[13610], Post Implementation Risk Identified | custom | searchable
+  Pre Implementation Risk Comment          | id customfield_13611  | JQL name: cf[13611], Pre Implementation Risk Comment | custom | searchable
+  Pre Implementation Risk Identified       | id customfield_13603  | JQL name: cf[13603], Pre Implementation Risk Identified | custom | searchable
+  Priority                                 | id priority           | JQL name: priority                       | system | searchable
+  Priority PCB/CS                          | id customfield_10354  | JQL name: cf[10354], Priority PCB/CS     | custom | searchable
+  Processing Order                         | id customfield_12050  | JQL name: cf[12050], Processing Order    | custom | searchable
+  Product                                  | id customfield_15754  | JQL name: cf[15754], Product             | custom | searchable
+  Product Group/Line                       | id customfield_16152  | JQL name: cf[16152], Product Group/Line  | custom | searchable
+  Product Impact                           | id customfield_13619  | JQL name: cf[13619], Product Impact      | custom | searchable
+  Product line                             | id customfield_14760  | JQL name: cf[14760], Product line        | custom | searchable
+  Product Number                           | id customfield_17056  | JQL name: cf[17056], Product Number      | custom | searchable
+  Progress                                 | id progress           | JQL name: progress                       | system | not searchable
+  Progress Indicator                       | id customfield_17651  | JQL name: cf[17651], Progress Indicator  | custom | searchable
+  Project                                  | id project            | JQL name: project                        | system | searchable
+  Project                                  | id customfield_16653  | JQL name: cf[16653]                      | custom | searchable
+  Project Workflow                         | id customfield_14175  | JQL name: cf[14175], Project Workflow    | custom | searchable
+  Projects                                 | id customfield_15849  | JQL name: cf[15849], Projects            | custom | searchable
+  PSV: Found in debug version only         | id customfield_15833  | JQL name: cf[15833], PSV: Found in debug version only | custom | searchable
+  PSV: How traffic is affected             | id customfield_15832  | JQL name: cf[15832], PSV: How traffic is affected | custom | searchable
+  PTXTeam                                  | id customfield_15155  | JQL name: cf[15155], PTXTeam             | custom | searchable
+  QA Cycle1 End Date                       | id customfield_15921  | JQL name: cf[15921], QA Cycle1 End Date  | custom | searchable
+  QA Cycle1 Start Date                     | id customfield_15920  | JQL name: cf[15920], QA Cycle1 Start Date | custom | searchable
+  QA Estimate                              | id customfield_13669  | JQL name: cf[13669], QA Estimate         | custom | searchable
+  QA Status                                | id customfield_13654  | JQL name: cf[13654], QA Status           | custom | searchable
+  QMS Impact                               | id customfield_13615  | JQL name: cf[13615], QMS Impact          | custom | searchable
+  Quality Assurance                        | id customfield_13595  | JQL name: cf[13595], Quality Assurance   | custom | searchable
+  Rank                                     | id customfield_11763  | JQL name: cf[11763], Rank                | custom | searchable
+  Rank (Obsolete)                          | id customfield_13541  | JQL name: cf[13541], Rank (Obsolete)     | custom | searchable
+  Rationale                                | id customfield_15259  | JQL name: cf[15259], Rationale           | custom | searchable
+  RCM Effective                            | id customfield_13602  | JQL name: cf[13602], RCM Effective       | custom | searchable
+  RCM Implementation                       | id customfield_13596  | JQL name: cf[13596], RCM Implementation  | custom | searchable
+  Re-Opened Commit ID                      | id customfield_17355  | JQL name: cf[17355], Re-Opened Commit ID | custom | searchable
+  Re-Opened Tool                           | id customfield_17852  | JQL name: cf[17852], Re-Opened Tool      | custom | searchable
+  Re-Opened Version                        | id customfield_17354  | JQL name: cf[17354], Re-Opened Version   | custom | searchable
+  Readme                                   | id customfield_13663  | JQL name: cf[13663], Readme              | custom | searchable
+  Readme Entry                             | id customfield_13658  | JQL name: cf[13658], Readme Entry        | custom | searchable
+  Reason for change                        | id customfield_13616  | JQL name: cf[13616], Reason for change   | custom | searchable
+  Recomendation                            | id customfield_13594  | JQL name: cf[13594], Recomendation       | custom | searchable
+  Reference                                | id customfield_12151  | JQL name: cf[12151], Reference           | custom | searchable
+  Region                                   | id customfield_11450  | JQL name: cf[11450], Region              | custom | searchable
+  Regression                               | id customfield_13670  | JQL name: cf[13670], Regression          | custom | searchable
+  Related Project                          | id customfield_10850  | JQL name: cf[10850], Related Project     | custom | searchable
+  Release End Date                         | id customfield_15842  | JQL name: cf[15842], Release End Date    | custom | searchable
+  Release Start Date                       | id customfield_15841  | JQL name: cf[15841], Release Start Date  | custom | searchable
+  Release Version History                  | id customfield_13750  | JQL name: cf[13750], Release Version History | custom | searchable
+  Relevant Data                            | id customfield_16654  | JQL name: cf[16654], Relevant Data       | custom | searchable
+  Reliability Report                       | id customfield_13622  | JQL name: cf[13622], Reliability Report  | custom | searchable
+  Remaining Estimate                       | id timeestimate       | JQL name: remainingEstimate, timeestimate | system | not searchable
+  Reopen                                   | id customfield_15856  | JQL name: cf[15856], Reopen              | custom | searchable
+  Reported Commit ID                       | id customfield_17351  | JQL name: cf[17351], Reported Commit ID  | custom | searchable
+  Reported Tool                            | id customfield_17850  | JQL name: cf[17850], Reported Tool       | custom | searchable
+  Reported Version                         | id customfield_17350  | JQL name: cf[17350], Reported Version    | custom | searchable
+  Reporter                                 | id reporter           | JQL name: reporter                       | system | searchable
+  Reproduced in versions                   | id customfield_15916  | JQL name: cf[15916], Reproduced in versions | custom | searchable
+  Reproducibility                          | id customfield_13666  | JQL name: cf[13666], Reproducibility     | custom | searchable
+  Reproducibillity (%)                     | id customfield_15845  | JQL name: cf[15845], Reproducibillity (%) | custom | searchable
+  Reproducible                             | id customfield_15852  | JQL name: cf[15852], Reproducible        | custom | searchable
+  REQID                                    | id customfield_15273  | JQL name: cf[15273], REQID               | custom | searchable
+  Request from                             | id customfield_14762  | JQL name: cf[14762], Request from        | custom | searchable
+  Requested Completion Date                | id customfield_16552  | JQL name: cf[16552], Requested Completion Date | custom | searchable
+  Requirement Type                         | id customfield_15550  | JQL name: cf[15550], Requirement Type    | custom | searchable
+  Resolution                               | id resolution         | JQL name: resolution                     | system | searchable
+  Resolution Date                          | id customfield_15759  | JQL name: cf[15759], Resolution Date     | custom | searchable
+  Resolution Details                       | id customfield_15752  | JQL name: cf[15752], Resolution Details  | custom | searchable
+  Resolve Note                             | id customfield_16053  | JQL name: cf[16053], Resolve Note        | custom | searchable
+  Resolved                                 | id resolutiondate     | JQL name: resolutiondate, resolved       | system | searchable
+  Resolved by                              | id customfield_15762  | JQL name: cf[15762], Resolved by         | custom | searchable
+  Resolved Commit ID                       | id customfield_17353  | JQL name: cf[17353], Resolved Commit ID  | custom | searchable
+  Resolved Tool                            | id customfield_17851  | JQL name: cf[17851], Resolved Tool       | custom | searchable
+  Resolved Version                         | id customfield_17352  | JQL name: cf[17352], Resolved Version    | custom | searchable
+  Response to Customer                     | id customfield_12854  | JQL name: cf[12854], Response to Customer | custom | searchable
+  Restricted Dollar Amount                 | id customfield_16352  | JQL name: cf[16352], Restricted Dollar Amount | custom | searchable
+  Retest                                   | id customfield_15855  | JQL name: cf[15855], Retest              | custom | searchable
+  Retired Location                         | id customfield_13751  | JQL name: cf[13751], Retired Location    | custom | searchable
+  Review Document                          | id customfield_13504  | JQL name: cf[13504], Review Document     | custom | searchable
+  Reviewer                                 | id customfield_13604  | JQL name: cf[13604], Reviewer            | custom | searchable
+  RFIC Step                                | id customfield_15775  | JQL name: cf[15775], RFIC Step           | custom | searchable
+  RFIC Type                                | id customfield_15771  | JQL name: cf[15771], RFIC Type           | custom | searchable
+  Risk Benefit Analysis                    | id customfield_13600  | JQL name: cf[13600], Risk Benefit Analysis | custom | searchable
+  Risk Benefit Result                      | id customfield_13605  | JQL name: cf[13605], Risk Benefit Result | custom | searchable
+  RMA                                      | id customfield_14761  | JQL name: cf[14761], RMA                 | custom | searchable
+  Root Cause                               | id customfield_12250  | JQL name: cf[12250], Root Cause          | custom | searchable
+  Root Cause Analysis                      | id customfield_12665  | JQL name: cf[12665], Root Cause Analysis | custom | searchable
+  RQ category                              | id customfield_15275  | JQL name: cf[15275], RQ category         | custom | searchable
+  RQ subcategory                           | id customfield_16351  | JQL name: cf[16351], RQ subcategory      | custom | searchable
+  RQ Version Release                       | id customfield_16451  | JQL name: cf[16451], RQ Version Release  | custom | searchable
+  Samples sent to Assy                     | id customfield_11373  | JQL name: cf[11373], Samples sent to Assy | custom | searchable
+  SAP Cloud ALM Id                         | id customfield_17451  | JQL name: cf[17451], SAP Cloud ALM Id    | custom | searchable
+  Scan On Pull Request                     | id customfield_16155  | JQL name: cf[16155], Scan On Pull Request | custom | searchable
+  Schematics Approved Date                 | id customfield_12663  | JQL name: cf[12663], Schematics Approved Date | custom | searchable
+  Schematics Due Date                      | id customfield_12662  | JQL name: cf[12662], Schematics Due Date | custom | searchable
+  SDK in place                             | id customfield_15781  | JQL name: cf[15781], SDK in place        | custom | searchable
+  Security Level                           | id security           | JQL name: level                          | system | searchable
+  Serial Number                            | id customfield_14552  | JQL name: cf[14552], Serial Number       | custom | searchable
+  Severity                                 | id customfield_10166  | JQL name: cf[10166], Severity            | custom | searchable
+  SeverityEchCorp                          | id customfield_13673  | JQL name: cf[13673], SeverityEchCorp     | custom | searchable
+  Shipment Box size                        | id customfield_15938  | JQL name: cf[15938], Shipment Box size   | custom | searchable
+  Shipment Box Weight                      | id customfield_15939  | JQL name: cf[15939], Shipment Box Weight | custom | searchable
+  Should Have Been Found In                | id customfield_12666  | JQL name: cf[12666], Should Have Been Found In | custom | searchable
+  SLA in place                             | id customfield_15780  | JQL name: cf[15780], SLA in place        | custom | searchable
+  Software Version                         | id customfield_10356  | JQL name: cf[10356], Software Version    | custom | searchable
+  Source Department                        | id customfield_15354  | JQL name: cf[15354], Source Department   | custom | searchable
+  SP Approval Date                         | id customfield_13582  | JQL name: cf[13582], SP Approval Date    | custom | searchable
+  SP Business Unit                         | id customfield_13586  | JQL name: cf[13586], SP Business Unit    | custom | searchable
+  SP Category(s)                           | id customfield_13590  | JQL name: cf[13590], SP Category(s)      | custom | searchable
+  SP Contact Name                          | id customfield_13587  | JQL name: cf[13587], SP Contact Name     | custom | searchable
+  SP Evaluation Criteria                   | id customfield_13589  | JQL name: cf[13589], SP Evaluation Criteria | custom | searchable
+  SP Evaluation Detail                     | id customfield_13583  | JQL name: cf[13583], SP Evaluation Detail | custom | searchable
+  SP Purchasing Controls                   | id customfield_13584  | JQL name: cf[13584], SP Purchasing Controls | custom | searchable
+  SP Reason for Supplier Rejection         | id customfield_13588  | JQL name: cf[13588], SP Reason for Supplier Rejection | custom | searchable
+  Specification Ready                      | id customfield_13606  | JQL name: cf[13606], Specification Ready | custom | searchable
+  Sprint                                   | id customfield_11768  | JQL name: cf[11768], Sprint              | custom | searchable
+  Start date                               | id customfield_13853  | JQL name: cf[13853], Start date          | custom | searchable
+  Status                                   | id status             | JQL name: status                         | system | searchable
+  Status comments                          | id customfield_10358  | JQL name: cf[10358], Status comments     | custom | searchable
+  Status date                              | id customfield_11368  | JQL name: cf[11368], Status date         | custom | searchable
+  Status History                           | id customfield_13653  | JQL name: cf[13653], Status History      | custom | searchable
+  Statutory/Regulatory Impact              | id customfield_13618  | JQL name: cf[13618], Statutory/Regulatory Impact | custom | searchable
+  Step                                     | id customfield_15755  | JQL name: cf[15755], Step                | custom | searchable
+  Steps To Reproduce                       | id customfield_15846  | JQL name: cf[15846], Steps To Reproduce  | custom | searchable
+  Stock check OK?                          | id customfield_11372  | JQL name: cf[11372], Stock check OK?     | custom | searchable
+  Story point estimate                     | id customfield_15150  | JQL name: cf[15150], Story point estimate | custom | searchable
+  Story Points                             | id customfield_10450  | JQL name: cf[10450], Story Points        | custom | searchable
+  Sub Project                              | id customfield_11475  | JQL name: cf[11475], Sub Project         | custom | searchable
+  Sub-Tasks                                | id subtasks           | JQL name: subtasks                       | system | not searchable
+  Sub-version                              | id customfield_15889  | JQL name: cf[15889], Sub-version         | custom | searchable
+  Submitter (Remedy)                       | id customfield_13650  | JQL name: cf[13650], Submitter (Remedy)  | custom | searchable
+  Summary                                  | id summary            | JQL name: summary                        | system | searchable
+  Symbol                                   | id customfield_15268  | JQL name: cf[15268], Symbol              | custom | searchable
+  T-Milestone                              | id customfield_14758  | JQL name: cf[14758], T-Milestone         | custom | searchable
+  T-Shirt Size                             | id customfield_13656  | JQL name: cf[13656], T-Shirt Size        | custom | searchable
+  Target completion date                   | id customfield_10364  | JQL name: cf[10364], Target completion date | custom | searchable
+  Target end                               | id customfield_14253  | JQL name: cf[14253], Target end          | custom | searchable
+  Target PCBA Date                         | id customfield_12650  | JQL name: cf[12650], Target PCBA Date    | custom | searchable
+  Target Products                          | id customfield_15569  | JQL name: cf[15569], Target Products     | custom | searchable
+  Target Release (old)                     | id customfield_15887  | JQL name: cf[15887], Target Release (old) | custom | searchable
+  Target start                             | id customfield_14252  | JQL name: cf[14252], Target start        | custom | searchable
+  Target Version                           | id customfield_18152  | JQL name: cf[18152], Target Version      | custom | searchable
+  Task progress                            | id customfield_15260  | JQL name: cf[15260], Task progress       | custom | searchable
+  Team                                     | id customfield_14250  | JQL name: cf[14250], Team                | custom | searchable
+  Test Description                         | id customfield_12664  | JQL name: cf[12664], Test Description    | custom | searchable
+  TestRail_Reference                       | id customfield_17450  | JQL name: cf[17450], TestRail_Reference  | custom | searchable
+  TestRail_Reference_old                   | id customfield_16050  | JQL name: cf[16050], TestRail_Reference_old | custom | searchable
+  Time Spent                               | id timespent          | JQL name: timespent                      | system | not searchable
+  Time Tracking                            | id timetracking       | JQL name:                                | system | searchable
+  To Be-Fixed in Current Release           | id customfield_13655  | JQL name: cf[13655], To Be-Fixed in Current Release | custom | searchable
+  Tool                                     | id customfield_10041  | JQL name: cf[10041], Tool                | custom | searchable
+  Training Required                        | id customfield_13614  | JQL name: cf[13614], Training Required   | custom | searchable
+  Typ                                      | id customfield_12857  | JQL name: cf[12857], Typ                 | custom | searchable
+  Type of fix                              | id customfield_14763  | JQL name: cf[14763], Type of fix         | custom | searchable
+  Unaffected Version/s                     | id customfield_13165  | JQL name: cf[13165], Unaffected Version/s | custom | searchable
+  Under Review Estimation                  | id customfield_15881  | JQL name: cf[15881], Under Review Estimation | custom | searchable
+  Unit                                     | id customfield_15272  | JQL name: cf[15272], Unit                | custom | searchable
+  Unit Test                                | id customfield_13671  | JQL name: cf[13671], Unit Test           | custom | searchable
+  Unit Tests                               | id customfield_13597  | JQL name: cf[13597], Unit Tests          | custom | searchable
+  Units                                    | id customfield_12858  | JQL name: cf[12858], Units               | custom | searchable
+  Updated                                  | id updated            | JQL name: updated, updatedDate           | system | searchable
+  Urgency                                  | id customfield_15253  | JQL name: cf[15253], Urgency             | custom | searchable
+  Use Case                                 | id customfield_15945  | JQL name: cf[15945], Use Case            | custom | searchable
+  Verification Domain                      | id customfield_15267  | JQL name: cf[15267], Verification Domain | custom | searchable
+  Verified By                              | id customfield_13657  | JQL name: cf[13657], Verified By         | custom | searchable
+  Version Affected                         | id customfield_15261  | JQL name: cf[15261], Version Affected    | custom | searchable
+  Watcher(s)                               | id customfield_18153  | JQL name: cf[18153], Watcher(s)          | custom | searchable
+  Watchers                                 | id watches            | JQL name: watchers                       | system | not searchable
+  Winning Combo Code                       | id customfield_16682  | JQL name: cf[16682], Winning Combo Code  | custom | searchable
+  Work Group                               | id customfield_14556  | JQL name: cf[14556], Work Group          | custom | searchable
+  Work Ratio                               | id workratio          | JQL name: workratio                      | system | searchable
+  Workaround                               | id customfield_13660  | JQL name: cf[13660], Workaround          | custom | searchable
+  Σ Original Estimate                      | id aggregatetimeoriginalestimate | JQL name:                                | system | not searchable
+  Σ Progress                               | id aggregateprogress  | JQL name:                                | system | not searchable
+  Σ Remaining Estimate                     | id aggregatetimeestimate | JQL name:                                | system | not searchable
+  Σ Time Spent                             | id aggregatetimespent | JQL name:                                | system | not searchable
+
+PROJECTS visible to this login (ProjectName column / project = KEY):
+  ABBA - Altium Integration
+  ADAI - ADAD Artificial Intelligence
+  ADAIT - ADA AI Team
+  ADDATA - ADA Data Team
+  ADMDATA - ADAD Master Data
+  AN - analogPy
+  AR - autoradar
+  ARINAR - Ent Apps: Architects and Integration
+  ASPICEPMG - A-SPICE_ProcessModel&Guide_Contact
+  BITRIUM - Bitrium
+  BROMINEAUTO - Bromine Automotive
+  CADCADENCE - CAD - Cadence
+  CADINFRA - CAD - Infrastructure
+  CADPDK - CAD - PDK
+  CADPHYVER - CAD - Physical Verification
+  CCB - CCB DevOps & EngToolchain
+  CONNISSUES - Connectivity Issues
+  CONNTENG - CONN-TENG
+  D3333AATENG - D3333AA-EP-TENG
+  DECTNRP - DECT NR+
+  DIGIPREUSE - Digital IP Reuse
+  DIGITALMETHODOLOGY - Digital_Methodology
+  DO - Conn DevOps 
+  ENA - Enterprise Application
+  ENTAFIN - Enterprise_Apps_Finance
+  ETDSDEV - ETDS Project Development
+  FIRESUPPORT - FIRE - Future Integrated Renesas Environment
+  FXB - Function Booster
+  GSA - Global Sharing App
+  GWMP - Global Wafer Map Process
+  GYM - Global Yield Management
+  HRAPPS - HR Applications
+  HRSYS - HRIS
+  HWDEV - hwdev
+  IDS - IT Delivery Services
+  IPXSUPPORT - IPX - Support
+  ISDPLMAPP - ISD-PLM Applications
+  ITSTORAGE - IT - Storage
+  KLP - Limberg
+  LIMBERG - Limberg_ep_epicnfc
+  MATTER - Matter
+  NETCO - Network Coprocessor
+  ONEGUI - One GUI
+  ONEREN - One Renesas
+  OSS - Ordering and Shipment System
+  PDKSUPPORT - PDKSupport
+  PFA - Paffles Automation  
+  PRODMGMT - SRIR144V2T_PRODMGMT
+  PS - python_stack
+  PSS - python_smartradar_stack
+  RD - RAA270205 Digital
+  REEFDEV - REEF Project Development & Support
+  REGFLOW - REG flow
+  RFSG - RF system group
+  RIDE - RIDE
+  RUBIUM - Rubium
+  SALES - Enterprise Application Sales
+  SAPBASIS - SAP Basis and Security
+  SCM - Supply Chain Management
+  SMART - smartradar
+  SRIR144V2T - SRIR144V2T
+  SRIR144V3 - SRIR144V3
+  SST - Systems & Solutions Team
+  STGCONNTRG - SAT training space
+  SWMETH - Engineering Toolchain
+  TDG - Technical Documentation Group
+  TESTSH - TEST_SH
+  TTSSWQA - TTS SWQA
+  UI - UI
+  UWBSW - UWB Software Development
+  VIS - Visualizer
+  WORKCRAFTDEV - Workcraft Development
+  WORKCRAFTSUP - Workcraft Support
+
+ISSUE TYPES (Tracker column):
+  Action Item
+  Block
+  Bug
+  Bug fixing
+  Change Request
+  Create New Document
+  Defect
+  Design Requirement
+  Document
+  Epic
+  Feature
+  Firmware Requirement
+  Functional Requirement
+  Guidance/Howto
+  Hardware Requirement
+  Improvement
+  Information
+  Initiative
+  Issue
+  Market Requirement
+  New Feature
+  Non-Functional Requirement
+  Not Applicable
+  Outage
+  Plan
+  Problem
+  Product Requirement
+  Product Specification
+  Project
+  Proof of Concept
+  Report
+  Request
+  Request Quality Review
+  Software Requirement
+  Story
+  Sub-Issue
+  Sub-task
+  Subblock
+  Support
+  System Requirement
+  Task
+  Test
+  Test Case
+  Test Execution
+  Test Plan
+  Top
+  Update Existing Document
+  User Experience
+  Verification Requirement
+
+STATUSES (Status column):
+  Accept
+  Accepted
+  Analyse
+  Analysis
+  Approve
+  Approved
+  Assess
+  Assigned
+  Audit
+  Awaiting Approval
+  Awaiting CAB approval
+  Awaiting Feedback
+  Awaiting Publishing
+  Awaiting implementation
+  Backlog
+  Blocked
+  Build
+  Canceled
+  Changed
+  Close
+  Closed
+  Closed/FixFuture
+  Closed/Rejected
+  Cut Over
+  Decision
+  Declined
+  Defer
+  Definition Review
+  Design
+  Design Review
+  Developer Test
+  Development
+  Done
+  Duplicate
+  Evaluated
+  Fail
+  Field Testing
+  FixFuture
+  Fixed
+  For Approval
+  IN REPRODUCE
+  IN REVIEW
+  Implement
+  Implementation
+  Implementation Review
+  Implementing
+  In Definition
+  In Development
+  In Implementation
+  In Production
+  In Progress
+  In Test
+  InReview
+  InVerification
+  InWork
+  Invalid
+  Lab Testing
+  Merged
+  Modified
+  New
+  On hold
+  Ongoing
+  Open
+  Packing
+  Pass
+  Peer Review
+  Peer review / change manager approval
+  Pending
+  Performance Testing
+  Planning
+  Postponed
+  Propose
+  REQ Accepted
+  RMA
+  Ready for Implementaton
+  Ready for Testing
+  Reject
+  Rejected
+  Released
+  Reopened
+  Resolved
+  Review
+  Run
+  Selected for Development
+  Shipment
+  Stuck
+  Test
+  Testing
+  Testing Blocked
+  To Do
+  Triage
+  Unconfirmed
+  Validation
+  Verification
+  Verification Review
+  Verified
+  Verify
+  Waiting
+  Waiting for Approval
+  Won't Fix
+    In Review
+
+PRIORITIES (Priority column):
+  0 - Urgent
+  1 - Critical
+  1 - Required Immediately
+  2 - Required
+  3 - Desired
+  4 - Deferrable
+  5 - Noted
+  6 - Unassigned
+  Blocker
+  Critical
+  High
+  Highest
+  Low
+  Lowest
+  Major
+  Medium
+  Minor
+  N/A
+  Normal
+  Show Stopper
+  Trivial
+  Urgent

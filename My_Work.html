@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Work</title>
+<!-- My Work: one place for the three personal pages of the dashboard, shown as tabs:
+       Overview     (Overview.html)      what needs attention; every number opens the matching list
+       Tasks        (My_Task.html)       Bug / SCR / Requirement / Action / Redmine tasks
+       Release plan (Release_Plan.html)  DF1 / DF2 / CF per IP
+     The pages are loaded in the frame below with ?embed=1 (they hide their own header). They ask this page to switch tab, with a
+     filter, through postMessage ({go: 'tasks' | 'plan' | 'overview', qs: 'overdue=1'}). Needs redmine_dashboard_server.py. -->
+<style>
+    :root { --primary:#2563eb; --s100:#f1f5f9; --s200:#e2e8f0; --s400:#94a3b8; --s700:#334155; --s800:#1e293b; }
+    * { box-sizing: border-box; }
+    html, body { height:100%; margin:0; }
+    body { display:flex; flex-direction:column; font-family:'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; background:var(--s100); }
+    .top { display:flex; align-items:center; gap:22px; padding:0 24px; background:var(--s800); color:#fff; height:52px; flex:none; }
+    .top h1 { margin:0; font-size:1.15rem; }
+    .tabs { display:flex; gap:4px; height:100%; align-items:flex-end; }
+    .tabs a { color:#cbd5e1; text-decoration:none; padding:10px 20px; font-weight:700; font-size:.92rem; border-radius:10px 10px 0 0; cursor:pointer; }
+    .tabs a:hover { color:#fff; background:#334155; }
+    .tabs a.on { background:var(--s100); color:var(--s800); }
+    .top .back { margin-left:auto; color:#cbd5e1; text-decoration:none; font-weight:600; font-size:.88rem; padding:7px 14px; border:1px solid #475569; border-radius:8px; }
+    .top .back:hover { background:#334155; color:#fff; }
+    iframe { flex:1; width:100%; border:0; background:var(--s100); }
+</style>
+</head>
+<body>
+<header class="top">
+    <h1>My Work</h1>
+    <nav class="tabs" id="tabs">
+        <a data-tab="overview" title="What needs attention - every number opens the matching list">Overview</a>
+        <a data-tab="tasks" title="Your Bug / SCR / Requirement / Action / Redmine tasks">Tasks</a>
+        <a data-tab="plan" title="Release plan: DF1 / DF2 / CF per IP">Release plan</a>
+    </nav>
+    <a class="back" href="Summary.html" title="The Redmine / Jira ticket dashboard">&larr; Ticket dashboard</a>
+</header>
+<iframe id="fr" title="My Work"></iframe>
+<script>
+(function () {
+    'use strict';
+    var PAGES = { overview: 'Overview.html', tasks: 'My_Task.html', plan: 'Release_Plan.html' };
+    var fr = document.getElementById('fr');
+    function show(tab, qs) {                     // hash: #tasks or #tasks?overdue=1
+        if (!PAGES[tab]) tab = 'overview';
+        fr.src = PAGES[tab] + '?embed=1' + (qs ? '&' + qs : '');
+        Array.prototype.forEach.call(document.querySelectorAll('#tabs a'), function (a) { a.className = a.getAttribute('data-tab') === tab ? 'on' : ''; });
+        history.replaceState(null, '', '#' + tab);
+        document.title = 'My Work - ' + { overview: 'Overview', tasks: 'Tasks', plan: 'Release plan' }[tab];
+    }
+    document.getElementById('tabs').addEventListener('click', function (e) { var a = e.target.closest('a[data-tab]'); if (a) show(a.getAttribute('data-tab'), ''); });
+    window.addEventListener('message', function (e) {
+        if (e.origin !== location.origin || !e.data || !e.data.go) return;      // only the pages of this server
+        show(String(e.data.go), String(e.data.qs || ''));
+    });
+    var raw = (location.hash || '#overview').slice(1), q = raw.indexOf('?');
+    show(q < 0 ? raw : raw.slice(0, q), q < 0 ? '' : raw.slice(q + 1));
+})();
+</script>
+</body>
+</html>

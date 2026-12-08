@@ -1,0 +1,22 @@
+# secrets
+*credentials*.txt
+
+# Python
+__pycache__/
+*.pyc
+
+# backups / debug
+*.bak_*
+debug.txt
+
+# internal data (remove a line if you DO want that file versioned)
+redmine_*_data.json
+master_ip_list.json
+my_tasks.json
+review_state.json
+notify_last_*.json
+*.xlsx
+*.xlsm
+
+# Windows
+Thumbs.db
