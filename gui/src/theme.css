@@ -593,3 +593,24 @@ tr.io-virtual td { background: rgba(194,106,0,.06); }
 .io .io-mode input, .io .io-tools input[type=checkbox], .io .io-bulk input[type=checkbox] { flex: none; }
 .io .io-mode { gap: 18px; flex-wrap: wrap; }
 .io .io-bulk .xrow { flex-wrap: wrap; }
+.io-lk.peers-up, .io-lk.top, .io-lk.lv { background: rgba(77,170,252,.15); color: var(--accent); }
+.io-lk.open-up, .io-lk.tied-up { background: var(--warn-bg); color: var(--warn); }
+.io-trace { border: 1px solid var(--bd); border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: var(--editor); }
+.io .io-trace .xrow label { width: auto; }
+tr.io-target td { background: rgba(77,170,252,.06); }
+.io-target-insts { display: flex; flex-wrap: wrap; gap: 2px 10px; max-height: 70px; overflow: auto; margin: 2px 0; }
+.io .io-target-insts label, .io .io-target .xrow span { width: auto; }
+.io .io-target-insts input { flex: none; }
+.io-reach-levels { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.io-reach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px; margin: 4px 0; }
+.io .io-reach-grid label { display: flex; gap: 6px; align-items: center; width: auto; }
+.io .io-reach-grid input { flex: 1; min-width: 60px; }
+.io-grid th.io-th-f { position: sticky; white-space: nowrap; }
+.io-grid th.io-th-f.on { color: var(--accent); }
+.io-fbtn { border: none; background: none; padding: 0 2px; margin-left: 2px; cursor: pointer; color: inherit; font-size: 10px; min-width: 0; }
+.io-hf { position: fixed; z-index: 1000; background: var(--panel); border: 1px solid var(--bd); border-radius: 4px; padding: 6px;
+  min-width: 180px; max-width: 320px; box-shadow: 0 4px 14px rgba(0,0,0,.35); font-family: var(--font, sans-serif); font-weight: normal; }
+.io-hf input[type=text], .io-hf > input { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
+.io-hf-list { max-height: 240px; overflow: auto; display: flex; flex-direction: column; }
+.io-hf-list label { display: flex; gap: 6px; align-items: center; white-space: nowrap; width: auto; }
+.io-hf-list input { flex: none; }

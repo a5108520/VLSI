@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from socrtl.model.schema import Endpoint, EndpointKind, Instance, PortDirection
 
+from . import vhdl_ops
 from .context import PlanContext
 from .models import (
     AddPort,
@@ -62,9 +63,12 @@ def _items_spans(ctx: PlanContext, regions: list[str | None], what: str) -> list
 
 # ----------------------------------------------------------------------------- add_port
 def plan_add_port(ctx: PlanContext, op: AddPort) -> None:
-    d = ctx.definition(op.module)
+    d = ctx.definition(op.module, vhdl=True)
     ds = ctx.def_syntax(d)
     ctx.editable(d.id, f"module '{d.name}'")
+    if ctx.is_vhdl(d):
+        vhdl_ops.plan_add_port(ctx, d, ds, op)
+        return
     if ds.ports_style == "nonansi":
         _add_port_nonansi(ctx, d, ds, op)
         return
@@ -135,9 +139,12 @@ def plan_add_port(ctx: PlanContext, op: AddPort) -> None:
 
 # -------------------------------------------------------------------------- remove_port
 def plan_remove_port(ctx: PlanContext, op: RemovePort) -> None:
-    d = ctx.definition(op.module)
+    d = ctx.definition(op.module, vhdl=True)
     ds = ctx.def_syntax(d)
     ctx.editable(d.id, f"module '{d.name}'")
+    if ctx.is_vhdl(d):
+        vhdl_ops.plan_remove_port(ctx, d, ds, op)
+        return
     if ds.ports_style == "nonansi":
         _remove_port_nonansi(ctx, d, ds, op)
         _remove_port_bindings(ctx, d, op)
@@ -160,30 +167,39 @@ def plan_remove_port(ctx: PlanContext, op: RemovePort) -> None:
 def _remove_port_bindings(ctx: PlanContext, d, op: RemovePort) -> None:
     insts = ctx.instances_of(d)
     for inst in insts:
-        sx = ctx.instance_syntax(inst)
+        vh = ctx.vhdl_inst(inst)
+        sx = ctx.instance_syntax(inst, vhdl=True)
         ctx.check("instance-style", f"{inst.path} uses named port connections",
                   not any(i.kind == "ordered" for i in sx.items),
+                  "positional associations: removing a port would shift the others (name them: p => x)" if vh else
                   "ordered (positional) connections: removing a port would shift the others (convert_named first)")
         ctx.editable(inst.id, f"instance '{inst.path}'")
         its = [(n, i) for n, i in enumerate(sx.items)]
-        mine = [n for n, i in its if i.name == op.name and i.kind in ("named", "implicit_named")]
+        nocase = vh or ctx.is_vhdl(d)  # a VHDL port name ignores case
+        mine = [n for n, i in its if i.kind in ("named", "implicit_named")
+                and (i.name == op.name or (nocase and (i.name or "").lower() == op.name.lower()))]
         if not mine:
             continue  # unconnected or covered by `.*`: nothing to delete
+        ctx.check("port-map-not-empty", f"the port map of {inst.path} keeps other associations", not vh or len(sx.items) > 1,
+                  "it is the only association: an empty `port map ()` is not VHDL (edit the file)")
         ispans = _items_spans(ctx, [i.item_region_id for i in sx.items], "a connection")
         irel = ispans[0][0]
         idata = ctx.read(irel)
-        for a, b in removal_span_for_list_item(idata, [(s, e) for _, s, e in ispans], mine[0]):
+        for a, b in removal_span_for_list_item(idata, [(s, e) for _, s, e in ispans], mine[0], vhdl=vh):
             ctx.add_edit(irel, a, b, "", f"remove connection of '{op.name}' at {inst.path}")
     ctx.affected += [d.id, *[i.id for i in insts]]
-    ctx.expectations.append({"kind": "port_removed", "module": d.name, "name": op.name})
+    ctx.expectations.append({"kind": "port_removed", "module": d.name, "name": op.name.lower() if ctx.is_vhdl(d) else op.name})
     ctx.notes.append(f"remove port '{op.name}' from {d.name} and its binding in {len(insts)} instance(s)")
 
 
 # ------------------------------------------------------------------ signals: add / remove
 def plan_add_signal(ctx: PlanContext, op: AddSignal) -> None:
-    d = ctx.definition(op.module)
+    d = ctx.definition(op.module, vhdl=True)
     ds = ctx.def_syntax(d)
     ctx.editable(d.id, f"module '{d.name}'")
+    if ctx.is_vhdl(d):
+        vhdl_ops.plan_add_signal(ctx, d, ds, op)
+        return
     ctx.valid_new_name(op.name, _taken_names(ctx, d), "signal")
     ctx.pending_names.setdefault(d.id, set()).add(op.name)
     ctx.pending_signals.setdefault(d.id, {})[op.name] = op.width
@@ -228,9 +244,12 @@ def _loc(ctx: PlanContext, region_id: str | None) -> str:
 
 
 def plan_remove_signal(ctx: PlanContext, op: RemoveSignal) -> None:
-    d = ctx.definition(op.module)
+    d = ctx.definition(op.module, vhdl=True)
     ds = ctx.def_syntax(d)
     ctx.editable(d.id, f"module '{d.name}'")
+    if ctx.is_vhdl(d):
+        vhdl_ops.plan_remove_signal(ctx, d, ds, op)
+        return
     port_names = {p.name for p in ctx.model.ports if p.definition_id == d.id}
     ctx.check("not-a-port", f"'{op.name}' is a local signal, not a port", op.name not in port_names,
               f"'{op.name}' is a port; use remove_port")
@@ -258,9 +277,12 @@ def plan_remove_signal(ctx: PlanContext, op: RemoveSignal) -> None:
 
 # ------------------------------------------------------------------------ rename signal
 def plan_rename(ctx: PlanContext, op: RenameLocalSignal) -> None:
-    d = ctx.definition(op.module)
+    d = ctx.definition(op.module, vhdl=True)
     ds = ctx.def_syntax(d)
     ctx.editable(d.id, f"module '{d.name}'")
+    vh = ctx.is_vhdl(d)
+    if vh:  # VHDL names ignore case: the model holds them in lower case
+        op = op.model_copy(update={"old_name": op.old_name.lower()})
     port_names = {p.name for p in ctx.model.ports if p.definition_id == d.id}
     ctx.check("not-a-port", f"'{op.old_name}' is a local signal, not a port", op.old_name not in port_names,
               f"'{op.old_name}' is a port; renaming ports changes the module interface")
@@ -268,7 +290,7 @@ def plan_rename(ctx: PlanContext, op: RenameLocalSignal) -> None:
     ctx.check("signal-exists", f"local signal '{op.old_name}' is declared in '{d.name}'", decl is not None,
               f"no local declaration of '{op.old_name}'")
     assert decl is not None
-    ctx.valid_new_name(op.new_name, _taken_names(ctx, d), "signal")
+    ctx.valid_new_name(op.new_name, _taken_names(ctx, d), "signal", vhdl=vh)
     ctx.check("no-uninstantiated-generate", f"every generate branch of '{d.name}' is elaborated",
               not ds.has_uninstantiated_generate,
               "a generate branch is not elaborated: references there cannot be found, rename refuses")
@@ -301,14 +323,14 @@ def plan_rename(ctx: PlanContext, op: RenameLocalSignal) -> None:
     rel, s, _ = ctx.span(dd.region_id, "the declarator")
     data = ctx.read(rel)
     ctx.check("declarator-text", "the declarator starts with the signal name",
-              data[s:s + len(op.old_name)].decode() == op.old_name, "source text differs from the model")
+              _same(data[s:s + len(op.old_name)].decode(), op.old_name, vh), "source text differs from the model")
     ctx.add_edit(rel, s, s + len(op.old_name), op.new_name, f"rename declaration of '{op.old_name}'")
     seen: set[tuple[str, int]] = set()
     for r in refs:
         ctx.editable(r.region_id, "a reference")
         rrel, rs, re_ = ctx.span(r.region_id, "a reference")
         ctx.check("reference-text", f"reference at {_loc(ctx, r.region_id)} is the plain identifier",
-                  data_eq(ctx.read(rrel), rs, re_, op.old_name),
+                  _same(ctx.read(rrel)[rs:re_].decode("utf-8", "replace"), op.old_name, vh),
                   f"text at {_loc(ctx, r.region_id)} is not just '{op.old_name}'")
         if (rrel, rs) in seen:
             continue
@@ -322,6 +344,10 @@ def plan_rename(ctx: PlanContext, op: RenameLocalSignal) -> None:
 
 def data_eq(data: bytes, s: int, e: int, text: str) -> bool:
     return data[s:e].decode("utf-8", "replace") == text
+
+
+def _same(text: str, name: str, vhdl: bool) -> bool:
+    return text.lower() == name.lower() if vhdl else text == name
 
 
 # ---------------------------------------------------------------------------- connections
@@ -350,6 +376,12 @@ def _parse_bits(bits: str | None) -> tuple[int, int] | None:
 def _resolve_source(ctx: PlanContext, source: str, bits: str | None, parent: Instance,
                     same_scope: bool = True) -> _Src:
     src = source.strip()
+    vh = ctx.is_vhdl(ctx.def_by_id[parent.definition_id])
+    if vh and (_CONST.match(src) or vhdl_ops.VHDL_CONST.match(src)):
+        # written as VHDL by bind_one, once the port's width / type is known
+        return _Src(text=src, width=None, endpoint=None, constant=True)
+    if vh:
+        src = src.lower() if not ctx.lookup_endpoint(src) and not ctx.lookup_endpoint(f"{parent.path}.{src}") else src
     if _CONST.match(src):
         m = re.match(r"^(\d+)'", src)
         return _Src(text=src, width=int(m.group(1)) if m else None, endpoint=None, constant=True)
@@ -378,7 +410,10 @@ def _resolve_source(ctx: PlanContext, source: str, bits: str | None, parent: Ins
     ctx.check("bits-range", f"bits [{hi}:{lo}] lie inside '{ep.path}' [{ep.msb}:{ep.lsb}]",
               ep.msb is not None and ep.lsb is not None and lo >= ep.lsb and hi <= ep.msb,
               f"declared range is [{ep.msb}:{ep.lsb}]")
-    text = f"{ep.name}[{hi}:{lo}]" if hi != lo else f"{ep.name}[{hi}]"
+    if vh:
+        text = f"{ep.name}({hi} downto {lo})" if hi != lo else f"{ep.name}({hi})"
+    else:
+        text = f"{ep.name}[{hi}:{lo}]" if hi != lo else f"{ep.name}[{hi}]"
     return _Src(text=text, width=hi - lo + 1, endpoint=ep, constant=False, bits=(lo - (ep.lsb or 0), hi - lo + 1))
 
 
@@ -399,6 +434,10 @@ def _explicit_item(sx, port: str):
 
 
 def _append_item(ctx: PlanContext, inst: Instance, sx, text: str, reason: str) -> None:
+    vh = ctx.vhdl_inst(inst)
+    if vh:
+        ctx.check("port-map", f"{inst.path} has a port map", sx.close_paren_region_id is not None and bool(sx.items),
+                  "the instantiation has no port map: add one in the file first")
     ctx.editable(sx.close_paren_region_id or sx.statement_region_id, f"the instantiation of {inst.path}")
     prev = ctx.inst_appends.get(inst.id)
     if prev is not None:
@@ -467,13 +506,19 @@ def bind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, src: _Src, mode: 
     """Checks + (``edit``) the text edit that bind ``inst.<dest>`` to ``src``; expectations always.
     ``edit=False`` is for the other instances of a shared template whose single text edit is made once."""
     parent = ctx.inst_by_id[inst.parent_id]  # type: ignore[index]
-    sx = ctx.instance_syntax(inst)
+    vh = ctx.vhdl_inst(inst)
+    sx = ctx.instance_syntax(inst, vhdl=True)
     port = dest.name
     if edit:
         ctx.editable(inst.id, f"instance '{inst.path}'")
     ctx.check("instance-style", f"{inst.path} uses named port connections",
               not any(i.kind == "ordered" for i in sx.items),
+              "positional associations are not supported: name them first (p => x)" if vh else
               "ordered (positional) connections are not supported; convert to named connections first (convert_named)")
+    if vh and src.constant:
+        tt = next((p.type_text for p in ctx.model.ports if p.id == dest.port_id), None) if dest.port_id else None
+        text, w = vhdl_ops.constant_text(ctx, src.text, dest.width, tt)
+        src = _Src(text=text, width=w, endpoint=None, constant=True)
 
     conn = ctx.conn.get(f"{inst.id}/conn:{port}")
     connected = bool(conn and conn.expression_id)
@@ -513,6 +558,13 @@ def bind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, src: _Src, mode: 
     reason = f"{'connect' if mode == 'connect' else 'reconnect'} {inst.path}.{port} to {src.text}"
     if not edit:
         pass
+    elif vh and item is not None:  # `p => x`: everything after the arrow
+        ctx.editable(item.item_region_id, f"the '{port} => ...' association")
+        rel, _, ae = ctx.span(item.open_region_id, "the association")
+        _, ie, _ = ctx.span(item.close_region_id, "the association")
+        ctx.add_edit(rel, ae, ie, f" {src.text}", reason)
+    elif vh:
+        _append_item(ctx, inst, sx, f"{port} => {src.text}", reason)
     elif item is not None and item.kind == "named":
         ctx.editable(item.item_region_id, f"the '.{port}(...)' connection")
         rel, _, oe = ctx.span(item.open_region_id, "the connection")
@@ -542,12 +594,15 @@ def plan_disconnect(ctx: PlanContext, op: Disconnect) -> None:
 def unbind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, edit: bool = True) -> None:
     """Checks + (``edit``) the edit that disconnects ``inst.<dest>``; expectations always (``edit=False``: another copy of
     a shared template whose single edit is made once)."""
-    sx = ctx.instance_syntax(inst)
+    vh = ctx.vhdl_inst(inst)
+    sx = ctx.instance_syntax(inst, vhdl=True)
     port = dest.name
     if edit:
         ctx.editable(inst.id, f"instance '{inst.path}'")
     ctx.check("instance-style", f"{inst.path} uses named port connections",
-              not any(i.kind == "ordered" for i in sx.items), "ordered connections are not supported: convert them to named connections first (convert_named)")
+              not any(i.kind == "ordered" for i in sx.items),
+              "positional associations are not supported: name them first (p => x)" if vh else
+              "ordered connections are not supported: convert them to named connections first (convert_named)")
     conn = ctx.conn.get(f"{inst.id}/conn:{port}")
     ctx.check("port-connected", f"port '{port}' of {inst.path} is connected",
               bool(conn and conn.expression_id), "already unconnected")
@@ -555,6 +610,14 @@ def unbind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, edit: bool = Tr
     reason = f"disconnect {inst.path}.{port}"
     if not edit:
         pass
+    elif vh:  # `p => open` (an input needs a default value: the compile of the result says so if it has none)
+        ctx.check("association-explicit", f"{inst.path}.{port} has an association to change", item is not None,
+                  "the port is not in the port map")
+        assert item is not None
+        ctx.editable(item.item_region_id, f"the '{port} => ...' association")
+        rel, _, ae = ctx.span(item.open_region_id, "the association")
+        _, ie, _ = ctx.span(item.close_region_id, "the association")
+        ctx.add_edit(rel, ae, ie, " open", reason)
     elif item is not None and item.kind == "named":
         ctx.editable(item.item_region_id, f"the '.{port}(...)' connection")
         rel, _, oe = ctx.span(item.open_region_id, "the connection")

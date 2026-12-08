@@ -270,11 +270,16 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
                 items.append({"kind": "suffix", "status": "stale", "target": p, "message": str(exc)})
     # columns: keep the recipe's order; columns of instances that are gone are reported
     sfx_now = {i["suffix"] for i in st["instances"]}
+    his_now = set(S.hi_columns(st))
     cols = []
     for c in recipe["columns"]:
-        m = re.match(r"^(NET|CONNECT|HINET|HICONNECT|HIUPTO|HIHINET|HIHICONNECT)_(.+)$", c)
+        m = re.match(r"^(NET|CONNECT)_(.+)$", c)
         if m and m.group(2) not in sfx_now:
             items.append({"kind": "column", "status": "stale", "target": c, "message": f"column {c}: instance not selected"})
+            continue
+        if c.startswith(S.HI_COLS) and c not in his_now:
+            items.append({"kind": "column", "status": "stale", "target": c,
+                          "message": f"column {c}: no repeated level (copy) of the structure gives it"})
             continue
         cols.append(c)
     for c in st["columns"]:

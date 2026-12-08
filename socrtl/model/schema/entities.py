@@ -231,6 +231,9 @@ class DefinitionSyntax(_Entity):
     close_paren_region_id: str | None = None
     semi_region_id: str | None = None
     endmodule_region_id: str | None = None
+    begin_region_id: str | None = None  # VHDL: the architecture's `begin` (new declarations go before it)
+    context: tuple[str, ...] = ()  # VHDL: libraries / packages visible to the entity and its architecture
+    context_region_id: str | None = None  # VHDL: the `entity` keyword (a context clause goes before its line)
     port_items: tuple[PortSyntaxItem, ...] = ()
     declarations: tuple[DeclarationSyntax, ...] = ()
     has_uninstantiated_generate: bool = Field(

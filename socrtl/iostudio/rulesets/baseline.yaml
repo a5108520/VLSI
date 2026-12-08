@@ -10,10 +10,24 @@ ruleset:
 
 rules:
   # ---- derivation from the elaborated RTL (section 3, ATTR)
+  # A clock port is INCLK (input) / OUTCLK (output). A clock = a port name with clk / clock as a word: clk, clk_i,
+  # sys_clk, aclk, hclk_o, clk2x, ref_clk_in, clk_core - but not clk_en, clk_sel, clk_gate, clk_req, clk_div, ...
+  # (change the pattern in your own ruleset: a project / module rule on ATTR outranks these).
+  - id: attr_clock_in
+    column: ATTR
+    when: {direction: input, port_regex: '(?i)^(?:[a-z0-9]+_)*?[a-z]{0,4}(?:clk|clock)\d*x?(?:_(?!(?:en|enable|sel|gate|gating|req|ack|div|cnt|count|stop|off|on|ok|valid|vld|rdy|ready|mux|sw|switch|status|freq|period|cfg|ctrl)(?:_|$))[a-z0-9]+)*$'}
+    action: {set_if_empty: INCLK}
+    reason: a clock input (the port name says clk / clock) is INCLK
+  - id: attr_clock_out
+    column: ATTR
+    when: {direction: output, port_regex: '(?i)^(?:[a-z0-9]+_)*?[a-z]{0,4}(?:clk|clock)\d*x?(?:_(?!(?:en|enable|sel|gate|gating|req|ack|div|cnt|count|stop|off|on|ok|valid|vld|rdy|ready|mux|sw|switch|status|freq|period|cfg|ctrl)(?:_|$))[a-z0-9]+)*$'}
+    action: {set_if_empty: OUTCLK}
+    reason: a clock output (the port name says clk / clock) is OUTCLK
   - id: attr_from_direction
     column: ATTR
+    when: {not_port_regex: '(?i)^(?:[a-z0-9]+_)*?[a-z]{0,4}(?:clk|clock)\d*x?(?:_(?!(?:en|enable|sel|gate|gating|req|ack|div|cnt|count|stop|off|on|ok|valid|vld|rdy|ready|mux|sw|switch|status|freq|period|cfg|ctrl)(?:_|$))[a-z0-9]+)*$'}
     action: {map: {from: direction, values: {input: IN, output: OUT, inout: INOUT}}}
-    reason: ATTR follows the elaborated port direction (INCLK / OUTCLK are an engineer's choice, never derived)
+    reason: ATTR follows the elaborated port direction (clocks are INCLK / OUTCLK, see above)
 
   # ---- legal values (section 3 / 4 / 5)
   - id: attr_values

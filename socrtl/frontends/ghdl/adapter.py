@@ -13,7 +13,9 @@ Scope of this frontend (what is READ-ONLY / NOT IMPLEMENTED is stated, not hidde
 * ``case`` generate, ``block`` statements with their own port maps, configurations, ``bind``-like constructs,
   unconstrained arrays, record / array-of-array ports and partial (individual) port associations are NOT modelled and
   produce a diagnostic;
-* VHDL text is never edited: the edit operations refuse VHDL definitions (no syntax anchors are exported);
+* source anchors for the edit operations (port clause, port / signal declarations, port maps, every use of a port /
+  signal) come from GHDL's extended locations and its scanner's tokens; edits that need more (generic maps, statements,
+  partial associations) refuse VHDL;
 * the process-global libghdl state is initialised once per process; a compile re-initialises it, so use the worker process
   isolation for long-lived servers.
 """
@@ -39,7 +41,10 @@ from socrtl.frontends.base import (
 from socrtl.frontends.base.export import (
     RawAssignment,
     RawConnection,
+    RawDeclaration,
+    RawDeclarator,
     RawDefinition,
+    RawDefinitionSyntax,
     RawDiagnostic,
     RawEndpoint,
     RawExpr,
@@ -47,9 +52,13 @@ from socrtl.frontends.base.export import (
     RawInstance,
     RawLocation,
     RawParameter,
+    RawInstanceSyntax,
     RawPort,
+    RawPortItem,
     RawProcess,
+    RawRef,
     RawSignal,
+    RawSyntaxItem,
 )
 from socrtl.model.schema.enums import ExprKind, Language
 
@@ -140,6 +149,12 @@ class GhdlFrontend(HdlFrontend):
         # a fresh analysis state for every compile (libghdl is process-global)
         try:
             L.finalize()
+        except Exception:
+            pass
+        try:  # extended locations (`port` / `begin` / `=>` ...): the anchors of the edit operations
+            from pyGHDL.libghdl import flags as _flags
+
+            _flags.Flag_Elocations.value = True
         except Exception:
             pass
         L.initialize()
@@ -442,6 +457,7 @@ class _Walker:
         self.N = h.g.nodes
         self.defs: dict[str, RawDefinition] = {}
         self._data: dict[str, bytes] = {}
+        self._toks: dict[str, list[tuple[str, int, int]]] = {}
         self.noted: set[str] = set()
 
     # ------------------------------------------------------------ small tools
@@ -486,6 +502,324 @@ class _Walker:
         length = max(length, 1)
         return RawLocation(file=path, start_byte=pos, end_byte=pos + length, start_line=line, start_col=col,
                            end_line=line, end_col=col + length, origin="direct")
+
+    # ------------------------------------------------------------ source anchors (for the edit operations)
+    # Positions come from the compiler: node locations (with GHDL's extended locations) and GHDL's own scanner for the
+    # punctuation between them (`;` / `,` / parentheses). Nothing here parses VHDL text.
+    def toks(self, path: str) -> list[tuple[str, int, int]]:
+        """The token stream of a file, from GHDL's scanner: (token name, start byte, end byte); comments are skipped."""
+        if path in self._toks:
+            return self._toks[path]
+        from pyGHDL.libghdl.vhdl import scanner as S
+        from pyGHDL.libghdl.vhdl import tokens as T
+
+        out: list[tuple[str, int, int]] = []
+        sfe = self.h.files.get(path)
+        if sfe:
+            S.Set_File(sfe)
+            try:
+                while True:
+                    S.Scan()
+                    t = S.Current_Token.value
+                    if t == T.Tok.Eof:
+                        break
+                    out.append((T.Tok(t).name, S.Get_Token_Position(), S.Get_Position()))
+            finally:
+                S.Close_File()
+        self._toks[path] = out
+        return out
+
+    def pos_of(self, location: int) -> tuple[str, int] | None:
+        """(file, byte offset) of a compiler location."""
+        g = self.g
+        if not location:
+            return None
+        try:
+            sfe = g.files_map.Location_To_File(location)
+            path = GhdlFrontend._path_of(self.h, sfe)
+            return (path, g.files_map.Location_File_To_Pos(location, sfe)) if path else None
+        except Exception:
+            return None
+
+    def span(self, path: str, start: int, end: int) -> RawLocation:
+        data = self._data.get(path)
+        if data is None:
+            data = self._data[path] = _read(path)
+        ls = data.rfind(b"\n", 0, start) + 1
+        le = data.rfind(b"\n", 0, end) + 1
+        return RawLocation(file=path, start_byte=start, end_byte=end, start_line=data.count(b"\n", 0, start) + 1,
+                           start_col=start - ls + 1, end_line=data.count(b"\n", 0, end) + 1, end_col=end - le + 1,
+                           origin="direct")
+
+    def tspan(self, path: str, t: tuple[str, int, int]) -> RawLocation:
+        return self.span(path, t[1], t[2])
+
+    @staticmethod
+    def tok_at(toks: list[tuple[str, int, int]], pos: int) -> int:
+        """Index of the first token starting at or after ``pos``."""
+        import bisect
+
+        return bisect.bisect_left([t[1] for t in toks], pos) if toks else 0
+
+    @staticmethod
+    def tok_match(toks: list[tuple[str, int, int]], i: int) -> int | None:
+        """Index of the `)` closing the `(` at ``i``."""
+        depth = 0
+        for j in range(i, len(toks)):
+            if toks[j][0] == "Left_Paren":
+                depth += 1
+            elif toks[j][0] == "Right_Paren":
+                depth -= 1
+                if depth == 0:
+                    return j
+        return None
+
+    @staticmethod
+    def tok_item_end(toks: list[tuple[str, int, int]], i: int, sep: str) -> int | None:
+        """Index of the separator (``sep`` at nesting 0) or of the list's closing `)` that ends the item starting at ``i``."""
+        depth = 0
+        for j in range(i, len(toks)):
+            k = toks[j][0]
+            if k == "Left_Paren":
+                depth += 1
+            elif k == "Right_Paren":
+                if depth == 0:
+                    return j
+                depth -= 1
+            elif k == sep and depth == 0:
+                return j
+        return None
+
+    def _definition_syntax(self, ent: _Unit, arch: _Unit | None) -> RawDefinitionSyntax | None:
+        """Where a port / signal declaration of this entity can be inserted or removed. ``header`` = the port clause
+        (`port ( ... );`), ``semi`` = the token after which a port clause goes when there is none (or the clause's `;`),
+        ``begin`` = the architecture's `begin`."""
+        from pyGHDL.libghdl.vhdl import elocations as E
+
+        N = self.N
+        e = ent.node
+        try:
+            start = self.pos_of(E.Get_Start_Location(e))
+        except Exception:
+            return None  # no extended locations: no anchors (the edit operations then refuse)
+        if start is None:
+            return None
+        path = start[0]
+        toks = self.toks(path)
+        syn = RawDefinitionSyntax(name=self.loc(e), ports_style="none")
+        st0 = toks[self.tok_at(toks, start[1])] if toks else None
+        syn.context_at = self.tspan(path, st0) if st0 and st0[0] == "Entity" else None
+        syn.context = sorted(set(self._context(e)) | (set(self._context(arch.node)) if arch is not None else set()))
+        pl = self.pos_of(E.Get_Port_Location(e))
+        if pl is not None:
+            i = self.tok_at(toks, pl[1])
+            k = self.tok_match(toks, i + 1) if i + 1 < len(toks) and toks[i][0] == "Port" else None
+            if k is None:
+                return None
+            syn.ports_style = "ansi"
+            syn.open_paren, syn.close_paren = self.tspan(path, toks[i + 1]), self.tspan(path, toks[k])
+            end = toks[k + 1] if k + 1 < len(toks) and toks[k + 1][0] == "Semi_Colon" else toks[k]
+            syn.semi = self.tspan(path, end)
+            syn.header = self.span(path, toks[i][1], end[2])
+            groups: dict[int, list[int]] = {}
+            for p in self.chain(N.Get_Port_Chain(e)):
+                ps = self.pos_of(E.Get_Start_Location(p))
+                if ps is None:
+                    return None
+                stop = self.tok_item_end(toks, self.tok_at(toks, ps[1]), "Semi_Colon")
+                if stop is None:
+                    return None
+                groups.setdefault(stop, []).append(p)
+                g0 = groups[stop][0]
+                s0 = self.pos_of(E.Get_Start_Location(g0))[1]  # type: ignore[index]
+                syn.port_items.append(RawPortItem(
+                    name=self.ident(p), ordinal=len(syn.port_items), item=self.span(path, s0, toks[stop - 1][2]),
+                    declarator=self.loc(p),
+                    comma_after=self.tspan(path, toks[stop]) if toks[stop][0] == "Semi_Colon" else None))
+        else:
+            gl = self.pos_of(E.Get_Generic_Location(e))
+            anchor = None
+            if gl is not None:
+                i = self.tok_at(toks, gl[1])
+                k = self.tok_match(toks, i + 1)
+                if k is not None and k + 1 < len(toks) and toks[k + 1][0] == "Semi_Colon":
+                    anchor = toks[k + 1]
+            else:
+                i = self.tok_at(toks, start[1])
+                anchor = next((t for t in toks[i:i + 4] if t[0] == "Is"), None)
+            if anchor is None:
+                return None
+            syn.semi = self.tspan(path, anchor)
+        if arch is not None:
+            a = arch.node
+            bl = self.pos_of(E.Get_Begin_Location(a))
+            if bl is not None:
+                at = self.toks(bl[0])
+                syn.begin = self.tspan(bl[0], at[self.tok_at(at, bl[1])])
+            stmts: dict[tuple[str, int], RawDeclaration] = {}
+            for d in self.chain(N.Get_Declaration_Chain(a)):
+                if self.kind(d) != "Signal_Declaration":
+                    continue
+                ds = self.pos_of(E.Get_Start_Location(d))
+                if ds is None:
+                    continue
+                dt = self.toks(ds[0])
+                stop = self.tok_item_end(dt, self.tok_at(dt, ds[1]), "Semi_Colon")
+                if stop is None or dt[stop][0] != "Semi_Colon":
+                    continue
+                key = (ds[0], stop)
+                if key not in stmts:
+                    stmts[key] = RawDeclaration(kind="net", statement=self.span(ds[0], ds[1], dt[stop][2]))
+                    syn.declarations.append(stmts[key])
+                stmts[key].declarators.append(RawDeclarator(
+                    name=self.ident(d), location=self.loc(d), has_initializer=N.Get_Default_Value(d) != N.Null_Iir))
+        return syn
+
+    def _context(self, unit: int) -> list[str]:
+        """The context clause of a library unit: "ieee" for `library ieee;`, "ieee.numeric_std" for
+        `use ieee.numeric_std.all;` (a context reference such as ieee.ieee_std_context counts as its name)."""
+        N = self.N
+        out: list[str] = []
+
+        def dotted(n: int) -> str:
+            k = self.kind(n)
+            if k in ("Selected_By_All_Name",):
+                return dotted(N.Get_Prefix(n))
+            if k == "Selected_Name":
+                return f"{dotted(N.Get_Prefix(n))}.{self.ident(n)}"
+            return self.ident(n)
+
+        try:
+            item = N.Get_Context_Items(N.Get_Design_Unit(unit))
+        except Exception:
+            return out
+        for c in self.chain(item):
+            k = self.kind(c)
+            if k == "Library_Clause":
+                out.append(self.ident(c).lower())
+            elif k == "Use_Clause":
+                u = c
+                while u != N.Null_Iir:
+                    out.append(dotted(N.Get_Selected_Name(u)).lower())
+                    u = N.Get_Use_Clause_Chain(u)
+            elif k == "Context_Reference":
+                out.append(dotted(N.Get_Selected_Name(c)).lower())
+        return out
+
+    def _instance_syntax(self, s: int) -> RawInstanceSyntax | None:
+        """Anchors of one instantiation statement: its port map and each association (named `p => x`, or positional).
+        None (= edits refuse) when an association is partial (`p(0) => x`) or a position is unknown."""
+        from pyGHDL.libghdl.vhdl import elocations as E
+
+        N = self.N
+        st = self.pos_of(N.Get_Location(s))
+        if st is None:
+            return None
+        path = st[0]
+        toks = self.toks(path)
+        i0 = self.tok_at(toks, st[1])
+        # the statement's `;` and its `port map (`: scan at nesting 0 from the label
+        depth, pm, semi = 0, None, None
+        for j in range(i0, len(toks)):
+            k = toks[j][0]
+            if k == "Left_Paren":
+                depth += 1
+            elif k == "Right_Paren":
+                depth -= 1
+            elif depth == 0 and k == "Port" and j + 2 < len(toks) and toks[j + 1][0] == "Map" and toks[j + 2][0] == "Left_Paren":
+                pm = j + 2
+            elif depth == 0 and k == "Semi_Colon":
+                semi = j
+                break
+        if semi is None:
+            return None
+        sx = RawInstanceSyntax(statement=self.span(path, toks[i0][1], toks[semi][2]), name=self.loc(s))
+        iu = N.Get_Instantiated_Unit(s)
+        if self.kind(iu) == "Simple_Name":
+            sx.module_name = self.loc(iu)
+        if pm is None:
+            return sx
+        close = self.tok_match(toks, pm)
+        if close is None:
+            return None
+        sx.open_paren, sx.close_paren = self.tspan(path, toks[pm]), self.tspan(path, toks[close])
+        for a in self.chain(N.Get_Port_Map_Aspect_Chain(s)):
+            f = N.Get_Formal(a)
+            if f != N.Null_Iir and self.kind(f) != "Simple_Name":
+                return None  # partial (individual) association: not modelled, not edited
+            first = self.pos_of(N.Get_Location(f if f != N.Null_Iir else a))
+            if first is None or first[0] != path:
+                return None
+            ti = self.tok_at(toks, first[1])
+            stop = self.tok_item_end(toks, ti, "Comma")
+            if stop is None:
+                return None
+            end = toks[stop - 1][2]
+            if f == N.Null_Iir:
+                sx.items.append(RawSyntaxItem(kind="ordered", ordinal=len(sx.items), item=self.span(path, first[1], end)))
+                continue
+            arrow = self.pos_of(E.Get_Arrow_Location(a))
+            if arrow is None:
+                return None
+            at = toks[self.tok_at(toks, arrow[1])]
+            sx.items.append(RawSyntaxItem(
+                kind="named", name=self.ident(N.Get_Named_Entity(f)) if N.Get_Named_Entity(f) != N.Null_Iir else self.ident(f),
+                ordinal=len(sx.items), item=self.span(path, first[1], end), open_paren=self.tspan(path, at),
+                close_paren=self.span(path, end, end)))
+        return sx
+
+    def _references(self, ent: _Unit, arch: _Unit | None, rep: str) -> list[RawRef]:
+        """Every textual use of the entity's ports and of the architecture's signals (rename / remove need them all).
+        From the analysed tree, walked through its owned fields (pyGHDL's node metadata); a use is a name node whose
+        meaning (Named_Entity) is one of those declarations."""
+        from pyGHDL.libghdl import utils as U
+        from pyGHDL.libghdl.vhdl import nodes_meta as M
+
+        N = self.N
+        targets: dict[int, str] = {p: self.ident(p) for p in self.chain(N.Get_Port_Chain(ent.node))}
+        if arch is not None:
+            targets.update({d: self.ident(d) for d in self.chain(N.Get_Declaration_Chain(arch.node))
+                            if self.kind(d) == "Signal_Declaration"})
+        out: list[RawRef] = []
+        seen: set[int] = set()
+        name_kinds = {"Simple_Name"}
+
+        def walk(n: int) -> None:
+            stack = [n]
+            while stack:
+                x = stack.pop()
+                if x == N.Null_Iir or x in seen:
+                    continue
+                seen.add(x)
+                k = self.kind(x)
+                if k in name_kinds:
+                    t = N.Get_Named_Entity(x)
+                    if t in targets:
+                        out.append(RawRef(endpoint_path=f"{rep}.{targets[t]}", location=self.loc(x, len(targets[t]))))
+                for f in U.fields_iter(x):
+                    typ = M.get_field_type(f)
+                    if typ == M.types.Iir:
+                        attr = M.get_field_attribute(f)
+                        if attr == M.Attr.ANone or (attr == M.Attr.Maybe_Ref and not N.Get_Is_Ref(x)):
+                            stack.append(M.Get_Iir(x, f))
+                        elif attr == M.Attr.Chain:
+                            c = M.Get_Iir(x, f)
+                            while c != N.Null_Iir:
+                                stack.append(c)
+                                c = N.Get_Chain(c)
+                    elif typ in (M.types.Iir_List, M.types.Iir_Flist):
+                        attr = M.get_field_attribute(f)
+                        lst = U.list_iter(M.Get_Iir_List(x, f)) if typ == M.types.Iir_List else U.flist_iter(M.Get_Iir_Flist(x, f))
+                        for c in lst:
+                            # owned elements; in a reference list (sensitivity list ...) only the NAMES written there
+                            if attr == M.Attr.ANone or (c != N.Null_Iir and self.kind(c) in name_kinds):
+                                stack.append(c)
+
+        if arch is not None:
+            walk(arch.node)
+        for p in targets:  # default values of ports / signals may use other ports (rare, but they are uses too)
+            walk(N.Get_Default_Value(p)) if N.Get_Default_Value(p) != N.Null_Iir else None
+        return out
 
     # ------------------------------------------------------------ evaluation
     def ev(self, e: int, env: dict[str, Any]) -> Any:
@@ -688,6 +1022,13 @@ class _Walker:
             self.note("ghdl-no-architecture", f"entity '{dname}' has no architecture: it is a black box", e)
             return raw
         a = arch.node
+        if collect:
+            try:
+                d.syntax = self._definition_syntax(ent, arch)
+                d.references = self._references(ent, arch, path)
+            except Exception as exc:  # anchors are optional: without them the edit operations refuse
+                self.note("ghdl-anchors", f"source anchors of '{dname}' are unavailable ({exc}): it cannot be edited semantically", e)
+                d.syntax, d.references = None, []
         self._objects(N.Get_Declaration_Chain(a), path, "", raw, d, genv, omap, collect)
         self._statements(N.Get_Concurrent_Statement_Chain(a), path, "", raw, d, genv, omap, collect, ent.library)
         return raw
@@ -796,6 +1137,7 @@ class _Walker:
                 self.ev(N.Get_Actual(a), env) if self.kind(a) != "Association_Element_Open" else None
         raw = self._visit(target, arch, ipath, path, child_env, self.loc(s), None, {})
         raw.name = f"{prefix}{label}"
+        raw.syntax = self._safe_isyntax(s)
         # port connections live in the PARENT scope: build them now, with the parent's object map
         self._connections(s, list(self.chain(N.Get_Port_Chain(target.node))), raw, env, omap, label)
 
@@ -841,7 +1183,8 @@ class _Walker:
         decl = N.Get_Named_Entity(iu) if self.kind(iu) in ("Simple_Name", "Selected_Name") else N.Null_Iir
         what = "a SystemVerilog module" if mixed else "an unknown unit"
         self.note("ghdl-unbound", f"'{label}' instantiates '{comp}', which has no entity in the VHDL sources ({what}): it is a black box", s)
-        raw = RawInstance(path=ipath, name=f"{prefix}{label}", definition_name=comp, parent_path=path, location=self.loc(s))
+        raw = RawInstance(path=ipath, name=f"{prefix}{label}", definition_name=comp, parent_path=path, location=self.loc(s),
+                          syntax=self._safe_isyntax(s))
         self.exp.instances.append(raw)
         ports: list[int] = []
         genv: dict[str, Any] = {}
@@ -872,6 +1215,12 @@ class _Walker:
                                        signal_name=pname, location=self.loc(p)))
         self._connections(s, ports, raw, env, omap, label)
 
+    def _safe_isyntax(self, s: int) -> RawInstanceSyntax | None:
+        try:
+            return self._instance_syntax(s)
+        except Exception:
+            return None
+
     def _instantiated_name(self, s: int) -> str:
         N = self.N
         iu = N.Get_Instantiated_Unit(s)
@@ -901,6 +1250,10 @@ class _Walker:
 
             idx = self.ev(flists.Get_Nth_Element(N.Get_Index_List(e), 0), env)
             return f"{self.text(N.Get_Prefix(e), env, omap)}({idx if idx is not None else '…'})"
+        if k == "String_Literal8":
+            bits = self._string_bits(e)
+            if bits is not None:
+                return '"' + bits.upper() + '"'
         if k == "Aggregate":
             return "(others => …)"
         if k == "Concatenation_Operator":

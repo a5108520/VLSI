@@ -107,6 +107,13 @@ def plan_promote(ctx: PlanContext, op: Connect, copies: list[Instance] | None = 
         return
     ep: Endpoint = src.endpoint
     port = dest.name
+    cd, cs = _chain(ctx, D), _chain(ctx, ctx.inst_by_id[ep.instance_id])
+    k = next((n for n, (a, b) in enumerate(zip(cd, cs)) if a.id != b.id), min(len(cd), len(cs)))
+    edited = cd[k - 1:k] + cd[k:-1] + cs[k:]  # the common parent, the levels down to D's parent, the source side
+    vh = sorted({ctx.def_by_id[i.definition_id].name for i in edited if ctx.is_vhdl(ctx.def_by_id[i.definition_id])})
+    ctx.check("promote-language", "the route goes through SystemVerilog modules only", not vh,
+              f"it crosses VHDL ({', '.join(vh)}): PROMOTE_THROUGH_PORTS is SystemVerilog only - add the ports "
+              "(add_port) and connect each level (connect)")
 
     ctx.check("promote-direction", f"'{dest.path}' is an input port", dest.direction == PortDirection.INPUT,
               f"{dest.path} is {dest.direction.value if dest.direction else '?'}: PROMOTE_THROUGH_PORTS "

@@ -142,7 +142,7 @@ Generate / open / compare / validate / export `.io` files from the compiled desi
   closure edges for macros/types/configurations; manifest restructuring during export
   (only `edit extract-filelist` exists; merge/flatten/move, project.yaml sources, conditionals and non-default libraries are refused); closure is per file, not per module.
 
-* VHDL: implemented through libghdl (see README, section VHDL). Not modelled: `case` generate, blocks, configurations, unconstrained / record ports, partial associations, selected assignments; VHDL text is never edited semantically; in a mixed design VHDL entities are black boxes under a SystemVerilog top and SystemVerilog is not elaborated under a VHDL top.
+* VHDL: implemented through libghdl (see README, section VHDL). Not modelled: `case` generate, blocks, configurations, unconstrained / record ports, partial associations, selected assignments; semantic VHDL edits cover ports, signals and port maps only (README, Editing VHDL); in a mixed design VHDL entities are black boxes under a SystemVerilog top and SystemVerilog is not elaborated under a VHDL top.
 * Interface ports. (Non-ANSI port lists: add / remove port are supported; positional / `.name` / `.*` connections: `convert_named` first;
   inout ports connect to nets / inout ports.)
 * `connect --promote` to output/inout destinations and through generate/array scopes. A module with other instances on the route

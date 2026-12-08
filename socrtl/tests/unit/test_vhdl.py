@@ -114,15 +114,18 @@ def test_build_graph_has_vhdl_dependencies(design, tmp_path):
     assert not [n for n in g.notes if "NOT IMPLEMENTED" in n]
 
 
-def test_vhdl_is_never_edited(design, tmp_path):
+def test_vhdl_ports_are_edited_other_operations_refused(design, tmp_path):
     root, db, _ = build(design, tmp_path)
     c = client(root, db, tmp_path)
     p = c.post("/api/edit/plan", json={"operations": [{"operation": "connect", "source": "scan",
                                                        "destination": "top.u_hi.sel"}]}).json()
-    assert p["status"] == "REJECTED"
+    assert p["status"] == "REJECTED"                       # already connected / unknown source: refused, not guessed
     p = c.post("/api/edit/plan", json={"operations": [{"operation": "add_port", "module": "leaf", "name": "x",
                                                        "direction": "input"}]}).json()
-    assert p["status"] == "REJECTED" and "SystemVerilog" in " ".join(x["detail"] for x in p["preconditions"] if not x["ok"])
+    assert p["status"] == "VALIDATED", p.get("validation")
+    p = c.post("/api/edit/plan", json={"operations": [{"operation": "set_parameter", "instance": "top.u_hi",
+                                                       "name": "W", "value": "4"}]}).json()
+    assert p["status"] == "REJECTED"
 
 
 def test_two_compiles_in_one_process(design, tmp_path):

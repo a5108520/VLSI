@@ -258,7 +258,11 @@ def _print_structure(st) -> None:
         where = lv["rtl"] or "virtual"
         cp = f" x{len(lv['copies'])} ({' '.join(lv['copies'])})" if lv["copies"] else ""
         typer.echo(f"  {i}. {lv['name']:<20} {lv['kind']:<9}{cp}  [{where}]  -> {lv['columns']}")
-    typer.echo(f"  instances ({len(v['instances'])}): " + ", ".join(i["suffix"] for i in v["instances"]))
+    typer.echo(f"  module instances ({len(v['instances'])}): " + ", ".join(i["suffix"] for i in v["instances"])
+               + ("  -> NET / CONNECT" if len(v["instances"]) == 1 else "  -> NET_<instance> / CONNECT_<instance>"))
+    for lv in v["levels"]:
+        if lv.get("column_names"):
+            typer.echo(f"  {lv['name']}: " + " ".join(lv["column_names"]))
 
 
 @io_app.command("structure")
@@ -266,8 +270,11 @@ def structure_cmd(module: str,
                   file: Annotated[Path | None, typer.Option("--file", "-f", help="Set the structure from a YAML / JSON file "
                                                             "(mode, levels: [{name, kind, copies, rtl}], module_names).")] = None,
                   mode: Annotated[str | None, typer.Option("--mode", help="Switch to rtl or virtual.")] = None,
-                  names: Annotated[str | None, typer.Option("--names", help="Virtual mode: the module's instance names, "
-                                                            "comma-separated (e.g. inst1,inst2).")] = None,
+                  names: Annotated[str | None, typer.Option("--names", help="The module's instance names, comma-separated "
+                                                            "(virtual mode: its instances; RTL mode: copies of it that are "
+                                                            "not in the RTL yet; '-' = none).")] = None,
+                  instances: Annotated[str | None, typer.Option("--instances", help="RTL mode: the real instances of the "
+                                                                "module the .io covers, comma-separated.")] = None,
                   as_json: JsonOpt = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
     """Show or set the IO structure around the module (real parents + virtual levels, or a virtual one of your own)."""
     import yaml
@@ -278,6 +285,9 @@ def structure_cmd(module: str,
     model, pf = _ctx(project, db)
     st = _state(model, pf, module)
     new = None
+    if instances:
+        _errors(lambda: S.set_real_instances(model, st, _instances(model, [x.strip() for x in instances.split(",")])))
+        new = dict(S.structure(st))
     if file:
         new = yaml.safe_load(file.read_text(encoding="utf-8"))
     elif mode or names:
@@ -290,7 +300,7 @@ def structure_cmd(module: str,
             if mode == "virtual":
                 new["levels"] = [{**lv, "rtl": None} for lv in new["levels"]]
         if names:
-            new["module_names"] = [n.strip() for n in names.split(",")]
+            new["module_names"] = [] if names.strip() == "-" else [n.strip() for n in names.split(",")]
         elif new["mode"] == "virtual" and not new.get("module_names"):
             new["module_names"] = [S.proto(st).rsplit(".", 1)[-1].replace("[", "_").replace("]", "").strip("_")]
     if new is not None:
@@ -354,7 +364,13 @@ def level_cmd(module: str, name: str,
 @io_app.command("links")
 def links_cmd(module: str,
               status: Annotated[str | None, typer.Option("--status", help="Only ports with this status: peers, parent, "
-                                                         "tied, open, floating, undriven, unloaded, partial, slices.")] = None,
+                                                         "tied, open, floating, undriven, unloaded, partial, slices, logic, "
+                                                         "peers-up, top, open-up, tied-up.")] = None,
+              trace: Annotated[bool, typer.Option("--trace", help="Every level outward, to where each signal ends.")] = False,
+              peer: Annotated[str | None, typer.Option("--peer", help="Only ports connected to an instance / port matching "
+                                                       "this regular expression (e.g. u_cpu, 'u_dma.*irq').")] = None,
+              any_level: Annotated[bool, typer.Option("--any-level", help="--peer: at any level outward (default: in the "
+                                                      "parent).")] = False,
               instance: Annotated[str | None, typer.Option("--instance", help="A real instance (default: the one the "
                                                            "ports come from).")] = None,
               as_json: JsonOpt = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
@@ -366,6 +382,14 @@ def links_cmd(module: str,
     rows = _errors(lambda: S.port_links(model, instance or S.proto(st)))
     if status:
         rows = [r for r in rows if status in r["status"]]
+    if peer:
+        import re as _re
+
+        try:
+            prx = _re.compile(peer)
+        except _re.error as exc:
+            raise _fail(f"--peer: {exc}") from None
+        rows = [r for r in rows if S.peer_match(r, prx, any_level)]
     if as_json:
         typer.echo(json.dumps(rows, indent=1))
         return
@@ -374,7 +398,69 @@ def links_cmd(module: str,
         extra = "; ".join(x for x in (f"net {r['net']}" if r["net"] else "", f"parent port {r['parent_port']}"
                                       if r["parent_port"] else "", f"tied {r['tied']}" if r["tied"] else "",
                                       f"peers {peers}" if peers else "") if x)
-        typer.echo(f"{r['port']:<24} {r['direction']:<7} {','.join(r['status']):<20} {extra}")
+        typer.echo(f"{r['port']:<24} {r['direction']:<7} {','.join(r['status']):<20} {extra}"
+                   + (f"  => {'; '.join(r['ends'])}" if r.get("ends") else ""))
+        if trace:
+            for h in r.get("trace", []):
+                pe = ", ".join(f"{p.get('rel', p['instance'])}.{p['port']}" for p in h["peers"])
+                typer.echo(f"    L{h['level']} {h['instance']}.{h['port']}: " + ("top-level pin" if "top" in h["status"] else
+                           f"in {h['scope']} net {h['net'] or '-'} [{','.join(h['status'])}]"
+                           + (f" -> port {h['parent_port']}" if h["parent_port"] else "")
+                           + (f" tied {h['tied']}" if h["tied"] else "") + (f" peers {pe}" if pe else "")))
+
+
+@io_app.command("reach")
+def reach_cmd(module: str,
+              level: Annotated[int | None, typer.Option("--level", "-l", help="Set the reach: 1 = stays inside the first IO "
+                                                        "boundary, 2 = inside the next one, ... (see the list).")] = None,
+              match: Annotated[str | None, typer.Option("--match", "-m", help="Signals: regular expression on the port name.")] = None,
+              ports: Annotated[str | None, typer.Option("--ports", help="Signals: PORTs, comma-separated.")] = None,
+              rtl: Annotated[bool, typer.Option("--rtl", help="Set each selected signal to its reach in the real design.")] = False,
+              project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """How far signals reach through the IO boundaries: show it (levels, the real design, yours) or set it (UPTO /
+    HIUPTO follow; then fill the columns it lists)."""
+    import re as _re
+
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    st = _state(model, pf, module)
+    levels = S.reach_levels(st)
+    real = _errors(lambda: S.rtl_reach(model, st))
+    sel = [r["port"] for r in st["rows"] if (not match or _re.search(match, F_name(r["port"])))
+           and (not ports or r["port"] in [p.strip() for p in ports.split(",")])]
+    if level is not None or rtl:
+        if not (match or ports):
+            raise _fail("select the signals: --match REGEX or --ports P,...")
+        groups: dict[int, list[str]] = {}
+        for p in sel:
+            k = (real.get(F_name(p)) or {}).get("level", 1) if rtl else level
+            groups.setdefault(int(k), []).append(p)
+        for k, ps in sorted(groups.items()):
+            res = _errors(lambda: S.set_reach(st, ps, k))
+            typer.echo(f"level {k}: {len(ps)} signal(s); fill: {' '.join(res['fill']) or '-'}"
+                       + (f"; {res['top']} TOP record(s)" if res["top"] else ""))
+        IO.save_state(pf, st)
+        return
+    for lv in levels:
+        typer.echo(f"  {lv['label']}  -> fill {' '.join(_fill_names(st, lv['fill']))}" + (f"; TOP list: {', '.join(lv['top'])}" if lv["top"] else ""))
+    for r in st["rows"]:
+        if sel and r["port"] not in sel:
+            continue
+        x = real.get(F_name(r["port"])) or {}
+        typer.echo(f"{r['port']:<24} RTL: {x.get('level', '?')}{'' if x.get('exact', True) else '+?'} ({x.get('how', '')})"
+                   f"   set: {r.get('reach') or '-'}")
+
+
+def F_name(port: str) -> str:  # noqa: N802 - the port name of a PORT
+    return port.split("[")[0]
+
+
+def _fill_names(st, base):
+    from socrtl.iostudio import studio as S
+
+    return S._fill_cols(st, base)
 
 
 @io_app.command("bulk")
@@ -393,7 +479,8 @@ def bulk_cmd(module: str,
 
     model, pf = _ctx(project, db)
     st = _state(model, pf, module)
-    links = S.port_links(model, S.proto(st)) if "{net}" in template or "{parent_port}" in template else None
+    links = S.port_links(model, S.proto(st)) if any(f in template for f in ("{net}", "{parent_port}", "{top_pin}")) \
+        else None
     n = _errors(lambda: S.bulk_set(st, [c.strip() for c in columns.split(",")], template,
                                    [p.strip() for p in ports.split(",")] if ports else None, match, only_empty, links))
     IO.save_state(pf, st)

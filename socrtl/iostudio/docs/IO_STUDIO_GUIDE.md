@@ -43,6 +43,12 @@ Each cell shows its value and, as a colour, its status:
 | grey | unresolved | no value yet |
 | red | conflict | two rules of the same priority disagree: click the cell and pick a candidate |
 
+**Clocks**: a clock input is `INCLK`, a clock output `OUTCLK` (the baseline ruleset). A port is a clock when its name
+has `clk` / `clock` as a word: `clk`, `clk_i`, `sys_clk`, `aclk`, `hclk_o`, `clk2x`, `ref_clk_in`, `clk_core` - but not
+`clk_en`, `clk_sel`, `clk_gate`, `clk_req`, `clk_div`, ... Every other port follows its direction (`IN` / `OUT` /
+`INOUT`). Another naming convention: a rule on `ATTR` in your own ruleset (project / module level) outranks it, or edit the
+cell.
+
 *Italic* = from a rule or the connections, **bold** = your edit. Click a cell to see where its value comes from
 (rule id, reason); **double-click** to edit (Enter saves, Esc cancels, empty = unresolved). Your edits are never
 overwritten by rules or connection proposals.
@@ -53,8 +59,12 @@ Tools above the table:
 * **Fill empty**: set every empty cell of one column, e.g. `WLEN` = `-`;
 * **All empty → '-'**: the same for every column (asks first);
 * **Mark N proposed as reviewed**: after you have checked the yellow cells.
-* **Filters**: a regular expression on the port name (`^scan_`, `_i$`), the direction, and what the port is connected to
-  in the real design (see below). *show connections* adds a column with it.
+* **Filters**: a regular expression on the port name (`^scan_`, `_i$`), the direction, what the port is connected to
+  in the real design (see below), and **connected to**: a regular expression on the instance / port it meets (`u_cpu`,
+  `u_dma.*irq`; *any level* = also the instances met further outward). *show connections* adds a column with it.
+* **Header filters**: the ▾ in each column header lists that column's values (with counts, `(empty)` for none): tick
+  the ones to keep - several at once -, search them, *all* / *none* / *reset*. Filters of several columns combine;
+  *clear N column filter(s)* removes them.
 * **Select and fill several columns**: tick records (the header box ticks every shown record), write a value or a
   template, tick the columns, *Set*. *only empty cells* keeps what is already there. Template fields:
 
@@ -64,7 +74,7 @@ Tools above the table:
   | `{msb}` `{lsb}` `{width}` `{dir}` | from the PORT and the RTL |
   | `{suffix}` | the instance suffix of the column being filled (`NET_inst1_g0` -> `inst1_g0`) |
   | `{inst}` `{copies}` | the module instance name / the copy names of that column (`g0`) |
-  | `{net}` `{parent_port}` | from the real design: the net the port is bound to, the parent's port it reaches |
+  | `{net}` `{parent_port}` `{top_pin}` | from the real design: the net the port is bound to, the parent's port it reaches, the top-level pin it ends at |
   | `{1}` `{2}` ... | the groups of the port regex in the filter |
 
   Example: filter `^(\w+)_i$`, tick `NET_inst1_g0` and `NET_inst1_g1`, template `w_{1}_{copies}` -> `w_data_g0`, `w_data_g1`.
@@ -80,6 +90,18 @@ Tools above the table:
   | undriven / unloaded | an input nothing drives / an output nothing reads |
   | partial / slices | only part of the bits are bound / bound to several nets or slices |
   | logic | goes through an expression or a process (`assign x = a \| b`, `always`) |
+
+  The signal is also **traced through every level outward**: through each parent port it reaches, up to where it ends -
+  a top-level pin, a net that stays inside a level, a constant, or an open port. The connections column shows the number
+  of levels and the ends (`top pin clk_gpu`, `open at ...u_gpu.scan_mode`, `net cfg_bus in soc_top`); click it for the
+  trace level by level (the net at each level, who else is on it, how it continues). More filters:
+
+  | Status | Meaning |
+  |---|---|
+  | peers-up | meets other instances at an outer level (e.g. driven by another block two levels up) |
+  | top | reaches a pin of the top module |
+  | open-up / tied-up | unconnected / tied to a constant at an outer level |
+  | stays in the parent | does not leave the first level |
 
 Filling with `-` is always your decision: export never writes `-` by itself and refuses while any cell is empty.
 
@@ -118,15 +140,37 @@ IO boundaries beyond `HIHINET` go to the TOP list (there is no `HIHIHINET`). Two
 * **Fully virtual**: a structure of your own. Name the module's instance(s) (`inst1 inst2`); only the ports come from
   the RTL (from the instance you opened IO Studio on). NET / HINET are yours to fill (use the Table's bulk tools).
 
-A **repeated** level lists its copies: `g0 g1 g2 g3`, `g0,g1`, or `4:g` (= g0..g3). The .io covers every combination of
-module instance x copies: with `inst1 inst2` and a repeated level `a b c`, the instance columns are `NET_inst1_a`,
-`NET_inst1_b`, ..., `NET_inst2_c` (likewise `CONNECT_`, `HINET_`, ...). A real repeated level without copies relies on the
-instances you selected (e.g. the 4 instances of a generate loop). At most 512 instance copies.
+**The module itself** (row 0, the target): its instances in the .io - one = `NET` / `CONNECT` without a suffix, several
+= `NET_<instance>` / `CONNECT_<instance>`. From the RTL: tick its real instances (e.g. the 4 of a generate loop), or name
+**copies of it** that are not in the RTL yet (`inst1 inst2`: the ports and the RTL tracing come from the instance shown).
+Fully virtual: name its instances.
+
+A **repeated** level lists its copies: `g0 g1 g2 g3`, `g0,g1`, or `4:g` (= g0..g3). Its columns are suffixed with the copy
+names: `HINET_g0`, `HICONNECT_g0`, `HIUPTO_g0`, `HINET_g1`, ... (the second repeated level: `HIHINET_<copy>`,
+`HIHICONNECT_<copy>`). A real repeated level without copy names uses its own instance name: `HINET_u_accel`. Copies do not
+multiply the NET columns: with target instances `inst1 inst2` and a repeated parent `g0 g1` the columns are `NET_inst1`,
+`NET_inst2`, `HINET_g0`, `HINET_g1` (likewise CONNECT / HICONNECT / HIUPTO). At most 512 instances / copies.
 
 The **schematic** next to the list draws the nested levels (dashed = virtual, stacked = repeated with its copies) and which
 columns describe each boundary; it follows your edits before you apply them. *Apply structure* updates the instances and
-instance columns; values are kept (one instance -> several: each copy starts with the value; columns of instances that
-are gone are dropped unless they hold your own or loaded values).
+columns; values are kept (one instance -> several: each starts with the value; columns that are gone are dropped unless
+they hold your own or loaded values).
+
+**Signal reach** (below the structure): how far a signal - or a group - goes through the IO boundaries. Level 1 = it
+stays inside the first IO boundary, 2 = it leaves it and is inside the next one, ... (the last choice: it leaves the
+outermost one too). *In the RTL* shows each port's reach in the real design (`+?` = a virtual level is in the way).
+Select signals (regex, ticks), choose a level, *Set reach* (or *Use the RTL reach*): `UPTO` (1 / 2) and `HIUPTO_<copy>`
+follow, the HI* columns of boundaries the signals do not reach become `-`, and each IO boundary beyond HIHINET they reach
+becomes a TOP record. A panel then lists exactly the columns that reach needs (`NET`, `CONNECT`, `HINET_<copy>`, ...):
+type a value or template per column (`{name}`, `{net}`, `{suffix}` = the column's instance / copy, ...) and *Fill*.
+
+The reach levels follow the **applied** structure: one level per IO boundary plus "leaves the outermost one". While the
+structure has unapplied edits (new virtual levels, kinds), the reach panel says so and offers *Apply structure*. The signal
+list has the Table's filters (attention, port regex, direction, connection, connected to) plus a reach filter (not set /
+set / set to a level / a level in the RTL). The **schematic** shows the reach: each IO boundary is numbered with its reach
+level and counts the signals that stay inside it; the selected signals get an arrow up to their reach (solid) or to the
+level you chose (dashed). Click a boundary - or the band above the outermost box - to choose that reach level, then *Set
+reach*.
 * **Propose NET / CONNECT / UPTO from the connections** traces each port outward through the compiled design and proposes:
   `NET` (the net name at the boundary), `CONNECT` (`-` when connected, `FLT` for an unconnected output, the constant when
   tied), `UPTO` (`1` stays inside, `2` leaves the boundary) and, at a **repeated** boundary, `HINET` / `HIUPTO` (a second
@@ -168,7 +212,10 @@ socbuilder io generate gpc_top --ruleset my_rules.yaml      # or: io load io/gpc
 socbuilder io boundary gpc_top soc_top.u_cluster.u_accel repeated
 socbuilder io level gpc_top grp --kind repeated --copies 4:g --at 2    # a virtual repeated level outside the parent
 socbuilder io structure gpc_top                                        # show it (--mode virtual --names inst1,inst2)
-socbuilder io links gpc_top --status floating
+socbuilder io links gpc_top --status open-up --trace          # every level outward
+socbuilder io links gpc_top --peer u_cpu --any-level           # ports that meet u_cpu, at any level
+socbuilder io reach gpc_top -m "^data" --level 2               # reach (also --rtl); then fill what it lists
+socbuilder io structure gpc_top --instances gpc_top            # every real instance of the module (or --names inst1,inst2)
 socbuilder io bulk gpc_top -c NET_u_gpc_g0,NET_u_gpc_g1 -t "{net}" -m "^scan_"
 socbuilder io connectivity gpc_top --handoff csv
 socbuilder io set gpc_top en_i WLEN 2 --reason "long route"

@@ -343,6 +343,11 @@ class IoBulkIn(IoModuleIn):
     only_empty: bool = False
 
 
+class IoReachIn(IoModuleIn):
+    ports: list[str]
+    level: int
+
+
 class IoSuffixIn(IoModuleIn):
     path: str
     suffix: str
@@ -1388,22 +1393,48 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         m, pf = io_ctx()
         st = io_state(pf, module)
-        return io_guard(lambda: S.structure_view(st))
+        v = io_guard(lambda: S.structure_view(st))
+        v["module_instances"] = [i.path for i in m.instances if i.definition_name == st["module"]]
+        return v
 
     @app.post("/api/io/structure", tags=["io"])
     def io_set_structure(b: IoStructureIn) -> dict[str, Any]:
-        """Set the structure (rtl: real parents + virtual levels; virtual: your own). Instances and instance columns
-        follow (NET_<suffix>, HINET_<suffix>, ...); values are kept by column."""
+        """Set the structure (rtl: real parents + virtual levels; virtual: your own; ``instances``: the real instances
+        of the module; ``module_names``: copies of it / virtual names). NET_<instance> for several module instances,
+        HINET_<copy> per copy of the repeated parent; values are kept by column."""
         from socrtl.iostudio import studio as S
 
         def do(m, st):
-            S.set_structure(st, b.structure)
+            insts = b.structure.get("instances")
+            if insts and list(insts) != S._real_bases(st):
+                S.set_real_instances(m, st, list(insts))
+            S.set_structure(st, {k: v for k, v in b.structure.items() if k != "instances"})
             S.apply_rules(st)
         return io_edit(b.module, do)
 
+    @app.get("/api/io/reach", tags=["io"])
+    def io_reach(module: str) -> dict[str, Any]:
+        """Signal reach: the levels (IO boundaries) a signal can reach, how far each port reaches in the real design, and
+        the reach you set."""
+        from socrtl.iostudio import studio as S
+
+        m, pf = io_ctx()
+        st = io_state(pf, module)
+        return io_guard(lambda: {"levels": S.reach_levels(st), "rtl": S.rtl_reach(m, st),
+                                 "set": {r["port"]: r.get("reach") for r in st["rows"] if r.get("reach")}})
+
+    @app.post("/api/io/reach", tags=["io"])
+    def io_set_reach(b: IoReachIn) -> dict[str, Any]:
+        """Set how far the signals ``ports`` reach (``level``): UPTO / HIUPTO follow, HI* of boundaries not reached become
+        '-', boundaries beyond HIHINET become TOP records; ``result.fill`` = the columns left to fill."""
+        from socrtl.iostudio import studio as S
+
+        return io_edit(b.module, lambda m, st: S.set_reach(st, b.ports, b.level))
+
     @app.get("/api/io/links", tags=["io"])
     def io_links(module: str, instance: str | None = None) -> list[dict[str, Any]]:
-        """Per port, what it is connected to in the real design (peers, parent port, tied, open, floating, partial)."""
+        """Per port, what it is connected to in the real design (peers, parent port, tied, open, floating, partial), and
+        ``trace``: the same at every level outward through the parent ports, to where the signal ends."""
         from socrtl.iostudio import studio as S
 
         m, pf = io_ctx()
@@ -1417,7 +1448,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         from socrtl.iostudio import studio as S
 
         def do(m, st):
-            links = S.port_links(m, S.proto(st)) if "{net}" in b.template or "{parent_port}" in b.template else None
+            links = S.port_links(m, S.proto(st)) if any(f in b.template for f in ("{net}", "{parent_port}", "{top_pin}")) \
+                else None
             return S.bulk_set(st, b.columns, b.template, b.ports, b.match, b.only_empty, links)
         return io_edit(b.module, do)
 

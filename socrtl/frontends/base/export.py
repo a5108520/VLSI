@@ -102,6 +102,9 @@ class RawDefinitionSyntax(_Raw):
     close_paren: RawLocation | None = None
     semi: RawLocation | None = None
     endmodule: RawLocation | None = None
+    begin: RawLocation | None = None  # VHDL: the architecture's `begin` (new declarations go before it)
+    context: list[str] = Field(default_factory=list)  # VHDL: `library ieee` / `use ieee.numeric_std.all` -> "ieee", "ieee.numeric_std"
+    context_at: RawLocation | None = None  # VHDL: the `entity` keyword (a context clause is inserted before its line)
     port_items: list[RawPortItem] = Field(default_factory=list)
     declarations: list[RawDeclaration] = Field(default_factory=list)
     has_uninstantiated_generate: bool = False  # some generate branch is not elaborated anywhere

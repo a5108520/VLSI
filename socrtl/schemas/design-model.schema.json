@@ -509,6 +509,18 @@
       "additionalProperties": false,
       "description": "Source anchors of a module definition (region ids, so origin/hash policy applies).",
       "properties": {
+        "begin_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Begin Region Id"
+        },
         "close_paren_region_id": {
           "anyOf": [
             {
@@ -520,6 +532,26 @@
           ],
           "default": null,
           "title": "Close Paren Region Id"
+        },
+        "context": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Context",
+          "type": "array"
+        },
+        "context_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Region Id"
         },
         "declarations": {
           "default": [],

@@ -55,7 +55,7 @@ def _port_added(exp, a, b) -> list[str]:
         out.append(f"port '{name}' is {p.width} bit(s), expected {exp['width']}")
     if not p.type_text.startswith(exp["type"]):
         out.append(f"port '{name}' has type '{p.type_text}', not compatible with '{exp['type']}'")
-    if p.signal_id is None:
+    if p.signal_id is None and d.language.value != "vhdl":  # a VHDL port is its own signal
         out.append(f"port '{name}' has no internal signal")
     before, after = _insts(a, mod), _insts(b, mod)
     if before != after:
@@ -611,6 +611,8 @@ def allowed_new_findings(expectations: list[dict[str, Any]], b: DesignModel) -> 
     for e in expectations:
         if e["kind"] == "port_added" and e["direction"] == "input":
             ok |= {("CONN001", f"{p}.{e['name']}") for p in _insts(b, e["module"])}
+        if e["kind"] == "port_added" and e["direction"] == "output":  # a new output is driven by a LATER edit
+            ok |= {("CONN003", f"{p}.{e['name']}") for p in _insts(b, e["module"])}
         if e["kind"] == "disconnected":
             ok.add(("CONN001", e["destination"]))
         if e["kind"] == "signal_added":  # a wire the user just created has no driver YET: that is expected

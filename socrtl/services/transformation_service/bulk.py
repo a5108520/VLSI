@@ -44,13 +44,13 @@ def plan_bulk_connect(ctx: PlanContext, op: BulkConnect) -> None:
 
     groups: dict[tuple[str, str], list] = {}
     for d, inst, parent in resolved:
-        sx = ctx.instance_syntax(inst)
+        sx = ctx.instance_syntax(inst, vhdl=True)
         groups.setdefault((sx.close_paren_region_id or f"inst:{inst.id}", d.name), []).append((d, inst, parent))
 
     report: list[dict] = []
     for (key, port), items in groups.items():
         _, first, _ = items[0]
-        sx = ctx.instance_syntax(first)
+        sx = ctx.instance_syntax(first, vhdl=True)
         members = sorted((i for i in ctx.model.instances
                           if (s := ctx.isyntax.get(i.id)) is not None and sx.close_paren_region_id is not None
                           and s.close_paren_region_id == sx.close_paren_region_id), key=lambda i: i.path) or [first]
@@ -152,7 +152,7 @@ def _per_copy_source(ctx: PlanContext, op: BulkConnect, src, m, parent, dest):
 
 def _template_members(ctx: PlanContext, inst) -> list:
     """Every elaborated instance that shares the instantiation text of ``inst`` (itself only when it is not replicated)."""
-    sx = ctx.instance_syntax(inst)
+    sx = ctx.instance_syntax(inst, vhdl=True)
     if sx.close_paren_region_id is None:
         return [inst]
     return sorted((i for i in ctx.model.instances
@@ -167,13 +167,13 @@ def plan_bulk_disconnect(ctx: PlanContext, op: BulkDisconnect) -> None:
     selected = set(ports)
     groups: dict[tuple[str, str], list] = {}
     for d, inst, _ in resolved:
-        sx = ctx.instance_syntax(inst)
+        sx = ctx.instance_syntax(inst, vhdl=True)
         groups.setdefault((sx.close_paren_region_id or f"inst:{inst.id}", d.name), []).append((d, inst))
     report: list[dict] = []
     for (key, port), items in groups.items():
         first = items[0][1]
         members = _template_members(ctx, first)
-        where = _loc(ctx, ctx.instance_syntax(first).statement_region_id)
+        where = _loc(ctx, ctx.instance_syntax(first, vhdl=True).statement_region_id)
         if len(members) == 1:
             plan_disconnect(ctx, Disconnect(port=items[0][0].path))
             report.append({"kind": "single", "destinations": [items[0][0].path], "statement": where, "shared_by": 1})
@@ -210,7 +210,7 @@ def plan_bulk_set_parameter(ctx: PlanContext, op: BulkSetParameter) -> None:
         if inst.id in seen:
             continue
         members = _template_members(ctx, inst)
-        where = _loc(ctx, ctx.instance_syntax(inst).statement_region_id)
+        where = _loc(ctx, ctx.instance_syntax(inst, vhdl=True).statement_region_id)
         seen |= {m.id for m in members}
         if len(members) == 1:
             plan_set_parameter(ctx, SetParameter(instance=inst.path, name=op.name, value=op.value))

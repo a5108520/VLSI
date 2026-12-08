@@ -246,6 +246,8 @@ class ModelNormalizer:
                         open_paren_region_id=region_of(sx.open_paren),
                         close_paren_region_id=region_of(sx.close_paren),
                         semi_region_id=region_of(sx.semi), endmodule_region_id=region_of(sx.endmodule),
+                        begin_region_id=region_of(sx.begin), context=tuple(sx.context),
+                        context_region_id=region_of(sx.context_at),
                         port_items=tuple(PortSyntaxItem(
                             name=p.name, ordinal=p.ordinal, item_region_id=region_of(p.item),
                             declarator_region_id=region_of(p.declarator),

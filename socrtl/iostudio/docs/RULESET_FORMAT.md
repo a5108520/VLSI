@@ -67,6 +67,7 @@ Every condition listed must hold. No `when` means the rule applies to every reco
 | `direction` | the RTL direction is this one (or one of a list) | `direction: input` / `direction: [output, inout]` |
 | `attr` | the record's current ATTR value is this one (or one of a list) | `attr: INCLK` |
 | `port_regex` | the port name (without the bus range) matches the regex (anywhere: anchor with `^...$`) | `port_regex: '^irq_'` |
+| `not_port_regex` | the port name does NOT match the regex (e.g. the baseline excludes clocks from the IN / OUT rule) | `not_port_regex: '_n$'` |
 | `module_regex` | the module name matches | `module_regex: '^gpc_top$'` |
 | `instance_regex` | the instance path matches | `instance_regex: 'g_gpc\[0\]'` |
 | `width` | the width of the record's bit range is this number, or within `{min, max}` | `width: 1` / `width: {min: 2}` |

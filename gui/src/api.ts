@@ -11,14 +11,20 @@ type FilelistOut = { plan: any; text: string; rows: { path: string; kind: string
 export type { ExportOut, FilelistOut };
 
 export interface IoCell { value: string | null; source: string; status: string; rule: string | null; note: string; candidates: any[] }
-export interface IoRow { port: string; direction: string | null; width: number | null; in_rtl: boolean; cells: Record<string, IoCell> }
-export interface IoLevel { id?: string; name: string; kind: string; copies: string[]; rtl: string | null; columns?: string; depth?: number | null }
+export interface IoRow { port: string; direction: string | null; width: number | null; in_rtl: boolean; reach?: number; cells: Record<string, IoCell> }
+export interface IoLevel { id?: string; name: string; kind: string; copies: string[]; rtl: string | null; columns?: string; column_names?: string[]; depth?: number | null }
 export interface IoStructure { mode: "rtl" | "virtual"; levels: IoLevel[]; module_names: string[]; module?: string; prototype?: string;
-  instances?: IoInstance[]; rtl_parents?: string[] }
+  instances?: IoInstance[]; rtl_parents?: string[]; selected?: string[]; module_instances?: string[] }
 export interface IoInstance { path: string; suffix: string; real?: string | null; copies?: Record<string, string> }
 export interface IoLink { port: string; name: string; direction: string; width: number | null; net: string | null;
   peers: { instance: string; rel?: string; port: string; direction: string; direct: boolean }[]; parent_port: string | null; tied: string | null;
-  bound_bits: number; status: string[]; logic?: { drives: boolean; reads: boolean } }
+  bound_bits: number; status: string[]; logic?: { drives: boolean; reads: boolean };
+  trace?: IoHop[]; levels?: number; ends?: string[]; top_pin?: string | null }
+export interface IoReach { levels: { level: number; id: string | null; name: string; kind: string; cols: string; label: string; fill: string[]; top: string[] }[];
+  rtl: Record<string, { level: number; exact: boolean; how: string }>; set: Record<string, number> }
+export interface IoHop { level: number; instance: string; port: string; scope: string | null; net: string | null;
+  peers: { instance: string; rel?: string; port: string; direction: string; direct: boolean }[]; parent_port: string | null;
+  tied: string | null; status: string[] }
 export interface IoState { module: string; instances: IoInstance[]; columns: string[]; rows: IoRow[]; structure?: IoStructure | null;
   baseline: { path: string; problems: string[] } | null; rulesets: any[]; boundaries: Record<string, { kind: string; name: string }>;
   handoff: Record<string, string>[]; skipped: { port: string; reason: string }[]; snapshot: string }
@@ -206,7 +212,9 @@ export const api = {
   ioBoundary: (module: string, path: string, kind: string | null) => post<IoOut>("io/boundary", { module, path, kind }),
   ioSuffix: (module: string, path: string, suffix: string) => post<IoOut>("io/suffix", { module, path, suffix }),
   ioStructure: (module: string) => get<IoStructure>("io/structure", { module }),
-  ioSetStructure: (module: string, structure: IoStructure) => post<IoOut>("io/structure", { module, structure }),
+  ioSetStructure: (module: string, structure: any) => post<IoOut>("io/structure", { module, structure }),
+  ioReach: (module: string) => get<IoReach>("io/reach", { module }),
+  ioSetReach: (module: string, ports: string[], level: number) => post<IoOut>("io/reach", { module, ports, level }),
   ioLinks: (module: string) => get<IoLink[]>("io/links", { module }),
   ioBulk: (b: { module: string; columns: string[]; template: string; ports?: string[] | null; match?: string | null; only_empty?: boolean }) =>
     post<IoOut>("io/bulk", b),

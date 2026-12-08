@@ -244,7 +244,9 @@ def _instance_of_column(state: dict[str, Any], col: str) -> dict[str, str] | Non
     m = re.match(r"^(NET|CONNECT|HINET|HICONNECT|HIUPTO|HIHINET|HIHICONNECT)_(.+)$", col)
     if not m:
         return None
-    return next((i for i in state["instances"] if i["suffix"] == m.group(2)), None)
+    if m.group(1) in INSTANCE_COLS:
+        return next((i for i in state["instances"] if i["suffix"] == m.group(2)), None)
+    return {**state["instances"][0], "suffix": m.group(2), "hi": True}       # HI* columns: one per repeated copy
 
 
 def set_cell(state: dict[str, Any], port: str, column: str, value: str | None, reason: str = "") -> dict[str, Any]:
@@ -381,12 +383,16 @@ def compare(model: Any, state: dict[str, Any]) -> list[dict[str, Any]]:
             out.append({"kind": "unchanged", "port": n, "message": f"{n}: matches the RTL"})
     # instance columns that name instances no longer selected / instances without their column
     sfx = {i["suffix"] for i in state["instances"]}
+    his = set(hi_columns(state))
     for c in state["columns"]:
-        m = re.match(r"^(NET|CONNECT|HINET|HICONNECT|HIUPTO|HIHINET|HIHICONNECT)_(.+)$", c)
+        m = re.match(r"^(NET|CONNECT)_(.+)$", c)
         if m and m.group(2) not in sfx:
             out.append({"kind": "instance", "port": None, "column": c,
-                        "message": f"column {c}: no selected instance with suffix {m.group(2)} (instance removed or "
+                        "message": f"column {c}: no module instance with suffix {m.group(2)} (instance removed or "
                                    "renamed? reconcile the instance-specific columns)"})
+        elif c.startswith(HI_COLS) and c not in his:
+            out.append({"kind": "instance", "port": None, "column": c,
+                        "message": f"column {c}: the structure has no repeated level (copy) that gives it"})
     if len(state["instances"]) > 1:
         for i in state["instances"]:
             for base in INSTANCE_COLS:
@@ -499,9 +505,9 @@ def resolve(model: Any, state: dict[str, Any], diff: dict[str, Any], accept: boo
 #                  plus virtual levels you insert anywhere (a wrapper or a repeated group that is not in the RTL yet)
 #   virtual mode - a structure of your own; only the module's ports come from the RTL
 # Kinds: none (plain hierarchy), ordinary / repeated / custom (IO boundaries), layout (a layout unit: an annotation,
-# never an IO boundary). A repeated level may list its copies (required for a virtual one): the .io then covers every
-# combination of copies x module instances (columns NET_<suffix>, HINET_<suffix>, ...). A real repeated level without
-# copies relies on the instances you selected (e.g. a generate loop).
+# never an IO boundary). Columns: one module instance = NET / CONNECT, several (the real selection, copies of it, or
+# virtual names) = NET_<instance>. The 1st repeated IO boundary after the first gives HINET / HICONNECT / HIUPTO and the
+# 2nd HIHINET / HIHICONNECT, suffixed with that level's copy names (HINET_g0, HINET_g1), or its own name when it has none.
 LEVEL_KINDS = ("none", "ordinary", "repeated", "layout", "custom")
 IO_KINDS = ("ordinary", "repeated", "custom")
 _LEVEL_NAME = re.compile(r"^[A-Za-z_][\w$\[\].]*$")
@@ -549,13 +555,23 @@ def structure(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def _real_bases(state: dict[str, Any]) -> list[str]:
-    """The real instances the .io covers (back from a virtual structure: the ones selected at the start)."""
+    """The real instances of the module the .io covers (the selection; back from a virtual structure: the same)."""
+    sel = list(state.get("selected") or [])
+    if sel:
+        return sel
     seen: list[str] = []
     for i in state["instances"]:
         r = real_of(i)
         if r and r not in seen:
             seen.append(r)
-    return seen or list(state.get("selected") or [proto(state)])
+    return seen or [proto(state)]
+
+
+def _names(raw: Any, what: str) -> list[str]:
+    out = [str(n).strip() for n in (raw or []) if str(n).strip()]
+    if any(not _COPY_NAME.match(n) for n in out) or len(set(out)) != len(out):
+        raise StudioError(f"{what}: different names of letters, digits and _")
+    return out
 
 
 def check_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
@@ -576,11 +592,9 @@ def check_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         if kind == "repeated":
             if not copies and not rtl:
                 raise StudioError(f"level {name}: a virtual repeated level needs its copies (e.g. g0 g1 g2 g3)")
-            bad = [c for c in copies if not _COPY_NAME.match(c)]
-            if bad:
-                raise StudioError(f"level {name}: copy names are letters, digits and _ ({', '.join(bad)})")
-            if len(set(copies)) != len(copies):
-                raise StudioError(f"level {name}: copy names must be different")
+            copies = _names(copies, f"level {name}: copy names")
+            if len(copies) > MAX_COPIES:
+                raise StudioError(f"level {name}: {len(copies)} copies (at most {MAX_COPIES})")
         else:
             copies = []
         lid = rtl or f"v:{name}"
@@ -593,22 +607,17 @@ def check_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         if real != ancestors(state, proto(state)):
             raise StudioError("RTL mode keeps every real parent level, in RTL order (set a level's kind to 'none' "
                               "instead of removing it; switch to virtual mode for a structure of your own)")
-    mn = [str(n).strip() for n in (s.get("module_names") or []) if str(n).strip()]
-    if mode == "virtual":
-        if not mn:
-            raise StudioError("virtual mode: name the module's instance(s) in its parent (e.g. inst1)")
-        if any(not _COPY_NAME.match(n) for n in mn) or len(set(mn)) != len(mn):
-            raise StudioError("module instance names: different names of letters, digits and _")
-    total = len(mn) if mode == "virtual" else max(1, len(_real_bases(state)))
-    for lv in levels:
-        total *= max(1, len(lv["copies"]))
-    if total > MAX_COPIES:
-        raise StudioError(f"this structure makes {total} instance copies (at most {MAX_COPIES} in one .io)")
-    return {"mode": mode, "levels": levels, "module_names": mn if mode == "virtual" else []}
+    mn = _names(s.get("module_names"), "module instance names")
+    if mode == "virtual" and not mn:
+        raise StudioError("virtual mode: name the module's instance(s) in its parent (e.g. inst1)")
+    n = len(mn) or len(_real_bases(state))
+    if n > MAX_COPIES:
+        raise StudioError(f"{n} module instances (at most {MAX_COPIES} in one .io)")
+    return {"mode": mode, "levels": levels, "module_names": mn}
 
 
 def set_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
-    """Store a (checked) structure; the .io instances and instance columns follow it (values are kept by column)."""
+    """Store a (checked) structure; the .io instances and columns follow it (values are kept by column)."""
     new = check_structure(state, s)
     state["prototype"] = proto(state)              # the ports stay those of this real instance, whatever the structure
     state["structure"] = new
@@ -620,27 +629,45 @@ def set_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
     return new
 
 
+def set_real_instances(model: Any, state: dict[str, Any], paths: list[str]) -> None:
+    """Which real instances of the module the .io covers (several = NET_<suffix> columns). The prototype (where the ports
+    come from) stays when it is still selected."""
+    if not paths:
+        raise StudioError("select at least one instance of the module")
+    fresh = new_state(model, list(paths))
+    if fresh["module"] != state["module"]:
+        raise StudioError(f"these are instances of {fresh['module']}, not {state['module']}")
+    state["parents"] = {**(state.get("parents") or {}), **fresh["parents"]}
+    keep_proto = proto(state) in paths
+    state["selected"] = list(paths)
+    if not keep_proto:
+        state["prototype"] = paths[0]
+    s = structure(state)
+    if s["mode"] == "rtl" and [lv["rtl"] for lv in s["levels"] if lv["rtl"]] != ancestors(state, proto(state)):
+        state["structure"] = None                  # another prototype with other parents: its RTL structure
+        set_structure(state, structure(state))
+        return
+    _rebuild_instances(state)
+    ensure_columns(state)
+
+
 def _rebuild_instances(state: dict[str, Any]) -> None:
+    """The module instances the .io describes: the real selection, its copies (``module_names`` in RTL mode: copies of
+    the prototype that are not in the RTL yet), or the virtual names. Repeated parents do not multiply them: they get
+    their own HI* columns (one per copy)."""
     s = structure(state)
     old = state["instances"]
+    aliases = state.setdefault("aliases", {})
     if s["mode"] == "virtual":
-        bases = [(n, None, n) for n in s["module_names"]]
+        out = [{"path": n, "suffix": aliases.get(n, n), "real": None, "copies": {}} for n in s["module_names"]]
+    elif s["module_names"]:
+        p = proto(state)
+        out = [{"path": f"{p}@{n}", "suffix": aliases.get(f"{p}@{n}", n), "real": p, "copies": {}}
+               for n in s["module_names"]]
     else:
         reals = _real_bases(state)
-        keep = {real_of(i): i["suffix"] for i in old if not i.get("copies")}
-        auto = {x["path"]: x["suffix"] for x in _suffixes(reals)}
-        bases = [(r, r, keep.get(r) or auto[r]) for r in reals]
-    combos: list[list[tuple[str, str]]] = [[]]
-    for lv in s["levels"]:                                   # inner -> outer
-        if lv["kind"] == "repeated" and lv["copies"]:
-            combos = [c + [(lv["id"], cp)] for c in combos for cp in lv["copies"]]
-    aliases = state.setdefault("aliases", {})
-    out = []
-    for key0, real, sfx in bases:
-        for c in combos:
-            key = key0 + "".join(f"@{cp}" for _, cp in c)
-            suffix = "_".join([sfx] + [cp for _, cp in c])
-            out.append({"path": key, "suffix": aliases.get(key, suffix), "real": real, "copies": dict(c)})
+        auto = {x["path"]: x["suffix"] for x in _suffixes(reals)}       # your renames are kept in ``aliases``
+        out = [{"path": r, "suffix": aliases.get(r) or auto[r], "real": r, "copies": {}} for r in reals]
     if not out:
         raise StudioError("the structure has no module instance")
     state["instances"] = out
@@ -648,8 +675,9 @@ def _rebuild_instances(state: dict[str, Any]) -> None:
 
 
 def _carry_columns(state: dict[str, Any], old: list[str], new: list[str]) -> None:
-    """One instance <-> several: NET <-> NET_<suffix> (values kept). Columns of instances that are gone are dropped,
-    except those holding your own or loaded values (Compare / Validate list them until you remove them)."""
+    """NET / CONNECT: one instance = no suffix, several = NET_<suffix> (values kept: one -> several copies the value).
+    Columns of instances that are gone are dropped, except those holding your own or loaded values (Compare / Validate
+    list them until you remove them)."""
     cols = state["columns"]
     if len(old) == 1 and len(new) > 1:
         for base in INSTANCE_COLS:
@@ -671,7 +699,7 @@ def _carry_columns(state: dict[str, Any], old: list[str], new: list[str]) -> Non
                     v = r["cells"].pop(src, None)
                     if v is not None:
                         r["cells"][base] = v
-                # the other copies' columns with the very same values add nothing: dropped
+                # the other instances' columns with the very same values add nothing: dropped
                 val = lambda r, c: (r["cells"].get(c) or {}).get("value")  # noqa: E731
                 for x in old:
                     oc = f"{base}_{x}"
@@ -685,27 +713,53 @@ def _carry_columns(state: dict[str, Any], old: list[str], new: list[str]) -> Non
             missing = [c for c in want if c not in cols]
             if missing:
                 have = [c for c in cols if c.startswith(base + "_")]
-                at = (cols.index(have[-1]) + 1) if have else len(cols)
+                at = (cols.index(have[-1]) + 1) if have else (cols.index(base) + 1 if base in cols else len(cols))
                 cols[at:at] = missing
     gone = set(old) - set(new)
-    for c in list(cols):                          # columns of instances that are gone: dropped unless you wrote in them
-        mm = re.match(r"^(NET|CONNECT|HINET|HICONNECT|HIUPTO|HIHINET|HIHICONNECT)_(.+)$", c)
-        if mm and mm.group(2) in gone and not any((r["cells"].get(c) or {}).get("source") in ("user", "loaded")
-                                                  for r in state["rows"]):
-            cols.remove(c)
-            for r in state["rows"]:
-                r["cells"].pop(c, None)
+    for c in list(cols):
+        mm = re.match(r"^(NET|CONNECT)_(.+)$", c)
+        if mm and mm.group(2) in gone and not _written(state, c):
+            _drop(state, c)
+
+
+def _written(state: dict[str, Any], col: str) -> bool:
+    return any((r["cells"].get(col) or {}).get("source") in ("user", "loaded") for r in state["rows"])
+
+
+def _drop(state: dict[str, Any], col: str) -> None:
+    state["columns"].remove(col)
+    for r in state["rows"]:
+        r["cells"].pop(col, None)
 
 
 def io_boundaries(state: dict[str, Any], instance_path: str | None = None) -> list[tuple[str, str]]:
     """IO boundaries from inside out: [(level id, kind)] - RTL paths for real levels (for ``instance_path``: its own
     ancestors at the same depth), 'v:<name>' for virtual ones. Layout units and plain levels are not IO boundaries."""
+    return [(b["id"], b["kind"]) for b in _bnd_plan(state, instance_path)]
+
+
+def _bnd_plan(state: dict[str, Any], instance_path: str | None = None) -> list[dict[str, Any]]:
+    """The IO boundaries with what describes them: ``cols`` = NET (the first), HI / HIHI (the 1st / 2nd repeated one
+    after it, with ``sfx`` = the column suffixes: its copy names, or its own name) or TOP (beyond HIHINET)."""
     s = structure(state)
     trans: dict[str, str] = {}
     if instance_path and s["mode"] == "rtl":
-        mine = ancestors(state, instance_path)
-        trans = {a: b for a, b in zip(ancestors(state, proto(state)), mine)}
-    return [(trans.get(lv["id"], lv["id"]), lv["kind"]) for lv in s["levels"] if lv["kind"] in IO_KINDS]
+        trans = {a: b for a, b in zip(ancestors(state, proto(state)), ancestors(state, instance_path))}
+    out, reps = [], 0
+    for lv in s["levels"]:
+        if lv["kind"] not in IO_KINDS:
+            continue
+        if not out:
+            cols = "NET"
+        elif lv["kind"] == "repeated" and reps < 2:
+            reps += 1
+            cols = "HI" if reps == 1 else "HIHI"
+        else:
+            cols = "TOP"
+        sfx = lv["copies"] or [re.sub(r"\W+", "_", lv["name"]).strip("_")]
+        out.append({"id": trans.get(lv["id"], lv["id"]), "level": lv["id"], "kind": lv["kind"], "cols": cols,
+                    "sfx": sfx if cols in ("HI", "HIHI") else [], "name": lv["name"], "depth": len(out) + 1})
+    return out
 
 
 def first_boundary(state: dict[str, Any], instance_path: str | None = None) -> str | None:
@@ -713,34 +767,41 @@ def first_boundary(state: dict[str, Any], instance_path: str | None = None) -> s
     return b[0][0] if b else None
 
 
+_PLAN_TEXT = {"NET": "NET / CONNECT / UPTO", "HI": "HINET / HICONNECT / HIUPTO", "HIHI": "HIHINET / HIHICONNECT",
+              "TOP": "TOP list (beyond HIHINET)"}
+
+
 def column_plan(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """Which columns describe each IO boundary: the first = NET / CONNECT / UPTO, the 1st repeated one after it = HINET /
-    HICONNECT / HIUPTO, the 2nd = HIHINET / HIHICONNECT, anything further = the TOP list."""
-    out, reps = [], 0
-    for i, (lid, kind) in enumerate(io_boundaries(state)):
-        if i == 0:
-            cols = "NET / CONNECT / UPTO"
-        elif kind == "repeated" and reps < 2:
-            reps += 1
-            cols = "HINET / HICONNECT / HIUPTO" if reps == 1 else "HIHINET / HIHICONNECT"
-        else:
-            cols = "TOP list (beyond HIHINET)"
-        out.append({"id": lid, "kind": kind, "columns": cols, "depth": i + 1})
-    return out
+    """Which columns describe each IO boundary: the first = NET / CONNECT / UPTO (NET_<instance> for several module
+    instances), the 1st repeated one after it = HINET / HICONNECT / HIUPTO, the 2nd = HIHINET / HIHICONNECT (suffixed
+    with that level's copy names, or its name), anything further = the TOP list."""
+    return [{"id": b["id"], "kind": b["kind"], "columns": _PLAN_TEXT[b["cols"]], "depth": b["depth"],
+             "names": hi_columns_of(b)} for b in _bnd_plan(state)]
+
+
+def hi_columns_of(b: dict[str, Any]) -> list[str]:
+    if b["cols"] == "HI":
+        return [f"{c}_{x}" for x in b["sfx"] for c in ("HINET", "HICONNECT", "HIUPTO")]
+    if b["cols"] == "HIHI":
+        return [f"{c}_{x}" for x in b["sfx"] for c in ("HIHINET", "HIHICONNECT")]
+    return []
+
+
+def hi_columns(state: dict[str, Any]) -> list[str]:
+    return [c for b in _bnd_plan(state) for c in hi_columns_of(b)]
 
 
 def ensure_columns(state: dict[str, Any]) -> None:
-    """HI* columns for each instance when the structure has repeated IO boundaries beyond the first one."""
-    reps = sum(1 for p in column_plan(state) if p["columns"].startswith("HI"))
-    if not reps:
-        return
-    for inst in state["instances"]:
-        for base in HI_COLS:
-            if base.startswith("HIHI") and reps < 2:
-                continue
-            col = f"{base}_{inst['suffix']}"
-            if col not in state["columns"]:
-                state["columns"].append(col)
+    """The HI* columns the structure needs (added), and HI* columns it no longer gives (dropped unless they hold your
+    own or loaded values)."""
+    want = hi_columns(state)
+    cols = state["columns"]
+    for c in list(cols):
+        if c.startswith(HI_COLS) and c not in want and not _written(state, c):
+            _drop(state, c)
+    for c in want:
+        if c not in cols:
+            cols.append(c)
 
 
 def set_boundary(state: dict[str, Any], path: str, kind: str | None, name: str = "") -> None:
@@ -757,115 +818,304 @@ def set_boundary(state: dict[str, Any], path: str, kind: str | None, name: str =
 
 
 def structure_view(state: dict[str, Any]) -> dict[str, Any]:
-    """The structure for the GUI: levels with their column mapping, the instances (copies) and the module."""
+    """The structure for the GUI: levels with their column mapping, the module instances and the module."""
     s = structure(state)
     plan = {p["id"]: p for p in column_plan(state)}
     lv = [{**x, "columns": (plan.get(x["id"]) or {}).get("columns", "layout annotation" if x["kind"] == "layout"
                                                                      else "not an IO boundary"),
+           "column_names": (plan.get(x["id"]) or {}).get("names", []),
            "depth": (plan.get(x["id"]) or {}).get("depth")} for x in s["levels"]]
     return {"mode": s["mode"], "levels": lv, "module_names": s["module_names"], "module": state["module"],
-            "prototype": proto(state), "instances": state["instances"], "rtl_parents": ancestors(state, proto(state))}
+            "prototype": proto(state), "instances": state["instances"], "selected": _real_bases(state),
+            "rtl_parents": ancestors(state, proto(state))}
 
 
 # ------------------------------------------------------------------------------------------------ real-design links
 _SCOPE_KINDS = ("CONTINUOUS_ASSIGNMENT", "ALIAS", "BIDIRECTIONAL", "CONSTANT_DRIVE")
+MAX_TRACE_HOPS = 64
 
 
-def port_links(model: Any, inst_path: str) -> list[dict[str, Any]]:
-    """What each port of a real instance is connected to in its parent (the RTL as written, net level): other instances'
-    ports (peers), the parent's own port, a constant (tied), nothing (open), a net nobody else uses (floating: an
-    undriven input / an unused output), and whether only part of the bits are bound. Assignments / aliases inside the
-    parent are followed; bit slices are not separated (a net counts as one)."""
+def _dir(e: Any) -> str:
+    return str(e.direction.value if hasattr(e.direction, "value") else e.direction or "")
+
+
+def _link_ctx(model: Any) -> dict[str, Any]:
     idx = _index(model)
-    here = f"inst:{inst_path}"
-    par = idx["parent"].get(here)
-    ports, _ = rtl_ports(model, inst_path)
-    eps = idx["eps"]
     nsrc: dict[tuple[Any, str], int] = {}               # sources per assignment target: 1 = a plain copy (a = b)
     for lst in idx["into"].values():
         for x in lst:
             nsrc[(x.binding_id or x.id, x.target_id)] = nsrc.get((x.binding_id or x.id, x.target_id), 0) + 1
+    idx["identity"] = lambda x: (str(getattr(x.mapping, "value", x.mapping)) == "DIRECT"
+                                 and nsrc.get((x.binding_id or x.id, x.target_id)) == 1)
+    return idx
 
-    def identity(x: Any) -> bool:
-        return str(getattr(x.mapping, "value", x.mapping)) == "DIRECT" and nsrc.get((x.binding_id or x.id, x.target_id)) == 1
+
+def _scope(idx: dict[str, Any], ep: str, here: str, direction: str, width: int | None) -> dict[str, Any]:
+    """One level: what the port endpoint ``ep`` of instance ``here`` meets in the parent of ``here``."""
+    eps, identity = idx["eps"], idx["identity"]
+    par = idx["parent"].get(here)
+    rec: dict[str, Any] = {"instance": here[5:], "port": eps[ep].name if ep in eps else ep.rsplit(".", 1)[-1],
+                           "scope": par[5:] if par else None, "net": None, "peers": [], "parent_port": None,
+                           "parent_eps": [], "tied": None, "bound_bits": 0, "logic": {"drives": False, "reads": False},
+                           "status": []}
+    if par is None:
+        rec["status"] = ["top"]                          # a port of the top module: a chip-level pin
+        return rec
+    binds = [(x, x.source_id if x.target_id == ep else x.target_id)
+             for x in idx["into"].get(ep, []) + idx["outof"].get(ep, []) if x.kind.value in ("PORT_BINDING",
+                                                                                             "CONSTANT_DRIVE")]
+    outside = [(x, o) for x, o in binds if o in eps and eps[o].instance_id == par]
+    if not outside:
+        rec["status"] = ["open"]
+        return rec
+    rec["bound_bits"] = sum((x.width or eps[o].width or 1) for x, o in outside)
+    nets = [o for _, o in outside if eps[o].kind.value != "CONSTANT"]
+    consts = [eps[o].constant_value for _, o in outside if eps[o].kind.value == "CONSTANT"]
+    rec["net"] = ", ".join(sorted({_slice_name(idx, x, o, "input" if x.target_id == ep else "output")
+                                   for x, o in outside if eps[o].kind.value != "CONSTANT"})) or None
+    seen, todo, pports = set(nets), list(nets), {}
+    logic = rec["logic"]
+    scope_consts: list[Any] = []
+    peers: dict[str, dict[str, Any]] = {}
+    while todo:
+        n = todo.pop()
+        ne = eps[n]
+        if ne.kind.value == "PORT" and ne.instance_id == par and ne.port_id is not None:
+            pports[n] = ne.name
+        for x in idx["into"].get(n, []) + idx["outof"].get(n, []):
+            o = x.source_id if x.target_id == n else x.target_id
+            oe = eps.get(o)
+            if oe is None or o == ep:
+                continue
+            if x.kind.value in ("CONTINUOUS_ASSIGNMENT", "PROCEDURAL_ASSIGNMENT") and oe.kind.value != "CONSTANT" \
+                    and not identity(x):
+                logic["drives" if x.target_id == n else "reads"] = True    # through an expression / process
+            if oe.kind.value == "CONSTANT":
+                if x.target_id == n and identity(x) and x.kind.value != "PROCEDURAL_ASSIGNMENT":
+                    scope_consts.append(oe.constant_value)    # n = <constant>
+            elif x.kind.value == "PORT_BINDING" and oe.instance_id != par and idx["parent"].get(oe.instance_id) == par:
+                ip = oe.instance_id[5:]
+                rel = ip[len(par) - 4:] if ip.startswith(par[5:] + ".") else ip
+                peers[o] = {"instance": ip, "rel": rel, "port": oe.name, "direction": _dir(oe), "direct": identity(x)}
+            elif x.kind.value in _SCOPE_KINDS and oe.instance_id == par and o not in seen and identity(x):
+                seen.add(o)
+                todo.append(o)
+    rec["parent_port"] = ", ".join(sorted(pports.values())) or None
+    rec["parent_eps"] = sorted(pports)
+    rec["peers"] = sorted(peers.values(), key=lambda q: (q["instance"], q["port"]))
+    drivers = logic["drives"] or (direction == "input" and (pports or any(
+        q["direction"] in ("output", "inout") for q in peers.values())))
+    if not drivers:                      # a constant on the net counts only when nothing else drives it (not a reset)
+        consts += scope_consts
+    rec["tied"] = ", ".join(sorted({str(c) for c in consts if c is not None})) or None
+    st = []
+    if rec["peers"]:
+        st.append("peers")
+    if rec["parent_port"]:
+        st.append("parent")
+    if rec["tied"]:
+        st.append("tied")
+    if logic["drives"] or logic["reads"]:
+        st.append("logic")
+    if not st:
+        st.append("floating")
+    elif direction == "input" and not rec["tied"] and not rec["parent_port"] and not logic["drives"] and \
+            not any(q["direction"] in ("output", "inout") for q in rec["peers"]):
+        st.append("undriven")
+    elif direction == "output" and not rec["parent_port"] and not logic["reads"] and \
+            not any(q["direction"] in ("input", "inout") for q in rec["peers"]):
+        st.append("unloaded")
+    if width and rec["bound_bits"] < width:
+        st.append("partial")
+    if len(outside) > 1:
+        st.append("slices")
+    rec["status"] = st
+    return rec
+
+
+def _trace(idx: dict[str, Any], first: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every level outward from ``first``: through each parent port it reaches, up to where the signal ends (a net that
+    stays inside a level, a constant, an open port, or a top-level pin). Branches (a port reaching two parent ports)
+    are all followed; at most MAX_TRACE_HOPS levels in total."""
+    hops = [{**first, "level": 1}]
+    todo = [(pe, 2) for pe in first["parent_eps"]]
+    seen: set[str] = set()
+    while todo and len(hops) < MAX_TRACE_HOPS:
+        pe, lvl = todo.pop(0)
+        if pe in seen:
+            continue
+        seen.add(pe)
+        e = idx["eps"][pe]
+        h = _scope(idx, pe, e.instance_id, _dir(e), e.width)
+        hops.append({**h, "level": lvl})
+        todo += [(x, lvl + 1) for x in h["parent_eps"]]
+    for h in hops:
+        h.pop("parent_eps", None)
+    return hops
+
+
+def port_links(model: Any, inst_path: str, full: bool = True) -> list[dict[str, Any]]:
+    """What each port of a real instance is connected to (the RTL as written, net level). The first level = in its
+    parent: other instances' ports (peers), the parent's own port, a constant (tied), nothing (open), a net nobody else
+    uses (floating; undriven input / unused output), only part of the bits (partial), several nets (slices), through
+    logic. Assignments / aliases inside a level are followed; bit slices are not separated (a net counts as one).
+    ``full``: ``trace`` = the same for every level outward through the parent ports, to where the signal ends; the
+    status then also says peers-up (instances met at an outer level), top (reaches a top-level pin), open-up / tied-up
+    (open / tied at an outer level); ``levels``, ``ends`` (where each branch ends) and ``top_pin``."""
+    idx = _link_ctx(model)
+    here = f"inst:{inst_path}"
+    ports, _ = rtl_ports(model, inst_path)
     out = []
     for p in ports:
-        ep = p["endpoint"]
-        binds = [(x, x.source_id if x.target_id == ep else x.target_id)
-                 for x in idx["into"].get(ep, []) + idx["outof"].get(ep, []) if x.kind.value in ("PORT_BINDING",
-                                                                                                 "CONSTANT_DRIVE")]
-        outside = [(x, o) for x, o in binds if o in eps and eps[o].instance_id == par]
-        rec: dict[str, Any] = {"port": _spec_of(p).text(), "name": p["name"], "direction": p["direction"],
-                               "width": p["width"], "net": None, "peers": [], "parent_port": None, "tied": None,
-                               "bound_bits": 0, "status": []}
-        if not outside:
-            rec["status"] = ["open"]
-            out.append(rec)
-            continue
-        rec["bound_bits"] = sum((x.width or eps[o].width or 1) for x, o in outside)
-        nets = [o for _, o in outside if eps[o].kind.value != "CONSTANT"]
-        consts = [eps[o].constant_value for _, o in outside if eps[o].kind.value == "CONSTANT"]
-        rec["net"] = ", ".join(sorted({_slice_name(idx, x, o, "input" if x.target_id == ep else "output")
-                                       for x, o in outside if eps[o].kind.value != "CONSTANT"})) or None
-        seen, todo, pports = set(nets), list(nets), set()
-        logic = {"drives": False, "reads": False}
-        scope_consts: list[Any] = []
-        peers: dict[str, dict[str, Any]] = {}
-        while todo:
-            n = todo.pop()
-            ne = eps[n]
-            if ne.kind.value == "PORT" and ne.instance_id == par and ne.port_id is not None:
-                pports.add(ne.name)
-            for x in idx["into"].get(n, []) + idx["outof"].get(n, []):
-                o = x.source_id if x.target_id == n else x.target_id
-                oe = eps.get(o)
-                if oe is None or o == ep:
+        first = _scope(idx, p["endpoint"], here, p["direction"], p["width"])
+        rec = {"port": _spec_of(p).text(), "name": p["name"], "direction": p["direction"], "width": p["width"],
+               **{k: first[k] for k in ("net", "peers", "parent_port", "tied", "bound_bits", "logic")},
+               "status": list(first["status"])}
+        if full:
+            hops = _trace(idx, first)
+            rec["trace"] = hops
+            rec["levels"] = max(h["level"] for h in hops)
+            outer = [h for h in hops if h["level"] > 1]
+            if any(h["peers"] for h in outer):
+                rec["status"].append("peers-up")          # connected to other blocks at a higher level
+            if any("top" in h["status"] for h in outer):
+                rec["status"].append("top")
+            if any("open" in h["status"] for h in outer):
+                rec["status"].append("open-up")
+            if any(h["tied"] for h in outer):
+                rec["status"].append("tied-up")
+            rec["top_pin"] = ", ".join(h["port"] for h in outer if "top" in h["status"]) or None
+            ends = []
+            for h in hops:
+                if h["parent_port"]:
                     continue
-                if x.kind.value in ("CONTINUOUS_ASSIGNMENT", "PROCEDURAL_ASSIGNMENT") and oe.kind.value != "CONSTANT" \
-                        and not identity(x):
-                    logic["drives" if x.target_id == n else "reads"] = True    # through an expression / process
-                if oe.kind.value == "CONSTANT":
-                    if x.target_id == n and identity(x) and x.kind.value != "PROCEDURAL_ASSIGNMENT":
-                        scope_consts.append(oe.constant_value)    # n = <constant>
-                elif x.kind.value == "PORT_BINDING" and oe.instance_id != par and idx["parent"].get(oe.instance_id) == par:
-                    d = str(oe.direction.value if hasattr(oe.direction, "value") else oe.direction or "")
-                    ip = oe.instance_id[5:]
-                    rel = ip[len(par) - 4:] if par and ip.startswith(par[5:] + ".") else ip
-                    peers[o] = {"instance": ip, "rel": rel, "port": oe.name, "direction": d, "direct": identity(x)}
-                elif x.kind.value in _SCOPE_KINDS and oe.instance_id == par and o not in seen and identity(x):
-                    seen.add(o)
-                    todo.append(o)
-        rec["parent_port"] = ", ".join(sorted(pports)) or None
-        rec["logic"] = logic
-        rec["peers"] = sorted(peers.values(), key=lambda q: (q["instance"], q["port"]))
-        drivers = logic["drives"] or (p["direction"] == "input" and (pports or any(
-            q["direction"] in ("output", "inout") for q in peers.values())))
-        if not drivers:                      # a constant on the net counts only when nothing else drives it (not a reset)
-            consts += scope_consts
-        rec["tied"] = ", ".join(sorted({str(c) for c in consts if c is not None})) or None
-        st = []
-        if rec["peers"]:
-            st.append("peers")
-        if rec["parent_port"]:
-            st.append("parent")
-        if rec["tied"]:
-            st.append("tied")
-        if logic["drives"] or logic["reads"]:
-            st.append("logic")
-        if not st:
-            st.append("floating")
-        elif p["direction"] == "input" and not rec["tied"] and not rec["parent_port"] and not logic["drives"] and \
-                not any(q["direction"] in ("output", "inout") for q in rec["peers"]):
-            st.append("undriven")
-        elif p["direction"] == "output" and not rec["parent_port"] and not logic["reads"] and \
-                not any(q["direction"] in ("input", "inout") for q in rec["peers"]):
-            st.append("unloaded")
-        if p["width"] and rec["bound_bits"] < p["width"]:
-            st.append("partial")
-        if len(outside) > 1:
-            st.append("slices")
-        rec["status"] = st
+                if "top" in h["status"]:
+                    ends.append(f"top pin {h['port']}")
+                elif h["tied"] and not h["peers"]:
+                    ends.append(f"tied {h['tied']} in {h['scope']}")
+                elif "open" in h["status"]:
+                    ends.append(f"open at {h['instance']}.{h['port']}")
+                elif h["net"]:
+                    ends.append(f"net {h['net']} in {h['scope']}")
+            rec["ends"] = ends
         out.append(rec)
+    return out
+
+
+def peer_match(link: dict[str, Any], rx: Any, any_level: bool = False) -> bool:
+    """A port connected to an instance / port matching ``rx`` (searched in 'instance.port', relative and full path):
+    in the parent, or at any level outward."""
+    hops = (link.get("trace") or []) if any_level else [link]
+    for h in hops:
+        for p in h.get("peers") or []:
+            for t in (f"{p.get('rel', p['instance'])}.{p['port']}", f"{p['instance']}.{p['port']}"):
+                if rx.search(t):
+                    return True
+    return False
+
+
+# ------------------------------------------------------------------------------------------------ signal reach
+def reach_levels(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """How far a signal can reach, by the IO boundaries of the structure: level k = it is inside the k-th IO boundary
+    (it crossed the k-1 inner ones); the last choice = it leaves the outermost one too."""
+    plan = _bnd_plan(state)
+    out = []
+    for k, b in enumerate(plan, start=1):
+        need = ["NET", "CONNECT"] + [c for p in plan[:k] for c in hi_columns_of(p) if c.split("_", 1)[0] in
+                                     ("HINET", "HICONNECT", "HIHINET", "HIHICONNECT")]
+        top = [p["name"] for p in plan[:k] if p["cols"] == "TOP"]
+        out.append({"level": k, "id": b["id"], "name": b["name"], "kind": b["kind"], "cols": b["cols"],
+                    "label": f"{k}: inside {b['name']}" + (" (stays in the first boundary)" if k == 1 else ""),
+                    "fill": need, "top": top})
+    if plan:
+        k = len(plan) + 1
+        out.append({"level": k, "id": None, "name": "beyond", "kind": "", "cols": "", "label": f"{k}: leaves {plan[-1]['name']} too",
+                    "fill": out[-1]["fill"], "top": out[-1]["top"]})
+    return out
+
+
+def _fill_cols(state: dict[str, Any], base: list[str]) -> list[str]:
+    """Columns of this .io for the base names (NET -> NET or NET_<instance> ...)."""
+    out = []
+    for c in base:
+        if c in INSTANCE_COLS:
+            out += [c] if c in state["columns"] else [x for x in state["columns"] if x.startswith(c + "_")]
+        elif c in state["columns"]:
+            out.append(c)
+    return out
+
+
+def set_reach(state: dict[str, Any], ports: list[str], level: int) -> dict[str, Any]:
+    """The signals ``ports`` reach IO level ``level`` (see reach_levels): UPTO / HIUPTO follow (your explicit decision,
+    source user), HI* columns of boundaries they do not reach become '-', each IO boundary beyond HIHINET they reach
+    becomes a TOP record per module instance. Returns the columns left for you to fill (``fill``)."""
+    plan = _bnd_plan(state)
+    if not plan:
+        raise StudioError("the structure has no IO boundary")
+    if not 1 <= level <= len(plan) + 1:
+        raise StudioError(f"reach level: 1 .. {len(plan) + 1}")
+    want = set(ports)
+    rows = [r for r in state["rows"] if r["port"] in want]
+    if not rows:
+        raise StudioError("select the signals (ports)")
+    note = f"reach: level {level}"
+
+    def put(row: dict[str, Any], col: str, val: str) -> None:
+        if col in state["columns"]:
+            row["cells"][col] = _cell(val, "user", "ok", note=note)
+    keep = [h for h in state.get("handoff", []) if h["PORT"] not in want]
+    new_h = []
+    for row in rows:
+        row["reach"] = level
+        put(row, "UPTO", "1" if level == 1 else "2")
+        for j, b in enumerate(plan):
+            inside = level >= j + 1                 # the signal is inside boundary j (0-based)
+            leaves = level > j + 1
+            if b["cols"] in ("HI", "HIHI"):
+                for x in b["sfx"]:
+                    if b["cols"] == "HI":
+                        put(row, f"HIUPTO_{x}", ("2" if leaves else "1") if inside else "-")
+                    if not inside:
+                        put(row, f"{b['cols']}NET_{x}", "-")
+                        put(row, f"{b['cols']}CONNECT_{x}", "-")
+            elif b["cols"] == "TOP" and inside:
+                for inst in state["instances"]:
+                    nv = (row["cells"].get("NET" if len(state["instances"]) == 1 else f"NET_{inst['suffix']}") or {}).get("value")
+                    new_h.append({"MODULE": state["module"], "PORT": row["port"], "INSTANCE_PATH": inst["path"],
+                                  "SOURCE_NET": nv or F.PortSpec.parse(row["port"]).name, "IO_BOUNDARY": b["id"],
+                                  "BOUNDARY_LEVEL": str(j + 1), "DESTINATION_HIERARCHY": "TBD", "DESTINATION_NET": "TBD",
+                                  "REQUIRED_CONNECTION": "propagate", "REASON": "BEYOND_HIHINET",
+                                  "TOP_ACTION_STATUS": "Pending",
+                                  "WHY": f"set by you: reaches {b['kind']} IO boundary {b['name']} (beyond HIHINET)"})
+    state["handoff"] = keep + _merge_handoff([h for h in state.get("handoff", []) if h["PORT"] in want], new_h)
+    lv = next(x for x in reach_levels(state) if x["level"] == level)
+    return {"set": len(rows), "fill": _fill_cols(state, lv["fill"]), "top": len(new_h)}
+
+
+def rtl_reach(model: Any, state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """How far each port reaches in the real design, in the same levels: crossing an IO boundary = the signal is a port
+    of that level's instance. ``exact`` False = a virtual level is in the way (beyond it: unknown)."""
+    real = next((real_of(i) for i in state["instances"] if real_of(i)), None) or proto(state)
+    plan = _bnd_plan(state, real)
+    idx = _index(model)
+    ports, _ = rtl_ports(model, proto(state))
+    out: dict[str, dict[str, Any]] = {}
+    for p in ports:
+        chain = trace_up(model, f"ep:{real}.{p['name']}", p["direction"], idx)
+        named = {c["level"]: c for c in chain}
+        k, exact = 1, True
+        for b in plan:
+            if b["id"].startswith("v:"):
+                exact = False
+                break
+            if named.get(b["id"], {}).get("kind") == "port":
+                k += 1
+            else:
+                break
+        out[p["name"]] = {"level": k, "exact": exact,
+                                   "how": "open" if chain and chain[0]["kind"] == "open" else
+                                   "tied" if chain and chain[0]["kind"] == "const" else
+                                   "slices / logic: not followed" if chain and chain[0]["kind"] == "multi" else "net"}
     return out
 
 
@@ -877,7 +1127,8 @@ def bulk_set(state: dict[str, Any], columns: list[str], template: str, ports: li
              match: str | None = None, only_empty: bool = False, links: list[dict[str, Any]] | None = None) -> int:
     """Set one or more columns of the selected records (``ports``, or every PORT whose name matches the regular
     expression ``match``) from ``template``: plain text, or fields {port} {name} {msb} {lsb} {width} {dir} {suffix}
-    {inst} {copies} {net} {parent_port} and the regex groups {1} {2} ... An explicit user action (source user)."""
+    {inst} {copies} {net} {parent_port} {top_pin} and the regex groups {1} {2} ... An explicit user action (source
+    user)."""
     if not columns:
         raise StudioError("choose at least one column")
     bad = [c for c in columns if c not in state["columns"] or c == "PORT"]
@@ -915,8 +1166,9 @@ def bulk_set(state: dict[str, Any], columns: list[str], template: str, ports: li
                                                                                 else row.get("width") or 1),
                     "dir": row.get("direction") or "", "suffix": inst["suffix"],
                     "inst": (inst.get("real") or inst["path"]).rsplit(".", 1)[-1].split("@")[0],
-                    "copies": "_".join((inst.get("copies") or {}).values()),
-                    "net": info.get("net") or "", "parent_port": info.get("parent_port") or ""}
+                    "copies": inst["suffix"] if inst.get("hi") else "",
+                    "net": info.get("net") or "", "parent_port": info.get("parent_port") or "",
+                    "top_pin": info.get("top_pin") or ""}
             if m:
                 vals.update({str(i): g or "" for i, g in enumerate(m.groups(), start=1)})
 
@@ -1015,12 +1267,13 @@ def propose_connectivity(model: Any, state: dict[str, Any]) -> dict[str, Any]:
     paths: dict[str, Any] = {}
     multi = len(state["instances"]) > 1
     ensure_columns(state)
+    shared: dict[tuple[int, str], list[tuple[str, str, str]]] = {}   # UPTO / HI*: one column for every module instance
     for inst in state["instances"]:
         real = real_of(inst)
         if not real:
             continue                                   # a virtual instance: nothing in the RTL to trace
-        bnds = io_boundaries(state, real)
-        for row in state["rows"]:
+        plan = _bnd_plan(state, real)
+        for ri, row in enumerate(state["rows"]):
             try:
                 name = F.PortSpec.parse(row["port"]).name
             except F.IoFormatError:
@@ -1031,24 +1284,41 @@ def propose_connectivity(model: Any, state: dict[str, Any]) -> dict[str, Any]:
             chain = trace_up(model, f"ep:{real}.{name}", p["direction"], idx)
             paths.setdefault(row["port"], {})[inst["path"]] = chain
             sfx = f"_{inst['suffix']}" if multi else ""
-            prop = _mapping(state, inst, row, p, chain, bnds)
+            prop = _mapping(state, inst, row, p, chain, plan)
             for col, (val, why) in prop["cells"].items():
-                col = col + sfx if col in INSTANCE_COLS else col
-                if col not in state["columns"]:
-                    continue
-                cur = row["cells"].get(col)
-                if cur and cur["source"] == "user":
-                    if cur["value"] != val:
-                        cur["note"] = f"connectivity suggests {val}: {why}"
-                    continue
-                row["cells"][col] = _cell(val, "connectivity", "proposed", note=why)
+                if col in INSTANCE_COLS:
+                    _propose(row, col + sfx, val, why, state)
+                else:
+                    shared.setdefault((ri, col), []).append((val, why, inst["suffix"]))
             handoff += prop["handoff"]
+    for (ri, col), props in shared.items():
+        row = state["rows"][ri]
+        vals = sorted({v for v, _, _ in props})
+        if len(vals) == 1:
+            _propose(row, col, vals[0], props[0][1], state)
+        elif col in state["columns"] and (row["cells"].get(col) or {}).get("source") != "user":
+            row["cells"][col] = _cell(None, "connectivity", "conflict", note="the instances differ: choose one",
+                                      candidates=[{"value": v, "rule": f"connectivity ({x})", "reason": w}
+                                                  for v, w, x in props])
     state["handoff"] = _merge_handoff(state.get("handoff", []), handoff)
     return {"paths": paths, "handoff": state["handoff"]}
 
 
-def _mapping(state, inst, row, p, chain, bnds) -> dict[str, Any]:
-    """The column values for one port of one instance from its outward chain and the IO boundaries."""
+def _propose(row: dict[str, Any], col: str, val: str, why: str, state: dict[str, Any]) -> None:
+    if col not in state["columns"]:
+        return
+    cur = row["cells"].get(col)
+    if cur and cur["source"] == "user":
+        if cur["value"] != val:
+            cur["note"] = f"connectivity suggests {val}: {why}"
+        return
+    row["cells"][col] = _cell(val, "connectivity", "proposed", note=why)
+
+
+def _mapping(state, inst, row, p, chain, plan) -> dict[str, Any]:
+    """The column values for one port of one instance from its outward chain and the IO boundaries (``plan``)."""
+    bnds = [(b["id"], b["kind"]) for b in plan]
+    his = {b["id"]: b for b in plan if b["cols"] in ("HI", "HIHI")}
     cells: dict[str, tuple[str, str]] = {}
     handoff: list[dict[str, Any]] = []
     name = F.PortSpec.parse(row["port"]).name
@@ -1088,11 +1358,10 @@ def _mapping(state, inst, row, p, chain, bnds) -> dict[str, Any]:
         cells["UPTO"] = ("1", f"stays inside {b0 or 'the parent'}")
         return {"cells": cells, "handoff": handoff}
     cells["UPTO"] = ("2", f"leaves {b0} (it is its port {net_in(b0)})")
-    supported = 0
     for depth, (b, kind) in enumerate(bnds[1:], start=2):
+        hl = his.get(b)
         if b.startswith("v:"):                      # virtual: not in the RTL - its columns are yours to fill
-            if kind == "repeated" and supported < 2:
-                supported += 1
+            if hl:
                 continue
             handoff.append({"MODULE": state["module"], "PORT": row["port"], "INSTANCE_PATH": inst["path"],
                             "SOURCE_NET": name, "IO_BOUNDARY": b[2:], "BOUNDARY_LEVEL": str(depth),
@@ -1100,15 +1369,14 @@ def _mapping(state, inst, row, p, chain, bnds) -> dict[str, Any]:
                             "REASON": "BEYOND_HIHINET", "TOP_ACTION_STATUS": "Pending",
                             "WHY": f"virtual {kind} IO boundary {b[2:]}: beyond the NET / HINET / HIHINET mapping depth"})
             continue
-        if kind == "repeated" and supported < 2:
-            supported += 1
-            pre = "HI" if supported == 1 else "HIHI"
-            sfx = inst["suffix"]
+        if hl:                                      # HINET_<copy> / HIHINET_<copy>: the same RTL net for each copy
             n = net_in(b)
-            cells[f"{pre}NET_{sfx}"] = (n, f"net {n} inside repeated group {b}")
-            if supported == 1:
-                cells[f"HIUPTO_{sfx}"] = ("2" if crosses(b) else "1",
-                                          f"{'leaves' if crosses(b) else 'stays inside'} repeated group {b}")
+            emu = " (copies emulated: the RTL has one)" if hl["sfx"] != [re.sub(r"\W+", "_", hl["name"]).strip("_")] else ""
+            for x in hl["sfx"]:
+                cells[f"{hl['cols']}NET_{x}"] = (n, f"net {n} inside repeated group {b}{emu}")
+                if hl["cols"] == "HI":
+                    cells[f"HIUPTO_{x}"] = ("2" if crosses(b) else "1",
+                                            f"{'leaves' if crosses(b) else 'stays inside'} repeated group {b}")
             if not crosses(b):
                 break
             continue
@@ -1231,11 +1499,8 @@ def validate(model: Any | None, state: dict[str, Any]) -> dict[str, Any]:
         for d in compare(model, state):
             if d["kind"] == "instance":
                 fs.append(R.Finding(4, "error", None, d.get("column"), d["message"]))
-    for c in cols:
-        if c.startswith(HI_COLS):
-            inst = _instance_of_column(state, c)
-            if inst and not any(k == "repeated" for _, k in io_boundaries(state, real_of(inst))):
-                fs.append(R.Finding(4, "warning", None, c, f"{c}: no repeated boundary is marked around {inst['path']}"))
+    for c in sorted(set(hi_columns(state)) - set(cols)):
+        fs.append(R.Finding(4, "warning", None, c, f"the structure gives {c} but it is not a column (add it)"))
     if any(c.startswith("HIHIHI") for c in cols):
         fs.append(R.Finding(4, "error", None, None, "there is no HIHIHINET: list such crossings for the TOP team"))
     # 5 TOP handoff completeness

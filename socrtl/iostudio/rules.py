@@ -16,7 +16,7 @@ A rule may set its own ``level``. An explicit user edit outranks every rule; a v
 (a rule that disagrees only adds a note). Two different values at the same top level are a CONFLICT shown to the user.
 
 Conditions (``when``): ``direction`` (input / output / inout, or a list), ``attr`` (current ATTR value[s]),
-``port_regex``, ``module_regex``, ``instance_regex``, ``width`` (an int or ``{min, max}``), ``form`` (scalar / bit /
+``port_regex``, ``not_port_regex`` (the port name does NOT match), ``module_regex``, ``instance_regex``, ``width`` (an int or ``{min, max}``), ``form`` (scalar / bit /
 range), ``columns`` (``{COLUMN: value}``: other cells equal - e.g. ``{UPTO: "2"}``), ``upto`` (shorthand for
 ``columns: {UPTO: ...}``), ``boundary`` (the kind of the first IO boundary: ordinary / repeated / custom).
 
@@ -42,7 +42,8 @@ import yaml
 LEVELS = {"instance": 2, "module": 3, "boundary": 3, "project": 4, "baseline": 5}   # 1 = explicit user edit
 VALUE_ACTIONS = {"set_if_empty", "propose", "derive", "map", "override"}
 CHECK_ACTIONS = {"allowed", "forbid", "required", "check", "unverified"}
-CONDITIONS = {"direction", "attr", "port_regex", "module_regex", "instance_regex", "width", "form", "columns", "upto",
+CONDITIONS = {"direction", "attr", "port_regex", "not_port_regex", "module_regex", "instance_regex", "width", "form",
+              "columns", "upto",
               "boundary"}
 RULE_KEYS = {"id", "column", "when", "action", "requires_review", "reason", "level", "severity", "description"}
 TEMPLATE_FIELDS = {"width", "msb", "lsb", "port", "module", "instance", "instance_suffix"}
@@ -143,7 +144,7 @@ def load_ruleset(data: Any, source: str = "") -> Ruleset:
         bad = set(when) - CONDITIONS
         if bad:
             raise RuleError(f"{w}: unknown condition(s) {sorted(bad)} (allowed: {sorted(CONDITIONS)})")
-        for k in ("port_regex", "module_regex", "instance_regex"):
+        for k in ("port_regex", "not_port_regex", "module_regex", "instance_regex"):
             if k in when:
                 _re(f"{w}: {k}", when[k])
         act = r.get("action")
@@ -235,6 +236,8 @@ def _cond(rule: Rule, f: Facts, cells: dict[str, str]) -> bool:
     for key, val in (("port_regex", f.port), ("module_regex", f.module), ("instance_regex", f.instance)):
         if key in w and not re.search(w[key], val or ""):
             return False
+    if "not_port_regex" in w and re.search(w["not_port_regex"], f.port or ""):
+        return False
     if "width" in w:
         if f.width is None:
             return False

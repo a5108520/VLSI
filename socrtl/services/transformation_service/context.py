@@ -51,7 +51,22 @@ typedef union unique unique0 unsigned until until_with untyped use uwire var vec
 wait wait_order wand weak weak0 weak1 while wildcard wire with within wor xnor xor
 """.split())
 
+# IEEE 1076-2008 reserved words (VHDL identifiers are case-insensitive)
+VHDL_KEYWORDS = frozenset("""
+abs access after alias all and architecture array assert assume assume_guarantee attribute begin block body buffer bus
+case component configuration constant context cover default disconnect downto else elsif end entity exit fairness file
+for force function generate generic group guarded if impure in inertial inout is label library linkage literal loop map
+mod nand new next nor not null of on open or others out package parameter port postponed procedure process property
+protected pure range record register reject release rem report restrict restrict_guarantee return rol ror select
+sequence severity shared signal sla sll sra srl strong subtype then to transport type unaffected units until use
+variable vmode vprop vunit wait when while with xnor xor
+""".split())
+
+# what the VHDL planners support (the other operations edit SystemVerilog text only)
+VHDL_OPERATIONS = "add / remove port, add / remove / rename signal, connect / reconnect / disconnect (also in bulk)"
+
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_VHDL_IDENT = re.compile(r"^[A-Za-z](?:_?[A-Za-z0-9])*$")
 _TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(::[A-Za-z_][A-Za-z0-9_$]*)?(\s+(signed|unsigned))?$")
 
 
@@ -91,6 +106,8 @@ class PlanContext:
     shared_ok: set[str] = field(default_factory=set)
     # promote_through_ports routes already built by this plan: (endpoint id, source text, instance id) -> kind
     routes: set[tuple[str, str, str, str]] = field(default_factory=set)
+    # VHDL packages a context clause of THIS plan already makes visible, per definition id
+    vhdl_context: dict[str, set[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.smap = SourceMap(self.model, self.root)
@@ -118,7 +135,15 @@ class PlanContext:
         close = difflib.get_close_matches(key, universe, n=3, cutoff=0.6)
         return f" Did you mean: {', '.join(close)}?" if close else ""
 
-    def valid_new_name(self, name: str, taken: set[str], what: str) -> None:
+    def valid_new_name(self, name: str, taken: set[str], what: str, vhdl: bool = False) -> None:
+        if vhdl:
+            self.check("name-syntax", f"'{name}' is a legal VHDL {what} identifier", bool(_VHDL_IDENT.match(name)),
+                       f"'{name}' is not a basic VHDL identifier (a letter first; letters, digits, single '_' between them)")
+            self.check("name-keyword", f"'{name}' is not a VHDL reserved word", name.lower() not in VHDL_KEYWORDS,
+                       f"'{name}' is reserved")
+            self.check("name-unique", f"'{name}' is not already used in the entity / architecture",
+                       name.lower() not in {t.lower() for t in taken}, f"'{name}' already exists (VHDL names ignore case)")
+            return
         self.check("name-syntax", f"'{name}' is a legal {what} identifier",
                    bool(_IDENT.match(name)), f"'{name}' is not a plain identifier")
         self.check("name-keyword", f"'{name}' is not a SystemVerilog keyword",
@@ -132,13 +157,21 @@ class PlanContext:
                    "only simple types (logic, wire, reg, bit, a typedef name, optional signed/unsigned)")
 
     # --------------------------------------------------------------- objects
-    def definition(self, name: str) -> Definition:
+    def definition(self, name: str, vhdl: bool = False) -> Definition:
+        """The module to edit. ``vhdl``: the operation also edits VHDL entities (see VHDL_OPERATIONS)."""
         d = self.def_by_name.get(name)
+        if d is None and vhdl:  # VHDL names ignore case
+            d = next((x for x in self.model.definitions if x.kind == DefinitionKind.VHDL_ENTITY
+                      and x.name.lower() == name.lower()), None)
         self.check("definition-exists", f"module '{name}' exists", d is not None,
                    f"unknown module '{name}'.{self.suggest(name, sorted(self.def_by_name))}")
         assert d is not None
-        self.check("definition-kind", f"'{name}' is a module", d.kind == DefinitionKind.SV_MODULE,
-                   f"'{name}' is a {d.kind.value}; only SystemVerilog modules can be edited")
+        if d.kind == DefinitionKind.VHDL_ENTITY:
+            self.check("definition-kind", f"'{name}' can be edited by this operation", vhdl,
+                       f"'{name}' is a VHDL entity: VHDL supports {VHDL_OPERATIONS}; edit the file for the rest")
+        else:
+            self.check("definition-kind", f"'{name}' is a module", d.kind == DefinitionKind.SV_MODULE,
+                       f"'{name}' is a {d.kind.value}; only SystemVerilog modules and VHDL entities can be edited")
         self.check("definition-elaborated", f"module '{name}' is part of the elaborated design",
                    d.elaborated, "the module is not reachable from the top; its ports/signals are unknown")
         return d
@@ -180,12 +213,25 @@ class PlanContext:
         assert e is not None
         return e
 
-    def instance_syntax(self, inst: Instance) -> InstanceSyntax:
+    def instance_syntax(self, inst: Instance, vhdl: bool = False) -> InstanceSyntax:
+        """``vhdl``: the operation can also edit a VHDL instantiation (a port map)."""
+        if self.vhdl_inst(inst):
+            self.check("instance-language", f"the instantiation of '{inst.path}' can be edited by this operation", vhdl,
+                       f"{inst.path} is instantiated in VHDL: VHDL supports {VHDL_OPERATIONS}; edit the file for the rest")
         s = self.isyntax.get(inst.id)
         self.check("instance-syntax", f"source anchors for instance '{inst.path}' are available",
-                   s is not None, "the instantiation's syntax is unavailable")
+                   s is not None, "the instantiation's syntax is unavailable"
+                   + (" (VHDL: a partial association `p(0) => x` is not edited)" if self.vhdl_inst(inst) else ""))
         assert s is not None
         return s
+
+    def is_vhdl(self, d: Definition) -> bool:
+        return d.kind == DefinitionKind.VHDL_ENTITY
+
+    def vhdl_inst(self, inst: Instance) -> bool:
+        """The instantiation statement of ``inst`` is VHDL text (its parent is a VHDL entity)."""
+        p = self.inst_by_id.get(inst.parent_id or "")
+        return p is not None and self.is_vhdl(self.def_by_id[p.definition_id])
 
     # ------------------------------------------------------------ source access
     def span(self, region_id: str | None, what: str) -> tuple[str, int, int]:

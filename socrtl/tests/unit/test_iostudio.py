@@ -83,7 +83,7 @@ def test_generate_keeps_bus_ranges_and_guesses_nothing(soc):
     ports = [r["port"] for r in st["rows"]]
     assert ports == ["clk", "rst_n", "scan_en", "scan_mode_i", "data_i[7:0]", "hdr_i[15:0]", "mask_i[7:0]", "en_i", "done_o"]
     attr = {r["port"]: r["cells"]["ATTR"]["value"] for r in st["rows"]}
-    assert attr["clk"] == "IN" and attr["done_o"] == "OUT"
+    assert attr["clk"] == "INCLK" and attr["done_o"] == "OUT"     # a clock input is INCLK
     assert all(r["cells"]["CLOCK"]["status"] == "unresolved" for r in st["rows"])     # never guessed from a name
     with pytest.raises(S.StudioError, match="no value"):
         S.export_text(st)                                                           # no implicit '-'
@@ -164,14 +164,15 @@ def test_slices_cover_bits_exactly_once(soc):
 def test_connectivity_proposals_hinet_and_one_top_record_per_boundary(soc):
     _, m = soc
     st = S.generate(m, GPC)
-    S.set_boundary(st, "soc_top.u_cluster.u_accel", "repeated")
+    S.set_boundary(st, "soc_top.u_cluster.u_accel", "repeated")       # a real repeated parent: HI* suffixed with its name
     S.set_boundary(st, "soc_top.u_cluster", "custom")
     S.set_cell(st, "clk", "NET_g_gpc_1_u_gpc", "my_clk")                   # a user edit is never replaced
     res = S.propose_connectivity(m, st)
     row = {r["port"]: r for r in st["rows"]}
     c = row["scan_en"]["cells"]
     assert c["NET_g_gpc_0_u_gpc"]["value"] == "dft_in" and c["NET_g_gpc_0_u_gpc"]["status"] == "proposed"
-    assert c["HINET_g_gpc_0_u_gpc"]["value"] == "scan_enable" and c["UPTO"]["value"] == "2"
+    assert c["HINET_u_accel"]["value"] == "scan_enable" and c["HIUPTO_u_accel"]["value"] == "2"
+    assert c["UPTO"]["value"] == "2" and not any(x.startswith("HINET_g_gpc") for x in st["columns"])
     assert row["data_i[7:0]"]["cells"]["UPTO"]["value"] == "1"
     assert row["clk"]["cells"]["NET_g_gpc_1_u_gpc"]["value"] == "my_clk"
     assert "connectivity suggests clk" in row["clk"]["cells"]["NET_g_gpc_1_u_gpc"]["note"]
@@ -181,6 +182,17 @@ def test_connectivity_proposals_hinet_and_one_top_record_per_boundary(soc):
     assert S.handoff_csv(st).splitlines()[0] == ",".join(S.HANDOFF_FIELDS)
     v = S.validate(m, st)
     assert v["layers"][5]["warning"] >= 4 and v["layers"][6]["unverified"] == 1
+
+
+def test_clock_ports_are_inclk_and_outclk():
+    rs = [R.read_ruleset(R.builtin_dir() / "baseline.yaml")]
+    attr = lambda port, d: R.decide(R.candidates(rs, "ATTR", R.Facts(port=port, direction=d, width=1, msb=None, lsb=None,  # noqa: E731
+                                                                     form="scalar", module="m", instance="i",
+                                                                     instance_suffix="i"), {}))[0]
+    for p in ("clk", "clk_i", "sys_clk", "aclk", "clk2x", "ref_clk_in", "clk_core"):
+        assert attr(p, "input") == "INCLK" and attr(p, "output") == "OUTCLK", p
+    for p in ("clk_en", "clk_sel", "clk_gate", "clk_req", "scan_en", "blkcnt"):
+        assert attr(p, "input") == "IN" and attr(p, "output") == "OUT", p
 
 
 def test_structure_rtl_parents_plus_a_virtual_repeated_level(soc):
@@ -198,23 +210,62 @@ def test_structure_rtl_parents_plus_a_virtual_repeated_level(soc):
         S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "big", "kind": "repeated",
                                                                    "copies": [f"c{i}" for i in range(600)]}] + lv[1:]})
     S.set_cell(st, "clk", "NET", "clk_mine")
-    S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}]
-                         + lv[1:]})
-    assert [i["suffix"] for i in st["instances"]] == ["u_gpc_g0", "u_gpc_g1"]
-    assert all(i["real"] == GPC[0] for i in st["instances"])
-    assert {"NET_u_gpc_g0", "NET_u_gpc_g1", "HINET_u_gpc_g0", "HIUPTO_u_gpc_g1"} <= set(st["columns"])
-    assert "NET" not in st["columns"]
+    grp = lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}] + lv[1:]
+    S.set_structure(st, {"mode": "rtl", "levels": grp})
+    # one target instance: NET without a suffix; the repeated parent: HI* per copy
+    assert [i["suffix"] for i in st["instances"]] == ["u_gpc"] and "NET" in st["columns"]
+    assert {"HINET_g0", "HINET_g1", "HICONNECT_g0", "HIUPTO_g1"} <= set(st["columns"])
     row = {r["port"]: r for r in st["rows"]}
-    assert row["clk"]["cells"]["NET_u_gpc_g1"]["value"] == "clk_mine"                 # the value follows the copies
+    assert row["clk"]["cells"]["NET"]["value"] == "clk_mine"
     assert [p["columns"] for p in S.column_plan(st)] == ["NET / CONNECT / UPTO", "HINET / HICONNECT / HIUPTO"]
     S.propose_connectivity(m, st)
     c = row["scan_en"]["cells"]
-    assert c["NET_u_gpc_g0"]["value"] == "dft_in" and c["UPTO"]["value"] == "2"
-    assert not (c.get("HINET_u_gpc_g0") or {}).get("value")                          # virtual: yours to fill
-    # back to the real parents only: one instance, NET again, the HI columns nobody wrote in are dropped
+    assert c["NET"]["value"] == "dft_in" and c["UPTO"]["value"] == "2"
+    assert not (c.get("HINET_g0") or {}).get("value")                                 # virtual: yours to fill
+    # the target itself repeated: copies of it (not in the RTL yet) -> NET_<copy>, the value goes to each copy
+    S.set_structure(st, {"mode": "rtl", "levels": grp, "module_names": ["inst1", "inst2"]})
+    assert [i["suffix"] for i in st["instances"]] == ["inst1", "inst2"] and "NET" not in st["columns"]
+    assert row["clk"]["cells"]["NET_inst2"]["value"] == "clk_mine" and "HINET_g0" in st["columns"]
+    # or more real instances of it
+    S.set_structure(st, {"mode": "rtl", "levels": grp})
+    S.set_real_instances(m, st, GPC[:2])
+    assert [i["suffix"] for i in st["instances"]] == ["g_gpc_0_u_gpc", "g_gpc_1_u_gpc"]
+    with pytest.raises(S.StudioError, match="instances of"):
+        S.set_real_instances(m, st, ["soc_top.u_cpu"])
+    S.set_real_instances(m, st, GPC[:1])
+    # a real repeated parent with copy names: the RTL net proposed for each copy
+    S.set_structure(st, {"mode": "rtl", "levels": [lv[0], {**lv[1], "kind": "repeated", "copies": ["x0", "x1"]}] + lv[2:]})
+    S.propose_connectivity(m, st)
+    assert row["scan_en"]["cells"]["HINET_x1"]["value"] == "scan_enable" and "emulated" in row["scan_en"]["cells"]["HINET_x1"]["note"]
+    # back to the real parents only: the HI columns nobody wrote in are dropped
     S.set_structure(st, {"mode": "rtl", "levels": lv})
     assert [i["suffix"] for i in st["instances"]] == ["u_gpc"] and "NET" in st["columns"]
-    assert not any(x.startswith("HINET_") for x in st["columns"])
+    assert not any(x.startswith("HI") for x in st["columns"])
+
+
+def test_signal_reach_sets_upto_hiupto_dashes_and_top_records(soc):
+    _, m = soc
+    st = S.generate(m, GPC[:1])
+    lv = [dict(x) for x in S.structure(st)["levels"]]
+    S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}]
+                         + lv[1:3] + [{**lv[3], "kind": "custom"}]})
+    levels = S.reach_levels(st)
+    assert [x["name"] for x in levels] == ["u_gpu", "grp", "soc_top", "beyond"]
+    real = S.rtl_reach(m, st)
+    assert real["clk"]["level"] == 2 and not real["clk"]["exact"] and real["data_i"]["level"] == 1
+    r = S.set_reach(st, ["data_i[7:0]"], 1)
+    assert r["fill"] == ["NET", "CONNECT"]
+    c = next(x for x in st["rows"] if x["port"] == "data_i[7:0]")["cells"]
+    assert c["UPTO"]["value"] == "1" and c["HIUPTO_g0"]["value"] == "-" and c["HINET_g1"]["value"] == "-"
+    r = S.set_reach(st, ["clk", "rst_n"], 3)
+    assert "HINET_g0" in r["fill"] and r["top"] == 2
+    c = next(x for x in st["rows"] if x["port"] == "clk")["cells"]
+    assert c["UPTO"]["value"] == "2" and c["HIUPTO_g1"]["value"] == "2" and c["UPTO"]["source"] == "user"
+    assert {(h["PORT"], h["IO_BOUNDARY"]) for h in st["handoff"]} == {("clk", "soc_top"), ("rst_n", "soc_top")}
+    S.set_reach(st, ["clk"], 2)                                               # less far: its TOP record goes
+    assert {h["PORT"] for h in st["handoff"]} == {"rst_n"}
+    with pytest.raises(S.StudioError, match="reach level"):
+        S.set_reach(st, ["clk"], 9)
 
 
 def test_structure_fully_virtual_with_names_and_copies(soc):
@@ -226,16 +277,17 @@ def test_structure_fully_virtual_with_names_and_copies(soc):
                          "levels": [{"name": "par", "kind": "ordinary"}, {"name": "rep", "kind": "repeated",
                                                                           "copies": ["a", "b", "c"]},
                                     {"name": "lay", "kind": "layout"}, {"name": "top", "kind": "custom"}]})
-    assert [i["suffix"] for i in st["instances"]] == ["inst1_a", "inst1_b", "inst1_c", "inst2_a", "inst2_b", "inst2_c"]
+    assert [i["suffix"] for i in st["instances"]] == ["inst1", "inst2"]
     assert all(i["real"] is None for i in st["instances"]) and S.proto(st) == GPC[0]
     assert [p["columns"] for p in S.column_plan(st)] == ["NET / CONNECT / UPTO", "HINET / HICONNECT / HIUPTO",
                                                          "TOP list (beyond HIHINET)"]
     assert S.structure_view(st)["levels"][2]["columns"] == "layout annotation"
-    i = st["columns"].index("NET_inst1_a")
-    assert st["columns"][i:i + 6] == [f"NET_inst{n}_{x}" for n in (1, 2) for x in "abc"]
+    i = st["columns"].index("NET_inst1")
+    assert st["columns"][i:i + 2] == ["NET_inst1", "NET_inst2"]
+    assert [c for c in st["columns"] if c.startswith("HINET_")] == ["HINET_a", "HINET_b", "HINET_c"]
     assert S.propose_connectivity(m, st)["paths"] == {}                              # nothing real to trace
     S.set_boundary(st, "v:rep", "none")
-    assert len(st["instances"]) == 2
+    assert not any(c.startswith("HI") for c in st["columns"])
     rtl = S.default_structure({**st, "boundaries": {}})                     # back to the RTL: the selected instance
     S.set_structure(st, rtl)
     assert [i["suffix"] for i in st["instances"]] == ["u_gpc"] and st["instances"][0]["real"] == GPC[0]
@@ -248,11 +300,20 @@ def test_port_links_peers_parent_tied_open_logic(soc):
     assert gpu["tie_lo"]["tied"] == "1'b0" and "tied" in gpu["tie_lo"]["status"]
     assert gpu["dft_in"]["parent_port"] == "scan_enable"
     gpc = {r["name"]: r for r in S.port_links(m, GPC[1])}
-    assert gpc["clk"]["status"] == ["peers", "parent"] and len(gpc["clk"]["peers"]) == 3
+    assert gpc["clk"]["status"] == ["peers", "parent", "top"] and len(gpc["clk"]["peers"]) == 3
     assert gpc["scan_en"]["tied"] is None                                # enable = tie_lo | dft_in is not a tie
     assert "logic" in gpc["done_o"]["status"] and "unloaded" not in gpc["done_o"]["status"]
     assert gpc["data_i"]["net"] == "bus[15:8]" and gpc["data_i"]["tied"] is None   # a flop reset is not a tie
     assert "slices" in gpc["hdr_i"]["status"]
+    # every level outward: to the top pin, to the instance that drives it further up, or to where it is open
+    assert gpc["clk"]["levels"] == 5 and gpc["clk"]["top_pin"] == "clk_gpu" and "top" in gpc["clk"]["status"]
+    assert [h["net"] for h in gpc["scan_en"]["trace"][:4]] == ["dft_in", "scan_enable", "test_mode", "dft_en"]
+    assert "peers-up" in gpc["hdr_i"]["status"] and gpc["hdr_i"]["trace"][-1]["peers"][0]["port"] == "cfg_o"
+    assert "open-up" in gpc["scan_mode_i"]["status"] and gpc["scan_mode_i"]["ends"] == ["open at soc_top.u_cluster.u_accel.u_gpu.scan_mode"]
+    assert gpc["done_o"]["levels"] == 1
+    st = S.generate(m, GPC[:1])
+    S.bulk_set(st, ["WLEN"], "{top_pin}", ports=["clk"], links=S.port_links(m, GPC[0]))
+    assert next(r for r in st["rows"] if r["port"] == "clk")["cells"]["WLEN"]["value"] == "clk_gpu"
 
 
 def test_bulk_fill_by_regex_template_and_selection(soc):
@@ -317,12 +378,12 @@ def test_state_files_overwrite_confirmation_and_recipe_reapply(soc):
     lv = S.structure(st)["levels"]
     S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}]
                          + lv[1:]})
-    S.set_cell(st, "clk", "NET_u_gpc_g1", "c1")
+    S.set_cell(st, "clk", "HINET_g1", "c1")
     IO.save_recipe(pf, IO.capture(st, "gpc_grp"))
     pv = IO.preview_recipe(m, IO.load_recipe(pf, "gpc_grp"))
-    assert [i["suffix"] for i in pv["state"]["instances"]] == ["u_gpc_g0", "u_gpc_g1"]
-    assert next(x for x in pv["state"]["rows"] if x["port"] == "clk")["cells"]["NET_u_gpc_g1"]["value"] == "c1"
-    assert pv["counts"]["stale"] == 0
+    assert [i["suffix"] for i in pv["state"]["instances"]] == ["u_gpc"] and "HINET_g0" in pv["state"]["columns"]
+    assert next(x for x in pv["state"]["rows"] if x["port"] == "clk")["cells"]["HINET_g1"]["value"] == "c1"
+    assert pv["counts"]["stale"] == 0, pv["items"]
 
 
 # ------------------------------------------------------------------ REST
@@ -372,23 +433,32 @@ def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path
     b = c.post("/api/io/boundary", json={"module": "gpc_top", "path": "soc_top.u_cluster.u_accel", "kind": "repeated"})
     assert b.json()["state"]["boundaries"]["soc_top.u_cluster.u_accel"]["kind"] == "repeated"
     cn = c.post("/api/io/connectivity", json={"module": "gpc_top"}).json()
-    assert "HINET" in " ".join(cn["state"]["columns"]) or "HINET_u_gpc" in cn["state"]["columns"]
+    assert "HINET_u_accel" in cn["state"]["columns"]
     sv = c.get("/api/io/structure", params={"module": "gpc_top"}).json()
     assert sv["mode"] == "rtl" and sv["levels"][1]["kind"] == "repeated"
     lv = sv["levels"]
     new = {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1", "g2"]}] + lv[1:]}
     r = c.post("/api/io/structure", json={"module": "gpc_top", "structure": new})
-    assert r.status_code == 200 and len(r.json()["state"]["instances"]) == 3
+    assert r.status_code == 200 and len(r.json()["state"]["instances"]) == 1
+    assert {"HINET_g2", "HIHINET_u_accel"} <= set(r.json()["state"]["columns"])     # 1st repeated: HI, 2nd: HIHI
+    r = c.post("/api/io/structure", json={"module": "gpc_top", "structure": {**new, "instances": GPC[:2]}})
+    assert [i["suffix"] for i in r.json()["state"]["instances"]] == ["g_gpc_0_u_gpc", "g_gpc_1_u_gpc"]
+    assert len(c.get("/api/io/structure", params={"module": "gpc_top"}).json()["module_instances"]) == 4
     assert c.post("/api/io/structure", json={"module": "gpc_top", "structure": {"mode": "x"}}).status_code == 422
     assert c.post("/api/io/boundary", json={"module": "gpc_top", "path": "v:grp", "kind": "repeated"}).status_code == 200
     links = c.get("/api/io/links", params={"module": "gpc_top"}).json()
     assert {x["name"]: x for x in links}["clk"]["parent_port"] == "clk"
-    r = c.post("/api/io/bulk", json={"module": "gpc_top", "columns": ["NET_u_gpc_g0"], "template": "{net}",
+    r = c.post("/api/io/bulk", json={"module": "gpc_top", "columns": ["NET_g_gpc_0_u_gpc"], "template": "{net}",
                                      "ports": ["clk", "rst_n"]})
     assert r.json()["result"] == 2
-    assert next(x for x in r.json()["state"]["rows"] if x["port"] == "rst_n")["cells"]["NET_u_gpc_g0"]["value"] == "rst_n"
+    assert next(x for x in r.json()["state"]["rows"] if x["port"] == "rst_n")["cells"]["NET_g_gpc_0_u_gpc"]["value"] == "rst_n"
     assert c.post("/api/io/bulk", json={"module": "gpc_top", "columns": ["NOPE"], "template": "x",
                                         "match": "."}).status_code == 422
+    rc = c.get("/api/io/reach", params={"module": "gpc_top"}).json()
+    assert rc["levels"][0]["level"] == 1 and "clk" in rc["rtl"]
+    r = c.post("/api/io/reach", json={"module": "gpc_top", "ports": ["clk"], "level": 2})
+    assert r.status_code == 200 and "HINET_g0" in r.json()["result"]["fill"]
+    assert c.get("/api/io/reach", params={"module": "gpc_top"}).json()["set"] == {"clk": 2}
 
 
 # ------------------------------------------------------------------ ruleset guide

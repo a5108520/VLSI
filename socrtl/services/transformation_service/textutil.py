@@ -37,20 +37,21 @@ def only_ws_before(data: bytes, pos: int) -> bool:
     return data[line_start(data, pos):pos].strip(b" \t") == b""
 
 
-def rest_of_line_is_trivia(data: bytes, pos: int) -> bool:
-    """True if after ``pos`` the line holds only blanks and/or one comment."""
+def rest_of_line_is_trivia(data: bytes, pos: int, vhdl: bool = False) -> bool:
+    """True if after ``pos`` the line holds only blanks and/or one comment (``vhdl``: `--` comments too)."""
     rest = data[pos:line_end(data, pos)].lstrip(_WS)
-    return rest == b"" or rest.startswith(b"//") or (rest.startswith(b"/*") and rest.rstrip().endswith(b"*/"))
+    return (rest == b"" or rest.startswith(b"//") or (rest.startswith(b"/*") and rest.rstrip().endswith(b"*/"))
+            or (vhdl and rest.startswith(b"--")))
 
 
-def skip_trivia(data: bytes, pos: int) -> int:
-    """Skip whitespace (incl. newlines) and comments forward from ``pos``."""
+def skip_trivia(data: bytes, pos: int, vhdl: bool = False) -> int:
+    """Skip whitespace (incl. newlines) and comments forward from ``pos`` (``vhdl``: `--` comments too)."""
     n = len(data)
     while pos < n:
         c = data[pos:pos + 1]
         if c in (b" ", b"\t", b"\r", b"\n"):
             pos += 1
-        elif data.startswith(b"//", pos):
+        elif data.startswith(b"//", pos) or (vhdl and data.startswith(b"--", pos)):
             j = data.find(b"\n", pos)
             pos = n if j < 0 else j + 1
         elif data.startswith(b"/*", pos):
@@ -61,10 +62,11 @@ def skip_trivia(data: bytes, pos: int) -> int:
     return pos
 
 
-def comma_after(data: bytes, end: int) -> int | None:
-    """Offset of the ',' that follows a list item ending at ``end`` (comments skipped), else None."""
-    p = skip_trivia(data, end)
-    return p if data[p:p + 1] == b"," else None
+def comma_after(data: bytes, end: int, sep: bytes = b",", vhdl: bool = False) -> int | None:
+    """Offset of the separator (',', or ';' between VHDL port declarations) that follows a list item ending at ``end``
+    (comments skipped), else None."""
+    p = skip_trivia(data, end, vhdl)
+    return p if data[p:p + 1] == sep else None
 
 
 def unit_indent(data: bytes, fallback: bytes = b"    ") -> bytes:
@@ -73,8 +75,8 @@ def unit_indent(data: bytes, fallback: bytes = b"    ") -> bytes:
     return m.group(1) if m else fallback
 
 
-def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index: int
-                               ) -> list[tuple[int, int]]:
+def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index: int, sep: bytes = b",",
+                               vhdl: bool = False) -> list[tuple[int, int]]:
     """Byte spans to delete so that ``items[index]`` vanishes from a comma separated list.
 
     ``items`` are the (start, end) spans of every item in order. Layout is preserved:
@@ -85,8 +87,8 @@ def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index:
     """
     s, e = items[index]
     last = index == len(items) - 1
-    comma = comma_after(data, e)
-    own_line = only_ws_before(data, s) and rest_of_line_is_trivia(data, comma + 1 if comma is not None else e)
+    comma = comma_after(data, e, sep, vhdl)
+    own_line = only_ws_before(data, s) and rest_of_line_is_trivia(data, comma + 1 if comma is not None else e, vhdl)
     spans: list[tuple[int, int]] = []
     if own_line:
         ls = line_start(data, s)
@@ -95,7 +97,7 @@ def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index:
         spans.append((ls, nl))
         if last and index > 0:
             pe = items[index - 1][1]
-            pc = comma_after(data, pe)
+            pc = comma_after(data, pe, sep, vhdl)
             if pc is not None and pc < s:
                 spans.append((pc, pc + 1))
     else:
@@ -106,7 +108,7 @@ def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index:
             spans.append((s, k))
         elif last and index > 0:
             pe = items[index - 1][1]
-            pc = comma_after(data, pe)
+            pc = comma_after(data, pe, sep, vhdl)
             if pc is not None and pc < s:
                 spans.append((pc, e))
             else:
@@ -117,7 +119,7 @@ def removal_span_for_list_item(data: bytes, items: list[tuple[int, int]], index:
 
 
 def item_append_edits(data: bytes, last_item_end: int, close_paren_start: int, text: str,
-                      indent: bytes) -> list[tuple[int, int, str]]:
+                      indent: bytes, sep: str = ",") -> list[tuple[int, int, str]]:
     """Edits (start, end, replacement) that add ``text`` as a new comma-separated item after the
     last one, in the author's layout:
 
@@ -126,7 +128,7 @@ def item_append_edits(data: bytes, last_item_end: int, close_paren_start: int, t
     * ``)`` on the same line as the last item: ``, text`` inline.
     """
     if line_start(data, close_paren_start) == line_start(data, last_item_end):
-        return [(last_item_end, last_item_end, f", {text}")]
+        return [(last_item_end, last_item_end, f"{sep} {text}")]
     eol = line_end(data, last_item_end)
-    return [(last_item_end, last_item_end, ","),
+    return [(last_item_end, last_item_end, sep),
             (eol, eol, "\n" + indent.decode() + text)]

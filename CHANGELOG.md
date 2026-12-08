@@ -5,6 +5,15 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## Unreleased
 
+**Editing VHDL**: add / remove port, add / remove / rename signal, connect / reconnect / disconnect (also in bulk, e.g. the
+copies of a `for generate`) now work on VHDL entities and port maps instead of being refused. The GHDL frontend exports source
+anchors from GHDL's extended locations and scanner tokens (port clause, port and signal declarations, the architecture's
+`begin`, each port-map association, every use of a port / signal, the context clause); the planners write VHDL (`p : in
+std_logic := '0'`, `signal s : unsigned(2 downto 0);`, `p => x(3)`, `p => open`, constants as `'0'` / `"0101"`), add a missing
+`library ieee; use ieee.<pkg>.all;`, and refuse what they cannot do safely (other types, grouped `a, b : in ...` removal,
+positional / partial associations, other operations). The Changes tab lists VHDL entities. A newly added output port's
+"undriven" finding no longer fails the validation (SV too: it is driven by a later edit).
+
 **IO Studio** (new): `.io` definitions per module from the elaborated design, rulesets and an existing `.io`
 (`socrtl/iostudio/`, project-independent). Generate (ATTR / PORT from the RTL, bus ranges as declared, nothing guessed),
 open an existing file (byte-exact round trip), compare RTL / .io / edits (added, orphan, rename suggestion, direction,
@@ -24,7 +33,7 @@ without a page. The Setup and the uninstaller stop every process running from th
 
 **Connect to Server**: a server older than Linux kernel 3.2 (RHEL / CentOS 6) is recognised in the first check and explained (the SystemVerilog compiler cannot run there in any form), instead of failing later.
 
-**IO Studio structure**: the Hierarchy tab models the IO structure around the module - the real parents plus virtual levels (a wrapper or repeated group not in the RTL yet), or a fully virtual structure; repeated levels with named copies multiply the instance columns (`NET_inst1_g0`, `HINET_...`); a schematic shows the nested boundaries and their columns. The Table filters records by regex, direction and their connection in the real design (peers, parent port, tied, open, floating, undriven, unloaded, partial, through logic) and sets one or more columns of the selected records from a template. CLI `io structure`, `io level`, `io links`, `io bulk`; REST `/api/io/structure`, `/api/io/links`, `/api/io/bulk`. IO recipes keep the structure.
+**IO Studio structure**: the Hierarchy tab models the IO structure around the module - the real parents plus virtual levels (a wrapper or repeated group not in the RTL yet), or a fully virtual structure; the module's own instances (real ones, copies of it, virtual names: one = `NET`, several = `NET_<instance>`); a repeated parent gives `HINET_<copy>` / `HIUPTO_<copy>` (a real one without copy names: `HINET_<its name>`); **signal reach** (how far a signal / group goes: UPTO / HIUPTO, '-' and TOP records follow, then a panel fills the columns it needs; the Table's filters and a reach filter on the signal list; the schematic shows each signal's reach and picks a level on click; unapplied structure edits are flagged since the levels follow the applied structure); a schematic shows the nested boundaries and their columns. The Table filters records by regex, direction and their connection in the real design (peers, parent port, tied, open, floating, undriven, unloaded, partial, through logic - traced through every level outward to a top-level pin / net / open / tie, with the trace per port) and the instances it is connected to (regex, parent or any level), has header filters (several values per column), and sets one or more columns of the selected records from a template. Clock ports get `ATTR` `INCLK` / `OUTCLK` (baseline ruleset). CLI `io structure`, `io level`, `io links`, `io reach`, `io bulk`; REST `/api/io/structure`, `/api/io/links`, `/api/io/reach`, `/api/io/bulk`. IO recipes keep the structure.
 
 **Guides** in the app (Help menu) and in `docs/`: project.yaml (every key, examples, error messages), IO Studio, writing
 IO rulesets, Renesas IO rules.

@@ -120,12 +120,16 @@ def test_the_sv_generate_array_is_one_template_even_next_to_vhdl(design, tmp_pat
     assert "AMBIGUOUS_LOCATION" in reasons(one)
 
 
-def test_vhdl_semantic_edits_are_refused_but_text_edits_are_validated(design, tmp_path):
+def test_vhdl_semantic_edits_and_text_edits_are_validated(design, tmp_path):
     root, db, _ = build(design, tmp_path)
     c = client(root, db, tmp_path)
     p = c.post("/api/edit/plan", json={"operations": [{"operation": "add_port", "module": "uart_tx", "name": "x",
                                                        "direction": "input"}]}).json()
-    assert p["status"] == "REJECTED"
+    assert p["status"] == "VALIDATED", (reasons(p), p.get("validation"))     # the SV instance u_uart stays legal
+    assert "x : in std_logic := '0'" in "".join(e["replacement"] for e in p["edits"])
+    sp = c.post("/api/edit/plan", json={"operations": [{"operation": "set_parameter", "instance": "msoc_top.u_uart",
+                                                        "name": "DIV", "value": "8"}]}).json()
+    assert sp["status"] == "REJECTED" and "VHDL entity" in reasons(sp)      # not a VHDL operation: refused, with the list
     text = c.get("/api/file", params={"rel_path": "rtl/mux4.vhd"}).json()["text"]
     ok = c.post("/api/edit/plan", json={"operations": [{"operation": "edit_file", "file": "rtl/mux4.vhd",
                                                         "new_text": text.replace("when others => y <= in3;", "when others => y <= in0;")}]}).json()

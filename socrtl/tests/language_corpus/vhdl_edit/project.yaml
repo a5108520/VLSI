@@ -1,0 +1,7 @@
+schema_version: "1.0"
+project:
+  name: vhdl_edit
+  top: etop
+sources:
+  - language: vhdl
+    files: [rtl/leaf.vhd, rtl/stub.vhd, rtl/etop.vhd]

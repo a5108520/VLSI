@@ -56,7 +56,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   const [saved, setSaved] = useState<string | null>(null);
   const P = usePlan(() => { setQueue([]); onApplied(); });
   useEffect(() => {
-    api.definitions().then((ds) => setMods(ds.filter((d: any) => d.kind === "SV_MODULE" && d.elaborated).map((d: any) => d.name).sort())).catch(() => setMods([]));
+    api.definitions().then((ds) => setMods(ds.filter((d: any) => (d.kind === "SV_MODULE" || d.kind === "VHDL_ENTITY") && d.elaborated).map((d: any) => d.name).sort())).catch(() => setMods([]));
   }, []);
   useEffect(() => { setF((cur) => ({ ...cur, module: prefill.module ?? cur.module ?? "", instance: prefill.instance ?? cur.instance ?? "" })); }, [prefill.module, prefill.instance]);
   const v = (k: string) => f[k] ?? "";
@@ -100,9 +100,9 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {["add_port", "remove_port", "add_signal", "remove_signal"].includes(kind) && field("name", kind.includes("port") ? "Port name" : "Signal name")}
           {kind === "add_port" && <label className="cs-f"><span>Direction</span><select data-testid="cs-direction" value={v("direction") || "input"} onChange={set("direction")}>
             <option>input</option><option>output</option><option>inout</option></select></label>}
-          {["add_port", "add_signal"].includes(kind) && <>{field("type", "Type", "logic")}{field("width", "Width", "1")}</>}
+          {["add_port", "add_signal"].includes(kind) && <>{field("type", "Type", "logic (VHDL: std_logic, unsigned, ...)")}{field("width", "Width", "1")}</>}
           {kind === "rename_local_signal" && <>{field("old_name", "Current name")}{field("new_name", "New name")}</>}
-          {["connect", "reconnect"].includes(kind) && <>{field("destination", "Instance port", "soc_top.u_x.port")}{field("source", "Source", "net, port path or constant like 1'b0")}{field("bits", "Source bits", "7:0 (optional)")}</>}
+          {["connect", "reconnect"].includes(kind) && <>{field("destination", "Instance port", "soc_top.u_x.port")}{field("source", "Source", "net, port path or constant (1'b0, VHDL '0' / \"0101\")")}{field("bits", "Source bits", "7:0 (optional)")}</>}
           {kind === "connect" && <label className="cs-f"><span>Route</span><select data-testid="cs-promote" value={v("promote") || "no"} onChange={set("promote")}>
             <option value="no">source visible in the parent</option><option value="yes">through new ports (other hierarchy)</option></select></label>}
           {kind === "disconnect" && field("port", "Instance port", "soc_top.u_x.port")}
