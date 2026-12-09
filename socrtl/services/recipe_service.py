@@ -5,7 +5,9 @@ add_port, ...), never a text patch. Replaying it on a NEW version of the origina
 current snapshot, validates it in a temporary copy like any edit, and applies it only when it validates - so a recipe
 made once (a restructuring, a DFT hook-up, ...) can be re-applied each time the original design is delivered again.
 
-Stored as YAML in ``recipes/<name>.yaml`` next to project.yaml (reviewable, versionable)::
+Stored as YAML in ``recipes/rtl/<name>.yaml`` next to project.yaml (reviewable, versionable; IO recipes are in
+``recipes/io/``). Recipes of older versions in ``recipes/<name>.yaml`` are still found (``legacy``) and ``migrate``
+moves them into ``recipes/rtl/``::
 
     name: hook_dft
     description: scan_mode to every gpc
@@ -47,14 +49,35 @@ class RecipeError(ValueError):
     pass
 
 
-def recipes_dir(project_file: Path) -> Path:
+def recipes_root(project_file: Path) -> Path:
     return Path(project_file).parent / "recipes"
 
 
+def recipes_dir(project_file: Path) -> Path:
+    """Design (RTL) recipes: recipes/rtl/ (IO recipes: recipes/io/)."""
+    return recipes_root(project_file) / "rtl"
+
+
+def legacy_dir(project_file: Path) -> Path:
+    """Where recipes were stored before recipes/rtl/: still read."""
+    return recipes_root(project_file)
+
+
 def _path(project_file: Path, name: str) -> Path:
+    """Where recipe NAME is saved (recipes/rtl/)."""
     if not NAME.match(name or ""):
         raise RecipeError("a recipe name uses letters, digits, _ . - (at most 64)")
     return recipes_dir(project_file) / f"{name}.yaml"
+
+
+def _existing(project_file: Path, name: str) -> Path:
+    """The file of recipe NAME: recipes/rtl/, else the older recipes/ (legacy)."""
+    p = _path(project_file, name)
+    if not p.is_file():
+        old = legacy_dir(project_file) / f"{name}.yaml"
+        if old.is_file():
+            return old
+    return p
 
 
 def _check_ops(ops: list[dict[str, Any]], where: str) -> None:
@@ -158,22 +181,25 @@ def is_path(name: str) -> bool:
 
 def _read(p: Path) -> dict[str, Any]:
     try:
-        data = yaml.safe_load(p.read_text("utf-8"))
+        text = p.read_text("utf-8")
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise RecipeError(f"{p.name}: invalid YAML: {exc}") from None
     except OSError as exc:
         raise RecipeError(f"{p}: {exc.strerror or exc}") from None
-    return {**validate(data, p.name), "file": p.as_posix()}
+    if isinstance(data, dict) and data.get("kind") == "io":
+        raise RecipeError(f"{p.name}: an IO recipe (kind: io): use it in IO Studio (socbuilder io recipe-run)")
+    return {**validate(data, p.name), "file": p.as_posix(), "text": text}
 
 
 def load(project_file: Path, name: str) -> dict[str, Any]:
     """Recipe NAME of this project, or the recipe file NAME when it is a path (``is_path``)."""
     if is_path(name):
         return load_file(name, project_file)
-    p = _path(project_file, name)
+    p = _existing(project_file, name)
     if not p.is_file():
         raise RecipeError(f"no recipe '{name}' ({p})")
-    return _read(p)
+    return {**_read(p), "legacy": p.parent.resolve() == legacy_dir(project_file).resolve()}
 
 
 def load_file(path: str | Path, project_file: Path | None = None) -> dict[str, Any]:
@@ -185,7 +211,8 @@ def load_file(path: str | Path, project_file: Path | None = None) -> dict[str, A
     if not p.is_file():
         raise RecipeError(f"no recipe file {p}")
     r = _read(p.resolve())
-    inside = project_file is not None and p.resolve().parent == recipes_dir(Path(project_file)).resolve()
+    inside = project_file is not None and p.resolve().parent in (recipes_dir(Path(project_file)).resolve(),
+                                                                 legacy_dir(Path(project_file)).resolve())
     return {**r, "external": not inside}
 
 
@@ -212,7 +239,7 @@ def import_file(project_file: Path, path: str | Path, overwrite: bool = False) -
     r = load_file(path, project_file)
     dst = _path(project_file, r["name"])
     if Path(r["file"]).resolve() == dst.resolve():
-        raise RecipeError(f"{dst.name} is already in this project's recipes/")
+        raise RecipeError(f"{dst.name} is already in this project's recipes/rtl/")
     if dst.exists() and not overwrite:
         raise RecipeError(f"recipe '{r['name']}' exists in this project (overwrite it explicitly)")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -251,20 +278,70 @@ def browse(path: str | Path) -> dict[str, Any]:
 
 
 def list_recipes(project_file: Path) -> list[dict[str, Any]]:
-    d = recipes_dir(project_file)
-    out = []
-    for p in sorted(d.glob("*.yaml")) if d.is_dir() else []:
-        try:
-            r = load(project_file, p.stem)
-            out.append({"name": r["name"], "description": r["description"], "steps": len(r["steps"]),
-                        "created": r["created"], "uses": r["uses"], "file": r["file"], "auto_apply": r["auto_apply"]})
-        except RecipeError as exc:
-            out.append({"name": p.stem, "error": str(exc), "file": p.as_posix()})
+    """Design recipes: recipes/rtl/*.yaml, then the older recipes/*.yaml not shadowed by one of recipes/rtl/
+    (``legacy``: see migrate)."""
+    out, seen = [], set()
+    for d, legacy in ((recipes_dir(project_file), False), (legacy_dir(project_file), True)):
+        for p in sorted(d.glob("*.yaml")) if d.is_dir() else []:
+            if p.stem in seen:
+                continue
+            seen.add(p.stem)
+            try:
+                r = {**_read(p)}
+                out.append({"name": r["name"], "description": r["description"], "steps": len(r["steps"]),
+                            "created": r["created"], "uses": r["uses"], "file": r["file"], "auto_apply": r["auto_apply"],
+                            "legacy": legacy})
+            except RecipeError as exc:
+                out.append({"name": p.stem, "error": str(exc), "file": p.as_posix(), "legacy": legacy})
     return out
 
 
+def migrate(project_file: Path) -> list[dict[str, str]]:
+    """Move the design recipes of recipes/*.yaml (older versions) into recipes/rtl/; a name already in recipes/rtl/
+    is left where it is (reported)."""
+    out = []
+    old = legacy_dir(project_file)
+    for p in sorted(old.glob("*.yaml")) if old.is_dir() else []:
+        try:
+            _read(p)
+        except RecipeError as exc:
+            out.append({"name": p.stem, "status": "skipped", "reason": str(exc)})
+            continue
+        dst = recipes_dir(project_file) / p.name
+        if dst.exists():
+            out.append({"name": p.stem, "status": "skipped", "reason": f"{dst.name} is already in recipes/rtl/"})
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        p.replace(dst)
+        out.append({"name": p.stem, "status": "moved", "file": dst.as_posix()})
+    return out
+
+
+def save_text(project_file: Path, name: str, text: str) -> dict[str, Any]:
+    """Replace recipe NAME's file by ``text`` (edited by hand: comments and layout kept as written). It must be a valid
+    recipe; a different ``name:`` renames it (refused when that recipe exists). Nothing is written when it is invalid."""
+    p = _existing(project_file, name)
+    if not p.is_file():
+        raise RecipeError(f"no recipe '{name}'")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RecipeError(f"invalid YAML: {exc}") from None
+    if isinstance(data, dict) and data.get("kind") == "io":
+        raise RecipeError("an IO recipe (kind: io) does not belong in recipes/rtl/")
+    r = validate(data, p.name)
+    dst = p if r["name"] == name else _path(project_file, r["name"])
+    if dst != p and _existing(project_file, r["name"]).is_file():
+        raise RecipeError(f"recipe '{r['name']}' exists: choose another name")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    if dst != p:
+        p.unlink()
+    return load(project_file, r["name"])
+
+
 def delete(project_file: Path, name: str) -> None:
-    p = _path(project_file, name)
+    p = _existing(project_file, name)
     if not p.is_file():
         raise RecipeError(f"no recipe '{name}'")
     p.unlink()

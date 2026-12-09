@@ -218,5 +218,5 @@ source files not found:
 ```
 
 Other files next to `project.yaml` that SoC Builder uses: `filelists/` (your `.f` files), `catalog/` (the project's IP
-catalog), `ip/` (IP copied in by Add IP; do not edit by hand), `recipes/` (saved change recipes), `io/` (IO Studio files),
+catalog), `ip/` (IP copied in by Add IP; do not edit by hand), `recipes/` (saved recipes: `rtl/` design changes, `io/` IO Studio), `io/` (IO Studio files),
 `waivers.yaml` (accepted findings) and `.socrtl/` (the design database).

@@ -265,15 +265,116 @@ def set_cell(state: dict[str, Any], port: str, column: str, value: str | None, r
     return row
 
 
-def fill_column(state: dict[str, Any], column: str, value: str, only_unresolved: bool = True) -> int:
-    """An explicit user action, e.g. '-' for every unresolved WLEN (never done implicitly)."""
+def fill_column(state: dict[str, Any], column: str, value: str, only_unresolved: bool = True,
+                tag: str | None = None) -> int:
+    """An explicit user action, e.g. '-' for every unresolved WLEN (never done implicitly). ``tag``: the id of the
+    recorded operation (see run_op) the cells come from."""
+    if column not in state["columns"] or column == "PORT":
+        raise StudioError(f"not a fillable column: {column}")
+    if value is None or str(value).strip() == "":
+        raise StudioError("a value is needed (use '-' explicitly for 'none')")
     n = 0
     for row in state["rows"]:
         c = row["cells"].get(column)
         if not only_unresolved or c is None or c["status"] in ("unresolved", "conflict"):
-            row["cells"][column] = _cell(value, "user", "ok", note="filled for the column")
+            row["cells"][column] = _tagged(_cell(value, "user", "ok", note="filled for the column"), tag)
             n += 1
     return n
+
+
+def _tagged(cell: dict[str, Any], tag: str | None) -> dict[str, Any]:
+    if tag:
+        cell["op"] = tag
+    return cell
+
+
+def select_ports(state: dict[str, Any], match: str | None, direction: str | None = None) -> list[str]:
+    """The records (PORT) whose port name matches the regular expression ``match`` (search) and, when given, whose
+    direction is ``direction``."""
+    try:
+        rx = re.compile(match or "")
+    except re.error as exc:
+        raise StudioError(f"regular expression: {exc}") from None
+    if direction and direction not in ("input", "output", "inout"):
+        raise StudioError("direction: input, output or inout")
+    out = []
+    for r in state["rows"]:
+        try:
+            name = F.PortSpec.parse(r["port"]).name
+        except F.IoFormatError:
+            continue
+        if rx.search(name) and (not direction or r.get("direction") == direction):
+            out.append(r["port"])
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ recorded operations
+# An operation chosen by a SELECTOR (a port regex, a direction, a whole column) rather than by a list of records is kept
+# in state["ops"]: an IO recipe stores it and replays it on the next delivery, so new / renamed ports that match get the
+# same treatment. Cells it sets carry its id (cell["op"]); a later edit of such a cell is an ordinary edit.
+OPS = {"bulk": ("columns", "template"), "reach": ("level",), "fill": ("column", "value")}
+
+
+def _op_key(op: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in op.items() if k not in ("id", "at")}
+
+
+def check_op(op: Any) -> dict[str, Any]:
+    if not isinstance(op, dict) or op.get("op") not in OPS:
+        raise StudioError(f"operation {op!r}: 'op' is one of {', '.join(OPS)}")
+    miss = [k for k in OPS[op["op"]] if op.get(k) in (None, "", [])]
+    if miss:
+        raise StudioError(f"operation {op['op']}: needs {', '.join(miss)}")
+    if op["op"] in ("bulk", "reach") and not op.get("match"):
+        raise StudioError(f"operation {op['op']}: needs 'match' (a port regex; '.' = every port)")
+    known = {"op", "id", "at", "match", "direction", "columns", "template", "only_empty", "level", "column", "value",
+             "only_unresolved"}
+    extra = set(op) - known
+    if extra:
+        raise StudioError(f"operation {op['op']}: unknown key(s) {sorted(extra)}")
+    return op
+
+
+def describe_op(op: dict[str, Any]) -> str:
+    sel = f"ports matching /{op.get('match')}/" + (f" ({op['direction']})" if op.get("direction") else "")
+    if op["op"] == "bulk":
+        return f"{', '.join(op['columns'])} := '{op['template']}' for {sel}" + (" (only empty cells)" if op.get("only_empty") else "")
+    if op["op"] == "reach":
+        return f"reach level {op['level']} for {sel}"
+    return f"{op['column']} := '{op['value']}' for " + ("every unresolved cell" if op.get("only_unresolved", True) else "every cell")
+
+
+def run_op(state: dict[str, Any], op: dict[str, Any], links: list[dict[str, Any]] | None = None,
+           record: bool = True) -> Any:
+    """Run an operation chosen by a selector (see OPS) and record it in state["ops"] (an identical earlier one is
+    replaced, keeping its id). Returns what the underlying action returns."""
+    op = check_op(dict(op))
+    key = _op_key(op)
+    ops = state.setdefault("ops", [])
+    old = next((o for o in ops if _op_key(o) == key), None)
+    if old is not None:
+        oid = old["id"]
+    else:
+        state["op_seq"] = int(state.get("op_seq") or 0) + 1
+        oid = f"op{state['op_seq']}"
+    if op["op"] in ("bulk", "reach") and not select_ports(state, op["match"], op.get("direction")):
+        raise StudioError(f"no port matches /{op['match']}/" + (f" ({op['direction']})" if op.get("direction") else ""))
+    if op["op"] == "bulk":
+        res = bulk_set(state, list(op["columns"]), op["template"], None, op["match"], bool(op.get("only_empty")),
+                       links, direction=op.get("direction"), tag=oid)
+    elif op["op"] == "reach":
+        res = set_reach(state, None, int(op["level"]), match=op["match"], direction=op.get("direction"), tag=oid)
+    else:
+        res = fill_column(state, op["column"], op["value"], bool(op.get("only_unresolved", True)), tag=oid)
+    if record:
+        if old is not None:
+            ops.remove(old)
+        ops.append({**key, "id": oid})
+    return res
+
+
+def op_needs_links(op: dict[str, Any]) -> bool:
+    return op.get("op") == "bulk" and any(f in str(op.get("template")) for f in ("{net}", "{parent_port}", "{top_pin}"))
 
 
 def accept_proposed(state: dict[str, Any], column: str | None = None) -> int:
@@ -1045,7 +1146,8 @@ def _fill_cols(state: dict[str, Any], base: list[str]) -> list[str]:
     return out
 
 
-def set_reach(state: dict[str, Any], ports: list[str], level: int) -> dict[str, Any]:
+def set_reach(state: dict[str, Any], ports: list[str] | None, level: int, match: str | None = None,
+              direction: str | None = None, tag: str | None = None) -> dict[str, Any]:
     """The signals ``ports`` reach IO level ``level`` (see reach_levels): UPTO / HIUPTO follow (your explicit decision,
     source user), HI* columns of boundaries they do not reach become '-', each IO boundary beyond HIHINET they reach
     becomes a TOP record per module instance. Returns the columns left for you to fill (``fill``)."""
@@ -1054,6 +1156,12 @@ def set_reach(state: dict[str, Any], ports: list[str], level: int) -> dict[str, 
         raise StudioError("the structure has no IO boundary")
     if not 1 <= level <= len(plan) + 1:
         raise StudioError(f"reach level: 1 .. {len(plan) + 1}")
+    if ports is None:
+        if not match:
+            raise StudioError("select the signals (ports) or give a regular expression")
+        ports = select_ports(state, match, direction)
+        if not ports:
+            raise StudioError(f"no port matches /{match}/" + (f" ({direction})" if direction else ""))
     want = set(ports)
     rows = [r for r in state["rows"] if r["port"] in want]
     if not rows:
@@ -1062,7 +1170,7 @@ def set_reach(state: dict[str, Any], ports: list[str], level: int) -> dict[str, 
 
     def put(row: dict[str, Any], col: str, val: str) -> None:
         if col in state["columns"]:
-            row["cells"][col] = _cell(val, "user", "ok", note=note)
+            row["cells"][col] = _tagged(_cell(val, "user", "ok", note=note), tag)
     keep = [h for h in state.get("handoff", []) if h["PORT"] not in want]
     new_h = []
     for row in rows:
@@ -1124,7 +1232,8 @@ _FIELD = re.compile(r"\{(\w+)\}")
 
 
 def bulk_set(state: dict[str, Any], columns: list[str], template: str, ports: list[str] | None = None,
-             match: str | None = None, only_empty: bool = False, links: list[dict[str, Any]] | None = None) -> int:
+             match: str | None = None, only_empty: bool = False, links: list[dict[str, Any]] | None = None,
+             direction: str | None = None, tag: str | None = None) -> int:
     """Set one or more columns of the selected records (``ports``, or every PORT whose name matches the regular
     expression ``match``) from ``template``: plain text, or fields {port} {name} {msb} {lsb} {width} {dir} {suffix}
     {inst} {copies} {net} {parent_port} {top_pin} and the regex groups {1} {2} ... An explicit user action (source
@@ -1142,11 +1251,15 @@ def bulk_set(state: dict[str, Any], columns: list[str], template: str, ports: li
         raise StudioError(f"regular expression: {exc}") from None
     if ports is None and rx is None:
         raise StudioError("select records (ports) or give a regular expression")
+    if direction and direction not in ("input", "output", "inout"):
+        raise StudioError("direction: input, output or inout")
     want = set(ports or [])
     lk = {x["port"]: x for x in links or []}
     n = 0
     for row in state["rows"]:
         if ports is not None and row["port"] not in want:
+            continue
+        if direction and row.get("direction") != direction:
             continue
         try:
             spec = F.PortSpec.parse(row["port"])
@@ -1180,7 +1293,7 @@ def bulk_set(state: dict[str, Any], columns: list[str], template: str, ports: li
             v = _FIELD.sub(sub, str(template)).strip()
             if not v or re.search(r"\s", v):
                 raise StudioError(f"{row['port']} {col}: '{v}' is empty or has spaces")
-            row["cells"][col] = _cell(v, "user", "ok", note=f"bulk: {template}")
+            row["cells"][col] = _tagged(_cell(v, "user", "ok", note=f"bulk: {template}"), tag)
             n += 1
     return n
 

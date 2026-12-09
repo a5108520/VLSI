@@ -21,7 +21,7 @@ def __getattr__(name: str):  # verify imports the compiler: load it lazily (proj
     if name in ("IPIssue", "compile_ip", "verify_manifest"):
         from . import verify
         return getattr(verify, name)
-    if name in ("scaffold_ip", "import_ip", "infer_manifest", "add_to_catalog"):
+    if name in ("scaffold_ip", "import_ip", "infer_manifest", "add_to_catalog", "preview_import", "create_ip"):
         from . import tools
         return getattr(tools, name)
     raise AttributeError(name)

@@ -7,6 +7,16 @@ from pathlib import Path
 _PKG = Path(__file__).resolve().parent.parent
 # name -> (title, file relative to the socrtl package)
 HELP = {
+    "gui-index": ("What's where in SoC Builder", "guides/GUI_INDEX.md"),
+    "gui-start": ("Getting started", "guides/GUI_START.md"),
+    "gui-explore": ("Exploring the design", "guides/GUI_EXPLORE.md"),
+    "gui-checks": ("Findings, checks and waivers", "guides/GUI_CHECKS.md"),
+    "gui-trace": ("Tracing connections", "guides/GUI_TRACE.md"),
+    "gui-edit": ("Editing the design", "guides/GUI_EDIT.md"),
+    "gui-history": ("Snapshots, history and comparing", "guides/GUI_HISTORY.md"),
+    "gui-export": ("Export and filelists", "guides/GUI_EXPORT.md"),
+    "gui-recipes": ("Recipes", "guides/GUI_RECIPES.md"),
+    "gui-remote": ("Working on a remote Linux server", "guides/GUI_REMOTE.md"),
     "project-yaml": ("project.yaml guide", "guides/PROJECT_YAML.md"),
     "io-studio": ("IO Studio guide", "iostudio/docs/IO_STUDIO_GUIDE.md"),
     "io-rulesets": ("IO Studio: writing rulesets", "iostudio/docs/RULESET_FORMAT.md"),

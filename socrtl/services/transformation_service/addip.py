@@ -149,6 +149,7 @@ def plan_add_ip(ctx: PlanContext, op: AddIP) -> None:
     items: list[tuple[str, str]] = []
     ties: dict[str, str] = {}
     missing: list[str] = []
+    left_open: list[str] = []
     expects: list[dict] = []
     driven_now = ctx.driven_pending
     for name, direction, width in ports:
@@ -162,6 +163,10 @@ def plan_add_ip(ctx: PlanContext, op: AddIP) -> None:
                               bool(_CONST.match(r.tie)), f"the manifest's tie value {r.tie!r} is not a constant")
                     ties[name] = r.tie
                     items.append((name, r.tie))
+                    continue
+                if op.leave_open:
+                    left_open.append(name)
+                    items.append((name, ""))
                     continue
                 missing.append(f"{name} ({r.kind if r else 'input'}{', optional: declares no tie' if r and r.optional else ''})")
                 continue
@@ -201,7 +206,8 @@ def plan_add_ip(ctx: PlanContext, op: AddIP) -> None:
         items.append((name, src.text))
     if missing:
         raise Reject(f"{m.key}: input(s) without a connection: {', '.join(missing)}. Connect them, "
-                     "or (for non-clock/reset inputs) add a `tie` constant to the IP manifest")
+                     "or (for non-clock/reset inputs) add a `tie` constant to the IP manifest, or leave them open "
+                     "(leave_open: connect them next)")
     for name, tie in ties.items():
         w = eval_width(pname[name][2], pvals)
         mm = re.match(r"^(\d+)'", tie)
@@ -294,13 +300,15 @@ def plan_add_ip(ctx: PlanContext, op: AddIP) -> None:
         "parameters": {k: str(v) for k, v in op.parameters.items()}, "connections": expects,
         "ties": ties, "definitions": defs, "files": [f"{dest}/{f}" for f in m.files] if created else [],
         "manifest": f"{dest}/ip.yaml" if registered_sources else None,
-        "inputs": [n for n, d, _ in ports if d == "input"]})
+        "inputs": [n for n, d, _ in ports if d == "input" and n not in left_open], "open": left_open})
     ctx.affected += [pinst.id, pdef.id]
     note = f"add {m.key} as {inst_path} ({len(created)} file(s) vendored under {dest})" if created else \
         f"add {m.key} as {inst_path} (module {m.module} already in the design)"
+    if left_open:
+        note += f"; left open (connect next): {', '.join(left_open)}"
     ctx.notes.append(note)
     ctx.report_extra.setdefault("ips_added", []).append({
         "ip": m.key, "instance": inst_path, "module": m.module, "files_created": created, "destination": dest,
         "connections": {n: t for n, t in items if t}, "tied_to_manifest_defaults": ties,
-        "unconnected_outputs": [n for n, t in items if not t],
+        "unconnected_outputs": [n for n, t in items if not t and n not in left_open], "open_inputs": left_open,
         "project_yaml": mrel, "parameters": dict(op.parameters)})

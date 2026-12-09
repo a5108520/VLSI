@@ -5,6 +5,43 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## Unreleased
 
+**Add IP without connections**: an IP can be added with nothing connected - inputs left empty are placed open (dashed,
+*open: connect later*, listed in the plan) to connect afterwards on the schematic, instead of being refused (`add_ip`
+operation field `leave_open: true`; a manifest `tie` still applies). Drag an IP from the catalog onto the schematic to
+place it in the module being viewed; the panel shows its parameters and connections.
+
+**Dark theme**: a new "midnight" palette - one blue-tinted family from the chrome to the canvas (deep navy chrome, lifted
+canvas and nodes, cool blue-grey text, azure accent, teal / amber / coral states) instead of grey on black.
+
+**Help**: every GUI feature now has an in-app guide (Help menu): *What's where* (every menu, panel and dock, linking to the
+guide for each), *Getting started*, *Exploring the design*, *Findings, checks and waivers*, *Tracing connections*, *Editing
+the design*, *Snapshots, history and comparing*, *Export and filelists*, *Recipes*, *Working on a remote Linux server*
+(`socrtl/guides/GUI_*.md`). The Help window has a guide picker and links between guides.
+
+**IO Virtual System** (new, *Design → IO Virtual System…*, `socbuilder io vsys`, `/api/io/vsys`): place several instances of
+any modules in a virtual hierarchy of your own (new levels with a kind: ordinary / repeated / layout / custom); the
+connections between them are kept from the real design. *Build IO* makes one IO Studio working state per module - its
+structure = its chain of virtual levels; reach, UPTO / HIUPTO, `-` / TOP records, NET / HINET / HIHINET (the RTL net name)
+from the lowest level that holds both ends of each connection, proposed for review. Signals meeting only instances outside
+the system: RTL net proposed, reach yours. Instances of one module in differently shaped chains are refused with the
+reason. Stored in `io/<name>.vsys.yaml`; the RTL is not changed.
+IO boundaries in a virtual system: the level holding an instance, and every layout / repeated level (solid; others
+dashed). Build IO saves the virtual system and can build one module at a time; IO Studio's *← Virtual system* goes back to
+it as you left it (also kept in the browser). Repeated copies can be typed with spaces or as `4:g`; a level name typed
+to equal another level's name no longer edits that other level.
+
+**Edit recipes**: *Edit* on a recipe's file (Recipes panel - design and IO recipes - and IO Studio → Recipe) edits the YAML
+in place; it is validated before it is written (an invalid recipe is refused, nothing changes), comments are kept, a new
+`name:` renames it. `PUT /api/recipes/{name}`, `PUT /api/io/recipes/{name}`, `socbuilder recipe edit NAME --from FILE`.
+
+**Recipes**: design recipes are saved in `recipes/rtl/` (IO recipes stay in `recipes/io/`); recipes of older versions in
+`recipes/*.yaml` are still read and listed (*recipes/* badge), *Move to recipes/rtl/* / `socbuilder recipe migrate` moves
+them. The Recipes panel lists every recipe of the folder - IO recipes too (*Preview in IO Studio…*). Every recipe view and
+the IO recipe preview show the recipe file as it is next to the description in words (`recipe show --text`,
+`io recipe-show --text`, `GET /api/io/recipes/{name}`). IO recipes replay regexes: a bulk set / a reach applied to every port a
+port regex (+ direction) selects, and a column fill, are recorded as `operations` and re-run by the regex on the next
+delivery (new matching ports included) instead of being frozen as per-cell values.
+
 **Editing VHDL**: add / remove port, add / remove / rename signal, connect / reconnect / disconnect (also in bulk, e.g. the
 copies of a `for generate`) now work on VHDL entities and port maps instead of being refused. The GHDL frontend exports source
 anchors from GHDL's extended locations and scanner tokens (port clause, port and signal declarations, the architecture's

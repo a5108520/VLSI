@@ -144,6 +144,9 @@ class AddIP(_Op):
     parameters: dict[str, int | str] = Field(default_factory=dict)
     connections: dict[str, str] = Field(default_factory=dict)
     destination: str | None = None
+    # inputs without a connection (and no manifest tie) are left open - to connect next, e.g. in the GUI - instead of
+    # refusing the plan; the report lists them and their 'undriven input' findings are expected
+    leave_open: bool = False
 
 
 class RemoveIP(_Op):

@@ -94,6 +94,23 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`api/${path}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    let detail = r.statusText;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* not json */ }
+    throw new ApiError(r.status, typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return r.json() as Promise<T>;
+}
+
+/** New IP wizard: files (none = an empty template), top module, identity, the edited ip.yaml, the catalog folder */
+export interface IpNewBody { files: string[]; module: string; name: string; version: string; vendor: string | null;
+  description: string; manifest_text: string | null; catalog: string | null }
+export interface IpNewInfo { text: string; key: string; name: string; version: string; module: string; files: string[];
+  ports: number; parameters: number; interfaces: string[]; required: number;
+  issues: { severity: string; code: string; message: string }[]; ok: boolean }
+
 export const api = {
   summary: () => get<Summary>("summary"),
   hierarchy: (root: string | undefined, depth: number) =>
@@ -118,6 +135,10 @@ export const api = {
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
   ipList: (search?: string) => get<{ ips: IpSummary[]; problems: { path: string; message: string }[] }>("ip", { search }),
   ipGet: (name: string, version?: string) => get<IpDetail>(`ip/${encodeURIComponent(name)}`, { version }),
+  ipNewContext: () => get<{ root: string; catalogs: string[]; default_catalog: string; modules: string[] }>("ip/new/context"),
+  ipNewModuleFiles: (module: string) => get<{ module: string; files: string[]; languages: string[] }>("ip/new/module-files", { module }),
+  ipNewPreview: (body: IpNewBody) => post<IpNewInfo>("ip/new/preview", body),
+  ipNew: (body: IpNewBody) => post<IpNewInfo & { dest: string; catalog: string; registered: boolean }>("ip/new", body),
   candidates: (port: string, q?: string) => get<CandidateList>("candidates", { port, limit: 15, q }),
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
   planOps: (operations: Record<string, unknown>[], accept_new_findings = false) =>
@@ -156,7 +177,11 @@ export const api = {
   path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
   paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
   history: () => get<any[]>("edit/history"),
-  recipes: () => get<{ dir: string; recipes: import("./components/Recipes").RecipeRow[] }>("recipes"),
+  recipes: () => get<{ dir: string; root: string; recipes: import("./components/Recipes").RecipeRow[]; io_dir: string;
+    io: import("./components/Recipes").IoRecipeRow[] }>("recipes"),
+  saveRecipeText: (name: string, text: string) => put<import("./components/Recipes").Recipe>(`recipes/${encodeURIComponent(name)}`, { text }),
+  ioSaveRecipeText: (name: string, text: string) => put<import("./components/Recipes").IoRecipeDetail>(`io/recipes/${encodeURIComponent(name)}`, { text }),
+  migrateRecipes: () => post<{ moved: { name: string; status: string; file?: string; reason?: string }[] }>("recipes/migrate", {}),
   recipe: (name: string) => get<import("./components/Recipes").Recipe>(`recipes/${encodeURIComponent(name)}`),
   saveRecipe: (body: { name: string; description?: string; plan_ids?: string[]; steps?: { title?: string; operations: unknown[] }[]; overwrite?: boolean }) =>
     post<{ name: string; file: string }>("recipes", body),
@@ -214,9 +239,10 @@ export const api = {
   ioStructure: (module: string) => get<IoStructure>("io/structure", { module }),
   ioSetStructure: (module: string, structure: any) => post<IoOut>("io/structure", { module, structure }),
   ioReach: (module: string) => get<IoReach>("io/reach", { module }),
-  ioSetReach: (module: string, ports: string[], level: number) => post<IoOut>("io/reach", { module, ports, level }),
+  ioSetReach: (module: string, ports: string[] | null, level: number, match?: string | null, direction?: string | null) =>
+    post<IoOut>("io/reach", { module, ports, level, match, direction }),
   ioLinks: (module: string) => get<IoLink[]>("io/links", { module }),
-  ioBulk: (b: { module: string; columns: string[]; template: string; ports?: string[] | null; match?: string | null; only_empty?: boolean }) =>
+  ioBulk: (b: { module: string; columns: string[]; template: string; ports?: string[] | null; match?: string | null; direction?: string | null; only_empty?: boolean }) =>
     post<IoOut>("io/bulk", b),
   ioColumns: (module: string, columns: string[]) => post<IoOut>("io/columns", { module, columns }),
   ioSetRulesets: (module: string, rulesets: any[], reapply = false) => post<IoOut>("io/rulesets", { module, rulesets, reapply }),
@@ -225,7 +251,24 @@ export const api = {
   ioExport: (b: { module: string; path?: string; overwrite?: boolean; dry_run?: boolean }) =>
     post<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean }>("io/export", b),
   ioHandoff: (module: string, format: "csv" | "md", path = "") => post<{ path: string; text: string }>("io/handoff", { module, format, path }),
+  ioInstances: (q: string) => get<{ path: string; module: string }[]>("io/instances", { q }),
+  vsysList: () => get<any[]>("io/vsys"),
+  vsysGet: (name: string) => get<any>(`io/vsys/${encodeURIComponent(name)}`),
+  vsysCheck: (spec: any) => post<any>("io/vsys/check", { spec }),
+  vsysSave: (spec: any, overwrite = false, rename_from: string | null = null) => post<any>("io/vsys", { spec, overwrite, rename_from }),
+  vsysDelete: async (name: string) => {
+    const r = await fetch(`api/io/vsys/${encodeURIComponent(name)}`, { method: "DELETE" });
+    if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).detail ?? r.statusText);
+    return r.json();
+  },
+  vsysDerive: (name: string, spec: any, b: { overwrite?: boolean; dry_run?: boolean; modules?: string[] }) => post<any>(`io/vsys/${encodeURIComponent(name || "_")}/derive`, { spec, ...b }),
   ioRecipes: () => get<{ dir: string; recipes: any[] }>("io/recipes"),
+  ioRecipe: (name: string) => get<import("./components/Recipes").IoRecipeDetail>(`io/recipes/${encodeURIComponent(name)}`),
+  ioDeleteRecipe: async (name: string) => {
+    const r = await fetch(`api/io/recipes/${encodeURIComponent(name)}`, { method: "DELETE" });
+    if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).detail ?? r.statusText);
+    return r.json();
+  },
   ioSaveRecipe: (module: string, name: string, description = "", overwrite = false) => post<{ path: string }>("io/recipes", { module, name, description, overwrite }),
   ioRunRecipe: (name: string, apply: boolean, instances?: string[]) =>
     post<IoOut & { items: any[]; counts: Record<string, number>; applied: boolean }>(`io/recipes/${encodeURIComponent(name)}/run`, { apply, instances }),

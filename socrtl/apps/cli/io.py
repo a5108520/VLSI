@@ -226,7 +226,7 @@ def fill_cmd(module: str, column: str, value: str,
 
     model, pf = _ctx(project, db)
     st = _state(model, pf, module)
-    n = S.fill_column(st, column, value, only_unresolved=not all_cells)
+    n = _errors(lambda: S.run_op(st, {"op": "fill", "column": column, "value": value, "only_unresolved": not all_cells}))
     IO.save_state(pf, st)
     typer.echo(f"{column}: {n} cell(s) set to {value}")
 
@@ -438,7 +438,10 @@ def reach_cmd(module: str,
             k = (real.get(F_name(p)) or {}).get("level", 1) if rtl else level
             groups.setdefault(int(k), []).append(p)
         for k, ps in sorted(groups.items()):
-            res = _errors(lambda: S.set_reach(st, ps, k))
+            if match and not ports and not rtl:   # a regex selection: recorded, an IO recipe replays it
+                res = _errors(lambda: S.run_op(st, {"op": "reach", "level": k, "match": match}))
+            else:
+                res = _errors(lambda: S.set_reach(st, ps, k))
             typer.echo(f"level {k}: {len(ps)} signal(s); fill: {' '.join(res['fill']) or '-'}"
                        + (f"; {res['top']} TOP record(s)" if res["top"] else ""))
         IO.save_state(pf, st)
@@ -481,8 +484,13 @@ def bulk_cmd(module: str,
     st = _state(model, pf, module)
     links = S.port_links(model, S.proto(st)) if any(f in template for f in ("{net}", "{parent_port}", "{top_pin}")) \
         else None
-    n = _errors(lambda: S.bulk_set(st, [c.strip() for c in columns.split(",")], template,
-                                   [p.strip() for p in ports.split(",")] if ports else None, match, only_empty, links))
+    cols = [c.strip() for c in columns.split(",")]
+    if match and not ports:      # a regex selection: recorded, an IO recipe replays it on the next delivery
+        n = _errors(lambda: S.run_op(st, {"op": "bulk", "columns": cols, "template": template, "match": match,
+                                          **({"only_empty": True} if only_empty else {})}, links))
+    else:
+        n = _errors(lambda: S.bulk_set(st, cols, template, [p.strip() for p in ports.split(",")] if ports else None,
+                                       match, only_empty, links))
     IO.save_state(pf, st)
     typer.echo(f"{n} cell(s) set")
 
@@ -591,6 +599,71 @@ def recipe_run_cmd(name: Annotated[str, typer.Argument(help="IO recipe name or a
         typer.echo(f"{pv['counts']['applied']} applied, {pv['counts']['same']} already so, {pv['counts']['stale']} stale")
     if not dry_run:
         typer.echo(f"state: {IO.save_state(pf, pv['state'])}")
+
+
+@io_app.command("vsys")
+def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (io/NAME.vsys.yaml); none: list them.")] = None,
+             save: Annotated[Path | None, typer.Option("--save", help="Check and store this YAML as io/<its name>.vsys.yaml.")] = None,
+             derive: Annotated[bool, typer.Option("--derive", help="Build one IO Studio state per module.")] = False,
+             dry_run: Annotated[bool, typer.Option("--dry-run", help="With --derive: only show what it would give.")] = False,
+             overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace existing files / working states.")] = False,
+             module: Annotated[list[str] | None, typer.Option("--module", help="With --derive: only this module (repeatable).")] = None,
+             project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Virtual systems: several instances in a virtual hierarchy of your own; --derive builds the .io state of each
+    module (structure = its virtual levels; reach / UPTO / HI* / NET from the connections between the instances)."""
+    import yaml as _yaml
+
+    from socrtl.iostudio import vsystem as V
+    from socrtl.services import io_service as IO
+
+    model, pf = _ctx(project, db)
+    if save is not None:
+        spec = _yaml.safe_load(save.read_text(encoding="utf-8"))
+        r = _errors(lambda: IO.save_vsys(model, pf, spec, overwrite))
+        typer.echo(f"saved {r['file']}")
+        name = r["name"]
+    if name is None:
+        for r in IO.list_vsys(pf):
+            typer.echo(f"{r['name']:<24} {r.get('members', '?'):>3} instance(s) {r.get('levels', '?'):>3} level(s)  "
+                       f"{r.get('error') or r.get('description', '')}")
+        return
+    spec = _errors(lambda: IO.load_vsys(pf, name))
+    if not derive:
+        try:
+            sm = V.summary(model, spec)
+        except V.VsysError as exc:
+            raise _fail(str(exc)) from exc
+        for m, c in sm["chains"].items():
+            typer.echo(f"{m}: {' < '.join(c)}")
+        for g in sm["modules"]:
+            typer.echo(f"module {g['module']}: {len(g['instances'])} instance(s)" + (f"  REFUSED: {g['error']}" if g["error"] else ""))
+        typer.echo(f"{len(sm['connections'])} connection(s) between the instances")
+        return
+    res = _errors(lambda: IO.derive_vsys(model, pf, spec, overwrite, dry_run, module or None))
+    for r in res["modules"]:
+        c = r.get("counts") or {}
+        typer.echo(f"{r['module']:<20} {r['status']:<10} " + (r.get("error") or
+                   f"{c.get('reach', 0)} reach set, {c.get('outside', 0)} outside only, {c.get('conflict', 0)} conflict(s)"))
+
+
+@io_app.command("recipe-show")
+def recipe_show_cmd(name: Annotated[str, typer.Argument(help="IO recipe name or a .yaml path.")],
+                    text: Annotated[bool, typer.Option("--text", help="Print the recipe file as it is.")] = False,
+                    project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """An IO recipe: its parts in words (operations replayed by regex, edits, ...); --text: the file as it is."""
+    from socrtl.services import io_service as IO
+
+    _, pf = _ctx(project, db)
+    d = _errors(lambda: IO.recipe_detail(pf, name))
+    if text:
+        typer.echo(d["text"].rstrip("\n"))
+        return
+    typer.echo(f"{d['name']} (module {d['module']}): {d['description']}  ({d['file']})")
+    typer.echo(f"rulesets: {', '.join(str(x) for x in d['rulesets']) or '-'}")
+    typer.echo(f"structure: {' / '.join(d['levels']) or '-'}")
+    for o in d["operations"]:
+        typer.echo(f"  replayed: {o['text']}")
+    typer.echo(f"{d['edits']} per-cell decision(s), {d['handoff']} TOP record(s)")
 
 
 @io_app.command("recipes")

@@ -1,13 +1,47 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { describe, type Op } from "./ChangeSet";
 
-/* Recipes: saved semantic change sets (recipes/*.yaml next to project.yaml), replayed on a new delivery of the design.
-   Each step is planned on the CURRENT design, validated in a temporary copy and applied only when it validates. */
+/* Recipes: every recipe of the project's recipes/ folder. Design (RTL) recipes: saved semantic change sets
+   (recipes/rtl/*.yaml), replayed on a new delivery of the design - each step is planned on the CURRENT design, validated
+   in a temporary copy and applied only when it validates. IO recipes (recipes/io/*.yaml): IO Studio decisions, previewed
+   and applied in IO Studio. Each recipe shows its steps in words AND the file as it is. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface RecipeRow { name: string; description?: string; steps?: number; uses?: string[]; error?: string; file: string; auto_apply?: boolean }
-export interface Recipe { name: string; description: string; variables: Record<string, any>; steps: { title: string; operations: Op[]; note?: string }[]; uses: string[]; file: string; auto_apply: boolean; external?: boolean }
+export interface RecipeRow { name: string; description?: string; steps?: number; uses?: string[]; error?: string; file: string; auto_apply?: boolean; legacy?: boolean }
+export interface Recipe { name: string; description: string; variables: Record<string, any>; steps: { title: string; operations: Op[]; note?: string }[]; uses: string[]; file: string; auto_apply: boolean; external?: boolean; text?: string; legacy?: boolean }
+export interface IoRecipeRow { name: string; module?: string; description?: string; edits?: number; operations?: number; file: string; path: string; error?: string }
+export interface IoRecipeDetail { name: string; kind: "io"; module: string; description: string; file: string; text: string; rulesets: any[]; columns: string[];
+  levels: string[]; operations: { op: string; text: string; match?: string; direction?: string }[]; edits: number; handoff: number; instances: string[] }
+
+/** The recipe file as it is (what is replayed), next to the description in words; ``onSave``: it can be edited here
+    (validated by the server before it is written; an invalid recipe is refused and nothing changes). */
+export function RecipeText({ text, file, open = true, onSave, readOnly }: { text?: string; file?: string; open?: boolean;
+  onSave?: (text: string) => Promise<unknown>; readOnly?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (text === undefined) return null;
+  const save = () => {
+    if (draft === null || !onSave) return;
+    setBusy(true); setErr(null);
+    onSave(draft).then(() => setDraft(null)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  return <details className="rc-text" open={open || draft !== null} data-testid="rc-text-box">
+    <summary className="small">Recipe file{file ? <> <code>{file.split(/[\\/]/).slice(-3).join("/")}</code></> : null}
+      <button className="small" style={{ marginLeft: 6 }} title="Copy the YAML" onClick={(e) => { e.preventDefault(); navigator.clipboard?.writeText(draft ?? text).catch(() => undefined); }}>copy</button>
+      {onSave && draft === null && <button className="small" data-testid="rc-edit" disabled={readOnly} style={{ marginLeft: 4 }}
+        title="Edit the recipe file here (checked before it is saved)" onClick={(e) => { e.preventDefault(); setDraft(text); setErr(null); }}>Edit</button>}</summary>
+    {draft === null ? <pre data-testid="rc-text">{text}</pre> : <>
+      <textarea className="rc-edit" data-testid="rc-edit-text" spellCheck={false} value={draft} rows={Math.min(30, Math.max(8, draft.split("\n").length + 1))}
+        onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }} />
+      <div className="xrow small">
+        <button className="primary" data-testid="rc-edit-save" disabled={busy || draft === text} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        <button data-testid="rc-edit-cancel" disabled={busy} onClick={() => { setDraft(null); setErr(null); }}>Cancel</button>
+        <span className="muted">Checked before it is written (Ctrl+S); a different <code>name:</code> renames the recipe.</span></div>
+      {err && <div className="err" data-testid="rc-edit-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}</>}
+  </details>;
+}
 export interface Browse { path: string; parent: string | null; dirs: { name: string; path: string }[]; files: { name: string; path: string; recipe?: string; steps?: number; description?: string; error?: string }[] }
 
 const RECENT = "socbuilder.recentRecipeFiles";
@@ -25,21 +59,29 @@ const STATUS_HELP: Record<string, string> = {
   ERROR: "could not be planned",
 };
 
-export function RecipesPanel({ onApplied, onLoadOps, readOnly }: { onApplied: () => void; onLoadOps: (ops: Op[]) => void; readOnly?: boolean }) {
+export function RecipesPanel({ onApplied, onLoadOps, readOnly, onIoStudio }: { onApplied: () => void; onLoadOps: (ops: Op[]) => void; readOnly?: boolean;
+  onIoStudio?: (instance: string, recipe: string) => void }) {
   const [rows, setRows] = useState<RecipeRow[]>([]);
+  const [ioRows, setIoRows] = useState<IoRecipeRow[]>([]);
+  const [ioOpen, setIoOpen] = useState<string | null>(null);
+  const [root, setRoot] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
   const [dir, setDir] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
   const [ext, setExt] = useState<string | null>(null);      // a recipe file opened from another folder
   const [err, setErr] = useState<string | null>(null);
-  const load = () => api.recipes().then((r) => { setRows(r.recipes); setDir(r.dir); }).catch((e) => setErr(e.message));
+  const load = () => api.recipes().then((r) => { setRows(r.recipes); setDir(r.dir); setRoot(r.root); setIoRows(r.io ?? []); }).catch((e) => setErr(e.message));
+  const legacy = rows.filter((r) => r.legacy).length;
+  const migrate = () => { setErr(null); api.migrateRecipes().then((x) => { setMsg(`${x.moved.filter((m) => m.status === "moved").length} recipe(s) moved to recipes/rtl/`
+    + x.moved.filter((m) => m.status !== "moved").map((m) => `; ${m.name}: ${m.reason}`).join("")); load(); }).catch((e) => setErr(e.message)); };
   useEffect(() => { load(); }, []);
   return (
     <div className="recipes" data-testid="recipes">
       <div className="muted small" style={{ padding: "4px 10px" }}>
         Saved change sets you can replay when a new version of the original design arrives. Each step is re-planned on the
-        current design, validated, and applied only if it validates. Files: <code>{dir || "recipes/"}</code></div>
+        current design, validated, and applied only if it validates. Folder: <code>{root || "recipes/"}</code> (design: <code>rtl/</code>, IO Studio: <code>io/</code>)</div>
       <div className="xrow" style={{ padding: "0 10px" }}>
         <button data-testid="rc-new" disabled={readOnly} onClick={() => setSaving((v) => !v)}>{saving ? "Cancel" : "+ New recipe from History…"}</button>
         <button data-testid="rc-open-file" title="Open a recipe .yaml from another folder (a team folder, another project)"
@@ -55,27 +97,44 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly }: { onApplied: ()
           onDeleted={() => setExt(null)} onImported={(n) => { setExt(null); load(); setOpen(n); }} />
       </div>}
       {err && <div className="err">{err}</div>}
-      {!rows.length && !saving && <div className="empty" data-testid="rc-empty">No recipe yet. Apply changes, then “New recipe from History…”, or
+      {msg && <div className="xnote ok small" data-testid="rc-msg">{msg}</div>}
+      <div className="xtable-title rc-group" data-testid="rc-group-rtl">Design recipes <span className="muted small">recipes/rtl/ · {rows.length}</span></div>
+      {legacy > 0 && <div className="xnote warn small" data-testid="rc-legacy">{legacy} recipe(s) are still in <code>recipes/</code> (older versions).
+        <button className="small" data-testid="rc-migrate" disabled={readOnly} onClick={migrate}>Move to recipes/rtl/</button></div>}
+      {!rows.length && !saving && <div className="empty" data-testid="rc-empty">No design recipe yet. Apply changes, then “New recipe from History…”, or
         “Save as recipe…” in the Change set.</div>}
       {rows.map((r) => (
         <div key={r.name} className={`card-row rc-row${open === r.name ? " sel" : ""}`} data-testid={`rc-${r.name}`}>
           <div onClick={() => setOpen(open === r.name ? null : r.name)} style={{ cursor: "pointer" }}>
             <span className="twisty">{open === r.name ? "▾" : "▸"}</span> <b>{r.name}</b>
             {r.auto_apply && <span className="rc-auto-badge" title="socbuilder recipe run applies it without --yes">auto-apply</span>}
+            {r.legacy && <span className="rc-auto-badge" title="in recipes/ (older versions): Move to recipes/rtl/">recipes/</span>}
             {r.error ? <span className="err small"> {r.error}</span> : <span className="muted small"> {r.steps} step{r.steps === 1 ? "" : "s"}{r.uses?.length ? ` · variables: ${r.uses.join(", ")}` : ""}</span>}
             {r.description && <div className="muted small">{r.description}</div>}
           </div>
           {open === r.name && !r.error && <RecipeDetail name={r.name} readOnly={readOnly} onApplied={onApplied} onLoadOps={onLoadOps}
-            onDeleted={() => { setOpen(null); load(); }} onChanged={load} />}
+            onDeleted={() => { setOpen(null); load(); }} onChanged={load} onRenamed={(n) => { load(); setOpen(n); }} />}
+        </div>))}
+      <div className="xtable-title rc-group" data-testid="rc-group-io">IO recipes <span className="muted small">recipes/io/ · {ioRows.length}</span></div>
+      {!ioRows.length && <div className="empty small" data-testid="rc-io-empty">No IO recipe yet: IO Studio → Recipe → Save.</div>}
+      {ioRows.map((r) => (
+        <div key={r.name} className={`card-row rc-row${ioOpen === r.name ? " sel" : ""}`} data-testid={`rc-io-${r.name}`}>
+          <div onClick={() => setIoOpen(ioOpen === r.name ? null : r.name)} style={{ cursor: "pointer" }}>
+            <span className="twisty">{ioOpen === r.name ? "▾" : "▸"}</span> <b>{r.name}</b> <span className="rc-auto-badge rc-io-badge">IO</span>
+            {r.error ? <span className="err small"> {r.error}</span> : <span className="muted small"> {r.module} · {r.edits} cell decision(s){r.operations ? ` · ${r.operations} by regex` : ""}</span>}
+            {r.description && <div className="muted small">{r.description}</div>}
+          </div>
+          {ioOpen === r.name && !r.error && <IoRecipeView name={r.name} readOnly={readOnly} onIoStudio={onIoStudio} onDeleted={() => { setIoOpen(null); load(); }}
+            onSaved={(n) => { load(); setIoOpen(n); }} />}
         </div>))}
     </div>
   );
 }
 
 /** One recipe: of this project (``name``) or a file anywhere (``path``). */
-function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDeleted, onChanged, onImported }:
+function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDeleted, onChanged, onImported, onRenamed }:
   { name?: string; path?: string; readOnly?: boolean; onApplied: () => void; onLoadOps: (ops: Op[]) => void; onDeleted: () => void;
-    onChanged?: () => void; onImported?: (name: string) => void }) {
+    onChanged?: () => void; onImported?: (name: string) => void; onRenamed?: (name: string) => void }) {
   const [r, setR] = useState<Recipe | null>(null);
   const [vars, setVars] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(1);
@@ -131,6 +190,8 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
             {got?.files?.length ? <div className="muted small">wrote {got.files.join(", ")}</div> : null}
           </li>);
       })}</ol>
+      <RecipeText text={r.text} file={r.file} readOnly={readOnly} onSave={path ? undefined : (t) => api.saveRecipeText(name, t).then((x) => {
+        setR(x); setRes(null); if (x.name !== name) onRenamed?.(x.name); else onChanged?.(); })} />
       {Object.keys(vars).length > 0 && <div className="rc-vars">
         <div className="xtable-title">Variables</div>
         {Object.keys(vars).map((k) => <label key={k} className="cs-f"><span>${"{"}{k}{"}"}</span>
@@ -167,12 +228,43 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
   );
 }
 
+/** An IO recipe in the sidebar: what it holds in words, the file as it is; preview / apply it in IO Studio. */
+function IoRecipeView({ name, readOnly, onIoStudio, onDeleted, onSaved }: { name: string; readOnly?: boolean; onIoStudio?: (instance: string, recipe: string) => void;
+  onDeleted: () => void; onSaved?: (name: string) => void }) {
+  const [d, setD] = useState<IoRecipeDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.ioRecipe(name).then(setD).catch((e) => setErr(e.message)); }, [name]);
+  if (err && !d) return <div className="err">{err}</div>;
+  if (!d) return <div className="muted">loading…</div>;
+  return <div className="rc-detail" data-testid="rc-io-detail">
+    <ul className="muted small rc-io-facts">
+      <li>module <code>{d.module}</code>{d.instances.length ? <> · instance(s) {d.instances.map((i) => <code key={i}>{i.split(".").pop()} </code>)}</> : null}</li>
+      {d.levels.length > 0 && <li>structure: {d.levels.join(" / ")}</li>}
+      <li>rulesets: {d.rulesets.map((r) => typeof r === "string" ? r : r.builtin ?? r.path ?? JSON.stringify(r)).join(", ") || "-"}</li>
+      <li>{d.columns.length} column(s), {d.edits} cell decision(s), {d.handoff} TOP record(s)</li>
+    </ul>
+    {d.operations.length > 0 && <><div className="xtable-title">Replayed by regex on the next delivery</div>
+      <ol className="rc-steps small" data-testid="rc-io-ops">{d.operations.map((o, i) => <li key={i}>{o.text}</li>)}</ol></>}
+    <RecipeText text={d.text} file={d.file} readOnly={readOnly} onSave={(t) => api.ioSaveRecipeText(name, t).then((x) => { setD(x); onSaved?.(x.name); })} />
+    <div className="xrow">
+      <button className="primary" data-testid="rc-io-open" disabled={!onIoStudio || !d.instances.length}
+        title={d.instances.length ? "Open IO Studio on this module, Recipe tab: preview, then apply" : "the recipe names no instance"}
+        onClick={() => onIoStudio?.(d.instances[0], d.name)}>Preview in IO Studio…</button>
+      <button className="danger" data-testid="rc-io-delete" disabled={readOnly} style={{ marginLeft: "auto" }}
+        onClick={() => { if (window.confirm(`Delete IO recipe ${name} (${d.file})?`)) api.ioDeleteRecipe(name).then(onDeleted).catch((e) => setErr(e.message)); }}>Delete</button>
+    </div>
+    {err && <div className="err">{err}</div>}
+  </div>;
+}
+
 /** Pick a recipe .yaml anywhere: type / paste its path, or browse folders (on the machine running SoC Builder). */
 function OpenRecipeFile({ start, onOpen }: { start: string; onOpen: (path: string) => void }) {
   const [typed, setTyped] = useState("");
   const [b, setB] = useState<Browse | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const go = (p: string) => { setErr(null); api.browseRecipes(p).then(setB).catch((e) => setErr(e.message)); };
+  const seq = useRef(0);       // only the latest browse is shown (a slow first listing must not replace the folder you typed)
+  const go = (p: string) => { setErr(null); const n = ++seq.current;
+    api.browseRecipes(p).then((x) => { if (n === seq.current) setB(x); }).catch((e) => { if (n === seq.current) setErr(e.message); }); };
   useEffect(() => { go(start); }, [start]);
   const open = (p: string) => {
     const v = p.trim().replace(/^"|"$/g, "");

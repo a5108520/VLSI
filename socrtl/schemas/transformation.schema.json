@@ -53,6 +53,11 @@
           "title": "Ip",
           "type": "string"
         },
+        "leave_open": {
+          "default": false,
+          "title": "Leave Open",
+          "type": "boolean"
+        },
         "operation": {
           "const": "add_ip",
           "default": "add_ip",

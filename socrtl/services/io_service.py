@@ -157,10 +157,16 @@ def _recipe_path(project_file: Path, name: str) -> Path:
 
 
 def capture(state: dict[str, Any], name: str, description: str = "") -> dict[str, Any]:
-    """The reusable decisions of a session: never RTL facts (ports, widths), which come from the design each time."""
+    """The reusable decisions of a session: never RTL facts (ports, widths), which come from the design each time.
+    ``operations``: the actions chosen by a selector (port regex / direction / whole column), replayed as such on the
+    next delivery; the cells they set are not repeated in ``edits`` (a later hand edit of such a cell is)."""
+    ops = [{k: v for k, v in o.items() if k not in ("id", "at")} for o in state.get("ops") or []]
+    live = {o["id"] for o in state.get("ops") or []}
     edits = []
     for r in state["rows"]:
         for col, c in r["cells"].items():
+            if c.get("op") in live:
+                continue
             if c["source"] == "user" and col != "PORT":
                 edits.append({"port": r["port"], "column": col, "value": c["value"], **({"reason": c["note"]} if c["note"] else {})})
     return {"name": name, "description": description, "module": state["module"], "kind": "io",
@@ -169,7 +175,7 @@ def capture(state: dict[str, Any], name: str, description: str = "") -> dict[str
             "suffixes": {i["path"]: i["suffix"] for i in state["instances"]},
             "real_instances": S._real_bases(state), "structure": S.structure(state),
             "aliases": state.get("aliases") or {},
-            "boundaries": state.get("boundaries", {}), "edits": edits,
+            "boundaries": state.get("boundaries", {}), **({"operations": ops} if ops else {}), "edits": edits,
             "handoff": [{k: h[k] for k in ("INSTANCE_PATH", "PORT", "IO_BOUNDARY", "TOP_ACTION_STATUS",
                                             "DESTINATION_NET", "DESTINATION_HIERARCHY") if k in h}
                         for h in state.get("handoff", []) if h.get("TOP_ACTION_STATUS") != "Pending"]}
@@ -195,7 +201,15 @@ def validate_recipe(r: Any) -> dict[str, Any]:
         if not isinstance(e, dict) or not {"port", "column"} <= set(e):
             raise IoServiceError(f"IO recipe edit {e}: needs port, column, value")
     known = {"name", "description", "module", "kind", "created", "rulesets", "columns", "suffixes", "boundaries", "edits",
-             "handoff", "structure", "aliases", "real_instances"}
+             "handoff", "structure", "aliases", "real_instances", "operations"}
+    ops = r.get("operations") or []
+    if not isinstance(ops, list):
+        raise IoServiceError("IO recipe: 'operations' is a list")
+    for o in ops:
+        try:
+            S.check_op(o)
+        except S.StudioError as exc:
+            raise IoServiceError(f"IO recipe: {exc}") from None
     if r.get("structure") is not None and not isinstance(r["structure"], dict):
         raise IoServiceError("IO recipe: 'structure' is a mapping (mode, levels, module_names)")
     extra = set(r) - known
@@ -204,16 +218,35 @@ def validate_recipe(r: Any) -> dict[str, Any]:
     return r
 
 
-def load_recipe(project_file: Path, name_or_path: str) -> dict[str, Any]:
+def _recipe_file(project_file: Path, name_or_path: str) -> Path:
     p = Path(name_or_path)
     if not (p.suffix in (".yaml", ".yml") and (p.is_absolute() or "/" in name_or_path or "\\" in name_or_path)):
         p = _recipe_path(project_file, name_or_path)
     if not p.is_file():
         raise IoServiceError(f"no IO recipe {name_or_path}")
+    return p
+
+
+def load_recipe(project_file: Path, name_or_path: str) -> dict[str, Any]:
+    p = _recipe_file(project_file, name_or_path)
     try:
         return validate_recipe(yaml.safe_load(p.read_text(encoding="utf-8")))
     except yaml.YAMLError as exc:
         raise IoServiceError(f"{p.name}: {exc}") from None
+
+
+def recipe_detail(project_file: Path, name_or_path: str) -> dict[str, Any]:
+    """An IO recipe for review: the file as it is (``text``), the recipe, and its parts in words."""
+    p = _recipe_file(project_file, name_or_path)
+    text = p.read_text(encoding="utf-8")
+    r = load_recipe(project_file, name_or_path)
+    st = r.get("structure") or {}
+    return {"name": r["name"], "kind": "io", "module": r["module"], "description": r.get("description", ""),
+            "file": p.as_posix(), "text": text, "rulesets": r.get("rulesets") or [], "columns": r["columns"],
+            "levels": [f"{lv.get('name')} ({lv.get('kind')})" for lv in st.get("levels") or [] if isinstance(lv, dict)],
+            "operations": [{**o, "text": S.describe_op(o)} for o in r.get("operations") or []],
+            "edits": len(r["edits"]), "suffixes": r.get("suffixes") or {}, "handoff": len(r.get("handoff") or []),
+            "instances": list(r.get("real_instances") or dict.fromkeys(p.split("@")[0] for p in r.get("suffixes") or {}))}
 
 
 def list_recipes(project_file: Path) -> list[dict[str, Any]]:
@@ -222,10 +255,30 @@ def list_recipes(project_file: Path) -> list[dict[str, Any]]:
         try:
             r = validate_recipe(yaml.safe_load(p.read_text(encoding="utf-8")))
             out.append({"name": r["name"], "module": r["module"], "description": r.get("description", ""),
-                        "edits": len(r["edits"]), "file": p.name})
+                        "edits": len(r["edits"]), "operations": len(r.get("operations") or []), "file": p.name,
+                        "path": p.as_posix()})
         except Exception as exc:  # noqa: BLE001
-            out.append({"name": p.stem, "file": p.name, "error": str(exc)})
+            out.append({"name": p.stem, "file": p.name, "path": p.as_posix(), "error": str(exc)})
     return out
+
+
+def save_recipe_text(project_file: Path, name: str, text: str) -> dict[str, Any]:
+    """Replace IO recipe NAME's file by ``text`` (edited by hand, kept as written). It must be a valid IO recipe; a
+    different ``name:`` renames it (refused when that recipe exists). Nothing is written when it is invalid."""
+    p = _recipe_path(project_file, name)
+    if not p.is_file():
+        raise IoServiceError(f"no IO recipe {name}")
+    try:
+        r = validate_recipe(yaml.safe_load(text))
+    except yaml.YAMLError as exc:
+        raise IoServiceError(f"invalid YAML: {exc}") from None
+    dst = _recipe_path(project_file, r["name"])
+    if dst != p and dst.exists():
+        raise IoServiceError(f"IO recipe {r['name']} exists: choose another name")
+    dst.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    if dst != p:
+        p.unlink()
+    return recipe_detail(project_file, r["name"])
 
 
 def delete_recipe(project_file: Path, name: str) -> bool:
@@ -299,6 +352,25 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
         except S.StudioError as exc:
             items.append({"kind": "structure", "status": "stale", "target": "structure", "message": str(exc)})
     S.apply_rules(st)
+    st["ops"] = []
+    links = None
+    for op in recipe.get("operations") or []:
+        what = S.describe_op(op)
+        try:
+            if S.op_needs_links(op) and links is None:
+                links = S.port_links(model, S.proto(st))
+            res = S.run_op(st, op, links)
+        except S.StudioError as exc:
+            items.append({"kind": "operation", "status": "stale", "target": what, "message": str(exc)})
+            continue
+        n = res if isinstance(res, int) else res.get("set", 0) if isinstance(res, dict) else 0
+        if not n:
+            items.append({"kind": "operation", "status": "same", "target": what, "message": "nothing left to fill"})
+            continue
+        hit = S.select_ports(st, op["match"], op.get("direction")) if op.get("match") else []
+        items.append({"kind": "operation", "status": "applied", "target": what,
+                      "message": f"{n} {'signal(s)' if op['op'] == 'reach' else 'cell(s)'}"
+                                 + (f": {', '.join(hit[:6])}{' ...' if len(hit) > 6 else ''}" if hit else "")})
     ports = {r["port"] for r in st["rows"]}
     names = {}
     for r in st["rows"]:
@@ -336,6 +408,107 @@ def preview_recipe(model: Any, recipe: dict[str, Any], instances: list[str] | No
     st["handoff"] = S._merge_handoff([dict(h) for h in recipe.get("handoff", [])], st.get("handoff", []))
     return {"state": st, "items": items,
             "counts": {k: sum(1 for i in items if i["status"] == k) for k in ("applied", "same", "stale")}}
+
+
+# ------------------------------------------------------------------------------------------------ virtual systems
+def vsys_path(project_file: Path, name: str) -> Path:
+    if not NAME.match(name or ""):
+        raise IoServiceError("a virtual system name uses letters, digits, _ . - (at most 64)")
+    return io_dir(project_file) / f"{name}.vsys.yaml"
+
+
+def list_vsys(project_file: Path) -> list[dict[str, Any]]:
+    out = []
+    for p in sorted(io_dir(project_file).glob("*.vsys.yaml")):
+        try:
+            d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            n = 0
+            todo = [d.get("root") or {}]
+            levels = 0
+            while todo:
+                x = todo.pop()
+                levels += 1
+                n += len(x.get("members") or [])
+                todo += x.get("children") or []
+            out.append({"name": d.get("name") or p.name[:-10], "description": d.get("description", ""), "members": n,
+                        "levels": levels, "file": p.name, "saved": d.get("saved", "")})
+        except Exception as exc:  # noqa: BLE001 - listed with its error
+            out.append({"name": p.name[:-10], "file": p.name, "error": str(exc)})
+    return out
+
+
+def load_vsys(project_file: Path, name: str) -> dict[str, Any]:
+    p = vsys_path(project_file, name)
+    if not p.is_file():
+        raise IoServiceError(f"no virtual system {name} ({p.name})")
+    try:
+        d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise IoServiceError(f"{p.name}: {exc}") from None
+    return d if isinstance(d, dict) else {}
+
+
+def save_vsys(model: Any, project_file: Path, spec: dict[str, Any], overwrite: bool = False,
+              rename_from: str | None = None) -> dict[str, Any]:
+    """Check and store a virtual system (io/<name>.vsys.yaml)."""
+    from socrtl.iostudio import vsystem as V
+
+    try:
+        s = V.check(model, spec)
+    except V.VsysError as exc:
+        raise IoServiceError(str(exc)) from None
+    p = vsys_path(project_file, s["name"])
+    if p.exists() and not overwrite and rename_from != s["name"]:
+        raise IoServiceError(f"virtual system {s['name']} exists (overwrite to replace it)")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    body = {**s, "saved": _dt.datetime.now().isoformat(timespec="seconds")}
+    p.write_text("# SoC Builder virtual system: instances in a virtual hierarchy -> one .io per module (IO Studio)\n"
+                 + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+    if rename_from and rename_from != s["name"]:
+        old = vsys_path(project_file, rename_from)
+        if old.is_file():
+            old.unlink()
+    return {**body, "file": p.as_posix()}
+
+
+def delete_vsys(project_file: Path, name: str) -> bool:
+    p = vsys_path(project_file, name)
+    if p.is_file():
+        p.unlink()
+        return True
+    return False
+
+
+def derive_vsys(model: Any, project_file: Path, spec: dict[str, Any], overwrite: bool = False,
+                dry_run: bool = False, modules: list[str] | None = None) -> dict[str, Any]:
+    """Build each module's IO Studio state from the virtual system; saved as the module's working state unless
+    ``dry_run``. A module that already has a working state is not replaced without ``overwrite`` (reported)."""
+    from socrtl.iostudio import vsystem as V
+
+    try:
+        d = V.derive(model, spec, modules)
+    except V.VsysError as exc:
+        raise IoServiceError(str(exc)) from None
+    rows = []
+    for x in d["modules"]:
+        r = {k: x[k] for k in ("module", "instances") if k in x}
+        if "error" in x:
+            rows.append({**r, "status": "refused", "error": x["error"]})
+            continue
+        st = x["state"]
+        r.update(counts=x["counts"], notes=x["notes"], summary=S.summary(st),
+                 instance_names=list(st["vsys"]["real"]), levels=[lv["name"] for lv in S.structure(st)["levels"]])
+        exists = state_path(project_file, x["module"]).is_file()
+        if dry_run:
+            r["status"] = "preview" + (" (has a working state)" if exists else "")
+        elif exists and not overwrite:
+            r["status"] = "kept"
+            r["error"] = f"{x['module']} already has a working state in IO Studio: confirm to replace it"
+        else:
+            save_state(project_file, st)
+            r["status"] = "written"
+        rows.append(r)
+    return {"name": d["spec"]["name"], "modules": rows, "connections": d["connections"]}
 
 
 def ruleset_info(state: dict[str, Any]) -> list[dict[str, Any]]:

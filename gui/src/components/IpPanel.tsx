@@ -1,46 +1,116 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { api, type IpNewInfo } from "../api";
 import type { IpDetail, IpSummary } from "../types";
 import { PlanView, usePlan } from "./ConnectPanel";
+
+/** drag type of an IP catalog row (dropped onto the schematic) */
+export const IP_DRAG = "application/x-socbuilder-ip";
+
+export interface IpDrop { name: string; version: string; parent: string; seq: number }
 
 interface Props {
   scope: string;          // the module being viewed: the default place for a new instance
   onApplied: () => void;
+  drop?: IpDrop | null;   // an IP dropped onto the schematic: open it, placed in `parent`
 }
 
-/** IP catalog: browse, inspect the manifest, and add an IP to the design (a reviewed, validated plan). */
-export function IpPanel({ scope, onApplied }: Props) {
+/** IP catalog (left dock): browse and search; an IP opens in a large dialog (manifest, parameters, connections, plan);
+ *  "New IP…" makes an IP that is not in any catalog yet. */
+export function IpPanel({ scope, onApplied, drop }: Props) {
   const [q, setQ] = useState("");
   const [qLive, setQLive] = useState("");
   const [rows, setRows] = useState<IpSummary[] | null>(null);
   const [problems, setProblems] = useState<{ path: string; message: string }[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const [sel, setSel] = useState<IpSummary | null>(null);
-  const [detail, setDetail] = useState<IpDetail | null>(null);
-  const [parent, setParent] = useState(scope);
-  const [inst, setInst] = useState("");
-  const [params, setParams] = useState<Record<string, string>>({});
-  const [conns, setConns] = useState<Record<string, string>>({});
-  const P = usePlan(onApplied);
+  const [open, setOpen] = useState<{ ip: IpSummary; parent: string; seq: number } | null>(null);
+  const [wizard, setWizard] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => { const t = setTimeout(() => setQLive(q), 250); return () => clearTimeout(t); }, [q]);
   useEffect(() => {
     api.ipList(qLive || undefined).then((r) => { setRows(r.ips); setProblems(r.problems); setErr(null); })
       .catch((e) => setErr(e.message));
-  }, [qLive]);
-  useEffect(() => { setParent(scope); }, [scope]);
+  }, [qLive, reload]);
+  useEffect(() => {
+    if (!drop) return;
+    const r = rows?.find((x) => x.name === drop.name && x.version === drop.version);
+    setOpen({ ip: r ?? ({ name: drop.name, version: drop.version } as IpSummary), parent: drop.parent, seq: drop.seq });
+  }, [drop?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const choose = (r: IpSummary) => {
-    setSel(r); setDetail(null); P.reset(); setConns({}); setParams({});
-    setInst(`u_${r.name}`);
-    api.ipGet(r.name, r.version).then(setDetail).catch((e) => setErr(e.message));
-  };
+  if (err) return <div className="err" data-testid="ip-error">{err}</div>;
+  return (
+    <div className="ip-list" data-testid="ip-panel">
+      <div className="search-row">
+        <input data-testid="ip-search" placeholder="search the IP catalog (name, module, protocol, vendor)…" value={q}
+               onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="xrow small ip-list-bar">
+        <span className="muted">{rows?.length ?? 0} IP(s)</span><span className="grow" />
+        <button data-testid="ip-new" title="Make an IP that is not in the catalog yet: from a module of this design, from RTL files, or an empty template"
+                onClick={() => setWizard(true)}>＋ New IP…</button>
+      </div>
+      <div className="muted small">Click an IP to open it, or drag it onto the schematic.</div>
+      {problems.length > 0 && (
+        <div className="warnbox" data-testid="ip-problems">
+          {problems.length} manifest(s) could not be loaded: {problems.map((p) => p.path.split(/[\\/]/).slice(-2).join("/")).join(", ")}
+        </div>
+      )}
+      {rows && rows.length === 0 && (
+        <div className="empty">No IP found. Make one with <b>＋ New IP…</b>, add catalogs to project.yaml
+          (<code>ip: {"{"}catalogs: [...]{"}"}</code>), or start <code>socbuilder serve --catalog DIR</code>.</div>
+      )}
+      <table className="grid ip-rows">
+        <thead><tr><th>IP</th><th>Version</th><th>Description</th></tr></thead>
+        <tbody>
+          {(rows ?? []).map((r, i) => (
+            <tr key={`${r.name}@${r.version}`} className={open?.ip.name === r.name && open.ip.version === r.version ? "sel" : ""}
+                data-testid={`ip-row-${i}`} onClick={() => setOpen({ ip: r, parent: scope, seq: Date.now() })} draggable
+                title={`${r.name} ${r.version} · module ${r.module}${r.interfaces?.length ? ` · ${r.interfaces.join(", ")}` : ""}\n${r.description}\nClick: open · drag onto the schematic: place it there`}
+                onDragStart={(e) => { e.dataTransfer.setData(IP_DRAG, JSON.stringify({ name: r.name, version: r.version })); e.dataTransfer.effectAllowed = "copy"; }}>
+              <td><b>{r.name}</b></td><td>{r.version}</td><td className="muted ellip">{r.description}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {open && <IpAddDialog key={open.seq} ip={open.ip} parent0={open.parent} onApplied={onApplied} onClose={() => setOpen(null)} />}
+      {wizard && <NewIpWizard onClose={() => setWizard(false)} onApplied={onApplied}
+                              onCreated={() => setReload((n) => n + 1)}
+                              onOpen={(name, version) => { setWizard(false); setOpen({ ip: { name, version } as IpSummary, parent: scope, seq: Date.now() }); }} />}
+    </div>
+  );
+}
+
+// =====================================================================================================
+/** One IP, large: manifest, where to add it, parameters, connections (all optional: empty inputs are left open), plan. */
+function IpAddDialog({ ip, parent0, onApplied, onClose }: { ip: IpSummary; parent0: string; onApplied: () => void; onClose: () => void }) {
+  const [detail, setDetail] = useState<IpDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [version, setVersion] = useState(ip.version);
+  const [parent, setParent] = useState(parent0);
+  const [inst, setInst] = useState(`u_${ip.name}`);
+  const [params, setParams] = useState<Record<string, string>>({});
+  const [conns, setConns] = useState<Record<string, string>>({});
+  const P = usePlan(onApplied);
+
+  useEffect(() => {
+    setDetail(null); P.reset();
+    api.ipGet(ip.name, version).then((d) => { setDetail(d); setErr(null); }).catch((e) => setErr(e.message));
+  }, [ip.name, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
 
   const m = detail?.manifest;
   const req = useMemo(() => new Map((m?.required_connections ?? []).map((r) => [r.port, r])), [m]);
+  const needs = (p: { name: string; direction: string }) => {
+    const r = req.get(p.name);
+    return p.direction === "input" && !(r?.optional) && !(r?.tie && r.kind !== "clock" && r.kind !== "reset");
+  };
+  const openIns = (m?.ports ?? []).filter((p) => needs(p) && !(conns[p.name] ?? "").trim()).map((p) => p.name);
 
   const ops = () => {
-    if (!sel || !m) return [];
+    if (!m) return [];
     const parameters: Record<string, number | string> = {};
     for (const [k, v] of Object.entries(params)) {
       if (v.trim() === "") continue;
@@ -48,88 +118,201 @@ export function IpPanel({ scope, onApplied }: Props) {
     }
     const connections: Record<string, string> = {};
     for (const [k, v] of Object.entries(conns)) if (v.trim()) connections[k] = v.trim();
-    return [{ operation: "add_ip", ip: sel.name, version: sel.version, parent, instance_name: inst.trim(), parameters, connections }];
+    // inputs left empty are placed open (connect them next, e.g. pin to pin on the schematic) instead of refused
+    return [{ operation: "add_ip", ip: m.ip.name, version: m.ip.version, parent, instance_name: inst.trim(), parameters, connections, leave_open: true }];
   };
 
-  if (err) return <div className="err" data-testid="ip-error">{err}</div>;
   return (
-    <div className="connect ip" data-testid="ip-panel">
-      <div className="connect-cands">
-        <div className="search-row">
-          <input data-testid="ip-search" placeholder="search the IP catalog (name, module, protocol, vendor)…" value={q}
-                 onChange={(e) => setQ(e.target.value)} />
-          <span className="muted">{rows?.length ?? 0} IP(s)</span>
-        </div>
-        {problems.length > 0 && (
-          <div className="warnbox" data-testid="ip-problems">
-            {problems.length} manifest(s) could not be loaded: {problems.map((p) => p.path.split(/[\\/]/).slice(-2).join("/")).join(", ")}
+    <div className="xmodal-bg" onClick={onClose}>
+      <div className="xmodal dlg wide ip-dlg" role="dialog" data-testid="ip-detail" onClick={(e) => e.stopPropagation()}>
+        <div className="dlg-head"><h4>{ip.name} <span className="muted">{version}</span></h4>
+          <button data-testid="ip-dlg-close" title="Close (Esc)" onClick={onClose}>✕</button></div>
+        {err && <div className="err" data-testid="ip-error">{err}</div>}
+        {!m && !err && <div className="empty">loading…</div>}
+        {m && (<>
+          <div className="muted dlg-sub">module <code>{m.module}</code>{m.ip.description ? ` · ${m.ip.description}` : ""}
+            {detail && detail.versions.length > 1 && <> · version <select data-testid="ip-version" value={version} onChange={(e) => setVersion(e.target.value)}>
+              {detail.versions.map((v) => <option key={v}>{v}</option>)}</select></>}</div>
+          <h5>Place</h5>
+          <div className="form ip-form">
+            <label>add to <input data-testid="ip-parent" value={parent} onChange={(e) => setParent(e.target.value)} /></label>
+            <label>instance name <input data-testid="ip-inst" value={inst} onChange={(e) => setInst(e.target.value)} /></label>
           </div>
-        )}
-        {rows && rows.length === 0 && (
-          <div className="empty">No IP found. Add catalogs to project.yaml (<code>ip: {"{"}catalogs: [...]{"}"}</code>), start
-            <code> socbuilder serve --catalog DIR</code>, or create one with <code>socbuilder ip import</code>.</div>
-        )}
-        <table className="grid">
-          <thead><tr><th>IP</th><th>Version</th><th>Module</th><th>Interfaces</th><th>Description</th></tr></thead>
-          <tbody>
-            {(rows ?? []).map((r, i) => (
-              <tr key={`${r.name}@${r.version}`} className={sel?.name === r.name && sel.version === r.version ? "sel" : ""}
-                  data-testid={`ip-row-${i}`} onClick={() => choose(r)}>
-                <td><b>{r.name}</b></td><td>{r.version}</td><td><code>{r.module}</code></td>
-                <td>{r.interfaces.join(", ") || "-"}</td><td className="muted">{r.description}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="connect-plan">
-        {!sel && <div className="empty">Choose an IP to see its ports and add it to <b>{scope}</b>.</div>}
-        {sel && !m && <div className="empty">loading…</div>}
-        {sel && m && (
-          <div data-testid="ip-detail">
-            <div><b>{m.ip.name} {m.ip.version}</b> <span className="muted">module {m.module}
-              {detail && detail.versions.length > 1 ? ` · versions ${detail.versions.join(", ")}` : ""}</span></div>
-            <div className="form">
-              <label>add to <input data-testid="ip-parent" value={parent} onChange={(e) => setParent(e.target.value)} /></label>
-              <label>instance name <input data-testid="ip-inst" value={inst} onChange={(e) => setInst(e.target.value)} /></label>
-            </div>
-            {m.parameters.length > 0 && (
-              <div className="form" data-testid="ip-params">
-                {m.parameters.map((p) => (
-                  <label key={p.name} title={p.description}>{p.name}
-                    <input data-testid={`ip-param-${p.name}`} style={{ width: 70 }} value={params[p.name] ?? ""}
-                           placeholder={String(p.default ?? "")} onChange={(e) => setParams({ ...params, [p.name]: e.target.value })} />
-                    {p.min != null || p.max != null ? <span className="muted"> [{p.min ?? ""}..{p.max ?? ""}]</span> : null}
-                  </label>
-                ))}
-              </div>
-            )}
-            <table className="grid ipports">
-              <thead><tr><th>Port</th><th>Dir</th><th>Bits</th><th>Role</th><th>Connect to (signal of {parent.split(".").pop()}, bit-select or constant)</th></tr></thead>
-              <tbody>
-                {m.ports.map((p) => {
-                  const r = req.get(p.name);
-                  const need = p.direction === "input" && !(r?.optional) && !(r?.tie && r.kind !== "clock" && r.kind !== "reset");
-                  return (
-                    <tr key={p.name} data-testid={`ip-port-${p.name}`}>
-                      <td><code>{p.name}</code></td><td>{p.direction}</td><td>{String(p.width)}</td>
-                      <td className="muted">{p.role ?? ""}{r ? (r.optional ? " · optional" : " · required") : ""}{r?.tie ? ` · tie ${r.tie}` : ""}</td>
-                      <td><input data-testid={`ip-conn-${p.name}`} className={need && !conns[p.name] ? "needed" : ""} value={conns[p.name] ?? ""}
-                                 placeholder={need ? "required" : p.direction === "output" ? "(optional net to drive)" : r?.tie ? `default ${r.tie}` : ""}
-                                 onChange={(e) => setConns({ ...conns, [p.name]: e.target.value })} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+          {m.parameters.length > 0 && (<>
+            <h5>Parameters <small className="muted">(empty = the default)</small></h5>
+            <table className="grid ipparams" data-testid="ip-params">
+              <thead><tr><th>Parameter</th><th>Value</th><th>Default</th><th>Range</th><th>Description</th></tr></thead>
+              <tbody>{m.parameters.map((p) => (
+                <tr key={p.name}><td><code>{p.name}</code></td>
+                  <td><input data-testid={`ip-param-${p.name}`} value={params[p.name] ?? ""} placeholder={String(p.default ?? "")}
+                             onChange={(e) => setParams({ ...params, [p.name]: e.target.value })} /></td>
+                  <td className="muted">{String(p.default ?? "")}</td>
+                  <td className="muted">{p.min != null || p.max != null ? `${p.min ?? ""}..${p.max ?? ""}` : ""}</td>
+                  <td className="muted">{p.description}</td></tr>))}</tbody>
             </table>
+          </>)}
+          <h5>Ports <small className="muted">connect to a signal of {parent.split(".").pop()}, a bit-select or a constant - or leave empty and connect later</small></h5>
+          <table className="grid ipports">
+            <thead><tr><th>Port</th><th>Dir</th><th>Bits</th><th>Role</th><th>Connect to</th></tr></thead>
+            <tbody>
+              {m.ports.map((p) => {
+                const r = req.get(p.name);
+                const need = needs(p);
+                return (
+                  <tr key={p.name} data-testid={`ip-port-${p.name}`}>
+                    <td><code>{p.name}</code></td><td>{p.direction}</td><td>{String(p.width)}</td>
+                    <td className="muted">{p.role ?? ""}{r ? (r.optional ? " · optional" : " · required") : ""}{r?.tie ? ` · tie ${r.tie}` : ""}</td>
+                    <td><input data-testid={`ip-conn-${p.name}`} className={need && !(conns[p.name] ?? "").trim() ? "left-open" : ""} value={conns[p.name] ?? ""}
+                               placeholder={need ? "open: connect later" : p.direction === "output" ? "(optional net to drive)" : r?.tie ? `default ${r.tie}` : ""}
+                               onChange={(e) => setConns({ ...conns, [p.name]: e.target.value })} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {openIns.length > 0 && (
+            <div className="muted small" data-testid="ip-open-note">Left open (connect them afterwards, e.g. pin to pin in the
+              schematic's Pins view): <code>{openIns.join(", ")}</code></div>
+          )}
+          <div className="dlg-actions">
             <button data-testid="btn-ip-preview" className="primary" disabled={P.busy || !inst.trim()}
                     onClick={() => P.preview(ops())}>Preview &amp; validate</button>
-            {P.err && <div className="err" data-testid="ip-plan-error">{P.err}</div>}
-            {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
-            {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+          </div>
+          {P.err && <div className="err" data-testid="ip-plan-error">{P.err}</div>}
+          {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
+          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================================================
+type Src = "module" | "files" | "empty";
+type Made = IpNewInfo & { dest: string; catalog: string; registered: boolean };
+
+/** New IP: from a module of this design (its file + the files of the modules below it), from RTL files, or an empty
+ *  template -> the inferred ip.yaml, verified against the RTL, editable -> created in a catalog (registered if needed). */
+function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () => void; onApplied: () => void; onCreated: () => void;
+  onOpen: (name: string, version: string) => void }) {
+  const [ctx, setCtx] = useState<{ catalogs: string[]; default_catalog: string; modules: string[] } | null>(null);
+  const [src, setSrc] = useState<Src>("module");
+  const [module, setModule] = useState("");
+  const [files, setFiles] = useState("");
+  const [name, setName] = useState("");
+  const [version, setVersion] = useState("1.0.0");
+  const [vendor, setVendor] = useState("");
+  const [desc, setDesc] = useState("");
+  const [catalog, setCatalog] = useState("");
+  const [pv, setPv] = useState<IpNewInfo | null>(null);
+  const [text, setText] = useState("");
+  const [edited, setEdited] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [made, setMade] = useState<Made | null>(null);
+  const P = usePlan(() => { onApplied(); onCreated(); });
+
+  useEffect(() => {
+    api.ipNewContext().then((c) => { setCtx(c); setCatalog(c.default_catalog); }).catch((e) => setErr(e.message));
+  }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const stale = () => { setPv(null); setMade(null); };
+  const pickModule = (mod: string) => {
+    if (!name || name === module) setName(mod);
+    setModule(mod); stale();
+    if (src === "module" && ctx?.modules.includes(mod))
+      api.ipNewModuleFiles(mod).then((r) => setFiles(r.files.join("\n"))).catch((e) => setErr(e.message));
+  };
+  const body = (manifest?: string) => ({
+    files: src === "empty" ? [] : files.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+    module: module.trim(), name: name.trim(), version: version.trim(), vendor: vendor.trim() || null, description: desc.trim(),
+    manifest_text: manifest ?? null, catalog: catalog.trim() || null,
+  });
+  const run = <T,>(p: Promise<T>, then: (r: T) => void) => {
+    setBusy(true); setErr(null);
+    p.then(then).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const preview = (manifest?: string) => run(api.ipNewPreview(body(manifest)), (r) => { setPv(r); setText(r.text); setEdited(false); setMade(null); });
+  const create = () => run(api.ipNew(body(text)), (r) => { setMade(r); onCreated(); });
+  const ready = !!(module.trim() && name.trim() && version.trim() && (src === "empty" || files.trim()));
+
+  return (
+    <div className="xmodal-bg" onClick={onClose}>
+      <div className="xmodal dlg wide ip-dlg" role="dialog" data-testid="ip-wizard" onClick={(e) => e.stopPropagation()}>
+        <div className="dlg-head"><h4>New IP</h4><button data-testid="ipw-close" title="Close (Esc)" onClick={onClose}>✕</button></div>
+        <div className="muted dlg-sub">Make an IP that is not in the catalog yet. Its <code>ip.yaml</code> (ports with roles, parameters,
+          interfaces, required connections) is inferred from the RTL and verified against it; review and edit it, then create it in a catalog.</div>
+
+        <h5>1 · Source</h5>
+        <div className="seg ipw-src">
+          {([["module", "A module of this design"], ["files", "RTL files"], ["empty", "Empty template"]] as [Src, string][]).map(([k, l]) => (
+            <button key={k} className={src === k ? "on" : ""} data-testid={`ipw-src-${k}`} onClick={() => { setSrc(k); stale(); }}>{l}</button>))}
+        </div>
+        <div className="form ip-form">
+          <label>top module <input data-testid="ipw-module" list={src === "module" ? "ipw-mods" : undefined} value={module}
+                                   placeholder={src === "empty" ? "name of the new module" : "module name"}
+                                   onChange={(e) => pickModule(e.target.value)} /></label>
+          <datalist id="ipw-mods">{(ctx?.modules ?? []).map((m) => <option key={m} value={m} />)}</datalist>
+        </div>
+        {src !== "empty" && (
+          <label className="ipw-files">RTL files <small className="muted">(one per line, relative to the project folder; {src === "module"
+            ? "the module's file and those of the modules below it - add packages / includes it needs" : "the IP's top module must be in them"})</small>
+            <textarea data-testid="ipw-files" rows={4} value={files} onChange={(e) => { setFiles(e.target.value); stale(); }} spellCheck={false} />
+          </label>
+        )}
+        {src === "empty" && <div className="muted small">A compilable starting point: <code>rtl/&lt;module&gt;.sv</code> with clk / rst_n / done and its manifest - edit both afterwards.</div>}
+
+        <h5>2 · Identity and catalog</h5>
+        <div className="form ip-form">
+          <label>IP name <input data-testid="ipw-name" value={name} onChange={(e) => { setName(e.target.value); stale(); }} /></label>
+          <label>version <input data-testid="ipw-version" style={{ width: 80 }} value={version} onChange={(e) => { setVersion(e.target.value); stale(); }} /></label>
+          <label>vendor <input data-testid="ipw-vendor" value={vendor} onChange={(e) => { setVendor(e.target.value); stale(); }} /></label>
+          <label>description <input data-testid="ipw-desc" style={{ width: 260 }} value={desc} onChange={(e) => { setDesc(e.target.value); stale(); }} /></label>
+          <label>catalog <input data-testid="ipw-catalog" list="ipw-cats" value={catalog} onChange={(e) => { setCatalog(e.target.value); setMade(null); }}
+                                title="A catalog folder (relative to the project folder); not one of project.yaml's yet = register it after creating" /></label>
+          <datalist id="ipw-cats">{(ctx?.catalogs ?? []).map((c) => <option key={c} value={c} />)}</datalist>
+        </div>
+        {ctx && catalog.trim() && !ctx.catalogs.includes(catalog.trim()) &&
+          <div className="muted small" data-testid="ipw-unregistered">{catalog} is not a catalog of project.yaml yet: you can register it after creating the IP.</div>}
+        <div className="dlg-actions">
+          <button className="primary" data-testid="ipw-preview" disabled={busy || !ready} onClick={() => preview()}>Infer &amp; preview</button>
+        </div>
+        {err && <div className="err" data-testid="ipw-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
+
+        {pv && (<>
+          <h5>3 · Review ip.yaml <small className="muted">{pv.key}: {pv.ports} port(s), {pv.parameters} parameter(s), {pv.required} required
+            connection(s){pv.interfaces.length ? `, interfaces ${pv.interfaces.join(", ")}` : ""}</small></h5>
+          <div className={pv.ok ? "okbox" : "warnbox"} data-testid="ipw-verify">
+            {pv.ok ? "Verified against the RTL." : "Does not verify against the RTL: fix the manifest (or the files) - it cannot be created like this."}
+            {pv.issues.map((i, k) => <div key={k}><b>{i.severity.toUpperCase()}</b> {i.code} {i.message}</div>)}
+          </div>
+          <textarea className="ipw-yaml" data-testid="ipw-yaml" rows={16} spellCheck={false} value={text}
+                    onChange={(e) => { setText(e.target.value); setEdited(true); setMade(null); }} />
+          <div className="dlg-actions">
+            {edited && <button data-testid="ipw-reverify" disabled={busy} onClick={() => preview(text)}>Verify the edited ip.yaml</button>}
+            <button className="primary" data-testid="ipw-create" disabled={busy || (!pv.ok && !edited) || !!made}
+                    title={edited ? "The edited ip.yaml is verified again before it is written" : ""}
+                    onClick={create}>Create IP in {catalog || "the catalog"}</button>
+          </div>
+        </>)}
+
+        {made && (
+          <div className="okbox" data-testid="ipw-done">
+            Created <b>{made.key}</b> in <code>{made.dest}</code>.{" "}
+            {made.registered
+              ? <button data-testid="ipw-open" onClick={() => onOpen(made.name, made.version)}>Add it to the design…</button>
+              : <>The catalog <code>{made.catalog}</code> is not in project.yaml yet:{" "}
+                  <button data-testid="ipw-register" disabled={P.busy} onClick={() => P.preview([{ operation: "add_catalog", path: made.catalog }])}>
+                    Register {made.catalog} as an IP catalog…</button></>}
           </div>
         )}
+        {P.err && <div className="err">{P.err}</div>}
+        {P.done && made && <div className="okbox" data-testid="ipw-registered">{P.done}{" "}
+          <button data-testid="ipw-open-reg" onClick={() => onOpen(made.name, made.version)}>Add it to the design…</button></div>}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
       </div>
     </div>
   );

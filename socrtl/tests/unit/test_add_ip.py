@@ -194,6 +194,18 @@ def test_missing_inputs_are_listed_and_clocks_resets_are_never_tied(env):
     assert p.edits == [] and p.creates == [] and p.patch == ""
 
 
+def test_leave_open_places_the_ip_with_nothing_connected(env):
+    # the GUI places an IP first and connects it afterwards: nothing given -> inputs left open, the plan validates
+    root, proj, model, cat = env
+    p = plan(env, uart(connections={}, leave_open=True))
+    assert p.status == "PLANNED", reasons(p)
+    ia = p.report["ips_added"][0]
+    assert {"clk", "rst_n", "rx"} <= set(ia["open_inputs"]) and "scan_mode" not in ia["open_inputs"]   # a manifest tie still applies
+    assert "left open (connect next): clk" in " ".join(p.report["summary"])
+    p.validation = validate_plan(p, model, proj)
+    assert p.validation.passed, (p.validation.semantic_failures, p.validation.unexpected_changes, p.validation.new_errors)
+
+
 def test_manifest_tie_values_apply_only_to_inputs_that_declare_them(env):
     p = plan(env, uart(version="2.0.0", connections={**UART, "rxd": "rx_pin", "txd": "tx_pin", "rx": "rx_pin", "tx": "tx_pin"}))
     assert p.rejected and "unknown port 'rx'" in reasons(p)  # 2.0.0 renamed rx/tx

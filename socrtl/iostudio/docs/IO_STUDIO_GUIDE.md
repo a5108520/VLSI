@@ -179,6 +179,41 @@ reach*.
 * **TOP manual-support list**: a crossing beyond what `NET` / `HINET` / `HIHINET` can describe becomes one record per boundary
   per signal and instance (there is no `HIHIHINET`). *Write CSV* / *Write Markdown* saves it in `io/` for the TOP team.
 
+## 5b. Virtual system: several instances in a hierarchy of your own
+
+*Design → IO Virtual System…* places several instances - of **different modules**, from anywhere in the design - in a
+virtual hierarchy you build (the RTL is not changed):
+
+1. **Instances**: search by a regex on the path or the module, `+` adds one to the chosen level (click a level to choose it).
+2. **Levels**: `+ level` adds one inside, `+ outer level` wraps everything; each level has a kind (a repeated one lists its
+   copies: `g0 g1 g2` or `4:g`). **IO boundaries** in a virtual system: the level that directly holds an instance (its first
+   hierarchy level), and every **layout** and **repeated** level - drawn solid; the other levels are hierarchy only
+   (dashed). In the module's IO Studio structure the first level becomes the ordinary boundary (a repeated one stays
+   repeated), a layout level above it a boundary of its own (kind custom, with its name). Move an instance with its
+   *→ level* menu.
+3. **Check** (as you edit): each instance's chain of levels, the modules (one .io each), and the **connections kept** from
+   the real design between the instances (pair, number of signals, the lowest level that holds both; through logic is said).
+4. Tick the modules to build (one at a time, or all). **Build IO (preview)**, then **Build IO** (it saves the virtual
+   system first): one working state per module. *← Virtual system* in IO Studio goes back to it as you left it. Its structure = its chain of virtual levels;
+   for each signal meeting another instance, the lowest level holding both gives the **reach** (UPTO / HIUPTO, `-` for the
+   HI* columns of boundaries it does not reach, TOP records beyond HIHINET) and **NET / HINET / HIHINET** = the RTL net name.
+   Everything is *proposed*: review it in IO Studio (*Open in IO Studio*), then validate and export as usual.
+
+Signals that meet only instances outside the system keep the current approach (the RTL net is proposed; set the reach
+yourself, e.g. in the Hierarchy tab). Instances of one module must sit in identically shaped chains - one .io has one
+structure - otherwise that module is refused with the reason (put them in one level, or as copies of a repeated level).
+Saved as `io/<name>.vsys.yaml`:
+
+```yaml
+name: sys1
+root:
+  name: SYS
+  kind: ordinary
+  members: [soc_top.u_cluster.u_accel]
+  children:
+    - {name: GRP, kind: repeated, copies: [g0, g1], members: [soc_top.u_cluster.u_accel.u_gpu.g_gpc[0].u_gpc, soc_top.u_cluster.u_accel.u_gpu.g_gpc[1].u_gpc]}
+```
+
 ## 6. Rules
 
 The **baseline** ruleset is always loaded (ATTR from the direction, allowed values, `FLT` not on inputs, constant widths, ...).
@@ -201,7 +236,23 @@ replaced only after you confirm. With a loaded baseline, only the records you ch
 *Save* stores your decisions (rulesets, columns, structure, boundaries, suffixes, cell values; never RTL facts) in
 `recipes/io/<name>.yaml`. When a new version of the design arrives, *Preview* re-applies them to the current design:
 **applied**, **already so**, or **stale** (the port or column no longer exists: not applied, shown so you can decide). *Apply*
-makes the result the working state.
+makes the result the working state. *Show* / *Preview* also show the recipe file as it is; *Edit* there changes it by hand
+(checked before it is saved: an invalid IO recipe is refused and nothing changes; a new `name:` renames it).
+
+**Regexes are replayed.** When you select *every* port a port regex (and direction) shows - filter `^data`, tick the
+header box, no other filter - a bulk set (Table) or a reach (Hierarchy) is recorded by the regex; a column fill (*Fill
+empty*, *All empty → '-'*) is recorded too. The recipe stores them as `operations` and the next delivery re-runs them on
+the ports that match then (new ones included), before your cell decisions:
+
+```yaml
+operations:
+- {op: bulk, match: ^data, columns: [WLEN], template: '{width}'}
+- {op: reach, match: ^scan_, direction: input, level: 2}
+- {op: fill, column: CLOCK, value: '-', only_unresolved: true}
+```
+
+The panel under the selection says which way it is kept. A subset of the matches (or another filter) is kept as cell
+values. The Recipes panel of the main window lists IO recipes too (*Preview in IO Studio…*).
 
 ## Command line
 
@@ -224,4 +275,6 @@ socbuilder io accept gpc_top
 socbuilder io validate gpc_top
 socbuilder io export gpc_top --dry-run                      # then without --dry-run (--overwrite for an existing file)
 socbuilder io recipe-save gpc_top gpc_io && socbuilder io recipe-run gpc_io --dry-run
+socbuilder io vsys sys1 --derive --dry-run                  # a virtual system: one .io state per module (--save FILE to store one)
+socbuilder io recipe-show gpc_io --text                     # the recipe file as it is (without --text: in words)
 ```

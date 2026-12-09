@@ -1,8 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 
 /* Shipped guides (GET /api/help/{name}) rendered from Markdown: headings, paragraphs, lists, tables, code blocks and inline
    code / bold / italic / links. Built as React elements (no HTML injection). */
+
+/* [text](help:NAME) in a guide opens guide NAME */
+const OpenGuide = createContext<((name: string) => void) | undefined>(undefined);
 
 export function HelpViewer({ name, onClose, onOpen }: { name: string; onClose: () => void; onOpen?: (name: string) => void }) {
   const [doc, setDoc] = useState<{ title: string; markdown: string } | null>(null);
@@ -14,12 +17,15 @@ export function HelpViewer({ name, onClose, onOpen }: { name: string; onClose: (
     <div className="xmodal-bg" onClick={onClose}>
       <div className="xmodal dlg help-dlg" data-testid="help-viewer" role="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="dlg-head"><h4>{doc?.title ?? "Help"}</h4>
-          <span className="help-nav">{list.filter((g) => g.name !== name).map((g) => <button key={g.name} className="small" data-testid={`help-go-${g.name}`} onClick={() => onOpen?.(g.name)}>{g.title}</button>)}</span>
+          <span className="help-nav"><select data-testid="help-pick" value={name} title="Every guide" onChange={(e) => onOpen?.(e.target.value)}>
+            {list.map((g) => <option key={g.name} value={g.name}>{g.title}</option>)}</select>
+            {name !== "gui-index" && <button className="small" data-testid="help-go-gui-index" onClick={() => onOpen?.("gui-index")}>What's where</button>}
+            {list.filter((g) => g.name !== name && g.name.startsWith("io-studio")).map((g) => <button key={g.name} className="small" data-testid={`help-go-${g.name}`} onClick={() => onOpen?.(g.name)}>{g.title}</button>)}</span>
           <button data-testid="help-close" onClick={onClose}>✕</button></div>
         <div className="help-body" data-testid="help-body">
           {err && <div className="xnote bad">{err}</div>}
           {!doc && !err && <div className="empty">loading…</div>}
-          {doc && <Markdown text={doc.markdown} />}
+          {doc && <OpenGuide.Provider value={onOpen}><Markdown text={doc.markdown} /></OpenGuide.Provider>}
         </div>
       </div>
     </div>
@@ -97,6 +103,11 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
+function GuideLink({ name, text }: { name: string; text: string }) {
+  const open = useContext(OpenGuide);
+  return <a href="#" className="help-link" data-testid={`help-link-${name}`} onClick={(e) => { e.preventDefault(); open?.(name); }}>{text}</a>;
+}
+
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\))/g;
@@ -110,6 +121,7 @@ function inline(text: string): ReactNode[] {
     else if (t.startsWith("[")) {
       const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(t)!;
       out.push(/^https?:/.test(lm[2]) ? <a key={k} href={lm[2]} target="_blank" rel="noreferrer">{lm[1]}</a>
+        : lm[2].startsWith("help:") ? <GuideLink key={k} name={lm[2].slice(5)} text={lm[1]} />
         : <span key={k} className="help-ref" title={lm[2]}>{lm[1]}</span>);       // a file in the package: name only
     } else out.push(<i key={k}>{t.slice(1, -1)}</i>);
     last = m.index + t.length;

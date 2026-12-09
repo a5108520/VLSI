@@ -386,6 +386,52 @@ def test_state_files_overwrite_confirmation_and_recipe_reapply(soc):
     assert pv["counts"]["stale"] == 0, pv["items"]
 
 
+
+def test_regex_operations_are_recorded_and_replayed_by_an_io_recipe(soc):
+    root, m = soc
+    pf = root / "project.yaml"
+    st = S.generate(m, GPC[:1])
+    lv = [dict(x) for x in S.structure(st)["levels"]]
+    S.set_structure(st, {"mode": "rtl", "levels": lv[:1] + [{"name": "grp", "kind": "repeated", "copies": ["g0", "g1"]}] + lv[1:]})
+    # chosen by a selector: recorded (an identical one replaces the older, keeping its id)
+    n = S.run_op(st, {"op": "bulk", "columns": ["NET"], "template": "w_{1}", "match": r"^(\w+)_i$", "direction": "input"})
+    assert n == 5 and len(st["ops"]) == 1
+    S.run_op(st, {"op": "bulk", "columns": ["NET"], "template": "w_{1}", "match": r"^(\w+)_i$", "direction": "input"})
+    assert [o["id"] for o in st["ops"]] == ["op1"]
+    assert S.run_op(st, {"op": "reach", "level": 1, "match": "^data"})["set"] == 1
+    S.run_op(st, {"op": "fill", "column": "WLEN", "value": "-"})
+    rows = {r["port"]: r for r in st["rows"]}
+    assert rows["data_i[7:0]"]["cells"]["NET"]["op"] == "op1" and rows["data_i[7:0]"]["reach"] == 1
+    S.set_cell(st, "hdr_i[15:0]", "NET", "my_hdr")                     # a hand edit over it: an ordinary edit
+    S.bulk_set(st, ["CONNECT"], "x", ports=["clk"])                    # explicit records: not recorded
+    assert len(st["ops"]) == 3
+    with pytest.raises(S.StudioError, match="no port matches"):
+        S.run_op(st, {"op": "reach", "level": 1, "match": "^nothing"})
+    with pytest.raises(S.StudioError, match="needs 'match'"):
+        S.check_op({"op": "bulk", "columns": ["NET"], "template": "x"})
+
+    rec = IO.capture(st, "rx")
+    assert [o["op"] for o in rec["operations"]] == ["bulk", "reach", "fill"] and "id" not in rec["operations"][0]
+    edited = {(e["port"], e["column"]) for e in rec["edits"]}
+    assert ("hdr_i[15:0]", "NET") in edited and ("clk", "CONNECT") in edited
+    assert ("data_i[7:0]", "NET") not in edited and ("data_i[7:0]", "UPTO") not in edited and ("clk", "WLEN") not in edited
+    rec["operations"].append({"op": "bulk", "columns": ["WLEN"], "template": "1", "match": "^gone_"})
+    IO.save_recipe(pf, rec, overwrite=True)
+    d = IO.recipe_detail(pf, "rx")
+    assert d["text"].startswith("name: rx") and "operations:" in d["text"] and "^gone_" in d["text"]
+    assert d["operations"][1]["text"] == "reach level 1 for ports matching /^data/"
+
+    # replayed on the (next) delivery: by the regex, before the per-cell edits; a regex that matches nothing is stale
+    pv = IO.preview_recipe(m, IO.load_recipe(pf, "rx"))
+    ops = [i for i in pv["items"] if i["kind"] == "operation"]
+    assert [i["status"] for i in ops] == ["applied", "applied", "applied", "stale"], ops
+    assert "5 cell(s)" in ops[0]["message"] and "data_i[7:0]" in ops[1]["message"]
+    got = {r["port"]: r for r in pv["state"]["rows"]}
+    assert got["data_i[7:0]"]["cells"]["NET"]["value"] == "w_data" and got["data_i[7:0]"]["reach"] == 1
+    assert got["hdr_i[15:0]"]["cells"]["NET"]["value"] == "my_hdr" and got["clk"]["cells"]["WLEN"]["value"] == "-"
+    assert len(pv["state"]["ops"]) == 3                                # kept: capturing again keeps the regexes
+
+
 # ------------------------------------------------------------------ REST
 def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path):
     from fastapi.testclient import TestClient
@@ -402,7 +448,7 @@ def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path
     c = TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
     assert any(r["builtin"] == "baseline.yaml" for r in c.get("/api/io/rulesets").json())
     guides = {g["name"] for g in c.get("/api/help").json()}
-    assert guides == {"project-yaml", "io-studio", "io-rulesets", "io-rules"}
+    assert {"project-yaml", "io-studio", "io-rulesets", "io-rules", "gui-index", "gui-edit", "gui-recipes"} <= guides
     for g in guides:
         assert c.get(f"/api/help/{g}").json()["markdown"].startswith("#")
     assert c.get("/api/help/nope").status_code == 404
@@ -425,8 +471,17 @@ def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path
     assert c.post("/api/io/export", json={"module": "gpc_top", "overwrite": True}).json()["written"]
     lo = c.post("/api/io/load", json={"instances": GPC[:1], "path": "io/gpc_top.io"}).json()
     assert lo["state"]["baseline"]["path"] == "io/gpc_top.io"
+    assert c.post("/api/io/fill", json={"module": "gpc_top", "column": "WLEN", "value": "-"}).status_code == 200
     assert c.post("/api/io/recipes", json={"module": "gpc_top", "name": "r1"}).status_code == 200
     assert c.get("/api/io/recipes").json()["recipes"][0]["name"] == "r1"
+    one = c.get("/api/io/recipes/r1").json()
+    assert one["text"].startswith("name: r1") and [o["op"] for o in one["operations"]][:1] == ["fill"]   # /api/io/fill: recorded
+    assert c.get("/api/recipes").json()["io"][0]["name"] == "r1"        # the sidebar lists IO recipes too
+    assert c.get("/api/io/recipes/nope").status_code == 422
+    t = one["text"].replace("description: ''", "description: hand edited")
+    assert c.put("/api/io/recipes/r1", json={"text": t}).json()["description"] == "hand edited"
+    bad = c.put("/api/io/recipes/r1", json={"text": t.replace("kind: io", "kind: rtl")})
+    assert bad.status_code == 422 and c.get("/api/io/recipes/r1").json()["description"] == "hand edited"
     pv = c.post("/api/io/recipes/r1/run", json={}).json()
     assert pv["counts"]["stale"] == 0 and not pv["applied"]
     assert c.get("/api/io/states").json()["states"][0]["module"] == "gpc_top"

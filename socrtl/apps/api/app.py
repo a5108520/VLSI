@@ -335,17 +335,50 @@ class IoStructureIn(IoModuleIn):
     structure: dict[str, Any]
 
 
+class IpNewIn(BaseModel):
+    """New IP wizard: ``files`` (project-relative or absolute RTL paths; none = an empty template IP), its top
+    ``module``, identity, and optionally the user's edited ip.yaml (``manifest_text``)."""
+    files: list[str] = Field(default_factory=list)
+    module: str
+    name: str
+    version: str = "1.0.0"
+    vendor: str | None = None
+    description: str = ""
+    manifest_text: str | None = None
+    catalog: str | None = None      # POST /api/ip/new: the catalog directory (default: the first one of the project)
+
+
+class VsysIn(BaseModel):
+    spec: dict[str, Any]
+    overwrite: bool = False
+    rename_from: str | None = None
+
+
+class VsysDeriveIn(BaseModel):
+    spec: dict[str, Any] | None = None
+    overwrite: bool = False
+    dry_run: bool = False
+    modules: list[str] | None = None
+
+
+class RecipeTextIn(BaseModel):
+    text: str
+
+
 class IoBulkIn(IoModuleIn):
     columns: list[str]
     template: str
     ports: list[str] | None = None
     match: str | None = None
+    direction: str | None = None
     only_empty: bool = False
 
 
 class IoReachIn(IoModuleIn):
-    ports: list[str]
+    ports: list[str] | None = None
     level: int
+    match: str | None = None
+    direction: str | None = None
 
 
 class IoSuffixIn(IoModuleIn):
@@ -1006,6 +1039,105 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return {"ips": [ip_summary(r) for r in rows],
                 "problems": [{"path": p.path, "message": p.message} for p in cat.problems]}
 
+    # ---- New IP wizard (an IP that is not in any catalog yet: from RTL of this design / any files, or a template)
+    def ip_project_root() -> Path:
+        with SnapshotStore(db()) as store:
+            sid = store.latest_snapshot_id()
+            if sid is None:
+                raise HTTPException(503, "no design compiled yet")
+            return Path(project_for(store.load(sid)).root_dir)
+
+    def ip_catalog_dirs() -> list[Path]:
+        if explicit_catalogs:
+            return list(explicit_catalogs)
+        with SnapshotStore(db()) as store:
+            sid = store.latest_snapshot_id()
+            return list(project_for(store.load(sid)).ip_catalogs) if sid is not None else []
+
+    def ip_rel(root: Path, p: Path) -> str:
+        try:
+            return p.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return p.resolve().as_posix()
+
+    def ip_path(root: Path, s: str, request: Request) -> Path:
+        p = Path(s) if Path(s).is_absolute() else root / s
+        try:
+            p.resolve().relative_to(root.resolve())
+        except ValueError:
+            local_only(request)          # a path outside the project folder: clients on this machine only
+        return p
+
+    @app.get("/api/ip/new/context", tags=["ip"])
+    def ip_new_context() -> dict[str, Any]:
+        """Where a new IP can go: the catalogs of the project (``configured``), the default one (the first, else
+        ``catalog/`` of the project folder, to register afterwards), and the modules of the design."""
+        root = ip_project_root()
+        cats = [ip_rel(root, c) for c in ip_catalog_dirs()]
+        m = svc().model
+        mods = sorted({d.name for d in m.definitions if d.elaborated and d.kind.value == "SV_MODULE"})
+        return {"root": root.as_posix(), "catalogs": cats, "default_catalog": cats[0] if cats else "catalog",
+                "modules": mods}
+
+    @app.get("/api/ip/new/module-files", tags=["ip"])
+    def ip_new_module_files(module: str) -> dict[str, Any]:
+        """The files defining ``module`` and every module below it in the design (project-relative): the RTL of an
+        IP made from it. Packages / include files it needs are not guessed - add them to the list."""
+        m = svc().model
+        defs = {d.name: d for d in m.definitions}
+        d = defs.get(module)
+        if d is None or not d.elaborated:
+            raise HTTPException(404, f"module '{module}' is not an elaborated module of the design")
+        regions = {r.id: r for r in m.regions}
+        files = {f.id: f for f in m.files}
+        insts = [i for i in m.instances if i.definition_id == d.id]
+        names = {module}
+        if insts:
+            top = insts[0].path
+            names |= {i.definition_name for i in m.instances if i.path.startswith(top + ".")}
+        out: list[str] = []
+        langs: set[str] = set()
+        for n in sorted(names, key=lambda x: (x != module, x)):
+            dd = defs.get(n)
+            r = regions.get(dd.region_id) if dd and dd.region_id else None
+            f = files.get(r.file_id) if r else None
+            if f is not None and f.rel_path not in out:
+                out.append(f.rel_path)
+                langs.add(dd.language.value)
+        return {"module": module, "files": out, "languages": sorted(langs)}
+
+    def ip_new_args(b: IpNewIn, request: Request) -> tuple[list[Path], Path]:
+        root = ip_project_root()
+        return [ip_path(root, f, request) for f in b.files if f.strip()], root
+
+    @app.post("/api/ip/new/preview", tags=["ip"])
+    def ip_new_preview(b: IpNewIn, request: Request) -> dict[str, Any]:
+        """The ip.yaml the wizard would write (inferred from the RTL, or ``manifest_text`` as edited) and its
+        verification against the RTL. Nothing is written."""
+        from socrtl.services.ip_service import preview_import
+        files, _ = ip_new_args(b, request)
+        try:
+            return preview_import(files, b.module, b.name, b.version, b.vendor, b.description, b.manifest_text)
+        except IPError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/ip/new", tags=["ip"])
+    def ip_new_create(b: IpNewIn, request: Request) -> dict[str, Any]:
+        """Create the IP in ``catalog`` as <catalog>/<name>/<version>/ (verified first: refused, nothing written, if it
+        does not verify or that version exists). ``registered``: the catalog is one of the project's; if not,
+        register it (change set: add_catalog) to use the IP."""
+        from socrtl.services.ip_service import create_ip
+        files, root = ip_new_args(b, request)
+        cats = ip_catalog_dirs()
+        cat_s = b.catalog or (ip_rel(root, cats[0]) if cats else "catalog")
+        cat = ip_path(root, cat_s, request)
+        try:
+            dest, info = create_ip(files, b.module, b.name, b.version, cat, b.vendor, b.description, b.manifest_text)
+        except IPError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        registered = any(cat.resolve() == c.resolve() for c in cats)
+        return {**info, "dest": ip_rel(root, dest), "catalog": ip_rel(root, cat), "registered": registered}
+
     @app.get("/api/ip/{name}", tags=["ip"])
     def ip_get(name: str, version: str | None = None) -> dict[str, Any]:
         cat = ip_catalog()
@@ -1365,7 +1497,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """Fill a column (e.g. '-'): explicit - export never writes '-' by itself."""
         from socrtl.iostudio import studio as S
 
-        return io_edit(b.module, lambda m, st: S.fill_column(st, b.column, b.value, not b.all))
+        return io_edit(b.module, lambda m, st: S.run_op(st, {"op": "fill", "column": b.column, "value": b.value,
+                                                             "only_unresolved": not b.all}))
 
     @app.post("/api/io/accept", tags=["io"])
     def io_accept(b: IoAcceptIn) -> dict[str, Any]:
@@ -1429,6 +1562,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         '-', boundaries beyond HIHINET become TOP records; ``result.fill`` = the columns left to fill."""
         from socrtl.iostudio import studio as S
 
+        if b.ports is None:            # chosen by a selector: recorded, an IO recipe replays it
+            return io_edit(b.module, lambda m, st: S.run_op(st, {"op": "reach", "level": b.level, "match": b.match,
+                                                                 **({"direction": b.direction} if b.direction else {})}))
         return io_edit(b.module, lambda m, st: S.set_reach(st, b.ports, b.level))
 
     @app.get("/api/io/links", tags=["io"])
@@ -1450,7 +1586,11 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def do(m, st):
             links = S.port_links(m, S.proto(st)) if any(f in b.template for f in ("{net}", "{parent_port}", "{top_pin}")) \
                 else None
-            return S.bulk_set(st, b.columns, b.template, b.ports, b.match, b.only_empty, links)
+            if b.ports is None and b.match:    # chosen by a selector: recorded, an IO recipe replays it
+                return S.run_op(st, {"op": "bulk", "columns": b.columns, "template": b.template, "match": b.match,
+                                     **({"direction": b.direction} if b.direction else {}),
+                                     **({"only_empty": True} if b.only_empty else {})}, links)
+            return S.bulk_set(st, b.columns, b.template, b.ports, b.match, b.only_empty, links, direction=b.direction)
         return io_edit(b.module, do)
 
     @app.post("/api/io/suffix", tags=["io"])
@@ -1532,6 +1672,74 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         p = io_guard(lambda: IO.write_handoff(pf, st, b.format, b.path))
         return {"path": p.as_posix(), "text": S.handoff_csv(st) if b.format == "csv" else S.handoff_markdown(st)}
 
+    # virtual systems: several instances in a virtual hierarchy of your own -> one .io state per module
+    @app.get("/api/io/vsys", tags=["io"])
+    def io_vsys_list() -> list[dict[str, Any]]:
+        """Virtual systems of this project (io/*.vsys.yaml)."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return IO.list_vsys(pf)
+
+    @app.get("/api/io/instances", tags=["io"])
+    def io_instances(q: str = "", limit: int = 300) -> list[dict[str, Any]]:
+        """Instances of the design (path, module) whose path or module matches the regular expression ``q``."""
+        import re as _re
+
+        m, _ = io_ctx()
+        try:
+            rx = _re.compile(q, _re.I) if q else None
+        except _re.error as exc:
+            raise HTTPException(422, f"regular expression: {exc}") from exc
+        out = [{"path": i.path, "module": i.definition_name} for i in m.instances
+               if rx is None or rx.search(i.path) or rx.search(i.definition_name)]
+        return out[:max(1, min(limit, 2000))]
+
+    @app.post("/api/io/vsys/check", tags=["io"])
+    def io_vsys_check(b: VsysDeriveIn) -> dict[str, Any]:
+        """Check a virtual system (not saved): each member's chain of levels, the modules (or why one is refused) and
+        the connections kept between members (from the real design)."""
+        from socrtl.iostudio import vsystem as V
+
+        m, _ = io_ctx()
+        try:
+            return V.summary(m, b.spec or {})
+        except V.VsysError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/io/vsys/{name}", tags=["io"])
+    def io_vsys_get(name: str) -> dict[str, Any]:
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return io_guard(lambda: IO.load_vsys(pf, name))
+
+    @app.post("/api/io/vsys", tags=["io"])
+    def io_vsys_save(b: VsysIn) -> dict[str, Any]:
+        """Check and save a virtual system (``rename_from``: the name it had)."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        return io_guard(lambda: IO.save_vsys(m, pf, b.spec, b.overwrite, b.rename_from))
+
+    @app.delete("/api/io/vsys/{name}", tags=["io"])
+    def io_vsys_delete(name: str) -> dict[str, Any]:
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return {"deleted": io_guard(lambda: IO.delete_vsys(pf, name))}
+
+    @app.post("/api/io/vsys/{name}/derive", tags=["io"])
+    def io_vsys_derive(name: str, b: VsysDeriveIn) -> dict[str, Any]:
+        """Build one IO Studio state per module from the virtual system (the saved one, or ``spec``): structure = its
+        chain of virtual levels; reach, UPTO / HIUPTO / HI*, NET (RTL net names) from the connections between members,
+        proposed for review. ``dry_run``: nothing saved; a module with a working state needs ``overwrite``."""
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
+        return io_guard(lambda: IO.derive_vsys(m, pf, spec, b.overwrite, b.dry_run, b.modules))
+
     @app.get("/api/io/recipes", tags=["io"])
     def io_recipes() -> dict[str, Any]:
         """IO recipes of this project (recipes/io/*.yaml)."""
@@ -1539,6 +1747,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         _, pf = io_ctx()
         return {"dir": IO.recipes_dir(pf).as_posix(), "recipes": IO.list_recipes(pf)}
+
+    @app.get("/api/io/recipes/{name}", tags=["io"])
+    def io_recipe_get(name: str) -> dict[str, Any]:
+        """One IO recipe: the file as it is (``text``) and its parts in words (operations replayed by regex, edits, ...)."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return io_guard(lambda: IO.recipe_detail(pf, name))
 
     @app.post("/api/io/recipes", tags=["io"])
     def io_recipe_save(b: IoRecipeIn) -> dict[str, Any]:
@@ -1549,6 +1765,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         st = io_state(pf, b.module)
         p = io_guard(lambda: IO.save_recipe(pf, IO.capture(st, b.name, b.description), b.overwrite))
         return {"path": p.as_posix()}
+
+    @app.put("/api/io/recipes/{name}", tags=["io"])
+    def io_recipe_put(name: str, b: RecipeTextIn) -> dict[str, Any]:
+        """Replace the IO recipe file by ``text`` (edited by hand); refused, nothing written, when it is not a valid IO recipe."""
+        from socrtl.services import io_service as IO
+
+        _, pf = io_ctx()
+        return io_guard(lambda: IO.save_recipe_text(pf, name, b.text))
 
     @app.delete("/api/io/recipes/{name}", tags=["io"])
     def io_recipe_delete(name: str) -> dict[str, Any]:
@@ -1630,11 +1854,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/recipes", tags=["recipes"])
     def recipes_list() -> dict[str, Any]:
-        """Recipes in ``recipes/*.yaml`` next to project.yaml (a broken file is listed with its error)."""
+        """Design recipes in ``recipes/rtl/*.yaml`` next to project.yaml (older ones in ``recipes/*.yaml``: ``legacy``;
+        a broken file is listed with its error); ``io``: the IO recipes of ``recipes/io/``."""
+        from socrtl.services import io_service as IO
         from socrtl.services import recipe_service as RS
 
         pf = recipe_project()
-        return {"dir": RS.recipes_dir(pf).as_posix(), "recipes": RS.list_recipes(pf)}
+        return {"dir": RS.recipes_dir(pf).as_posix(), "root": RS.recipes_root(pf).as_posix(),
+                "recipes": RS.list_recipes(pf), "io_dir": IO.recipes_dir(pf).as_posix(), "io": IO.list_recipes(pf)}
 
     # recipe files anywhere (a team folder, another project): read / browse the server machine's files, so only for a
     # browser on that machine (a remote GUI reaches it through the SSH tunnel, i.e. as the server user)
@@ -1683,6 +1910,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(404, str(exc)) from exc
         return replay(recipe, b)
 
+    @app.post("/api/recipes/migrate", tags=["recipes"])
+    def recipes_migrate() -> dict[str, Any]:
+        """Move the design recipes of recipes/*.yaml (older versions) into recipes/rtl/."""
+        from socrtl.services import recipe_service as RS
+
+        return {"moved": RS.migrate(recipe_project())}
+
     @app.post("/api/recipes/{name}/settings", tags=["recipes"])
     def recipe_settings(name: str, b: RecipeSettingsIn) -> dict[str, Any]:
         """Store ``auto_apply`` in the recipe file (for the next CLI runs; the GUI always asks Dry run / Run)."""
@@ -1725,6 +1959,17 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             return RS.save(recipe_project(), data, overwrite=b.overwrite)
         except RS.RecipeError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.put("/api/recipes/{name}", tags=["recipes"])
+    def recipe_put(name: str, b: RecipeTextIn) -> dict[str, Any]:
+        """Replace the recipe file by ``text`` (edited by hand, kept as written); refused, nothing written, when it is not
+        a valid recipe. A different ``name:`` renames it."""
+        from socrtl.services import recipe_service as RS
+
+        try:
+            return RS.save_text(recipe_project(), name, b.text)
+        except RS.RecipeError as exc:
+            raise HTTPException(404 if str(exc).startswith("no recipe") else 422, str(exc)) from exc
 
     @app.delete("/api/recipes/{name}", tags=["recipes"])
     def recipe_delete(name: str) -> dict[str, Any]:

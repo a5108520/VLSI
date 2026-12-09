@@ -38,7 +38,7 @@ def _ctx(project: Path | None, db: Path | None):
 
 @recipe_app.command("list")
 def list_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
-    """The recipes in recipes/ next to project.yaml."""
+    """The design recipes in recipes/rtl/ next to project.yaml (and older ones still in recipes/)."""
     _, proj = _ctx(project, db)
     rows = RS.list_recipes(Path(proj.manifest_path))
     if not rows:
@@ -47,17 +47,46 @@ def list_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
         typer.echo(f"  {r['name']}: ERROR {r['error']}" if "error" in r else
                    f"  {r['name']}  {r['steps']} step(s)" + ("  [auto-apply]" if r.get("auto_apply") else "") + f"  {r['description']}"
                    + (f"  variables: {', '.join(r['uses'])}" if r["uses"] else ""))
+    if any(r.get("legacy") for r in rows):
+        typer.echo("some recipes are still in recipes/ (older versions): 'socbuilder recipe migrate' moves them to recipes/rtl/")
+
+
+@recipe_app.command("edit")
+def edit_cmd(name: str, file: Annotated[Path, typer.Option("--from", help="The edited recipe YAML to store as recipe NAME.")],
+             project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Replace recipe NAME by an edited YAML file (validated first; a different name: renames it)."""
+    _, proj = _ctx(project, db)
+    try:
+        r = RS.save_text(Path(proj.manifest_path), name, file.read_text("utf-8"))
+    except (RS.RecipeError, OSError) as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"saved {r['file']} ({len(r['steps'])} step(s))")
+
+
+@recipe_app.command("migrate")
+def migrate_cmd(project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Move the design recipes of recipes/*.yaml (older versions) into recipes/rtl/ (IO recipes stay in recipes/io/)."""
+    _, proj = _ctx(project, db)
+    rows = RS.migrate(Path(proj.manifest_path))
+    if not rows:
+        typer.echo("nothing to move: no recipe in recipes/*.yaml")
+    for r in rows:
+        typer.echo(f"  {r['name']}: {r['status']}" + (f" -> {r['file']}" if r.get("file") else f" ({r.get('reason')})"))
 
 
 @recipe_app.command("show")
 def show_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path of a recipe .yaml file anywhere.")],
+             text: Annotated[bool, typer.Option("--text", help="Print the recipe file as it is.")] = False,
              project: ProjectOpt = None, db: DbOpt = None) -> None:
-    """The steps of a recipe."""
+    """The steps of a recipe (--text: the file as it is)."""
     _, proj = _ctx(project, db)
     try:
         r = RS.load(Path(proj.manifest_path), name)
     except RS.RecipeError as exc:
         raise _fail(str(exc)) from exc
+    if text:
+        typer.echo(r["text"].rstrip("\n"))
+        return
     typer.echo(f"{r['name']}: {r['description']}  ({r['file']})")
     typer.echo("auto-apply: " + ("on ('recipe run' applies each validated step without --yes)" if r["auto_apply"] else
                                  "off ('recipe run' is a dry run unless --yes)"))
@@ -121,7 +150,7 @@ def set_cmd(name: str,
 @recipe_app.command("import")
 def import_cmd(path: Annotated[Path, typer.Argument(help="A recipe .yaml file (another project, a team folder, ...).")],
                overwrite: bool = False, project: ProjectOpt = None, db: DbOpt = None) -> None:
-    """Copy a recipe file into this project's recipes/ (as it is, comments included)."""
+    """Copy a recipe file into this project's recipes/rtl/ (as it is, comments included)."""
     _, proj = _ctx(project, db)
     try:
         r = RS.import_file(Path(proj.manifest_path), path, overwrite=overwrite)

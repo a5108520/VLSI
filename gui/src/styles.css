@@ -255,18 +255,18 @@ html[data-theme="dark"] {
   --accent: #4c8dff; --err: #ef5b5b; --warn: #e0b13a; --note: #8b94a5; --ok: #3fbf72;
   --surf2: #252932; --surf3: #2c313c; --ink2: #aeb7c6; color-scheme: dark;
 }
-html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea { background: #14161a; color: var(--ink); border-color: var(--line); }
-html[data-theme="dark"] button { background: var(--surf2); color: var(--ink); border-color: #3e4452; }
-html[data-theme="dark"] button:hover:not(:disabled) { background: var(--surf3); }
-html[data-theme="dark"] button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-html[data-theme="dark"] .hdr2 { background: #14161b; } html[data-theme="dark"] .hdr2 .tools { background: #1b1e25; border-top-color: #2e333d; }
-html[data-theme="dark"] .hdr2 .tools button { background: var(--surf2); color: var(--ink); } html[data-theme="dark"] .hdr2 .tools button.primary { background: #1f8a4c; color: #fff; }
+html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea { background: var(--input); color: var(--ink); border-color: var(--line); }
+html[data-theme="dark"] button { background: var(--btn2); color: var(--ink); border-color: var(--bd); }
+html[data-theme="dark"] button:hover:not(:disabled) { background: var(--btn2-h); }
+html[data-theme="dark"] button.primary { background: var(--btn); color: #fff; border-color: transparent; }
+html[data-theme="dark"] .hdr2 { background: var(--sidebar); } html[data-theme="dark"] .hdr2 .tools { background: var(--surf2); border-top-color: var(--line); }
+html[data-theme="dark"] .hdr2 .tools button { background: var(--btn2); color: var(--ink); } html[data-theme="dark"] .hdr2 .tools button.primary { background: #1f8a4c; color: #fff; }
 html[data-theme="dark"] .tabs button.on { background: var(--bg); }
-html[data-theme="dark"] .react-flow, html[data-theme="dark"] .react-flow__renderer { background: #1a1c22; }
+html[data-theme="dark"] .react-flow, html[data-theme="dark"] .react-flow__renderer { background: var(--editor); }
 html[data-theme="dark"] .react-flow__minimap { background: var(--surf2); }
-html[data-theme="dark"] .react-flow__controls button { background: var(--surf2); color: var(--ink); fill: var(--ink); }
+html[data-theme="dark"] .react-flow__controls button { background: var(--btn2); color: var(--ink); fill: var(--ink); }
 html[data-theme="dark"] .react-flow__edge-text { fill: var(--ink); }
-html[data-theme="dark"] pre.patch { background: #14161a; }
+html[data-theme="dark"] pre.patch { background: var(--input); }
 /* flat, compact IDE chrome (VS Code-like): active tab gets an accent top border, dense rows */
 .tabs button.on { border-top: 2px solid var(--accent); border-radius: 0; }
 .tabs { padding-top: 0; gap: 0; } .tabs button { border-radius: 0; padding: 5px 12px; }
@@ -279,7 +279,7 @@ html[data-theme="dark"] .xnote.warn { background: rgba(224,177,58,.14); border-c
 html[data-theme="dark"] .xnote.ok { background: rgba(63,191,114,.12); border-color: #2f7a4d; }
 html[data-theme="dark"] .xnote.info { border-color: #34507f; }
 html[data-theme="dark"] .stage.PASS { color: #6bd68f; }
-html[data-theme="dark"] .oldbanner { background: #4a3a10; color: #f0d589; }
+html[data-theme="dark"] .oldbanner { background: var(--warn-bg); color: var(--warn); }
 
 /* ======================= workbench shell (VS Code style) ======================= */
 #app.ws { display: flex; flex-direction: column; height: 100%; }

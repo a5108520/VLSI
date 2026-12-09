@@ -1,0 +1,80 @@
+# Getting started
+
+SoC Builder compiles your SystemVerilog / Verilog / VHDL project into a design model, checks it, and lets you explore and safely edit it. This guide covers opening a project, the window layout and Build & Check.
+For a map of every menu and panel see [What's where in SoC Builder](help:gui-index).
+
+## Open a project (desktop app)
+
+The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entries in the **File** menu. They do not exist in `socbuilder serve`.
+
+1. **File > Open Project…** → tab *Open project.yaml*.
+2. Pick a recent project from the *Recent* list, or browse to a `project.yaml` (type a folder path and press Enter; network paths work; the first box lists drives / home, ↑ goes up one folder).
+3. Click **Open**. The first open compiles the design (big designs take a while); later opens are instant. The window then switches to the project.
+
+Every key of `project.yaml` is described in the [project.yaml guide](help:project-yaml) (Help menu).
+
+## New project from a filelist
+
+Already have a VCS / xrun `.f`?
+
+1. **File > New Project from Filelist…** (tab *New from filelist (.f)*).
+2. Browse to the `.f` and select it.
+3. Type the **Top module** (for example `soc_top`); *Project name* is optional (default: the folder name).
+4. Click **Create & open**. A `project.yaml` that *references* the filelist (nothing is copied) is written next to it, compiled and opened.
+
+## Recent projects
+
+**File > Recent: name** switches back to one of the last projects. Double-clicking the **SoC Builder** icon opens the last project; dropping a `project.yaml` on the icon opens that one.
+
+## The window
+
+| Area | What is there |
+|---|---|
+| Title bar | Menus, the search box (Quick Open), snapshot chip, Up one level, **Build & Check**, Top, Compile PASS / FAIL, snapshot list, **Auto snapshot**, **Issues: N**, theme button |
+| Activity bar (far left) | Icons that open the left-dock panels (Hierarchy, Explorer, Interfaces, IP catalog, Selection sets, Changes & snapshots, Recipes) or a tab / dialog (Design overview, Pattern search, Compare snapshots, Export) |
+| Left dock | The chosen panel |
+| Editor area | Tabs: Schematic, RTL files, Trace, Connection composer, Edit, Change set, ... |
+| Bottom dock | **Problems**, **Output**, **Connections** |
+| Right inspector | **Properties**, **Outline**, **Connectivity** |
+| Status bar | Project, top, snapshot id, build result, issue count, open file, current scope |
+
+- **Resize** any dock by dragging its edge; the bottom dock can be minimised (▾ / ▴) or dragged taller.
+- **Show / hide docks**: View > *Left dock* / *Inspector* / *Bottom dock*, or Ctrl+B (left), Ctrl+J (bottom), Ctrl+Alt+B (inspector).
+- **Split editor**: the button at the right of the tab strip, or View > *Split editor*, shows a second editor group (for example the schematic and an RTL file side by side).
+- **Theme**: dark (default) or light, with the sun / moon button or View > *Theme*; the choice is remembered.
+- **Output** (bottom dock) logs what the GUI did: load, build, apply, trace. Compiler errors are listed there.
+
+## Build & Check
+
+**Build & Check** (title bar, or **Build** menu) recompiles the project, elaborates it, runs every design check and keeps the result as a *checkpoint* snapshot.
+
+- **Compile PASS / FAIL** is the compiler result only: the RTL parsed and elaborated without compiler errors.
+- **Issues: N** counts the design-check findings (CONN, IF, ...), listed in **Problems**. A design can be Compile PASS and still have errors. See [Findings, checks and waivers](help:gui-checks).
+- When source files were changed outside the GUI, a banner names them and offers **Build & Check**; the snapshot chip says *files changed — rebuild*.
+- When `project.yaml` changed since the last build, the Explorer offers **Build & Check** too.
+- When the design was built by an older SoC Builder, a banner says the findings may be outdated, with **Build & Check now**. (The desktop app rebuilds on open after an update.)
+
+## Snapshots in one paragraph
+
+Each build is an immutable **snapshot** of the compiled design. **Build & Check** keeps a *checkpoint*. After an applied edit the design is recompiled too: that is a *working* snapshot (replaced by the next compile) or, with **Auto snapshot** ticked, an *auto* snapshot that is kept. Pick an older snapshot in the title bar list to browse it **read-only** (edits are disabled until you click *Back to latest*). Details: [Snapshots, history and comparing](help:gui-history).
+
+## Nothing is written until you apply
+
+Edits are semantic operations (connect, add port, ...). Each one becomes a plan that is validated in a temporary copy and shown as a patch; your files change only when you tick *I reviewed this patch* and apply. Every applied change can be reverted. See [Editing the design](help:gui-edit).
+
+## Windows app
+
+- **Install**: run `SoCBuilder-Setup-<version>.exe`. No Python, internet or admin rights are needed. It installs for the current user, adds **SoC Builder** to the Start menu (desktop icon optional). The first start opens a demo design.
+- **Portable**: unzip `SoCBuilder-<version>-portable.zip` anywhere and double-click `SoC Builder.cmd`.
+- **Update**: run a newer Setup (projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder*.
+- The app opens in its own window (no tabs / address bar); the server behind it stops when the window closes.
+- Each project's database is kept in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`. Keep databases on a local disk, not on a share.
+- The log is `%LOCALAPPDATA%\SoCBuilder\logs\app.log`; a failure to open a project is also shown in a message box.
+- Designs on a Linux server can be read and edited through the SMB share (line endings are kept). The project must use relative paths or `$ENV` variables: absolute `/design03/...` paths do not resolve on Windows. The desktop app does not inherit a shell's variables: give defaults with `env:` in `project.yaml` (see the [project.yaml guide](help:project-yaml)).
+- Or work on the server directly: [Working on a remote Linux server](help:gui-remote).
+
+## Next
+
+- [Exploring the design](help:gui-explore): hierarchy, schematic, search, RTL.
+- [Tracing connections](help:gui-trace): drivers, loads, paths.
+- [Editing the design](help:gui-edit): connect, change set, IP, restructure.

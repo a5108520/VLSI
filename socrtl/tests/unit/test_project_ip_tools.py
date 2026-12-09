@@ -208,3 +208,54 @@ def test_register_catalog_errors(tmp_path, monkeypatch):
     assert runner.invoke(cli, ["ip", "register-catalog", str(tmp_path / "x"), "--project", "missing.yaml"]).exit_code == 2
     again = run("ip", "register-catalog", "catalog")
     assert "already a catalog" in again
+
+
+# ----------------------------------------------------------------------------------- New IP wizard (GUI / REST)
+def test_new_ip_wizard_previews_edits_and_creates_an_ip_from_a_design_module(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    from socrtl.model.persistence import SnapshotStore
+    root = tmp_path / "proj"
+    (root / "rtl").mkdir(parents=True)
+    (root / "rtl" / "leaf.sv").write_text("module leaf (input logic clk, input logic [3:0] d, output logic [3:0] q);\n"
+                                          "  always_ff @(posedge clk) q <= d;\nendmodule\n")
+    (root / "rtl" / "blk.sv").write_text("module blk #(parameter int W = 4) (input logic clk, input logic rst_n,\n"
+                                         "  input logic [3:0] din, output logic [3:0] dout);\n"
+                                         "  leaf u_leaf (.clk(clk), .d(din), .q(dout));\nendmodule\n")
+    (root / "rtl" / "top.sv").write_text("module top (input logic clk, input logic rst_n, input logic [3:0] a, output logic [3:0] y);\n"
+                                         "  blk u_blk (.clk(clk), .rst_n(rst_n), .din(a), .dout(y));\nendmodule\n")
+    (root / "project.yaml").write_text("schema_version: '1.0'\nproject: {name: p, top: top}\n"
+                                       "sources:\n  - language: systemverilog\n    files: [rtl/leaf.sv, rtl/blk.sv, rtl/top.sv]\n")
+    db = tmp_path / "w" / "d.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml"))
+
+    ctx = c.get("/api/ip/new/context").json()
+    assert ctx["catalogs"] == [] and ctx["default_catalog"] == "catalog" and {"top", "blk", "leaf"} <= set(ctx["modules"])
+    files = c.get("/api/ip/new/module-files", params={"module": "blk"}).json()["files"]
+    assert files == ["rtl/blk.sv", "rtl/leaf.sv"]                          # the module first, then what it instantiates
+    assert c.get("/api/ip/new/module-files", params={"module": "nope"}).status_code == 404
+
+    body = {"files": files, "module": "blk", "name": "blk", "version": "1.0.0", "description": "a block"}
+    pv = c.post("/api/ip/new/preview", json=body).json()
+    assert pv["ok"] and pv["key"] == "blk@1.0.0" and pv["ports"] == 4 and pv["parameters"] == 1
+    assert "role: clock" in pv["text"] and not (root / "catalog").exists()                   # nothing written
+    # an edited manifest is verified against the RTL: a port the RTL does not have is an error (shown, not written)
+    bad = pv["text"].replace("name: dout", "name: dout_x")
+    assert not c.post("/api/ip/new/preview", json={**body, "manifest_text": bad}).json()["ok"]
+    r = c.post("/api/ip/new", json={**body, "manifest_text": bad})
+    assert r.status_code == 422 and "does not verify" in r.json()["detail"] and not (root / "catalog").exists()
+    # the edited version decides where it goes
+    good = pv["text"].replace("version: 1.0.0", "version: 1.1.0")
+    made = c.post("/api/ip/new", json={**body, "manifest_text": good}).json()
+    assert made["dest"] == "catalog/blk/1.1.0" and made["registered"] is False
+    assert (root / "catalog/blk/1.1.0/rtl/leaf.sv").is_file() and (root / "catalog/blk/1.1.0/ip.yaml").is_file()
+    assert c.post("/api/ip/new", json={**body, "manifest_text": good}).status_code == 422       # already there
+    assert c.post("/api/ip/new/preview", json={**body, "module": "nosuch"}).status_code == 422  # explained
+    # an empty template (the `ip new` scaffold), into another catalog folder
+    tpl = c.post("/api/ip/new/preview", json={"module": "fresh_top", "name": "fresh"}).json()
+    assert tpl["ok"] and tpl["files"] == ["rtl/fresh_top.sv"]
+    assert c.post("/api/ip/new", json={"module": "fresh_top", "name": "fresh", "catalog": "cat2"}).json()["dest"] == "cat2/fresh/1.0.0"

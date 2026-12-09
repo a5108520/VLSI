@@ -5,6 +5,10 @@
                    compiled RTL (ports with roles, parameters with defaults, logical interfaces, required
                    connections) and then verified against that RTL
   add_to_catalog   copy a verified IP directory into a catalog as <catalog>/<name>/<version>/
+  preview_import   what `import_ip` would write (the inferred - or the user's edited - ip.yaml + its verification),
+                   nothing written: the GUI's New IP wizard
+  create_ip        import (or scaffold) straight into a catalog as <catalog>/<name>/<version>/, optionally with the
+                   user's edited ip.yaml (verified first: an IP that does not verify is refused, nothing written)
 
 Inference is a starting point, never a verdict: the manifest is written for review and every `import`
 is verified (`ip validate`) before anything is placed in a catalog.
@@ -169,36 +173,111 @@ def infer_manifest(files: list[Path], root: Path, module: str, name: str, versio
     return doc
 
 
+def _stage(tmp: Path, rtl: list[Path], module: str, name: str, version: str, vendor: str | None, description: str,
+           manifest_text: str | None) -> tuple[str, LoadedManifest, list[IPIssue]]:
+    """Build the IP in ``tmp``: rtl/ + ip.yaml (inferred, or ``manifest_text``); load and verify it."""
+    for f in rtl:
+        if not f.is_file():
+            raise IPError(f"RTL file not found: {f}")
+        if f.suffix.lower() in (".vhd", ".vhdl"):
+            raise IPError(f"{f.name}: VHDL IPs cannot be imported yet (Verilog / SystemVerilog only)")
+    (tmp / "rtl").mkdir()
+    copied: list[Path] = []
+    names: set[str] = set()
+    for f in rtl:
+        if f.name in names:
+            raise IPError(f"two RTL files are called {f.name}: rename one")
+        names.add(f.name)
+        shutil.copy2(f, tmp / "rtl" / f.name)
+        copied.append(tmp / "rtl" / f.name)
+    if manifest_text is None:
+        text = HEADER + yaml.safe_dump(infer_manifest(copied, tmp, module, name, version, vendor, description),
+                                       sort_keys=False)
+    else:
+        text = manifest_text
+    (tmp / "ip.yaml").write_bytes(text.encode("utf-8"))
+    lm = load_manifest(tmp)
+    return text, lm, verify_manifest(lm)
+
+
+def _refuse_errors(issues: list[IPIssue], what: str) -> None:
+    errors = [i for i in issues if i.severity == "error"]
+    if errors:
+        raise IPError(f"{what}:\n  - " + "\n  - ".join(f"{i.code} {i.message}" for i in errors))
+
+
 def import_ip(rtl: list[Path], module: str, name: str, version: str, out: Path, vendor: str | None = None,
               description: str = "") -> tuple[LoadedManifest, list[IPIssue]]:
     """Copy ``rtl`` into ``out/rtl/`` and write an inferred, verified ``out/ip.yaml``."""
     if out.exists() and any(out.iterdir()):
         raise IPError(f"{out} is not empty: refusing to overwrite")
-    for f in rtl:
-        if not f.is_file():
-            raise IPError(f"RTL file not found: {f}")
     tmp = Path(tempfile.mkdtemp(prefix="ip-import-"))
     try:
-        (tmp / "rtl").mkdir()
-        copied: list[Path] = []
-        names: set[str] = set()
-        for f in rtl:
-            if f.name in names:
-                raise IPError(f"two RTL files are called {f.name}: rename one")
-            names.add(f.name)
-            shutil.copy2(f, tmp / "rtl" / f.name)
-            copied.append(tmp / "rtl" / f.name)
-        doc = infer_manifest(copied, tmp, module, name, version, vendor, description)
-        (tmp / "ip.yaml").write_bytes((HEADER + yaml.safe_dump(doc, sort_keys=False)).encode())
-        lm = load_manifest(tmp)
-        issues = verify_manifest(lm)
-        errors = [i for i in issues if i.severity == "error"]
-        if errors:
-            raise IPError("the inferred manifest does not match the RTL:\n  - " + "\n  - ".join(
-                f"{i.code} {i.message}" for i in errors))
+        _, lm, issues = _stage(tmp, rtl, module, name, version, vendor, description, None)
+        _refuse_errors(issues, "the inferred manifest does not match the RTL")
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(tmp, out, dirs_exist_ok=True)
         return load_manifest(out), issues
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _summary(text: str, lm: LoadedManifest, issues: list[IPIssue]) -> dict[str, Any]:
+    m = lm.manifest
+    return {"text": text, "key": m.key, "name": m.ip.name, "version": m.ip.version, "module": m.module,
+            "files": list(m.files), "ports": len(m.ports), "parameters": len(m.parameters),
+            "interfaces": [i.protocol or i.kind for i in m.interfaces],
+            "required": sum(1 for r in m.required_connections if not r.optional),
+            "issues": [{"severity": i.severity, "code": i.code, "message": i.message} for i in issues],
+            "ok": not any(i.severity == "error" for i in issues)}
+
+
+def preview_import(rtl: list[Path] | None, module: str, name: str, version: str, vendor: str | None = None,
+                   description: str = "", manifest_text: str | None = None) -> dict[str, Any]:
+    """The ip.yaml `create_ip` would write and its verification; nothing is written. ``rtl`` None / empty: an empty
+    template IP (the `ip new` scaffold)."""
+    tmp = Path(tempfile.mkdtemp(prefix="ip-preview-"))
+    try:
+        if not rtl:
+            scaffold_ip(tmp / "ip", name, module, version, vendor, description)
+            if manifest_text is not None:
+                (tmp / "ip" / "ip.yaml").write_bytes(manifest_text.encode("utf-8"))
+            lm = load_manifest(tmp / "ip")
+            return _summary((tmp / "ip" / "ip.yaml").read_text(encoding="utf-8"), lm, verify_manifest(lm))
+        text, lm, issues = _stage(tmp, rtl, module, name, version, vendor, description, manifest_text)
+        return _summary(text, lm, issues)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def create_ip(rtl: list[Path] | None, module: str, name: str, version: str, catalog: Path, vendor: str | None = None,
+              description: str = "", manifest_text: str | None = None) -> tuple[Path, dict[str, Any]]:
+    """Import ``rtl`` (or scaffold an empty template when there is none) into ``catalog/<name>/<version>/`` - name and
+    version as the (possibly edited) manifest says. Refused, nothing written, when the IP does not verify or that
+    version is already in the catalog."""
+    tmp = Path(tempfile.mkdtemp(prefix="ip-create-"))
+    try:
+        if not rtl:
+            src = scaffold_ip(tmp / "ip", name, module, version, vendor, description)
+            if manifest_text is not None:
+                (src / "ip.yaml").write_bytes(manifest_text.encode("utf-8"))
+            lm = load_manifest(src)
+            issues = verify_manifest(lm)
+            text = (src / "ip.yaml").read_text(encoding="utf-8")
+        else:
+            src = tmp
+            text, lm, issues = _stage(tmp, rtl, module, name, version, vendor, description, manifest_text)
+        _refuse_errors(issues, "not created: the IP does not verify")
+        m = lm.manifest
+        existing = IPCatalog.scan([catalog]) if catalog.is_dir() else IPCatalog()
+        if m.ip.name in existing.entries and m.ip.version in existing.entries[m.ip.name]:
+            raise IPError(f"{m.key} is already in {catalog}: choose another version")
+        dest = catalog / m.ip.name / m.ip.version
+        if dest.exists():
+            raise IPError(f"{dest} already exists")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dest)
+        return dest, _summary(text, load_manifest(dest), issues)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

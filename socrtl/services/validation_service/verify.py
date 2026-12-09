@@ -250,8 +250,10 @@ def _ip_added(exp, a, b) -> list[str]:
     for port in exp["inputs"]:
         if bound(port) is None:
             out.append(f"input {inst}.{port} is unconnected")
+    opened = {f"{inst}.{p}" for p in exp.get("open") or []}
     bad = [f.endpoint_path for f in b.check_findings
-           if f.check_id == "CONN001" and f.endpoint_path and f.endpoint_path.startswith(inst + ".")]
+           if f.check_id == "CONN001" and f.endpoint_path and f.endpoint_path.startswith(inst + ".")
+           and f.endpoint_path not in opened]
     out += [f"unconnected-input finding on {p}" for p in bad]
     return out
 
@@ -615,6 +617,8 @@ def allowed_new_findings(expectations: list[dict[str, Any]], b: DesignModel) -> 
             ok |= {("CONN003", f"{p}.{e['name']}") for p in _insts(b, e["module"])}
         if e["kind"] == "disconnected":
             ok.add(("CONN001", e["destination"]))
+        if e["kind"] == "ip_added":      # inputs left open on purpose (connected next, e.g. in the GUI)
+            ok |= {("CONN001", f"{e['instance']}.{p}") for p in e.get("open") or []}
         if e["kind"] == "signal_added":  # a wire the user just created has no driver YET: that is expected
             ok |= {("CONN003", f"{p}.{e['name']}") for p in _insts(b, e["module"])}
     return ok

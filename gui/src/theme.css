@@ -278,17 +278,26 @@ tr.attn td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
 .react-flow__node.drop-target > .sch-node, .react-flow__node.drop-target .sch-node { outline: 3px dashed var(--accent, #0e639c); outline-offset: 3px; }
 [data-testid^="crumb-"].drop-target { outline: 2px dashed var(--accent, #0e639c); border-radius: 3px; background: rgba(14,99,156,.25); }
 
-/* ================================================================== dark theme refresh (default) */
+/* ================================================================== dark theme: "midnight" (default)
+   One blue-tinted family from the chrome to the canvas (no neutral grey on black): deep navy chrome, a slightly
+   lighter canvas, cards / nodes lifted again, cool blue-grey text, a single azure accent + teal / amber / coral states. */
 :root, html[data-theme="dark"] {
-  --editor: #1b1d22; --sidebar: #16181c; --bg: #1b1d22; --panel: #16181c;
-  --line: #2a2e36; --bd: #3a404b; --ink: #d7dbe2; --ink2: #a9b0bc; --muted: #868e9c;
-  --accent: #5aa9ff; --focus: #2f81f7; --btn: #1f6feb; --btn-h: #388bfd; --btn2: #2a2f38; --btn2-h: #343a45;
-  --surf2: #20242b; --surf3: #2a2f38; --sel: #1d3b63;
-  --input: #23272e; --shadow: 0 8px 28px rgba(0,0,0,.55);
-  --node: #23272f; --node-head: #2a2f39; --node-bd: #3d4452;
-  --wire: #7b8697; --bus: #6f9fd8; --port-in: #58a6ff; --port-out: #3fb950; --port-io: #d29922;
-  --menu-bg: #1f2329; --fg: var(--ink); --border: var(--bd);
+  --editor: #161c2b; --sidebar: #111624; --bg: #161c2b; --panel: #111624;
+  --line: #222b3f; --bd: #33405a; --ink: #dbe3f0; --ink2: #a6b3c9; --muted: #7e8ca6;
+  --accent: #74b4ff; --focus: #4d8dff; --btn: #2f6fe0; --btn-h: #4282f2; --btn2: #222c42; --btn2-h: #2c3852;
+  --surf2: #1b2335; --surf3: #252f47; --sel: #23417a;
+  --err: #ff7a85; --warn: #f0b955; --ok: #4fd1a5; --note: #7e8ca6;
+  --pass-bg: rgba(79,209,165,.14); --fail-bg: rgba(255,122,133,.15); --warn-bg: rgba(240,185,85,.15);
+  --input: #0f1422; --shadow: 0 10px 30px rgba(3,6,15,.6);
+  --node: #1e273b; --node-head: #26314a; --node-bd: #3a4867;
+  --wire: #7f90ad; --bus: #79a8ec; --port-in: #74b4ff; --port-out: #4fd1a5; --port-io: #f0b955;
+  --menu-bg: #1a2133; --fg: var(--ink); --border: var(--bd);
+  color-scheme: dark;
 }
+html:not([data-theme="light"]) * { scrollbar-color: rgba(126,140,166,.4) transparent; }
+html:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: rgba(126,140,166,.35); }
+html:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: rgba(126,140,166,.65); }
+html:not([data-theme="light"]) .hdr2 .menudrop button:hover:not(:disabled) { background: var(--sel); color: var(--ink); }
 html[data-theme="light"] {
   --node: #ffffff; --node-head: #f3f6fa; --node-bd: #b9c6d8;
   --wire: #8a8f98; --bus: #3b6db3; --port-in: #0969da; --port-out: #1a7f37; --port-io: #9a6700;
@@ -614,3 +623,25 @@ tr.io-target td { background: rgba(77,170,252,.06); }
 .io-hf-list { max-height: 240px; overflow: auto; display: flex; flex-direction: column; }
 .io-hf-list label { display: flex; gap: 6px; align-items: center; white-space: nowrap; width: auto; }
 .io-hf-list input { flex: none; }
+/* recipes: the file as it is, groups, regex replay notes */
+.rc-text { margin: 6px 0; } .rc-text pre { max-height: 300px; overflow: auto; margin: 4px 0; padding: 6px 8px; font-size: 11px; background: var(--bg2, rgba(127,127,127,.08)); border: 1px solid var(--line); border-radius: 4px; white-space: pre; }
+.rc-group { padding: 6px 10px 2px; margin-top: 6px; border-top: 1px solid var(--line); }
+.rc-io-badge { color: var(--accent, #2f7de1); } .rc-io-facts { margin: 2px 0 4px; padding-left: 18px; }
+.io-replay { margin-top: 4px; padding: 2px 6px; border-left: 3px solid var(--line); } .io-replay.ok { border-left-color: var(--ok, #1b8f5a); }
+.io-recipe-file { margin: 6px 0; }
+.rc-edit { width: 100%; box-sizing: border-box; font-family: var(--mono, monospace); font-size: 11px; margin: 4px 0; white-space: pre; tab-size: 2; }
+/* IO virtual system */
+.vsys-body { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.6fr) minmax(320px, 1.4fr); gap: 8px; overflow: auto; flex: 1; min-height: 0; }
+.vsys-list { max-height: 60vh; overflow: auto; } .vsys-pick-row { display: flex; gap: 4px; align-items: baseline; padding: 1px 0; }
+.vsys-node { border: 2px solid; border-radius: 6px; padding: 4px 6px; margin: 4px 0; background: rgba(127,127,127,.03); }
+.vsys-node.sel { box-shadow: 0 0 0 2px var(--accent, #2f7de1) inset; } .vsys-node-head { cursor: pointer; flex-wrap: wrap; gap: 4px; }
+.vsys-lname { width: 90px; font-weight: 600; } .vsys-children { padding-left: 10px; }
+.vsys-member { display: flex; gap: 4px; align-items: baseline; padding: 1px 4px; margin: 2px 0; border-radius: 4px; background: rgba(77,170,252,.10); }
+.vsys-member.hl { outline: 2px solid var(--accent, #2f7de1); } .vsys-member.peer { outline: 2px dashed var(--ok, #1b8f5a); }
+.vsys-member select { margin-left: auto; font-size: 11px; }
+
+/* ------------------------------------------------------------------ IP catalog: inputs left open, drop onto the schematic */
+table.ipports input.left-open { border-style: dashed; border-color: var(--warn); background: var(--input); }
+table.ipports input.left-open::placeholder { color: var(--warn); opacity: .8; }
+.connect.ip tr[draggable="true"] { cursor: grab; }
+.schem-wrap.ip-over { outline: 2px dashed var(--accent); outline-offset: -4px; }

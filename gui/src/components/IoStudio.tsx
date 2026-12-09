@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { IoDiff, IoLevel, IoLink, IoModule, IoOut, IoReach, IoRow, IoState, IoStructure, IoValidation } from "../api";
+import { RecipeText, type IoRecipeDetail } from "./Recipes";
 
 /* IO Studio: one .io definition per module, from the elaborated design + rules + a loaded .io. Nothing is guessed:
    cells show where their value comes from (rtl / loaded / rule / connectivity / user) and its status (ok / proposed /
@@ -18,10 +19,11 @@ const TABS: { id: Tab; label: string; help: string }[] = [
 ];
 const ACTIONABLE = new Set(["added", "removed", "rename?", "range"]);
 
-export function IoStudio({ instance, onClose, onHelp }: { instance: string | null; onClose: () => void; onHelp?: (guide: string) => void }) {
+export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instance: string | null; onClose: () => void; onHelp?: (guide: string) => void;
+  recipe?: string; onBack?: () => void }) {
   const [mod, setMod] = useState<IoModule | null>(null);
   const [out, setOut] = useState<IoOut | null>(null);
-  const [tab, setTab] = useState<Tab>("table");
+  const [tab, setTab] = useState<Tab>(recipe ? "recipe" : "table");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -49,7 +51,8 @@ export function IoStudio({ instance, onClose, onHelp }: { instance: string | nul
           {st.baseline ? <> · baseline <code>{st.baseline.path || "(uploaded)"}</code></> : " · generated"}</span></span>
           : <span className="muted">{mod ? <code>{mod.module}</code> : instance ?? "select an instance first"}</span>}
         {out && <Summary out={out} />}
-        <span className="right">{onHelp && <button data-testid="io-guide" title="How IO Studio works, step by step" onClick={() => onHelp("io-studio")}>Guide</button>}
+        <span className="right">{onBack && <button data-testid="io-back-vsys" title="Back to the IO Virtual System (as you left it)" onClick={onBack}>← Virtual system</button>}
+          {" "}{onHelp && <button data-testid="io-guide" title="How IO Studio works, step by step" onClick={() => onHelp("io-studio")}>Guide</button>}
           {" "}<button data-testid="io-close" onClick={onClose}>Close ✕</button></span>
       </div>
       {!instance && <div className="empty">Select an instance (hierarchy or schematic), then open IO Studio.</div>}
@@ -69,7 +72,7 @@ export function IoStudio({ instance, onClose, onHelp }: { instance: string | nul
           {tab === "rules" && <RulesTab st={st} apply={apply} busy={busy} onHelp={onHelp} />}
           {tab === "validate" && <ValidateTab st={st} />}
           {tab === "export" && <ExportTab st={st} run={run} busy={busy} />}
-          {tab === "recipe" && <RecipeTab st={st} run={run} busy={busy} onOut={(r) => setOut(r)} />}
+          {tab === "recipe" && <RecipeTab st={st} run={run} busy={busy} onOut={(r) => setOut(r)} focus={recipe} />}
         </div>
       </>}
       {!st && err && <div className="xnote bad" data-testid="io-error">{err}</div>}
@@ -202,7 +205,12 @@ function useIoFilters(st: IoState, p: string, wantLinks = false) {
       title={peerErr || "Only ports connected to an instance / port matching this regular expression, e.g. u_cpu or u_dma.*irq"} value={peer} onChange={(e) => setPeer(e.target.value)} />
     <label className="small" title="Search the instances met at every level outward, not only in the parent"><input type="checkbox" data-testid={`${p}-filter-peer-any`} checked={peerAny} onChange={(e) => setPeerAny(e.target.checked)} /> any level</label>
   </>;
-  return { keep, bar, rx, reErr, links, linkErr };
+  /* the records the port regex + direction alone select (over every record): when a selection is exactly these, the
+     action is chosen by the regex and an IO recipe replays it by the regex on the next delivery */
+  const rxPorts = re && !reErr ? st.rows.filter((r) => re!.test(portName(r.port)) && (!dir || r.direction === dir)).map((r) => r.port) : null;
+  const byRegex = (ports: string[]) => !!rxPorts && rxPorts.length > 0 && ports.length === rxPorts.length && ports.every((p) => rxPorts.includes(p));
+  const selector = { match: rx, direction: dir || null };
+  return { keep, bar, rx, reErr, links, linkErr, rxPorts, byRegex, selector };
 }
 
 function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Apply }) {
@@ -238,10 +246,13 @@ function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Appl
   const toggle = (p: string) => setSel((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
   const fillable = st.columns.filter((c) => c !== "PORT");
   const colChoices = fillable.filter((c) => !colFilter || c.toLowerCase().includes(colFilter.toLowerCase()));
+  const selPorts = selVisible.map((r) => r.port);
+  const viaRegex = F.byRegex(selPorts);
   const bulk = () => {
-    const ports = selVisible.map((r) => r.port);
-    apply(api.ioBulk({ module: st.module, columns: bulkCols, template: tpl.trim(), ports, match: rx && !reErr ? rx : null, only_empty: onlyEmpty }),
-      `${bulkCols.length} column(s) of ${ports.length} record(s) set from '${tpl.trim()}'`);
+    const ports = selPorts;
+    apply(viaRegex ? api.ioBulk({ module: st.module, columns: bulkCols, template: tpl.trim(), ports: null, ...F.selector, only_empty: onlyEmpty })
+      : api.ioBulk({ module: st.module, columns: bulkCols, template: tpl.trim(), ports, match: rx && !reErr ? rx : null, only_empty: onlyEmpty }),
+      `${bulkCols.length} column(s) of ${ports.length} record(s) set from '${tpl.trim()}'${viaRegex ? ` (by the regex /${rx}/: an IO recipe replays it)` : ""}`);
   };
   const linkCell = (r: IoRow) => {
     const l = links?.[portName(r.port)];
@@ -289,6 +300,7 @@ function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Appl
       <div className="small muted">Fields: <code>{"{name}"}</code> port name, <code>{"{port}"}</code> as written, <code>{"{msb}"}</code> <code>{"{lsb}"}</code> <code>{"{width}"}</code> <code>{"{dir}"}</code>,
         {" "}<code>{"{suffix}"}</code> the column's instance suffix, <code>{"{inst}"}</code> <code>{"{copies}"}</code>, <code>{"{net}"}</code> / <code>{"{parent_port}"}</code> / <code>{"{top_pin}"}</code> from the real design,
         {" "}<code>{"{1}"}</code> <code>{"{2}"}</code> … groups of the port regex above. Plain text sets the same value everywhere ('-' included: always your explicit choice).</div>
+      <ReplayNote viaRegex={viaRegex} rx={rx} rxPorts={F.rxPorts} n={selPorts.length} dir={F.selector.direction} />
     </div>}
     <div className="io-legend small muted"><span className="io-pill ok">ok</span><span className="io-pill proposed">proposed: review</span>
       <span className="io-pill unresolved">unresolved</span><span className="io-pill conflict">conflict</span> · <i>italic</i> = from a rule or the connectivity, <b>bold</b> = your edit
@@ -389,7 +401,7 @@ function ReachSection({ st, apply, busy, ui, dirty, draftIo, onApplyStructure }:
   const [info, setInfo] = useState<IoReach | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [reachF, setReachF] = useState("");
-  const [fill, setFill] = useState<{ ports: string[]; cols: string[]; level: number } | null>(null);
+  const [fill, setFill] = useState<{ ports: string[]; cols: string[]; level: number; sel: { match: string; direction: string | null } | null } | null>(null);
   const [vals, setVals] = useState<Record<string, string>>({});
   const [onlyEmpty, setOnlyEmpty] = useState(true);
   const F = useIoFilters(st, "io-reach");
@@ -413,8 +425,9 @@ function ReachSection({ st, apply, busy, ui, dirty, draftIo, onApplyStructure }:
   });
   const picked = rows.filter((r) => sel.has(r.port)).map((r) => r.port);
   const toggle = (p: string) => setSel((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
-  const setReach = (ports: string[], k: number) => apply(api.ioSetReach(st.module, ports, k), `${ports.length} signal(s): reach level ${k}`)
-    .then((r) => { if (r?.result) { setFill({ ports, cols: r.result.fill, level: k }); setVals({}); } });
+  const setReach = (ports: string[], k: number, viaRegex = false) => apply(viaRegex ? api.ioSetReach(st.module, null, k, F.selector.match, F.selector.direction)
+      : api.ioSetReach(st.module, ports, k), `${ports.length} signal(s): reach level ${k}${viaRegex ? ` (by the regex /${F.rx}/: an IO recipe replays it)` : ""}`)
+    .then((r) => { if (r?.result) { setFill({ ports, cols: r.result.fill, level: k, sel: viaRegex ? { ...F.selector } : null }); setVals({}); } });
   const useRtl = async () => {
     const groups: Record<number, string[]> = {};
     for (const p of picked) { const k = info.rtl[portName(p)]?.level ?? 1; (groups[k] ??= []).push(p); }
@@ -425,7 +438,8 @@ function ReachSection({ st, apply, busy, ui, dirty, draftIo, onApplyStructure }:
     const byTpl: Record<string, string[]> = {};
     for (const c of fill.cols) if ((vals[c] ?? "").trim()) (byTpl[vals[c].trim()] ??= []).push(c);
     for (const [tpl, cols] of Object.entries(byTpl))
-      await apply(api.ioBulk({ module: st.module, columns: cols, template: tpl, ports: fill.ports, only_empty: onlyEmpty }), `filled ${cols.length} column(s) of ${fill.ports.length} signal(s)`);
+      await apply(fill.sel ? api.ioBulk({ module: st.module, columns: cols, template: tpl, ports: null, ...fill.sel, only_empty: onlyEmpty })
+        : api.ioBulk({ module: st.module, columns: cols, template: tpl, ports: fill.ports, only_empty: onlyEmpty }), `filled ${cols.length} column(s) of ${fill.ports.length} signal(s)`);
   };
   const lv = Math.min(Math.max(level, 1), info.levels.length);
   return <section className="xp" data-testid="io-reach"><h3>Signal reach <small>How far a signal goes through the IO boundaries above. Choose signals, set their reach
@@ -447,9 +461,10 @@ function ReachSection({ st, apply, busy, ui, dirty, draftIo, onApplyStructure }:
       <span className="muted">{picked.length} selected · reach</span>
       <select data-testid="io-reach-level" value={lv} onChange={(e) => setLevel(+e.target.value)}>
         {info.levels.map((l) => <option key={l.level} value={l.level}>{l.label}</option>)}</select>
-      <button className="primary" data-testid="io-reach-set" disabled={busy || !picked.length || dirty} title={dirty ? "Apply the structure first" : ""} onClick={() => setReach(picked, lv)}>Set reach</button>
+      <button className="primary" data-testid="io-reach-set" disabled={busy || !picked.length || dirty} title={dirty ? "Apply the structure first" : ""} onClick={() => setReach(picked, lv, F.byRegex(picked))}>Set reach</button>
       <button data-testid="io-reach-rtl" disabled={busy || !picked.length || dirty} title="Each selected signal gets its reach in the real design" onClick={useRtl}>Use the RTL reach</button>
     </div>
+    {picked.length > 0 && <ReplayNote viaRegex={F.byRegex(picked)} rx={F.rx} rxPorts={F.rxPorts} n={picked.length} dir={F.selector.direction} testid="io-reach-replay" />}
     <div className="io-grid-wrap" style={{ maxHeight: "28vh" }}><table className="xtable small" data-testid="io-reach-table">
       <thead><tr><th><input type="checkbox" title="Select the shown signals" checked={rows.length > 0 && picked.length === rows.length}
         onChange={() => setSel((s) => { const n = new Set(s); const all = rows.length > 0 && picked.length === rows.length; rows.forEach((r) => all ? n.delete(r.port) : n.add(r.port)); return n; })} /></th>
@@ -780,8 +795,21 @@ function ExportTab({ st, run, busy }: { st: IoState; run: Run; busy: boolean }) 
 }
 
 /* ------------------------------------------------------------------ recipe */
-function RecipeTab({ st, run, busy, onOut }: { st: IoState; run: Run; busy: boolean; onOut: (r: IoOut) => void }) {
+/* how a selection is kept in an IO recipe: by the port regex (replayed on the next delivery) or as cell values */
+function ReplayNote({ viaRegex, rx, rxPorts, n, dir, testid = "io-bulk-replay" }: { viaRegex: boolean; rx: string; rxPorts: string[] | null; n: number;
+  dir: string | null; testid?: string }) {
+  if (viaRegex) return <div className="small io-replay ok" data-testid={testid}>⟳ The selection is every port matching <code>/{rx}/</code>{dir ? ` (${dir})` : ""}:
+    recorded by the regex - an IO recipe re-applies it to the ports that match on the next delivery (new ports included).</div>;
+  if (rxPorts) return <div className="small io-replay muted" data-testid={testid}>{n} of the {rxPorts.length} port(s) matching <code>/{rx}/</code> selected: an IO recipe keeps
+    the cell values, not the regex. Select every port the regex shows (no other filter) to record the regex.</div>;
+  return <div className="small io-replay muted" data-testid={testid}>Explicit records: an IO recipe keeps the cell values. Filter with a port regex and select all it shows to record the regex instead.</div>;
+}
+
+function RecipeTab({ st, run, busy, onOut, focus }: { st: IoState; run: Run; busy: boolean; onOut: (r: IoOut) => void; focus?: string }) {
   const [list, setList] = useState<any[]>([]);
+  const [shown, setShown] = useState<IoRecipeDetail | null>(null);
+  const show = (n: string) => api.ioRecipe(n).then(setShown).catch(() => setShown(null));
+  useEffect(() => { if (focus) show(focus); }, [focus]);
   const [name, setName] = useState(`${st.module}_io`);
   const [desc, setDesc] = useState("");
   const [pv, setPv] = useState<{ name: string; items: any[]; counts: Record<string, number> } | null>(null);
@@ -799,9 +827,15 @@ function RecipeTab({ st, run, busy, onOut }: { st: IoState; run: Run; busy: bool
           run(api.ioSaveRecipe(st.module, name.trim(), desc, exists), (r) => { setMsg(`saved ${r.path}`); load(); });
         }}>Save</button></div></section>
     <section className="xp"><h3>Re-apply <small>A preview first: applied / already so / stale (a port or column that no longer exists: not applied).</small></h3>
-      <table className="xtable small"><tbody>{list.map((r) => <tr key={r.name}><td><code>{r.name}</code></td><td>{r.module}</td><td>{r.error ?? `${r.edits} decision(s)`}</td><td>{r.description}</td>
-        <td><button className="small" data-testid="io-recipe-preview" disabled={busy || !!r.error}
-          onClick={() => run(api.ioRunRecipe(r.name, false), (x) => setPv({ name: r.name, items: x.items, counts: x.counts }))}>Preview</button></td></tr>)}</tbody></table>
+      <table className="xtable small"><tbody>{list.map((r) => <tr key={r.name} className={shown?.name === r.name ? "sel" : ""}><td><code>{r.name}</code></td><td>{r.module}</td>
+        <td>{r.error ?? `${r.edits} decision(s)${r.operations ? ` + ${r.operations} by regex` : ""}`}</td><td>{r.description}</td>
+        <td><button className="small" data-testid="io-recipe-show" disabled={!!r.error} onClick={() => shown?.name === r.name ? setShown(null) : show(r.name)}>{shown?.name === r.name ? "Hide file" : "Show"}</button>
+          {" "}<button className="small" data-testid="io-recipe-preview" disabled={busy || !!r.error}
+          onClick={() => { show(r.name); run(api.ioRunRecipe(r.name, false), (x) => setPv({ name: r.name, items: x.items, counts: x.counts })); }}>Preview</button></td></tr>)}</tbody></table>
+      {shown && <div className="io-recipe-file" data-testid="io-recipe-file">
+        {shown.operations.length > 0 && <><div className="small"><b>Replayed by regex</b> (before the cell decisions):</div>
+          <ol className="small" data-testid="io-recipe-ops">{shown.operations.map((o, i) => <li key={i}>{o.text}</li>)}</ol></>}
+        <RecipeText text={shown.text} file={shown.file} onSave={(t) => api.ioSaveRecipeText(shown.name, t).then((x) => { setShown(x); setPv(null); load(); })} /></div>}
       {pv && <div data-testid="io-recipe-items"><div className="small">{pv.counts.applied} applied, {pv.counts.same} already so, {pv.counts.stale} stale</div>
         <table className="xtable small"><tbody>{pv.items.filter((i) => i.status !== "same").map((i, k) => <tr key={k}>
           <td><span className={`io-pill ${i.status === "stale" ? "conflict" : "ok"}`}>{i.status}</span></td><td><code>{i.target}</code></td><td>{i.message}</td></tr>)}</tbody></table>

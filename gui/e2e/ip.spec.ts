@@ -6,13 +6,13 @@ const port = Number(process.env.E2E_PORT5 ?? 8795);
 test.use({ baseURL: `http://127.0.0.1:${port}` });
 const shot = (page: Page, n: string) => page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/${n}.png` });
 
-test("IP catalog: search, inspect the manifest, a missing required connection is explained, add the IP", async ({ page }) => {
+test("IP catalog: search, inspect the manifest, nothing connected is placed open, drag onto the schematic, add the IP", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("hdr-project")).toHaveText("soc_v1");
   await page.getByTestId("tab-ip").click();
   await expect(page.getByTestId("ip-panel")).toBeVisible();
   // the catalog lists every version; broken manifests are reported, not hidden
-  await expect(page.getByTestId("ip-row-0")).toBeVisible();
+  await expect(page.getByTestId("ip-row-0")).toBeVisible({ timeout: 60000 });
   await expect(page.getByTestId("ip-problems")).toContainText("could not be loaded");
   await page.getByTestId("ip-search").fill("overflow");
   await expect(page.getByTestId("ip-row-0")).toContainText("timer");
@@ -23,11 +23,22 @@ test("IP catalog: search, inspect the manifest, a missing required connection is
   await expect(page.getByTestId("ip-port-enable")).toContainText("tie 1'b1");
   await expect(page.getByTestId("ip-param-WIDTH")).toBeVisible();
 
-  // nothing connected yet: the plan is refused with the reason
+  // nothing connected yet: not refused - the inputs are placed open, to connect afterwards (e.g. pin to pin)
+  await expect(page.getByTestId("ip-open-note")).toContainText("clk");
+  await expect(page.getByTestId("ip-conn-clk")).toHaveAttribute("placeholder", "open: connect later");
   await page.getByTestId("btn-ip-preview").click();
-  await expect(page.getByTestId("plan-status")).toHaveText("REJECTED", { timeout: 60000 });
-  await expect(page.getByTestId("plan-rejected")).toContainText("without a connection");
-  await expect(page.getByTestId("plan-rejected")).toContainText("clk");
+  await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
+  await expect(page.getByTestId("plan-patch")).toContainText(".clk()");
+
+  // drag a catalog row onto the schematic: the IP is chosen, placed in the module being viewed
+  await page.getByTestId("ip-search").fill("");
+  await page.getByTestId("ip-search").fill("overflow");
+  await expect(page.getByTestId("ip-row-1")).toHaveCount(0);
+  await page.getByTestId("ip-parent").fill("elsewhere");
+  await page.getByTestId("ip-row-0").dragTo(page.getByTestId("schem-wrap"));
+  await expect(page.getByTestId("ip-parent")).toHaveValue("soc_top");
+  await expect(page.getByTestId("ip-inst")).toHaveValue("u_timer");
+  await expect(page.getByTestId("ip-param-WIDTH")).toBeVisible();
 
   await page.getByTestId("ip-conn-clk").fill("clk_sys");
   await page.getByTestId("ip-conn-rst_n").fill("rst_sys_n");

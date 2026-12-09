@@ -40,16 +40,31 @@ def test_record_from_a_change_set_and_replay_on_a_new_delivery(design, tmp_path)
     assert c.post("/api/edit/apply", json={"plan_id": p["plan_id"], "confirm": True}).status_code == 200
     r = c.post("/api/recipes", json={"name": "hook_scan", "description": "scan_mode to the gpu", "plan_ids": [p["plan_id"]]})
     assert r.status_code == 200, r.text
-    f = root / "recipes" / "hook_scan.yaml"
+    f = root / "recipes" / "rtl" / "hook_scan.yaml"
     data = yaml.safe_load(f.read_text())
     assert data["steps"][0]["operations"][0]["destination"] == CONNECT["destination"]     # semantic operations, not a patch
-    assert c.get("/api/recipes").json()["recipes"][0]["steps"] == 1
+    lst = c.get("/api/recipes").json()
+    assert lst["recipes"][0]["steps"] == 1 and lst["recipes"][0]["legacy"] is False and lst["io"] == []
+    shown = c.get("/api/recipes/hook_scan").json()
+    assert shown["text"] == f.read_text() and shown["legacy"] is False                   # the file as it is, for review
+    # edited by hand: checked before it is written (an invalid recipe changes nothing); comments kept; name: renames
+    before = f.read_text()
+    bad = c.put("/api/recipes/hook_scan", json={"text": before.replace("operations:", "operationz:")})
+    assert bad.status_code == 422 and "operations" in bad.json()["detail"] and f.read_text() == before
+    assert c.put("/api/recipes/hook_scan", json={"text": "steps: ["}).status_code == 422
+    ed = c.put("/api/recipes/hook_scan", json={"text": "# my note\n" + before.replace("scan_mode to the gpu", "edited")}).json()
+    assert ed["description"] == "edited" and f.read_text().startswith("# my note")
+    rn = c.put("/api/recipes/hook_scan", json={"text": f.read_text().replace("name: hook_scan", "name: hook2")}).json()
+    assert rn["name"] == "hook2" and not f.exists() and (root / "recipes" / "rtl" / "hook2.yaml").is_file()
+    c.put("/api/recipes/hook2", json={"text": (root / "recipes" / "rtl" / "hook2.yaml").read_text().replace("name: hook2", "name: hook_scan")})
+    assert c.put("/api/recipes/nope", json={"text": before}).status_code == 404
     assert c.post("/api/recipes", json={"name": "hook_scan", "plan_ids": [p["plan_id"]]}).status_code == 422   # exists
 
-    # a new delivery of the original design: replay the recipe file there
+    # a new delivery of the original design: replay the recipe file there (in recipes/ as older versions stored it)
     root2, c2 = env(design, tmp_path, "b")
     (root2 / "recipes").mkdir()
     (root2 / "recipes" / "hook_scan.yaml").write_text(f.read_text())
+    assert c2.get("/api/recipes").json()["recipes"][0]["legacy"] is True
     gpu = CONNECT["destination"]
     assert gpu in open_inputs(c2)
     dry = c2.post("/api/recipes/hook_scan/run", json={"apply": False}).json()
@@ -62,6 +77,13 @@ def test_record_from_a_change_set_and_replay_on_a_new_delivery(design, tmp_path)
     assert any(h["plan_id"] == run["steps"][0]["plan_id"] for h in c2.get("/api/edit/history").json())   # revertible
     again = c2.post("/api/recipes/hook_scan/run", json={}).json()                         # nothing left to do
     assert again["applied"] == 0 and again["steps"][0]["status"] in ("ALREADY_DONE", "REJECTED"), again
+    # migrate: older recipes/*.yaml move into recipes/rtl/ (IO recipes in recipes/io/ are not touched)
+    (root2 / "recipes" / "io").mkdir()
+    (root2 / "recipes" / "io" / "x.yaml").write_text("kind: io\n")
+    mv = c2.post("/api/recipes/migrate").json()["moved"]
+    assert mv == [{"name": "hook_scan", "status": "moved", "file": (root2 / "recipes" / "rtl" / "hook_scan.yaml").as_posix()}]
+    assert not (root2 / "recipes" / "hook_scan.yaml").exists() and (root2 / "recipes" / "io" / "x.yaml").exists()
+    assert c2.get("/api/recipes").json()["recipes"][0]["legacy"] is False
 
 
 def test_variables_explicit_steps_errors_and_stop_on_failure(design, tmp_path):
@@ -120,14 +142,14 @@ def test_auto_apply_setting_and_recipe_files_anywhere(design, tmp_path):
     dry = c.post("/api/recipe-files/run", json={"path": str(ext), "apply": False}).json()
     assert dry["steps"][0]["status"] == "VALIDATED" and dry["applied"] == 0
     imp = c.post("/api/recipe-files/import", json={"path": str(ext)}).json()
-    assert imp["file"].endswith("recipes/hook.yaml") and (root / "recipes" / "hook.yaml").read_text().startswith("# team recipe")
+    assert imp["file"].endswith("recipes/rtl/hook.yaml") and (root / "recipes" / "rtl" / "hook.yaml").read_text().startswith("# team recipe")
     assert c.post("/api/recipe-files/import", json={"path": str(ext)}).status_code == 422          # exists: explicit overwrite
     assert c.post("/api/recipe-files/import", json={"path": str(ext), "overwrite": True}).status_code == 200
 
     # auto apply: stored in the recipe (comments kept), shown in the list
     s = c.post("/api/recipes/hook/settings", json={"auto_apply": True}).json()
     assert s["auto_apply"] is True
-    text = (root / "recipes" / "hook.yaml").read_text()
+    text = (root / "recipes" / "rtl" / "hook.yaml").read_text()
     assert text.startswith("# team recipe") and "auto_apply: true" in text
     assert c.get("/api/recipes").json()["recipes"][0]["auto_apply"] is True
     assert c.post("/api/recipes/nope/settings", json={"auto_apply": True}).status_code == 404
@@ -146,12 +168,15 @@ def test_auto_apply_setting_and_recipe_files_anywhere(design, tmp_path):
     assert a.exit_code == 0 and "auto-apply" in a.output and "APPLIED" in a.output, a.output
     assert CONNECT["destination"] not in open_inputs(c)
     off = run.invoke(cli, ["recipe", "set", "hook", "--no-auto-apply", *args])
-    assert off.exit_code == 0 and "auto_apply: false" in (root / "recipes" / "hook.yaml").read_text()
+    assert off.exit_code == 0 and "auto_apply: false" in (root / "recipes" / "rtl" / "hook.yaml").read_text()
     assert run.invoke(cli, ["recipe", "set", "hook", *args]).exit_code != 0                     # nothing to set
     again = run.invoke(cli, ["recipe", "run", str(ext), *args])                                  # a file path; dry run now
     assert "dry run" in again.output and "APPLIED" not in again.output
-    (root / "recipes" / "hook.yaml").unlink()
+    (root / "recipes" / "rtl" / "hook.yaml").unlink()
     imp2 = run.invoke(cli, ["recipe", "import", str(ext), *args])
-    assert imp2.exit_code == 0 and (root / "recipes" / "hook.yaml").is_file()
+    assert imp2.exit_code == 0 and (root / "recipes" / "rtl" / "hook.yaml").is_file()
+    txt = run.invoke(cli, ["recipe", "show", "hook", "--text", *args])
+    assert txt.exit_code == 0 and txt.output.startswith("# team recipe")                       # the file as it is
+    assert "nothing to move" in run.invoke(cli, ["recipe", "migrate", *args]).output
     with pytest.raises(RS.RecipeError, match="auto_apply"):
         RS.validate({"name": "a", "auto_apply": "yes", "steps": [{"operations": [CONNECT]}]})

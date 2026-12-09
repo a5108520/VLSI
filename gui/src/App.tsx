@@ -11,12 +11,13 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import type { AppState } from "./api";
 import { ExportWorkspace } from "./components/ExportWorkspace";
 import { IoStudio } from "./components/IoStudio";
+import { VirtualSystem } from "./components/VirtualSystem";
 import { HelpViewer } from "./components/HelpViewer";
 import { ChangeSetView, HistoryList, type Op } from "./components/ChangeSet";
 import { RecipesPanel } from "./components/Recipes";
 import { RemoteBanner, RemoteDialog } from "./components/RemoteDialog";
 import { Icon } from "./components/Icons";
-import { IpPanel } from "./components/IpPanel";
+import { IP_DRAG, IpPanel, type IpDrop } from "./components/IpPanel";
 import { ConnectivityPanel, InterfacesPanel, OutlinePanel, OutputPanel, SetsPanel, SnapshotsPanel } from "./components/Panels";
 import { SearchDialog } from "./components/SearchDialog";
 import { Properties } from "./components/Properties";
@@ -110,6 +111,11 @@ export default function App() {
   const [drawn, setDrawn] = useState<DrawnWire | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [ioOpen, setIoOpen] = useState<string | null | false>(false);
+  const [ioRecipe, setIoRecipe] = useState<string | undefined>(undefined);
+  const [vsysOpen, setVsysOpen] = useState(false);
+  const [ipDrop, setIpDrop] = useState<IpDrop | null>(null);   // an IP catalog row dropped onto the schematic
+  const [ipOver, setIpOver] = useState(false);
+  const [vsysHidden, setVsysHidden] = useState(false);      // behind IO Studio opened from it: kept as it is
   const [helpDoc, setHelpDoc] = useState<string | null>(null);      // a shipped guide (Help menu)   // false = closed, else the instance it opened for
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInit, setSearchInit] = useState<{ query?: string; source: string } | null>(null);
@@ -517,7 +523,8 @@ export default function App() {
       { id: "menu-d-connect", label: "Connect…", disabled: RO, run: openComposer },
       { id: "menu-d-changeset", label: "Change set (ports, signals, connections, parameters)…", disabled: RO, run: () => openChangeSet() },
       { id: "menu-d-io", label: "IO Studio (.io of the selected instance's module)…", disabled: selectedInstance ? undefined : "select an instance first",
-        run: () => setIoOpen(selectedInstance ?? null) }, "-",
+        run: () => setIoOpen(selectedInstance ?? null) },
+      { id: "menu-d-vsys", label: "IO Virtual System (several instances in a virtual hierarchy → .io)…", run: () => setVsysOpen(true) }, "-",
       { id: "menu-d-replace", label: "Replace IP / Compare Versions…", disabled: RO, run: () => openDesign("replace") },
       { id: "menu-d-remove", label: "Remove IP / Dependency Review…", disabled: RO, run: () => openDesign("remove") },
       { id: "menu-d-param", label: "Change Parameter…", disabled: RO, run: () => openDesign("param") },
@@ -533,6 +540,16 @@ export default function App() {
     { name: "Build", items: [{ id: "menu-b-build", label: "Build & Check", run: build }] },
     { name: "Tools", items: [{ id: "menu-tl-ip", label: "IP Catalog", run: () => { setLeftPanel("ip"); setLeftOpen(true); } }] },
     { name: "Help", items: [
+      { id: "menu-h-index", label: "What's where (every menu and panel)", run: () => setHelpDoc("gui-index") },
+      { id: "menu-h-start", label: "Getting started", run: () => setHelpDoc("gui-start") },
+      { id: "menu-h-explore", label: "Exploring the design", run: () => setHelpDoc("gui-explore") },
+      { id: "menu-h-checks", label: "Findings, checks and waivers", run: () => setHelpDoc("gui-checks") },
+      { id: "menu-h-trace", label: "Tracing connections", run: () => setHelpDoc("gui-trace") },
+      { id: "menu-h-edit", label: "Editing the design", run: () => setHelpDoc("gui-edit") },
+      { id: "menu-h-history", label: "Snapshots, history and comparing", run: () => setHelpDoc("gui-history") },
+      { id: "menu-h-export", label: "Export and filelists", run: () => setHelpDoc("gui-export") },
+      { id: "menu-h-recipes", label: "Recipes", run: () => setHelpDoc("gui-recipes") },
+      { id: "menu-h-remote", label: "Working on a remote Linux server", run: () => setHelpDoc("gui-remote") }, "-",
       { id: "menu-h-project", label: "project.yaml guide", run: () => setHelpDoc("project-yaml") }, "-",
       { id: "menu-h-io", label: "IO Studio guide", run: () => setHelpDoc("io-studio") },
       { id: "menu-h-io-rules", label: "IO Studio: writing rulesets (YAML)", run: () => setHelpDoc("io-rulesets") },
@@ -688,11 +705,11 @@ export default function App() {
               <div className="dock-body">
                 {leftPanel === "explorer" && <ExplorerPanel onOpenFile={onOpenFile} active={activeFile} runEdit={runEdit} onBuild={build} readOnly={viewingOld} />}
                 {leftPanel === "hierarchy" && <HierarchyTree key={`tree-${epoch}`} selectedPath={selectedInstance} issuesByPath={issuesByPath} onSelect={onTreeSelect} />}
-                {leftPanel === "ip" && <IpPanel scope={scope} onApplied={onApplied} />}
+                {leftPanel === "ip" && <IpPanel scope={scope} onApplied={onApplied} drop={ipDrop} />}
                 {leftPanel === "interfaces" && <InterfacesPanel onSelect={(p) => { setSelection({ type: "endpoint", path: p }); setRightTab("connectivity"); setRightOpen(true); }} />}
                 {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)} />}
                 {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} />}
-                {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld}
+                {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld} onIoStudio={(i, r) => { setIoRecipe(r); setIoOpen(i); }}
                   onLoadOps={(ops) => { setQueue((q) => [...q, ...ops]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); }} />}
                 {leftPanel === "snapshots" && <SnapshotsPanel snaps={snaps} current={summary.snapshot_id} latest={latestId} onSwitch={switchSnapshot}
                   autoSnap={autoSnap} onAutoSnap={toggleAutoSnap} onCleaned={(n, msg) => { logOut(msg); setToast(msg); if (n) onApplied(); }} />}
@@ -708,7 +725,12 @@ export default function App() {
             <div className="egroup" data-testid="group-1">
               {tabStrip(1)}
               <div className="egbody">
-                <div className="schem-wrap" style={{ display: active1.kind === "schematic" ? "flex" : "none" }}>
+                <div className={`schem-wrap${ipOver ? " ip-over" : ""}`} style={{ display: active1.kind === "schematic" ? "flex" : "none" }} data-testid="schem-wrap"
+                     onDragOver={(e) => { if (viewingOld || !e.dataTransfer.types.includes(IP_DRAG)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setIpOver(true); }}
+                     onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIpOver(false); }}
+                     onDrop={(e) => { setIpOver(false); const raw = e.dataTransfer.getData(IP_DRAG); if (!raw || viewingOld) return; e.preventDefault();
+                       const d = JSON.parse(raw); setIpDrop({ name: d.name, version: d.version, parent: scope, seq: Date.now() }); setLeftPanel("ip"); setLeftOpen(true);
+                       setToast(`${d.name} ${d.version} → ${scope}: fill the parameters / connections (or leave them open) and Preview`); }}>
                   <div className="toolbar" data-testid="breadcrumbs">
                     {breadcrumbs(scope).map((b, i, arr) => (
                       <span key={b.path}>
@@ -821,7 +843,10 @@ export default function App() {
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}
         onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}
         onOpenFile={onOpenFile} />}
-      {ioOpen !== false && <IoStudio instance={ioOpen} onClose={() => setIoOpen(false)} onHelp={setHelpDoc} />}
+      {vsysOpen && <VirtualSystem start={selectedInstance ?? undefined} hidden={vsysHidden} onClose={() => { setVsysOpen(false); setVsysHidden(false); }} onHelp={setHelpDoc}
+        onIoStudio={(i) => { setVsysHidden(true); setIoRecipe(undefined); setIoOpen(i); }} />}
+      {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
+        onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
       {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} />}
     </div>
