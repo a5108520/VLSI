@@ -4,7 +4,8 @@ import { api } from "../api";
 import "../monacoSetup";
 import type { FileText, SourceRef } from "../types";
 import { PlanView, usePlan } from "./ConnectPanel";
-import { bindModelPath } from "../editorIntel";
+import { bindModelPath, clearLint, expandSnippet, installAutoClose, installLintFix, ipInstanceSnippet, libraryFor, scopeAt, showLint, type LintItem } from "../editorIntel";
+import type { IpSummary } from "../types";
 
 /** What the RTL editor's right-click can do with the elaborated objects under the cursor (one per instance of the module). */
 export interface RtlActions {
@@ -36,6 +37,13 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
   const PR = usePlan(() => { setRename(null); setNav(null); onApplied(); setReloadKey((n) => n + 1); });
   const handlers = useRef<{ def: () => void; refs: () => void; ren: () => void; obj: (what: string) => void }>({ def: () => {}, refs: () => {}, ren: () => {}, obj: () => {} });
   const ed = useRef<Parameters<OnMount>[0] | null>(null);
+  const monRef = useRef<any>(null);
+  const editingRef = useRef(false); editingRef.current = editing;
+  const lastCompile = useRef<LintItem[]>([]);
+  const lintSeq = useRef(0);
+  const [lint, setLint] = useState<{ busy: boolean; errors: number; warnings: number; hints: number; other: number; compiled: boolean | null; reason?: string } | null>(null);
+  const [ips, setIps] = useState<IpSummary[]>([]);
+  const [ipNote, setIpNote] = useState<string | null>(null);
   const decos = useRef<string[]>([]);
   useEffect(() => {
     if (!source) return;
@@ -53,6 +61,31 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
   }, [source?.rel_path, reloadKey]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setEditing(false); setReview(false); P.reset(); }, [source?.rel_path]);  // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !!file && text !== file.text;
+  const hdl = !!source && /\.(sv|svh|v|vh)$/i.test(source.rel_path);
+  useEffect(() => { if (editing && hdl && ips.length === 0) api.ipList().then((r) => setIps(r.ips)).catch(() => {}); }, [editing, hdl]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!editing) setIpNote(null); }, [editing]);
+  // live checking while editing: lint hints after a short pause, the compile of the buffer after a longer one
+  useEffect(() => {
+    const model = ed.current?.getModel(), m = monRef.current;
+    if (!model || !m) return;
+    if (!editing || !hdl || !source) { clearLint(m, model); lastCompile.current = []; setLint(null); return; }
+    const seq = ++lintSeq.current, rel = source.rel_path, body = text;
+    const summary = (compile: LintItem[], hints: LintItem[], extra: Partial<NonNullable<typeof lint>>) => setLint((prev) => ({
+      busy: false, other: 0, compiled: null, ...(prev ?? {}), ...extra,
+      errors: compile.filter((x) => x.severity === "error").length, warnings: compile.filter((x) => x.severity !== "error").length, hints: hints.length }));
+    const t1 = setTimeout(() => api.editorLint(rel, body, false).then((r) => {
+      if (seq !== lintSeq.current) return;
+      showLint(m, model, [...lastCompile.current, ...r.hints]);
+      summary(lastCompile.current, r.hints, { busy: !wsFile });
+    }).catch(() => {}), 350);
+    const t2 = wsFile ? undefined : setTimeout(() => api.editorLint(rel, body, true).then((r) => {
+      if (seq !== lintSeq.current) return;
+      lastCompile.current = r.diagnostics;
+      showLint(m, model, [...r.diagnostics, ...r.hints]);
+      summary(r.diagnostics, r.hints, { busy: false, compiled: r.compiled, other: r.other_files ?? 0, reason: r.reason });
+    }).catch((err) => { if (seq === lintSeq.current) setLint((l) => ({ ...(l ?? { errors: 0, warnings: 0, hints: 0, other: 0, compiled: null }), busy: false, reason: err.message })); }), 1400);
+    return () => { clearTimeout(t1); if (t2) clearTimeout(t2); };
+  }, [text, editing, source?.rel_path]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setNav(null); setNavMsg(null); }, [source?.rel_path]);
   const symbolAtCursor = async (): Promise<any | null> => {
     const pos = ed.current?.getPosition();
@@ -123,6 +156,41 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
               onClick={() => api.wsSave(source.rel_path, text, wsFile.sha256).then(() => { setSaveMsg("Saved (not in the build)."); setEditing(false); setReloadKey((n) => n + 1); })
                 .catch((e) => setSaveMsg(e.message))}>Save</button>
             : <button className="primary" data-testid="src-save" disabled={!dirty || P.busy} onClick={() => { setReview(true); P.preview([{ operation: "edit_file", file: source.rel_path, new_text: text }]); }}>Validate &amp; Review…</button>}
+          {(file?.language ?? "systemverilog") !== "yaml" && (file?.language ?? "systemverilog") !== "plaintext" &&
+            <select data-testid="src-insert" value="" title="Insert a common block at the cursor (uses this module's clock / reset), or an IP of the catalog; blocks are also offered while typing (Ctrl+Space)"
+                    onChange={async (e) => {
+                      const v = e.target.value; const editor = ed.current;
+                      if (!v || !editor) return;
+                      const pos = editor.getPosition(); const uri = editor.getModel()?.uri.toString() ?? ""; const line = pos?.lineNumber ?? 1;
+                      let body: string;
+                      if (v.startsWith("ip:")) {
+                        const [name, version] = v.slice(3).split("@");
+                        const d = await api.ipGet(name, version);
+                        const r = await ipInstanceSnippet(uri, line, d.manifest as any);
+                        body = r.body;
+                        setIpNote(r.inBuild ? null : `${d.manifest.module} (IP ${name} ${version}) is not in the build: its files are not compiled yet, so the check reports an unknown module. To place an IP with its files, drag it from the IP catalog onto the schematic instead (or add its files to project.yaml).`);
+                      } else {
+                        const sn = libraryFor(source.rel_path).find((x) => x.label === v);
+                        if (!sn) return;
+                        body = expandSnippet(sn, await scopeAt(uri, line));
+                      }
+                      editor.focus(); (editor.getContribution("snippetController2") as any)?.insert(body);
+                    }}>
+              <option value="">Insert block…</option>
+              {[...new Set(libraryFor(source.rel_path).map((x) => x.group))].map((g) => (
+                <optgroup key={g} label={g}>{libraryFor(source.rel_path).filter((x) => x.group === g).map((x) =>
+                  <option key={x.label} value={x.label} title={x.doc}>{x.label} — {x.doc}</option>)}</optgroup>))}
+              {ips.length > 0 && file?.language !== "vhdl" && <optgroup label="IP from the catalog">{ips.map((r) =>
+                <option key={`${r.name}@${r.version}`} value={`ip:${r.name}@${r.version}`}>{r.name} {r.version} — {r.description || r.module}</option>)}</optgroup>}
+            </select>}
+          {editing && hdl && lint && (
+            <button className={`lint-chip ${lint.errors ? "bad" : lint.warnings || lint.hints ? "warn" : "ok"}`} data-testid="src-lint"
+                    title="Live checking of this buffer: compile errors / warnings and lint hints. Hover a squiggle; Ctrl+. applies a quick fix. Click: next problem (F8)"
+                    onClick={() => { ed.current?.focus(); ed.current?.trigger("lint", "editor.action.marker.next", null); }}>
+              {lint.busy ? "checking… " : ""}{lint.errors ? `${lint.errors} error(s)` : lint.compiled ? "✓ compiles" : lint.busy ? "" : "not compiled"}
+              {lint.warnings ? ` · ${lint.warnings} warning(s)` : ""}{lint.hints ? ` · ${lint.hints} hint(s)` : ""}
+              {lint.other ? ` · ${lint.other} error(s) in other files` : ""}{lint.reason ? ` · ${lint.reason}` : ""}
+            </button>)}
           <button data-testid="src-revert" onClick={() => { setText(file?.text ?? ""); setEditing(false); setReview(false); P.reset(); }}>Revert</button>
           {dirty && <span className="badge warning" data-testid="src-dirty">unsaved edits are not part of the design, schematic or trace</span>}
         </>}
@@ -152,6 +220,7 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
               {pick.total > pick.objects.length && <div className="muted small">… {pick.total - pick.objects.length} more</div>}</div>
           </div>
         </div>)}
+      {ipNote && editing && <div className="xnote warn" data-testid="src-ip-note">{ipNote} <button onClick={() => setIpNote(null)}>✕</button></div>}
       {rename && (
         <div className="xmodal-bg" onClick={() => setRename(null)}>
           <div className="xmodal dlg" data-testid="rename-dlg" onClick={(e) => e.stopPropagation()}>
@@ -177,14 +246,16 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
         </div>
       )}
       <div className="editor">
-        <Editor height="100%" language={file?.language === "vhdl" ? "vhdl" : file?.language === "yaml" ? "yaml" : file?.language === "plaintext" ? "plaintext" : "systemverilog"} value={text} theme={document.documentElement.dataset.theme === "dark" ? "vs-dark" : "vs"} onChange={(v) => setText(v ?? "")}
+        <Editor height="100%" language={file?.language === "vhdl" ? "vhdl" : file?.language === "yaml" ? "yaml" : file?.language === "plaintext" ? "plaintext" : "systemverilog"} value={text} theme={document.documentElement.dataset.theme === "light" ? "socb-light" : "socb-midnight"} onChange={(v) => setText(v ?? "")}
                 options={{ readOnly: !editing, minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 12,
                            quickSuggestions: { other: true, comments: false, strings: false }, suggestOnTriggerCharacters: true,
                            tabCompletion: "on", acceptSuggestionOnEnter: "smart", snippetSuggestions: "inline", wordBasedSuggestions: "off",
                            folding: true, bracketPairColorization: { enabled: true }, guides: { bracketPairs: true, indentation: true },
                            autoClosingBrackets: "languageDefined", formatOnPaste: false, multiCursorModifier: "alt", renderWhitespace: "selection" }}
                 onMount={(e, mon) => {
-                  ed.current = e; reveal(); (window as any).__svEditor = e;
+                  ed.current = e; monRef.current = mon; reveal(); (window as any).__svEditor = e; (window as any).__monaco = mon;
+                  installAutoClose(e, mon, () => editingRef.current);
+                  installLintFix(e, mon);
                   const act = (id: string, label: string, keys: number[], fn: () => void) =>
                     e.addAction({ id, label, keybindings: keys, contextMenuGroupId: "navigation", run: () => fn() });
                   act("sv.def", "Go to Definition", [mon.KeyCode.F12], () => handlers.current.def());

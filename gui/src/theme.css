@@ -645,3 +645,47 @@ table.ipports input.left-open { border-style: dashed; border-color: var(--warn);
 table.ipports input.left-open::placeholder { color: var(--warn); opacity: .8; }
 .connect.ip tr[draggable="true"] { cursor: grab; }
 .schem-wrap.ip-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+/* ------------------------------------------------------------------ IP catalog list (dock) + IP / New IP dialogs */
+.ip-list { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px; min-height: 0; overflow: auto; }
+.ip-list .search-row input { width: 100%; }
+.ip-list-bar { align-items: center; gap: 6px; } .ip-list-bar .grow { flex: 1; }
+table.ip-rows { width: 100%; table-layout: fixed; } table.ip-rows th:nth-child(1) { width: 38%; } table.ip-rows th:nth-child(2) { width: 22%; }
+table.ip-rows td.ellip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.ip-rows tr[draggable="true"] { cursor: grab; }
+.ip-dlg { width: min(1180px, 96vw); max-height: 92vh; }
+.ip-dlg h5 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--ink); text-transform: none; }
+.ip-dlg h5 small { font-weight: 400; }
+.ip-dlg .ip-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.ip-dlg .ip-form label { display: inline-flex; gap: 6px; align-items: center; }
+.ip-dlg table.ipports, .ip-dlg table.ipparams { width: 100%; }
+.ip-dlg table.ipparams input { width: 120px; }
+.ip-dlg .seg button.on { background: var(--btn); color: #fff; }
+.ip-dlg .ipw-files { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.ip-dlg .ipw-files textarea, .ip-dlg textarea.ipw-yaml { width: 100%; box-sizing: border-box; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
+html:not([data-theme="light"]) .okbox { background: var(--pass-bg); color: var(--ok); border-color: rgba(79,209,165,.35); }
+html:not([data-theme="light"]) .okbox b, html:not([data-theme="light"]) .okbox code { color: var(--ink); }
+
+/* ------------------------------------------------------------------ hover / selection in the blue family, pink accents
+   (rows, menus, buttons, tabs: no grey hover) */
+:root, html[data-theme="dark"] { --hover: rgba(116,180,255,.13); --hover-strong: rgba(116,180,255,.22); --accent2: #ff7ab6;
+  --btn2-h: #2a3d66; --surf3: #24365c; --sel: #23417a; }
+html[data-theme="light"] { --hover: rgba(21,101,192,.08); --hover-strong: rgba(21,101,192,.14); --accent2: #c2185b; --btn2-h: #dce8fb; --surf3: #e3edfc; --sel: #cfe0ff; }
+table.grid tr:hover:not(.sel) td, .file-row:hover, .card-row:hover, .pin-row:hover, .refrow:hover, .pd-row:hover, .ws-row:hover,
+.tree-row:hover, .issue:hover, .hdr2 .menubtn:hover, .hdr2 .menubtn.open, .hdr2 .tbtn:hover:not(:disabled) { background: var(--hover); }
+.ctxmenu .cm-item:hover:not(.dis), .hdr2 .menudrop button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
+.ctxmenu .cm-item.danger:hover { background: rgba(255,122,133,.22); color: var(--err); }
+.act:hover:not(:disabled) { color: var(--accent); }
+.act.on { border-left-color: var(--accent2); }
+.etab.on, .etab.active { border-top-color: var(--accent2); }
+.tabs button.on { border-top-color: var(--accent2); }
+.issue.sel { box-shadow: inset 2px 0 0 var(--accent2); }
+.tree-row.sel, .file-row.sel, .pd-row.sel { box-shadow: inset 2px 0 0 var(--accent2); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline-color: var(--accent2); }
+html[data-theme="light"] .file-row.sel { color: var(--ink); }
+
+/* live-check chip of the RTL editor */
+.lint-chip { font-size: 11px; padding: 1px 9px; border-radius: 10px; border: 1px solid var(--bd); background: transparent; line-height: 16px; }
+.lint-chip.ok { color: var(--ok); border-color: rgba(79,209,165,.45); }
+.lint-chip.warn { color: var(--warn); border-color: rgba(240,185,85,.45); }
+.lint-chip.bad { color: var(--err); border-color: rgba(255,122,133,.55); }

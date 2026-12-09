@@ -5,6 +5,25 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## Unreleased
 
+**RTL editor, round 2**: live checking while editing - lint hints from the compiler's syntax tree (blocking `=` in clocked blocks,
+`<=` in combinational ones, case without default, `always @*` / `always @(posedge)` → `always_comb` / `always_ff`) with quick fixes
+(Ctrl+., right-click *Quick Fix (lint hint)* / *Fix All Lint Hints in This File*), and the in-memory compile of the design with the buffer (this file's errors as squiggles, errors elsewhere counted;
+`POST /api/editor/lint`); `end` / `endcase` / `join` / `endmodule` / `endfunction` / `` `endif `` ... added on Enter; 30 more SystemVerilog
+blocks (FIFO, RAMs, reset / pulse synchronizers, Gray counter, skid buffer, round-robin arbiter, encoders, LFSR, prescaler, debouncer,
+assertions...) and a Verilog-2001 library for `.v` files (all parsed by the SystemVerilog parser in the tests); catalog IPs as
+instances (Insert block…); naming-style suggestions (`_d` / `_q` pairs...). Hover, suggestions, selection and rows use blue / pink
+families (editor themes *midnight* / light) instead of grey.
+
+**IP catalog in a dialog + New IP wizard**: the catalog list stays in the left dock; an IP opens in a large dialog (versions, parameters
+with defaults / ranges, ports, connections, plan). *＋ New IP…* makes an IP that is not in any catalog yet - from a module of the design,
+from RTL files, or an empty template: the inferred `ip.yaml` is verified against the RTL, editable (verified again), created as
+`<catalog>/<name>/<version>/`, its catalog registered through a reviewed plan if needed (`/api/ip/new*`).
+
+**RTL editor**: completion inside an instantiation offers that module's open ports (parameters in `#(`) and *connect all open ports*;
+a block library (FSM, counter, synchronizer, edge detect, shift / pipeline registers, generate if / case / for, typedef, function,
+task, package, interface, assertions, `` `ifdef ``, VHDL equivalents) in completion and the new *Insert block…* menu, clocked blocks on
+the module's own clock / reset; hover shows what a name is in the compiled design.
+
 **Add IP without connections**: an IP can be added with nothing connected - inputs left empty are placed open (dashed,
 *open: connect later*, listed in the plan) to connect afterwards on the schematic, instead of being refused (`add_ip`
 operation field `leave_open: true`; a manifest `tie` still applies). Drag an IP from the catalog onto the schematic to

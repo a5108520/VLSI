@@ -83,6 +83,19 @@ and the panel shows its parameters and connections to fill.
    findings are expected in the review. A manifest `tie` still applies to an input you leave empty.
 4. **Preview & validate**, review, apply. The IP files are copied into `ip/<name>/<version>/` and registered.
 
+The IP opens in a large dialog (Esc closes it); the catalog list stays in the left dock.
+
+### New IP (an IP that is not in the catalog yet)
+
+IP catalog → **＋ New IP…**:
+
+1. **Source**: *A module of this design* (its file and the files of the modules below it are filled in: add packages / include files it needs), *RTL files* (paths relative to the project folder), or an *Empty template* (a compilable `rtl/<module>.sv` with clk / rst_n / done).
+2. **Identity and catalog**: IP name, version, vendor, description, and the catalog folder (default: the project's first catalog, else `catalog/`).
+3. **Infer & preview**: the `ip.yaml` inferred from the RTL (ports with roles, parameters, interfaces, required connections), verified against the RTL. Edit it if needed: it is verified again before it is written; an IP that does not verify is refused and nothing is written.
+4. **Create IP**: written as `<catalog>/<name>/<version>/`. If the catalog is not in `project.yaml` yet, *Register … as an IP catalog* (a reviewed plan), then *Add it to the design…*.
+
+VHDL IPs cannot be imported yet.
+
 Catalogs come from `ip: {catalogs: [...]}` in `project.yaml` (or `serve --catalog DIR`). To grow a catalog use the CLI (`socbuilder ip import`, `ip add`, ...) or the Explorer's *Register as IP catalog…*.
 
 ## Design menu dialogs

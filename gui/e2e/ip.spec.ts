@@ -30,12 +30,13 @@ test("IP catalog: search, inspect the manifest, nothing connected is placed open
   await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
   await expect(page.getByTestId("plan-patch")).toContainText(".clk()");
 
-  // drag a catalog row onto the schematic: the IP is chosen, placed in the module being viewed
-  await page.getByTestId("ip-search").fill("");
-  await page.getByTestId("ip-search").fill("overflow");
-  await expect(page.getByTestId("ip-row-1")).toHaveCount(0);
+  // the IP opens in a large dialog; close it (Esc) and drag the catalog row onto the schematic: the dialog opens again,
+  // the IP placed in the module being viewed
   await page.getByTestId("ip-parent").fill("elsewhere");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("ip-detail")).toHaveCount(0);
   await page.getByTestId("ip-row-0").dragTo(page.getByTestId("schem-wrap"));
+  await expect(page.getByTestId("ip-detail")).toBeVisible();
   await expect(page.getByTestId("ip-parent")).toHaveValue("soc_top");
   await expect(page.getByTestId("ip-inst")).toHaveValue("u_timer");
   await expect(page.getByTestId("ip-param-WIDTH")).toBeVisible();
@@ -54,4 +55,32 @@ test("IP catalog: search, inspect the manifest, nothing connected is placed open
   await expect(page.getByTestId("connect-done")).toContainText("Recompiled");
   // the design reloaded: the new instance is part of the schematic
   await expect(page.getByTestId("node-soc_top.u_timer")).toBeVisible();
+});
+
+test("New IP wizard: from a module of the design, review the inferred ip.yaml, an edit that does not verify is refused, create", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("hdr-project")).toHaveText("soc_v1");
+  await page.getByTestId("tab-ip").click();
+  await page.getByTestId("ip-new").click();
+  await expect(page.getByTestId("ip-wizard")).toBeVisible();
+  await page.getByTestId("ipw-module").fill("gpu_top");
+  await expect(page.getByTestId("ipw-files")).toHaveValue(/rtl\/gpu_top\.sv/, { timeout: 30000 });   // the module's own file
+  await expect(page.getByTestId("ipw-name")).toHaveValue("gpu_top");
+  await page.getByTestId("ipw-name").fill("gpu");
+  await page.getByTestId("ipw-catalog").fill("my_ips");                       // a new folder: register it afterwards
+  await expect(page.getByTestId("ipw-unregistered")).toBeVisible();
+  await page.getByTestId("ipw-preview").click();
+  await expect(page.getByTestId("ipw-verify")).toContainText("Verified against the RTL", { timeout: 60000 });
+  await expect(page.getByTestId("ipw-yaml")).toHaveValue(/module: gpu_top/);
+  await shot(page, "15b-ip-new");
+  // an edit that breaks the manifest: verified again, refused with the reason, nothing written
+  const good = await page.getByTestId("ipw-yaml").inputValue();
+  await page.getByTestId("ipw-yaml").fill(good.replace("module: gpu_top", "module: gpu_topx"));
+  await page.getByTestId("ipw-create").click();
+  await expect(page.getByTestId("ipw-error")).toContainText("gpu_topx", { timeout: 60000 });
+  await expect(page.getByTestId("ipw-done")).toHaveCount(0);
+  await page.getByTestId("ipw-yaml").fill(good);
+  await page.getByTestId("ipw-create").click();
+  await expect(page.getByTestId("ipw-done")).toContainText("my_ips/gpu/1.0.0", { timeout: 60000 });
+  await expect(page.getByTestId("ipw-register")).toBeVisible();              // not a catalog of project.yaml yet
 });

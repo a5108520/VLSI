@@ -124,7 +124,7 @@ test("generate, edit, connectivity, validate, export and recipe for gpc_top", as
   await page.getByTestId("help-link-gui-edit").first().click();
   await expect(page.getByTestId("help-viewer")).toContainText("Editing the design");
   await page.getByTestId("help-pick").selectOption("gui-recipes");
-  await expect(page.getByTestId("help-body")).toContainText("recipes/rtl");
+  await expect(page.getByTestId("help-body")).toContainText("recipes/rtl", { timeout: 20000 });   // the guide loads from the server
   await page.getByTestId("help-close").click();
 
   // reopen: the working state is kept

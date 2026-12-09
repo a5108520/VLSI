@@ -348,6 +348,12 @@ class IpNewIn(BaseModel):
     catalog: str | None = None      # POST /api/ip/new: the catalog directory (default: the first one of the project)
 
 
+class EditorLintIn(BaseModel):
+    rel_path: str
+    text: str
+    compile: bool = False     # also compile the design with this buffer (slower; hints alone are instant)
+
+
 class VsysIn(BaseModel):
     spec: dict[str, Any]
     overwrite: bool = False
@@ -811,6 +817,25 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         from socrtl.services.navigation_service.completion import completions as comp
 
         return comp(svc(snapshot).model, rel_path)
+
+    @app.post("/api/editor/lint", tags=["source"])
+    def editor_lint(b: EditorLintIn) -> dict[str, Any]:
+        """Live checking of the buffer being edited (nothing written): ``hints`` from the compiler's syntax tree with quick
+        fixes (L001 blocking '=' in a clocked block, L002 '<=' in a combinational block, L003 case without default, L004
+        always @* -> always_comb, L005 always @(posedge) -> always_ff); with ``compile``: the design compiled in memory
+        with this buffer - this file's errors / warnings (``diagnostics``) and ``other_files`` (errors elsewhere)."""
+        from socrtl.services.navigation_service.lint import buffer_diagnostics, style_hints
+
+        out: dict[str, Any] = {"hints": [], "diagnostics": [], "compiled": False}
+        if b.rel_path.lower().endswith((".sv", ".svh", ".v", ".vh")):
+            try:
+                out["hints"] = style_hints(b.text, b.rel_path)
+            except Exception as exc:  # noqa: BLE001 - hints are advisory: never block editing
+                out["hints_error"] = str(exc)
+        if b.compile:
+            m = svc().model
+            out.update(buffer_diagnostics(project_for(m), b.rel_path, b.text))
+        return out
 
     @app.get("/api/search", tags=["query"])
     def search(q: str, limit: Annotated[int, Query(ge=1, le=20000)] = 3000, snapshot: Snap = None) -> dict[str, Any]:

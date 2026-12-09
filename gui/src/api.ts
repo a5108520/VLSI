@@ -170,6 +170,8 @@ export const api = {
   },
   impact: (paths: string[]) => post<any>("search/impact", { paths }),
   saveBulk: (name: string, paths: string[], query: string) => post<{ name: string; count: number }>("bulk_selections", { name, paths, query }),
+  editorLint: (rel_path: string, text: string, compile: boolean) => post<{ hints: import("./editorIntel").LintItem[]; diagnostics: import("./editorIntel").LintItem[];
+    compiled: boolean; other_files?: number; reason?: string; status?: string }>("editor/lint", { rel_path, text, compile }),
   completions: (rel_path: string) => get<import("./editorIntel").Completions>("completions", { rel_path }),
   symbol: (rel_path: string, line: number, col: number) => get<any>("symbol", { rel_path, line, col }),
   definitions: () => get<any[]>("definitions"),

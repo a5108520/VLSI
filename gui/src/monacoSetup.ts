@@ -63,4 +63,51 @@ monaco.languages.setMonarchTokensProvider("vhdl", {
 
 installEditorIntel(monaco, KEYWORDS, VHDL_KEYWORDS);
 
+// editor themes matching the app: "midnight" (navy, blue / pink accents) and a light one - hover, suggestions, selection
+// and find highlights in the blue / pink families instead of Monaco's greys
+monaco.editor.defineTheme("socb-midnight", {
+  base: "vs-dark", inherit: true,
+  rules: [
+    { token: "keyword", foreground: "ff7ab6" }, { token: "type.identifier", foreground: "74b4ff" },
+    { token: "number", foreground: "f0b955" }, { token: "string", foreground: "4fd1a5" },
+    { token: "comment", foreground: "6f7f9e", fontStyle: "italic" }, { token: "identifier", foreground: "dbe3f0" },
+  ],
+  colors: {
+    "editor.background": "#161c2b", "editor.foreground": "#dbe3f0", "editorLineNumber.foreground": "#4b5a78",
+    "editorLineNumber.activeForeground": "#ff9cc8", "editorCursor.foreground": "#ff7ab6",
+    "editor.lineHighlightBackground": "#1c2640", "editor.lineHighlightBorder": "#00000000",
+    "editor.selectionBackground": "#2c4a85", "editor.inactiveSelectionBackground": "#24365c",
+    "editor.selectionHighlightBackground": "#74b4ff26", "editor.wordHighlightBackground": "#74b4ff22", "editor.wordHighlightStrongBackground": "#ff7ab62a",
+    "editor.findMatchBackground": "#ff7ab655", "editor.findMatchHighlightBackground": "#ff7ab62e",
+    "editorBracketMatch.background": "#74b4ff2e", "editorBracketMatch.border": "#74b4ff",
+    "editorIndentGuide.background1": "#232c44", "editorIndentGuide.activeBackground1": "#3a4d78",
+    "editorWidget.background": "#1a2235", "editorWidget.border": "#33405a",
+    "editorSuggestWidget.background": "#1a2235", "editorSuggestWidget.border": "#33405a", "editorSuggestWidget.foreground": "#dbe3f0",
+    "editorSuggestWidget.selectedBackground": "#23417a", "editorSuggestWidget.highlightForeground": "#ff8cc0", "editorSuggestWidget.focusHighlightForeground": "#ffb3d6",
+    "editorHoverWidget.background": "#1a2235", "editorHoverWidget.border": "#3a4d78", "editorHoverWidget.statusBarBackground": "#1f2a44",
+    "list.hoverBackground": "#22345a", "list.activeSelectionBackground": "#23417a", "list.focusBackground": "#23417a", "list.highlightForeground": "#ff8cc0",
+    "editorError.foreground": "#ff7a85", "editorWarning.foreground": "#f0b955", "editorInfo.foreground": "#74b4ff",
+    "editorLightBulb.foreground": "#f0b955", "editorGutter.background": "#161c2b",
+    "scrollbarSlider.background": "#7e8ca633", "scrollbarSlider.hoverBackground": "#74b4ff55", "scrollbarSlider.activeBackground": "#74b4ff77",
+    "editorStickyScroll.background": "#161c2b", "peekViewEditor.background": "#141a28",
+  },
+});
+monaco.editor.defineTheme("socb-light", {
+  base: "vs", inherit: true,
+  rules: [
+    { token: "keyword", foreground: "c2185b" }, { token: "type.identifier", foreground: "1565c0" },
+    { token: "number", foreground: "9a5b00" }, { token: "string", foreground: "00796b" },
+    { token: "comment", foreground: "7a869a", fontStyle: "italic" },
+  ],
+  colors: {
+    "editorCursor.foreground": "#d81b60", "editorLineNumber.activeForeground": "#c2185b",
+    "editor.lineHighlightBackground": "#eef4ff", "editor.lineHighlightBorder": "#00000000", "editor.selectionBackground": "#cfe0ff",
+    "editor.findMatchBackground": "#f8bbd9", "editor.findMatchHighlightBackground": "#fce4ef",
+    "editorSuggestWidget.background": "#ffffff", "editorSuggestWidget.border": "#c9d6ef", "editorSuggestWidget.selectedBackground": "#dbe8ff",
+    "editorSuggestWidget.highlightForeground": "#c2185b", "editorHoverWidget.background": "#f7faff", "editorHoverWidget.border": "#c9d6ef",
+    "list.hoverBackground": "#eaf1ff", "list.activeSelectionBackground": "#dbe8ff", "list.focusBackground": "#dbe8ff", "list.highlightForeground": "#c2185b",
+    "editorInfo.foreground": "#1565c0",
+  },
+});
+
 export { monaco };

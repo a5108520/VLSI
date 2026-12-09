@@ -71,3 +71,62 @@ test("RTL edit mode: completion from the design (Tab accepts), instantiation sni
   await page.getByTestId("src-revert").click();                                     // nothing is saved
   await expect(page.getByTestId("src-dirty")).toHaveCount(0);
 });
+
+test("RTL edit mode: ports of the instance being typed, hover from the design, Insert block uses the module's clock / reset", async ({ page }) => {
+  await openAccel(page);
+  await page.getByTestId("src-edit").click();
+  await page.evaluate(() => { const e = (window as any).__svEditor; e.setPosition({ lineNumber: 18, column: 1 }); e.focus(); });
+  await page.keyboard.type("gpu_top u_g2 (", { delay: 30 });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(".", { delay: 60 });
+  await expect(page.locator(".suggest-widget .monaco-list-row").first()).toContainText(".clk");     // the ports of gpu_top
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("End");
+  await page.keyboard.type(",");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(".", { delay: 60 });
+  await expect(page.locator(".suggest-widget .monaco-list-row").first()).toContainText(".rst_n");   // clk is connected now
+  await page.keyboard.press("Escape");
+  let text = await page.evaluate(() => (window as any).__svEditor.getModel().getValue() as string);
+  expect(text).toMatch(/gpu_top u_g2 \(\s*\n\s*\.clk\(clk\),/);
+  // Insert block: a state machine on the module's own clock / reset
+  await page.evaluate(() => { const e = (window as any).__svEditor; e.setPosition({ lineNumber: 18, column: 1 }); });
+  await page.getByTestId("src-insert").selectOption("fsm");
+  text = await page.evaluate(() => (window as any).__svEditor.getModel().getValue() as string);
+  expect(text).toContain("always_ff @(posedge clk or negedge rst_n)");
+  expect(text).toContain("state_t state_q, state_d;");
+  await page.getByTestId("src-revert").click();
+  await expect(page.getByTestId("src-dirty")).toHaveCount(0);
+});
+
+test("RTL edit mode: closers inserted on Enter, live lint hints with a quick fix, compile errors of the buffer as squiggles", async ({ page }) => {
+  await openAccel(page);
+  await page.getByTestId("src-edit").click();
+  await page.evaluate(() => { const e = (window as any).__svEditor; e.setPosition({ lineNumber: 18, column: 1 }); e.focus(); });
+  await page.keyboard.type("    always_comb begin", { delay: 20 });           // at the indent of the module body
+  await page.locator(".suggest-widget.visible").waitFor({ timeout: 2000 }).catch(() => {});   // suggestions (if shown): close them first
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".suggest-widget.visible")).toHaveCount(0);
+  await page.keyboard.press("Enter");                                              // -> `end` inserted below
+  await expect.poll(() => page.evaluate(() => (window as any).__svEditor.getModel().getValue() as string)).toMatch(/always_comb begin\n[ \t]*\n[ \t]*end\n/);
+  await page.keyboard.type("st <= 32'd0;", { delay: 20 });                         // nonblocking in a combinational block
+  await page.keyboard.press("Escape");
+  const markers = () => page.evaluate(() => { const m = (window as any).__monaco; return m.editor.getModelMarkers({ owner: "socbuilder" })
+    .map((x: any) => ({ code: x.code, line: x.startLineNumber, col: x.startColumn, source: x.source, message: x.message })); });
+  await expect.poll(async () => (await markers()).map((x: any) => x.code), { timeout: 30000 }).toContain("L002");
+  await expect(page.getByTestId("src-lint")).toContainText("hint");
+  // the quick fix (Ctrl+. on the squiggle) turns it into a blocking assignment
+  const l002 = (await markers()).find((x: any) => x.code === "L002");
+  await page.evaluate((p) => { const e = (window as any).__svEditor; e.setPosition({ lineNumber: p.line, column: p.col }); e.focus(); }, l002);
+  await page.keyboard.press("Control+.");
+  await expect.poll(() => page.evaluate(() => (window as any).__svEditor.getModel().getValue() as string)).toContain("st = 32'd0;");
+  // a compile error of the buffer (the design is compiled in memory with it): a squiggle on its line, nothing saved
+  await page.evaluate(() => { const e = (window as any).__svEditor; const m = e.getModel();
+    e.executeEdits("t", [{ range: { startLineNumber: 18, startColumn: 1, endLineNumber: 18, endColumn: 1 }, text: "    assign irq = no_such_sig;\n" }]); });
+  await expect(page.getByTestId("src-lint")).toContainText("error", { timeout: 120000 });
+  await expect.poll(async () => (await markers()).filter((x: any) => x.source === "compile").map((x: any) => `${x.line}:${x.message}`).join("|"),
+    { timeout: 30000 }).toMatch(/18:.*no_such_sig/);
+  await page.getByTestId("src-revert").click();
+  await expect(page.getByTestId("src-dirty")).toHaveCount(0);
+});

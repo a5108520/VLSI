@@ -223,9 +223,15 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () =>
   const pickModule = (mod: string) => {
     if (!name || name === module) setName(mod);
     setModule(mod); stale();
-    if (src === "module" && ctx?.modules.includes(mod))
-      api.ipNewModuleFiles(mod).then((r) => setFiles(r.files.join("\n"))).catch((e) => setErr(e.message));
   };
+  // a module of the design (once the module list is loaded): its file + the files of the modules below it
+  useEffect(() => {
+    if (src !== "module" || !ctx?.modules.includes(module)) return;
+    let live = true;
+    const t = setTimeout(() => api.ipNewModuleFiles(module).then((r) => { if (live) setFiles(r.files.join("\n")); })
+      .catch((e) => { if (live) setErr(e.message); }), 200);
+    return () => { live = false; clearTimeout(t); };
+  }, [module, src, ctx]);
   const body = (manifest?: string) => ({
     files: src === "empty" ? [] : files.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
     module: module.trim(), name: name.trim(), version: version.trim(), vendor: vendor.trim() || null, description: desc.trim(),
