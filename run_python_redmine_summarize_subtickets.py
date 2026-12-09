@@ -7705,18 +7705,39 @@ def _ds3_textdiff(a, b):
     return f'content changed (+{add} / -{rem} words): {exc}'
 
 def _ds3_diff(old, new, spec, oid, today):
-    """The changes between two snapshots of one specification: Added / Removed / Updated (title, name, type or content) / Moved (another chapter)."""
+    """The changes between two snapshots of one specification: Added / Removed / Updated (title, name, type or content) / Moved (another chapter).
+    An item is the same item when it has 1) the same id, else 2) the same name, else 3) the same title (the same rule as the ticket of an item on the change page):
+    an item whose id changed in 3DS is ONE "Updated" change (id changed: a -> b), not Removed + Added. Name / title pair only when exactly ONE old and ONE new item
+    without a partner have it (repeated titles such as "Overview" are never paired)."""
     out = []
 
     def ent(kind, cid, r, what):
         return {'d': today, 'spec': spec, 'oid': oid, 'k': kind, 'id': cid, 'type': r.get('t', ''), 'sec': r.get('sec', ''), 'name': r.get('n', ''), 'title': r.get('ti', ''),
                 'what': what, 'who': r.get('who', ''), 'when': r.get('mod', '')}
+    pair = {c: c for c in new if c in old}                     # old id -> new id of the same item
+    for fld in ('n', 'ti'):                                    # the items left without a partner: by name, then by title
+        lo = [c for c in old if c not in pair]
+        ln = [c for c in new if c not in pair.values()]
+        def groups(ids, src):
+            g = {}
+            for c in ids:
+                v = _ds3_tk_norm(src[c].get(fld))
+                if v:
+                    g.setdefault(v, []).append(c)
+            return g
+        go, gn = groups(lo, old), groups(ln, new)
+        for v, os_ in go.items():
+            if len(os_) == 1 and len(gn.get(v, [])) == 1:
+                pair[os_[0]] = gn[v][0]
+    back = {n: o for o, n in pair.items()}                     # new id -> old id
     for cid, r in new.items():
-        o = old.get(cid)
+        o = old.get(back[cid]) if cid in back else None
         if o is None:
             out.append(ent('Added', cid, r, 'new ' + {'chap': 'chapter', 'req': 'requirement', 'cmt': 'comment'}.get(r.get('k'), 'item')))
             continue
         what = []
+        if back[cid] != cid:
+            what.append('id changed: %s -> %s (same %s)' % (back[cid], cid, 'name' if _ds3_tk_norm(o.get('n')) and _ds3_tk_norm(o.get('n')) == _ds3_tk_norm(r.get('n')) else 'title'))
         if o.get('ti') != r.get('ti'):
             what.append('title: "%s" -> "%s"' % (str(o.get('ti', ''))[:80], str(r.get('ti', ''))[:80]))
         if o.get('n') != r.get('n'):
@@ -7725,17 +7746,36 @@ def _ds3_diff(old, new, spec, oid, today):
             what.append('type: %s -> %s' % (o.get('t', ''), r.get('t', '')))
         if o.get('h') != r.get('h'):
             what.append(_ds3_textdiff(o.get('tx', ''), r.get('tx', '')))
-        moved = o.get('p') != r.get('p')
+        moved = pair.get(o.get('p'), o.get('p')) != r.get('p')          # the parent chapter compared through the pairs too (its id may have changed as well)
         if moved:
             what.append('moved to another chapter')
         if what:
             out.append(ent('Moved' if (moved and len(what) == 1) else 'Updated', cid, r, '; '.join(what)))
     for cid, o in old.items():
-        if cid not in new:
+        if cid not in pair:
             out.append(ent('Removed', cid, o, 'removed ' + {'chap': 'chapter', 'req': 'requirement', 'cmt': 'comment'}.get(o.get('k'), 'item')))
     return out
 
 DS3_PAGE = '3DS_Changes.html'      # written to output/, linked from the group of the 3DS sheet
+DS3_TK_FILE = 'ds3_tickets.json'   # data folder, written by redmine_dashboard_server.py: the Redmine ticket of each 3DS item (created / linked on the 3DS change page)
+
+def _ds3_tk_norm(s):
+    return re.sub(r'\s+', ' ', str(s or '')).strip().lower()
+
+def _ds3_tk_find(links, oid, iid, name, title):
+    """The ticket link of a 3DS item (same rule as ds3_find of the server and tkFind of the page), inside one specification: the same item id (or an earlier id
+    of that ticket), else the same name, else the same title. A link without ticket number is a "no ticket" marker of its own item."""
+    same = [x for x in links if str(x.get('oid')) == str(oid)]
+    for x in same:
+        if str(x.get('id')) == str(iid) or str(iid) in [str(i) for i in (x.get('ids') or [])]:
+            return x if x.get('tid') else None
+    for key, val in (('name', name), ('title', title)):
+        v = _ds3_tk_norm(val)
+        if v:
+            hits = sorted([x for x in same if x.get('tid') and _ds3_tk_norm(x.get(key)) == v], key=lambda x: str(x.get('at', '')))
+            if hits:
+                return hits[-1]
+    return None
 
 def ds3_write_changes_page(entries, specs, stats):
     """output/3DS_Changes.html: the change tracking of the 3DS specifications as a dashboard page: cards, charts (amCharts) and a scrolling table with the multi-select column filters of the
@@ -7745,8 +7785,14 @@ def ds3_write_changes_page(entries, specs, stats):
     kinds = ['Added', 'Updated', 'Moved', 'Removed']
     kcls = {'Added': 'ok', 'Updated': 'warn', 'Moved': 'plain', 'Removed': 'bad'}
     colors = {'Added': '#16a34a', 'Updated': '#f59e0b', 'Moved': '#64748b', 'Removed': '#e11d48'}
-    heads = ['Date', 'Modified (3DS)', 'Specification', 'Change', 'Type', 'Section', 'Name', 'Title', 'What changed', 'Who', 'Open']
+    heads = ['Date', 'Modified (3DS)', 'Specification', 'Change', 'Type', 'Section', 'Name', 'Title', 'What changed', 'Who', 'Ticket', 'Open']
     body = ''
+    import hashlib
+    try:                                                                  # the page reads the live list from the server when it can
+        with open(DS3_TK_FILE, encoding='utf-8') as fh:
+            tk_links = [x for x in ((json.load(fh) or {}).get('links') or {}).values() if isinstance(x, dict)]
+    except Exception:
+        tk_links = []
     weeks, by_spec = {}, {}
     today = date.today()
     mon0 = today - timedelta(days=today.weekday())
@@ -7766,8 +7812,14 @@ def ds3_write_changes_page(entries, specs, stats):
             pass
         link = lk('%s#item_%s' % (sp[1], e['id']), 'open') if (sp[1] and e['k'] != 'Removed') else '-'
         cells = [html_escape(e['d']), html_escape(e.get('when') or '-'), html_escape(sp[0]), '<span class="bd bd-%s">%s</span>' % (kcls[e['k']], e['k']), html_escape(e.get('type') or '-'),
-                 html_escape(e.get('sec') or '-'), html_escape(e.get('name') or '-'), html_escape(e.get('title') or '-'), html_escape(e.get('what') or '-'), html_escape(e.get('who') or '-'), link]
-        body += '<tr>' + ''.join('<td>%s</td>' % c for c in cells) + '</tr>'
+                 html_escape(e.get('sec') or '-'), html_escape(e.get('name') or '-'), html_escape(e.get('title') or '-'), html_escape(e.get('what') or '-'), html_escape(e.get('who') or '-')]
+        tl = _ds3_tk_find(tk_links, e['oid'], e['id'], e.get('name'), e.get('title'))
+        cells += ['<a class="tk" href="%s/issues/%s" target="_blank">#%s</a>' % (html_escape(base_redmine_url, quote=True), html_escape(str(tl['tid'])), html_escape(str(tl['tid']))) if tl else '',
+                  link]
+        ckey = '%s|%s|%s|%s' % (e['d'], e['k'], e['id'], hashlib.md5(str(e.get('what', '')).encode('utf-8')).hexdigest()[:8])     # one change (marked when it is in the ticket)
+        dat = {'oid': e['oid'], 'id': e['id'], 'name': e.get('name', ''), 'title': e.get('title', ''), 'spec': sp[0], 'key': ckey, 'k': e['k'], 'type': e.get('type', ''),
+               'sec': e.get('sec', ''), 'd': e['d'], 'what': e.get('what', ''), 'when': e.get('when', ''), 'who': e.get('who', ''), 'fn': sp[1] if e['k'] != 'Removed' else ''}
+        body += '<tr%s>' % ''.join(' data-%s="%s"' % (k, html_escape(str(v or ''), quote=True)) for k, v in dat.items()) + ''.join('<td>%s</td>' % c for c in cells) + '</tr>'
     cnt = {k: sum(1 for e in entries if e['k'] == k) for k in kinds}
     wk_ago = (today - timedelta(days=7)).isoformat()
     n7 = sum(1 for e in entries if e['d'] >= wk_ago)
@@ -7812,6 +7864,24 @@ a[title*="amCharts"],a[href*="amcharts.com"]{display:none!important}
 .fcbtn{display:inline-block;background:var(--primary);color:#fff !important;border-radius:10px;padding:8px 16px;font-weight:700;text-decoration:none;font-size:.9rem}.fcbtn:hover{background:#1d4ed8}
 #fc a{color:var(--primary);font-weight:600;text-decoration:none}
 @media(max-width:1100px){.charts{grid-template-columns:1fr}}
+/* ticket of a 3DS item: column + panel (create / link / note need redmine_dashboard_server.py) */
+#chg tbody tr{cursor:pointer}#chg tbody tr.tksel td{background:var(--primary-light)!important}
+.tkdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-left:6px;vertical-align:middle}
+body.tklive .tkadd::after{content:'+ ticket';color:var(--s500);font-size:.74rem;border:1px dashed #cbd5e1;border-radius:6px;padding:1px 6px}
+#tkp{position:fixed;top:0;right:0;height:100vh;width:min(640px,94vw);background:#fff;box-shadow:-8px 0 30px rgba(15,23,42,.18);transform:translateX(105%);transition:transform .25s ease;z-index:1000;display:flex;flex-direction:column}
+#tkp.open{transform:translateX(0)}
+#tkph{padding:14px 18px;border-bottom:1px solid var(--s200);display:flex;gap:10px;align-items:flex-start}#tkph h3{flex:1;margin:0;font-size:1rem;color:var(--s900);overflow-wrap:anywhere}
+#tkph a{font-size:.8rem;white-space:nowrap;color:var(--primary);font-weight:600;text-decoration:none}
+#tkpx{border:none;background:var(--s100);border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:1.1rem}
+#tkpb{padding:14px 18px 40px;overflow-y:auto;flex:1;font-size:.86rem}#tkpb h4{font-size:.74rem;text-transform:uppercase;letter-spacing:.06em;color:var(--s500);margin:18px 0 8px}
+.tki{background:var(--s50);border:1px solid var(--s200);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.tkf{display:flex;flex-direction:column;gap:8px}.tkg{display:grid;grid-template-columns:1fr 1fr;gap:8px}#tksub{background:var(--s50)}.tkf label{display:flex;flex-direction:column;gap:3px;font-size:.75rem;font-weight:600;color:var(--s500)}
+.tkf input,.tkf select,.tkf textarea,#tknote{font:inherit;font-size:.84rem;padding:6px 8px;border:1px solid var(--s200);border-radius:8px;background:#fff;color:var(--s800);width:100%}
+#tkpb button{border:1px solid var(--s200);background:#fff;border-radius:8px;padding:6px 14px;font-weight:700;color:var(--s700);cursor:pointer}
+#tkpb button.pri{background:var(--primary);border-color:var(--primary);color:#fff}#tkpb button:disabled{opacity:.6;cursor:wait}
+.tka{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin:8px 0}.tka details{flex:1 1 100%}.tka summary{cursor:pointer;font-weight:700;color:var(--s800);margin-bottom:6px}
+.tkn{color:#166534;font-weight:700}.tkerr{background:#ffe4e6;color:#9f1239;border-radius:8px;padding:8px 10px;margin:8px 0}.tkok{background:#dcfce7;color:#166534;border-radius:8px;padding:8px 10px;margin:8px 0}
+.tkj{border-top:1px solid var(--s100);padding:8px 0}.tkj .meta{font-size:.76rem}.tkw{overflow-wrap:anywhere}.tkw table{border-collapse:collapse}.tkw td,.tkw th{border:1px solid var(--s200);padding:3px 6px}
 """
     js = """
 var CH=__CH__,FC=__FC__,HS=-1,DT=null,SEL=[],TXT=[],MS={i:null};
@@ -7891,6 +7961,7 @@ function initTable(){
   [].forEach.call(document.querySelectorAll('#chg thead tr:first-child th'),function(h,k){if(h.textContent.trim()==='Specification')HS=k});
   DT.on('draw',fcFromFilter);
   applyHash();fcFromFilter();window.addEventListener('hashchange',applyHash);
+  tkInit();
 }
 function fcFromFilter(){var k=HS>=0&&SEL[HS]?Object.keys(SEL[HS].v):[];showFc(k.length===1?k[0]:'')}
 function showFc(n){      /* the link to the full content page: of the specification the table is filtered to, else of all */
@@ -7904,6 +7975,182 @@ function applyHash(){      /* the link of a specification in the Summary opens t
   for(var k=0;k<hs.length;k++)if(hs[k].textContent.trim()==='Specification')i=k;
   if(i<0)return;
   SEL[i]={v:{},n:0};SEL[i].v[v]=1;msApply(i);
+}
+/* ---- the Redmine ticket of a 3DS item: ONE ticket per item, found by the same item id, else the same name, else the same title (inside one specification).
+   The links are kept by redmine_dashboard_server.py (ds3_tickets.json, shared by everyone); opened from a file the page shows the links of the last run only. ---- */
+var TK=__TK__,RMB=__RMB__,LIVE=false,TKC=-1,TKM=null,TKR=null;
+function tkNorm(s){return String(s||'').replace(/\\s+/g,' ').trim().toLowerCase()}
+function tkHasId(x,id){return String(x.id)===String(id)||(x.ids||[]).map(String).indexOf(String(id))>=0}
+function tkFind(oid,id,name,title){
+  var same=TK.filter(function(x){return String(x.oid)===String(oid)}),i,k;
+  for(i=0;i<same.length;i++)if(tkHasId(same[i],id))return same[i].tid?same[i]:null;      /* a link without number = "no ticket" for this item */
+  var by=[['name',name],['title',title]];
+  for(k=0;k<by.length;k++){var v=tkNorm(by[k][1]);if(!v)continue;
+    var h=same.filter(function(x){return x.tid&&tkNorm(x[by[k][0]])===v}).sort(function(a,b){return String(a.at||'')<String(b.at||'')?-1:1});
+    if(h.length)return h[h.length-1]}
+  return null}
+function tkLink(tr){var d=tr.dataset;return tkFind(d.oid,d.id,d.name,d.title)}
+function tkRows(){return DT?DT.rows().nodes().toArray():[].slice.call(document.querySelectorAll('#chg tbody tr'))}
+function tkCell(tr){var l=tkLink(tr);
+  if(!l)return '<span class="tkadd"></span>';
+  var noted=(l.noted||[]).indexOf(tr.dataset.key)>=0;
+  return '<a class="tk" href="'+esc(RMB+'/issues/'+l.tid)+'" target="_blank" title="'+esc(l.subject||'')+'">#'+esc(l.tid)+'</a>'+(LIVE&&!noted?'<span class="tkdot" title="this change is not in the ticket yet: click the row to add it as a note"></span>':'')}
+function tkAll(){if(!DT||TKC<0)return;
+  tkRows().forEach(function(tr){var ix=DT.row(tr).index();DT.cell(ix,TKC).data(tkCell(tr));var l=tkLink(tr);if(TXT[ix])TXT[ix][TKC]=l?'#'+l.tid:''});
+  DT.draw(false)}
+function tkReload(done){
+  fetch('/api/ds3/tickets',{headers:{'X-Requested-By':'dashboard'}}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()})
+   .then(function(j){TK=j.links||[];if(j.base)RMB=j.base;LIVE=true;document.body.classList.add('tklive');tkAll();if(done)done()})
+   .catch(function(){if(done&&LIVE)done()})}
+function tkUrl(d){return d.fn?new URL(d.fn+'#item_'+encodeURIComponent(d.id),location.href).href:''}
+function tkCellT(s){return String(s==null?'':s).replace(/[\\r\\n]+/g,' ').replace(/\\|/g,'/').trim()||'-'}
+function tkSame(d){return tkRows().filter(function(r){var x=r.dataset;return x.oid===d.oid&&x.id===d.id})}     /* the rows of the same 3DS item */
+/* ---- description of a new ticket = the content of the 3DS requirement (read from its full content page, as Textile) + the mandatory Progress part ---- */
+var TKDOC={};
+function tkTx(n){
+  if(n.nodeType===3)return n.nodeValue.replace(/\\s+/g,' ');
+  if(n.nodeType!==1)return '';
+  var t=n.tagName.toLowerCase(),inner=function(){return [].map.call(n.childNodes,tkTx).join('')},s;
+  if(t==='br')return '\\n';
+  if(t==='img'||t==='script'||t==='style')return '';          /* the pictures need the 3DS login: not copied */
+  if(t==='b'||t==='strong'){s=inner().trim();return s?' *'+s+'* ':''}
+  if(t==='i'||t==='em'){s=inner().trim();return s?' _'+s+'_ ':''}
+  if(t==='li')return '\\n* '+inner().trim();
+  if(t==='table')return '\\n\\n'+[].map.call(n.querySelectorAll('tr'),function(r){return '|'+[].map.call(r.children,function(c){return ' '+tkCellT(tkTx(c))+' '}).join('|')+'|'}).join('\\n')+'\\n\\n';
+  if(/^(p|div|h[1-6]|ul|ol|tr|pre|blockquote)$/.test(t))return '\\n'+inner()+'\\n';
+  return inner()}
+function tkTxt(node){return tkTx(node).split('\\n').map(function(l){return l.replace(/ +/g,' ').trim()}).join('\\n').replace(/\\n{3,}/g,'\\n\\n').trim()}
+function tkContent(d,cb){      /* the text of the item in output/<full content page>#item_<id> ('' for a removed item / no page) */
+  if(!d.fn){cb('');return}
+  var go=function(doc){var it=doc&&doc.getElementById('item_'+d.id),rq=it&&(it.querySelector('.rq')||it.querySelector('h1,h2,h3,h4,h5,h6'));cb(rq?tkTxt(rq):'')};
+  if(TKDOC[d.fn]){go(TKDOC[d.fn]);return}
+  fetch(d.fn).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text()})
+   .then(function(t){TKDOC[d.fn]=new DOMParser().parseFromString(t,'text/html');go(TKDOC[d.fn])}).catch(function(){cb('')})}
+function tkTags(){var m={};try{m=JSON.parse(lsG('ds3Tags')||'{}')||{}}catch(e){}return m}
+function tkTpl(d){var mem=tkTags(),L=[];      /* the headers and [tags] are mandatory; Map2TS_number = the requirement id, the other values = what you typed last time */
+  ((TKM&&TKM.template)||[]).forEach(function(s){L.push(s.head,'');(s.tags||[]).forEach(function(t){L.push('['+t+']: '+(t==='Map2TS_number'?(d.name||'-'):(mem[t]||'')))});if((s.tags||[]).length)L.push('')});
+  return L.join('\\n')}
+function tkDesc(d,content){var u=tkUrl(d);
+  return 'h2. 3DS requirement\\n\\n*'+(d.name||d.id)+'* '+(d.title||'')+' ('+d.spec+(d.sec?', section '+d.sec:'')+')'+(u?' - "open in the dashboard":'+u:'')+'\\n\\n'+
+    (content||'(no content found for this item in the full content page)')+'\\n\\n'+tkTpl(d)}
+function tkMissing(desc){var miss=[];      /* same check as the server */
+  ((TKM&&TKM.template)||[]).forEach(function(s){var lines=desc.split(/\\r?\\n/).map(function(l){return l.trim()});
+    if(lines.indexOf(s.head)<0)miss.push(s.head);
+    (s.tags||[]).forEach(function(t){if(!lines.some(function(l){return l.indexOf('['+t+']')===0&&/^[^:]*\\]\\s*:/.test(l)}))miss.push('['+t+']')})});
+  return miss}
+function tkEcr(v){v=String(v||'').trim().toUpperCase().replace(/^ECR[#_ -]*/,'');return v?'ECR'+(/^[0-9]+$/.test(v)&&v.length<4?('0000'+v).slice(-4):v):''}
+function tkV(id){var e=document.getElementById(id);return e?(e.value||'').trim():''}
+function tkSubj(){var ip=tkV('tkip');return '['+tkV('tkpl')+']['+ip+'][02_01_Doc]_TS >> '+tkV('tkms')+' >> '+ip+' >> ['+tkEcr(tkV('tkecr'))+'] '+tkV('tkti')}
+function tkSubjShow(){var s=document.getElementById('tksub');if(s)s.value=tkSubj().slice(0,255)}
+function tkNote(tr){var d=tr.dataset,u=tkUrl(d);
+  return '*3DS change found on '+d.d+':* '+d.k+' - '+(d.what||'')+'\\n'+'Item: '+(d.name||'')+' '+(d.title||'')+(d.sec?' (section '+d.sec+')':'')+(d.who?' - who: '+d.who:'')+(u?' - "open in the dashboard":'+u:'')}
+function tkMsg(h){var m=document.getElementById('tkmsg');if(m)m.innerHTML=h}
+function tkPost(body,okText){
+  var btns=document.querySelectorAll('#tkpb button');[].forEach.call(btns,function(b){b.disabled=true});tkMsg('<div class="meta">working ...</div>');
+  var d=TKR.dataset;body.oid=d.oid;body.id=d.id;body.name=d.name;body.title=d.title;body.spec=d.spec;
+  fetch('/api/ds3/ticket',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-By':'dashboard'},body:JSON.stringify(body)})
+   .then(function(r){return r.json().then(function(j){return {ok:r.ok,st:r.status,j:j}})})
+   .then(function(x){
+     if(x.ok&&x.j.ok){tkReload(function(){tkOpen(TKR);tkMsg('<div class="tkok">'+okText(x.j)+'</div>')});return}
+     if(x.st===409&&x.j.link){tkReload(function(){tkOpen(TKR);tkMsg('<div class="tkerr">'+esc(x.j.error)+' (shown now; nothing was created)</div>')});return}
+     [].forEach.call(btns,function(b){b.disabled=false});tkMsg('<div class="tkerr">'+esc((x.j&&x.j.error)||('HTTP '+x.st))+'</div>')})
+   .catch(function(e){[].forEach.call(btns,function(b){b.disabled=false});tkMsg('<div class="tkerr">Cannot reach the dashboard server ('+esc(e.message)+')</div>')})}
+function lsG(k){try{return localStorage.getItem(k)||''}catch(e){return ''}}
+function lsS(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function tkProjects(){var j=TKM,p=document.getElementById('tkpj');if(!j||!p)return;
+  var q=(document.getElementById('tkpq').value||'').toLowerCase(),cur=p.value||lsG('ds3Project')||String(j.default_project||'');
+  p.innerHTML='<option value="">-- choose the project --</option>'+j.projects.filter(function(x){return !q||(x.name+' '+x.identifier).toLowerCase().indexOf(q)>=0}).map(function(x){return '<option value="'+esc(x.identifier||x.id)+'">'+esc(x.name)+'</option>'}).join('');
+  for(var i=0;i<p.options.length;i++)if(cur&&(p.options[i].value===cur||p.options[i].text===cur))p.selectedIndex=i;
+  tkMembers()}
+function tkMembers(){var p=document.getElementById('tkpj'),s=document.getElementById('tkas');if(!p||!s)return;var pv=p.value;
+  var head='<option value="">-- not assigned --</option>';if(!pv){s.innerHTML=head;return}
+  TKM.mem=TKM.mem||{};
+  var fill=function(j){var cur=lsG('ds3Assignee'+pv);s.innerHTML=head+(j.members||[]).map(function(m){return '<option value="'+m.id+'">'+esc(m.name+(m.group?' (group)':''))+'</option>'}).join('');
+    for(var i=0;i<s.options.length;i++)if(cur&&s.options[i].value===cur)s.selectedIndex=i};
+  if(TKM.mem[pv]){fill(TKM.mem[pv]);return}
+  s.innerHTML='<option value="">loading ...</option>';
+  fetch('/api/ip_release/members?project='+encodeURIComponent(pv),{headers:{'X-Requested-By':'dashboard'}}).then(function(r){return r.json()})
+   .then(function(j){TKM.mem[pv]=j||{};fill(j||{})}).catch(function(){fill({})})}
+function tkPl(){var p=document.getElementById('tkpj'),e=document.getElementById('tkpl');if(!p||!e)return;      /* the project name in the subject: your last one for this project, else the Redmine name */
+  e.value=p.value?(lsG('ds3PL'+p.value)||(p.selectedIndex>0?p.options[p.selectedIndex].text:'')):e.value;tkSubjShow()}
+function tkFormInit(tr,focus){var d=tr.dataset,ta=document.getElementById('tkdesc');
+  document.getElementById('tkip').value=lsG('ds3IP');document.getElementById('tkms').value=lsG('ds3MS');document.getElementById('tkti').value=d.title||'';
+  ta.value='reading the content of the requirement ...';ta.disabled=true;
+  if(focus==='link')document.getElementById('tkid').focus();
+  var go=function(){var j=TKM,t=document.getElementById('tktr');if(!t)return;
+    t.innerHTML='<option value="">-- choose the tracker --</option>'+j.trackers.map(function(x){return '<option value="'+x.id+'">'+esc(x.name)+'</option>'}).join('');
+    var dt=lsG('ds3Tracker')||String(j.default_tracker||'');for(var k=0;k<t.options.length;k++)if(dt&&(t.options[k].value===dt||t.options[k].text===dt))t.selectedIndex=k;
+    document.getElementById('tkmsl').innerHTML=(j.milestones||[]).map(function(m){return '<option value="'+esc(m)+'">'}).join('');
+    tkProjects();tkPl();
+    tkContent(d,function(c){if(TKR!==tr)return;ta.value=tkDesc(d,c);ta.disabled=false})};
+  if(TKM){go();return}
+  fetch('/api/ds3/meta',{headers:{'X-Requested-By':'dashboard'}}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
+   .then(function(j){TKM=j;go()}).catch(function(e){tkMsg('<div class="tkerr">The project / tracker lists could not be loaded ('+esc(e.message)+')</div>')})}
+function tkLoad(tid){var e=document.getElementById('tkdet');
+  fetch('/api/issue/'+encodeURIComponent(tid),{headers:{'X-Requested-By':'dashboard'}}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
+   .then(function(j){if(!e||!TKR||String((tkLink(TKR)||{}).tid)!==String(tid))return;
+     var h='<div><b>Status:</b> '+esc(j.status||'-')+(j.assignee?' &middot; <b>Assignee:</b> '+esc(j.assignee):'')+'</div><h4>Description</h4><div class="tkw tki">'+(j.desc_html||('<div style="white-space:pre-wrap">'+esc(j.desc||'(empty)')+'</div>'))+'</div>';
+     var js=(j.journals||[]).slice().reverse();
+     h+='<h4>History ('+js.length+')</h4>'+js.slice(0,40).map(function(x){return '<div class="tkj"><div class="meta"><b>'+esc(x.user)+'</b> &middot; '+esc(x.date)+'</div>'+
+       ((x.changes||[]).length?'<div class="meta">'+x.changes.map(function(c){return esc(c.name)+': '+esc(c.old||'-')+' &rarr; '+esc(c.new||'-')}).join('<br>')+'</div>':'')+
+       (x.notes?'<div class="tkw">'+(x.notes_html||('<div style="white-space:pre-wrap">'+esc(x.notes)+'</div>'))+'</div>':'')+'</div>'}).join('')+(js.length>40?'<div class="meta">'+(js.length-40)+' older entries: open the ticket in Redmine</div>':'');
+     e.className='';e.innerHTML=h})
+   .catch(function(x){if(e)e.innerHTML='<div class="tkerr">The ticket could not be read ('+esc(x.message)+')</div>'})}
+function tkOpen(tr,focus){if(!tr)return;TKR=tr;
+  tkRows().forEach(function(r){r.classList.remove('tksel')});tr.classList.add('tksel');
+  var d=tr.dataset,l=tkLink(tr),b=document.getElementById('tkpb'),lk=document.getElementById('tkpl');
+  var info='<div class="tki"><b>'+esc(d.spec)+'</b><br>'+esc(d.k)+' &middot; '+esc(d.type||'-')+' '+esc(d.sec)+' &middot; '+esc(d.name)+'<br>'+esc(d.title)+'<div class="meta">'+esc(d.d)+': '+esc(d.what)+'</div>'+(tkUrl(d)?'<a href="'+esc(tkUrl(d))+'" target="_blank">open the item in the full content</a>':'')+'</div>';
+  var srv='<div class="meta">Open this page from the dashboard server (redmine_dashboard_server.py) to see the ticket here and to create / link tickets.</div>';
+  if(l){
+    document.getElementById('tkpt').textContent='#'+l.tid+'  '+(l.subject||'');lk.href=RMB+'/issues/'+l.tid;lk.style.display='';
+    var noted=(l.noted||[]).indexOf(d.key)>=0,via=tkHasId(l,d.id)?'':' (reused: same '+(tkNorm(l.name)&&tkNorm(l.name)===tkNorm(d.name)?'name':'title')+' as item '+esc(l.name||l.id)+')';
+    b.innerHTML=info+'<div class="meta">Ticket of this 3DS item'+via+' &middot; '+(l.src==='manual'?'linked by hand':'created by the dashboard')+' by '+esc(l.by||'?')+' on '+esc(l.at||'?')+'</div>'+
+      (LIVE?'<div class="tka">'+(noted?'<span class="tkn">&#10003; this change is in the ticket</span>':'<details'+(focus==='note'||!focus?' open':'')+'><summary>Add this change to the ticket as a note</summary><textarea id="tknote" rows="5"></textarea><div style="margin-top:6px"><button type="button" class="pri" id="tknotego">Add the note</button></div></details>')+
+        '<button type="button" id="tkun" title="The item loses this ticket link (the ticket itself is not changed)">Unlink</button></div><div id="tkmsg"></div><h4>Ticket</h4><div id="tkdet" class="meta">loading ...</div>':srv);
+    if(LIVE){var ta=document.getElementById('tknote');if(ta)ta.value=tkNote(tr);tkLoad(l.tid)}
+  }else{
+    document.getElementById('tkpt').textContent='No ticket for this 3DS item yet';lk.style.display='none';
+    b.innerHTML=info+(LIVE?'<h4>Link an existing ticket</h4><div class="tka"><input id="tkid" placeholder="#12345" style="width:140px;font:inherit;padding:6px 8px;border:1px solid #e2e8f0;border-radius:8px"><button type="button" id="tklk">Link</button></div>'+
+      '<h4>... or create a ticket</h4><div class="tkf"><label>Project <input id="tkpq" placeholder="filter the projects ..."><select id="tkpj"></select></label><label>Tracker <select id="tktr"></select></label>'+
+      '<label>Assignee <select id="tkas"><option value="">-- not assigned --</option></select></label>'+
+      '<div class="tkg"><label>Project (in the subject) <input id="tkpl" placeholder="e.g. SHURA"></label><label>IP name <input id="tkip" placeholder="e.g. GPU"></label>'+
+      '<label>Milestone <input id="tkms" list="tkmsl" placeholder="e.g. DF1"><datalist id="tkmsl"></datalist></label><label>ECR# <input id="tkecr" placeholder="ECR0001"></label></div>'+
+      '<label>Title <input id="tkti"></label><label>Subject (made from the fields above) <input id="tksub" readonly></label>'+
+      '<label>Description (Textile: the content of the 3DS requirement, then the Progress part; keep its headers and [tags]) <textarea id="tkdesc" rows="18"></textarea></label>'+
+      '<div><button type="button" class="pri" id="tkgo">Create the ticket</button></div></div><div id="tkmsg"></div>':srv);
+    if(LIVE)tkFormInit(tr,focus);
+  }
+  var p=document.getElementById('tkp');p.classList.add('open');p.setAttribute('aria-hidden','false');b.scrollTop=0}
+function tkClose(){var p=document.getElementById('tkp');p.classList.remove('open');p.setAttribute('aria-hidden','true');tkRows().forEach(function(r){r.classList.remove('tksel')});TKR=null}
+function tkInit(){
+  [].forEach.call(document.querySelectorAll('#chg thead tr:first-child th'),function(h,k){if(h.textContent.trim()==='Ticket')TKC=k});
+  jQuery('#chg tbody').on('click','tr',function(e){if(jQuery(e.target).closest('a,button,input,select,textarea').length||!this.dataset||!this.dataset.oid)return;tkOpen(this,jQuery(e.target).closest('.tkadd').length?'link':'')});
+  document.getElementById('tkpx').onclick=tkClose;
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&TKR)tkClose()});
+  var pb=document.getElementById('tkpb');
+  pb.addEventListener('input',function(e){var i=e.target.id;if(i==='tkpq'){tkProjects();tkPl()}else if(/^tk(pl|ip|ms|ecr|ti)$/.test(i))tkSubjShow()});
+  pb.addEventListener('change',function(e){var t=e.target;if(t.id==='tkpj'){lsS('ds3Project',t.value);tkMembers();tkPl()}else if(t.id==='tktr')lsS('ds3Tracker',t.value);else if(t.id==='tkas'){var p=document.getElementById('tkpj');if(p&&p.value)lsS('ds3Assignee'+p.value,t.value)}});
+  pb.addEventListener('keydown',function(e){if(e.target.id==='tkid'&&e.key==='Enter'){e.preventDefault();document.getElementById('tklk').click()}});
+  pb.addEventListener('click',function(e){var t=e.target.closest('button');if(!t||!TKR)return;
+    if(t.id==='tklk'){var v=(document.getElementById('tkid').value||'').replace(/[^0-9]/g,'');if(!v){tkMsg('<div class="tkerr">Type the ticket number, e.g. #12345</div>');return}
+      tkPost({action:'link',tid:v},function(j){return 'Linked to #'+esc(j.link.tid)+' '+esc(j.link.subject||'')})}
+    else if(t.id==='tkgo'){var p=document.getElementById('tkpj'),tr=document.getElementById('tktr'),ds=document.getElementById('tkdesc');
+      if(!p.value||!tr.value){tkMsg('<div class="tkerr">Choose the project and the tracker.</div>');return}
+      var need=[['tkpl','the project of the subject'],['tkip','the IP name'],['tkms','the milestone'],['tkecr','the ECR#'],['tkti','the title']].filter(function(x){return !tkV(x[0])}).map(function(x){return x[1]});
+      if(need.length){tkMsg('<div class="tkerr">Fill '+esc(need.join(', '))+'.</div>');return}
+      if(ds.disabled){tkMsg('<div class="tkerr">The content of the requirement is still being read: wait a moment.</div>');return}
+      var miss=tkMissing(ds.value);if(miss.length){tkMsg('<div class="tkerr">The description lacks the mandatory part: '+esc(miss.join(', '))+'</div>');return}
+      var desc=ds.value,ipv=tkV('tkip'),msv=tkV('tkms'),plv=tkV('tkpl'),pv=p.value;
+      tkPost({action:'create',project:p.value,tracker_id:+tr.value,assigned_to_id:document.getElementById('tkas').value,subject:tkSubj().slice(0,255),description:desc,
+        keys:tkSame(TKR.dataset).map(function(r){return r.dataset.key})},function(j){
+          var m=tkTags();desc.split(/\\r?\\n/).forEach(function(l){var x=/^\\s*\\[([A-Za-z0-9_]+)\\]\\s*:\\s*(.*)$/.exec(l);if(x&&x[1]!=='Map2TS_number')m[x[1]]=x[2].trim()});      /* offered next time */
+          lsS('ds3Tags',JSON.stringify(m));lsS('ds3IP',ipv);lsS('ds3MS',msv);lsS('ds3PL'+pv,plv);
+          return 'Created <a href="'+esc(j.url)+'" target="_blank">#'+esc(j.link.tid)+'</a>'})}
+    else if(t.id==='tknotego'){var n=document.getElementById('tknote').value;if(!n.trim()){tkMsg('<div class="tkerr">The note is empty.</div>');return}
+      tkPost({action:'note',notes:n,keys:[TKR.dataset.key]},function(j){return 'The change was added to #'+esc(j.link.tid)})}
+    else if(t.id==='tkun'){if(!confirm('Remove the ticket link of this 3DS item? The ticket itself is not changed.'))return;
+      tkPost({action:'unlink'},function(j){return 'Ticket #'+esc(j.removed)+' is no longer linked to this item'})}});
+  tkReload();
 }
 function stack(root,id,data,cat,cats,rot){
   var ch=root.container.children.push(am5xy.XYChart.new(root,{layout:root.verticalLayout,panX:false,panY:false,wheelX:'none',wheelY:'none'}));
@@ -7929,7 +8176,8 @@ function initCharts(){
 }
 if(window.jQuery&&jQuery.fn&&jQuery.fn.dataTable)initTable();
 if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('load',initCharts);
-""".replace('__CH__', json.dumps(CH).replace('</', '<\\/')).replace('__FC__', json.dumps({v[0]: v[1] for v in specs.values() if v[1]}).replace('</', '<\\/'))
+""".replace('__CH__', json.dumps(CH).replace('</', '<\\/')).replace('__FC__', json.dumps({v[0]: v[1] for v in specs.values() if v[1]}).replace('</', '<\\/')) \
+      .replace('__TK__', json.dumps(tk_links, ensure_ascii=False).replace('</', '<\\/')).replace('__RMB__', json.dumps(base_redmine_url.rstrip('/')))
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>3DS changes</title>'
             '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
             '<link rel="stylesheet" href="https://cdn.datatables.net/1.11.5/css/jquery.dataTables.min.css">'
@@ -7945,12 +8193,14 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<button type="button" id="fclr">Clear all filters</button></span></div>'
             '<div class="header-card"><h1>3DS requirement changes</h1><div class="meta">Generated ' + datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) +
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
-            '"Modified (3DS)" and "Who" come from the 3DS answer when it gives them). Click "open" to see the item in the full content page.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
+            '"Modified (3DS)" and "Who" come from the 3DS answer when it gives them). Click "open" to see the item in the full content page. Click a row to see the Redmine ticket of the item, or to create / link one (one ticket per 3DS item; '
+            'an item whose id changed but whose name or title stayed keeps its ticket; an orange dot = this change is not in the ticket yet).</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             '<div class="charts"><div class="chart-card"><h3>Kind of change <small>(click a slice to filter)</small></h3><div class="chart" id="pie"></div></div>'
             '<div class="chart-card"><h3>Changes per week</h3><div class="chart" id="wk"></div></div>'
             '<div class="chart-card"><h3>Changes per specification</h3><div class="chart" id="sp"></div></div></div>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
             '<div id="msg"><input class="mss" placeholder="Search values..."><div class="msa"><a href="#" class="msall">Select all</a><a href="#" class="msnone">Clear</a></div><div class="msl"></div><div class="msfoot" style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button type="button" class="mscn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 12px;font-weight:700;cursor:pointer">Cancel</button><button type="button" class="msok" style="border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;padding:4px 14px;font-weight:700;cursor:pointer">OK</button></div></div>'
+            '<div id="tkp" aria-hidden="true"><div id="tkph"><h3 id="tkpt"></h3><a id="tkpl" href="#" target="_blank">Open in Redmine &#8599;</a><button type="button" id="tkpx" title="Close (Esc)">&times;</button></div><div id="tkpb"></div></div>'
             '<script>' + js + '</script></body></html>')
     os.makedirs(STAGE, exist_ok=True)
     page = with_theme(page)

@@ -103,6 +103,8 @@ class State:
     lock = threading.Lock()   # guards review_state.json
     ip_project = ''               # --ip_release_project: default project of the IP release ticket form
     ip_tracker = ''               # --ip_release_tracker: default tracker id of that form
+    ds3_project = ''              # --ds3_ticket_project: default project of the "Create a ticket" form of the 3DS change page (else the IP release one)
+    ds3_tracker = ''              # --ds3_ticket_tracker: default tracker id of that form
     jira_url = ''                 # the first --jira_url (default site)
     jira_urls = []                  # every --jira_url: the only Jira sites the browser may ask for
     jira_creds = {}                 # --jira_cred / --jira_cred_file: {site (lower case): {user, password} | {token}}
@@ -1640,6 +1642,201 @@ def ip_release_create(req, creds):
                  'assignee_id': issue.get('assigned_to_id'), 'watchers': len(issue.get('watcher_user_ids') or [])}
 
 
+# ---- 3DS change page (output/3DS_Changes.html): ONE Redmine ticket per 3DS item (requirement / chapter / comment) ----
+DS3_TICKETS_FILE = 'ds3_tickets.json'      # {"links": {"<object id>|<item id>": {oid, id, ids, name, title, spec, tid, subject, src: dashboard|manual, by, at, noted: [change keys]}}}; shared
+_ds3_lock = threading.Lock()
+
+
+def ds3_load():
+    d = load_json(DS3_TICKETS_FILE)
+    if not isinstance(d.get('links'), dict):
+        d['links'] = {}
+    return d
+
+
+def ds3_save(d):
+    path = os.path.join(S.root, DS3_TICKETS_FILE)
+    with open(path + '.tmp', 'w', encoding='utf-8') as fh:
+        json.dump(d, fh, indent=1, sort_keys=True, ensure_ascii=False)
+    os.replace(path + '.tmp', path)
+
+
+def _ds3_norm(s):
+    return re.sub(r'\s+', ' ', str(s or '')).strip().lower()
+
+
+def ds3_find(links, oid, iid, name, title):
+    """The ticket link of a 3DS item, always inside the same specification: 1) the same item id (or an id the ticket was used for before) 2) the same name (the id shown
+    in 3DS) 3) the same title: an item whose id changed but whose title stayed keeps its ticket. The same rule is used by the page (ds3Find)."""
+    oid, iid = str(oid), str(iid)
+    same = [x for x in links.values() if str(x.get('oid')) == oid]
+    for x in same:
+        if str(x.get('id')) == iid or iid in [str(i) for i in (x.get('ids') or [])]:
+            return x
+    for key, val in (('name', name), ('title', title)):
+        v = _ds3_norm(val)
+        if v:
+            hits = [x for x in same if x.get('tid') and _ds3_norm(x.get(key)) == v]      # a "no ticket" marker counts for its own item id only
+            if hits:
+                return sorted(hits, key=lambda x: str(x.get('at', '')))[-1]      # the newest link when several fit
+    return None
+
+
+def _ds3_item(req):
+    it = {k: re.sub(r'\s+', ' ', str(req.get(k) or '')).strip()[:300] for k in ('oid', 'id', 'name', 'title', 'spec')}
+    if not it['oid'] or not it['id']:
+        raise ValueError('the 3DS item (specification / item id) is missing')
+    return it
+
+
+def _ds3_keys(req):
+    return [str(k)[:120] for k in (req.get('keys') or [])[:500] if str(k).strip()]
+
+
+def _ds3_alias(link, iid):
+    """Remember that this ticket is also used for item id `iid` (its id changed in 3DS): found by id from now on."""
+    if str(link.get('id')) != str(iid) and str(iid) not in [str(i) for i in (link.get('ids') or [])]:
+        link.setdefault('ids', []).append(str(iid))
+
+
+# the mandatory part of the description of a 3DS ticket: these headers and [tags] must stay (the values are filled by the person; Map2TS_number = the requirement id)
+DS3_TEMPLATE = [('h2. Progress', []),
+                ('h3. RTL', ['Input_spec_status', 'Impl_spec', 'RTL_release_info', 'Impact_hier', 'CTsim_target', 'Map2TS_number', 'RTL_PIC']),
+                ('h3. How to verify', ['UT_vms', 'UT_item_name', 'UT_number_of_item', 'UT_status', 'CT_vms', 'CT_item_name', 'CT_number_of_item', 'CT_status', 'VER_PIC'])]
+DS3_SUBJECT_MARK = '[02_01_Doc]_TS >> '      # [<project>][<IP>][02_01_Doc]_TS >> <milestone> >> <IP> >> [<ECR#>] <title>
+
+
+def ds3_template_missing(desc):
+    """The headers / [tags] of DS3_TEMPLATE that the description lacks (a header must start a line; a tag must start a line and be followed by ':')."""
+    miss = []
+    for head, tags in DS3_TEMPLATE:
+        if not re.search(r'(?m)^\s*' + re.escape(head) + r'\s*$', desc):
+            miss.append(head)
+        miss += ['[%s]' % t for t in tags if not re.search(r'(?m)^\s*\[' + re.escape(t) + r'\]\s*:', desc)]
+    return miss
+
+
+def ds3_meta(creds):
+    """GET /api/ds3/meta: the lists of the ticket form (same as the IP release form) with the defaults of --ds3_ticket_project / --ds3_ticket_tracker,
+    the milestones (as on the Release plan page) and the mandatory template of the description."""
+    code, obj = ip_release_meta(creds)
+    if code == 200:
+        obj['default_project'], obj['default_tracker'] = S.ds3_project or S.ip_project, S.ds3_tracker or S.ip_tracker
+        obj['milestones'] = milestone_list()
+        obj['template'] = [{'head': h, 'tags': t} for h, t in DS3_TEMPLATE]
+    return code, obj
+
+
+def ds3_action(req, creds):
+    """POST /api/ds3/ticket, action =
+       create : a new ticket for the item (refused when the item has a ticket already: the existing one is returned) - as the logged-in person
+       link   : the item gets an EXISTING ticket (#12345) that the person knows
+       unlink : the item loses its ticket link (the ticket itself is not touched)
+       note   : the change(s) of the row are added to the ticket of the item as a note
+    Returns (http status, {'ok': True, 'link': {...}, ...} | {'error'})."""
+    act = str(req.get('action', ''))
+    it = _ds3_item(req)
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    with _ds3_lock:                                  # held during the Redmine call: two people pressing Create at the same time make ONE ticket
+        d = ds3_load()
+        links = d['links']
+        key = '%s|%s' % (it['oid'], it['id'])
+        cur = ds3_find(links, it['oid'], it['id'], it['name'], it['title'])
+        exact = bool(cur) and (str(cur.get('id')) == it['id'] or it['id'] in [str(i) for i in (cur.get('ids') or [])])
+
+        def drop_exact():                            # this item id leaves the link it is in (the primary id: the whole link; an earlier id: only that alias)
+            if str(cur.get('id')) == it['id']:
+                links.pop('%s|%s' % (cur['oid'], cur['id']), None)
+            else:
+                cur['ids'] = [i for i in (cur.get('ids') or []) if str(i) != it['id']]
+        if cur and not cur.get('tid'):               # "no ticket" marker of an item (set by unlink): the item has no ticket
+            if act in ('create', 'link'):
+                drop_exact() if exact else None
+                cur, exact = None, False
+            elif act in ('unlink', 'note'):
+                return 404, {'error': 'this 3DS item has no ticket link'}
+        if act == 'create':
+            if cur:
+                _ds3_alias(cur, it['id'])
+                ds3_save(d)
+                return 409, {'error': 'this 3DS item has a ticket already: #%s' % cur.get('tid'), 'link': cur}
+            project = str(req.get('project') or '').strip()
+            if not project:
+                return 400, {'error': 'choose the project of the ticket'}
+            try:
+                tracker = int(req.get('tracker_id'))
+            except (TypeError, ValueError):
+                return 400, {'error': 'choose the tracker of the ticket'}
+            subject = re.sub(r'\s+', ' ', str(req.get('subject') or '')).strip()[:255]
+            if not subject:
+                return 400, {'error': 'the subject is empty'}
+            if DS3_SUBJECT_MARK not in subject:
+                return 400, {'error': 'the subject must follow [<project>][<IP>][02_01_Doc]_TS >> <milestone> >> <IP> >> [<ECR#>] <title>'}
+            desc = str(req.get('description') or '')[:60000]
+            miss = ds3_template_missing(desc)
+            if miss:
+                return 400, {'error': 'the description lacks the mandatory part: ' + ', '.join(miss)}
+            issue = {'project_id': int(project) if project.isdigit() else project, 'tracker_id': tracker, 'subject': subject, 'description': desc}
+            asg = str(req.get('assigned_to_id', '')).strip()
+            if asg.isdigit():
+                issue['assigned_to_id'] = int(asg)
+            r = redmine('POST', '/issues.json', creds, json={'issue': issue})
+            if r.status_code not in (200, 201):
+                try:
+                    msg = '; '.join(r.json().get('errors', []))
+                except Exception:
+                    msg = ''
+                return (r.status_code if r.status_code >= 400 else 502), {'error': msg or 'Redmine answered HTTP %s' % r.status_code}
+            tid = r.json().get('issue', {}).get('id')
+            link = dict(it, tid=tid, subject=subject, src='dashboard', by=creds[0], at=now, noted=_ds3_keys(req))
+            links[key] = link
+            ds3_save(d)
+            return 200, {'ok': True, 'link': link, 'url': '%s/issues/%s' % (S.base, tid)}
+        if act == 'link':
+            try:
+                tid = int(str(req.get('tid', '')).strip().lstrip('#'))
+            except ValueError:
+                return 400, {'error': 'type a ticket number, e.g. #12345'}
+            r = redmine('GET', '/issues/%d.json' % tid, creds)          # the ticket must exist and be visible to this person
+            if r.status_code != 200:
+                return (404 if r.status_code == 404 else r.status_code if r.status_code >= 400 else 502), {'error': 'ticket #%d: Redmine answered HTTP %s' % (tid, r.status_code)}
+            subject = r.json().get('issue', {}).get('subject', '')
+            if cur and exact:                        # replace the ticket of this item (a manual correction); a link found only by name / title belongs to another item: kept
+                drop_exact()
+            link = dict(it, tid=tid, subject=subject, src='manual', by=creds[0], at=now, noted=[])
+            links[key] = link
+            ds3_save(d)
+            return 200, {'ok': True, 'link': link, 'url': '%s/issues/%s' % (S.base, tid)}
+        if act == 'unlink':
+            if not cur:
+                return 404, {'error': 'this 3DS item has no ticket link'}
+            if exact:
+                drop_exact()
+            if not exact or ds3_find(links, it['oid'], it['id'], it['name'], it['title']):
+                # the ticket came by name / title (another item keeps it): a "no ticket" marker for THIS item only
+                links[key] = dict(it, tid=None, subject='', src='none', by=creds[0], at=now, noted=[])
+            ds3_save(d)
+            return 200, {'ok': True, 'removed': cur.get('tid')}
+        if act == 'note':
+            if not cur:
+                return 404, {'error': 'this 3DS item has no ticket: create or link one first'}
+            notes = str(req.get('notes') or '').strip()[:60000]
+            if not notes:
+                return 400, {'error': 'the note is empty'}
+            r = redmine('PUT', '/issues/%s.json' % int(cur['tid']), creds, json={'issue': {'notes': notes}})
+            if r.status_code not in (200, 204):
+                try:
+                    msg = '; '.join(r.json().get('errors', []))
+                except Exception:
+                    msg = ''
+                return (r.status_code if r.status_code >= 400 else 502), {'error': msg or 'Redmine answered HTTP %s' % r.status_code}
+            cur['noted'] = list(dict.fromkeys((cur.get('noted') or []) + _ds3_keys(req)))[-3000:]
+            _ds3_alias(cur, it['id'])
+            ds3_save(d)
+            return 200, {'ok': True, 'link': cur}
+    return 400, {'error': 'unknown action %r' % act}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'RedmineDashboard/1.0'
 
@@ -1699,6 +1896,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {'error': 'missing X-Requested-By header'})
             try:
                 code, obj = ip_release_meta(creds)
+            except Exception as e:
+                code, obj = 502, {'error': 'cannot reach Redmine: %s' % e}
+            return self._json(code, obj)
+        if path in ('/api/ds3/tickets', '/api/ds3/meta'):     # 3DS change page: the ticket links of the 3DS items / the lists of the "Create a ticket" form
+            if self.headers.get('X-Requested-By') != 'dashboard':
+                return self._json(403, {'error': 'missing X-Requested-By header'})
+            if path.endswith('tickets'):
+                with _ds3_lock:
+                    links = list(ds3_load()['links'].values())
+                return self._json(200, {'links': links, 'base': S.base, 'user': creds[0]})
+            try:
+                code, obj = ds3_meta(creds)
             except Exception as e:
                 code, obj = 502, {'error': 'cannot reach Redmine: %s' % e}
             return self._json(code, obj)
@@ -2128,7 +2337,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         post_path = urlparse(self.path).path
-        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist'):
+        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist', '/api/ds3/ticket'):
             return self._json(404, {'error': 'not found'})
         creds = self._creds()
         if not creds:
@@ -2174,6 +2383,18 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json(502, {'error': str(e)[:300]})
             sys.stderr.write('ip release ticket by %s: %s\n' % (creds[0], {k: v for k, v in res.items() if k != 'subject'}))
+            return self._json(code, res)
+        if post_path == '/api/ds3/ticket':            # 3DS change page: create / link / unlink the ticket of a 3DS item, or add a change to it as a note
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                req = json.loads(self.rfile.read(length) or b'{}')
+                code, res = ds3_action(req, creds)
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json(400, {'error': 'bad request: %s' % e})
+            except Exception as e:
+                return self._json(502, {'error': str(e)[:300]})
+            sys.stderr.write('3DS ticket %s by %s: item %s|%s -> %s %s\n' % (req.get('action'), creds[0], req.get('oid'), req.get('id'), code,
+                                                                          (res.get('link') or {}).get('tid') or res.get('removed') or res.get('error', '')))
             return self._json(code, res)
         if post_path == '/api/jira/login':       # a person types the login of a Jira site once; kept in the server memory only (never on disk, never logged)
             if not S.jira_urls:
@@ -2393,11 +2614,14 @@ def main():
     ap.add_argument('--jira_token', default='', help='Jira personal access token (Server/DC) or API token (Cloud). One shared token = every Jira edit is made as its owner; leave empty to use each person login')
     ap.add_argument('--ip_release_project', default='', help='default project (identifier or id) of the form "Create an IP release ticket" of the BOM page')
     ap.add_argument('--ip_release_tracker', default='', help='default tracker id of that form')
+    ap.add_argument('--ds3_ticket_project', default='', help='default project (identifier or id) of the "Create a ticket" form of the 3DS change page (default: --ip_release_project)')
+    ap.add_argument('--ds3_ticket_tracker', default='', help='default tracker id of that form (default: --ip_release_tracker)')
     ap.add_argument('--dir', default='.', help='folder containing Summary.html, output/ and templates/ (default: current)')
     a = ap.parse_args()
 
     S.base = a.base_redmine_url.rstrip('/')
     S.ip_project, S.ip_tracker = a.ip_release_project.strip(), a.ip_release_tracker.strip()
+    S.ds3_project, S.ds3_tracker = a.ds3_ticket_project.strip(), a.ds3_ticket_tracker.strip()
     S.root = a.dir
     S.jira_urls = [u.strip().rstrip('/') for item in a.jira_url for u in re.split(r'[;,\s]+', item) if u.strip()]
     S.jira_url = S.jira_urls[0] if S.jira_urls else ''

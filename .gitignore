@@ -20,3 +20,6 @@ notify_last_*.json
 
 # Windows
 Thumbs.db
+
+# 3DS snapshots / change log / ticket links (requirement text)
+ds3_*.json
