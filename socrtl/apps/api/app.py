@@ -1534,7 +1534,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.post("/api/io/boundary", tags=["io"])
     def io_boundary(b: IoBoundaryIn) -> dict[str, Any]:
-        """Annotate an enclosing instance: ordinary / repeated / layout / custom IO boundary (none = remove)."""
+        """Annotate an enclosing instance: ordinary / repeated / multi / layout / custom IO boundary (none = remove)."""
         from socrtl.iostudio import studio as S
 
         def do(m, st):
@@ -1559,7 +1559,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def io_set_structure(b: IoStructureIn) -> dict[str, Any]:
         """Set the structure (rtl: real parents + virtual levels; virtual: your own; ``instances``: the real instances
         of the module; ``module_names``: copies of it / virtual names). NET_<instance> for several module instances,
-        HINET_<copy> per copy of the repeated parent; values are kept by column."""
+        times the instances of each multi level (NET_<grp>_<instance>), HINET_<copy> per copy of the repeated parent;
+        values are kept by column."""
         from socrtl.iostudio import studio as S
 
         def do(m, st):

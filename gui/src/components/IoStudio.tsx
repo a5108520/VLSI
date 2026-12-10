@@ -380,9 +380,10 @@ function CompareTab({ st, apply, busy }: { st: IoState; apply: Apply; busy: bool
 }
 
 /* ------------------------------------------------------------------ hierarchy: the IO structure */
-const LEVEL_KINDS = ["none", "ordinary", "repeated", "layout", "custom"];
+const LEVEL_KINDS = ["none", "ordinary", "repeated", "multi", "layout", "custom"];
 const KIND_HELP: Record<string, string> = {
-  none: "plain hierarchy: not an IO boundary", ordinary: "an IO boundary", repeated: "an IO boundary repeated N times (copies)",
+  none: "plain hierarchy: not an IO boundary", ordinary: "an IO boundary", repeated: "an IO boundary repeated N times (copies): HI* columns per copy",
+  multi: "an IO boundary with several instances that is NOT repeated: its instance names multiply NET_<instance> / CONNECT_<instance> (no HI* per copy)",
   layout: "a layout unit: annotation only, never an IO boundary", custom: "an IO boundary of its own kind",
 };
 
@@ -490,17 +491,24 @@ function ReachSection({ st, apply, busy, ui, dirty, draftIo, onApplyStructure }:
 
 /* the columns each level gives, computed here so an unsaved draft shows them too */
 function planColumns(levels: IoLevel[], copiesOf: (i: number) => string[]): string[] {
-  let first = true, reps = 0;
+  // same rule as the engine: once a repeated IO boundary is seen (the first counts), the next boundaries of any kind use
+  // HINET, then HIHINET - no second repeated level needed; beyond that (or before any repeated one): the TOP list
+  let first = true, seen = false;
+  const slots = ["HINET", "HIHINET"];
   return levels.map((l, i) => {
-    if (!["ordinary", "repeated", "custom"].includes(l.kind)) return l.kind === "layout" ? "layout annotation" : "not an IO boundary";
-    if (first) { first = false; return "NET / CONNECT / UPTO"; }
-    if (l.kind === "repeated" && reps < 2) {
-      reps++;
+    if (!IO_KINDS.includes(l.kind)) return l.kind === "layout" ? "layout annotation" : "not an IO boundary";
+    const rep = l.kind === "repeated";
+    const mult = l.kind === "multi" ? ` · ×${copiesOf(i).length} → NET_<${copiesOf(i).slice(0, 2).join("|")}${copiesOf(i).length > 2 ? "|…" : ""}>` : "";
+    if (first) { first = false; seen = rep; return "NET / CONNECT / UPTO" + mult; }
+    const take = (seen || rep) && slots.length > 0;
+    seen = seen || rep;
+    if (take) {
+      const base = slots.shift()!;
       const sfx = copiesOf(i).length ? copiesOf(i) : [l.name.replace(/\W+/g, "_").replace(/^_|_$/g, "")];
-      const base = reps === 1 ? "HINET" : "HIHINET";
-      return sfx.slice(0, 4).map((x) => `${base}_${x}`).join(" ") + (sfx.length > 4 ? ` … (${sfx.length})` : "");
+      const one = l.kind === "multi" ? [l.name.replace(/\W+/g, "_").replace(/^_|_$/g, "")] : sfx;   // multi: its own name
+      return one.slice(0, 4).map((x) => `${base}_${x}`).join(" ") + (one.length > 4 ? ` … (${one.length})` : "") + mult;
     }
-    return "TOP list (beyond HIHINET)";
+    return (seen ? "TOP list (beyond HIHINET)" : "TOP list (no repeated IO boundary yet)") + mult;
   });
 }
 
@@ -554,6 +562,13 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
   const nameList = names.split(/[\s,]+/).filter(Boolean);
   const targets = nameList.length ? nameList : real.map(leaf);
   const cols = planColumns(d.levels, copiesOf);
+  // the .io instances: the module's, times the instances of each multi level (same rule as the engine)
+  let ioInsts = targets;
+  d.levels.forEach((l, i) => {
+    if (l.kind !== "multi") return;
+    const one = ioInsts.length === 1;
+    ioInsts = copiesOf(i).flatMap((c) => ioInsts.map((t) => one ? c : `${c}_${t}`));
+  });
   const save = () => {
     const body: any = { mode: d.mode, module_names: nameList,
       levels: d.levels.map((l, i) => ({ name: l.name, kind: l.kind, rtl: l.rtl, copies: copiesOf(i) })) };
@@ -578,8 +593,9 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
   const all = sv.module_instances ?? [];
   return <div data-testid="io-hierarchy">
     <section className="xp"><h3>IO structure <small>From the module outward. An annotation only: the RTL is not changed. One module instance = <code>NET</code> / <code>CONNECT</code>,
-      several = <code>NET_&lt;instance&gt;</code>. The first IO boundary gives NET / CONNECT / UPTO; the next <b>repeated</b> one HINET / HICONNECT / HIUPTO and the one after
-      HIHINET / HIHICONNECT, suffixed with its copy names (<code>HINET_g0</code>, <code>HINET_g1</code>) or its own name; anything further becomes a TOP record.</small></h3>
+      several = <code>NET_&lt;instance&gt;</code>. The first IO boundary gives NET / CONNECT / UPTO; once a <b>repeated</b> one is seen, the next IO boundaries give HINET / HICONNECT / HIUPTO,
+      then HIHINET / HIHICONNECT, suffixed with its copy names (<code>HINET_g0</code>, <code>HINET_g1</code>) or its own name; anything further becomes a TOP record.
+      A <b>multi</b> level (several instances, not repeated) multiplies the instance columns instead: <code>NET_grp0</code>, <code>NET_grp1</code>.</small></h3>
       <div className="xrow small io-mode">
         <label><input type="radio" data-testid="io-mode-rtl" checked={d.mode === "rtl"} onChange={() => setMode("rtl")} /> from the RTL
           <span className="muted"> (real parents; add virtual levels for what is not in the RTL yet)</span></label>
@@ -587,10 +603,10 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
           <span className="muted"> (only the ports come from the RTL; fill NET / HINET yourself)</span></label>
       </div>
       <div className="io-struct">
-        <table className="xtable small" data-testid="io-levels"><thead><tr><th>#</th><th>Level</th><th>Kind</th><th>Copies (repeated)</th><th>Columns</th><th></th></tr></thead>
+        <table className="xtable small" data-testid="io-levels"><thead><tr><th>#</th><th>Level</th><th>Kind</th><th>Copies (repeated) / instances (multi)</th><th>Columns</th><th></th></tr></thead>
           <tbody>
             <tr className="io-target" data-testid="io-target"><td>0</td><td colSpan={4}>
-              <div><b>{st.module}</b> <span className="muted">(the target) · {targets.length} instance(s) → {targets.length === 1 ? "NET / CONNECT" : targets.slice(0, 4).map((t) => `NET_${t}`).join(" ") + (targets.length > 4 ? " …" : "")}</span></div>
+              <div><b>{st.module}</b> <span className="muted">(the target) · {targets.length} instance(s){ioInsts.length !== targets.length ? ` × multi levels = ${ioInsts.length}` : ""} → <span data-testid="io-target-cols">{ioInsts.length === 1 ? "NET / CONNECT" : ioInsts.slice(0, 4).map((t) => `NET_${t}`).join(" ") + (ioInsts.length > 4 ? " …" : "")}</span></span></div>
               {d.mode === "rtl" && all.length > 1 && !nameList.length && <div className="io-target-insts">real instances:
                 {all.map((p) => <label key={p} title={p}><input type="checkbox" data-testid="io-target-inst" checked={real.includes(p)} onChange={() => toggleReal(p)} /><code>{p.split(".").slice(-2).join(".")}</code></label>)}</div>}
               <div className="xrow"><span className="muted">{d.mode === "virtual" ? "instance names" : "or copies of it (not in the RTL yet)"}</span>
@@ -604,7 +620,8 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
                 : <><input data-testid={`io-level-name-${i}`} style={{ width: 110 }} value={l.name} onChange={(e) => setLevel(i, { name: e.target.value })} /> <span className="io-pill proposed">virtual</span></>}</td>
               <td><select data-testid={`io-level-kind-${i}`} value={l.kind} disabled={busy} title={KIND_HELP[l.kind]} onChange={(e) => setLevel(i, { kind: e.target.value })}>
                 {LEVEL_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</select></td>
-              <td>{l.kind === "repeated" ? <input data-testid={`io-level-copies-${i}`} style={{ width: 150 }} placeholder={l.rtl ? `(none: HINET_${leaf(l.name)})` : "g0 g1 g2 g3  or  4:g"}
+              <td>{l.kind === "repeated" || l.kind === "multi" ? <input data-testid={`io-level-copies-${i}`} style={{ width: 150 }}
+                placeholder={l.kind === "multi" ? "grp0 grp1  or  2:grp" : l.rtl ? `(none: HINET_${leaf(l.name)})` : "g0 g1 g2 g3  or  4:g"}
                 value={copyText[i] ?? l.copies.join(" ")} onChange={(e) => { setCopyText({ ...copyText, [i]: e.target.value }); touch(); }} /> : <span className="muted">—</span>}</td>
               <td className="muted" data-testid={`io-level-cols-${i}`}>{cols[i]}</td>
               <td className="nowrap">
@@ -650,7 +667,7 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
    ``reach``: how far signals go - the number of signals that stay inside each IO boundary, arrows for the selected signals
    (solid: their reach, dashed: the level chosen), and a click on a boundary (or above the outermost) picks that reach level. */
 type SchReach = { counts: Record<number, number>; lines: { level: number; n: number; preview?: boolean }[]; onPick?: (k: number) => void; off?: string };
-const IO_KINDS = ["ordinary", "repeated", "custom"];
+const IO_KINDS = ["ordinary", "repeated", "multi", "custom"];
 function StructureSchematic({ d, names, copies, cols, module, reach }: { d: IoStructure; names: string[]; copies: (i: number) => string[];
   cols: string[]; module: string; reach?: SchReach }) {
   const n = d.levels.length;
@@ -658,7 +675,7 @@ function StructureSchematic({ d, names, copies, cols, module, reach }: { d: IoSt
   const TOPM = reach ? 22 : 0;                       // the band above the outermost box: "leaves it too"
   const innerH = 30 + 18 * Math.min(names.length, 4);
   const H = n * HEAD + innerH + n * PAD;
-  const colors: Record<string, string> = { none: "var(--io-k-none, #8a8f98)", ordinary: "var(--io-k-ord, #2f7de1)", repeated: "var(--io-k-rep, #c26a00)",
+  const colors: Record<string, string> = { none: "var(--io-k-none, #8a8f98)", ordinary: "var(--io-k-ord, #2f7de1)", repeated: "var(--io-k-rep, #c26a00)", multi: "var(--io-k-mul, #d63384)",
     layout: "var(--io-k-lay, #7a52b3)", custom: "var(--io-k-cus, #1b8f5a)" };
   const map = d.levels.map((l, k) => IO_KINDS.includes(l.kind) ? cols[k] : l.kind === "layout" ? "layout" : "");
   let j = 0;
@@ -672,7 +689,7 @@ function StructureSchematic({ d, names, copies, cols, module, reach }: { d: IoSt
     const x = PAD * depth, y = boxY(k);
     const w = W - 2 * PAD * depth, h = H - HEAD * depth - PAD * depth;
     const l = d.levels[k];
-    const cp = l.kind === "repeated" ? copies(k) : [];
+    const cp = l.kind === "repeated" || l.kind === "multi" ? copies(k) : [];
     const col = colors[l.kind] ?? colors.none;
     const dash = l.rtl ? undefined : "5 3";
     const rl = ioIdx[k];

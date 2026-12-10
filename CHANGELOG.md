@@ -5,6 +5,17 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## Unreleased
 
+**IO Studio: HI\* columns used as far as they go.** Once a repeated IO boundary is seen (the first boundary counts), the
+next IO boundaries of any kind get HINET / HICONNECT / HIUPTO, then HIHINET / HIHICONNECT; a second repeated level is no
+longer needed for HIHI (ordinary → repeated → ordinary = NET, HINET, HIHINET instead of NET, HINET, TOP). Proposals,
+reach and the TOP list follow; boundaries before any repeated one and beyond HIHINET still go to the TOP list.
+
+**IO Studio: multi-instance levels.** New level kind *multi*: an IO boundary with several instances that is not a repeated
+one. Its instance names (`grp0 grp1` / `2:grp`) multiply the module's `NET_<instance>` / `CONNECT_<instance>` columns
+(`NET_grp0`, `NET_grp1`; with several module instances `NET_<grp>_<instance>`) instead of HI* per copy, and it does not start
+the HI* columns. Structure editor (instance names, schematic stack, column preview), `io level --kind multi --copies`,
+virtual systems.
+
 **RTL editor, round 2**: live checking while editing - lint hints from the compiler's syntax tree (blocking `=` in clocked blocks,
 `<=` in combinational ones, case without default, `always @*` / `always @(posedge)` → `always_comb` / `always_ff`) with quick fixes
 (Ctrl+., right-click *Quick Fix (lint hint)* / *Fix All Lint Hints in This File*), and the in-memory compile of the design with the buffer (this file's errors as squiggles, errors elsewhere counted;

@@ -233,7 +233,7 @@ def fill_cmd(module: str, column: str, value: str,
 
 @io_app.command("boundary")
 def boundary_cmd(module: str, path: str,
-                 kind: Annotated[str, typer.Argument(help="ordinary, repeated, layout, custom, or none (remove).")],
+                 kind: Annotated[str, typer.Argument(help="ordinary, repeated, multi, layout, custom, or none (remove). multi needs its instance names: io level --copies.")],
                  project: ProjectOpt = None, db: DbOpt = None) -> None:
     """Mark an enclosing instance as an IO boundary (annotation only: the RTL is not changed)."""
     from socrtl.iostudio import studio as S
@@ -315,8 +315,8 @@ def structure_cmd(module: str,
 
 @io_app.command("level")
 def level_cmd(module: str, name: str,
-              kind: Annotated[str | None, typer.Option("--kind", help="none, ordinary, repeated, layout or custom.")] = None,
-              copies: Annotated[str | None, typer.Option("--copies", help="Copies of a repeated level, comma-separated "
+              kind: Annotated[str | None, typer.Option("--kind", help="none, ordinary, repeated, multi (several instances, not repeated: NET_<instance>), layout or custom.")] = None,
+              copies: Annotated[str | None, typer.Option("--copies", help="Copies of a repeated level / instance names of a multi level, comma-separated "
                                                          "(g0,g1,g2,g3) or a count with a prefix (4:g -> g0..g3).")] = None,
               at: Annotated[int | None, typer.Option("--at", help="Insert a new virtual level at this position "
                                                      "(1 = innermost; default: outermost).")] = None,

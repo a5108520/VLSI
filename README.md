@@ -260,7 +260,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `recipe import FILE [--overwrite]` | copy a recipe .yaml from another folder into this project's `recipes/rtl/` (as it is) |
 | `io generate INSTANCE\|MODULE... [--ruleset R] [--fill COL=VAL] [--connectivity]`, `io load FILE INSTANCE\|MODULE...`, `io list`, `io rulesets` | [IO Studio](#io-studio-io-definitions-per-module): a new `.io` definition from the RTL and the rules, or open an existing one (kept byte-exact) and compare it with the RTL; working state in `io/<module>.iostate.json` |
 | `io compare MODULE [--accept KIND:PORT]`, `io set MODULE PORT COLUMN VALUE [--reason]`, `io fill MODULE COLUMN VALUE [--all]`, `io accept MODULE [--column C]` | RTL vs .io vs edits (added / removed / rename? / direction / range / instance); accept chosen items; edit a cell; fill a column explicitly (e.g. `-`); mark proposed values reviewed |
-| `io boundary MODULE PATH KIND`, `io connectivity MODULE [--handoff csv\|md]`, `io handoff MODULE [--format csv\|md] [-o FILE]` | mark an enclosing instance (or a virtual level `v:NAME`) as an ordinary / repeated / layout / custom IO boundary; propose NET / CONNECT / UPTO / HINET / HIUPTO / HIHINET from the RTL connections; the TOP manual-support list (beyond HIHINET) |
+| `io boundary MODULE PATH KIND`, `io connectivity MODULE [--handoff csv\|md]`, `io handoff MODULE [--format csv\|md] [-o FILE]` | mark an enclosing instance (or a virtual level `v:NAME`) as an ordinary / repeated / multi / layout / custom IO boundary; propose NET / CONNECT / UPTO / HINET / HIUPTO / HIHINET from the RTL connections; the TOP manual-support list (beyond HIHINET) |
 | `io structure MODULE [--mode rtl\|virtual] [--instances P,...] [--names inst1,inst2] [-f FILE] [--json]`, `io level MODULE NAME [--kind K] [--copies g0,g1\|4:g] [--at N] [--rename NEW] [--remove]` | the IO structure around the module: the real parents (RTL order) plus virtual levels, or a fully virtual structure; the module's instances (real ones, copies of it, or virtual names: one = `NET`, several = `NET_<inst>`); a repeated parent gives `HINET_<copy>` (or `HINET_<its name>`) |
 | `io reach MODULE [-m REGEX \| --ports P,...] [--level K \| --rtl]` | signal reach: how far signals go through the IO boundaries (1 = stay inside the first, 2 = inside the next, ...); shows the levels, each port's reach in the real design and yours; setting it fills UPTO / HIUPTO, puts '-' in the HI* columns of boundaries not reached, adds TOP records beyond HIHINET, and lists the columns left to fill |
 | `io links MODULE [--status S] [--trace] [--peer REGEX [--any-level]] [--instance PATH] [--json]`, `io bulk MODULE -c COL[,COL] -t TEMPLATE [-m REGEX] [--ports P,...] [--only-empty]` | what each port is connected to in the real design (peers / parent / tied / open / floating / undriven / unloaded / partial / slices / logic), traced through every level outward to where it ends (top-level pin, a net, open, tied: peers-up / top / open-up / tied-up; `--trace` lists each level); fill one or more columns of the selected records from a template (`{name}`, `{suffix}`, `{net}`, regex groups `{1}` ...) |
@@ -937,11 +937,16 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
 * **Several instances** of the module: instance columns `NET_<suffix>`, `CONNECT_<suffix>` (the suffix is the instance name,
   or more of its path when names repeat, e.g. generate loops; rename it as an alias).
 * **Structure** (Hierarchy tab, `io structure` / `io level`): the levels around the module, from its parent outward, each
-  *none*, *ordinary*, *repeated*, *layout* or *custom* (annotations; the RTL is not changed; by default the parent is the
+  *none*, *ordinary*, *repeated*, *multi*, *layout* or *custom* (annotations; the RTL is not changed; by default the parent is the
   ordinary boundary). **From the RTL**: the real parents, plus **virtual levels** inserted anywhere for what is not in the RTL
   yet (a wrapper, a repeated group). **Fully virtual**: a structure of your own; only the ports come from the RTL. A repeated
   level lists its copies (`g0 g1 g2 g3`, or `4:g`): its columns are `HINET_<copy>` / `HICONNECT_<copy>` / `HIUPTO_<copy>`
-  (the 2nd repeated level `HIHINET_<copy>`; a real one without copy names: `HINET_<its name>`). The module itself: one
+  (a level without copy names: `HINET_<its name>`). **HI\* columns are used as far as they go**: once a repeated IO
+  boundary is seen (the first boundary counts), the next IO boundaries of any kind get HINET, then HIHINET - no second
+  repeated level is needed (ordinary → repeated → ordinary = NET, HINET, HIHINET); before any repeated one and beyond
+  HIHINET: the TOP list. A **multi** level (an IO boundary with several instances that is *not* repeated) lists its
+  instance names (`grp0 grp1`, `2:grp`): they multiply the module's instance columns - `NET_grp0` / `CONNECT_grp0`, ... (with
+  several module instances `NET_<grp>_<instance>`) - instead of HI* per copy; it does not start the HI* columns. The module itself: one
   instance = `NET` / `CONNECT`, several (its real instances, copies of it, or virtual names) = `NET_<instance>`; values are
   kept when the structure changes. **Signal reach**: set how far a signal / group goes (level 1, 2, ...; or its reach in
   the RTL): UPTO / HIUPTO follow, HI* of boundaries not reached become `-`, TOP records beyond HIHINET, then a panel
@@ -976,8 +981,8 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
   select records and set **one or more columns at once** from a value or a template (`{name}`, `{msb}`, `{width}`,
   `{suffix}`, `{net}`, `{top_pin}`, regex groups `{1}` ...).
 * **Connections**: *Propose connectivity* traces each port outward through the elaborated
-  connections and proposes `NET` / `CONNECT` / `UPTO` and, at repeated boundaries, `HINET` / `HIUPTO` (and `HIHINET` at a
-  second one) - all marked *proposed* with the reason. A crossing beyond that becomes one record per boundary per signal /
+  connections and proposes `NET` / `CONNECT` / `UPTO` and, at the HI* levels (the IO boundaries after a repeated one is
+  seen), `HINET` / `HIUPTO` and `HIHINET` - all marked *proposed* with the reason. A crossing beyond that becomes one record per boundary per signal /
   instance in the **TOP manual-support list** (CSV / Markdown: MODULE, PORT, INSTANCE_PATH, SOURCE_NET, IO_BOUNDARY,
   BOUNDARY_LEVEL, DESTINATION_HIERARCHY, DESTINATION_NET, REQUIRED_CONNECTION, REASON, TOP_ACTION_STATUS). There is no
   HIHIHINET.

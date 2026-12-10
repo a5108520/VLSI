@@ -9,7 +9,7 @@ State (a JSON-serialisable dict, saved as working state - never claimed validate
   candidates}}``. ``source``: rtl / loaded / user / rule / connectivity; ``status``: ok / proposed (review) /
   unresolved / conflict;
 * ``baseline`` (a loaded ``.io``: path + text, kept byte-exact for round trips) and ``rulesets`` (files or inline);
-* ``boundaries`` (``{instance path: {kind: ordinary|repeated|layout|custom, name}}``: RTL hierarchy, IO propagation
+* ``boundaries`` (``{instance path: {kind: ordinary|repeated|multi|layout|custom, name, copies}}``: RTL hierarchy, IO propagation
   boundary and layout grouping are separate annotations - marking never changes the RTL);
 * ``handoff`` (TOP-team records for crossings beyond HIHINET, one per boundary per signal / instance).
 
@@ -493,7 +493,7 @@ def compare(model: Any, state: dict[str, Any]) -> list[dict[str, Any]]:
                                    "renamed? reconcile the instance-specific columns)"})
         elif c.startswith(HI_COLS) and c not in his:
             out.append({"kind": "instance", "port": None, "column": c,
-                        "message": f"column {c}: the structure has no repeated level (copy) that gives it"})
+                        "message": f"column {c}: the structure has no HI* IO boundary (level / copy) that gives it"})
     if len(state["instances"]) > 1:
         for i in state["instances"]:
             for base in INSTANCE_COLS:
@@ -605,12 +605,18 @@ def resolve(model: Any, state: dict[str, Any], diff: dict[str, Any], accept: boo
 #   rtl mode     - the real parents, in RTL order (never removed: a level that is not an IO boundary has kind 'none'),
 #                  plus virtual levels you insert anywhere (a wrapper or a repeated group that is not in the RTL yet)
 #   virtual mode - a structure of your own; only the module's ports come from the RTL
-# Kinds: none (plain hierarchy), ordinary / repeated / custom (IO boundaries), layout (a layout unit: an annotation,
-# never an IO boundary). Columns: one module instance = NET / CONNECT, several (the real selection, copies of it, or
-# virtual names) = NET_<instance>. The 1st repeated IO boundary after the first gives HINET / HICONNECT / HIUPTO and the
-# 2nd HIHINET / HIHICONNECT, suffixed with that level's copy names (HINET_g0, HINET_g1), or its own name when it has none.
-LEVEL_KINDS = ("none", "ordinary", "repeated", "layout", "custom")
-IO_KINDS = ("ordinary", "repeated", "custom")
+# Kinds: none (plain hierarchy), ordinary / repeated / custom / multi (IO boundaries), layout (a layout unit: an
+# annotation, never an IO boundary). multi = an IO boundary with several instances that is NOT a repeated one (several
+# instances alone do not make a repeated IO boundary): its instance names multiply the module's NET_<instance> /
+# CONNECT_<instance> columns (NET_grp0, NET_grp1; with several module instances NET_<grp>_<instance>) instead of giving
+# HI* columns per copy; it does not start the HI* columns either (for the HI* rule below it counts like an ordinary one). Columns: one module instance = NET / CONNECT, several (the real selection, copies of it, or
+# virtual names) = NET_<instance>. HI* columns are used as far as they go once a repeated IO boundary is seen (the first
+# boundary counts): from there the next IO boundary outward - of any kind - gives HINET / HICONNECT / HIUPTO and the one
+# after it HIHINET / HIHICONNECT (a second repeated level is NOT needed for HIHI), suffixed with that level's copy names
+# (HINET_g0, HINET_g1), or its own name when it has none. Beyond HIHI: the TOP list.
+LEVEL_KINDS = ("none", "ordinary", "repeated", "multi", "layout", "custom")
+IO_KINDS = ("ordinary", "repeated", "multi", "custom")
+COPY_KINDS = ("repeated", "multi")                  # levels that list copies / instance names
 _LEVEL_NAME = re.compile(r"^[A-Za-z_][\w$\[\].]*$")
 _COPY_NAME = re.compile(r"^\w+$")
 MAX_COPIES = 512
@@ -696,6 +702,12 @@ def check_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
             copies = _names(copies, f"level {name}: copy names")
             if len(copies) > MAX_COPIES:
                 raise StudioError(f"level {name}: {len(copies)} copies (at most {MAX_COPIES})")
+        elif kind == "multi":
+            if not copies:
+                raise StudioError(f"level {name}: a multi-instance level needs its instance names (e.g. grp0 grp1, or 2:grp)")
+            copies = _names(copies, f"level {name}: instance names")
+            if len(copies) > MAX_COPIES:
+                raise StudioError(f"level {name}: {len(copies)} copies (at most {MAX_COPIES})")
         else:
             copies = []
         lid = rtl or f"v:{name}"
@@ -712,6 +724,9 @@ def check_structure(state: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
     if mode == "virtual" and not mn:
         raise StudioError("virtual mode: name the module's instance(s) in its parent (e.g. inst1)")
     n = len(mn) or len(_real_bases(state))
+    for lv in levels:
+        if lv["kind"] == "multi":
+            n *= len(lv["copies"])
     if n > MAX_COPIES:
         raise StudioError(f"{n} module instances (at most {MAX_COPIES} in one .io)")
     return {"mode": mode, "levels": levels, "module_names": mn}
@@ -754,8 +769,9 @@ def set_real_instances(model: Any, state: dict[str, Any], paths: list[str]) -> N
 
 def _rebuild_instances(state: dict[str, Any]) -> None:
     """The module instances the .io describes: the real selection, its copies (``module_names`` in RTL mode: copies of
-    the prototype that are not in the RTL yet), or the virtual names. Repeated parents do not multiply them: they get
-    their own HI* columns (one per copy)."""
+    the prototype that are not in the RTL yet), or the virtual names, times the instances of each multi-instance level
+    (suffix <instance of the level>_<module instance>, or just the level's instance name when the module has one).
+    Repeated parents do not multiply them: they get their own HI* columns (one per copy)."""
     s = structure(state)
     old = state["instances"]
     aliases = state.setdefault("aliases", {})
@@ -769,6 +785,13 @@ def _rebuild_instances(state: dict[str, Any]) -> None:
         reals = _real_bases(state)
         auto = {x["path"]: x["suffix"] for x in _suffixes(reals)}       # your renames are kept in ``aliases``
         out = [{"path": r, "suffix": aliases.get(r) or auto[r], "real": r, "copies": {}} for r in reals]
+    for lv in s["levels"]:                          # innermost first: an outer level's name goes in front
+        if lv["kind"] != "multi":
+            continue
+        one = len(out) == 1
+        out = [{"path": f"{i['path']}@{lv['name']}.{c}",
+                "suffix": aliases.get(f"{i['path']}@{lv['name']}.{c}") or (c if one else f"{c}_{i['suffix']}"),
+                "real": i["real"], "copies": {**i["copies"], lv["name"]: c}} for c in lv["copies"] for i in out]
     if not out:
         raise StudioError("the structure has no module instance")
     state["instances"] = out
@@ -840,23 +863,26 @@ def io_boundaries(state: dict[str, Any], instance_path: str | None = None) -> li
 
 
 def _bnd_plan(state: dict[str, Any], instance_path: str | None = None) -> list[dict[str, Any]]:
-    """The IO boundaries with what describes them: ``cols`` = NET (the first), HI / HIHI (the 1st / 2nd repeated one
-    after it, with ``sfx`` = the column suffixes: its copy names, or its own name) or TOP (beyond HIHINET)."""
+    """The IO boundaries with what describes them: ``cols`` = NET (the first), HI / HIHI (the next IO boundaries once a
+    repeated one is seen - itself included when it is not the first; ``sfx`` = the column suffixes: its copy names, or its
+    own name) or TOP (beyond HIHINET, or before any repeated boundary)."""
     s = structure(state)
     trans: dict[str, str] = {}
     if instance_path and s["mode"] == "rtl":
         trans = {a: b for a, b in zip(ancestors(state, proto(state)), ancestors(state, instance_path))}
-    out, reps = [], 0
+    out: list[dict[str, Any]] = []
+    slots, seen = ["HI", "HIHI"], False             # HI* slots, used as far as they go once a repeated boundary is seen
     for lv in s["levels"]:
         if lv["kind"] not in IO_KINDS:
             continue
+        rep = lv["kind"] == "repeated"
         if not out:
             cols = "NET"
-        elif lv["kind"] == "repeated" and reps < 2:
-            reps += 1
-            cols = "HI" if reps == 1 else "HIHI"
+        elif (seen or rep) and slots:
+            cols = slots.pop(0)
         else:
             cols = "TOP"
+        seen = seen or rep
         sfx = lv["copies"] or [re.sub(r"\W+", "_", lv["name"]).strip("_")]
         out.append({"id": trans.get(lv["id"], lv["id"]), "level": lv["id"], "kind": lv["kind"], "cols": cols,
                     "sfx": sfx if cols in ("HI", "HIHI") else [], "name": lv["name"], "depth": len(out) + 1})
@@ -874,8 +900,8 @@ _PLAN_TEXT = {"NET": "NET / CONNECT / UPTO", "HI": "HINET / HICONNECT / HIUPTO",
 
 def column_plan(state: dict[str, Any]) -> list[dict[str, Any]]:
     """Which columns describe each IO boundary: the first = NET / CONNECT / UPTO (NET_<instance> for several module
-    instances), the 1st repeated one after it = HINET / HICONNECT / HIUPTO, the 2nd = HIHINET / HIHICONNECT (suffixed
-    with that level's copy names, or its name), anything further = the TOP list."""
+    instances); once a repeated boundary is seen, the next ones = HINET / HICONNECT / HIUPTO, then HIHINET / HIHICONNECT
+    (suffixed with that level's copy names, or its name; no second repeated level needed); anything further = the TOP list."""
     return [{"id": b["id"], "kind": b["kind"], "columns": _PLAN_TEXT[b["cols"]], "depth": b["depth"],
              "names": hi_columns_of(b)} for b in _bnd_plan(state)]
 
@@ -1370,7 +1396,7 @@ def _index(model: Any) -> dict[str, Any]:
 
 
 def propose_connectivity(model: Any, state: dict[str, Any]) -> dict[str, Any]:
-    """NET / CONNECT / UPTO (+ HINET / HIUPTO / HIHINET at boundaries marked repeated) from the actual connectivity, and
+    """NET / CONNECT / UPTO (+ HINET / HIUPTO / HIHINET at the IO boundaries that get HI* columns) from the actual connectivity, and
     one TOP handoff record per IO boundary crossed beyond the supported depth. Every value: source connectivity,
     status proposed (review), with its explanation. User edits are never replaced."""
     idx = _index(model)
@@ -1485,11 +1511,12 @@ def _mapping(state, inst, row, p, chain, plan) -> dict[str, Any]:
         if hl:                                      # HINET_<copy> / HIHINET_<copy>: the same RTL net for each copy
             n = net_in(b)
             emu = " (copies emulated: the RTL has one)" if hl["sfx"] != [re.sub(r"\W+", "_", hl["name"]).strip("_")] else ""
+            what = "repeated group" if kind == "repeated" else f"{kind} IO boundary"
             for x in hl["sfx"]:
-                cells[f"{hl['cols']}NET_{x}"] = (n, f"net {n} inside repeated group {b}{emu}")
+                cells[f"{hl['cols']}NET_{x}"] = (n, f"net {n} inside {what} {b}{emu}")
                 if hl["cols"] == "HI":
                     cells[f"HIUPTO_{x}"] = ("2" if crosses(b) else "1",
-                                            f"{'leaves' if crosses(b) else 'stays inside'} repeated group {b}")
+                                            f"{'leaves' if crosses(b) else 'stays inside'} {what} {b}")
             if not crosses(b):
                 break
             continue

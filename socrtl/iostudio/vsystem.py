@@ -81,9 +81,9 @@ def check(model: Any, spec: Any) -> dict[str, Any]:
         if kind not in S.LEVEL_KINDS:
             raise VsysError(f"level {nm}: kind is one of {', '.join(S.LEVEL_KINDS)}")
         copies = [str(c).strip() for c in (n.get("copies") or []) if str(c).strip()]
-        if kind == "repeated":
+        if kind in S.COPY_KINDS:
             if not copies:
-                raise VsysError(f"level {nm}: a repeated level needs its copies (e.g. g0 g1 g2 g3)")
+                raise VsysError(f"level {nm}: a {kind} level needs its copies / instance names (e.g. g0 g1 g2 g3)")
             try:
                 copies = S._names(copies, f"level {nm}: copy names")
             except S.StudioError as exc:
@@ -159,22 +159,22 @@ def is_io(chain: list[dict[str, Any]], j: int) -> bool:
     return j == 0 or chain[j]["kind"] in IO_LEVEL_KINDS
 
 
-IO_LEVEL_KINDS = ("layout", "repeated")
+IO_LEVEL_KINDS = ("layout", "repeated", "multi")
 
 
 def studio_levels(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The member's chain as an IO Studio structure (see the module doc)."""
     out = []
     for j, n in enumerate(chain):
-        if n["kind"] == "repeated":
-            kind = "repeated"
+        if n["kind"] in S.COPY_KINDS:
+            kind = n["kind"]
         elif j == 0:
             kind = "ordinary"
         elif n["kind"] == "layout":
             kind = "custom"
         else:
             kind = "none"
-        out.append({"name": n["name"], "kind": kind, "copies": n["copies"] if kind == "repeated" else []})
+        out.append({"name": n["name"], "kind": kind, "copies": n["copies"] if kind in S.COPY_KINDS else []})
     return out
 
 

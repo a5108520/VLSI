@@ -178,6 +178,12 @@ test("structure: a virtual repeated level, bulk fill by regex, connections, a fu
   await expect(io.getByTestId("io-note")).toContainText("structure applied");
   await expect(io.getByTestId("io-levels")).toContainText("HINET_g0 HINET_g1");         // one HI column set per copy
   await expect(io.getByTestId("io-suffix")).toHaveCount(0);                              // one target instance: NET
+  // the same group as multi (several instances, not repeated): NET_<instance> instead of HI* (preview, then discarded)
+  await io.getByTestId("io-level-kind-1").selectOption("multi");
+  await expect(io.getByTestId("io-target-cols")).toHaveText("NET_g0 NET_g1");
+  await expect(io.getByTestId("io-level-cols-1")).not.toContainText("HINET_g0");
+  await io.getByTestId("io-structure-reset").click();
+  await expect(io.getByTestId("io-levels")).toContainText("HINET_g0 HINET_g1");
 
   await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/iostudio-structure.png` });
 

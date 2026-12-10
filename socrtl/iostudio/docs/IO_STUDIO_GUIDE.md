@@ -128,11 +128,17 @@ changed. Each level has a kind:
 | Kind | Meaning | Columns |
 |---|---|---|
 | none | plain hierarchy, not an IO boundary | - |
-| ordinary / custom | an IO boundary | the first IO boundary: `NET` / `CONNECT` / `UPTO` |
-| repeated | an IO boundary repeated N times (its copies) | the first repeated one after it: `HINET` / `HICONNECT` / `HIUPTO`, the second: `HIHINET` / `HIHICONNECT` |
+| ordinary / custom | an IO boundary | the first IO boundary: `NET` / `CONNECT` / `UPTO`; after a repeated one: an HI* level (below) |
+| repeated | an IO boundary repeated N times (its copies) | not the first: the next HI* level (below) |
+| multi | an IO boundary with several instances that is **not** repeated (e.g. groups the IO guideline says to describe with `NET_*`, not HI*) | its instance names multiply the module's `NET_<instance>` / `CONNECT_<instance>` columns; as a boundary it counts like an ordinary one and does not start the HI* columns |
 | layout | a layout unit: annotation only, never an IO boundary | - |
 
-IO boundaries beyond `HIHINET` go to the TOP list (there is no `HIHIHINET`). Two modes:
+**HI\* columns are used as far as they go once a repeated boundary is seen.** Walking outward from the module: the first IO
+boundary = `NET` / `CONNECT` / `UPTO`. From the first repeated boundary on (the first boundary itself counts), the next IO
+boundaries - **of any kind** - get `HINET` / `HICONNECT` / `HIUPTO`, then `HIHINET` / `HIHICONNECT`. A second repeated level
+is *not* needed for HIHI: `u_gpu` (ordinary) → `grp` (repeated) → `u_cluster` (ordinary) gives NET, HINET, HIHINET. IO
+boundaries before any repeated one (other than the first) and beyond `HIHINET` go to the TOP list (there is no
+`HIHIHINET`). The structure panel shows each level's columns. Two modes:
 
 * **From the RTL** (default): the real parents in RTL order (the parent is the ordinary boundary). A real level cannot be
   removed or moved - set its kind to *none*. Click **+** to insert a **virtual level** (a wrapper or a repeated group that
@@ -145,9 +151,15 @@ IO boundaries beyond `HIHINET` go to the TOP list (there is no `HIHIHINET`). Two
 **copies of it** that are not in the RTL yet (`inst1 inst2`: the ports and the RTL tracing come from the instance shown).
 Fully virtual: name its instances.
 
+A **multi** level lists its instance names: `grp0 grp1`, or `2:grp`. Each module instance is then one per level instance:
+one module instance inside `grp0 grp1` = `NET_grp0`, `NET_grp1` (and `CONNECT_*`); module instances `inst1 inst2` =
+`NET_grp0_inst1`, `NET_grp0_inst2`, `NET_grp1_inst1`, ... (an outer multi level's name goes in front). From the RTL, each of
+them gets the net proposed for the real instance; rename the suffixes under *Instance columns*.
+
 A **repeated** level lists its copies: `g0 g1 g2 g3`, `g0,g1`, or `4:g` (= g0..g3). Its columns are suffixed with the copy
-names: `HINET_g0`, `HICONNECT_g0`, `HIUPTO_g0`, `HINET_g1`, ... (the second repeated level: `HIHINET_<copy>`,
-`HIHICONNECT_<copy>`). A real repeated level without copy names uses its own instance name: `HINET_u_accel`. Copies do not
+names: `HINET_g0`, `HICONNECT_g0`, `HIUPTO_g0`, `HINET_g1`, ... (at the HIHI level: `HIHINET_<copy>`,
+`HIHICONNECT_<copy>`). A level without copy names (a real repeated one, or an ordinary / custom one at an HI* level) uses its
+own name: `HINET_u_accel`, `HIHINET_u_cluster`. Copies do not
 multiply the NET columns: with target instances `inst1 inst2` and a repeated parent `g0 g1` the columns are `NET_inst1`,
 `NET_inst2`, `HINET_g0`, `HINET_g1` (likewise CONNECT / HICONNECT / HIUPTO). At most 512 instances / copies.
 
@@ -173,8 +185,8 @@ level you chose (dashed). Click a boundary - or the band above the outermost box
 reach*.
 * **Propose NET / CONNECT / UPTO from the connections** traces each port outward through the compiled design and proposes:
   `NET` (the net name at the boundary), `CONNECT` (`-` when connected, `FLT` for an unconnected output, the constant when
-  tied), `UPTO` (`1` stays inside, `2` leaves the boundary) and, at a **repeated** boundary, `HINET` / `HIUPTO` (a second
-  repeated boundary: `HIHINET`). All proposals are yellow with the reason in the cell note. Only real instances are traced:
+  tied), `UPTO` (`1` stays inside, `2` leaves the boundary) and, at the HI* levels (see above), `HINET` / `HIUPTO` and
+  `HIHINET`. All proposals are yellow with the reason in the cell note. Only real instances are traced:
   the columns of a virtual level stay for you to fill (its HI depth is still counted).
 * **TOP manual-support list**: a crossing beyond what `NET` / `HINET` / `HIHINET` can describe becomes one record per boundary
   per signal and instance (there is no `HIHIHINET`). *Write CSV* / *Write Markdown* saves it in `io/` for the TOP team.
