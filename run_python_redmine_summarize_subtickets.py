@@ -7801,20 +7801,57 @@ def _ds3_tk_links():
     except Exception:
         return []
 
+DS3_ENDED = {'aborted', 'stopped', 'suspended', 'rejected', 'duplicated', 'cancelled', 'canceled'}      # ended but NOT closed: never overdue, never reopened (same as the server)
+
+def _ds3_state(name, status_id, closed_ids):
+    """open / closed / ended of a status: ended = DS3_ENDED (aborted, stopped, suspended ...), closed = a Redmine "is closed" status that is not ended, else open."""
+    n = str(name or '').strip().lower()
+    if n in DS3_ENDED:
+        return 'ended'
+    if status_id in closed_ids or (not closed_ids and n in ('closed', 'approved&closed')):
+        return 'closed'
+    return 'open'
+
+def _ds3_closed_ids():
+    try:
+        r = requests.get(f"{base_redmine_url.rstrip('/')}/issue_statuses.json", auth=(username, password), verify=False, timeout=60)
+        return {s.get('id') for s in r.json().get('issue_statuses', []) if s.get('is_closed')} if r.status_code == 200 else set()
+    except Exception:
+        return set()
+
 def _ds3_statuses(tids):
-    """{ticket id: status name} of the tickets of the 3DS items (read with the account of this script, 100 per request)."""
+    """{ticket id: {subject, status, status_id, priority_id, assignee_id, due, cf, cfn, state, overdue}} of the tickets of the 3DS items (read with the account of
+    this script, 100 per request): the Status column (overdue = open and the due date is past) and the data of the shared edit panel. Same as ds3_infos of the server."""
     out, tids = {}, sorted({str(t) for t in tids if str(t).isdigit()}, key=int)
+    closed_ids = _ds3_closed_ids() if tids else set()
+    today = date.today().isoformat()
     for i in range(0, len(tids), 100):
         try:
             r = requests.get(f"{base_redmine_url.rstrip('/')}/issues.json", params={'issue_id': ','.join(tids[i:i + 100]), 'status_id': '*', 'limit': 100},
                              auth=(username, password), verify=False, timeout=60)
             if r.status_code == 200:
-                out.update({str(x['id']): (x.get('status') or {}).get('name', '') for x in r.json().get('issues', [])})
+                for x in r.json().get('issues', []):
+                    st = x.get('status') or {}
+                    state = _ds3_state(st.get('name'), st.get('id'), closed_ids)
+                    due = x.get('due_date') or ''
+                    cfs = [c for c in (x.get('custom_fields') or []) if c.get('id') is not None]
+                    out[str(x['id'])] = {'subject': x.get('subject', ''), 'status': st.get('name', ''), 'status_id': st.get('id'), 'priority_id': (x.get('priority') or {}).get('id'),
+                                         'assignee_id': (x.get('assigned_to') or {}).get('id'), 'assignee': (x.get('assigned_to') or {}).get('name', ''), 'due': due,
+                                         'cf': {str(c['id']): ', '.join(map(str, c['value'])) if isinstance(c.get('value'), list) else str(c.get('value') or '') for c in cfs},
+                                         'cfn': {str(c['id']): str(c.get('name', '')) for c in cfs},
+                                         'state': state, 'overdue': bool(state == 'open' and due and due < today)}
             else:
                 print(f'--> WARNING: 3DS page: the status of the tickets could not be read (HTTP {r.status_code})')
         except Exception as e:
             print(f'--> WARNING: 3DS page: the status of the tickets could not be read ({e})')
     return out
+
+def _ds3_stat_html(i):
+    """The status of one ticket in the Status column (same as tkStatHtml of the page): open / closed / ended colour; an open ticket past its due date says overdue."""
+    if not i:
+        return '<span class="sb">?</span>'
+    od = ' &middot; overdue (%s)' % html_escape(i.get('due', '')) if i.get('overdue') else ''
+    return '<span class="sb sb-%s%s" title="%s">%s%s</span>' % (i.get('state', 'open'), ' sb-od' if od else '', html_escape(i.get('state', '')), html_escape(i.get('status', '') or '?'), od)
 
 def _ds3_reopen(new_entries):
     """--3ds_reopen yes (default): a requirement / comment whose CONTENT changed in THIS run -> EVERY closed ticket of the item is set to Feedback, in ONE update per
@@ -7861,7 +7898,7 @@ def _ds3_reopen(new_entries):
     for tks, es in by_item.values():
         for t in tks:
             s = stat.get(str(t['tid']))
-            if s is not None and s.get('id') in closed:           # an open ticket (or one that cannot be read) is not touched
+            if s is not None and _ds3_state(s.get('name'), s.get('id'), closed) == 'closed':      # open / ended (aborted, stopped, suspended ...) / unreadable: not touched
                 lst = per_tid.setdefault(str(t['tid']), [])
                 for x in es:
                     if x not in lst:                              # a ticket shared by two items gets each change once
@@ -7979,7 +8016,7 @@ def ds3_write_changes_page(entries, specs, stats):
         else:
             tcell = ' '.join('<a class="tk" href="%s/issues/%s" target="_blank">#%s</a>' % (html_escape(base_redmine_url, quote=True), html_escape(str(t['tid'])), html_escape(str(t['tid']))) for t in tl)
             ecell = html_escape(', '.join(_ds3_ecr_of(t) or '?' for t in tl))
-            scell = html_escape(', '.join(st_of.get(str(t['tid']), '?') for t in tl))
+            scell = ' '.join(_ds3_stat_html(st_of.get(str(t['tid']))) for t in tl)
         cells = [html_escape(e0['d']), html_escape(it['spec']), html_escape(it['type'] or '-'), html_escape(it['sec'] or '-'), html_escape(it['name'] or '-'), html_escape(it['title'] or '-'),
                  html_escape(it['rev'] or '-'), html_escape(it['mat'] or '-'), '<span class="bd bd-%s">%s</span>' % (kcls[e0['k']], e0['k']), html_escape(e0['what'] or '-'),
                  '<span title="%s">%d</span>' % (html_escape(', '.join('%d %s' % (v, k) for k, v in kinds_of.items())), len(it['ch'])), html_escape(e0['who'] or '-'), tcell, ecell, scell, link]
@@ -8007,10 +8044,11 @@ def ds3_write_changes_page(entries, specs, stats):
     CH = {'pie': [{'c': k, 'v': cnt[k], 'fill': int(colors[k][1:], 16)} for k in kinds if cnt[k]], 'weeks': [weeks[k] for k in wk_keys], 'spec': sorted(by_spec.values(), key=lambda h: (-sum(h[x] for x in kinds), h['h'])),
           'cats': [[k, colors[k]] for k in kinds]}
     n_tk = sum(1 for tl in tl_of if tl)
+    n_od = len({str(t['tid']) for tl in tl_of for t in tl if (st_of.get(str(t['tid'])) or {}).get('overdue')})
     n_need = sum(1 for n, it in enumerate(ITEMS) if it['ik'] != 'chap' and not tl_of[n] and it['ch'][0]['k'] != 'Removed')
     cards = ('<div class="cards"><div>Items changed<b>%d</b></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
-             '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div><div>With a ticket<b>%d</b></div><div>Requirements without ticket<b class="warn">%d</b></div></div>') % (
-        len(ITEMS), len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need)
+             '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div><div>With a ticket<b>%d</b></div><div>Requirements without ticket<b class="warn">%d</b></div><div>Overdue tickets<b class="bad">%d</b></div></div>') % (
+        len(ITEMS), len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need, n_od)
     css = """
 :root{--primary:#2563eb;--primary-light:#eff6ff;--s900:#0f172a;--s800:#1e293b;--s700:#334155;--s500:#64748b;--s200:#e2e8f0;--s100:#f1f5f9;--s50:#f8fafc;--r:14px}
 *{box-sizing:border-box}
@@ -8060,6 +8098,8 @@ body.tklive .tkadd::after{content:'+ ticket';color:var(--s500);font-size:.74rem;
 #tkpb{padding:14px 18px 40px;overflow-y:auto;flex:1;font-size:.86rem}#tkpb h4{font-size:.74rem;text-transform:uppercase;letter-spacing:.06em;color:var(--s500);margin:18px 0 8px}
 .tki{background:var(--s50);border:1px solid var(--s200);border-radius:10px;padding:10px 12px;margin-bottom:8px}
 .na{color:#94a3b8;font-size:.76rem}
+.sb{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.74rem;font-weight:700;white-space:nowrap;background:#f1f5f9;color:#475569;margin:1px 2px 1px 0}
+.sb-open{background:#dbeafe;color:#1d4ed8}.sb-closed{background:#d1fae5;color:#047857}.sb-ended{background:#e2e8f0;color:#64748b}.sb-od{background:#ffe4e6;color:#be123c;border:1px solid #fda4af}
 .tkc{border:1px solid var(--s200);border-left:4px solid var(--primary);border-radius:10px;padding:10px 12px;margin:0 0 10px}.tkc .tkdd summary,.tknew summary{cursor:pointer;font-weight:700;color:var(--s700);margin:6px 0}
 .tkhist{max-height:300px;overflow:auto;border:1px solid var(--s200);border-radius:10px}.tkhist .t{font-size:.78rem}.tkhist .t th{position:sticky;top:0}
 .tkf{display:flex;flex-direction:column;gap:8px}.tkg{display:grid;grid-template-columns:1fr 1fr;gap:8px}#tksub{background:var(--s50)}.tkf label{display:flex;flex-direction:column;gap:3px;font-size:.75rem;font-weight:600;color:var(--s500)}
@@ -8193,12 +8233,17 @@ function tkCell(it){if(it.ik==='chap')return NA;var tks=tkTks(it);if(!tks.length
     (LIVE&&n?'<span class="tkdot" title="'+n+' change(s) in no ticket yet: click the row"></span>':'')}
 function tkTkTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return '#'+l.tid}).join(' ')}
 function tkEcrTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return tkEcrOf(l)||'?'}).join(', ')}
-function tkStatTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return ST[String(l.tid)]||'?'}).join(', ')}
+function tkSI(tid){return ST[String(tid)]||null}      /* {status, state: open|closed|ended, overdue, due ...} of a ticket */
+function tkStat1(tid){var i=tkSI(tid);return i?(i.status||'?')+(i.overdue?' (overdue)':''):'?'}
+function tkStatTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return tkStat1(l.tid)}).join(', ')}
+function tkStatHtml1(tid){var i=tkSI(tid);if(!i)return '<span class="sb">?</span>';      /* same as _ds3_stat_html of the script: open tickets past their due date are overdue; aborted / stopped / suspended = ended (not closed) */
+  return '<span class="sb sb-'+esc(i.state||'open')+(i.overdue?' sb-od':'')+'" title="'+esc(i.state||'')+'">'+esc(i.status||'?')+(i.overdue?' &middot; overdue ('+esc(i.due||'')+')':'')+'</span>'}
+function tkStatHtml(it){return it.ik==='chap'?NA:tkTks(it).map(function(l){return tkStatHtml1(l.tid)}).join(' ')}
 function tkAll(){if(!DT||TKC<0)return;
   tkRows().forEach(function(tr){var ix=DT.row(tr).index(),it=tkIt(tr),ch=it.ik==='chap';
     DT.cell(ix,TKC).data(tkCell(it));
     if(ECC>=0)DT.cell(ix,ECC).data(ch?NA:esc(tkEcrTxt(it)));
-    if(STC>=0)DT.cell(ix,STC).data(ch?NA:esc(tkStatTxt(it)));
+    if(STC>=0)DT.cell(ix,STC).data(tkStatHtml(it));
     if(TXT[ix]){TXT[ix][TKC]=tkTkTxt(it);if(ECC>=0)TXT[ix][ECC]=tkEcrTxt(it);if(STC>=0)TXT[ix][STC]=tkStatTxt(it)}});
   DT.draw(false)}
 function tkReload(done){
@@ -8293,7 +8338,7 @@ function tkFormInit(tr,focus){var it=tkIt(tr),ta=document.getElementById('tkdesc
 function tkLoad(tid){var e=document.getElementById('tkdet_'+tid);
   fetch('/api/issue/'+encodeURIComponent(tid),{headers:{'X-Requested-By':'dashboard'}}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
    .then(function(j){e=document.getElementById('tkdet_'+tid);if(!e)return;
-     if(j.status){ST[String(tid)]=j.status;var s=document.getElementById('tkst_'+tid);if(s)s.textContent=j.status}
+     if(j.status){var si=tkSI(tid);if(si&&si.status!==j.status){si.status=j.status;var s=document.getElementById('tkst_'+tid);if(s)s.innerHTML=tkStatHtml1(tid)}}
      var h='<h4>Description</h4><div class="tkw tki">'+(j.desc_html||('<div style="white-space:pre-wrap">'+esc(j.desc||'(empty)')+'</div>'))+'</div>';
      var js=(j.journals||[]).slice().reverse();
      h+='<h4>Ticket history ('+js.length+')</h4>'+js.slice(0,40).map(function(x){return '<div class="tkj"><div class="meta"><b>'+esc(x.user)+'</b> &middot; '+esc(x.date)+'</div>'+
@@ -8309,7 +8354,8 @@ function tkHist(it,tks){      /* the change history of the item (like the histor
       (tks.length?'<td>'+(inT.length?inT.map(function(l){return '<span class="tkn">&#10003; #'+esc(l.tid)+'</span>'}).join(' '):'<span class="tkdot" title="in no ticket yet"></span>')+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
 function tkCard(it,l,pend){      /* one ticket of the item: ECR#, status, add the pending changes as a note, unlink, the ticket itself */
   var via=tkHasId(l,tkIds(it))?'':' &middot; reused: same '+(tkNorm(l.name)&&tkNorm(l.name)===tkNorm(it.name)?'name':'title')+' as item '+esc(l.name||l.id),t=esc(l.tid);
-  return '<div class="tkc"><div><a href="'+esc(RMB+'/issues/'+l.tid)+'" target="_blank"><b>#'+t+'</b></a> <span class="bd bd-plain">'+esc(tkEcrOf(l)||'no ECR#')+'</span> <b id="tkst_'+t+'">'+esc(ST[String(l.tid)]||'')+'</b> '+esc(l.subject||'')+'</div>'+
+  return '<div class="tkc"><div><a href="'+esc(RMB+'/issues/'+l.tid)+'" target="_blank"><b>#'+t+'</b></a> <span class="bd bd-plain">'+esc(tkEcrOf(l)||'no ECR#')+'</span> <span id="tkst_'+t+'">'+tkStatHtml1(l.tid)+'</span> '+esc(l.subject||'')+
+    (LIVE?' <button type="button" class="pri" data-act="edit" data-tid="'+t+'" title="Status, assignee, due date, fields, notes, attachments, watchers, checklist ... (the same panel as the other pages)">Edit</button>':'')+'</div>'+
     '<div class="meta">'+(l.src==='manual'?'linked by hand':'created by the dashboard')+' by '+esc(l.by||'?')+' on '+esc(l.at||'?')+via+'</div>'+
     (LIVE?'<div class="tka">'+(pend.length?'<details><summary>Add the '+pend.length+' change'+(pend.length>1?'s':'')+' in no ticket to #'+t+' as a note</summary><textarea class="tknote" data-tid="'+t+'" rows="6"></textarea><div style="margin-top:6px"><button type="button" class="pri" data-act="note" data-tid="'+t+'">Add the note to #'+t+'</button></div></details>':'')+
       '<button type="button" data-act="unlink" data-tid="'+t+'" title="The item loses the link to this ticket (the ticket itself is not changed)">Unlink</button></div>'+
@@ -8343,11 +8389,22 @@ function tkOpen(tr,focus){if(!tr)return;TKR=tr;
   }
   var p=document.getElementById('tkp');p.classList.add('open');p.setAttribute('aria-hidden','false');b.scrollTop=0}
 function tkClose(){var p=document.getElementById('tkp');p.classList.remove('open');p.setAttribute('aria-hidden','true');tkRows().forEach(function(r){r.classList.remove('tksel')});TKR=null}
+function tkDP(){var p=document.getElementById('detailPanel');return !!(p&&p.classList.contains('open'))}
+function tkEdit(tid){      /* the edit panel of the other pages (templates/partials/ticket_panel.html) */
+  if(typeof openDetail!=='function'||typeof ticketStory==='undefined'){alert('The edit panel is not in this page (templates/partials/ticket_panel.html was not found when the page was made): use Open in Redmine.');return}
+  var k=String(tid),i=tkSI(k)||{},s=ticketStory[k];
+  if(!s){s=ticketStory[k]={cf:{},cfn:{}}}      /* a ticket linked after the page was made */
+  ['subject','status_id','priority_id','assignee_id','due'].forEach(function(f){if(i[f]!==undefined&&i[f]!==null)s[f]=i[f]});
+  if(i.cf)s.cf=i.cf;if(i.cfn)s.cfn=i.cfn;if(!s.subject){var l=tkTks(tkIt(TKR)).filter(function(x){return String(x.tid)===k})[0];s.subject=(l&&l.subject)||''}
+  s.loaded=false;openDetail(k)}
 function tkInit(){
   [].forEach.call(document.querySelectorAll('#chg thead tr:first-child th'),function(h,k){var t=h.textContent.trim();if(t==='Ticket')TKC=k;else if(t==='ECR#')ECC=k;else if(t==='Status')STC=k});
   jQuery('#chg tbody').on('click','tr',function(e){if(jQuery(e.target).closest('a,button,input,select,textarea').length||!this.dataset||this.dataset.ik===undefined)return;tkOpen(this,jQuery(e.target).closest('.tkadd').length?'link':'')});
   document.getElementById('tkpx').onclick=tkClose;
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&TKR)tkClose()});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&TKR&&!tkDP())tkClose()});      /* Esc closes the shared edit panel first (it is above), then this one */
+  var dp=document.getElementById('detailPanel');
+  if(dp&&window.MutationObserver)new MutationObserver(function(){var o=dp.classList.contains('open');if(dp._o&&!o)tkReload(function(){if(TKR)tkOpen(TKR)});dp._o=o})      /* edited: read the status / due date again */
+    .observe(dp,{attributes:true,attributeFilter:['class']});
   var pb=document.getElementById('tkpb');
   pb.addEventListener('input',function(e){var i=e.target.id;if(i==='tkpq'){tkProjects();tkPl()}else if(/^tk(pl|ip|ms|ecr|ti)$/.test(i))tkSubjShow()});
   pb.addEventListener('change',function(e){var t=e.target;if(t.id==='tkpj'){lsS('ds3Project',t.value);tkMembers();tkPl()}else if(t.id==='tktr')lsS('ds3Tracker',t.value);else if(t.id==='tkas'){var p=document.getElementById('tkpj');if(p&&p.value)lsS('ds3Assignee'+p.value,t.value)}});
@@ -8369,6 +8426,7 @@ function tkInit(){
           var m=tkTags();desc.split(/\\r?\\n/).forEach(function(l){var x=/^\\s*\\[([A-Za-z0-9_]+)\\]\\s*:\\s*(.*)$/.exec(l);if(x&&x[1]!=='Map2TS_number')m[x[1]]=x[2].trim()});      /* offered next time */
           lsS('ds3Tags',JSON.stringify(m));lsS('ds3IP',ipv);lsS('ds3MS',msv);lsS('ds3PL'+pv,plv);
           return 'Created <a href="'+esc(j.url)+'" target="_blank">#'+esc(j.link.tid)+'</a> for '+esc(ecr)})}
+    else if(act==='edit')tkEdit(tid);
     else if(act==='note'){var ta=pb.querySelector('textarea.tknote[data-tid="'+tid+'"]'),n=ta?ta.value:'';if(!n.trim()){tkMsg('<div class="tkerr">The note is empty.</div>');return}
       tkPost({action:'note',tid:tid,notes:n,keys:tkPending(it,tks).map(function(c){return c.key})},function(j){return 'The changes were added to #'+esc(j.link.tid)})}
     else if(act==='unlink'){if(!confirm('Remove the link between this 3DS item and ticket #'+tid+'? The ticket itself is not changed.'))return;
@@ -8420,20 +8478,39 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
             'Revision / Maturity / Who come from the 3DS answer when it gives them). ONE row per 3DS item (its last change); click a row for its full change history and its Redmine tickets '
             '(one ticket per ECR#: create / link one more, add the changes as a note). An item whose id changed but whose name or title stayed keeps its history and tickets; '
-            'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement sets its closed tickets to Feedback, with a note (at the run of the script).</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
+            'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement sets its closed tickets to Feedback, with a note (at the run of the script). '
+            'Status: blue = open (red = open and past its due date: overdue), green = closed, grey = ended (Aborted / Stopped / Suspended: never overdue, never reopened); '
+            'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             '<div class="charts"><div class="chart-card"><h3>Kind of change <small>(click a slice to filter)</small></h3><div class="chart" id="pie"></div></div>'
             '<div class="chart-card"><h3>Changes per week</h3><div class="chart" id="wk"></div></div>'
             '<div class="chart-card"><h3>Changes per specification</h3><div class="chart" id="sp"></div></div></div>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
             '<div id="msg"><input class="mss" placeholder="Search values..."><div class="msa"><a href="#" class="msall">Select all</a><a href="#" class="msnone">Clear</a></div><div class="msl"></div><div class="msfoot" style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button type="button" class="mscn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 12px;font-weight:700;cursor:pointer">Cancel</button><button type="button" class="msok" style="border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;padding:4px 14px;font-weight:700;cursor:pointer">OK</button></div></div>'
             '<div id="tkp" aria-hidden="true"><div id="tkph"><h3 id="tkpt"></h3><a id="tkpl" href="#" target="_blank">Open in Redmine &#8599;</a><button type="button" id="tkpx" title="Close (Esc)">&times;</button></div><div id="tkpb"></div></div>'
-            '<script>' + js + '</script></body></html>')
+            '<script>' + js + '</script>' + ds3_panel(st_of) + '</body></html>')
     os.makedirs(STAGE, exist_ok=True)
     page = with_theme(page)
     with open(os.path.join(STAGE, DS3_PAGE + '.tmp'), 'w', encoding='utf-8') as fh:
         fh.write(page)
     os.replace(os.path.join(STAGE, DS3_PAGE + '.tmp'), os.path.join(STAGE, DS3_PAGE))
     print(f'### {outdir}/{DS3_PAGE} written ({len(entries)} changes) ###')
+
+def ds3_panel(st_of):
+    """The edit panel shared with the other pages (templates/partials/ticket_panel.html: status, priority, assignee, due date, custom fields, notes, journals,
+    attachments, watchers, checklist ...), for the tickets of the 3DS items. Its ticket table stays hidden: the 3DS page opens it with openDetail(tid) (the Edit
+    button of a ticket). The data of a ticket linked later in the page is added by the page itself (see tkEdit)."""
+    story = {tid: {'subject': i.get('subject', ''), 'status_id': i.get('status_id'), 'priority_id': i.get('priority_id'), 'assignee_id': i.get('assignee_id'),
+                   'due': i.get('due', ''), 'cf': i.get('cf') or {}, 'cfn': i.get('cfn') or {}} for tid, i in (st_of or {}).items() if i}
+    try:
+        part = env.get_template('partials/ticket_panel.html').render(
+            story=json.dumps(story, ensure_ascii=False).replace('</', '<\\/'), base_redmine_url=base_redmine_url.rstrip('/'), task_type='Redmine',
+            hier_list='[]', jira_url='', review_info='{}', review_snap='{}')
+    except Exception as e:
+        print(f'### 3DS page: the shared ticket panel could not be added ({e}): the page keeps its own ticket view only ###')
+        return ''
+    return ('<table id="ticketTable" style="display:none"><thead><tr><th>ID</th></tr></thead><tbody></tbody></table>' + part +
+            '<style>.table-card{overflow:visible!important;max-height:none!important}#detailPanel{z-index:1100}</style>')      # the partial makes .table-card a scroll box: not wanted here
+
 
 def process_3ds_sheets():
     """Each row of the --3ds_sum sheet = one requirement specification (Object_ID): its structure (chapters, requirements, comments) is read from 3DS and written as

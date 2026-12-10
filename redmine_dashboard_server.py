@@ -1757,14 +1757,47 @@ def ds3_meta(creds):
     return code, obj
 
 
-def ds3_statuses(tids, creds):
-    """{ticket id: status name} of the tickets of the 3DS items (100 per request, as the logged-in person)."""
+DS3_ENDED = {'aborted', 'stopped', 'suspended', 'rejected', 'duplicated', 'cancelled', 'canceled'}      # ended but NOT closed: never overdue, never reopened by a 3DS change
+_ds3_closed_ids = {'at': 0, 'ids': set()}
+
+
+def ds3_state(name, status_id, closed_ids):
+    """open / closed / ended of a status: ended = DS3_ENDED (aborted, stopped, suspended ...), closed = a Redmine "is closed" status that is not ended, else open."""
+    n = str(name or '').strip().lower()
+    if n in DS3_ENDED:
+        return 'ended'
+    if status_id in closed_ids or (not closed_ids and n in ('closed', 'approved&closed')):
+        return 'closed'
+    return 'open'
+
+
+def ds3_infos(tids, creds):
+    """{ticket id: {subject, status, status_id, priority_id, assignee_id, due, cf, cfn, state, overdue}} of the tickets of the 3DS items (100 per request, as the
+    logged-in person): the Status column (overdue = open and the due date is past) and the data of the shared edit panel (ticket_panel.html)."""
+    if time.time() - _ds3_closed_ids['at'] > 600:                  # the "is closed" statuses, read again every 10 minutes
+        try:
+            r = redmine('GET', '/issue_statuses.json', creds)
+            if r.status_code == 200:
+                _ds3_closed_ids.update(at=time.time(), ids={s.get('id') for s in r.json().get('issue_statuses', []) if s.get('is_closed')})
+        except Exception as e:
+            sys.stderr.write('3DS issue statuses: %s\n' % e)
+    today = datetime.date.today().isoformat()
     out, tids = {}, sorted({str(t) for t in tids if str(t).isdigit()}, key=int)
     for i in range(0, len(tids), 100):
         try:
             r = redmine('GET', '/issues.json?status_id=*&limit=100&issue_id=' + ','.join(tids[i:i + 100]), creds)
-            if r.status_code == 200:
-                out.update({str(x['id']): (x.get('status') or {}).get('name', '') for x in r.json().get('issues', [])})
+            if r.status_code != 200:
+                continue
+            for x in r.json().get('issues', []):
+                st = x.get('status') or {}
+                state = ds3_state(st.get('name'), st.get('id'), _ds3_closed_ids['ids'])
+                due = x.get('due_date') or ''
+                cfs = [c for c in (x.get('custom_fields') or []) if c.get('id') is not None]
+                out[str(x['id'])] = {'subject': x.get('subject', ''), 'status': st.get('name', ''), 'status_id': st.get('id'), 'priority_id': (x.get('priority') or {}).get('id'),
+                                     'assignee_id': (x.get('assigned_to') or {}).get('id'), 'assignee': (x.get('assigned_to') or {}).get('name', ''), 'due': due,
+                                     'cf': {str(c['id']): ', '.join(map(str, c['value'])) if isinstance(c.get('value'), list) else str(c.get('value') or '') for c in cfs},
+                                     'cfn': {str(c['id']): str(c.get('name', '')) for c in cfs},
+                                     'state': state, 'overdue': bool(state == 'open' and due and due < today)}
         except Exception as e:
             sys.stderr.write('3DS ticket statuses: %s\n' % e)
     return out
@@ -1946,7 +1979,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith('tickets'):
                 with _ds3_lock:
                     links = list(ds3_load()['links'].values())
-                st = ds3_statuses([x.get('tid') for x in links if x.get('tid') and x.get('src') != 'none'], creds)      # the status column, live
+                st = ds3_infos([x.get('tid') for x in links if x.get('tid') and x.get('src') != 'none'], creds)      # the status column (+ overdue) and the edit panel data, live
                 return self._json(200, {'links': links, 'status': st, 'base': S.base, 'user': creds[0]})
             try:
                 code, obj = ds3_meta(creds)
