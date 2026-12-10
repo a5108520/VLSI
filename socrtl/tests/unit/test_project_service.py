@@ -206,3 +206,10 @@ def test_filelist_unc_style_path_is_not_a_comment(tmp_path):
     f = write(tmp_path, "unc.f", "//server/share/dir/a.sv\n// real comment\n")
     fl = parse_filelist(f, tmp_path, env={})
     assert len(fl.files) == 1 and fl.files[0].name == "a.sv"
+
+
+def test_filelist_commented_out_variable_path_is_a_comment(tmp_path):
+    # "//${GPUBASE}/f.v" disables a file: a host name never starts with $ (or $( )
+    f = write(tmp_path, "c.f", "//${GPUBASE}/old.v\n//$(GPUBASE)/old2.v\n//$GPUBASE/old3.v\n${GPUBASE}/a.sv\n")
+    fl = parse_filelist(f, tmp_path, env={"GPUBASE": str(tmp_path)})
+    assert [p.name for p in fl.files] == ["a.sv"]

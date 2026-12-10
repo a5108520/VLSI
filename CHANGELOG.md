@@ -3,7 +3,20 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
-## Unreleased
+## 2026.12.10
+
+**Open / New project: compile progress and log files.** While the first open (or a rebuild) compiles, the dialog shows the
+elapsed time, the current stage (loading, each compiler run with its file count and time and first errors, normalizing,
+checks, saving) and the last log lines. Every compile writes `logs/compile_<YYYYmmdd_HHMMSS>.log` next to the
+`project.yaml` (the app's per-project folder when that one is read-only); a failed compile names its log. New endpoint
+`GET /api/app/progress` (desktop app only).
+
+**Fix: "Cannot load the design: no snapshots in the database".** A compile that failed (e.g. a bad filelist) or was
+interrupted left an empty database, and the next open used it as is. The project is now loaded before the database is
+created, and an open finding a database without snapshots compiles again.
+
+**Filelists**: a commented-out file written `//${VAR}/f.v` (or `//$VAR/...`, `//$(VAR)/...`) is a comment again; it
+was taken for a `//host/share` UNC path and compiled.
 
 **IO Studio: HI\* columns used as far as they go.** Once a repeated IO boundary is seen (the first boundary counts), the
 next IO boundaries of any kind get HINET / HICONNECT / HIUPTO, then HIHINET / HIHICONNECT; a second repeated level is no

@@ -106,3 +106,47 @@ def test_app_mode_open_and_new_project(home, tmp_path):
     # plain `serve` never has these endpoints
     plain = TestClient(create_app(desktop.project_dir(home) / "design.db", home))
     assert plain.get("/api/app/state").status_code == 404
+    assert plain.get("/api/app/progress").status_code == 404
+
+
+def test_app_open_shows_compile_progress_and_writes_a_log(home, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.app import create_app
+    from socrtl.model.persistence import SnapshotStore
+
+    desktop.compile_into(home, desktop.project_dir(home) / "design.db", say=lambda *_: None)
+    c = TestClient(create_app(desktop.project_dir(home) / "design.db", home, app_mode=True))
+    assert c.get("/api/app/progress").json()["running"] is False
+
+    r = c.post("/api/app/open", json={"project": str(home), "rebuild": True})
+    assert r.status_code == 200 and r.json()["compiled"]
+    p = c.get("/api/app/progress").json()
+    assert not p["running"] and p["error"] is None and p["elapsed"] >= 0
+    text = "\n".join(p["lines"])
+    for stage in ("source file(s)", "SystemVerilog (slang)", "normalizing", "saving the snapshot", "done"):
+        assert stage in text, stage
+    log = Path(p["log"])
+    assert log.parent == home.parent / "logs" and log.name.startswith("compile_") and log.suffix == ".log"
+    assert "normalizing" in log.read_text(encoding="utf-8")
+
+    # a project that fails to load: the 422 names the log, the log has the error, and no empty database is left
+    bad = tmp_path / "bad" / "project.yaml"
+    bad.parent.mkdir()
+    bad.write_text("schema_version: '1.0'\nproject: {name: bad, top: t}\nsources:\n  - language: systemverilog\n"
+                   "    files: [missing.sv]\n", encoding="utf-8")
+    r = c.post("/api/app/open", json={"project": str(bad)})
+    assert r.status_code == 422 and "log:" in r.json()["detail"]
+    p = c.get("/api/app/progress").json()
+    assert p["error"] and "FAILED" in Path(p["log"]).read_text(encoding="utf-8")
+    assert not (desktop.project_dir(bad) / "design.db").exists()
+
+    # an empty database (an interrupted compile) is compiled again on open, never opened empty
+    shutil.copytree(home.parent, tmp_path / "soc2", ignore=shutil.ignore_patterns("logs"))
+    two = tmp_path / "soc2" / "project.yaml"
+    dbf = desktop.project_dir(two) / "design.db"
+    dbf.parent.mkdir(parents=True)
+    SnapshotStore(dbf).close()
+    assert dbf.is_file() and desktop.needs_rebuild(dbf) is True
+    r = c.post("/api/app/open", json={"project": str(two)})
+    assert r.status_code == 200 and r.json()["compiled"] and c.get("/api/summary").json()["project"] == "soc_v1"

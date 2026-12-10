@@ -7,9 +7,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import socrtl
 from socrtl.buildinfo import code_fingerprint
@@ -53,8 +54,19 @@ class CompilationManager:
         self.store = store
         self.isolation = isolation
         self.worker_timeout_s = worker_timeout_s
+        self._say: Callable[[str], None] = lambda _m: None
 
-    def compile_project(self, project: ResolvedProject) -> CompilationOutcome:
+    def compile_project(self, project: ResolvedProject,
+                        progress: Callable[[str], None] | None = None) -> CompilationOutcome:
+        """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save)."""
+        self._say = progress or (lambda _m: None)
+        try:
+            return self._compile(project)
+        finally:
+            self._say = lambda _m: None
+
+    def _compile(self, project: ResolvedProject) -> CompilationOutcome:
+        say = self._say
         groups: dict[str, list[SourceSpec]] = {}
         for s in project.sources:
             groups.setdefault(frontend_name_for(s.language), []).append(
@@ -75,6 +87,8 @@ class CompilationManager:
                 options=dict(project.compiler.get(fe_name, {})),
             )
 
+        say(f"{len(project.sources)} source file(s): " + ", ".join(f"{fe} {len(groups[fe])}" for fe in sorted(groups))
+            + f"; top {project.top}")
         exports: list[FrontendExport] = []
         if "ghdl" in requests and "slang" in requests:
             exports = self._run_mixed(requests)
@@ -92,12 +106,17 @@ class CompilationManager:
             tool_version=socrtl.__version__,
             code=code_fingerprint(),
         )
+        say("normalizing the design model ...")
+        t0 = time.monotonic()
         model = ModelNormalizer().normalize(exports, ctx)
+        say(f"normalized in {time.monotonic() - t0:.1f}s: {len(model.instances)} instance(s), "
+            f"{model.error_count} compile error(s)")
         if model.compilation.status == SnapshotStatus.OK:
             # logical interfaces first (checks read them), then findings; both are pure functions
             # of the snapshot, so they are stored *inside* it
             from socrtl.services.ip_service.manifest import load_manifest
 
+            say("interfaces and design checks ...")
             manifest_decls = [d for p, _ in project.ip_manifests for d in load_manifest(p, check_files=False).interface_declarations()]
             groups, notes = build_interface_groups(model, list(project.interfaces), manifest_decls)
             diags = [*model.diagnostics, *(
@@ -106,6 +125,7 @@ class CompilationManager:
                 for i, n in enumerate(notes))]
             model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
             model = model.model_copy(update={"check_findings": run_checks(model)})
+        say("saving the snapshot ...")
         saved = self.store.save(model)
         # which code built it (an app opening a database built by older code rebuilds it). A reused snapshot has the same
         # id, and the id includes the code fingerprint, so it was made by this code too
@@ -249,16 +269,28 @@ class CompilationManager:
 
     # ---------------------------------------------------------------- execution
     def _run(self, frontend: str, request: CompileRequest) -> FrontendExport:
+        tool = {"slang": "SystemVerilog (slang)", "ghdl": "VHDL (GHDL)"}.get(frontend, frontend)
+        what = f" top {request.top}" if request.top else ""
+        self._say(f"{tool}: {len(request.sources)} file(s){what} ...")
+        t0 = time.monotonic()
         try:
             if self.isolation == "inprocess":
-                return run_frontend(frontend, request)
-            return self._run_in_worker(frontend, request)
+                out = run_frontend(frontend, request)
+            else:
+                out = self._run_in_worker(frontend, request)
         except FrontendNotImplementedError as exc:
             raise UnsupportedProjectError(str(exc)) from exc
         except FrontendUnavailableError as exc:
             raise CompilationError(f"frontend '{frontend}' unavailable: {exc}") from exc
         except WorkerError as exc:
             raise CompilationError(str(exc)) from exc
+        errs = [d for d in out.diagnostics if d.severity in ("error", "fatal")]
+        self._say(f"{tool}: done in {time.monotonic() - t0:.1f}s ({len(out.definitions)} definition(s), "
+                  f"{len(errs)} error(s))")
+        for d in errs[:20]:
+            at = f"{d.location.file}:{d.location.start_line}: " if d.location is not None else ""
+            self._say(f"  {d.severity}: {at}{d.message}")
+        return out
 
     def _run_in_worker(self, frontend: str, request: CompileRequest) -> FrontendExport:
         pkg_parent = str(Path(socrtl.__file__).resolve().parent.parent)

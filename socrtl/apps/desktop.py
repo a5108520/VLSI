@@ -132,18 +132,23 @@ def app_browser() -> str | None:
     return next((c for c in cands if Path(c).is_file()), None)
 
 
-def compile_into(project: Path, db: Path, say=print) -> str:
+def compile_into(project: Path, db: Path, say=print, progress=None) -> str:
+    """Compile ``project`` into ``db``. ``progress`` (optional) gets one line per compile stage. The project is loaded
+    BEFORE the database is touched, so a bad project.yaml / filelist never leaves an empty database behind."""
     from socrtl.model.persistence import SnapshotStore
     from socrtl.services.compilation_service import CompilationManager
     from socrtl.services.project_service import load_project
 
-    db.parent.mkdir(parents=True, exist_ok=True)
     say(f"compiling {project} ...")
     from socrtl.services import snapshot_service as SS
 
+    if progress:
+        progress(f"loading {project} ...")
+    resolved = load_project(project)
+    db.parent.mkdir(parents=True, exist_ok=True)
     with SnapshotStore(db) as st:
         prev = st.latest_snapshot_id()
-        out = CompilationManager(st).compile_project(load_project(project))
+        out = CompilationManager(st).compile_project(resolved, progress=progress)
         SS.after_compile(st, prev, out.model.snapshot_id, checkpoint=True)   # opening / rebuilding = a build
     m = out.model
     say(f"snapshot {m.snapshot_id}: {len(m.instances)} instances, {m.error_count} compile error(s), "
@@ -159,7 +164,9 @@ def needs_rebuild(db: Path) -> bool:
     if not db.is_file():
         return True
     with SnapshotStore(db) as st:
-        return built_by_older(st, st.latest_snapshot_id())
+        sid = st.latest_snapshot_id()
+        # no snapshot at all: an earlier compile failed or was interrupted -> compile again, never open it empty
+        return sid is None or built_by_older(st, sid)
 
 
 def wait_ready(url: str, timeout_s: float = 60) -> bool:

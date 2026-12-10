@@ -69,7 +69,7 @@ Filelists are read like a simulator reads them:
 | `-f other.f` / `-F other.f` | a nested list; relative paths from the project folder / from that list |
 | `-y dir`, `+libext+.v+.sv`, `-v file` | library search (section 6) |
 | `-makelib NAME` ... `-endlib`, `-work NAME` | library assignment |
-| `//`, `#`, `/* ... */` | comments (a line starting with `//host/share` is a UNC path, not a comment) |
+| `//`, `#`, `/* ... */` | comments (a line starting with `//host/share` is a UNC path, not a comment; `//${VAR}/f.v` is a commented-out file) |
 
 Simulator-only options (`-sv`, `-full64`, `-timescale`, `-access`, `-l`, `-top`, `+vcs+...`, ...) are ignored and listed as
 notes by the build. Any other unknown option is an error with the file and line, so a filelist is never half-understood.

@@ -81,7 +81,8 @@ def _expand(token: str, where: str, env: dict[str, str]) -> str:
     return _ENV.sub(sub, token)
 
 
-_UNC = re.compile(r"//[^/\s]+/\S")
+# a host name never starts with $: "//${GPUBASE}/f.v" is a commented-out file, not \\host\share
+_UNC = re.compile(r"//[^/\s$(][^/\s]*/\S")
 
 
 def _strip_comment(line: str) -> str:

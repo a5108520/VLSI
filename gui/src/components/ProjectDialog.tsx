@@ -2,7 +2,7 @@
    The app server runs on the user's own machine, so the folder browser shows that user's own disks, like a native
    "Open" dialog. Opening compiles the project on first use; the GUI then reloads on the new design. */
 import { useEffect, useState } from "react";
-import { api, type AppBrowse, type AppState } from "../api";
+import { api, type AppBrowse, type AppProgress, type AppState } from "../api";
 
 type Mode = "open" | "new";
 
@@ -17,6 +17,14 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [prog, setProg] = useState<AppProgress | null>(null);
+  // while compiling, poll the backend's progress (stage, recent log lines, log file); once more when it ends
+  useEffect(() => {
+    if (!busy) { api.appProgress().then(setProg).catch(() => undefined); return; }
+    setProg(null);
+    const t = window.setInterval(() => api.appProgress().then(setProg).catch(() => undefined), 700);
+    return () => window.clearInterval(t);
+  }, [busy]);
 
   const go = (path?: string) => {
     setErr(null);
@@ -92,6 +100,14 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
             : <button className="primary" data-testid="pd-create" disabled={busy || !picked || !top.trim()} onClick={create}>{busy ? "Compiling…" : "Create & open"}</button>}
         </div>
         {busy && <div className="muted small">The first open compiles the design (big designs take a while); later opens are instant.</div>}
+        {prog && prog.lines.length > 0 && (busy || err) && (
+          <div className="pd-progress" data-testid="pd-progress">
+            <div className="small"><b>{busy ? "Compiling" : prog.error ? "Failed" : "Done"}</b> · {prog.elapsed.toFixed(0)} s
+              {busy && <> · {prog.stage}</>}</div>
+            <pre className="pd-log" data-testid="pd-log"
+                 ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>{prog.lines.join("\n")}</pre>
+            {prog.log && <div className="muted small" data-testid="pd-logfile">Log file: {prog.log}</div>}
+          </div>)}
       </div>
     </div>
   );

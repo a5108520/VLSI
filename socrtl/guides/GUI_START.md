@@ -10,6 +10,9 @@ The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entr
 1. **File > Open Project…** → tab *Open project.yaml*.
 2. Pick a recent project from the *Recent* list, or browse to a `project.yaml` (type a folder path and press Enter; network paths work; the first box lists drives / home, ↑ goes up one folder).
 3. Click **Open**. The first open compiles the design (big designs take a while); later opens are instant. The window then switches to the project.
+   While it compiles, the dialog shows the elapsed time, the current stage and the last log lines. The full log is in
+   `logs/compile_<date>_<time>.log` next to the `project.yaml` (or in the app's own project folder if that folder is read-only); a failed
+   compile names the log file in its error.
 
 Every key of `project.yaml` is described in the [project.yaml guide](help:project-yaml) (Help menu).
 

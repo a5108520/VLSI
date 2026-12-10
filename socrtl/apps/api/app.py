@@ -2258,6 +2258,52 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def current_project() -> Path | None:
             return explicit_project
 
+        # what the running (or last) compile is doing: read by GET /api/app/progress WITHOUT the compile lock
+        progress: dict[str, Any] = {"running": False, "project": None, "started": None, "finished": None,
+                                    "stage": "", "lines": [], "log": None, "error": None}
+
+        def compile_logged(project: Path, dbf: Path, home: Path) -> None:
+            """Compile with progress lines into ``progress`` and a log file ``<project folder>/logs/compile_<time>.log``
+            (or the app's project folder when the project folder is read-only)."""
+            import time as _t
+            from datetime import datetime
+
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            log_f: Path | None = None
+            for d in (project.parent / "logs", home / "logs"):
+                try:
+                    d.mkdir(parents=True, exist_ok=True)
+                    log_f = d / f"compile_{stamp}.log"
+                    log_f.write_text("", encoding="utf-8")
+                    break
+                except OSError:
+                    log_f = None
+            t0 = _t.monotonic()
+            progress.update(running=True, project=str(project), started=_t.time(), finished=None, stage="starting",
+                            lines=[], log=str(log_f) if log_f else None, error=None)
+
+            def say(msg: str) -> None:
+                line = f"[{_t.monotonic() - t0:7.1f}s] {msg}"
+                progress["stage"] = msg
+                progress["lines"] = [*progress["lines"][-199:], line]
+                if log_f:
+                    try:
+                        with log_f.open("a", encoding="utf-8") as fh:
+                            fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}\n")
+                    except OSError:
+                        pass
+
+            say(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
+            try:
+                desktop.compile_into(project, dbf, say=say, progress=say)
+                say("done")
+            except BaseException as exc:
+                say(f"FAILED: {type(exc).__name__}: {exc}")
+                progress["error"] = str(exc)
+                raise
+            finally:
+                progress.update(running=False, finished=_t.time())
+
         def switch_to(project: Path, rebuild: bool = False) -> dict[str, Any]:
             nonlocal explicit, explicit_project, explicit_changes
             from socrtl.services.compilation_service import CompilationError, UnsupportedProjectError
@@ -2272,15 +2318,26 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             with lock:
                 if rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf):   # also after a tool update
                     try:
-                        desktop.compile_into(project, dbf, say=lambda *_: None)
+                        compile_logged(project, dbf, home)
                     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
-                        raise HTTPException(422, f"cannot compile {project.name}: {exc}") from exc
+                        where = f" (log: {progress['log']})" if progress["log"] else ""
+                        raise HTTPException(422, f"cannot compile {project.name}: {exc}{where}") from exc
                     compiled = True
                 explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
                 cache.clear()
                 wcache.clear()
             desktop.remember(project)
             return {"project": str(project), "database": str(dbf), "compiled": compiled}
+
+        @app.get("/api/app/progress", tags=["app"])
+        def app_progress() -> dict[str, Any]:
+            """Desktop app only: the running (or last) compile of File > Open / New project: stage, recent log lines,
+            log file (``<project folder>/logs/compile_<time>.log``)."""
+            import time as _t
+
+            end = progress["finished"] or _t.time()
+            return {**progress, "lines": list(progress["lines"][-60:]),
+                    "elapsed": round(end - progress["started"], 1) if progress["started"] else 0}
 
         @app.get("/api/app/state", tags=["app"])
         def app_state() -> dict[str, Any]:

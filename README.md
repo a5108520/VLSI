@@ -78,7 +78,7 @@ A variable set nowhere is an error naming it and how to define it.
 | `-f other.f` / `-F other.f` | nested list; relative paths from the project root / from that list |
 | `-y dir`, `+libext+.v+.sv`, `-v file` | library search: a module that is instantiated but not defined is found as `dir/<module><ext>` or in a `-v` file; only needed files are compiled, transitively; they are read-only for edits |
 | `-makelib NAME` ... `-endlib`, `-work NAME` | library assignment |
-| `//`, `#`, `/* ... */` | comments (a line starting `//host/share` is a UNC path) |
+| `//`, `#`, `/* ... */` | comments (a line starting `//host/share` is a UNC path; `//${VAR}/f.v` is a commented-out file) |
 
 Simulator-only options (`-sv`, `-full64`, `-timescale`, `-access`, `-debug_access+x`, `-l`, `-top`, `+vcs+...`,
 `+nowarn...`, ...) are **ignored and listed** as `note:` lines by `compile` (and in `--json` as `notes`);
@@ -304,8 +304,12 @@ For development (from the source folder, editable): double-click `Install SoC Bu
 **Your own design**, in the app: **File > Open Project…** (a `project.yaml`; recent projects are listed) or **File > New Project from
 Filelist…** (pick a VCS / xrun `.f` in the folder browser, type the top module: a `project.yaml` referencing the filelist is written next
 to it). The design is compiled on first open (later opens are instant) and the window switches to it; *File > Recent* switches back.
+While it compiles, the dialog shows the elapsed time, the current stage (loading, each compiler run with its file count and time,
+normalizing, checks, saving) and the last log lines; the full log is written to `logs/compile_<YYYYmmdd_HHMMSS>.log` next to the
+`project.yaml` (or in the app's per-project folder when that folder is read-only), and a failed compile names its log in the error.
+A failed or interrupted compile never leaves an empty database behind: the next open compiles again.
 These menu entries exist only in the desktop app (`socbuilder app`: endpoints `/api/app/state`, `/api/app/browse`, `/api/app/open`,
-`/api/app/new`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
+`/api/app/new`, `/api/app/progress`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
 
 Double-click **SoC Builder** and the last project opens in its own window (Edge app mode, no tabs / address bar); the server
 starts behind it and stops when the window closes (the script install puts the icons too, `-NoShortcuts` to skip; its console

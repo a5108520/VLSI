@@ -59,6 +59,12 @@ export interface Workspace { root: string; project_file: string; entries: Worksp
   manifest_changed: boolean | null; not_in_project: string[] }
 export interface WorkspaceText { rel_path: string; text: string; language: string; sha256: string; in_build: boolean }
 
+/** GET /api/app/progress: the running (or last) compile of File > Open / New project. */
+export interface AppProgress {
+  running: boolean; project: string | null; stage: string; lines: string[];
+  log: string | null; error: string | null; elapsed: number;
+}
+
 export interface AppState { app: boolean; current: string | null; recent: { project: string; name: string }[] }
 export interface AppBrowse { path: string; parent: string | null; dirs: string[]; files: { name: string; kind: string }[]; roots: string[] }
 
@@ -128,6 +134,7 @@ export const api = {
   checks: () => get<CheckHelp[]>("checks"),
   appState: () => get<AppState>("app/state"),
   appBrowse: (path?: string) => get<AppBrowse>("app/browse", { path }),
+  appProgress: () => get<AppProgress>("app/progress"),
   appOpen: (project: string, rebuild = false) => post<{ project: string; compiled: boolean }>("app/open", { project, rebuild }),
   appNew: (b: { filelist: string; top: string; name?: string; folder?: string }) => post<{ project: string; created: string }>("app/new", b),
   waivers: () => get<WaiversInfo>("waivers"),
