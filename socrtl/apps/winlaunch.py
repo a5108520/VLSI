@@ -1,8 +1,8 @@
 """Entry point of the installed Windows app (Start menu / desktop icon: ``pythonw.exe -m socrtl.apps.winlaunch [project.yaml]``).
 
 No console window: the output goes to ``%LOCALAPPDATA%\\SoCBuilder\\logs\\app.log`` and a failure is shown in a message
-box. Without an argument it opens the last project, or the bundled demo the first time. Dropping a project.yaml on the
-icon opens that one.
+box. Without an argument the window starts with no project (File > Open Project suggests the built-in demo and the recent
+projects). Dropping a project.yaml on the icon opens that one.
 """
 
 from __future__ import annotations
@@ -37,23 +37,14 @@ def _log_to_file() -> Path | None:
     return log
 
 
-def bundled_demo() -> Path | None:
-    p = Path(sys.prefix).parent / "demo" / "showcase_soc" / "project.yaml"
-    return p if p.is_file() else None
-
-
 def main(argv: list[str] | None = None) -> int:
     log = _log_to_file()
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        from socrtl.apps.desktop import last_project, run_app
+        from socrtl.apps.desktop import run_app
 
-        project = Path(args[0]) if args else (last_project() or bundled_demo())
-        if project is None:
-            _message("No project to open.\n\nDrop a project.yaml on the SoC Builder icon, or run:\n"
-                     "socbuilder app PATH\\TO\\project.yaml")
-            return 2
-        if not project.is_file():
+        project = Path(args[0]) if args else None
+        if project is not None and not project.is_file():
             _message(f"Project file not found:\n{project}")
             return 2
         return run_app(project, say=print)

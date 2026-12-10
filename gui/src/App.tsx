@@ -7,7 +7,8 @@ import { CommandPalette, OverviewView, PathFinderView, PortMapView, ProblemsView
 import { ConnectPanel } from "./components/ConnectPanel";
 import { HierarchyTree } from "./components/HierarchyTree";
 import { DesignDialog, type DialogKind } from "./components/Dialogs";
-import { ProjectDialog } from "./components/ProjectDialog";
+import { ProjectDialog, reloadOnProject } from "./components/ProjectDialog";
+import { Welcome } from "./components/Welcome";
 import type { AppState } from "./api";
 import { ExportWorkspace } from "./components/ExportWorkspace";
 import { IoStudio } from "./components/IoStudio";
@@ -146,7 +147,7 @@ export default function App() {
 
   useEffect(() => { api.snapshots().then(setSnaps).catch(() => undefined); }, []);
   // desktop app (`socbuilder app`): File > Open project / New project; plain `serve` has no /api/app endpoints
-  const [appState, setAppState] = useState<AppState | null>(null);
+  const [appState, setAppState] = useState<AppState | null | undefined>(undefined);   // undefined = not known yet
   const [projectDlg, setProjectDlg] = useState<"open" | "new" | null>(null);
   const [remoteDlg, setRemoteDlg] = useState(false);
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
@@ -557,6 +558,8 @@ export default function App() {
       { id: "menu-h-about", label: "About SoC Builder", run: () => window.alert(`SoC Builder v${summary?.version}\nCompiler-backed SoC query, check and safe-edit platform.`) }] },
   ];
 
+  if (appState?.app && !appState.current) return <Welcome state={appState} />;   // desktop app with no project open
+  if (fatal && appState === undefined) return <div className="fatal">Loading…</div>;
   if (fatal) return <div className="fatal" data-testid="fatal">Cannot load the design: {fatal}</div>;
   if (!summary || !scope) return <div className="fatal">Loading…</div>;
 
@@ -837,7 +840,7 @@ export default function App() {
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       {toast && <div className="toast" data-testid="toast" onClick={() => setToast(null)}>{toast}</div>}
       {projectDlg && appState && <ProjectDialog mode={projectDlg} state={appState} onClose={() => setProjectDlg(null)}
-        onOpened={() => window.location.reload()} />}
+        onOpened={reloadOnProject} />}
       {remoteDlg && <RemoteDialog onClose={() => setRemoteDlg(false)} />}
       {dialog && <DesignDialog kind={dialog.kind} instance={dialog.instance} onClose={() => setDialog(null)} onApplied={onApplied} />}
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}

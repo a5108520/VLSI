@@ -227,10 +227,10 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 
 | Command | What it does |
 |---|---|
-| `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors) |
+| `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess] [--force] [-l LOG]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors). **Skipped when no input changed** since the latest snapshot (same configuration, compiler and SoC Builder versions, every file read - includes too - by content, no file added to / removed from their folders): the existing snapshot is reused in seconds. When something changed, compiler runs whose own inputs are unchanged are reused (editing only SystemVerilog skips the VHDL runs of a mixed design, and the other way round; cache next to the database, `<db>.fecache/`). `--force`: compile everything. `-l LOG`: a compile log like a simulator's (design files, progress, every error / warning with its source line, black boxes, top-level modules, design summary, counts by code, stage times, CPU / elapsed / memory) |
 | `snapshots [--no-sizes]` | list snapshots: kind (checkpoint / auto / working), estimated size, why one is kept; database size, auto snapshot on/off |
 | `snapshots clean [ID...] [--yes] [--keep-last N] [--older-than DAYS] [--keep-auto] [--checkpoints] [--no-compact]`, `snapshots auto [on\|off]` | [remove old snapshots](#snapshots-what-is-kept-and-cleaning-up): the ids given, or by rule (dry run without `--yes`; then VACUUM); keep a snapshot of every applied change or not |
-| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: compiles if needed - the first open, or when the last build was made by an older SoC Builder (database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`), serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server; no argument = the last project. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
+| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server. No argument = no project open (a welcome page: *Open Project* lists the built-in demo and the recent projects). A PROJECT that must be compiled (the first open, `--rebuild`, or a build made by an older SoC Builder; database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`) is compiled in the window with progress and a log file; with `--no-window` (PROJECT required) it is compiled before serving. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
 | `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
@@ -289,7 +289,7 @@ A change set holds `change-plan.json`, `rtl-change.patch`, `validation.json`.
 rights needed - everything is inside (its own Python 3.12 with SoC Builder and every dependency, GHDL for VHDL, the GUI, the
 Linux runtime that [Connect to Server](#remote-linux-server-file--connect-to-server) copies to a server, a demo design). It
 installs for the current user into `%LOCALAPPDATA%\Programs\SoC Builder`, adds **SoC Builder** to the Start menu (desktop icon:
-a checkbox) and, optionally, the `socbuilder` command to PATH; the first start opens the demo. **Update**: run a newer Setup
+a checkbox) and, optionally, the `socbuilder` command to PATH. The app starts with no project open; *File > Open Project* suggests the built-in demo. **Update**: run a newer Setup
 (projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder* (your projects' databases in
 `%LOCALAPPDATA%\SoCBuilder` stay; delete that folder too for a clean slate). Silent install (IT / scripts):
 `SoCBuilder-Setup-<version>.exe /VERYSILENT /TASKS=desktopicon`. **Portable** (no Setup): unzip
@@ -308,13 +308,26 @@ While it compiles, the dialog shows the elapsed time, the current stage (loading
 normalizing, checks, saving) and the last log lines; the full log is written to `logs/compile_<YYYYmmdd_HHMMSS>.log` next to the
 `project.yaml` (or in the app's per-project folder when that folder is read-only), and a failed compile names its log in the error.
 A failed or interrupted compile never leaves an empty database behind: the next open compiles again.
+Opening a project that already has a database checks (exactly, without compiling) whether the design changed since its last
+build; if it did, the dialog lists the changed files with **Rebuild now** / **Open as is**. An unchanged design is never compiled
+again (also not by *Build & Check*), and a rebuild reuses the compiler runs whose inputs are unchanged (see `compile` above).
+**Missing RTL**: when files listed in the project are not on disk, or modules are instantiated but defined nowhere, the dialog
+lists them (with where each module is used) and asks **Black-box and continue?** Yes adds them to `project.yaml` (`blackbox:`
+`missing_files` / `modules`, a marked block at its end; the rest of the file is untouched): missing files are skipped and those
+modules are kept as black boxes - ports from their instantiations (direction unknown, modelled as inout), widths from the
+connected signals, no insides. Any other undefined module stays an error. The compile log lists every black box and skipped
+file, and the Problems list has one CONN010 finding per black-box instance. `socbuilder compile` does the same from `project.yaml`.
+**Activity log**: `logs/socbuilder.log` next to `project.yaml` records projects opened, compiles (with their log file), black boxes
+added, change sets applied / reverted, Build & Check, files saved in the editor, recipe runs, exports and IO handoffs.
 These menu entries exist only in the desktop app (`socbuilder app`: endpoints `/api/app/state`, `/api/app/browse`, `/api/app/open`,
-`/api/app/new`, `/api/app/progress`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
+`/api/app/new`, `/api/app/progress`, `/api/app/blackbox`, served on 127.0.0.1 to its own user); `socbuilder serve` does not expose them.
 
-Double-click **SoC Builder** and the last project opens in its own window (Edge app mode, no tabs / address bar); the server
+Double-click **SoC Builder** and the app opens in its own window (Edge app mode, no tabs / address bar) with no project open: a
+welcome page with *Open Project…* (the built-in demo and the recent projects are listed there), *New Project from Filelist…* and
+*Connect to Server…*. Nothing is compiled at start, so a big or broken last project never blocks the app. The server
 starts behind it and stops when the window closes (the script install puts the icons too, `-NoShortcuts` to skip; its console
-starts minimised = the log). To open another project, drop its `project.yaml` on the icon, or run
-`socbuilder app C:\path\project.yaml`. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; after a SoC Builder update the design is rebuilt on open (results made by the old version are never shown as current; `socbuilder serve` shows a banner with *Build & Check now* instead); *Build & Check*
+starts minimised = the log). To start with a project, drop its `project.yaml` on the icon, or run
+`socbuilder app C:\path\project.yaml`: if it must be compiled first, the window opens at once and compiles it with progress. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; after a SoC Builder update the design is rebuilt on open (results made by the old version are never shown as current; `socbuilder serve` shows a banner with *Build & Check now* instead); *Build & Check*
 recompiles. Uninstall of the script install: delete the venv folder, `%LOCALAPPDATA%\SoCBuilder` and the two shortcuts.
 
 `install_windows.ps1` creates a venv on the local disk (`%USERPROFILE%\hdlbox-venv`, `-Venv` to change; Python 3.12 / 3.13 from the

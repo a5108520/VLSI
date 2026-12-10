@@ -5,6 +5,36 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## 2026.12.10
 
+**Faster builds: unchanged designs are not compiled again.** Every compile records its inputs (configuration, compiler and
+SoC Builder versions, every file the compilers read - includes too - by content, and the folders they are in). Opening a
+project, *Build & Check* and `socbuilder compile` first check them (exact; size / time first, content only when those
+differ): nothing changed = the existing snapshot in seconds instead of a full compile. When something changed, each
+compiler run whose own inputs are unchanged is reused (`<db>.fecache/`): editing only SystemVerilog skips the VHDL runs of
+a mixed design (showcase: 29.8 s → 6.1 s), and the other way round. `compile --force` compiles everything. Opening a
+project whose files changed since its last build lists them, with *Rebuild now* / *Open as is*.
+
+**Compile log like a simulator's.** `logs/compile_<time>.log` (and `socbuilder compile -l LOG`): header (version, date,
+command, project, top, defines, include dirs), `Parsing design file '…'` for every source, progress with times, every
+error / warning as `Error-[code] message` with its file, line, source line and a caret, black boxes, `Top Level Modules`,
+design summary, counts by code, stage times, CPU / elapsed time, peak memory, `N error(s), M warning(s)`, verdict.
+
+**Missing RTL → black boxes, after asking.** Listed files that are not on disk, or modules that are used but defined
+nowhere: the Open Project dialog lists them (with where each module is used) and asks *Black-box and continue?* Yes writes
+`blackbox: {modules, missing_files}` into `project.yaml` (a marked block at its end). Missing files are skipped; the modules
+are compiled as black boxes through slang's own handling of unknown modules (ports from the instantiations, widths from the
+connected signals, direction unknown = inout). Other undefined modules stay errors; a listed module no longer needed is a
+warning. New endpoint `POST /api/app/blackbox`.
+
+**Activity log** `logs/socbuilder.log` next to `project.yaml`: opened, compiled (with the log), black boxes added, change
+sets applied / reverted, Build & Check, files saved, recipe runs, exports, IO handoffs.
+
+**The desktop app starts with no project open.** Double-clicking SoC Builder (or `socbuilder app` without a project) opens
+a welcome page: *Open Project…* (which now lists the **built-in demo** and the recent projects), *New Project from
+Filelist…*, *Connect to Server…*. Nothing is compiled at start, so a big or broken last project no longer blocks the
+app before its window shows. A project dropped on the icon (or given to `socbuilder app`) that must be compiled is
+compiled in the window, with progress and a log file; a failure leaves the window usable. `--no-window` still compiles
+before serving and needs a project. `/api/app/state` reports the demo (`demo`).
+
 **Open / New project: compile progress and log files.** While the first open (or a rebuild) compiles, the dialog shows the
 elapsed time, the current stage (loading, each compiler run with its file count and time and first errors, normalizing,
 checks, saving) and the last log lines. Every compile writes `logs/compile_<YYYYmmdd_HHMMSS>.log` next to the

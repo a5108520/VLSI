@@ -2,12 +2,17 @@
    The app server runs on the user's own machine, so the folder browser shows that user's own disks, like a native
    "Open" dialog. Opening compiles the project on first use; the GUI then reloads on the new design. */
 import { useEffect, useState } from "react";
-import { api, type AppBrowse, type AppProgress, type AppState } from "../api";
+import { api, type AppBrowse, type AppOpened, type AppProgress, type AppState, type InputStale, type NeedsBlackbox } from "../api";
 
 type Mode = "open" | "new";
 
-export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
+/** After a project is opened: load it, dropping a launcher's ?open=... from the URL (a reload would open it again). */
+export const reloadOnProject = () => window.location.replace(window.location.pathname);
+
+export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpen }: {
   mode: Mode; state: AppState; onClose: () => void; onOpened: (project: string) => void;
+  /** open this project as soon as the dialog shows (the launcher was given a project that must be compiled first) */
+  autoOpen?: { project: string; rebuild: boolean };
 }) {
   const [mode, setMode] = useState<Mode>(initial);
   const [dir, setDir] = useState<AppBrowse | null>(null);
@@ -18,6 +23,21 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [prog, setProg] = useState<AppProgress | null>(null);
+  const [stale, setStale] = useState<(InputStale & { project: string }) | null>(null);   // opened as is; changed since its build
+  // missing RTL: ask whether to black-box it and continue (compiled = a failed design is open, "Open as is" possible)
+  const [bbox, setBbox] = useState<(NeedsBlackbox & { project: string; compiled: boolean }) | null>(null);
+  const opened = (r: AppOpened, project: string) => {
+    if (r.needs_blackbox) setBbox({ ...r.needs_blackbox, project: r.project || project, compiled: r.compiled });
+    else if (r.stale) setStale({ ...r.stale, project });
+    else onOpened(project);
+  };
+  const blackboxAndContinue = () => {
+    if (!bbox) return;
+    setBusy(true); setErr(null);
+    api.appBlackbox({ project: bbox.project, modules: bbox.modules.map((m) => m.name), missing_files: bbox.missing_files })
+      .then(() => { const p = bbox.project; setBbox(null); setBusy(false); open(p, true); })
+      .catch((e) => { setErr(e.message); setBusy(false); });
+  };
   // while compiling, poll the backend's progress (stage, recent log lines, log file); once more when it ends
   useEffect(() => {
     if (!busy) { api.appProgress().then(setProg).catch(() => undefined); return; }
@@ -31,17 +51,20 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
     api.appBrowse(path).then((d) => { setDir(d); setTyped(d.path); }).catch((e) => setErr(e.message));
   };
   useEffect(() => { go(undefined); }, []);
+  useEffect(() => { if (autoOpen) open(autoOpen.project, autoOpen.rebuild); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const sep = dir?.path.includes("\\") ? "\\" : "/";
   const join = (a: string, b: string) => (a.endsWith(sep) ? a + b : a + sep + b);
 
   const open = (project: string, rebuild = false) => {
-    setBusy(true); setErr(null);
-    api.appOpen(project, rebuild).then(() => onOpened(project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    setBusy(true); setErr(null); setStale(null); setBbox(null);
+    api.appOpen(project, rebuild)
+      .then((r) => opened(r, project))
+      .catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const create = () => {
     setBusy(true); setErr(null);
     api.appNew({ filelist: picked, top: top.trim(), name: name.trim() || undefined })
-      .then((r) => onOpened(r.project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+      .then((r) => opened(r, r.project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const wanted = mode === "open" ? ["project", "yaml"] : ["filelist"];
 
@@ -58,6 +81,13 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
           ? "A project.yaml describes a design: top module, sources (files or a simulator filelist), defines, IP catalogs."
           : "Have a VCS / xrun filelist? Pick it and give the top module: a project.yaml is written next to it (the filelist is referenced, not copied)."}</div>
 
+        {mode === "open" && state.demo && (
+          <div className="pd-recent">
+            <div className="small muted">Built-in demo</div>
+            <div className="pd-row" data-testid="pd-demo" title={state.demo} onClick={() => !busy && open(state.demo!)}>
+              <b>showcase_soc</b> <span className="muted small">a small example SoC (SystemVerilog + VHDL, IP catalog) to try SoC Builder</span>
+            </div>
+          </div>)}
         {mode === "open" && state.recent.length > 0 && (
           <div className="pd-recent">
             <div className="small muted">Recent</div>
@@ -93,10 +123,38 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened }: {
           </div>)}
 
         {err && <div className="error small" data-testid="pd-error">{err}</div>}
+        {bbox && !busy && (
+          <div className="pd-stale" data-testid="pd-bbox">
+            <div><b>Some RTL is missing.</b> Make it black boxes and continue?</div>
+            {bbox.missing_files.length > 0 && <>
+              <div className="small">Files listed but not found ({bbox.missing_files.length}): they are skipped</div>
+              <pre className="pd-log" data-testid="pd-bbox-files">{bbox.missing_files.join("\n")}</pre></>}
+            {bbox.modules.length > 0 && <>
+              <div className="small">Modules instantiated but not defined ({bbox.modules.length}): kept as black boxes (ports from their instantiations)</div>
+              <pre className="pd-log" data-testid="pd-bbox-modules">{bbox.modules.map((m) => `${m.name}    used at ${m.used_at.slice(0, 3).join(", ")}${m.used_at.length > 3 ? ", ..." : ""}`).join("\n")}</pre></>}
+            <div className="muted small">They are added to project.yaml (a marked <code>blackbox:</code> block at its end), so later opens and
+              <code> socbuilder compile</code> do the same; the compile log and the Problems list (CONN010) name every black box. Their insides are not checked.
+              {bbox.missing_files.length > 0 && " Modules that were defined in the skipped files are asked about next."}</div>
+            <div className="row">
+              <button className="primary" data-testid="pd-bbox-yes" onClick={blackboxAndContinue}>Black-box and continue</button>
+              {bbox.compiled && <button data-testid="pd-bbox-asis" onClick={() => onOpened(bbox.project)}>Open as is (with the errors)</button>}
+              <button data-testid="pd-bbox-no" onClick={() => setBbox(null)}>Cancel</button>
+            </div>
+          </div>)}
+        {stale && !busy && (
+          <div className="pd-stale" data-testid="pd-stale">
+            <div><b>The design changed since its last build</b>: {stale.reason}.</div>
+            {stale.changed.length > 0 && <pre className="pd-log" data-testid="pd-stale-list">{stale.changed.join("\n")}
+              {stale.changed_count > stale.changed.length ? `\n… and ${stale.changed_count - stale.changed.length} more` : ""}</pre>}
+            <div className="row">
+              <button className="primary" data-testid="pd-rebuild" onClick={() => open(stale.project, true)}>Rebuild now</button>
+              <button data-testid="pd-asis" onClick={() => onOpened(stale.project)}>Open as is (last build)</button>
+            </div>
+          </div>)}
         <div className="dlg-actions">
           <span className="muted small pd-picked">{picked || (mode === "open" ? "pick a project.yaml" : "pick a filelist")}</span>
           {mode === "open"
-            ? <button className="primary" data-testid="pd-open" disabled={busy || !picked} onClick={() => open(picked)}>{busy ? "Compiling…" : "Open"}</button>
+            ? <button className="primary" data-testid="pd-open" disabled={busy || !picked} onClick={() => open(picked)}>{busy ? "Opening…" : "Open"}</button>
             : <button className="primary" data-testid="pd-create" disabled={busy || !picked || !top.trim()} onClick={create}>{busy ? "Compiling…" : "Create & open"}</button>}
         </div>
         {busy && <div className="muted small">The first open compiles the design (big designs take a while); later opens are instant.</div>}

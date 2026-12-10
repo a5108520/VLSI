@@ -232,6 +232,12 @@ class OpenProjectIn(BaseModel):
     rebuild: bool = False
 
 
+class BlackboxIn(BaseModel):
+    project: str
+    modules: list[str] = []
+    missing_files: list[str] = []
+
+
 class NewProjectIn(BaseModel):
     filelist: str
     top: str
@@ -445,6 +451,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     def db() -> Path:
         from socrtl.apps.cli.dbpath import resolve_db
+        if app_mode and explicit is None:   # the desktop app started with no project
+            raise HTTPException(409, "no project open: File > Open Project")
         p = resolve_db(explicit)
         if not p.exists():
             raise HTTPException(503, f"database not found: {p} (run 'compile' first)")
@@ -511,6 +519,25 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(404, str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(404, f"unknown object {exc}") from exc
+
+    # activity log (<project folder>/logs/socbuilder.log) for the other actions that write files; apply / revert / build /
+    # open / compile / black boxes write their own, more detailed lines
+    _ACTIVITY = {"/api/workspace/save": "file saved in the editor", "/api/workspace/file": "file created",
+                 "/api/workspace/folder": "folder created", "/api/recipe-files/run": "recipe file run",
+                 "/api/io/export": "IO files exported", "/api/io/handoff": "IO handoff written",
+                 "/api/export/run": "design exported", "/api/ip/new": "new IP created", "/api/waivers": "waiver added",
+                 "/api/snapshots/clean": "snapshots cleaned", "/api/filelist": "filelist written"}
+
+    @app.middleware("http")
+    async def _activity(request: Request, call_next):  # noqa: ANN001
+        resp = await call_next(request)
+        path = request.url.path
+        label = _ACTIVITY.get(path) or ("recipe run" if path.startswith("/api/recipes/") and path.endswith("/run") else None)
+        if request.method == "POST" and label and resp.status_code < 400 and explicit_project is not None:
+            from socrtl.apps import desktop as _desktop
+
+            _desktop.activity(Path(explicit_project).parent, f"{label} ({path})")
+        return resp
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict[str, Any]:
@@ -1186,6 +1213,11 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def changes_root() -> Path:
         return explicit_changes or (db().resolve().parent / "changes")
 
+    def log_activity(root: Path | None, text: str) -> None:
+        from socrtl.apps import desktop as _desktop
+
+        _desktop.activity(root, text)
+
     def project_for(base) -> Any:
         cands = [explicit_project] if explicit_project else (
             [Path(os.environ["SOCBUILDER_PROJECT"])] if os.environ.get("SOCBUILDER_PROJECT") else
@@ -1315,6 +1347,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             except ChangeSetError as exc:
                 raise HTTPException(409, str(exc)) from exc
         forced = bool(req.override_reason) and not (plan.validation and plan.validation.passed)
+        log_activity(project.root_dir, f"change set {plan.plan_id} applied ({len(written)} file(s): "
+                     + ", ".join(str(w) for w in written[:20]) + (" ..." if len(written) > 20 else "") + ")"
+                     + (f"; validation overridden: {req.override_reason}" if forced else ""))
         return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True, "override": forced}
 
     @app.get("/api/edit/plans/{plan_id}/override", tags=["edit"])
@@ -1341,6 +1376,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 files = revert_change_set(plan_dir(req.plan_id))
             except ChangeSetError as exc:
                 raise HTTPException(409, str(exc)) from exc
+        log_activity(explicit_project.parent if explicit_project else None,
+                     f"change set {req.plan_id} reverted ({len(files)} file(s): " + ", ".join(str(f) for f in files[:20]) + ")")
         return {"reverted": True, "files": files, "plan_id": req.plan_id, "recompile_required": True}
 
     @app.get("/api/edit/history", tags=["edit"])
@@ -2087,9 +2124,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             m = out.model
             pol = SS.after_compile(store, latest, m.snapshot_id, checkpoint=bool(b is not None and b.checkpoint))
             cache.clear()
+            log_activity(project.root_dir, f"{'build & check' if b is not None and b.checkpoint else 'recompile'}: "
+                         f"snapshot {m.snapshot_id} ({m.compilation.status.value}, {m.error_count} error(s), "
+                         f"{len(m.check_findings)} finding(s)" + (", no input changed: compile skipped" if not out.created else "") + ")")
             return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value, "kind": pol["kind"],
                     "discarded": pol["discarded"], "errors": m.error_count, "findings": len(m.check_findings),
-                    "reused": bool(getattr(out, "reused", False))}
+                    "reused": not out.created}
 
     # ------------------------------------------------------------------ export / filelist
     from socrtl.services.export_service import (
@@ -2268,38 +2308,35 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             import time as _t
             from datetime import datetime
 
+            from socrtl.services.compilation_service.compile_log import CompileLog
+
+            def echo(line: str) -> None:   # the short progress lines: the dialog's progress box
+                progress["stage"] = line.split("] ", 1)[-1]
+                progress["lines"] = [*progress["lines"][-199:], line]
+
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            log_f: Path | None = None
+            log: CompileLog | None = None
             for d in (project.parent / "logs", home / "logs"):
                 try:
-                    d.mkdir(parents=True, exist_ok=True)
-                    log_f = d / f"compile_{stamp}.log"
-                    log_f.write_text("", encoding="utf-8")
+                    log = CompileLog(d / f"compile_{stamp}.log", echo=echo, command="File > Open Project (SoC Builder app)")
                     break
                 except OSError:
-                    log_f = None
-            t0 = _t.monotonic()
+                    log = None
+            if log is None:
+                log = CompileLog(None, echo=echo)
             progress.update(running=True, project=str(project), started=_t.time(), finished=None, stage="starting",
-                            lines=[], log=str(log_f) if log_f else None, error=None)
-
-            def say(msg: str) -> None:
-                line = f"[{_t.monotonic() - t0:7.1f}s] {msg}"
-                progress["stage"] = msg
-                progress["lines"] = [*progress["lines"][-199:], line]
-                if log_f:
-                    try:
-                        with log_f.open("a", encoding="utf-8") as fh:
-                            fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}\n")
-                    except OSError:
-                        pass
-
-            say(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
+                            lines=[], log=str(log.path) if log.path else None, error=None)
+            log.progress(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
             try:
-                desktop.compile_into(project, dbf, say=say, progress=say)
-                say("done")
+                sid = desktop.compile_into(project, dbf, say=lambda *_: None, log=log)
+                log.progress("done")
+                desktop.activity(project.parent, f"compiled {project.name}: snapshot {sid}"
+                                 + (f"; log {log.path}" if log.path else ""))
             except BaseException as exc:
-                say(f"FAILED: {type(exc).__name__}: {exc}")
+                log.progress(f"FAILED: {type(exc).__name__}: {exc}")
                 progress["error"] = str(exc)
+                desktop.activity(project.parent, f"compile of {project.name} FAILED: {str(exc).splitlines()[0][:300]}"
+                                 + (f"; log {log.path}" if log.path else ""))
                 raise
             finally:
                 progress.update(running=False, finished=_t.time())
@@ -2307,7 +2344,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def switch_to(project: Path, rebuild: bool = False) -> dict[str, Any]:
             nonlocal explicit, explicit_project, explicit_changes
             from socrtl.services.compilation_service import CompilationError, UnsupportedProjectError
-            from socrtl.services.project_service import ProjectError
+            from socrtl.services.project_service import MissingSourcesError, ProjectError
 
             project = project.resolve()
             if not project.is_file():
@@ -2316,18 +2353,43 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             dbf = home / "design.db"
             compiled = False
             with lock:
+                stale: dict[str, Any] | None = None
+                needs_bb: dict[str, Any] | None = None
                 if rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf):   # also after a tool update
                     try:
                         compile_logged(project, dbf, home)
+                    except MissingSourcesError as exc:
+                        # nothing compiled: the GUI asks whether to skip them (black boxes) and continue
+                        return {"project": str(project), "database": str(dbf), "compiled": False, "stale": None,
+                                "log": progress["log"],
+                                "needs_blackbox": {"modules": [], "missing_files": exc.missing}}
                     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
                         where = f" (log: {progress['log']})" if progress["log"] else ""
                         raise HTTPException(422, f"cannot compile {project.name}: {exc}{where}") from exc
                     compiled = True
+                    needs_bb = desktop.blackbox_candidates(dbf)   # failed only on undefined modules: ask
+                else:
+                    # a database is there: did the design change since its snapshot? (exact, no compile; the GUI then
+                    # offers Rebuild now / Open as is)
+                    import time as _t
+
+                    progress.update(running=True, project=str(project), started=_t.time(), finished=None, error=None,
+                                    stage="checking the design for changes since the last build ...", log=None,
+                                    lines=["checking the design for changes since the last build ..."])
+                    try:
+                        chk = desktop.check_inputs(project, dbf)
+                    finally:
+                        progress.update(running=False, finished=_t.time())
+                    if not chk.up_to_date:
+                        stale = chk.as_dict()
                 explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
                 cache.clear()
                 wcache.clear()
             desktop.remember(project)
-            return {"project": str(project), "database": str(dbf), "compiled": compiled}
+            desktop.activity(project.parent, f"opened {project}" + (" (compiled)" if compiled else "")
+                             + (f"; changed since the last build: {stale['reason']}" if stale else ""))
+            return {"project": str(project), "database": str(dbf), "compiled": compiled, "stale": stale,
+                    "log": progress["log"] if compiled else None, "needs_blackbox": needs_bb}
 
         @app.get("/api/app/progress", tags=["app"])
         def app_progress() -> dict[str, Any]:
@@ -2343,7 +2405,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def app_state() -> dict[str, Any]:
             """Desktop app only: the open project and the recent ones."""
             cur = current_project()
-            return {"app": True, "current": str(cur) if cur else None,
+            demo = desktop.bundled_demo()
+            return {"app": True, "current": str(cur) if cur else None, "demo": str(demo) if demo else None,
                     "recent": [{"project": r, "name": Path(r).parent.name} for r in desktop.recent_projects()]}
 
         @app.get("/api/app/browse", tags=["app"])
@@ -2359,6 +2422,20 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def app_open(req: OpenProjectIn) -> dict[str, Any]:
             """Desktop app only: open a project.yaml (compiled on first open, or with rebuild); the GUI then reloads."""
             return switch_to(Path(req.project), req.rebuild)
+
+        @app.post("/api/app/blackbox", tags=["app"])
+        def app_blackbox(req: BlackboxIn) -> dict[str, Any]:
+            """Desktop app only, after the user confirmed: add undefined modules / missing files to project.yaml
+            ``blackbox:`` (a marked block at the end; the rest of the file is untouched). Then open it again (rebuild)."""
+            p = Path(req.project).resolve()
+            if not p.is_file():
+                raise HTTPException(404, f"project file not found: {p}")
+            if not req.modules and not req.missing_files:
+                raise HTTPException(422, "nothing to black-box")
+            try:
+                return desktop.add_blackboxes(p, req.modules, req.missing_files)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
 
         @app.post("/api/app/new", tags=["app"])
         def app_new(req: NewProjectIn) -> dict[str, Any]:

@@ -115,6 +115,23 @@ library_files: [lib/models.v]        # like -v: compiled only when one of its mo
 
 Only the files that are needed are compiled, transitively. They are read-only for edits.
 
+### Missing RTL: black boxes
+
+RTL that is not there can be compiled around - only when it is listed here (the desktop app asks, then writes this block
+for you at the end of the file):
+
+```yaml
+blackbox:
+  modules: [ip_missing, pll_wrap]    # instantiated but defined nowhere: kept as black boxes
+  missing_files: [rtl/old_core.sv]   # listed (here or in a filelist) but not on disk: skipped
+```
+
+A black box has no insides: its ports come from its instantiations (named connections, or `p0`, `p1`, ... for positional
+ones), their direction is unknown (modelled as inout, so nets it drives are not reported as undriven) and their widths are
+those of the connected signals. Only SystemVerilog / Verilog modules. Any undefined module that is NOT listed is still an
+error, and a listed module that is defined (or no longer used) gives a `blackbox-not-needed` warning. Every black box is
+named in the compile log and as a CONN010 finding.
+
 ## 7. VHDL libraries
 
 Another way to put VHDL files into named libraries, next to `library:` in a source group:
@@ -212,7 +229,7 @@ The build stops with a message that says what to fix, for example:
   - sources/0: Additional properties are not allowed ('langauge' was unexpected)
   - sources/0: 'language' is a required property
 source files not found:
-  - /proj/my_soc/rtl/b.sv
+  - /proj/my_soc/rtl/b.sv              (skip it: blackbox: missing_files: [rtl/b.sv])
 /proj/my_soc/filelists/rtl.f:1: environment variable 'GPUBASE' is not set (set it in the environment, or give a default in project.yaml: env: {GPUBASE: <path>})
 /proj/my_soc/filelists/rtl.f:2: unsupported filelist option '-foo'
 ```

@@ -101,6 +101,7 @@ class _Handle:
     engine: Any
     declared: set[str]
     file_bytes: dict[str, bytes] = field(default_factory=dict)
+    unknown_kept: list[Any] = field(default_factory=list)   # UnknownModule diagnostics not covered by blackbox_modules
 
 
 class _Locator:
@@ -196,6 +197,7 @@ class SlangFrontend(HdlFrontend):
     _ctx: Any = None  # EvalContext of the scope whose expressions are being exported
     _gen_unelaborated: set[str] | None = None  # definitions with a generate branch not elaborated
     _stubs: dict[str, Any] = {}  # VHDL black boxes of a mixed design, by entity name
+    _bbox: set[str] = set()      # undefined modules kept as black boxes (project.yaml blackbox.modules)
 
     def version(self) -> str:
         return importlib.metadata.version("pyslang")
@@ -220,9 +222,10 @@ class SlangFrontend(HdlFrontend):
             lo, po = parsing.LexerOptions(), parsing.ParserOptions()
             lo.languageVersion = ver
             po.languageVersion = ver
-            bag = ps.Bag([pp, co, lo, po])
+            opts = [pp, co, lo, po]
         else:
-            bag = ps.Bag([pp, co])
+            opts = [pp, co]
+        bag = ps.Bag(opts)
 
         declared = {_posix(s.path) for s in request.sources}
         trees: list[Any] = []
@@ -255,7 +258,28 @@ class SlangFrontend(HdlFrontend):
         notes: list[RawDiagnostic] = []
         if (request.library_dirs or request.library_files) and not read_errors:
             comp = self._resolve_libraries(request, sm, bag, trees, build, comp, notes)
-        handle = _Handle(sm=sm, compilation=comp, engine=ps.DiagnosticEngine(sm), declared=declared)
+        # project.yaml blackbox.modules: instantiated but undefined modules are kept as black boxes. Slang then keeps their
+        # instances as uninstantiated definitions (port names + the connected expressions, typed); any OTHER undefined
+        # module is still an error (its UnknownModule diagnostic is kept).
+        allowed = {str(n) for n in (request.options.get("blackbox_modules") or ())}
+        self._bbox = set()
+        kept: list[Any] = []
+        if allowed and not read_errors:
+            comp.getRoot()
+            unknown = [d for d in comp.getSemanticDiagnostics() if "UnknownModule" in str(d.code) and d.args]
+            names = {str(d.args[0]) for d in unknown}
+            if names & allowed:
+                self._bbox = names & allowed
+                kept = [d for d in unknown if str(d.args[0]) not in allowed]
+                co.flags = co.flags | ast.CompilationFlags.IgnoreUnknownModules
+                bag = ps.Bag(opts)
+                comp = build()
+            for n in sorted(allowed - names):
+                notes.append(RawDiagnostic(
+                    severity="warning", stage="elaborate", code="blackbox-not-needed",
+                    message=f"project.yaml blackbox.modules lists '{n}', but the design defines it or does not "
+                            f"instantiate it: remove it from the list"))
+        handle = _Handle(sm=sm, compilation=comp, engine=ps.DiagnosticEngine(sm), declared=declared, unknown_kept=kept)
         result = CompileResult(request=request, handle=handle)
         result.diagnostics.extend(read_errors)
         result.diagnostics.extend(notes)
@@ -381,9 +405,15 @@ class SlangFrontend(HdlFrontend):
             return out  # do not elaborate a design that failed to parse
         h: _Handle = compiled.handle  # type: ignore[assignment]
         h.compilation.getRoot()
+        out.diagnostics.extend(self._convert_diags(h, _Locator(h), h.unknown_kept, "elaborate"))
         out.diagnostics.extend(
             self._convert_diags(h, _Locator(h), h.compilation.getSemanticDiagnostics(), "elaborate")
         )
+        for n in sorted(self._bbox):
+            out.diagnostics.append(RawDiagnostic(
+                severity="warning", stage="elaborate", code="blackbox",
+                message=f"module '{n}' has no definition: kept as a black box (project.yaml blackbox.modules); "
+                        f"its ports come from its instantiations (direction unknown: modelled as inout)"))
         out.elaborated = True
         return out
 
@@ -536,6 +566,54 @@ class SlangFrontend(HdlFrontend):
         self._walk_scope(body, path, path, defs[dname] if collect else None, raw_inst, merged,
                          h, loc, defs, exp, ctx)
 
+    def _visit_blackbox(self, m: Any, parent_path: str, loc: _Locator, defs: dict[str, RawDefinition],
+                        exp: FrontendExport, parent_defn: RawDefinition | None) -> None:
+        """An instance of an undefined module listed in blackbox.modules (slang: UninstantiatedDef). Ports: the names of
+        its named connections (positional ones: p0, p1, ...), direction unknown (inout), width = the connected
+        expression's. Parameter values: as written."""
+        name, path = str(m.definitionName), m.hierarchicalPath
+        names = [str(n) or f"p{i}" for i, n in enumerate(m.portNames)]
+        raw = RawInstance(path=path, name=path.rsplit(".", 1)[-1], definition_name=name, parent_path=parent_path,
+                          location=loc.from_range(_sym_range(m)))
+        try:
+            raw.syntax = self._instance_syntax(m, loc)
+        except Exception:  # noqa: BLE001 - anchors are optional
+            raw.syntax = None
+        s = getattr(m, "syntax", None)
+        pa = getattr(getattr(s, "parent", None), "parameters", None)
+        for i, p in enumerate([x for x in (pa.parameters if pa is not None else ()) if hasattr(x, "sourceRange")]):
+            if type(p).__name__ == "NamedParamAssignmentSyntax":
+                raw.parameter_values[str(p.name.valueText)] = str(p.expr).strip() if p.expr is not None else ""
+            else:
+                raw.parameter_values[f"#{i}"] = str(p).strip()
+        d = defs.get(name)
+        if d is None:
+            d = defs[name] = RawDefinition(name=name, kind="blackbox", language=Language.SYSTEMVERILOG,
+                                           elaborated=True, representative_instance=path)
+        have = {p.name for p in d.ports}
+        for pname, a in zip(names, m.portConnections):
+            e = getattr(a, "expr", None) if a is not None else None
+            if e is None or type(e).__name__ == "EmptyArgumentExpression":
+                raw.connections.append(RawConnection(port_name=pname, expression_text=None, direction="inout"))
+                width, type_text = None, "unknown (black box)"
+            else:
+                location = loc.from_range(e.sourceRange)
+                text = loc.text(location) or (str(e.syntax) if e.syntax is not None else pname)
+                expr = self._expr(loc, e)
+                expr.text = text
+                raw.connections.append(RawConnection(
+                    port_name=pname, expression_text=text, expression_kind=type(e).__name__.removesuffix("Expression"),
+                    location=location, direction="inout", expr=expr))
+                if parent_defn is not None:
+                    self._refs_from_expr(expr, parent_defn)
+                width, type_text = _width(e.type), str(e.type)
+            raw.endpoints.append(RawEndpoint(path=f"{path}.{pname}", name=pname, kind="port", direction="inout",
+                                             type_text=type_text, width=width, location=raw.location))
+            if pname not in have:
+                have.add(pname)
+                d.ports.append(RawPort(name=pname, direction="inout", type_text=type_text, width=width))
+        exp.instances.append(raw)
+
     def _instance_syntax(self, inst: Any, loc: _Locator) -> RawInstanceSyntax | None:
         """Exact source anchors of the instantiation (statement, module name, #(...),
         parentheses, every connection item). None if the syntax is unavailable."""
@@ -616,6 +694,8 @@ class SlangFrontend(HdlFrontend):
             self._ctx = ctx  # a child visit below changes it; restore per member
             if k == K.Instance:
                 self._visit_instance(m, inst_path, h, loc, defs, exp, raw_inst, ctx, defn)
+            elif k == K.UninstantiatedDef and str(m.definitionName) in self._bbox:
+                self._visit_blackbox(m, inst_path, loc, defs, exp, defn)
             elif k in (K.InstanceArray, K.GenerateBlockArray):
                 self._walk_scope(m, inst_path, parent_path, defn, raw_inst, merged, h, loc, defs, exp, ctx)
             elif k == K.GenerateBlock:

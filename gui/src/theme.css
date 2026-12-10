@@ -412,7 +412,7 @@ input.bad { border-color: var(--err) !important; }
 .pd-recent > .small { padding: 3px 8px; }
 .pd-path { display: flex; gap: 4px; margin: 6px 0 4px; } .pd-path input { flex: 1; } .pd-path select { width: auto; }
 .pd-list { border: 1px solid var(--line); border-radius: 4px; height: 260px; overflow: auto; background: var(--editor); }
-.pd-progress { margin-top: 8px; } .pd-log { margin: 4px 0; max-height: 180px; overflow: auto; background: var(--editor); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+.pd-progress { margin-top: 8px; } .pd-stale { margin-top: 8px; padding: 8px; border: 1px solid var(--warn, #e0a100); border-radius: 4px; } .pd-stale .row { display: flex; gap: 8px; } .pd-log { margin: 4px 0; max-height: 180px; overflow: auto; background: var(--editor); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 .pd-row { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pd-row:hover { background: var(--surf3); } .pd-row.sel, .pd-row.cur { background: var(--sel); }
 .pd-row.file { font-weight: 600; }

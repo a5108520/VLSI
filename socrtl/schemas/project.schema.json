@@ -200,6 +200,15 @@
         }
       }
     },
+    "blackbox": {
+      "description": "RTL that is not there, compiled around (SoC Builder asks before adding entries). modules: instantiated but undefined SystemVerilog / Verilog modules kept as black boxes (ports from their instantiations, direction unknown). missing_files: listed source files that do not exist, skipped (paths as in the filelist / project, ${VAR} allowed).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "modules": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "missing_files": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}
+      }
+    },
     "compiler": {
       "type": "object",
       "additionalProperties": false,

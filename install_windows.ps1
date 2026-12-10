@@ -11,7 +11,7 @@
 
   The venv is created on a LOCAL disk (fast); HDL_BOX itself may stay on the network share (installed in editable mode).
   -Demo copies the showcase SoC to a local folder and compiles it. A 'SoC Builder' icon is put on the desktop and in the
-  Start menu (-NoShortcuts to skip): it opens the last project as an app window; drop a project.yaml on it for another one.
+  Start menu (-NoShortcuts to skip): it opens the app window with no project (File > Open Project); drop a project.yaml on it to open one.
   Uninstall: delete the venv folder, %LOCALAPPDATA%\SoCBuilder and the two 'SoC Builder' shortcuts.
 #>
 param(
@@ -144,17 +144,17 @@ if (-not $NoShortcuts) {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $lnk = $shell.CreateShortcut((Join-Path $dir "SoC Builder.lnk"))
         $lnk.TargetPath = $Exe
-        $lnk.Arguments = "app"                   # the last project; drop a project.yaml on the icon to open another one
+        $lnk.Arguments = "app"                   # no project (File > Open Project); drop a project.yaml on the icon to open one
         $lnk.WorkingDirectory = $env:USERPROFILE
         $lnk.WindowStyle = 7                     # the console (server log) starts minimised; the app window is the GUI
         $lnk.IconLocation = $icon
-        $lnk.Description = "SoC Builder: open the last project (or drop a project.yaml on this icon)"
+        $lnk.Description = "SoC Builder (drop a project.yaml on this icon to open it)"
         $lnk.Save()
     }
 }
 
 Write-Host ""
 Write-Host "Done." -ForegroundColor Green
-if (-not $NoShortcuts) { Write-Host "  Double-click 'SoC Builder' on the desktop (or Start menu): it opens the last project in its own window." }
+if (-not $NoShortcuts) { Write-Host "  Double-click 'SoC Builder' on the desktop (or Start menu): it opens in its own window; File > Open Project lists the demo and recent projects." }
 Write-Host "  Your own design: in the app, File > Open Project... (a project.yaml) or File > New Project from Filelist... (a .f + top)"
 Write-Host "  Command line: $Exe (help: $Exe --help)"

@@ -11,6 +11,7 @@ code { font-family: Consolas, "SFMono-Regular", Menlo, monospace; font-size: 12p
 .err { color:var(--err); padding: 8px; }
 .empty { color:var(--muted); padding: 14px; }
 .fatal { padding: 40px; font-size: 16px; }
+.welcome { display: flex; align-items: center; justify-content: center; height: 100vh; } .welcome-box { max-width: 640px; padding: 32px 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--editor)); display: flex; flex-direction: column; gap: 12px; } .welcome-box h2 { margin: 0; } .welcome-actions { display: flex; gap: 8px; flex-wrap: wrap; } .welcome-recent span { opacity: .7; margin-left: 6px; } .welcome-recent div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) 270px 24px;
   grid-template-columns: 290px minmax(0, 1fr) 350px; gap: 1px; background:var(--line); }

@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from socrtl.model.schema.enums import Language, SourceOrigin
 
 from .filelist import _expand, parse_filelist
-from .models import ProjectError, ResolvedProject, ResolvedSource
+from .models import MissingSourcesError, ProjectError, ResolvedProject, ResolvedSource
 
 _ORIGIN = {
     "direct": SourceOrigin.DIRECT_SOURCE,
@@ -87,6 +87,10 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         q = Path(_expand(p, str(mpath), env))
         return (q if q.is_absolute() else root / q).resolve()
 
+    bb = data.get("blackbox") or {}
+    skip_missing = {rpath(f) for f in bb.get("missing_files", [])}
+    skipped: list[Path] = []
+
     for group in data["sources"]:
         lang = Language(group["language"])
         library = group.get("library", "work")
@@ -110,7 +114,12 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
                     raise ProjectError(f"{p} is listed with two languages ({seen[p]} and {lang})")
                 continue  # duplicate listing: keep the first occurrence (order matters)
             if not p.is_file():
-                missing.append(str(p))
+                if p in skip_missing:
+                    if p not in skipped:
+                        skipped.append(p)
+                        notes.append(f"skipped missing file (blackbox.missing_files): {p}")
+                else:
+                    missing.append(str(p))
                 continue
             seen[p] = lang
             sources.append(ResolvedSource(path=p, language=lang, library=file_libs.get(p, library), origin=origin))
@@ -118,7 +127,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
     if not sources and not missing:
         raise ProjectError(f"{mpath}: the project has no source files (is the filelist empty?)")
     if missing:
-        raise ProjectError("source files not found:\n  - " + "\n  - ".join(missing))
+        raise MissingSourcesError(missing)
 
     lib_dirs.extend(rpath(d) for d in data.get("library_dirs", []))
     lib_files.extend(rpath(f) for f in data.get("library_files", []))
@@ -160,4 +169,6 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         library_files=tuple(dict.fromkeys(lib_files)),
         library_exts=tuple(dict.fromkeys(lib_exts)),
         notes=tuple(notes),
+        blackbox_modules=tuple(dict.fromkeys(bb.get("modules", []))),
+        skipped_files=tuple(skipped),
     )

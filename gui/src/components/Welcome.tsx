@@ -1,0 +1,40 @@
+/* Desktop app (`socbuilder app`) with no project open: the app starts here. File > Open project (the built-in demo and the
+   recent projects are suggested there), New project from a filelist, Connect to Server. When the launcher was given a
+   project that must be compiled first (?open=...), the Open project dialog opens it at once and shows the progress. */
+import { useState } from "react";
+import type { AppState } from "../api";
+import { ProjectDialog, reloadOnProject } from "./ProjectDialog";
+import { RemoteDialog } from "./RemoteDialog";
+
+export function Welcome({ state }: { state: AppState }) {
+  const q = new URLSearchParams(window.location.search);
+  const launch = q.get("open");
+  const [dlg, setDlg] = useState<"open" | "new" | null>(launch ? "open" : null);
+  const [auto] = useState(launch ? { project: launch, rebuild: q.get("rebuild") === "1" } : undefined);
+  const [remote, setRemote] = useState(false);
+
+  return (
+    <div className="welcome" data-testid="welcome">
+      <div className="welcome-box">
+        <h2>SoC Builder</h2>
+        <div className="muted">No project is open.</div>
+        <div className="welcome-actions">
+          <button className="primary" data-testid="wl-open" onClick={() => setDlg("open")}>Open Project…</button>
+          <button data-testid="wl-new" onClick={() => setDlg("new")}>New Project from Filelist…</button>
+          <button data-testid="wl-connect" onClick={() => setRemote(true)}>Connect to Server…</button>
+        </div>
+        {state.demo && <div className="small">New here? <a href="#" data-testid="wl-demo"
+          onClick={(e) => { e.preventDefault(); setDlg("open"); }}>Open project</a> lists the <b>built-in demo</b> (showcase_soc) to try it.</div>}
+        {state.recent.length > 0 && (
+          <div className="welcome-recent small">
+            <div className="muted">Recent</div>
+            {state.recent.slice(0, 8).map((r) => <div key={r.project} className="muted" title={r.project}>{r.name} <span>{r.project}</span></div>)}
+          </div>)}
+      </div>
+      {dlg && <ProjectDialog mode={dlg} state={state} autoOpen={dlg === "open" ? auto : undefined}
+        onClose={() => { setDlg(null); if (launch) window.history.replaceState(null, "", window.location.pathname); }}
+        onOpened={reloadOnProject} />}
+      {remote && <RemoteDialog onClose={() => setRemote(false)} />}
+    </div>
+  );
+}

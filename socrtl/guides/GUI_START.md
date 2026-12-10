@@ -12,7 +12,16 @@ The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entr
 3. Click **Open**. The first open compiles the design (big designs take a while); later opens are instant. The window then switches to the project.
    While it compiles, the dialog shows the elapsed time, the current stage and the last log lines. The full log is in
    `logs/compile_<date>_<time>.log` next to the `project.yaml` (or in the app's own project folder if that folder is read-only); a failed
-   compile names the log file in its error.
+   compile names the log file in its error. The log reads like a simulator's compile log: design files, progress, every error and
+   warning with its file, line and source line, black boxes, top-level modules, a design summary, counts by code, stage times.
+4. A project that already has a database opens at once if nothing changed. If files changed since its last build, the dialog lists
+   them: **Rebuild now** (only what changed is recompiled; compiler runs with unchanged inputs are reused) or **Open as is**.
+5. **Missing RTL**: if files of the project are not on disk, or modules are used but defined nowhere, the dialog lists them and asks
+   **Black-box and continue?** Yes adds them to `project.yaml` (a marked `blackbox:` block at its end) and compiles again: missing files
+   are skipped, those modules become black boxes (ports only). See [project.yaml: black boxes](help:project-yaml).
+
+Everything you do to a project is also written to `logs/socbuilder.log` next to its `project.yaml`: opened, compiled (with the log file),
+black boxes added, changes applied / reverted, Build & Check, files saved, recipes run, exports.
 
 Every key of `project.yaml` is described in the [project.yaml guide](help:project-yaml) (Help menu).
 
@@ -27,7 +36,9 @@ Already have a VCS / xrun `.f`?
 
 ## Recent projects
 
-**File > Recent: name** switches back to one of the last projects. Double-clicking the **SoC Builder** icon opens the last project; dropping a `project.yaml` on the icon opens that one.
+**File > Recent: name** switches back to one of the last projects. Double-clicking the **SoC Builder** icon opens the app with **no project**: a welcome page with *Open Project…* (the built-in demo
+and the recent projects are listed there), *New Project from Filelist…* and *Connect to Server…*. Dropping a `project.yaml` on the
+icon opens that one (compiled in the window with progress when needed).
 
 ## The window
 
@@ -67,7 +78,7 @@ Edits are semantic operations (connect, add port, ...). Each one becomes a plan 
 
 ## Windows app
 
-- **Install**: run `SoCBuilder-Setup-<version>.exe`. No Python, internet or admin rights are needed. It installs for the current user, adds **SoC Builder** to the Start menu (desktop icon optional). The first start opens a demo design.
+- **Install**: run `SoCBuilder-Setup-<version>.exe`. No Python, internet or admin rights are needed. It installs for the current user, adds **SoC Builder** to the Start menu (desktop icon optional). The app starts with no project; *File > Open Project* lists the built-in demo design (showcase_soc) to try.
 - **Portable**: unzip `SoCBuilder-<version>-portable.zip` anywhere and double-click `SoC Builder.cmd`.
 - **Update**: run a newer Setup (projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder*.
 - The app opens in its own window (no tabs / address bar); the server behind it stops when the window closes.

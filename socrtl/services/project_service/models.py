@@ -15,6 +15,15 @@ class ProjectError(Exception):
     """Invalid or unusable project configuration (user error)."""
 
 
+class MissingSourcesError(ProjectError):
+    """Listed source files that do not exist (``missing``: absolute paths). They can be skipped with project.yaml
+    ``blackbox.missing_files`` (the modules they define then become black boxes when listed in ``blackbox.modules``)."""
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__("source files not found:\n  - " + "\n  - ".join(missing))
+        self.missing = list(missing)
+
+
 class ResolvedSource(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -48,6 +57,8 @@ class ResolvedProject(BaseModel):
     library_files: tuple[Path, ...] = ()
     library_exts: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()  # e.g. simulator options of a filelist that were ignored; never part of the model
+    blackbox_modules: tuple[str, ...] = ()        # project.yaml blackbox.modules
+    skipped_files: tuple[Path, ...] = ()          # missing sources skipped by blackbox.missing_files
 
     def rel(self, p: Path) -> str:
         try:
@@ -81,4 +92,7 @@ class ResolvedProject(BaseModel):
                             "files": [self.rel(p) for p in self.library_files],
                             "exts": list(self.library_exts)}}
                if (self.library_dirs or self.library_files) else {}),
+            **({"blackbox": {"modules": sorted(self.blackbox_modules),
+                             "skipped_files": sorted(self.rel(p) for p in self.skipped_files)}}
+               if (self.blackbox_modules or self.skipped_files) else {}),
         }

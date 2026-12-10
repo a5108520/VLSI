@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -21,11 +21,13 @@ from socrtl.frontends.base import (
     FrontendUnavailableError,
     SourceSpec,
 )
-from socrtl.frontends.registry import frontend_name_for
+from socrtl.frontends.registry import create_frontend, frontend_name_for
 from socrtl.model.normalizer import ModelNormalizer, NormalizationContext
 from socrtl.model.persistence import SnapshotStore
 from socrtl.model.schema import DesignModel, Diagnostic, DiagnosticStage, Severity, SnapshotStatus
 from socrtl.services.check_service import run_checks
+from socrtl.services.compilation_service.inputs import InputCheck, cache_get, cache_put, check, run_key
+from socrtl.services.compilation_service.inputs import record as record_inputs
 from socrtl.services.interface_service import build_interface_groups
 from socrtl.services.project_service import ResolvedProject
 from socrtl.workers.compile_worker.client import WorkerError
@@ -46,6 +48,7 @@ class UnsupportedProjectError(CompilationError):
 class CompilationOutcome:
     model: DesignModel
     created: bool  # False => identical inputs were already compiled; stored snapshot reused
+    timings: tuple[tuple[str, float], ...] = field(default=())   # (stage, seconds), for the compile log
 
 
 class CompilationManager:
@@ -55,18 +58,61 @@ class CompilationManager:
         self.isolation = isolation
         self.worker_timeout_s = worker_timeout_s
         self._say: Callable[[str], None] = lambda _m: None
+        self._timings: list[tuple[str, float]] = []
+        self._use_cache = False
 
-    def compile_project(self, project: ResolvedProject,
-                        progress: Callable[[str], None] | None = None) -> CompilationOutcome:
-        """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save)."""
+    def compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
+                        force: bool = False) -> CompilationOutcome:
+        """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save).
+
+        When no input changed since the latest snapshot (see :mod:`.inputs`: configuration, compiler and SoC Builder
+        versions, the content of every file the compilers read, the folders they are in), compiling again would give the
+        same snapshot: it is returned without compiling (``created`` False). ``force`` compiles anyway."""
         self._say = progress or (lambda _m: None)
+        self._timings = []
+        # reuse unchanged compiler runs (not with force: that means compile everything again)
+        self._use_cache = not force and not os.environ.get("SOCRTL_NO_RUN_CACHE") and str(self.store.path) != ":memory:"
         try:
+            if not force:
+                sid = self.store.latest_snapshot_id()
+                if sid is not None:
+                    t0 = time.monotonic()
+                    chk = self.check_inputs(project, sid)
+                    self._timings.append(("check inputs for changes", time.monotonic() - t0))
+                    if chk.up_to_date:
+                        self._say(f"up to date: no input changed since {sid} (checked in {time.monotonic() - t0:.1f}s); "
+                                  "compile skipped")
+                        t1 = time.monotonic()
+                        model = self.store.load(sid)
+                        self._timings.append(("load the snapshot", time.monotonic() - t1))
+                        return CompilationOutcome(model=model, created=False, timings=tuple(self._timings))
+                    self._say(f"compiling: {chk.reason}")
+                    for c in chk.changed[:10]:
+                        self._say(f"  changed: {c}")
+                    if len(chk.changed) > 10:
+                        self._say(f"  ... and {len(chk.changed) - 10} more")
             return self._compile(project)
         finally:
             self._say = lambda _m: None
 
+    def check_inputs(self, project: ResolvedProject, snapshot_id: str | None = None) -> InputCheck:
+        """Did any input of ``snapshot_id`` (default: the latest) change? Exact, without compiling."""
+        sid = snapshot_id or self.store.latest_snapshot_id()
+        if sid is None:
+            return InputCheck(False, "no snapshot yet")
+        rec = self.store.get_artifact("build", sid)
+        fes = ((rec or {}).get("inputs") or {}).get("frontends", {})
+        versions = {}
+        for fe in fes:
+            try:
+                versions[fe] = create_frontend(fe).version()
+            except Exception:  # noqa: BLE001 - a compiler that does not load: not the same compiler
+                versions[fe] = "unavailable"
+        return check(rec, project, code_fingerprint(), versions)
+
     def _compile(self, project: ResolvedProject) -> CompilationOutcome:
         say = self._say
+        started_ns = time.time_ns()
         groups: dict[str, list[SourceSpec]] = {}
         for s in project.sources:
             groups.setdefault(frontend_name_for(s.language), []).append(
@@ -84,7 +130,9 @@ class CompilationManager:
                 library_exts=tuple(project.library_exts),
                 defines=dict(project.defines),
                 parameters=dict(project.parameters),
-                options=dict(project.compiler.get(fe_name, {})),
+                options={**dict(project.compiler.get(fe_name, {})),
+                         **({"blackbox_modules": list(project.blackbox_modules)}
+                            if fe_name == "slang" and project.blackbox_modules else {})},
             )
 
         say(f"{len(project.sources)} source file(s): " + ", ".join(f"{fe} {len(groups[fe])}" for fe in sorted(groups))
@@ -109,6 +157,7 @@ class CompilationManager:
         say("normalizing the design model ...")
         t0 = time.monotonic()
         model = ModelNormalizer().normalize(exports, ctx)
+        self._timings.append(("normalize", time.monotonic() - t0))
         say(f"normalized in {time.monotonic() - t0:.1f}s: {len(model.instances)} instance(s), "
             f"{model.error_count} compile error(s)")
         if model.compilation.status == SnapshotStatus.OK:
@@ -117,6 +166,7 @@ class CompilationManager:
             from socrtl.services.ip_service.manifest import load_manifest
 
             say("interfaces and design checks ...")
+            t_chk = time.monotonic()
             manifest_decls = [d for p, _ in project.ip_manifests for d in load_manifest(p, check_files=False).interface_declarations()]
             groups, notes = build_interface_groups(model, list(project.interfaces), manifest_decls)
             diags = [*model.diagnostics, *(
@@ -125,16 +175,20 @@ class CompilationManager:
                 for i, n in enumerate(notes))]
             model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
             model = model.model_copy(update={"check_findings": run_checks(model)})
+            self._timings.append(("interfaces + design checks", time.monotonic() - t_chk))
         say("saving the snapshot ...")
+        t_save = time.monotonic()
         saved = self.store.save(model)
         # which code built it (an app opening a database built by older code rebuilds it). A reused snapshot has the same
         # id, and the id includes the code fingerprint, so it was made by this code too
-        if saved.created or self.store.get_artifact("build", saved.snapshot_id) is None:
-            self.store.put_artifact("build", saved.snapshot_id, {"code": code_fingerprint(), "version": socrtl.__version__},
-                                    saved.snapshot_id)
+        # its inputs too, for the next up-to-date check (refreshed by every compile that gives this snapshot)
         if not saved.created:
             model = self.store.load(saved.snapshot_id)
-        return CompilationOutcome(model=model, created=saved.created)
+        self.store.put_artifact("build", saved.snapshot_id, {"code": code_fingerprint(), "version": socrtl.__version__,
+                                                              "inputs": record_inputs(model, project, started_ns)},
+                                saved.snapshot_id)
+        self._timings.append(("save the snapshot", time.monotonic() - t_save))
+        return CompilationOutcome(model=model, created=saved.created, timings=tuple(self._timings))
 
     # ------------------------------------------------------------ mixed language
     def _run_mixed(self, requests: dict[str, CompileRequest]) -> list[FrontendExport]:
@@ -271,8 +325,25 @@ class CompilationManager:
     def _run(self, frontend: str, request: CompileRequest) -> FrontendExport:
         tool = {"slang": "SystemVerilog (slang)", "ghdl": "VHDL (GHDL)"}.get(frontend, frontend)
         what = f" top {request.top}" if request.top else ""
-        self._say(f"{tool}: {len(request.sources)} file(s){what} ...")
         t0 = time.monotonic()
+        key = cache_dir = None
+        if self._use_cache:
+            try:
+                version = create_frontend(frontend).version()
+            except Exception:  # noqa: BLE001 - not loadable: run it (and report that)
+                version = None
+            if version and version != "unavailable":
+                cache_dir = self.store.path.parent / f"{self.store.path.name}.fecache"
+                key = run_key(frontend, version, code_fingerprint(), request.model_dump_json())
+                hit = cache_get(cache_dir, key)
+                if hit is not None:
+                    out = FrontendExport.model_validate(hit)
+                    self._timings.append((f"{tool}{what} (reused)", time.monotonic() - t0))
+                    self._say(f"{tool}: {len(request.sources)} file(s){what}: reused, its inputs are unchanged "
+                              f"({time.monotonic() - t0:.1f}s)")
+                    return out
+        self._say(f"{tool}: {len(request.sources)} file(s){what} ...")
+        started_ns = time.time_ns()
         try:
             if self.isolation == "inprocess":
                 out = run_frontend(frontend, request)
@@ -285,6 +356,9 @@ class CompilationManager:
         except WorkerError as exc:
             raise CompilationError(str(exc)) from exc
         errs = [d for d in out.diagnostics if d.severity in ("error", "fatal")]
+        if key and cache_dir and out.succeeded and not errs:
+            cache_put(cache_dir, key, out, (*request.include_dirs, *request.library_dirs), started_ns)
+        self._timings.append((f"{tool}{what}", time.monotonic() - t0))
         self._say(f"{tool}: done in {time.monotonic() - t0:.1f}s ({len(out.definitions)} definition(s), "
                   f"{len(errs)} error(s))")
         for d in errs[:20]:

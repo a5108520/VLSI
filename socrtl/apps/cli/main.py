@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -153,15 +154,27 @@ def compile(
     project: Annotated[Path, typer.Argument(help="Path to project.yaml.", exists=False)],
     db: DbOpt = None,
     isolation: Annotated[str, typer.Option(help="inprocess | subprocess (isolated worker).")] = "inprocess",
+    force: Annotated[bool, typer.Option("--force", help="Compile even when no input changed since the latest snapshot.")] = False,
+    log: Annotated[Path | None, typer.Option("--log", "-l", help="Write a compile log (like a simulator's -l): design files, "
+                                             "progress, every error / warning with its source line, summary, times.")] = None,
     json_out: JsonOpt = False,
 ) -> None:
-    """Compile and elaborate a project, then record an immutable design snapshot."""
+    """Compile and elaborate a project, then record an immutable design snapshot. When no input changed since the latest
+    snapshot (configuration, compiler versions, every file read, its folders), the compile is skipped: same snapshot."""
     if isolation not in ("inprocess", "subprocess"):
         raise fail("--isolation must be 'inprocess' or 'subprocess'")
+    from socrtl.services.compilation_service.compile_log import CompileLog
+
+    clog = CompileLog(log, command=" ".join(["socbuilder", *sys.argv[1:]])) if log else None
     try:
         resolved = load_project(project)
     except ProjectError as exc:
+        if clog:
+            clog.header(project)
+            clog.finish(error=str(exc))
         raise fail(str(exc)) from exc
+    if clog:
+        clog.header(project, resolved)
 
     env_db = os.environ.get("SOCBUILDER_DB")
     db_path = db or (Path(env_db) if env_db else DEFAULT_DB)  # same default as every other command: ./.socrtl/design.db
@@ -170,12 +183,20 @@ def compile(
 
         with SnapshotStore(db_path) as store:
             prev = store.latest_snapshot_id()
-            outcome = CompilationManager(store, isolation=isolation).compile_project(resolved)  # type: ignore[arg-type]
-            SS.after_compile(store, prev, outcome.model.snapshot_id, checkpoint=True)  # an explicit build is a checkpoint
+            outcome = CompilationManager(store, isolation=isolation).compile_project(  # type: ignore[arg-type]
+                resolved, force=force, progress=clog.progress if clog else None)
+            if outcome.created or outcome.model.snapshot_id != prev:
+                SS.after_compile(store, prev, outcome.model.snapshot_id, checkpoint=True)  # an explicit build is a checkpoint
     except UnsupportedProjectError as exc:
+        if clog:
+            clog.finish(error=str(exc))
         raise fail(str(exc), 3) from exc
     except CompilationError as exc:
+        if clog:
+            clog.finish(error=str(exc))
         raise fail(str(exc), 4) from exc
+    if clog:
+        clog.finish(outcome, database=db_path)
     record_compile(db)  # `--db` given: the other commands in this workspace follow it; not given: forget it
 
     model = outcome.model
@@ -193,7 +214,7 @@ def compile(
             f"{'FAILED' if model.error_count else 'OK'}: project '{model.project.name}' "
             f"top '{model.project.top}'\n"
             f"  snapshot : {model.snapshot_id}"
-            f"{'' if outcome.created else '  (identical inputs; existing snapshot reused)'}\n"
+            f"{'' if outcome.created else '  (no input changed; existing snapshot reused)'}\n"
             f"  database : {db_path}\n"
             f"  model    : {c['definitions']} definitions, {c['instances']} instances, "  # type: ignore[index]
             f"{c['ports']} ports, {c['signals']} signals, {c['port_connections']} port connections\n"  # type: ignore[index]
@@ -242,7 +263,8 @@ def serve(
 
 @app.command("app")
 def app_cmd(
-    project: Annotated[Path | None, typer.Argument(help="project.yaml (default: the last project opened).")] = None,
+    project: Annotated[Path | None, typer.Argument(help="project.yaml (default: no project - the window starts empty; "
+                                                    "File > Open Project lists the built-in demo and the recent ones).")] = None,
     catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable).")] = None,
     rebuild: Annotated[bool, typer.Option("--rebuild", help="Compile again before opening.")] = False,
     no_window: Annotated[bool, typer.Option("--no-window", help="Only serve; print the URL.")] = False,
@@ -250,17 +272,18 @@ def app_cmd(
     exit_on_stdin_close: Annotated[bool, typer.Option("--exit-on-stdin-close", help="Stop when stdin closes (used by File > Connect to "
                                                       "Server: the server lives as long as the SSH session).")] = False,
 ) -> None:
-    """Open a project as a desktop app: compile if needed (database in the per-user app folder), serve, open an app window."""
+    """The desktop app: serve and open an app window, with no project or with PROJECT (compiled if needed, with progress, into
+    the per-user app folder)."""
     try:
         import uvicorn  # noqa: F401
     except ImportError:
         raise fail("uvicorn is not installed: pip install 'socrtl[api]'", 3) from None
-    from socrtl.apps.desktop import last_project, run_app
+    from socrtl.apps.desktop import run_app
 
-    p = project or last_project()
-    if p is None:
-        raise fail("no project: socbuilder app PATH/TO/project.yaml (later, plain `socbuilder app` reopens the last one)")
-    if not p.is_file():
+    p = project
+    if p is None and no_window:
+        raise fail("no project: --no-window needs PATH/TO/project.yaml (without --no-window the window starts with no project)")
+    if p is not None and not p.is_file():
         raise fail(f"project file not found: {p}")
     try:
         code = run_app(p, catalog, rebuild=rebuild, window=not no_window, say=typer.echo, port=port,

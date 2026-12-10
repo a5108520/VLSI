@@ -110,7 +110,7 @@ def stage(build: Path, cache: Path, version: str) -> Path:
         SD.build_runtime(pack, say=say)
     (app / "server").mkdir()
     shutil.copy2(pack, app / "server" / SD.PACK_NAME)
-    # 4. the demo design (+ its IP catalog), opened on the first start
+    # 4. the demo design (+ its IP catalog), suggested by File > Open Project (the app starts with no project)
     demo = app / "demo"
     shutil.copytree(ROOT / "socrtl" / "tests" / "regression_designs" / "showcase_soc", demo / "showcase_soc",
                     ignore=shutil.ignore_patterns(".socrtl", "__pycache__"))
@@ -170,8 +170,8 @@ Type: filesandordirs; Name: "{{userprograms}}\SoC Builder"
 Source: "{app}\*"; DestDir: "{{app}}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{{autoprograms}}\SoC Builder"; Filename: "{{app}}\python\pythonw.exe"; Parameters: "-m socrtl.apps.winlaunch"; WorkingDir: "{{userdocs}}"; IconFilename: "{{app}}\socbuilder.ico"; Comment: "Open the last project (or drop a project.yaml on this icon)"
-Name: "{{autodesktop}}\SoC Builder"; Filename: "{{app}}\python\pythonw.exe"; Parameters: "-m socrtl.apps.winlaunch"; WorkingDir: "{{userdocs}}"; IconFilename: "{{app}}\socbuilder.ico"; Comment: "Open the last project (or drop a project.yaml on this icon)"; Tasks: desktopicon
+Name: "{{autoprograms}}\SoC Builder"; Filename: "{{app}}\python\pythonw.exe"; Parameters: "-m socrtl.apps.winlaunch"; WorkingDir: "{{userdocs}}"; IconFilename: "{{app}}\socbuilder.ico"; Comment: "SoC Builder (drop a project.yaml on this icon to open it)"
+Name: "{{autodesktop}}\SoC Builder"; Filename: "{{app}}\python\pythonw.exe"; Parameters: "-m socrtl.apps.winlaunch"; WorkingDir: "{{userdocs}}"; IconFilename: "{{app}}\socbuilder.ico"; Comment: "SoC Builder (drop a project.yaml on this icon to open it)"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{{olddata}};{{app}}\bin"; Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{{app}}\bin'))

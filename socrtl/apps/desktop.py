@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Any
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -132,9 +133,12 @@ def app_browser() -> str | None:
     return next((c for c in cands if Path(c).is_file()), None)
 
 
-def compile_into(project: Path, db: Path, say=print, progress=None) -> str:
-    """Compile ``project`` into ``db``. ``progress`` (optional) gets one line per compile stage. The project is loaded
+def compile_into(project: Path, db: Path, say=print, progress=None, force: bool = False, log=None) -> str:
+    """Compile ``project`` into ``db``. ``progress`` (optional) gets one line per compile stage; ``log`` (a
+    :class:`CompileLog`) gets the whole compile log (header, design files, diagnostics, summary). The project is loaded
     BEFORE the database is touched, so a bad project.yaml / filelist never leaves an empty database behind."""
+    import time as _t
+
     from socrtl.model.persistence import SnapshotStore
     from socrtl.services.compilation_service import CompilationManager
     from socrtl.services.project_service import load_project
@@ -142,18 +146,152 @@ def compile_into(project: Path, db: Path, say=print, progress=None) -> str:
     say(f"compiling {project} ...")
     from socrtl.services import snapshot_service as SS
 
-    if progress:
-        progress(f"loading {project} ...")
-    resolved = load_project(project)
+    step = log.progress if log is not None else (progress or (lambda m: say(m)))
+    step(f"loading {project} ...")
+    t0 = _t.monotonic()
+    try:
+        resolved = load_project(project)
+    except BaseException as exc:
+        if log is not None:
+            log.header(project)
+            log.finish(error=f"{type(exc).__name__}: {exc}")
+        raise
+    t_load = _t.monotonic() - t0
+    if log is not None:
+        log.header(project, resolved)
+    step(f"loaded in {t_load:.1f}s")
     db.parent.mkdir(parents=True, exist_ok=True)
-    with SnapshotStore(db) as st:
-        prev = st.latest_snapshot_id()
-        out = CompilationManager(st).compile_project(resolved, progress=progress)
-        SS.after_compile(st, prev, out.model.snapshot_id, checkpoint=True)   # opening / rebuilding = a build
+    try:
+        with SnapshotStore(db) as st:
+            prev = st.latest_snapshot_id()
+            out = CompilationManager(st).compile_project(resolved, progress=step, force=force)
+            if out.created or out.model.snapshot_id != prev:
+                SS.after_compile(st, prev, out.model.snapshot_id, checkpoint=True)   # opening / rebuilding = a build
+    except BaseException as exc:
+        if log is not None:
+            log.finish(error=f"{type(exc).__name__}: {exc}")
+        raise
+    if log is not None:
+        from dataclasses import replace
+
+        log.finish(replace(out, timings=(("load the project (filelists)", t_load), *out.timings)), database=db)
     m = out.model
     say(f"snapshot {m.snapshot_id}: {len(m.instances)} instances, {m.error_count} compile error(s), "
         f"{len(m.check_findings)} finding(s)")
     return m.snapshot_id
+
+
+def activity(root: Path | None, text: str) -> Path | None:
+    """One line in the project's activity log ``<project folder>/logs/socbuilder.log``: projects opened, compiles (and
+    their log files), black boxes added, change sets applied / reverted, builds, exports. Best effort; returns the log."""
+    if root is None:
+        return None
+    from datetime import datetime
+
+    f = Path(root) / "logs" / "socbuilder.log"
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {text}\n")
+        return f
+    except OSError:
+        return None
+
+
+BB_BEGIN = "# >>> blackbox: written by SoC Builder after you confirmed (File > Open Project); edit freely"
+BB_END = "# <<< blackbox"
+
+
+def add_blackboxes(project: Path, modules: list[str], missing_files: list[str]) -> dict[str, Any]:
+    """Add ``modules`` (undefined modules) and ``missing_files`` (absolute paths) to project.yaml ``blackbox:``, in a block
+    between marker comments at the end of the file (the rest of the file, comments included, is untouched). A
+    ``blackbox:`` section the user wrote is not rewritten: ValueError says what to add there."""
+    import yaml
+
+    from socrtl.services.project_service import validate_manifest
+
+    text = project.read_text(encoding="utf-8")
+    data = yaml.safe_load(text) or {}
+    cur = data.get("blackbox") or {}
+    if "blackbox" in data and BB_BEGIN not in text:
+        raise ValueError("project.yaml already has a 'blackbox:' section: add these there yourself:\n"
+                         + "".join(f"  modules: {m}\n" for m in modules) + "".join(f"  missing_files: {f}\n" for f in missing_files))
+    root = project.parent.resolve()
+
+    def rel(p: str) -> str:
+        q = Path(p)
+        try:
+            return q.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return q.as_posix()
+
+    mods = list(dict.fromkeys([*cur.get("modules", []), *modules]))
+    files = list(dict.fromkeys([*cur.get("missing_files", []), *(rel(f) for f in missing_files)]))
+    lines = [BB_BEGIN, "blackbox:"]
+    if mods:
+        lines += ["  modules:          # instantiated but undefined: black boxes (ports from their instantiations)",
+                  *(f"    - {json.dumps(m)}" for m in mods)]
+    if files:
+        lines += ["  missing_files:    # listed but not on disk: skipped", *(f"    - {json.dumps(f)}" for f in files)]
+    block = "\n".join([*lines, BB_END]) + "\n"
+    if BB_BEGIN in text:
+        a = text.index(BB_BEGIN)
+        b = text.index(BB_END, a) + len(BB_END)
+        new = text[:a] + block.rstrip("\n") + text[b:]
+    else:
+        new = text.rstrip("\n") + "\n\n" + block
+    problems = validate_manifest(yaml.safe_load(new))
+    if problems:
+        raise ValueError("the black-box entries would make project.yaml invalid: " + "; ".join(problems))
+    project.write_text(new, encoding="utf-8")
+    added = [*(f"module {m}" for m in modules if m not in cur.get("modules", [])),
+             *(f"missing file {rel(f)}" for f in missing_files)]
+    activity(project.parent, f"black boxes added to {project.name} (you confirmed): " + ", ".join(added))
+    return {"project": str(project), "modules": mods, "missing_files": files}
+
+
+def blackbox_candidates(db: Path) -> dict[str, Any] | None:
+    """The latest snapshot failed ONLY because modules are undefined: which, and where they are instantiated (the GUI
+    then offers to black-box them). None otherwise."""
+    import re
+
+    from socrtl.model.persistence import SnapshotStore
+    from socrtl.model.schema import Severity
+
+    with SnapshotStore(db) as st:
+        sid = st.latest_snapshot_id()
+        if sid is None:
+            return None
+        m = st.load(sid)
+    errors = [d for d in m.diagnostics if d.severity in (Severity.ERROR, Severity.FATAL)]
+    if not errors or any("UnknownModule" not in d.code for d in errors):
+        return None
+    regions = {r.id: r for r in m.regions}
+    files = {f.id: f for f in m.files}
+    mods: dict[str, list[str]] = {}
+    for d in errors:
+        hit = re.search(r"unknown module '([^']+)'", d.message)
+        if not hit:
+            return None
+        r = regions.get(d.region_id) if d.region_id else None
+        where = f"{files[r.file_id].rel_path}:{r.start_line}" if r is not None and r.file_id in files else (d.location_text or "")
+        mods.setdefault(hit.group(1), []).append(where)
+    return {"modules": [{"name": n, "used_at": w} for n, w in sorted(mods.items())], "missing_files": []}
+
+
+def check_inputs(project: Path, db: Path):
+    """Did the design change since the latest snapshot in ``db``? (:class:`InputCheck`; exact, without compiling.)"""
+    from socrtl.model.persistence import SnapshotStore
+    from socrtl.services.compilation_service import CompilationManager
+    from socrtl.services.compilation_service.inputs import InputCheck
+    from socrtl.services.project_service import ProjectError, load_project
+
+    try:
+        resolved = load_project(project)
+    except ProjectError as exc:
+        return InputCheck(False, f"the project does not load now: {exc}")
+    with SnapshotStore(db) as st:
+        return CompilationManager(st).check_inputs(resolved)
 
 
 def needs_rebuild(db: Path) -> bool:
@@ -190,21 +328,47 @@ def wait_idle(th: threading.Thread, last_seen: list[float], idle_s: float, step:
         th.join(step)
 
 
-def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = False, window: bool = True,
+def bundled_demo() -> Path | None:
+    """The demo design shipped with the installed app (``<app>/demo/showcase_soc/project.yaml``), if there is one;
+    ``SOCBUILDER_DEMO`` (a project.yaml) names another one (a source install, tests)."""
+    env = os.environ.get("SOCBUILDER_DEMO")
+    p = Path(env) if env else Path(sys.prefix).parent / "demo" / "showcase_soc" / "project.yaml"
+    return p if p.is_file() else None
+
+
+def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: bool = False, window: bool = True,
             say=print, port: int | None = None, exit_on_stdin_close: bool = False) -> int:
+    """Serve the app and open its window.
+
+    * no ``project``: the window starts with NO project (a welcome page: File > Open Project, the built-in demo, recent ones).
+    * a ``project`` with a window: the window opens at once and opens it through File > Open Project: compiled when needed
+      (first open, ``rebuild``, built by older code) with progress and a log file, a failure leaves the window usable; a
+      design changed since its last build offers *Rebuild now* / *Open as is*.
+    * a ``project`` without a window (``--no-window``, e.g. File > Connect to Server): compiled before serving when any
+      input changed (an unchanged design is not compiled again).
+    """
+    import urllib.parse
+
     import uvicorn
 
     from socrtl.apps.api import create_app
 
-    project = project.resolve()
-    home = project_dir(project)
-    db = home / "design.db"
-    if rebuild or not db.is_file():
-        compile_into(project, db, say)
-    elif needs_rebuild(db):
-        say("SoC Builder was updated since this design was last built: rebuilding so the results are current")
-        compile_into(project, db, say)
-    remember(project)
+    db: Path | None = None
+    open_q = ""
+    if project is not None:
+        project = project.resolve()
+        home = project_dir(project)
+        db = home / "design.db"
+        if window:
+            open_q = "?" + urllib.parse.urlencode({"open": str(project), **({"rebuild": "1"} if rebuild else {})})
+            project, db = None, None
+        else:
+            if db.is_file() and not rebuild and needs_rebuild(db):
+                say("SoC Builder was updated since this design was last built: rebuilding so the results are current")
+            compile_into(project, db, say, force=rebuild)   # skipped when no input changed (and not --rebuild)
+            remember(project)
+    if project is None:
+        home = app_home()
     if port:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
@@ -213,7 +377,7 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
     else:
         port = free_port()
     url = f"http://127.0.0.1:{port}/"
-    api = create_app(db, project, home / "changes", catalogs or None, app_mode=True)
+    api = create_app(db, project, home / "changes" if project else None, catalogs or None, app_mode=True)
     last_seen = [time.time()]
 
     @api.middleware("http")
@@ -228,7 +392,7 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
         say("the server did not start")
         server.should_exit = True
         return 4
-    say(f"SoC Builder: {url}   project {project}   database {db}")
+    say(f"SoC Builder: {url}   " + (f"project {project}   database {db}" if project else "no project open"))
     if exit_on_stdin_close:
         # started by File > Connect to Server through ssh: when the SSH session ends (window closed, network gone), stdin
         # reaches EOF and this server stops - it never lingers on the server
@@ -245,7 +409,7 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
         if browser:
             # its own profile: the window is a separate process that lives exactly as long as the app window
             t0 = time.time()
-            proc = subprocess.Popen([browser, f"--app={url}", f"--user-data-dir={home / 'window'}", "--no-first-run",
+            proc = subprocess.Popen([browser, f"--app={url}{open_q}", f"--user-data-dir={home / 'window'}", "--no-first-run",
                                      "--no-default-browser-check", "--window-size=1600,950"])
             proc.wait()
             if time.time() - t0 < HANDOFF_S:  # handed over to an already running window of this profile: keep serving
@@ -254,7 +418,7 @@ def run_app(project: Path, catalogs: list[Path] | None = None, rebuild: bool = F
                 wait_idle(th, last_seen, IDLE_S)
         else:
             if window:
-                webbrowser.open(url)
+                webbrowser.open(url + open_q)
             say("press Ctrl+C to stop")
             th.join()
     except KeyboardInterrupt:

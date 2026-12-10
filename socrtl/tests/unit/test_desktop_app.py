@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,7 +42,13 @@ def test_app_compiles_serves_and_stops_with_the_window(home, monkeypatch):
         def __init__(self, args):
             seen["args"] = args
             url = next(a for a in args if a.startswith("--app=")).split("=", 1)[1]
-            seen["summary"] = json.loads(urllib.request.urlopen(url + "api/summary", timeout=10).read())
+            seen["url"] = url
+            base = url.split("?", 1)[0]
+            seen["state"] = json.loads(urllib.request.urlopen(base + "api/app/state", timeout=10).read())
+            try:
+                seen["summary"] = json.loads(urllib.request.urlopen(base + "api/summary", timeout=10).read())
+            except urllib.error.HTTPError as exc:
+                seen["summary"] = exc.code
 
         def wait(self):
             return 0
@@ -50,19 +57,28 @@ def test_app_compiles_serves_and_stops_with_the_window(home, monkeypatch):
     monkeypatch.setattr(desktop.subprocess, "Popen", FakeWindow)
     monkeypatch.setattr(desktop, "HANDOFF_S", 0)
     lines = []
+    assert desktop.run_app(None, say=lines.append) == 0                     # no project: the window starts empty
+    assert seen["summary"] == 409 and seen["state"]["current"] is None and "?" not in seen["url"]
+    assert seen["args"][0] == "fake-edge" and any(a.startswith("--user-data-dir=") for a in seen["args"])
+
+    # a project that needs compiling: the window opens at once and compiles it through File > Open Project (progress)
     assert desktop.run_app(home, say=lines.append) == 0
-    assert seen["summary"]["project"] == "soc_v1" and seen["args"][0] == "fake-edge"
-    assert any(a.startswith("--user-data-dir=") for a in seen["args"])
     db = desktop.project_dir(home) / "design.db"
-    assert db.is_file() and any("compiling" in x for x in lines)
-    lines.clear()
-    assert desktop.run_app(home, say=lines.append) == 0                     # second start: no recompile
+    assert not db.exists() and seen["summary"] == 409 and "?open=" in seen["url"] and "soc_v1" in seen["url"]
     assert not any("compiling" in x for x in lines)
-    assert desktop.last_project() == home.resolve()
+
+    # with a database too: the window opens it through the dialog (which checks it for changes)
+    desktop.compile_into(home, db, say=lines.append)
+    lines.clear()
+    assert desktop.run_app(home, say=lines.append) == 0
+    assert seen["summary"] == 409 and "?open=" in seen["url"] and not any("compiling" in x for x in lines)
+    # compiling into it again with no change: skipped (what --no-window / Connect to Server does at each start)
+    desktop.compile_into(home, db, say=lines.append)
+    assert any("compile skipped" in x for x in lines)
 
 
-def test_cli_app_needs_a_project(home):
-    r = CliRunner().invoke(cli, ["app"])
+def test_cli_app_without_a_window_needs_a_project(home):
+    r = CliRunner().invoke(cli, ["app", "--no-window"])
     assert r.exit_code == 2 and "no project" in r.output
     r = CliRunner().invoke(cli, ["app", "nope/project.yaml"])
     assert r.exit_code == 2 and "not found" in r.output
@@ -119,6 +135,16 @@ def test_app_open_shows_compile_progress_and_writes_a_log(home, tmp_path):
     c = TestClient(create_app(desktop.project_dir(home) / "design.db", home, app_mode=True))
     assert c.get("/api/app/progress").json()["running"] is False
 
+    r = c.post("/api/app/open", json={"project": str(home), "rebuild": True})   # nothing changed: up to date, skipped
+    assert r.status_code == 200 and r.json()["compiled"] and r.json()["stale"] is None
+    assert "compile skipped" in "\n".join(c.get("/api/app/progress").json()["lines"])
+
+    # an edited file: opening reports it (the GUI offers Rebuild now / Open as is); Rebuild compiles it
+    rtl = sorted((home.parent / "rtl").glob("*.sv"))[0]
+    rtl.write_text(rtl.read_text(encoding="utf-8") + "\n// edited\n", encoding="utf-8")
+    r = c.post("/api/app/open", json={"project": str(home)})
+    st = r.json()["stale"]
+    assert r.status_code == 200 and not r.json()["compiled"] and st["changed_count"] == 1 and rtl.name in st["changed"][0]
     r = c.post("/api/app/open", json={"project": str(home), "rebuild": True})
     assert r.status_code == 200 and r.json()["compiled"]
     p = c.get("/api/app/progress").json()
