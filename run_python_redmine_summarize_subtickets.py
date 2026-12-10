@@ -99,8 +99,9 @@ def parse_arguments():
     argparser.add_argument('--3ds_dump', dest='ds3_dump', type=str, default='no',
                            help='yes = print the key names (and short values, never the content) of the first 3DS answers in the log, to see which facts (who / when modified) 3DS gives for the change tracking')
     argparser.add_argument('--3ds_reopen', dest='ds3_reopen', type=str, default='yes',
-                           help='yes (default) = a 3DS requirement / comment whose CONTENT changed in this run: every closed ticket of it is set to Feedback, with a journal note listing '
-                                'the content changes (made with the Redmine account of this script; title / revision / maturity / move changes never reopen); no = never change a ticket')
+                           help='yes (default) = a 3DS requirement / comment whose CONTENT changed in this run: every open or closed ticket of it gets a journal note listing the content '
+                                'changes, a closed one is also set to Feedback; ended tickets (aborted / stopped / suspended ...) are not touched (made with the Redmine account '
+                                'of this script; title / revision / maturity / move changes post nothing); no = never change a ticket')
     argparser.add_argument('--3ds_verify', dest='ds3_verify', type=str, default='yes',
                            help='certificate check of the 3DS server: yes (default; the CA list of Python, or the file named by REQUESTS_CA_BUNDLE), the PATH of a PEM file with the Renesas CA '
                                 '(recommended on Linux), no = no check (for a first test only: the password is sent over that connection)')
@@ -7854,8 +7855,9 @@ def _ds3_stat_html(i):
     return '<span class="sb sb-%s%s" title="%s">%s%s</span>' % (i.get('state', 'open'), ' sb-od' if od else '', html_escape(i.get('state', '')), html_escape(i.get('status', '') or '?'), od)
 
 def _ds3_reopen(new_entries):
-    """--3ds_reopen yes (default): a requirement / comment whose CONTENT changed in THIS run -> EVERY closed ticket of the item is set to Feedback, in ONE update per
-    ticket that also posts a journal note listing the content changes (made with the Redmine account of this script). Only a content change counts: a change of
+    """--3ds_reopen yes (default): a requirement / comment whose CONTENT changed in THIS run -> EVERY open or closed ticket of the item gets a journal note listing
+    the content changes; a closed ticket is also set to Feedback in the same update; an ended ticket (aborted, stopped, suspended ...) is not touched (made with the
+    Redmine account of this script; a change already put in a ticket is never posted again). Only a content change counts: a change of
     title / name / type / revision / maturity / place, an added or removed item never reopens a ticket. Chapters have no ticket. The changes are then marked as "in the ticket"."""
     if not new_entries or str(args.ds3_reopen).strip().lower() in ('no', 'n', 'false', '0'):
         return
@@ -7873,13 +7875,16 @@ def _ds3_reopen(new_entries):
     try:
         sts = requests.get(f'{base}/issue_statuses.json', auth=auth, verify=False, timeout=60).json().get('issue_statuses', [])
     except Exception as e:
-        print(f'--> WARNING: 3DS: the Redmine statuses could not be read ({e}): no ticket is set to Feedback')
+        print(f'--> WARNING: 3DS: the Redmine statuses could not be read ({e}): no ticket is changed')
         return
     closed = {s.get('id') for s in sts if s.get('is_closed')}
     fb = next((s.get('id') for s in sts if str(s.get('name', '')).strip().lower() == 'feedback'), None)
     if fb is None:
-        print('--> WARNING: 3DS: Redmine has no status "Feedback": no ticket is set to Feedback')
-        return
+        print('--> WARNING: 3DS: Redmine has no status "Feedback": the closed tickets stay closed (open tickets still get the note)')
+    done = {}                                                     # ticket -> the change keys already in it (a note of the dashboard / of a person): never posted twice
+    for x in links:
+        if x.get('tid') and x.get('src') != 'none':
+            done.setdefault(str(x['tid']), set()).update(x.get('noted') or [])
     noted = {}
     stat = {}                                                     # ticket -> its status now
     for tks, es in by_item.values():
@@ -7894,28 +7899,42 @@ def _ds3_reopen(new_entries):
                 except Exception as e:
                     stat[tid] = None
                     print(f'--> WARNING: 3DS: ticket #{tid}: {e}')
-    per_tid = {}                                                  # closed ticket -> the content changes of its item(s): EVERY closed ticket of the item is reopened
+    per_tid = {}                                                  # ticket -> the content changes of its item(s) not in it yet; open AND closed tickets, never ended ones
     for tks, es in by_item.values():
         for t in tks:
-            s = stat.get(str(t['tid']))
-            if s is not None and _ds3_state(s.get('name'), s.get('id'), closed) == 'closed':      # open / ended (aborted, stopped, suspended ...) / unreadable: not touched
-                lst = per_tid.setdefault(str(t['tid']), [])
-                for x in es:
-                    if x not in lst:                              # a ticket shared by two items gets each change once
-                        lst.append(x)
+            tid, s = str(t['tid']), stat.get(str(t['tid']))
+            if s is None or _ds3_state(s.get('name'), s.get('id'), closed) == 'ended':      # ended (aborted, stopped, suspended ...) / unreadable: not touched, no note
+                continue
+            lst = per_tid.setdefault(tid, [])
+            for x in es:
+                if x not in lst and _ds3_ckey(x) not in done.get(tid, ()):      # a ticket shared by two items gets each change once
+                    lst.append(x)
     for tid, es in per_tid.items():
+        if not es:
+            continue
         st = stat[tid]
+        reopen = _ds3_state(st.get('name'), st.get('id'), closed) == 'closed'
+        if reopen and fb is None:
+            continue
         try:
-            lines = [f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {st.get("name", "closed")} to Feedback.*', '']
+            if reopen:
+                lines = [f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {st.get("name", "closed")} to Feedback.*', '']
+            else:
+                lines = ['*The content of the 3DS requirement of this ticket changed (the status is not changed):*', '']
             for e in es:
                 lines.append(f"* {e['d']} {e['k']}: {e.get('what', '')} ({e.get('name', '')} {e.get('title', '')}, {e.get('spec', '')})")
-            # ONE update: the new status AND the note (one journal entry in the history of the ticket: who, why, which change)
-            p = requests.put(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60, json={'issue': {'status_id': fb, 'notes': '\n'.join(lines)}})
+            # ONE update per ticket: the note (one journal entry: who, why, which change) and, for a closed ticket, the new status in the same entry
+            body = {'notes': '\n'.join(lines)}
+            if reopen:
+                body['status_id'] = fb
+            p = requests.put(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60, json={'issue': body})
             if p.status_code in (200, 204):
-                print(f'### 3DS: ticket #{tid} was {st.get("name")}, set to Feedback with a note ({len(es)} content changes of its 3DS item) ###')
+                print(f'### 3DS: ticket #{tid} ' + (f'was {st.get("name")}, set to Feedback with a note' if reopen else f'({st.get("name")}): note added') +
+                      f' ({len(es)} content changes of its 3DS item) ###')
                 noted.setdefault(tid, []).extend(_ds3_ckey(e) for e in es)
             else:
-                print(f'--> WARNING: 3DS: ticket #{tid} could not be set to Feedback (HTTP {p.status_code}: {p.text[:200]}); the workflow of the tracker may not allow it for {username}')
+                print(f'--> WARNING: 3DS: ticket #{tid} ' + ('could not be set to Feedback' if reopen else 'did not take the note') +
+                      f' (HTTP {p.status_code}: {p.text[:200]})' + (f'; the workflow of the tracker may not allow it for {username}' if reopen else ''))
         except Exception as e:
             print(f'--> WARNING: 3DS: ticket #{tid}: {e}')
     if noted:                                                     # mark the changes as "in the ticket" (the file is shared with the dashboard server: read again just before writing)
@@ -8245,7 +8264,7 @@ function tkAll(){if(!DT||TKC<0)return;
     if(ECC>=0)DT.cell(ix,ECC).data(ch?NA:esc(tkEcrTxt(it)));
     if(STC>=0)DT.cell(ix,STC).data(tkStatHtml(it));
     if(TXT[ix]){TXT[ix][TKC]=tkTkTxt(it);if(ECC>=0)TXT[ix][ECC]=tkEcrTxt(it);if(STC>=0)TXT[ix][STC]=tkStatTxt(it)}});
-  DT.draw(false)}
+  DT.draw(false);if(TKON)tkChart()}      /* live statuses: the chart follows (it is first drawn by initCharts) */
 function tkReload(done){
   fetch('/api/ds3/tickets',{headers:{'X-Requested-By':'dashboard'}}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()})
    .then(function(j){TK=j.links||[];if(j.status)ST=j.status;if(j.base)RMB=j.base;LIVE=true;document.body.classList.add('tklive');tkAll();if(done)done()})
@@ -8401,6 +8420,9 @@ function tkInit(){
   [].forEach.call(document.querySelectorAll('#chg thead tr:first-child th'),function(h,k){var t=h.textContent.trim();if(t==='Ticket')TKC=k;else if(t==='ECR#')ECC=k;else if(t==='Status')STC=k});
   jQuery('#chg tbody').on('click','tr',function(e){if(jQuery(e.target).closest('a,button,input,select,textarea').length||!this.dataset||this.dataset.ik===undefined)return;tkOpen(this,jQuery(e.target).closest('.tkadd').length?'link':'')});
   document.getElementById('tkpx').onclick=tkClose;
+  jQuery.fn.dataTable.ext.search.push(function(st,d,ix){if(!TKF||!st.nTable||st.nTable.id!=='chg')return true;var tr=st.aoData[ix]&&st.aoData[ix].nTr;return !!tr&&tkCats(tkIt(tr)).indexOf(TKF)>=0});
+  var fc=document.getElementById('fclr'),fc0=fc.onclick;fc.onclick=function(ev){TKF='';tkFl();if(fc0)fc0.call(this,ev)};
+  document.addEventListener('click',function(e){if(e.target&&e.target.id==='tkfx'){e.preventDefault();TKF='';tkFl();DT.draw()}});tkFl();
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&TKR&&!tkDP())tkClose()});      /* Esc closes the shared edit panel first (it is above), then this one */
   var dp=document.getElementById('detailPanel');
   if(dp&&window.MutationObserver)new MutationObserver(function(){var o=dp.classList.contains('open');if(dp._o&&!o)tkReload(function(){if(TKR)tkOpen(TKR)});dp._o=o})      /* edited: read the status / due date again */
@@ -8441,9 +8463,27 @@ function stack(root,id,data,cat,cats,rot){
   cats.forEach(function(k){var s=ch.series.push(am5xy.ColumnSeries.new(root,{name:k[0],xAxis:xa,yAxis:ya,valueYField:k[0],categoryXField:cat,stacked:true,fill:am5.color(k[1]),stroke:am5.color(k[1])}));
     s.columns.template.setAll({tooltipText:'{name} - {categoryX}: {valueY}',width:am5.percent(72)});s.data.setAll(data)});
   ch.set('cursor',am5xy.XYCursor.new(root,{}));var lg=ch.children.push(am5.Legend.new(root,{centerX:am5.p50,x:am5.p50}));lg.data.setAll(ch.series.values);
+  return ch;
 }
+/* ---- chart "Tickets of the requirements": per specification, the tickets of its requirements by state + the requirements without ticket; click = filter the table ---- */
+var TKCAT=[['Open','#3b82f6'],['Overdue','#e11d48'],['Closed','#10b981'],['Ended','#94a3b8'],['Status unknown','#cbd5e1'],['No ticket','#f59e0b']],TKF='',TKRT=null,TKON=false;
+function tkCats(it){if(it.ik==='chap')return [];var tks=tkTks(it);      /* chapters: none; a removed requirement without ticket needs none */
+  if(!tks.length)return it.ch[0].k==='Removed'?[]:['No ticket'];
+  return tks.map(function(l){var i=tkSI(l.tid);return !i?'Status unknown':i.overdue?'Overdue':i.state==='closed'?'Closed':i.state==='ended'?'Ended':'Open'})}
+function tkChart(){var e=document.getElementById('tkch');if(!e||!window.am5||!window.am5xy)return;TKON=true;
+  var by={};ITEMS.forEach(function(it){tkCats(it).forEach(function(c){var h=by[it.spec]||(by[it.spec]={h:it.spec});h[c]=(h[c]||0)+1})});
+  var data=Object.keys(by).sort().map(function(k){var h=by[k];TKCAT.forEach(function(c){h[c[0]]=h[c[0]]||0});return h});
+  if(TKRT){TKRT.dispose();TKRT=null}
+  if(!data.length){e.innerHTML='<div class="nochart">No requirement has a ticket or needs one.</div>';return}
+  e.innerHTML='';var r=am5.Root.new('tkch');if(r._logo)r._logo.dispose();r.setThemes([am5themes_Animated.new(r)]);TKRT=r;
+  var used=TKCAT.filter(function(c){return data.some(function(h){return h[c[0]]})});
+  var ch=stack(r,'tkch',data,'h',used,data.length>4?-30:0);
+  ch.series.each(function(s){s.columns.template.set('cursorOverStyle','pointer');s.columns.template.events.on('click',function(ev){tkFilt(ev.target.dataItem.dataContext.h,s.get('name'))})})}
+function tkFl(){var l=document.getElementById('tkfl');if(l)l.innerHTML=TKF?'filter: <b>'+esc(TKF)+'</b> <a href="#" id="tkfx">&times; clear</a>':'(click a bar part to filter the table)'}
+function tkFilt(h,c){TKF=c||'';tkFl();if(HS>=0){SEL[HS]={v:{},n:0};if(h)SEL[HS].v[h]=1;msApply(HS)}else DT.draw();
+  window.scrollTo({top:document.getElementById('chg').getBoundingClientRect().top+window.pageYOffset-60,behavior:'smooth'})}
 function initCharts(){
-  if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp'].forEach(function(p){var e=document.getElementById(p);if(e)e.innerHTML='<div class="nochart">amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.</div>'});return}
+  if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkch'].forEach(function(p){var e=document.getElementById(p);if(e)e.innerHTML='<div class="nochart">amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.</div>'});return}
   var col=function(n){return am5.color(n)};
   var r1=am5.Root.new('pie');if(r1._logo)r1._logo.dispose();r1.setThemes([am5themes_Animated.new(r1)]);
   var pie=r1.container.children.push(am5percent.PieChart.new(r1,{innerRadius:am5.percent(58),layout:r1.verticalLayout}));
@@ -8454,6 +8494,7 @@ function initCharts(){
   CH.pie.forEach(function(p){if(typeof p.fill==='number')p.fill=col(p.fill)});ps.data.setAll(CH.pie);var lg1=pie.children.push(am5.Legend.new(r1,{centerX:am5.p50,x:am5.p50,marginTop:6}));lg1.labels.template.setAll({fontSize:11});lg1.data.setAll(ps.dataItems);
   var r2=am5.Root.new('wk');if(r2._logo)r2._logo.dispose();r2.setThemes([am5themes_Animated.new(r2)]);stack(r2,'wk',CH.weeks,'w',CH.cats,0);
   var r3=am5.Root.new('sp');if(r3._logo)r3._logo.dispose();r3.setThemes([am5themes_Animated.new(r3)]);stack(r3,'sp',CH.spec,'h',CH.cats,-30);
+  tkChart();
 }
 if(window.jQuery&&jQuery.fn&&jQuery.fn.dataTable)initTable();
 if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('load',initCharts);
@@ -8478,12 +8519,15 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
             'Revision / Maturity / Who come from the 3DS answer when it gives them). ONE row per 3DS item (its last change); click a row for its full change history and its Redmine tickets '
             '(one ticket per ECR#: create / link one more, add the changes as a note). An item whose id changed but whose name or title stayed keeps its history and tickets; '
-            'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement sets its closed tickets to Feedback, with a note (at the run of the script). '
+            'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement adds a note to its open and closed tickets and sets the closed ones to Feedback (at the run of the script; ended tickets are not touched). '
             'Status: blue = open (red = open and past its due date: overdue), green = closed, grey = ended (Aborted / Stopped / Suspended: never overdue, never reopened); '
             'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             '<div class="charts"><div class="chart-card"><h3>Kind of change <small>(click a slice to filter)</small></h3><div class="chart" id="pie"></div></div>'
             '<div class="chart-card"><h3>Changes per week</h3><div class="chart" id="wk"></div></div>'
             '<div class="chart-card"><h3>Changes per specification</h3><div class="chart" id="sp"></div></div></div>'
+            '<div class="chart-card" style="margin:0 0 12px"><h3>Tickets of the requirements, per specification <small id="tkfl"></small></h3>'
+            '<div class="meta" style="margin:0 0 4px">each ticket of a requirement by its state (overdue = open and past its due date; ended = aborted / stopped / suspended ...), '
+            'plus the requirements that have no ticket; a ticket linked to two requirements counts twice; chapters are not counted</div><div class="chart" id="tkch"></div></div>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
             '<div id="msg"><input class="mss" placeholder="Search values..."><div class="msa"><a href="#" class="msall">Select all</a><a href="#" class="msnone">Clear</a></div><div class="msl"></div><div class="msfoot" style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button type="button" class="mscn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 12px;font-weight:700;cursor:pointer">Cancel</button><button type="button" class="msok" style="border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;padding:4px 14px;font-weight:700;cursor:pointer">OK</button></div></div>'
             '<div id="tkp" aria-hidden="true"><div id="tkph"><h3 id="tkpt"></h3><a id="tkpl" href="#" target="_blank">Open in Redmine &#8599;</a><button type="button" id="tkpx" title="Close (Esc)">&times;</button></div><div id="tkpb"></div></div>'
