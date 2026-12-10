@@ -1642,9 +1642,9 @@ def ip_release_create(req, creds):
                  'assignee_id': issue.get('assigned_to_id'), 'watchers': len(issue.get('watcher_user_ids') or [])}
 
 
-# ---- 3DS change page (output/3DS_Changes.html): ONE Redmine ticket per 3DS item (requirement / chapter / comment) ----
-DS3_TICKETS_FILE = 'ds3_tickets.json'      # {"links": {"<object id>|<item id>": {oid, id, ids, name, title, spec, tid, subject, src: dashboard|manual, by, at, noted: [change keys]}}}; shared
-_ds3_lock = threading.Lock()
+# ---- 3DS change page (output/3DS_Changes.html): the Redmine tickets of a 3DS item (requirement / comment; one ticket per ECR#, so an item can have several) ----
+DS3_TICKETS_FILE = 'ds3_tickets.json'      # {"links": {"<object id>|<item id>|<ticket>": {oid, id, ids, name, title, spec, tid, ecr, subject, src: dashboard|manual|none, by, at, noted: [change keys]}}}
+_ds3_lock = threading.Lock()                # src "none" = a "not this ticket" marker of one item (the ticket came by name / title from another item); shared by everyone
 
 
 def ds3_load():
@@ -1665,21 +1665,52 @@ def _ds3_norm(s):
     return re.sub(r'\s+', ' ', str(s or '')).strip().lower()
 
 
-def ds3_find(links, oid, iid, name, title):
-    """The ticket link of a 3DS item, always inside the same specification: 1) the same item id (or an id the ticket was used for before) 2) the same name (the id shown
-    in 3DS) 3) the same title: an item whose id changed but whose title stayed keeps its ticket. The same rule is used by the page (ds3Find)."""
-    oid, iid = str(oid), str(iid)
-    same = [x for x in links.values() if str(x.get('oid')) == oid]
-    for x in same:
-        if str(x.get('id')) == iid or iid in [str(i) for i in (x.get('ids') or [])]:
-            return x
-    for key, val in (('name', name), ('title', title)):
-        v = _ds3_norm(val)
-        if v:
-            hits = [x for x in same if x.get('tid') and _ds3_norm(x.get(key)) == v]      # a "no ticket" marker counts for its own item id only
-            if hits:
-                return sorted(hits, key=lambda x: str(x.get('at', '')))[-1]      # the newest link when several fit
-    return None
+def _ds3_ecr(v):
+    """1 / ecr1 / ECR#0001 -> ECR0001 (as the page does)."""
+    v = re.sub(r'^ECR[#_\s-]*', '', str(v or '').strip().upper())
+    return ('ECR' + (v.zfill(4) if v.isdigit() else v)) if v else ''
+
+
+def _ds3_ecr_of(subject):
+    m = re.search(r'\[\s*(ECR[^\]]*)\]', str(subject or ''), re.I)
+    return _ds3_ecr(m.group(1)) if m else ''
+
+
+def _ds3_has_id(x, ids):
+    return str(x.get('id')) in ids or any(str(i) in ids for i in (x.get('ids') or []))
+
+
+def _ds3_key_of(links, x):
+    return next((k for k, v in links.items() if v is x), None)
+
+
+def ds3_find(links, oid, ids, name, title):
+    """The tickets of a 3DS item (a list, newest last), always inside the same specification: the links with 1) one of the ids of the item (or an id the ticket was
+    used for before), else 2) the same name (the Name column = the requirement id), else 3) the same title. So an item whose id changed but whose name / title stayed
+    keeps its tickets. "Not this ticket" markers of the item leave a ticket out. The same rule is used by the page (tkFindIt) and the summary script (_ds3_tk_find)."""
+    ids = [str(i) for i in (ids if isinstance(ids, (list, tuple, set)) else [ids])]
+    same = [x for x in links.values() if str(x.get('oid')) == str(oid)]
+    marks = [x for x in same if x.get('src') == 'none' and _ds3_has_id(x, ids)]
+    excl_all = any(not x.get('tid') for x in marks)                           # an older "no ticket" marker: no ticket by name / title
+    excl = {str(x.get('tid')) for x in marks if x.get('tid')}
+    real = [x for x in same if x.get('tid') and x.get('src') != 'none' and str(x.get('tid')) not in excl]
+    res = [x for x in real if _ds3_has_id(x, ids)]
+    if not res and not excl_all:
+        for key, val in (('name', name), ('title', title)):
+            v = _ds3_norm(val)
+            res = [x for x in real if v and _ds3_norm(x.get(key)) == v]
+            if res:
+                break
+    out = {}
+    for x in sorted(res, key=lambda x: str(x.get('at', ''))):                 # one link per ticket (the newest)
+        out[str(x.get('tid'))] = x
+    return list(out.values())
+
+
+def _ds3_unmark(links, it, ids, tid):
+    """A ticket linked / created again for this item: its "not this ticket" marker goes."""
+    for k in [k for k, v in links.items() if v.get('src') == 'none' and str(v.get('oid')) == it['oid'] and _ds3_has_id(v, ids) and str(v.get('tid')) in (str(tid), 'None', '')]:
+        links.pop(k, None)
 
 
 def _ds3_item(req):
@@ -1689,14 +1720,13 @@ def _ds3_item(req):
     return it
 
 
+def _ds3_ids(req, it):
+    """Every id the item had (the page sends them: an item whose id changed in 3DS)."""
+    return list(dict.fromkeys([it['id']] + [str(i)[:300] for i in (req.get('ids') or [])[:50] if str(i).strip()]))
+
+
 def _ds3_keys(req):
     return [str(k)[:120] for k in (req.get('keys') or [])[:500] if str(k).strip()]
-
-
-def _ds3_alias(link, iid):
-    """Remember that this ticket is also used for item id `iid` (its id changed in 3DS): found by id from now on."""
-    if str(link.get('id')) != str(iid) and str(iid) not in [str(i) for i in (link.get('ids') or [])]:
-        link.setdefault('ids', []).append(str(iid))
 
 
 # the mandatory part of the description of a 3DS ticket: these headers and [tags] must stay (the values are filled by the person; Map2TS_number = the requirement id)
@@ -1727,39 +1757,46 @@ def ds3_meta(creds):
     return code, obj
 
 
+def ds3_statuses(tids, creds):
+    """{ticket id: status name} of the tickets of the 3DS items (100 per request, as the logged-in person)."""
+    out, tids = {}, sorted({str(t) for t in tids if str(t).isdigit()}, key=int)
+    for i in range(0, len(tids), 100):
+        try:
+            r = redmine('GET', '/issues.json?status_id=*&limit=100&issue_id=' + ','.join(tids[i:i + 100]), creds)
+            if r.status_code == 200:
+                out.update({str(x['id']): (x.get('status') or {}).get('name', '') for x in r.json().get('issues', [])})
+        except Exception as e:
+            sys.stderr.write('3DS ticket statuses: %s\n' % e)
+    return out
+
+
 def ds3_action(req, creds):
     """POST /api/ds3/ticket, action =
-       create : a new ticket for the item (refused when the item has a ticket already: the existing one is returned) - as the logged-in person
-       link   : the item gets an EXISTING ticket (#12345) that the person knows
-       unlink : the item loses its ticket link (the ticket itself is not touched)
-       note   : the change(s) of the row are added to the ticket of the item as a note
+       create : a new ticket for the item (one per ECR#: refused when the item has a ticket with the same ECR# already) - as the logged-in person
+       link   : the item gets one more EXISTING ticket (#12345) that the person knows
+       unlink : the item loses the link to ticket `tid` (the ticket itself is not touched)
+       note   : the change(s) of the item are added to ticket `tid` of the item as a note
     Returns (http status, {'ok': True, 'link': {...}, ...} | {'error'})."""
     act = str(req.get('action', ''))
     it = _ds3_item(req)
+    ids = _ds3_ids(req, it)
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
     with _ds3_lock:                                  # held during the Redmine call: two people pressing Create at the same time make ONE ticket
         d = ds3_load()
         links = d['links']
-        key = '%s|%s' % (it['oid'], it['id'])
-        cur = ds3_find(links, it['oid'], it['id'], it['name'], it['title'])
-        exact = bool(cur) and (str(cur.get('id')) == it['id'] or it['id'] in [str(i) for i in (cur.get('ids') or [])])
-
-        def drop_exact():                            # this item id leaves the link it is in (the primary id: the whole link; an earlier id: only that alias)
-            if str(cur.get('id')) == it['id']:
-                links.pop('%s|%s' % (cur['oid'], cur['id']), None)
-            else:
-                cur['ids'] = [i for i in (cur.get('ids') or []) if str(i) != it['id']]
-        if cur and not cur.get('tid'):               # "no ticket" marker of an item (set by unlink): the item has no ticket
-            if act in ('create', 'link'):
-                drop_exact() if exact else None
-                cur, exact = None, False
-            elif act in ('unlink', 'note'):
-                return 404, {'error': 'this 3DS item has no ticket link'}
+        cur = ds3_find(links, it['oid'], ids, it['name'], it['title'])          # the tickets of the item now
+        try:
+            tid = int(str(req.get('tid', '')).strip().lstrip('#')) if str(req.get('tid', '')).strip() else None
+        except ValueError:
+            return 400, {'error': 'type a ticket number, e.g. #12345'}
+        mine = [x for x in cur if tid is not None and str(x.get('tid')) == str(tid)]
         if act == 'create':
-            if cur:
-                _ds3_alias(cur, it['id'])
-                ds3_save(d)
-                return 409, {'error': 'this 3DS item has a ticket already: #%s' % cur.get('tid'), 'link': cur}
+            ecr = _ds3_ecr(req.get('ecr'))
+            if not ecr:
+                return 400, {'error': 'the ECR# is missing'}
+            same = [x for x in cur if _ds3_ecr(x.get('ecr') or _ds3_ecr_of(x.get('subject'))) == ecr]
+            if same:
+                return 409, {'error': 'this 3DS item has a ticket for %s already: #%s' % (ecr, same[0].get('tid')), 'link': same[0]}
             project = str(req.get('project') or '').strip()
             if not project:
                 return 400, {'error': 'choose the project of the ticket'}
@@ -1768,8 +1805,6 @@ def ds3_action(req, creds):
             except (TypeError, ValueError):
                 return 400, {'error': 'choose the tracker of the ticket'}
             subject = re.sub(r'\s+', ' ', str(req.get('subject') or '')).strip()[:255]
-            if not subject:
-                return 400, {'error': 'the subject is empty'}
             if DS3_SUBJECT_MARK not in subject:
                 return 400, {'error': 'the subject must follow [<project>][<IP>][02_01_Doc]_TS >> <milestone> >> <IP> >> [<ECR#>] <title>'}
             desc = str(req.get('description') or '')[:60000]
@@ -1787,53 +1822,59 @@ def ds3_action(req, creds):
                 except Exception:
                     msg = ''
                 return (r.status_code if r.status_code >= 400 else 502), {'error': msg or 'Redmine answered HTTP %s' % r.status_code}
-            tid = r.json().get('issue', {}).get('id')
-            link = dict(it, tid=tid, subject=subject, src='dashboard', by=creds[0], at=now, noted=_ds3_keys(req))
-            links[key] = link
+            ntid = r.json().get('issue', {}).get('id')
+            _ds3_unmark(links, it, ids, ntid)
+            link = dict(it, tid=ntid, ecr=ecr, subject=subject, src='dashboard', by=creds[0], at=now, noted=_ds3_keys(req))
+            links['%s|%s|%s' % (it['oid'], it['id'], ntid)] = link
             ds3_save(d)
-            return 200, {'ok': True, 'link': link, 'url': '%s/issues/%s' % (S.base, tid)}
+            return 200, {'ok': True, 'link': link, 'url': '%s/issues/%s' % (S.base, ntid)}
         if act == 'link':
-            try:
-                tid = int(str(req.get('tid', '')).strip().lstrip('#'))
-            except ValueError:
+            if tid is None:
                 return 400, {'error': 'type a ticket number, e.g. #12345'}
+            if mine:
+                return 409, {'error': 'ticket #%d is a ticket of this item already' % tid, 'link': mine[0]}
             r = redmine('GET', '/issues/%d.json' % tid, creds)          # the ticket must exist and be visible to this person
             if r.status_code != 200:
                 return (404 if r.status_code == 404 else r.status_code if r.status_code >= 400 else 502), {'error': 'ticket #%d: Redmine answered HTTP %s' % (tid, r.status_code)}
             subject = r.json().get('issue', {}).get('subject', '')
-            if cur and exact:                        # replace the ticket of this item (a manual correction); a link found only by name / title belongs to another item: kept
-                drop_exact()
-            link = dict(it, tid=tid, subject=subject, src='manual', by=creds[0], at=now, noted=[])
-            links[key] = link
+            _ds3_unmark(links, it, ids, tid)
+            link = dict(it, tid=tid, ecr=_ds3_ecr(req.get('ecr')) or _ds3_ecr_of(subject), subject=subject, src='manual', by=creds[0], at=now, noted=[])
+            links['%s|%s|%s' % (it['oid'], it['id'], tid)] = link
             ds3_save(d)
             return 200, {'ok': True, 'link': link, 'url': '%s/issues/%s' % (S.base, tid)}
         if act == 'unlink':
-            if not cur:
-                return 404, {'error': 'this 3DS item has no ticket link'}
-            if exact:
-                drop_exact()
-            if not exact or ds3_find(links, it['oid'], it['id'], it['name'], it['title']):
-                # the ticket came by name / title (another item keeps it): a "no ticket" marker for THIS item only
-                links[key] = dict(it, tid=None, subject='', src='none', by=creds[0], at=now, noted=[])
+            if not mine:
+                return 404, {'error': 'ticket #%s is not a ticket of this item' % tid}
+            x = mine[0]
+            if _ds3_has_id(x, ids):                  # the link of THIS item: removed (or only the earlier id of this item when the link is the item's under another id)
+                if str(x.get('id')) in ids:
+                    links.pop(_ds3_key_of(links, x), None)
+                else:
+                    x['ids'] = [i for i in (x.get('ids') or []) if str(i) not in ids]
+            if any(str(y.get('tid')) == str(tid) for y in ds3_find(links, it['oid'], ids, it['name'], it['title'])):
+                # the ticket comes by name / title from another item (that item keeps it): a "not this ticket" marker for THIS item only
+                links['%s|%s|-%s' % (it['oid'], it['id'], tid)] = dict(it, tid=tid, subject='', src='none', by=creds[0], at=now, noted=[])
             ds3_save(d)
-            return 200, {'ok': True, 'removed': cur.get('tid')}
+            return 200, {'ok': True, 'removed': tid}
         if act == 'note':
-            if not cur:
-                return 404, {'error': 'this 3DS item has no ticket: create or link one first'}
+            if not mine:
+                return 404, {'error': 'ticket #%s is not a ticket of this item' % tid}
             notes = str(req.get('notes') or '').strip()[:60000]
             if not notes:
                 return 400, {'error': 'the note is empty'}
-            r = redmine('PUT', '/issues/%s.json' % int(cur['tid']), creds, json={'issue': {'notes': notes}})
+            r = redmine('PUT', '/issues/%d.json' % tid, creds, json={'issue': {'notes': notes}})
             if r.status_code not in (200, 204):
                 try:
                     msg = '; '.join(r.json().get('errors', []))
                 except Exception:
                     msg = ''
                 return (r.status_code if r.status_code >= 400 else 502), {'error': msg or 'Redmine answered HTTP %s' % r.status_code}
-            cur['noted'] = list(dict.fromkeys((cur.get('noted') or []) + _ds3_keys(req)))[-3000:]
-            _ds3_alias(cur, it['id'])
+            x = mine[0]
+            x['noted'] = list(dict.fromkeys((x.get('noted') or []) + _ds3_keys(req)))[-3000:]
+            if not _ds3_has_id(x, ids):
+                x.setdefault('ids', []).append(it['id'])     # found by name / title: this id belongs to the ticket from now on
             ds3_save(d)
-            return 200, {'ok': True, 'link': cur}
+            return 200, {'ok': True, 'link': x}
     return 400, {'error': 'unknown action %r' % act}
 
 
@@ -1905,7 +1946,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith('tickets'):
                 with _ds3_lock:
                     links = list(ds3_load()['links'].values())
-                return self._json(200, {'links': links, 'base': S.base, 'user': creds[0]})
+                st = ds3_statuses([x.get('tid') for x in links if x.get('tid') and x.get('src') != 'none'], creds)      # the status column, live
+                return self._json(200, {'links': links, 'status': st, 'base': S.base, 'user': creds[0]})
             try:
                 code, obj = ds3_meta(creds)
             except Exception as e:
