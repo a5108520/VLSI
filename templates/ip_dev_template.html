@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IP Central Shelf - __IPDEV_TITLE__</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!-- written by run_python_redmine_summarize_subtickets.py (--ip_dev_sum) from templates/ip_dev_template.html; data = ip_manifest.yaml files + the approvals of the dashboard server -->
+<style>
+:root{--navy:#16256b;--navy2:#0d1a52;--blue:#2f6fdc;--lb:#7cc4f5;--teal:#26b5cf;--green:#22b07d;--amber:#f5a524;--red:#ef5b6b;--grey:#94a3b8;--ink:#101a3d;--mut:#6b7794;--line:#dfe6f3;--card:#f6f8fd}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:linear-gradient(135deg,#dde6f4,#f4f7fc) fixed;color:var(--ink)}
+.wrap{max-width:1680px;margin:0 auto;padding:18px 24px 60px}
+.top-nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.top-nav a{color:var(--blue);font-weight:700;text-decoration:none}
+#q{padding:9px 14px;width:320px;border:1.5px solid #d5ddec;border-radius:12px;font:inherit;font-size:.88rem}
+.header-card{background:var(--card);border-radius:24px;padding:18px 24px;box-shadow:8px 8px 22px rgba(150,166,196,.38),-6px -6px 18px rgba(255,255,255,.9)}
+.header-card h1{margin:0 0 4px;font-size:1.35rem;display:flex;align-items:center;gap:10px}.header-card h1 .lg{background:var(--navy);color:#fff;border-radius:8px;padding:2px 9px;font-size:.8rem;letter-spacing:.06em}
+.meta{color:var(--mut);font-size:.82rem;line-height:1.45}
+.tabs{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}.tabs button{border:0;border-radius:999px;padding:7px 18px;font:inherit;font-size:.8rem;font-weight:800;letter-spacing:.05em;cursor:pointer;background:#e3ebfa;color:#2c3860}
+.tabs button.on{background:linear-gradient(135deg,#2a3f9a,var(--navy));color:#fff;box-shadow:0 8px 20px rgba(22,37,107,.35)}
+.tabs .cnt{background:var(--amber);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:.72rem}
+section.tab{display:none;margin-top:18px}section.tab.on{display:block}
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(140px,1fr));gap:14px}
+.kt{background:var(--card);border-radius:18px;padding:14px 16px;box-shadow:6px 6px 18px rgba(150,166,196,.32),-5px -5px 14px rgba(255,255,255,.9);cursor:pointer;transition:transform .15s}
+.kt:hover{transform:translateY(-2px)}.kt .l{font-size:.66rem;font-weight:800;letter-spacing:.06em;color:var(--mut);text-transform:uppercase}.kt .n{font-size:2rem;font-weight:800;line-height:1.15;margin:4px 0 2px}.kt .s{font-size:.75rem;color:var(--mut)}
+.kt.khero{background:linear-gradient(150deg,var(--navy),var(--navy2));color:#fff;box-shadow:0 14px 34px rgba(22,37,107,.35)}.kt.khero .l,.kt.khero .s{color:#c9d5f5}
+.kt.t-pub .n{color:var(--green)}.kt.t-pen .n{color:var(--amber)}.kt.t-qua .n{color:var(--blue)}.kt.t-dra .n{color:var(--grey)}.kt.t-iss .n{color:var(--red)}
+.up{color:#7fe0b6}.down{color:#ff9aa6}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px;margin-top:18px}
+.card{grid-column:span 4;background:var(--card);border-radius:24px;padding:18px 20px;box-shadow:8px 8px 22px rgba(150,166,196,.38),-6px -6px 18px rgba(255,255,255,.9);min-width:0}
+.card.w8{grid-column:span 8}.card.wide{grid-column:1/-1}
+.card h3{margin:0 0 12px;font-size:.98rem;display:flex;gap:8px;align-items:center}.card h3 small{margin-left:auto;font-weight:600;font-size:.74rem;color:var(--mut)}
+@media(max-width:1150px){.card,.card.w8{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,1fr)}}
+.pb{display:grid;grid-template-columns:150px 1fr 46px;gap:10px;align-items:center;margin:7px 0;font-size:.82rem;cursor:pointer}.pb .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track{height:10px;border-radius:99px;background:#dfe6f3;overflow:hidden;box-shadow:inset 2px 2px 5px rgba(150,166,196,.3)}.track i{display:block;height:100%;border-radius:99px}
+.pb b{text-align:right}
+.dn{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.leg{display:grid;gap:8px;font-size:.84rem}.leg div{display:flex;align-items:center;gap:8px;font-weight:600;color:#2c3860}.leg i{width:11px;height:11px;border-radius:50%}.leg span{margin-left:auto;color:var(--mut);padding-left:14px}
+.att{border-bottom:1px solid var(--line);padding:9px 2px;cursor:pointer}.att:hover{background:#eef3fc}.att .h{display:flex;gap:8px;align-items:center;font-weight:800;font-size:.86rem}.att .d{font-size:.78rem;color:var(--mut);margin-top:3px}
+.scroll{max-height:300px;overflow-y:auto;padding-right:6px}
+/* badges */
+.bq{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.7rem;font-weight:800;letter-spacing:.04em;white-space:nowrap}
+.q-QUALIFIED{background:#d1fae5;color:#047857}.q-IN-REVIEW{background:#fef3c7;color:#b45309}.q-DEVELOPING{background:#ffe4e6;color:#be123c}
+.s-public{background:#dcfce7;color:#166534;border:1px solid #86efac}.s-pending{background:#fff7ed;color:#c2410c;border:1px solid #fdba74}.s-draft,.s-rejected{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1}
+.m-ga{background:var(--navy);color:#fff}.m-beta{background:var(--blue);color:#fff}.m-alpha{background:var(--teal);color:#fff}.m-none{background:#e2e8f0;color:#64748b}.m-x{background:#8b5cf6;color:#fff}
+.u{font-size:.68rem;font-weight:800;color:#475569;background:#e3ebfa;border-radius:6px;padding:1px 6px;white-space:nowrap}.u-MAJOR,.u-NEW-LINE{background:#ffe4e6;color:#be123c}.u-MINOR{background:#dbeafe;color:#1d4ed8}
+/* check score cells: 100 passed, >= minimum ok, >= 50 in review, > 0 failed, 0 NY */
+.sc{display:inline-block;min-width:46px;text-align:center;border-radius:8px;padding:2px 6px;font-size:.74rem;font-weight:800}
+.sc-ok{background:#d1fae5;color:#047857}.sc-rv{background:#fef3c7;color:#b45309}.sc-bad{background:#ffe4e6;color:#be123c}.sc-ny{background:#eef2f7;color:#94a3b8}
+/* catalog */
+.fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:.8rem;font-weight:700;color:#2c3860}
+.fbar select{border:1.5px solid #d5ddec;border-radius:10px;padding:5px 8px;font:inherit;font-weight:600;background:#fff}
+.fbar button,.btn{border:0;border-radius:999px;padding:6px 14px;font:inherit;font-size:.76rem;font-weight:800;cursor:pointer;background:#e3ebfa;color:#2c3860}
+.btn.pri{background:linear-gradient(135deg,#2a3f9a,var(--navy));color:#fff}.btn.ok{background:var(--green);color:#fff}.btn.bad{background:var(--red);color:#fff}.btn:disabled{opacity:.45;cursor:not-allowed}
+.tw{overflow-x:auto}
+table.t{width:100%;border-collapse:separate;border-spacing:0;font-size:.82rem}
+table.t th{background:var(--navy);color:#fff;font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;padding:9px 10px;text-align:left;white-space:nowrap;position:sticky;top:0}
+table.t th:first-child{border-radius:12px 0 0 0}table.t th:last-child{border-radius:0 12px 0 0}
+table.t td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle;background:#fff}
+table.t tbody tr{cursor:pointer}table.t tbody tr:hover td{background:#f0f6ff}table.t tr.sel td{background:#e8f0ff}
+table.t td .sub{display:block;color:var(--mut);font-size:.74rem;font-weight:500}
+table.t select{border:1px solid #d5ddec;border-radius:7px;padding:2px 4px;font:inherit;font-size:.78rem;background:#fff}
+.legend{font-size:.74rem;color:var(--mut);margin-top:10px}
+.none{color:var(--mut);font-style:italic;font-size:.84rem;padding:10px 0}
+/* version panel */
+#vp{position:fixed;top:0;right:0;height:100vh;width:min(920px,96vw);background:var(--card);box-shadow:-14px 0 40px rgba(60,80,130,.28);transform:translateX(105%);transition:transform .25s ease;z-index:1000;display:flex;flex-direction:column;border-radius:26px 0 0 26px}
+#vp.open{transform:translateX(0)}
+#vph{padding:16px 22px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center}#vph h2{margin:0;font-size:1.05rem;flex:1}
+#vpx{border:0;background:#e3ebfa;border-radius:10px;width:34px;height:34px;font-size:1.1rem;cursor:pointer}
+#vpb{padding:14px 22px 60px;overflow-y:auto;flex:1;font-size:.84rem}
+#vpb h4{font-size:.7rem;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);margin:18px 0 8px}
+.selbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:linear-gradient(150deg,var(--navy),#2a3f9a);color:#fff;border-radius:16px;padding:12px 16px;margin-top:14px}
+.selbar b{font-size:.95rem}.selbar .sp{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{background:#fff;border-radius:12px;padding:6px 10px;box-shadow:0 2px 8px rgba(60,80,130,.08);font-size:.78rem;font-weight:700;display:flex;gap:6px;align-items:center}
+.chip small{color:var(--mut);font-weight:600}
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:800px){.cols2{grid-template-columns:1fr}}
+.box{background:#fff;border-radius:14px;padding:10px 14px;box-shadow:0 2px 8px rgba(60,80,130,.06)}
+.box ul{margin:4px 0;padding-left:18px}.box li{margin:3px 0}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:4px 10px;font-size:.82rem}.kv div:nth-child(odd){color:var(--mut);font-weight:600}
+.prob{color:#be123c}.warnt{color:#b45309}
+.ok-t{color:#047857;font-weight:700}
+textarea.note{width:100%;min-height:70px;border:1.5px solid #d5ddec;border-radius:10px;padding:8px 10px;font:inherit;font-size:.84rem;margin:6px 0}
+.hist{border-left:3px solid var(--blue);padding:4px 0 4px 10px;margin:6px 0;font-size:.8rem}.hist .w{color:var(--mut);font-size:.74rem}
+.cmp td.diff{background:#fff7ed}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;z-index:2000;font-size:.85rem;display:none;max-width:80vw;white-space:pre-wrap}
+a{color:var(--blue)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-nav"><a href="../Summary.html">&larr; Back to dashboard</a><input id="q" placeholder="Search IP / function / designer ..."></div>
+  <div class="header-card">
+    <h1><span class="lg">&#9638; IP CENTRAL SHELF</span> <span id="ttl"></span></h1>
+    <div class="meta" id="hmeta"></div>
+    <div class="tabs"><button data-t="ov" class="on">OVERVIEW</button><button data-t="cat">IP CATALOG</button><button data-t="ap">APPROVALS<span class="cnt" id="apn" style="display:none"></span></button></div>
+  </div>
+
+  <section class="tab on" id="t-ov">
+    <div class="tiles" id="tiles"></div>
+    <div class="grid">
+      <div class="card w8"><h3>Progress by IP <small>newest version &middot; progress = average of the check scores &middot; click = version panel</small></h3><div id="pbars" class="scroll" style="max-height:330px"></div></div>
+      <div class="card"><h3>Maturity mix <small>newest version of each IP</small></h3><div class="dn"><svg id="mdn" width="170" height="170" viewBox="0 0 170 170"></svg><div class="leg" id="mleg"></div></div></div>
+      <div class="card w8"><h3>Needs attention <small id="attn"></small></h3><div id="att" class="scroll"></div></div>
+      <div class="card"><h3>5-week trend <small>IPs per maturity level</small></h3><svg id="trend" width="100%" height="200" viewBox="0 0 330 200"></svg><div class="leg" id="tleg" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px"></div></div>
+    </div>
+  </section>
+
+  <section class="tab" id="t-cat">
+    <div class="card wide" style="margin:0">
+      <h3>IP versions <small>one row per IP (pick the line / version in the row) &middot; click a row = its version panel</small></h3>
+      <div class="fbar" id="fbar"></div>
+      <div class="tw"><table class="t" id="cat"><thead></thead><tbody></tbody></table></div>
+      <div class="legend" id="clegend"></div>
+    </div>
+  </section>
+
+  <section class="tab" id="t-ap">
+    <div class="grid" style="margin-top:0">
+      <div class="card wide"><h3>Pending approval <small id="aplive"></small></h3><div class="tw"><table class="t" id="apt"><thead><tr><th>IP / Version</th><th>Quality</th><th>Maturity</th><th>Requested</th><th>Note</th><th>Decision</th></tr></thead><tbody></tbody></table></div>
+        <div class="legend">Rules: the designer requests (quality QUALIFIED or IN REVIEW), the approver of the manifest (or a delegate of ip_dev_leaders.txt) approves or rejects; a rejection needs a comment, approving an IN REVIEW version needs a note. Every decision is logged with name and date; exact version only.</div></div>
+      <div class="card wide"><h3>Decisions and requests <small>newest first</small></h3><div id="aplog" class="scroll" style="max-height:420px"></div></div>
+    </div>
+  </section>
+</div>
+
+<div id="vp" aria-hidden="true"><div id="vph"><h2 id="vpt"></h2><a id="vpsrc" href="#" target="_blank">manifest &#8599;</a><button id="vpx" title="Close (Esc)">&times;</button></div><div id="vpb"></div></div>
+<div id="toast"></div>
+
+<script>
+const D = __IPDEV_DATA__;
+const V = D.versions, BYK = {}, IPS = {};
+V.forEach(v => { BYK[v.key] = v; (IPS[v.name] = IPS[v.name] || []).push(v); });
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const vk = s => String(s || '').split(/[.\-_]/).filter(x => x !== '').map(x => /^\d+$/.test(x) ? [0, +x] : [1, x]);
+function cmpK(a, b) { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || [0, 0], y = b[i] || [0, 0]; if (x[0] !== y[0]) return x[0] - y[0]; if (x[1] !== y[1]) return x[1] < y[1] ? -1 : 1; } return 0; }
+const cmpV = (a, b) => cmpK(vk(a.line), vk(b.line)) || cmpK(vk(a.version), vk(b.version));
+Object.values(IPS).forEach(a => a.sort((x, y) => -cmpV(x, y)));          // newest first
+const NAMES = Object.keys(IPS).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+const SELV = {}; NAMES.forEach(n => SELV[n] = IPS[n][0].key);         // the version shown on the catalog row
+const LVC = { ga: '#16256b', beta: '#2f6fdc', alpha: '#26b5cf', '': '#cbd5e1' };
+let LIVE = false, ME = null, CAN = {}, FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: '' }, CUR = null, CMP = '';
+
+const stOf = v => v.state || 'draft';
+const stTxt = s => ({ draft: 'DRAFT', pending: 'PENDING', public: 'PUBLIC', rejected: 'DRAFT (rejected)' }[s] || String(s).toUpperCase());
+const qB = q => '<span class="bq q-' + esc(q).replace(/ /g, '-') + '">' + esc(q) + '</span>';
+const sB = v => '<span class="bq s-' + esc(stOf(v)) + '">' + esc(stTxt(stOf(v))) + '</span>';
+const mB = m => '<span class="bq m-' + (!m ? 'none' : ['ga', 'beta', 'alpha'].includes(m) ? m : 'x') + '">' + (m ? esc(m.toUpperCase()) : 'NONE') + '</span>';
+const uB = u => u ? '<span class="u u-' + esc(u).replace(/ /g, '-') + '">' + esc(u) + '</span>' : '';
+function scCls(s, mn) { return s >= mn && s > 0 ? 'ok' : s >= 50 ? 'rv' : s > 0 ? 'bad' : 'ny'; }
+function scB(v, k, s) { const mn = (v.mins || {})[k] != null ? v.mins[k] : 100, c = scCls(s, mn), u = (v.check_urls || {})[k];
+  const t = s >= 100 ? 'passed' : s >= mn ? 'meets the minimum ' + mn + '%' : s >= 50 ? 'in review (minimum ' + mn + '%)' : s > 0 ? 'failed (minimum ' + mn + '%)' : 'NY - not yet run';
+  const h = '<span class="sc sc-' + c + '" title="' + esc(k.toUpperCase() + ': ' + t) + '">' + (s > 0 ? Math.round(s) + '%' : 'NY') + '</span>';
+  return u ? '<a href="' + esc(u) + '" target="_blank" onclick="event.stopPropagation()">' + h + '</a>' : h; }
+const pColor = p => p >= 100 ? 'linear-gradient(90deg,#22b07d,#7fe0b6)' : p >= 80 ? 'linear-gradient(90deg,#3d7bea,#26b5cf)' : p >= 50 ? 'linear-gradient(90deg,#f5a524,#fcd34d)' : 'linear-gradient(90deg,#ef5b6b,#fca5a5)';
+const bar = p => '<div class="track"><i style="width:' + Math.max(2, Math.min(100, p)) + '%;background:' + pColor(p) + '"></i></div>';
+function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._h); e._h = setTimeout(() => e.style.display = 'none', ms || 4500); }
+const newest = () => NAMES.map(n => IPS[n][0]);
+const fmtD = s => String(s || '').slice(0, 16);
+const issTxt = v => v.issues.open ? v.issues.open + ' open' + (v.issues.blocking ? ' (' + v.issues.blocking + ' blocking)' : '') : 'None';
+
+/* ---------------------------------------------------------------- header + tabs */
+$('ttl').textContent = D.sheet;
+$('hmeta').innerHTML = 'Generated ' + esc(D.generated) + ' by ' + esc(D.by) + ' from ' + V.length + ' ip_manifest.yaml file' + (V.length === 1 ? '' : 's') + ' (' + NAMES.length + ' IPs). '
+  + 'Develop once &middot; qualify objectively &middot; publish centrally. Progress = average of the check scores (100% passed, 50% in review, 20% failed, 0% NY); '
+  + 'quality and maturity are judged automatically from the manifest and its results against the maturity schema (levels ' + esc(D.levels.join(' / ').toUpperCase()) + '); '
+  + 'DRAFT &rarr; PENDING &rarr; PUBLIC is the approval of the exact version (designer requests, leader decides) <span id="livet"></span>.';
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
+function tab(t) { document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 't-' + t)); }
+
+/* ---------------------------------------------------------------- overview */
+function overview() {
+  const nv = newest(), n = nv.length || 1, avg = Math.round(nv.reduce((a, v) => a + v.progress, 0) / n);
+  const cnt = f => nv.filter(f).length;
+  const pub = cnt(v => stOf(v) === 'public'), pen = cnt(v => stOf(v) === 'pending');
+  const qua = cnt(v => v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))), dra = cnt(v => ['draft', 'rejected'].includes(stOf(v)) && v.quality !== 'QUALIFIED');
+  const iss = nv.reduce((a, v) => a + v.issues.open, 0), issIp = cnt(v => v.issues.open > 0);
+  const H = D.history || [], last = H[H.length - 1], lim = new Date(Date.now() - 6.5 * 864e5).toISOString().slice(0, 10);
+  const old = H.slice().reverse().find(h => h.d <= lim);
+  const dl = old ? avg - old.avg : null;
+  const tiles = [['khero', 'Avg progress', avg + '%', dl == null ? (NAMES.length + ' IPs on the shelf') : '<span class="' + (dl >= 0 ? 'up' : 'down') + '">' + (dl >= 0 ? '&#9650; +' : '&#9660; ') + dl + ' pts</span> vs ' + esc(old.d.slice(5)), ''],
+    ['t-pub', 'Public', pub, 'ready to shop', 'public'], ['t-pen', 'Pending', pen, 'awaiting leader', 'pending'], ['t-qua', 'Qualified', qua, 'ready to request', 'qualified'],
+    ['t-dra', 'Draft', dra, 'still developing', 'draft'], ['t-iss', 'Issues', iss, 'open, ' + issIp + ' IP' + (issIp === 1 ? '' : 's'), 'issues']];
+  $('tiles').innerHTML = tiles.map(t => '<div class="kt ' + t[0] + '" data-tile="' + t[4] + '" title="' + (t[4] ? 'Click: show these IPs in the catalog' : '') + '"><div class="l">' + t[1] + '</div><div class="n">' + t[2] + '</div><div class="s">' + t[3] + '</div></div>').join('');
+  $('tiles').querySelectorAll('.kt').forEach(e => e.onclick = () => { const t = e.dataset.tile; FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: t }; catalog(); tab('cat'); });
+  // progress by IP
+  $('pbars').innerHTML = nv.length ? nv.slice().sort((a, b) => a.progress - b.progress || (a.name < b.name ? -1 : 1)).map(v =>
+    '<div class="pb" data-k="' + esc(v.key) + '" title="' + esc(v.quality + ' - ' + stTxt(stOf(v))) + '"><div class="nm">' + esc(v.name) + ' <span class="sub" style="color:var(--mut);font-weight:500">' + esc(v.line + ' / ' + v.version) + '</span></div>' + bar(v.progress) + '<b>' + v.progress + '%</b></div>').join('')
+    : '<div class="none">No manifest could be read.</div>';
+  $('pbars').querySelectorAll('.pb').forEach(e => e.onclick = () => openVP(e.dataset.k));
+  // maturity donut
+  const lv = D.levels.slice().reverse().concat(['']), mc = lv.map(l => [l, cnt(v => v.maturity === l)]);
+  const R = 62, C = 2 * Math.PI * R; let off = 0, h = '<circle cx="85" cy="85" r="' + R + '" fill="none" stroke="#e2e8f4" stroke-width="24"/>';
+  mc.forEach(([l, c]) => { if (!c) return; const L = C * c / n; h += '<circle cx="85" cy="85" r="' + R + '" fill="none" stroke="' + (LVC[l] || '#8b5cf6') + '" stroke-width="24" stroke-dasharray="' + Math.max(0, L - 2) + ' ' + (C - L + 2) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 85 85)"><title>' + esc((l || 'none').toUpperCase()) + ': ' + c + '</title></circle>'; off += L; });
+  h += '<text x="85" y="84" text-anchor="middle" font-size="26" font-weight="800" fill="#101a3d">' + nv.length + '</text><text x="85" y="104" text-anchor="middle" font-size="11" fill="#7b88a6">IPs</text>';
+  $('mdn').innerHTML = h;
+  $('mleg').innerHTML = mc.map(([l, c]) => '<div><i style="background:' + (LVC[l] || '#8b5cf6') + '"></i>' + esc((l || 'none').toUpperCase()) + '<span>' + c + '</span></div>').join('');
+  // needs attention
+  const rank = v => v.quality === 'DEVELOPING' ? 0 : v.quality === 'IN REVIEW' ? 1 : stOf(v) === 'pending' ? 2 : 3;
+  const at = nv.filter(v => v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
+    .sort((a, b) => rank(a) - rank(b) || a.progress - b.progress);
+  $('attn').textContent = at.length + ' of ' + nv.length + ' IPs';
+  $('att').innerHTML = at.length ? at.map(v => {
+    const bl = v.below.filter(b => b.kind === 'check').map(b => b.what.toUpperCase() + ' ' + Math.round(b.score) + '%');
+    const bc = v.below.filter(b => b.kind === 'coverage').map(b => b.what + ' cov ' + Math.round(b.score) + '%');
+    const why = [v.issues.open ? issTxt(v) : '', ...bl, ...bc, stOf(v) === 'pending' ? 'awaiting leader' : '', v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v)) ? 'all checks meet the minimums: REQUEST APPROVAL' : '',
+      v.problems.filter(p => p[0] === 'error').length ? v.problems.filter(p => p[0] === 'error').length + ' manifest error(s)' : ''].filter(Boolean);
+    return '<div class="att" data-k="' + esc(v.key) + '"><div class="h">' + esc(v.name) + ' &middot; ' + esc(v.line + ' / ' + v.version) + ' ' + qB(v.quality) + ' ' + sB(v) + ' ' + mB(v.maturity) + '</div><div class="d">' + esc(why.join(' · ')) + '</div></div>';
+  }).join('') : '<div class="none">Nothing needs attention: every IP is QUALIFIED and PUBLIC without open issue.</div>';
+  $('att').querySelectorAll('.att').forEach(e => e.onclick = () => openVP(e.dataset.k));
+  trend();
+}
+function trend() {   // the last point of each of the last 5 weeks, stacked per maturity level
+  const H = D.history || [], wk = {};
+  H.forEach(h => { const d = new Date(h.d + 'T00:00:00'), m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); wk[m.toISOString().slice(0, 10)] = h; });
+  const ks = Object.keys(wk).sort().slice(-5), lv = D.levels.slice().reverse().concat(['']), W = 330, Hh = 200, pl = 28, pb = 24, pt = 8;
+  if (!ks.length) { $('trend').innerHTML = '<text x="165" y="100" text-anchor="middle" font-size="12" fill="#7b88a6">The trend starts with the next runs.</text>'; return; }
+  const top = Math.max(1, ...ks.map(k => wk[k].n || 0)), gw = (W - pl - 8) / ks.length, bw = Math.min(38, gw * .55);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const t = Math.round(top * i / 4), y = Hh - pb - (Hh - pb - pt) * t / top; g += '<line x1="' + pl + '" x2="' + (W - 6) + '" y1="' + y + '" y2="' + y + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + t + '</text>'; }
+  ks.forEach((k, i) => { let y0 = Hh - pb; const x = pl + gw * i + (gw - bw) / 2;
+    lv.forEach(l => { const c = wk[k][l] || 0; if (!c) return; const hh = (Hh - pb - pt) * c / top; y0 -= hh; g += '<rect x="' + x + '" y="' + y0 + '" width="' + bw + '" height="' + hh + '" rx="4" fill="' + (LVC[l] || '#8b5cf6') + '"><title>' + esc((l || 'none').toUpperCase()) + ' week of ' + k + ': ' + c + '</title></rect>'; });
+    g += '<text x="' + (pl + gw * i + gw / 2) + '" y="' + (Hh - 7) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + esc(k.slice(5)) + '</text>'; });
+  $('trend').innerHTML = g;
+  $('tleg').innerHTML = lv.map(l => '<div><i style="background:' + (LVC[l] || '#8b5cf6') + '"></i>' + esc((l || 'none').toUpperCase()) + '</div>').join('');
+}
+
+/* ---------------------------------------------------------------- catalog */
+const opt = (id, label, vals) => '<label>' + label + ' <select id="' + id + '"><option value="">All</option>' + vals.map(v => '<option value="' + esc(v[0]) + '">' + esc(v[1]) + '</option>').join('') + '</select></label>';
+function fbar() {
+  const fn = [...new Set(V.map(v => v.function).filter(Boolean))].sort(), ln = [...new Set(V.map(v => v.line).filter(Boolean))].sort();
+  $('fbar').innerHTML = opt('f_f', 'Function', fn.map(x => [x, x])) + opt('f_line', 'Line', ln.map(x => [x, x])) + opt('f_q', 'Quality', ['QUALIFIED', 'IN REVIEW', 'DEVELOPING'].map(x => [x, x]))
+    + opt('f_st', 'Status', [['draft', 'DRAFT'], ['pending', 'PENDING'], ['public', 'PUBLIC'], ['rejected', 'DRAFT (rejected)']]) + opt('f_m', 'Maturity', D.levels.map(x => [x, x.toUpperCase()]).concat([['-', 'NONE']]))
+    + opt('f_chk', 'Checks', [['pass', 'All meet the minimums'], ['below', 'Some below the minimum'], ['fail', 'Some failed / NY']])
+    + '<span id="f_tile"></span><button type="button" id="f_clr">Clear filters</button>';
+  ['f', 'line', 'q', 'st', 'm', 'chk'].forEach(k => $('f_' + k).onchange = e => { FILT[k] = e.target.value; FILT.tile = ''; catalog(); });
+  $('f_clr').onclick = () => { FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: '' }; $('q').value = ''; catalog(); };
+  const cols = ['IP / Function', 'Line', 'Version', 'Quality', 'Status', 'Progress'].concat(D.checks.map(c => c.toUpperCase())).concat(['Issues', 'Maturity', 'Update']);
+  $('cat').tHead.innerHTML = '<tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>';
+  $('clegend').innerHTML = '<span class="sc sc-ok">100%</span> passed / meets the minimum &nbsp;<span class="sc sc-rv">50%</span> in review &nbsp;<span class="sc sc-bad">20%</span> failed &nbsp;<span class="sc sc-ny">NY</span> not yet run'
+    + ' &nbsp;|&nbsp; Progress = average of the ' + D.checks.length + ' check scores &nbsp;|&nbsp; Quality: QUALIFIED = every check and coverage meets the minimums of the level the IP aims at, IN REVIEW = no failed / NY check but some below the minimum, DEVELOPING = a check failed or NY'
+    + ' &nbsp;|&nbsp; Maturity = highest level whose criteria are all met &nbsp;|&nbsp; Update = PATCH / MINOR / MAJOR in the same line, NEW LINE = integration contract changed (migration).';
+}
+function passF(v) {
+  const q = $('q').value.trim().toLowerCase(), t = FILT.tile, s = stOf(v);
+  if (q && ![v.name, v.function, v.designer, v.owner_team, v.approver, v.row, v.line + '/' + v.version].join(' ').toLowerCase().includes(q)) return false;
+  if (FILT.f && v.function !== FILT.f) return false;
+  if (FILT.line && v.line !== FILT.line) return false;
+  if (FILT.q && v.quality !== FILT.q) return false;
+  if (FILT.st && s !== FILT.st) return false;
+  if (FILT.m && (FILT.m === '-' ? v.maturity : v.maturity !== FILT.m)) return false;
+  if (FILT.chk === 'pass' && v.below.some(b => b.kind === 'check')) return false;
+  if (FILT.chk === 'below' && !v.below.some(b => b.kind === 'check')) return false;
+  if (FILT.chk === 'fail' && !v.checks_all.some(c => c[1] < 50)) return false;
+  if (t === 'public' && s !== 'public') return false;
+  if (t === 'pending' && s !== 'pending') return false;
+  if (t === 'qualified' && !(v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(s))) return false;
+  if (t === 'draft' && !(['draft', 'rejected'].includes(s) && v.quality !== 'QUALIFIED')) return false;
+  if (t === 'issues' && !v.issues.open) return false;
+  return true;
+}
+function catalog() {
+  ['f', 'line', 'q', 'st', 'm', 'chk'].forEach(k => { const e = $('f_' + k); if (e) e.value = FILT[k]; });
+  $('f_tile').innerHTML = FILT.tile ? 'tile: <b>' + esc(FILT.tile.toUpperCase()) + '</b>' : '';
+  const rows = NAMES.map(n => BYK[SELV[n]]).filter(passF);
+  $('cat').tBodies[0].innerHTML = rows.length ? rows.map(v => {
+    const all = IPS[v.name], lines = [...new Set(all.map(x => x.line))], vers = all.filter(x => x.line === v.line);
+    return '<tr data-k="' + esc(v.key) + '"' + (CUR === v.key ? ' class="sel"' : '') + '><td><b>' + esc(v.name) + '</b><span class="sub">' + esc(v.function || '-') + (v.row ? ' · ' + esc(v.row) : '') + '</span></td>'
+      + '<td>' + (lines.length > 1 ? '<select class="sl" data-n="' + esc(v.name) + '">' + lines.map(l => '<option' + (l === v.line ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' : esc(v.line)) + '</td>'
+      + '<td>' + (vers.length > 1 ? '<select class="sv" data-n="' + esc(v.name) + '">' + vers.map(x => '<option value="' + esc(x.key) + '"' + (x.key === v.key ? ' selected' : '') + '>' + esc(x.version) + '</option>').join('') + '</select>' : esc(v.version)) + '</td>'
+      + '<td>' + qB(v.quality) + '</td><td>' + sB(v) + '</td><td style="min-width:120px"><b>' + v.progress + '%</b>' + bar(v.progress) + '</td>'
+      + v.checks_all.filter(c => D.checks.includes(c[0])).map(c => '<td>' + scB(v, c[0], c[1]) + '</td>').join('')
+      + '<td>' + esc(issTxt(v)) + '</td><td>' + mB(v.maturity) + '</td><td>' + uB(v.update) + '</td></tr>';
+  }).join('') : '<tr><td colspan="' + (9 + D.checks.length) + '" class="none">No IP matches the filters.</td></tr>';
+  $('cat').tBodies[0].querySelectorAll('select').forEach(s => { s.onclick = e => e.stopPropagation();
+    s.onchange = e => { const n = s.dataset.n; if (s.classList.contains('sl')) SELV[n] = IPS[n].find(x => x.line === s.value).key; else SELV[n] = s.value; catalog(); if (CUR && BYK[CUR].name === n) openVP(SELV[n]); }; });
+  $('cat').tBodies[0].querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = () => openVP(tr.dataset.k));
+}
+$('q').oninput = () => { catalog(); if (!document.querySelector('#t-cat.on') && $('q').value.trim()) tab('cat'); };
+
+/* ---------------------------------------------------------------- version panel */
+function igUrl(v) { const c = v.collaterals.find(c => c.key.toLowerCase() === 'integration_guide'); return c && c.url ? c.url : ''; }
+function openVP(key) {
+  const v = BYK[key]; if (!v) return;
+  CUR = key; SELV[v.name] = key; CMP = '';
+  $('vpt').innerHTML = esc(v.name) + ' &middot; ' + esc(v.function || '') + ' &mdash; all lines &amp; versions';
+  $('vpsrc').href = v.src || '#'; $('vpsrc').style.display = /^https?:/.test(v.src || '') ? '' : 'none';
+  renderVP();
+  $('vp').classList.add('open'); $('vp').setAttribute('aria-hidden', 'false');
+  history.replaceState(null, '', '#ip=' + encodeURIComponent(v.name) + '&v=' + encodeURIComponent(v.line + '/' + v.version));
+  document.querySelectorAll('#cat tbody tr').forEach(r => r.classList.toggle('sel', r.dataset.k === key));
+}
+function closeVP() { $('vp').classList.remove('open'); $('vp').setAttribute('aria-hidden', 'true'); CUR = null; document.querySelectorAll('#cat tbody tr.sel').forEach(r => r.classList.remove('sel')); history.replaceState(null, '', location.pathname); }
+$('vpx').onclick = closeVP;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && CUR) closeVP(); });
+function renderVP() {
+  const v = BYK[CUR], all = IPS[v.name], ig = igUrl(v), s = stOf(v);
+  let h = '<div class="tw"><table class="t"><thead><tr><th>Line</th><th>Version</th><th>Update</th><th>Quality</th><th>Status</th><th>Progress</th><th>Features</th><th>Changes</th><th>Maturity</th></tr></thead><tbody>'
+    + all.map(x => '<tr data-k="' + esc(x.key) + '"' + (x.key === v.key ? ' class="sel"' : '') + '><td><b>' + esc(x.line) + '</b></td><td>' + esc(x.version) + '</td><td>' + uB(x.update) + '</td><td>' + qB(x.quality) + '</td><td>' + sB(x) + '</td><td><b>' + x.progress + '%</b></td>'
+      + '<td>' + esc(x.notes.features.map(f => f.text).join(' · ') || '-') + (igUrl(x) ? ' <a href="' + esc(igUrl(x)) + '" target="_blank" onclick="event.stopPropagation()">IG &#8599;</a>' : '') + '</td>'
+      + '<td>' + esc(x.notes.changes.map(c => (c.type === 'added' ? '+ ' : c.type === 'removed' ? '- ' : '~ ') + c.text).join(' · ') || '-') + '</td><td>' + mB(x.maturity) + '</td></tr>').join('')
+    + '</tbody></table></div>';
+  h += '<div class="selbar"><b>SELECTED ' + esc(v.line + ' / ' + v.version) + '</b> ' + qB(v.quality) + ' ' + sB(v) + ' ' + mB(v.maturity) + '<span class="sp"></span>'
+    + (all.length > 1 ? '<button class="btn" id="b_cmp">COMPARE</button>' : '') + apButtons(v) + '</div><div id="apform"></div>';
+  if (CMP) h += cmpHtml(v, BYK[CMP]);
+  // checks + coverage
+  const avg = v.progress;
+  h += '<h4>Checks &mdash; average ' + avg + '% <span style="text-transform:none;letter-spacing:0;font-weight:600">(minimums of ' + esc((v.target || '').toUpperCase()) + ', the level this version aims at)</span></h4><div class="chips">'
+    + v.checks_all.map(c => '<span class="chip">' + esc(c[0].toUpperCase()) + ' ' + scB(v, c[0], c[1]) + '<small>min ' + (v.mins[c[0]] != null ? v.mins[c[0]] : 100) + '%</small></span>').join('') + '</div>';
+  const ev = Object.entries(v.evidence || {});
+  if (ev.length) h += '<div style="margin-top:8px">Details: ' + ev.map(([k, u]) => '<a href="' + esc(u) + '" target="_blank">' + esc(k) + ' &#8599;</a>').join(' &nbsp; ') + '</div>';
+  h += '<h4>Coverage</h4><div class="chips">' + Object.entries(v.coverage_all || {}).map(([k, c]) => '<span class="chip">' + esc(k) + ' ' + scB({ mins: { [k]: (v.cov_mins || {})[k] || 0 }, check_urls: {} }, k, c) + '<small>min ' + ((v.cov_mins || {})[k] || 0) + '%</small></span>').join('') + '</div>';
+  if (!v.results_given) h += '<div class="warnt" style="margin-top:6px">This manifest gives no checks / coverage / issues (nor an ip_results.yaml next to it): every check counts as NY.</div>';
+  // features / changes
+  const pv = BYK[v.prev];
+  h += '<div class="cols2"><div><h4>Features ' + (ig ? '<a href="' + esc(ig) + '" target="_blank" style="text-transform:none">Integration Guide &#8599;</a>' : '') + '</h4><div class="box"><ul>'
+    + (v.notes.features.map(f => '<li>' + esc(f.text) + (f.ig_ref ? ' <small style="color:var(--mut)">IG ' + esc(f.ig_ref) + '</small>' : '') + '</li>').join('') || '<li class="none">none declared</li>') + '</ul></div></div>'
+    + '<div><h4>Changes' + (pv ? ' vs ' + esc(pv.line + ' / ' + pv.version) : '') + ' ' + uB(v.update) + (v.notes.impact ? ' <span style="text-transform:none">declared: ' + esc(v.notes.impact) + '</span>' : '') + '</h4><div class="box"><ul>'
+    + (v.notes.changes.map(c => '<li>' + (c.type === 'added' ? '<b class="ok-t">+</b> ' : c.type === 'removed' ? '<b class="prob">&minus;</b> ' : '<b>~</b> ') + esc(c.text) + '</li>').join('') || '<li class="none">none declared</li>') + '</ul></div></div></div>';
+  // people / design status
+  const ds = v.design_status || {};
+  h += '<div class="cols2"><div><h4>Release</h4><div class="box kv"><div>Owner team</div><div>' + esc(v.owner_team || '-') + '</div><div>Designer</div><div>' + esc(v.designer || '-') + '</div><div>Approver</div><div>' + esc(v.approver || '-') + '</div>'
+    + '<div>Process node</div><div>' + esc((v.nodes || []).join(', ') || '-') + '</div><div>Schema</div><div>' + esc(v.schema_version || '-') + '</div></div></div>'
+    + '<div><h4>Design status (declared) &amp; maturity</h4><div class="box kv"><div>Spec</div><div>' + esc(ds.spec || '-') + '</div><div>Interface</div><div>' + esc(ds.interface || '-') + '</div><div>Compatible</div><div>' + (ds.compat ? 'yes' : 'no') + '</div>'
+    + '<div>Blocking bugs</div><div>' + v.issues.blocking + '</div></div>'
+    + '<div class="box" style="margin-top:8px;font-size:.78rem">' + D.levels.map(l => { const d = (v.level_detail || {})[l] || {}; return '<div>' + mB(l) + ' ' + Object.entries(d).map(([k, ok]) => '<span class="' + (ok ? 'ok-t' : 'prob') + '">' + (ok ? '&#10003;' : '&#10007;') + ' ' + esc(k.replace('_', ' ')) + '</span>').join(' &nbsp;') + '</div>'; }).join('') + '</div></div></div>';
+  // collaterals
+  h += '<h4>Collaterals (root + path + immutable revision)</h4><div class="tw"><table class="t"><thead><tr><th>Deliverable</th><th>Required</th><th>Where</th><th>Revision</th><th>Check</th></tr></thead><tbody>'
+    + (v.collaterals.map(c => '<tr><td><b>' + esc(c.key) + '</b></td><td>' + (c.required ? 'yes' : 'no') + '</td><td style="word-break:break-all">' + (c.url ? '<a href="' + esc(c.url) + '" target="_blank">' + esc(c.where || c.path) + '</a>' : esc(c.where || c.path || '-')) + '</td><td>' + esc(c.revision || '-') + '</td>'
+      + '<td>' + (c.problems.length ? '<span class="prob">' + esc(c.problems.join('; ')) + '</span>' : '<span class="ok-t">&#10003;</span>') + '</td></tr>').join('') || '<tr><td colspan="5" class="none">no collateral declared</td></tr>') + '</tbody></table></div>';
+  // issues
+  if (v.issues.items.length || v.issues.open) h += '<h4>Issues &mdash; ' + esc(issTxt(v)) + '</h4><div class="box"><ul>' + (v.issues.items.map(i => '<li>' + (i.id ? (/^\d+$/.test(i.id) ? '<a href="' + esc(D.redmine) + '/issues/' + esc(i.id) + '" target="_blank">#' + esc(i.id) + '</a> ' : esc(i.id) + ' ') : '') + esc(i.title) + (i.blocking ? ' <span class="prob">blocking</span>' : '') + ' <small style="color:var(--mut)">' + esc(i.state) + '</small></li>').join('') || '<li>' + v.issues.open + ' open (no list given)</li>') + '</ul></div>';
+  // manifest problems
+  if (v.problems.length) h += '<h4>Manifest schema check</h4><div class="box"><ul>' + v.problems.map(p => '<li class="' + (p[0] === 'error' ? 'prob' : 'warnt') + '">' + esc(p[0]) + ': ' + esc(p[1]) + '</li>').join('') + '</ul></div>';
+  // approval history
+  h += '<h4>Approval</h4><div class="box">' + (s === 'draft' ? 'DRAFT &middot; not requested yet.' + (['QUALIFIED', 'IN REVIEW'].includes(v.quality) ? ' Click REQUEST APPROVAL to submit it to the leader.' : ' A DEVELOPING version cannot be requested (a check failed or not yet run).') : '')
+    + (v.history || []).slice().reverse().map(x => '<div class="hist"><b>' + esc(String(x.act || '').toUpperCase()) + '</b> by ' + esc(x.by || '?') + ' <span class="w">' + esc(fmtD(x.at)) + '</span>' + (x.note ? '<div>' + esc(x.note) + '</div>' : '') + '</div>').join('') + '</div>';
+  h += '<div class="legend">Manifest: ' + (/^https?:/.test(v.src) ? '<a href="' + esc(v.src) + '" target="_blank">' + esc(v.src) + '</a>' : esc(v.src)) + '</div>';
+  $('vpb').innerHTML = h;
+  $('vpb').querySelectorAll('tbody tr[data-k]').forEach(tr => tr.onclick = () => { CUR = tr.dataset.k; SELV[v.name] = CUR; CMP = ''; renderVP(); catalog(); });
+  const bc = $('b_cmp'); if (bc) bc.onclick = () => { CMP = CMP ? '' : (v.prev && BYK[v.prev] ? v.prev : (all.find(x => x.key !== v.key) || {}).key || ''); renderVP(); };
+  const cs = $('cmpsel'); if (cs) cs.onchange = () => { CMP = cs.value; renderVP(); };
+  $('vpb').querySelectorAll('button[data-ap]').forEach(b => b.onclick = () => apForm(v, b.dataset.ap));
+}
+function cmpHtml(a, b) {
+  if (!b) return '';
+  const row = (k, x, y) => '<tr><td><b>' + esc(k) + '</b></td><td' + (x !== y ? ' class="diff"' : '') + '>' + x + '</td><td' + (x !== y ? ' class="diff"' : '') + '>' + y + '</td></tr>';
+  const ck = [...new Set(a.checks_all.map(c => c[0]).concat(b.checks_all.map(c => c[0])))], cv = k => (v => v ? v[1] : 0);
+  const cols = [...new Set(a.collaterals.map(c => c.key).concat(b.collaterals.map(c => c.key)))], cr = (v, k) => { const c = v.collaterals.find(c => c.key === k); return c ? esc((c.path || '') + (c.revision ? ' @' + c.revision : '')) : '<i>none</i>'; };
+  const ft = v => esc(v.notes.features.map(f => f.text).join(' · ') || '-');
+  let h = '<h4>Compare</h4><div class="fbar">' + esc(a.line + ' / ' + a.version) + ' vs <select id="cmpsel">' + IPS[a.name].filter(x => x.key !== a.key).map(x => '<option value="' + esc(x.key) + '"' + (x.key === b.key ? ' selected' : '') + '>' + esc(x.line + ' / ' + x.version) + '</option>').join('') + '</select></div>'
+    + '<div class="tw"><table class="t cmp"><thead><tr><th></th><th>' + esc(a.line + ' / ' + a.version) + '</th><th>' + esc(b.line + ' / ' + b.version) + '</th></tr></thead><tbody>'
+    + row('Quality', a.quality, b.quality) + row('Maturity', (a.maturity || 'none').toUpperCase(), (b.maturity || 'none').toUpperCase()) + row('Status', stTxt(stOf(a)), stTxt(stOf(b))) + row('Progress', a.progress + '%', b.progress + '%')
+    + ck.map(k => row(k.toUpperCase(), Math.round(cv(k)(a.checks_all.find(c => c[0] === k))) + '%', Math.round(cv(k)(b.checks_all.find(c => c[0] === k))) + '%')).join('')
+    + Object.keys(Object.assign({}, a.coverage_all, b.coverage_all)).map(k => row(k + ' coverage', Math.round((a.coverage_all || {})[k] || 0) + '%', Math.round((b.coverage_all || {})[k] || 0) + '%')).join('')
+    + row('Interface', esc(a.design_status.interface || '-'), esc(b.design_status.interface || '-')) + row('Compatible', a.design_status.compat ? 'yes' : 'no', b.design_status.compat ? 'yes' : 'no')
+    + row('Issues', esc(issTxt(a)), esc(issTxt(b))) + row('Features', ft(a), ft(b))
+    + cols.map(k => row(k, cr(a, k), cr(b, k))).join('') + '</tbody></table></div>';
+  return h;
+}
+
+/* ---------------------------------------------------------------- approval (needs redmine_dashboard_server.py) */
+function apButtons(v) {
+  if (!LIVE) return '<span style="font-size:.74rem;opacity:.85">approval buttons: open this page through the dashboard server</span>';
+  const s = stOf(v), can = !!CAN[v.key], b = [];
+  if (['draft', 'rejected'].includes(s)) b.push('<button class="btn pri" data-ap="request"' + (['QUALIFIED', 'IN REVIEW'].includes(v.quality) ? '' : ' disabled title="DEVELOPING: a check failed or is not yet run"') + '>REQUEST APPROVAL</button>');
+  if (s === 'pending') {
+    b.push('<button class="btn ok" data-ap="approve"' + (can ? '' : ' disabled title="only the approver of the manifest or a delegate (ip_dev_leaders.txt)"') + '>APPROVE</button>');
+    b.push('<button class="btn bad" data-ap="reject"' + (can ? '' : ' disabled title="only the approver of the manifest or a delegate (ip_dev_leaders.txt)"') + '>REJECT</button>');
+    b.push('<button class="btn" data-ap="withdraw">WITHDRAW</button>');
+  }
+  if (s === 'public' && can) b.push('<button class="btn" data-ap="revoke" title="back to DRAFT (e.g. a blocking bug was found)">REVOKE</button>');
+  return b.join(' ');
+}
+function apForm(v, act) {
+  const need = act === 'reject' || act === 'revoke' || (act === 'approve' && v.quality === 'IN REVIEW');
+  const ph = { request: 'Note to the leader: what is new, accepted issues ...', approve: v.quality === 'IN REVIEW' ? 'IN REVIEW: why it can be public anyway (needed)' : 'Note (optional)', reject: 'Why (needed): the designer sees it', withdraw: 'Why (optional)', revoke: 'Why (needed)' }[act];
+  $('apform').innerHTML = '<div class="box" style="margin-top:10px"><b>' + esc(act.toUpperCase()) + ' ' + esc(v.name + ' ' + v.line + ' / ' + v.version) + '</b><textarea class="note" id="apnote" placeholder="' + esc(ph) + '"></textarea>'
+    + '<button class="btn pri" id="apgo">' + esc(act.toUpperCase()) + '</button> <button class="btn" id="apcn">Cancel</button></div>';
+  $('apcn').onclick = () => $('apform').innerHTML = '';
+  $('apnote').focus();
+  $('apgo').onclick = () => { const n = $('apnote').value.trim(); if (need && !n) { toast('A note is needed for ' + act + '.'); return; } apPost(act, v.key, n); };
+}
+function apPost(action, key, note) {
+  const b = $('apgo'); if (b) b.disabled = true;
+  fetch('/api/ipdev/approval', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'dashboard' }, body: JSON.stringify({ action, key, note }) })
+    .then(r => r.json().then(j => ({ ok: r.ok, j })))
+    .then(x => { if (!x.ok) { toast('Not done: ' + (x.j.error || 'error')); if (b) b.disabled = false; return; } apply(x.j.versions || {}); toast(action.toUpperCase() + ' done for ' + key.replace(/\|/g, ' ')); renderAll(); })
+    .catch(e => { toast('Cannot reach the dashboard server (' + e + ')'); if (b) b.disabled = false; });
+}
+function apply(vs) { Object.entries(vs || {}).forEach(([k, a]) => { const v = BYK[k]; if (v) { v.state = a.state || 'draft'; v.history = a.history || []; } }); }
+function approvals() {
+  const pen = V.filter(v => stOf(v) === 'pending').sort((a, b) => (a.name < b.name ? -1 : 1));
+  $('apn').style.display = pen.length ? '' : 'none'; $('apn').textContent = pen.length;
+  $('aplive').textContent = LIVE ? 'logged in as ' + (ME && (ME.name || ME.login) || '?') : 'read-only: open this page through the dashboard server to request / approve';
+  $('apt').tBodies[0].innerHTML = pen.length ? pen.map(v => { const rq = (v.history || []).filter(x => x.act === 'request').slice(-1)[0] || {}; const can = LIVE && CAN[v.key];
+    return '<tr data-k="' + esc(v.key) + '"><td><b>' + esc(v.name) + '</b> ' + esc(v.line + ' / ' + v.version) + '<span class="sub">approver: ' + esc(v.approver || '-') + '</span></td><td>' + qB(v.quality) + ' <b>' + v.progress + '%</b></td><td>' + mB(v.maturity) + '</td>'
+      + '<td>' + esc(rq.by || '?') + ' &middot; ' + esc(fmtD(rq.at)) + '</td><td>' + esc(rq.note || '') + '</td><td>' + (can ? '<button class="btn ok" data-q="approve">APPROVE</button> <button class="btn bad" data-q="reject">REJECT</button>' : '<span class="sub">' + (LIVE ? 'not your decision' : '-') + '</span>') + '</td></tr>'; }).join('')
+    : '<tr><td colspan="6" class="none">No version is waiting for approval.</td></tr>';
+  $('apt').tBodies[0].querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = e => { const b = e.target.closest('button[data-q]'); openVP(tr.dataset.k); if (b) apForm(BYK[tr.dataset.k], b.dataset.q); });
+  const log = []; V.forEach(v => (v.history || []).forEach(x => log.push([x, v])));
+  log.sort((a, b) => String(b[0].at).localeCompare(String(a[0].at)));
+  $('aplog').innerHTML = log.length ? log.slice(0, 200).map(([x, v]) => '<div class="hist" style="cursor:pointer" data-k="' + esc(v.key) + '"><b>' + esc(String(x.act || '').toUpperCase()) + '</b> ' + esc(v.name + ' ' + v.line + ' / ' + v.version) + ' by ' + esc(x.by || '?') + ' <span class="w">' + esc(fmtD(x.at)) + '</span>' + (x.note ? '<div>' + esc(x.note) + '</div>' : '') + '</div>').join('')
+    : '<div class="none">No request or decision yet.</div>';
+  $('aplog').querySelectorAll('[data-k]').forEach(e => e.onclick = () => openVP(e.dataset.k));
+}
+function renderAll() { overview(); catalog(); approvals(); if (CUR) renderVP(); }
+function live() {
+  fetch('/api/ipdev/approvals', { headers: { 'X-Requested-By': 'dashboard' } }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j) return;
+    LIVE = true; ME = j.me || null; CAN = j.can || {}; apply(j.versions || {});
+    $('livet').innerHTML = '&middot; <b style="color:#047857">live</b> (approvals of the dashboard server' + (ME ? ', you are ' + esc(ME.name || ME.login) : '') + ')';
+    renderAll();
+  }).catch(() => {});
+}
+fbar(); renderAll(); live();
+(function hash() { const m = /ip=([^&]+)(?:&v=([^&]+))?/.exec(location.hash); if (!m) return; const n = decodeURIComponent(m[1]), vv = m[2] ? decodeURIComponent(m[2]) : '';
+  const ip = Object.keys(IPS).find(k => k.toLowerCase() === n.toLowerCase()); if (!ip) return;
+  const v = IPS[ip].find(x => (x.line + '/' + x.version) === vv) || IPS[ip][0]; tab('cat'); openVP(v.key); })();
+</script>
+</body>
+</html>

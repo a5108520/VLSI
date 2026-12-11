@@ -89,6 +89,16 @@ def parse_arguments():
     argparser.add_argument('--bom_diff', type=str, default='log',
                            help='--bom_release: compare IP BOMs of two official releases (and the last release with the IP BOM now): no | bom (added / removed / changed files) | '
                                 'log (default: also the SVN commits of the changed files). The results are cached in bom_diff_cache.json (a pair of revisions never changes)')
+    argparser.add_argument('--ip_dev_sum', type=str, default='',
+                           help='sheet(s) of Configuration.xlsx (separated by ;) for the IP development progress pages (IP Central Shelf): columns Name and Manifest = the address of an ip_manifest.yaml, '
+                                'OR of a folder: every *manifest*.yaml below it is read (--ip_manifest_depth). Address = SVN over http(s) (read with the Redmine login), '
+                                'svn:// / svn+ssh:// / file:// (read with the svn command and its cached login) or a local path; @123 (or ?p=123) pins a revision. One line per IP (or per folder of IPs); '
+                                'each sheet = one group of the Summary and one page output/IPDEV_<sheet>.html (overview, catalog, version panel, approval)')
+    argparser.add_argument('--ip_maturity_schema', type=str, default='',
+                           help='URL / path of a maturity_schema.yaml (levels alpha / beta / ga with design_status, checks_min, coverage_min, docs, blocking_bugs); '
+                                'default = the schema of the IP Central Shelf proposal')
+    argparser.add_argument('--ip_manifest_depth', type=int, default=4,
+                           help='--ip_dev_sum folder rows: how many sub-folder levels are searched for *manifest*.yaml files (default 4)')
     argparser.add_argument('--3ds_sum', dest='ds3_sum', type=str, default='',
                            help='name of a sheet of Configuration.xlsx with 3DS requirement specifications (columns: Name, Action, Object_ID, HTML_File_Name, Security_Context optional): each row '
                                 'is read from the 3DEXPERIENCE system and written as an HTML page (output/<HTML_File_Name>.html, left navigation + content); the sheet is a group of the Summary')
@@ -8871,6 +8881,295 @@ def process_3ds_sheets():
             print(f'--> WARNING: 3DS changes page failed ({e})')
 
 process_3ds_sheets()
+
+# ---- --ip_dev_sum: IP development progress (IP Central Shelf, see ip_dev.py and templates/ip_dev_template.html) ----
+IPDEV_APPROVALS_FILE = 'ip_dev_approvals.json'   # data folder, written by redmine_dashboard_server.py: {"versions": {"<IP>|<line>|<version>": {state, history}}}
+IPDEV_INDEX_FILE = 'ip_dev_index.json'           # data folder, written here: the versions of the last run (the server checks quality / approver from it)
+IPDEV_HIST_FILE = 'ip_dev_history.json'          # data folder: one point per sheet and day {avg, ga, beta, alpha, none, n} (trend of the overview)
+IPDEV_MANIFEST_RE = re.compile(r'manifest[^/]*\.ya?ml$', re.I)
+
+
+IPDEV_SVN_RE = re.compile(r'^(svn|svn\+ssh|file)://', re.I)     # read with the svn command (http(s) SVN is read directly, like the BOM files)
+_ipdev_svn_warned = []
+
+
+def _ipdev_peg(u):
+    """(address without revision, revision or '') of 'url@123', 'url?p=123' or 'url?r=123' (a pinned, immutable revision)."""
+    u = u.strip()
+    m = re.match(r'^(.*?)(?:\?(?:p|r)=(\d+)|@(\d+|HEAD))$', u, re.I)
+    if m and (m.group(2) or m.group(3)):
+        return m.group(1), m.group(2) or m.group(3)
+    return u, ''
+
+
+def _ipdev_with_rev(base, rev):
+    if not rev:
+        return base
+    if IPDEV_SVN_RE.match(base):
+        return base + '@' + rev
+    return base if rev.upper() == 'HEAD' else base + '?p=' + rev      # mod_dav_svn: ?p=<rev> = the file as it was in that revision
+
+
+def _ipdev_svn(*a, timeout=300):
+    """output of the svn command (svn --non-interactive ...), None when it fails. It uses the SVN login cached for the account that runs the script
+    (svn:// / svn+ssh:// need it once: 'svn list <url>' by hand); no password is put on the command line."""
+    exe = shutil.which('svn')
+    if not exe:
+        if not _ipdev_svn_warned:
+            _ipdev_svn_warned.append(1)
+            print('--> WARNING: IP dev: the svn command is not installed on this host: svn:// / svn+ssh:// / file:// manifests cannot be read')
+        return None
+    import subprocess
+    try:
+        p = subprocess.run([exe, '--non-interactive'] + list(a), capture_output=True, text=True, timeout=timeout)
+    except Exception as e:
+        print(f'--> WARNING: IP dev: svn {" ".join(a)} failed ({e})')
+        return None
+    if p.returncode:
+        print(f'--> WARNING: IP dev: svn {" ".join(a)}: {(p.stderr or "").strip()[:300]}')
+        return None
+    return p.stdout
+
+
+def _ipdev_read(u):
+    """text of a manifest / results / schema file: svn:// svn+ssh:// file:// with 'svn cat' (url@REV = that revision), http(s) SVN directly
+    (url?p=REV or url@REV = that revision; read with the Redmine login of the script), else a local path."""
+    base, rev = _ipdev_peg(u)
+    if IPDEV_SVN_RE.match(base):
+        key = ('svn', base, rev)
+        if key not in svn_cache:
+            svn_cache[key] = _ipdev_svn('cat', base + ('@' + rev if rev else ''))
+        return svn_cache[key]
+    if re.match(r'https?://', base):
+        return svn_read(_ipdev_with_rev(base, rev) if rev else base)
+    return svn_read(base)
+
+
+def _ipdev_is_file(u):
+    b = _ipdev_peg(u)[0]
+    return bool(re.search(r'\.ya?ml$', b.rstrip('/'), re.I)) and not b.endswith('/')
+
+
+def _ipdev_find(url, depth):
+    """the manifest files below a folder (svn:// / svn+ssh:// / file:// folder with 'svn list', http(s) SVN folder, or a local folder): [url],
+    at most 1000 files / 400 folders listed. A revision on the folder (folder@123, folder?p=123) is kept on every file found."""
+    out, listed = [], 0
+    url, rev = _ipdev_peg(url)
+    if IPDEV_SVN_RE.match(url) or (rev and re.match(r'https?://', url) and shutil.which('svn')):
+        txt = _ipdev_svn('list', '-R', url.rstrip('/') + ('@' + rev if rev else ''))
+        if txt is None:
+            print(f'--> WARNING: IP dev: the folder {url} cannot be listed')
+            return out
+        for rel in txt.splitlines():
+            rel = rel.strip()
+            if rel and not rel.endswith('/') and rel.count('/') <= depth and IPDEV_MANIFEST_RE.search(rel.rsplit('/', 1)[-1]):
+                out.append(_ipdev_with_rev(url.rstrip('/') + '/' + '/'.join(requests.utils.quote(p) for p in rel.split('/')), rev))
+                if len(out) >= 1000:
+                    break
+    elif re.match(r'https?://', url):
+        if rev:
+            print(f'--> WARNING: IP dev: {url}: a folder revision needs the svn command; the newest files are listed')
+        queue = [(url.rstrip('/'), 0)]
+        while queue and listed < 400 and len(out) < 1000:
+            d, lv = queue.pop(0)
+            ent = svn_listing(d)
+            listed += 1
+            if ent is None:
+                print(f'--> WARNING: IP dev: the folder {d} cannot be listed')
+                continue
+            for name, isdir in sorted(ent):
+                if isdir:
+                    if lv < depth:
+                        queue.append((d + '/' + requests.utils.quote(name), lv + 1))
+                elif IPDEV_MANIFEST_RE.search(name):
+                    out.append(d + '/' + requests.utils.quote(name))
+    elif os.path.isdir(url):
+        base = url.rstrip('/').count(os.sep)
+        for d, subs, files in os.walk(url):
+            if d.count(os.sep) - base >= depth:
+                subs[:] = []
+            out += [os.path.join(d, f) for f in sorted(files) if IPDEV_MANIFEST_RE.search(f)]
+            if len(out) >= 1000:
+                break
+    else:
+        print(f'--> WARNING: IP dev: {url} is neither an SVN folder (svn://, svn+ssh://, file://, http(s)://) nor a local folder')
+    return out
+
+
+def _ipdev_results(murl):
+    """ip_results.yaml next to a manifest (checks / coverage / issues / evidence measured for this exact release), {} when there is none
+    (same revision as the manifest when it is pinned)."""
+    base, rev = _ipdev_peg(murl)
+    names = ('ip_results.yaml', 'ip_results.yml')
+    if IPDEV_SVN_RE.match(base):
+        parent = base.rsplit('/', 1)[0]
+        key = ('svnls', parent, rev)
+        if key not in svn_cache:
+            svn_cache[key] = _ipdev_svn('list', parent + ('@' + rev if rev else '')) or ''
+        name = next((n for n in svn_cache[key].split() if n.lower() in names), '')
+        path = _ipdev_with_rev(parent + '/' + name, rev) if name else ''
+    elif re.match(r'https?://', base):
+        parent = base.rsplit('/', 1)[0]
+        ent = svn_listing(parent) or []
+        name = next((n for n, isdir in ent if not isdir and n.lower() in names), '')
+        path = _ipdev_with_rev(parent + '/' + name, rev) if name else ''
+    else:
+        d = os.path.dirname(base)
+        path = next((os.path.join(d, n) for n in names if os.path.isfile(os.path.join(d, n))), '')
+    if not path:
+        return {}
+    try:
+        v = ip_dev.parse_yaml(_ipdev_read(path) or '')
+        return v if isinstance(v, dict) else {}
+    except Exception as e:
+        print(f'--> WARNING: IP dev: {path} is not valid YAML ({e})')
+        return {}
+
+
+def _ipdev_json(path, default):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _ipdev_write_json(path, data):
+    try:
+        with open(path + '.tmp', 'w', encoding='utf-8') as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        print(f'--> WARNING: cannot save {path} ({e})')
+
+
+def process_ipdev_sheets():
+    """--ip_dev_sum: each sheet = one page output/IPDEV_<sheet>.html + one group of the Summary (one line per IP: its newest version). A row = Name + Manifest
+    (an ip_manifest.yaml, or a folder searched for *manifest*.yaml). The approval state (DRAFT / PENDING / PUBLIC) comes from the dashboard server."""
+    sheets = [s.strip() for s in re.split(r'[;]', args.ip_dev_sum or '') if s.strip()]
+    if not sheets:
+        return
+    global ip_dev
+    try:
+        import ip_dev
+    except ImportError as e:
+        print(f'--> WARNING: --ip_dev_sum needs ip_dev.py next to the script ({e}); skipped')
+        return
+    if ip_dev._yaml is None:
+        print('--> NOTE: PyYAML is not installed: the manifests are read with the small built-in reader (pip install pyyaml for full YAML)')
+    schema = ip_dev.DEFAULT_SCHEMA
+    if args.ip_maturity_schema.strip():
+        try:
+            s = ip_dev.parse_yaml(_ipdev_read(args.ip_maturity_schema.strip()) or '')
+            if isinstance(s, dict) and isinstance(s.get('maturity'), dict) and s['maturity']:
+                schema = s
+                print(f'### IP dev: maturity schema {args.ip_maturity_schema} (levels {", ".join(s["maturity"])}) ###')
+            else:
+                print(f'--> WARNING: {args.ip_maturity_schema} has no "maturity:" levels: the default schema is used')
+        except Exception as e:
+            print(f'--> WARNING: cannot read the maturity schema {args.ip_maturity_schema} ({e}): the default schema is used')
+    try:
+        with open(os.path.join(CODE_DIR, 'templates', 'ip_dev_template.html'), encoding='utf-8') as fh:
+            tpl = fh.read()
+    except OSError as e:
+        print(f'--> WARNING: templates/ip_dev_template.html cannot be read ({e}): --ip_dev_sum skipped')
+        return
+    appr = (_ipdev_json(IPDEV_APPROVALS_FILE, {}) or {}).get('versions') or {}
+    hist = _ipdev_json(IPDEV_HIST_FILE, {}) or {}
+    index = {}
+    today = date.today().isoformat()
+    for sheet in sheets:
+        try:
+            df = pd.read_excel(config_file, sheet_name=sheet, dtype=str)
+        except Exception as e:
+            print(f'--> WARNING: cannot read sheet "{sheet}" of {config_file}: {e}')
+            continue
+        cols = {re.sub(r'[\s_]+', '_', str(c).strip().lower()): c for c in df.columns}
+        mcol = next((cols[k] for k in ('manifest', 'manifest_url', 'ip_manifest', 'ip_manifest_url', 'url', 'folder', 'path') if k in cols), None)
+        if mcol is None:
+            print(f'--> WARNING: sheet "{sheet}" needs a column Manifest (URL of an ip_manifest.yaml or of a folder); columns found: {list(df.columns)}')
+            continue
+        recs, seen = [], {}
+        for _, row in df.iterrows():
+            val = lambda c: '' if c is None or pd.isna(row.get(c)) else str(row.get(c)).strip()
+            if val(cols.get('action')).lower() == 'none':
+                continue
+            name = val(cols.get('name'))
+            for u in [x for x in re.split(r'[\s;,]+', val(mcol)) if x]:
+                files = [u] if _ipdev_is_file(u) else _ipdev_find(u, args.ip_manifest_depth)
+                if not _ipdev_is_file(u):
+                    print(f'### IP dev [{sheet}] {name or u}: {len(files)} manifest(s) found below {u} ###')
+                for fu in files:
+                    text = _ipdev_read(fu)
+                    if text is None:
+                        continue
+                    try:
+                        data = ip_dev.parse_yaml(text)
+                    except Exception as e:
+                        print(f'--> WARNING: IP dev: {fu} is not valid YAML ({e})')
+                        continue
+                    r = ip_dev.load_manifest(data, fu, _ipdev_results(fu))
+                    if not r['name'] or not r['version']:
+                        print(f'--> WARNING: IP dev: {fu} has no ip.name / ip.version: skipped')
+                        continue
+                    if r['key'] in seen:
+                        print(f'--> WARNING: IP dev: {r["key"]} is given twice ({seen[r["key"]]} and {fu}): the first one is kept')
+                        continue
+                    seen[r['key']] = fu
+                    r['row'] = name
+                    ip_dev.judge(r, schema)
+                    recs.append(r)
+        ip_dev.classify_updates(recs)
+        safe = re.sub(r'[^a-zA-Z0-9]+', '_', sheet).strip('_')
+        page = f'IPDEV_{safe}.html'
+        for r in recs:
+            a = appr.get(r['key']) or {}
+            r['state'] = a.get('state') or 'draft'
+            r['history'] = a.get('history') or []
+            r['problems'] = [list(p) for p in r['problems']]
+            index[r['key']] = {k: r[k] for k in ('name', 'line', 'version', 'function', 'owner_team', 'designer', 'approver', 'quality', 'maturity', 'progress', 'src')}
+            index[r['key']].update({'sheet': sheet, 'page': f'{outdir}/{page}'})
+        best = ip_dev.latest(recs)
+        # ---- trend: one point per day (the newest version of each IP) ----
+        h = hist.setdefault(sheet, {})
+        tops = list(best.values())
+        h[today] = {'n': len(tops), 'avg': round(sum(r['progress'] for r in tops) / len(tops)) if tops else 0,
+                    **{lv: sum(1 for r in tops if r['maturity'] == lv) for lv in list(schema['maturity']) + ['']}}
+        for d in sorted(h)[:-400]:
+            del h[d]
+        data = {'sheet': sheet, 'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': username, 'redmine': base_redmine_url.rstrip('/'),
+                'checks': ip_dev.CHECKS, 'coverage': ip_dev.COVERAGE, 'levels': list(schema['maturity']), 'schema': schema, 'versions': recs,
+                'history': [dict(d=d, **h[d]) for d in sorted(h)]}
+        html = tpl.replace('__IPDEV_TITLE__', html_escape(sheet)).replace('__IPDEV_DATA__', json.dumps(data, ensure_ascii=False, default=str).replace('</', '<\\/'))
+        os.makedirs(STAGE, exist_ok=True)
+        with open(os.path.join(STAGE, page + '.tmp'), 'w', encoding='utf-8') as fh:
+            fh.write(with_theme(html))
+        os.replace(os.path.join(STAGE, page + '.tmp'), os.path.join(STAGE, page))
+        print(f'### {outdir}/{page} written: {len(best)} IPs, {len(recs)} versions ###')
+        # ---- the group of the Summary: one line per IP (its newest version), under the Name of its row ----
+        from urllib.parse import quote as _q
+        for n, r in enumerate(sorted(best.values(), key=lambda x: (x['row'].lower(), x['name'].lower()))):
+            vs = [x for x in recs if x['name'].lower() == r['name'].lower()]
+            n_pub = sum(1 for x in vs if x['state'] == 'public')
+            txt = '%s &middot; %s / %s &middot; %s &middot; %s &middot; progress %d%%%s%s' % (
+                html_escape(r['name']), html_escape(r['line']), html_escape(r['version']), r['quality'], r['state'].upper(), r['progress'],
+                ' &middot; ' + r['maturity'].upper() if r['maturity'] else '', ' (%d versions)' % len(vs) if len(vs) > 1 else '')
+            entry = f'{safe}_IPDEV_{n}'
+            issue_sum_dict[entry] = {'ID': html_escape(r['function'] or '-'),
+                                     'Subject': f'<a href="{outdir}/{page}#ip={_q(r["name"], safe="")}" class="ticket-link">{txt}</a>',
+                                     'Assignee': html_escape(r['designer'] or '-'), 'Open': len(vs) - n_pub, 'Close': n_pub, 'OverDueDate': 0}
+            issue_group_dict.setdefault(sheet, []).append(entry)
+            issue_name_dict[entry] = r['row'] or 'IPs'
+        if not best:
+            print(f'--> WARNING: IP dev sheet "{sheet}": no manifest could be read')
+    _ipdev_write_json(IPDEV_INDEX_FILE, {'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'versions': index})
+    _ipdev_write_json(IPDEV_HIST_FILE, hist)
+
+
+try:
+    process_ipdev_sheets()
+except Exception as e:                # never lose the rest of the dashboard because of this page
+    print(f'--> WARNING: --ip_dev_sum failed ({e})')
 
 DFT_BEGIN, DFT_END = '<!-- DFTSPEC-SUMMARY-BEGIN -->', '<!-- DFTSPEC-SUMMARY-END -->'      # the block of the script in the description (the rest of the text is kept)
 DFT_STATE_FILE = 'dft_summary_state.json'                                                   # data folder: {ticket: {"<project>|<ip>": signature of the change already put in the journal}}

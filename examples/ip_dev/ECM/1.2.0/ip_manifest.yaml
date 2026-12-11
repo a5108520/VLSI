@@ -1,0 +1,53 @@
+# Example (IP_Central_Shelf_Proposal.pptx, slide 4): ONE record per exact IP release. Illustrative values.
+schema_version: "1.0"
+repositories:
+  ip_repo: {type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/ecm}
+  spo: {type: sharepoint, root: https://renesasgroup.sharepoint.com/sites/IP-Collaterals}
+ip:
+  name: ECM
+  function: Error_Control
+  compatibility_line: A
+  version: "1.2.0"
+  owner_team: "ecm_ip_team"
+  designer: "designer_x"
+  approver: "ip_owner_ecm"          # Redmine login, name or e-mail of the leader who approves this version (several: a, b)
+  library: {node: N7}
+design_status: {spec: frozen, interface: frozen, compat: true}
+collaterals:
+  dft_spec:
+    required: true
+    repo: ip_repo
+    path: dft/ecm_dftspec.xlsx
+    revision: 45
+  integration_guide:
+    required: true
+    repo: spo
+    path: ECM/docs/integration_guide.pdf
+    revision: "rev4"
+  upf:
+    required: false
+release_notes:
+  impact: minor
+  features:
+    - text: "ECC detect + report"
+      ig_ref: "3.1"
+    - text: "Interrupt / status regs"
+      ig_ref: "3.4"
+  changes:
+    - type: added
+      text: "Error-injection test"
+    - type: changed
+      text: "Integration Guide rev"
+# ---- results of this exact release (until the database / RiDE gives them; can also be in ip_results.yaml next to this file) ----
+# check score: passed = 100, in review = 50, failed = 20, NY = 0, or a number in %; {score: .., url: ..} adds a link to the report
+checks:
+  rtl: passed
+  io: passed
+  bbox: passed
+  vcs: passed
+  xrun: passed
+  drc: {score: passed, url: "https://ride.example/ecm/1.2.0/drc"}
+  cdc: passed
+coverage: {code: 96, func: 95, trace: 100}
+issues: {open: 0, blocking: 0}
+evidence: {RiDE: "https://ride.example/ecm/1.2.0", RxAUTO: "https://rxauto.example/ecm/1.2.0"}

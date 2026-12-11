@@ -75,6 +75,8 @@ bs -os "RHEL7 RHEL8" -m sv -n 2 -M 20000 /design03/rcarx5h2_usr3_vf/GPU/B/0/1/2/
    # --jira_hier "yes" \
    # --jira_limit 10000000 \
    # --jira_info "no" \
+   --ip_dev_sum "IP_Development" \
+   #--ip_maturity_schema "<path>" \
    --bom_sum "X5Lv2_BOM" \
    --bom_quality "yes" \
    --notify yes --notify_sheet "Notify" --dashboard_url "http://mlsl006.eda.renesas.com:8765/" --notify_proxy no\

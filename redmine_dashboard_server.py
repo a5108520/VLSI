@@ -1911,6 +1911,159 @@ def ds3_action(req, creds):
     return 400, {'error': 'unknown action %r' % act}
 
 
+# ---- IP Central Shelf (--ip_dev_sum pages): approval of an exact IP version, DRAFT -> PENDING -> PUBLIC (designer requests, leader decides) ----
+IPDEV_APPROVALS_FILE = 'ip_dev_approvals.json'   # in --dir: {"versions": {"<IP>|<line>|<version>": {"state": draft|pending|public|rejected, "history": [{act, by, login, at, note}]}}}
+IPDEV_INDEX_FILE = 'ip_dev_index.json'           # in --dir, written by the summary script: the versions of its last run (quality, approver ...)
+IPDEV_LEADERS_FILE = 'ip_dev_leaders.txt'        # in --dir, optional: "login" = may decide for every IP; "IPNAME: login1, login2" = delegates of one IP (# = comment)
+_ipdev_lock = threading.Lock()
+_me_cache = {}                                   # creds -> (time, {login, name, mail})
+
+
+def _ipdev_path(name):
+    return os.path.join(S.root, name)
+
+
+def ipdev_load():
+    try:
+        with open(_ipdev_path(IPDEV_APPROVALS_FILE), encoding='utf-8') as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault('versions', {})
+    return d
+
+
+def ipdev_save(d):
+    p = _ipdev_path(IPDEV_APPROVALS_FILE)
+    with open(p + '.tmp', 'w', encoding='utf-8') as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(p + '.tmp', p)
+
+
+def ipdev_index():
+    try:
+        with open(_ipdev_path(IPDEV_INDEX_FILE), encoding='utf-8') as fh:
+            return (json.load(fh) or {}).get('versions') or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ipdev_norm(s):
+    return re.sub(r'[^a-z0-9]', '', str(s or '').lower())
+
+
+def ipdev_me(creds):
+    """{login, name, mail} of the logged-in person (Redmine /users/current.json, cached 10 minutes)."""
+    hit = _me_cache.get(creds)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    me = {'login': creds[0], 'name': creds[0], 'mail': ''}
+    try:
+        r = redmine('GET', '/users/current.json', creds)
+        if r.status_code == 200:
+            u = r.json().get('user', {})
+            me = {'login': u.get('login') or creds[0], 'name': ('%s %s' % (u.get('firstname', ''), u.get('lastname', ''))).strip() or creds[0], 'mail': u.get('mail', '')}
+    except Exception:
+        pass
+    _me_cache[creds] = (time.time(), me)
+    return me
+
+
+def ipdev_leaders():
+    """(global deciders, {ip name lower: deciders}) from ip_dev_leaders.txt."""
+    glob_, per = set(), {}
+    try:
+        with open(_ipdev_path(IPDEV_LEADERS_FILE), encoding='utf-8') as fh:
+            for ln in fh:
+                ln = ln.split('#', 1)[0].strip()
+                if not ln:
+                    continue
+                if ':' in ln:
+                    ip, who = ln.split(':', 1)
+                    per.setdefault(ip.strip().lower(), set()).update(_ipdev_norm(w) for w in re.split(r'[,;\s]+', who) if w.strip())
+                else:
+                    glob_.update(_ipdev_norm(w) for w in re.split(r'[,;\s]+', ln) if w.strip())
+    except OSError:
+        pass
+    return glob_, per
+
+
+def ipdev_can_decide(me, ent, leaders=None):
+    """True when the person is the approver of the manifest (login, name, e-mail or its first part; several approvers separated by , ;) or a delegate."""
+    mine = {_ipdev_norm(me.get('login')), _ipdev_norm(me.get('name')), _ipdev_norm(me.get('mail')), _ipdev_norm((me.get('mail') or '').split('@')[0])} - {''}
+    appr = {_ipdev_norm(a) for a in re.split(r'[,;]+', str(ent.get('approver') or '')) if a.strip()}
+    glob_, per = leaders if leaders is not None else ipdev_leaders()
+    return bool(mine & (appr | glob_ | per.get(str(ent.get('name') or '').lower(), set())))
+
+
+def ipdev_get(creds):
+    me = ipdev_me(creds)
+    idx, lead = ipdev_index(), ipdev_leaders()
+    with _ipdev_lock:
+        vs = ipdev_load()['versions']
+    return {'versions': vs, 'me': me, 'can': {k: ipdev_can_decide(me, e, lead) for k, e in idx.items()}}
+
+
+def ipdev_action(req, creds):
+    """POST /api/ipdev/approval {action: request | approve | reject | withdraw | revoke, key: "<IP>|<line>|<version>", note}."""
+    act = str(req.get('action') or '').strip().lower()
+    key = str(req.get('key') or '').strip()
+    note = str(req.get('note') or '').strip()[:2000]
+    ent = ipdev_index().get(key)
+    if not ent:
+        return 404, {'error': 'unknown IP version %r (not in %s of the last run of the summary script)' % (key, IPDEV_INDEX_FILE)}
+    if not user_ok(creds):
+        return 401, {'error': 'Redmine did not accept this login'}
+    me = ipdev_me(creds)
+    can = ipdev_can_decide(me, ent)
+    with _ipdev_lock:
+        d = ipdev_load()
+        rec = d['versions'].setdefault(key, {'state': 'draft', 'history': []})
+        st = rec.get('state') or 'draft'
+        if act == 'request':
+            if st not in ('draft', 'rejected'):
+                return 409, {'error': 'the version is %s already' % st.upper()}
+            if ent.get('quality') not in ('QUALIFIED', 'IN REVIEW'):
+                return 409, {'error': 'quality is %s: only a QUALIFIED or IN REVIEW version can be requested' % ent.get('quality')}
+            new = 'pending'
+        elif act in ('approve', 'reject'):
+            if st != 'pending':
+                return 409, {'error': 'the version is %s, not PENDING' % st.upper()}
+            if not can:
+                return 403, {'error': 'only the approver of the manifest (%s) or a delegate in %s can decide' % (ent.get('approver') or '-', IPDEV_LEADERS_FILE)}
+            if act == 'reject' and not note:
+                return 400, {'error': 'a rejection needs a comment'}
+            if act == 'approve' and ent.get('quality') == 'IN REVIEW' and not note:
+                return 400, {'error': 'approving an IN REVIEW version needs a note'}
+            if act == 'approve' and ent.get('quality') not in ('QUALIFIED', 'IN REVIEW'):
+                return 409, {'error': 'quality is %s now (last run): it cannot be made public' % ent.get('quality')}
+            new = 'public' if act == 'approve' else 'rejected'
+        elif act == 'withdraw':
+            if st != 'pending':
+                return 409, {'error': 'only a PENDING request can be withdrawn'}
+            req_by = next((h.get('login') for h in reversed(rec.get('history') or []) if h.get('act') == 'request'), '')
+            if not can and _ipdev_norm(req_by) != _ipdev_norm(me.get('login')):
+                return 403, {'error': 'only the person who requested it or the approver can withdraw it'}
+            new = 'draft'
+        elif act == 'revoke':
+            if st != 'public':
+                return 409, {'error': 'only a PUBLIC version can be revoked'}
+            if not can:
+                return 403, {'error': 'only the approver or a delegate can revoke'}
+            if not note:
+                return 400, {'error': 'revoking needs a comment'}
+            new = 'draft'
+        else:
+            return 400, {'error': 'unknown action %r' % act}
+        rec['state'] = new
+        rec.setdefault('history', []).append({'act': act, 'by': me.get('name') or me.get('login'), 'login': me.get('login'), 'at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+                                              'note': note, 'quality': ent.get('quality'), 'progress': ent.get('progress')})
+        rec['history'] = rec['history'][-200:]
+        ipdev_save(d)
+        out = {key: rec}
+    return 200, {'ok': True, 'key': key, 'versions': out}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'RedmineDashboard/1.0'
 
@@ -1986,6 +2139,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 code, obj = 502, {'error': 'cannot reach Redmine: %s' % e}
             return self._json(code, obj)
+        if path == '/api/ipdev/approvals':       # IP Central Shelf pages: the approval state of every IP version + which ones this person may decide
+            if self.headers.get('X-Requested-By') != 'dashboard':
+                return self._json(403, {'error': 'missing X-Requested-By header'})
+            if not user_ok(creds):
+                return self._need_auth() if not S.creds else self._json(401, {'error': 'Redmine rejected the configured account'})
+            return self._json(200, ipdev_get(creds))
         if path == '/api/ip_release/members':    # who can be the assignee of a ticket of this project
             if self.headers.get('X-Requested-By') != 'dashboard':
                 return self._json(403, {'error': 'missing X-Requested-By header'})
@@ -2412,7 +2571,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         post_path = urlparse(self.path).path
-        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist', '/api/ds3/ticket'):
+        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist', '/api/ds3/ticket', '/api/ipdev/approval'):
             return self._json(404, {'error': 'not found'})
         creds = self._creds()
         if not creds:
@@ -2458,6 +2617,17 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json(502, {'error': str(e)[:300]})
             sys.stderr.write('ip release ticket by %s: %s\n' % (creds[0], {k: v for k, v in res.items() if k != 'subject'}))
+            return self._json(code, res)
+        if post_path == '/api/ipdev/approval':        # IP Central Shelf: request / approve / reject / withdraw / revoke the approval of an exact IP version
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                req = json.loads(self.rfile.read(length) or b'{}')
+                code, res = ipdev_action(req, creds)
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json(400, {'error': 'bad request: %s' % e})
+            except Exception as e:
+                return self._json(502, {'error': str(e)[:300]})
+            sys.stderr.write('IP approval %s of %s by %s: %s %s\n' % (req.get('action'), req.get('key'), creds[0], code, res.get('error', '')))
             return self._json(code, res)
         if post_path == '/api/ds3/ticket':            # 3DS change page: create / link / unlink the ticket of a 3DS item, or add a change to it as a note
             try:

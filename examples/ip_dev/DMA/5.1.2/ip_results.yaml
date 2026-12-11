@@ -1,0 +1,5 @@
+# Results of DMA A / 5.1.2 kept next to its manifest (same keys as in a manifest: checks, coverage, issues, evidence); they override the manifest.
+checks: {rtl: passed, io: passed, bbox: passed, vcs: passed, xrun: passed, drc: in review, cdc: in review}
+coverage: {code: 90, func: 85, trace: 95}
+issues: {open: 2, blocking: 0}
+evidence: {RiDE: "https://ride.example/dma/5.1.2"}

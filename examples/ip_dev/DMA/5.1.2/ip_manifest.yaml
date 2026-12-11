@@ -1,0 +1,22 @@
+schema_version: "1.0"
+repositories:
+  ip_repo: {type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/dma}
+ip:
+  name: DMA
+  function: Data_Move
+  compatibility_line: A
+  version: "5.1.2"
+  owner_team: "dma_ip_team"
+  designer: "designer_y"
+  approver: "ip_owner_dma"
+design_status: {spec: frozen, interface: frozen, compat: true}
+collaterals:
+  dft_spec: {required: true, repo: ip_repo, path: dft/dma_dftspec.xlsx, revision: 102}
+  integration_guide: {required: true, repo: ip_repo, path: docs/dma_ig.pdf, revision: 98}
+release_notes:
+  impact: patch
+  features:
+    - text: "Scatter-gather"
+  changes:
+    - type: changed
+      text: "CDC waiver fix"

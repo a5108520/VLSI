@@ -23,3 +23,8 @@ Thumbs.db
 
 # 3DS snapshots / change log / ticket links (requirement text)
 ds3_*.json
+
+# IP Central Shelf (--ip_dev_sum): approvals / index / trend written at run time
+ip_dev_approvals.json
+ip_dev_index.json
+ip_dev_history.json

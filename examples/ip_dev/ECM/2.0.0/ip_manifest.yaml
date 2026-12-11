@@ -1,0 +1,30 @@
+schema_version: "1.0"
+repositories:
+  ip_repo: {type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/ecm}
+ip:
+  name: ECM
+  function: Error_Control
+  compatibility_line: B            # new line = the integration contract changed: SoC teams need a migration review
+  version: "2.0.0"
+  owner_team: "ecm_ip_team"
+  designer: "designer_x"
+  approver: "ip_owner_ecm"
+  library: {node: [N7, N3]}
+design_status: {spec: frozen, interface: open, compat: false}
+collaterals:
+  dft_spec: {required: true, repo: ip_repo, path: dft/ecm_dftspec.xlsx}
+  integration_guide: {required: false}
+release_notes:
+  impact: new_line
+  features:
+    - text: "ECC v2"
+    - text: "new bus interface"
+  changes:
+    - type: changed
+      text: "New line: contract change"
+checks: {rtl: passed, io: passed, bbox: passed, vcs: in review, xrun: NY, drc: failed, cdc: 20}
+coverage: {code: 60, func: 40, trace: 50}
+issues:
+  items:
+    - {id: "12345", title: "AXI timeout on burst write", blocking: true}
+    - {title: "CDC waiver missing for err_irq", state: open}

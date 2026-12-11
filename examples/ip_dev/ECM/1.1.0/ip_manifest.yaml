@@ -1,0 +1,26 @@
+schema_version: "1.0"
+repositories:
+  ip_repo: {type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/ecm}
+ip:
+  name: ECM
+  function: Error_Control
+  compatibility_line: A
+  version: "1.1.0"
+  owner_team: "ecm_ip_team"
+  designer: "designer_x"
+  approver: "ip_owner_ecm"
+design_status: {spec: frozen, interface: frozen, compat: true}
+collaterals:
+  dft_spec: {required: true, repo: ip_repo, path: dft/ecm_dftspec.xlsx, revision: 31}
+  integration_guide: {required: true, repo: ip_repo, path: docs/integration_guide.pdf, revision: 30}
+release_notes:
+  impact: baseline
+  features:
+    - text: "ECC detect"
+    - text: "basic status regs"
+  changes:
+    - type: added
+      text: "Baseline release"
+checks: {rtl: 100, io: 100, bbox: 100, vcs: 100, xrun: 100, drc: 100, cdc: 100}
+coverage: {code: 95, func: 95, trace: 100}
+issues: {open: 0, blocking: 0}

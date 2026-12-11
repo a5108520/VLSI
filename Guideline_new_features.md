@@ -466,6 +466,117 @@ At every `--bom_sum` run the script records, for each **IP BOM, hierarchy BOM an
 - **Summary lines of the 3DS sheet:** one line per sheet row, in the sub-group named by its `Name` column (no extra "Other" sub-group any more; an empty Name uses the specification title). The main link opens the CHANGE TABLE of that specification (`output/3DS_Changes.html#spec=<name>`: the page filters itself to it; "Clear all filters" shows all specifications), and a second link on the same line opens the full content page. The content page has a link back to the changes of its specification.
 - **One link per specification in the Summary** (correction): the line of a sheet row has ONLY the link to its change table (`3DS_Changes.html#spec=<name>`). The link to the full content page is on the change page: a button "Open the full content of <specification>" at the top, which follows the Specification filter (all full-content links are listed when no single specification is selected). The content page keeps a link back to the changes of its specification.
 
+## IP development progress: IP Central Shelf (--ip_dev_sum)
+
+After `IP_Central_Shelf_Proposal.pptx`: the IP team writes ONE `ip_manifest.yaml` per exact release; the dashboard reads it, judges progress / quality / maturity automatically, and a leader approves the exact version to PUBLIC.
+
+- **Configuration:** `--ip_dev_sum "IPDEV_Gen5;IPDEV_Common"` = sheet(s) of Configuration.xlsx (separated by `;`). Each sheet = one group of the Summary and one page `output/IPDEV_<sheet>.html`. Columns:
+  - `Name` = the sub-group of the Summary (e.g. a function team or a project of IPs),
+  - `Manifest` (also `Manifest URL`, `IP Manifest`, `URL`, `Folder`, `Path`) = the address of ONE `ip_manifest.yaml`, OR of a **folder**: every file whose name contains `manifest` and ends with `.yaml` / `.yml` below it is read (`--ip_manifest_depth`, default 4 levels; e.g. `.../ip/ECM/1.2.0/ip_manifest.yaml`, `.../ip/DMA/5.1.2/ip_manifest.yaml`). Several addresses in one cell (new line / `;`) are allowed. One line per IP or one line for a whole folder of IPs (mass IP).
+  - optional `Action` = `none` skips the line.
+  - **Where the manifests can be** (file or folder, the same for `ip_results.yaml` and `--ip_maturity_schema`):
+
+    | Address | Example | Read with |
+    |---|---|---|
+    | SVN over http(s) | `http://masl002.eda.renesas.com/svn/common/ip/ecm/trunk/ip_manifest.yaml` | the Redmine login of the script, like the BOM files (folders: the SVN folder page) |
+    | SVN `svn://`, `svn+ssh://`, `file://` | `svn://hpc/common/ip/ecm/ip_manifest.yaml` | the `svn` command on the host that runs the script (`svn cat`, `svn list -R`), with the SVN login cached for that account: run `svn list <url>` once by hand to store it; no password on the command line |
+    | local / NFS path | `/shsv/.../ip/ECM/1.2.0/ip_manifest.yaml` | the file system |
+
+  - **Pinned revision** (reproducible release): `ip_manifest.yaml@123` or `ip_manifest.yaml?p=123` reads the file as it was in revision 123 (`@HEAD` = newest). On a folder (`.../ip@123`) every manifest found is read at that revision (an http(s) folder with a revision needs the `svn` command; without it the newest files are listed, warning in the log). `ip_results.yaml` next to a pinned manifest is read at the same revision.
+  - The manifest link of the version panel opens http(s) addresses; svn:// / file:// addresses are shown as text. A version (`name|line|version`) given twice is read once (warning in the log). A file that cannot be read (HTTP error, svn error, not valid YAML) is skipped with a warning; the other IPs of the line are kept.
+- **Manifest** (schema 1.0, see `examples/ip_dev/`): `schema_version`, `repositories` (`{type: svn|sharepoint, root: ...}`, defined once), `ip` (`name`, `function`, `compatibility_line`, `version`, `owner_team`, `designer`, `approver`, optional `library: {node: N7}`), `design_status: {spec, interface, compat}`, `collaterals` (each `required: true/false`, `repo`, `path`, `revision`), `release_notes` (`impact`: patch / minor / major / new_line, `features` [{text, ig_ref}], `changes` [{type: added / changed / removed, text}]).
+  - **Results** (until the database / RiDE gives them): `checks` (`rtl`, `io`, `bbox`, `vcs`, `xrun`, `drc`, `cdc`, + any other; value `passed` = 100, `in review` = 50, `failed` = 20, `NY` = 0, or a number in %; `{score: .., url: ..}` adds a link to the report), `coverage: {code, func, trace}`, `issues` (`{open: n, blocking: n}` or `items: [{id, title, blocking, state}]`; a numeric id links to the Redmine ticket), `evidence: {RiDE: url, RxAUTO: url}`. They can also be in a file `ip_results.yaml` NEXT TO the manifest (it overrides the same sections), so the release record itself does not change when a result is updated. A missing check = NY (0%).
+  - **Schema check** shown in the version panel / Needs attention: missing required fields, a collateral without `required`, a required one without path or revision, a repo not in `repositories`, a declared `impact` that differs from the version jump.
+  - PyYAML is used when installed; else a small built-in reader that handles the manifest format (maps, lists, `{..}` / `[..]` also over several lines, quotes, comments).
+- **Judged automatically** (the rules of the deck; `ip_dev.py`):
+  - **Progress** = average of the check scores (RTL, IO, BBOX, VCS, XRUN, DRC, CDC + any extra check of the manifest).
+  - **Maturity** = the highest level (ALPHA / BETA / GA) whose criteria are ALL met: design_status (alpha: spec frozen, interface may be open; beta: spec + interface frozen; ga: + compat), documents (alpha: release notes; beta / ga: + integration_guide collateral), check minimums (alpha: 100%, DRC / CDC 70%; beta: CDC 90%; ga: all 100%), coverage minimums (code / func / trace: 70/50/70, 85/80/90, 95/95/100), blocking bugs (alpha: any; beta / ga: none). NONE when even ALPHA is not met. The version panel shows each criterion per level (✓ / ✗).
+  - **Quality** is judged against the minimums of the level the version AIMS at (the highest level whose design_status + documents are declared): **DEVELOPING** = a check failed (< 50%) or NY; **QUALIFIED** = every check and coverage meets the minimums; else **IN REVIEW**. E.g. CDC 75% = QUALIFIED for an ALPHA-type release, IN REVIEW for a BETA-type one.
+  - **Update** of a version vs the previous one of the same IP: PATCH / MINOR / MAJOR (same compatibility line), NEW LINE (first version of a new line = contract change, migration), BASELINE.
+  - Other minimums: `--ip_maturity_schema <address of a maturity_schema.yaml>`, see **How to write a maturity schema** below.
+
+### How to write a maturity schema (--ip_maturity_schema)
+
+Without the option the built-in schema of the deck is used (slides 11 / 12, the values below). To change the minimums, add a level or rename the levels, write a `maturity_schema.yaml` and give its address:
+
+```
+--ip_maturity_schema "http://masl002.eda.renesas.com/svn/common/ip_governance/trunk/maturity_schema.yaml"
+--ip_maturity_schema "svn://hpc/common/ip_governance/maturity_schema.yaml@57"      (pinned revision)
+--ip_maturity_schema "/shsv/.../ip_governance/maturity_schema.yaml"
+```
+
+The address is read like a manifest (http(s) SVN, `svn://` / `svn+ssh://` / `file://` with the svn command, local path; `@REV` pins a revision). Keep it in SVN, owned by IP governance: every run uses the same rules, and a change of the rules is a commit with a log message.
+
+**Full example (= the built-in default):**
+
+```yaml
+schema_version: "1.3"            # version of the SCHEMA format / rules (shown for information)
+maturity:                         # the levels, from the LOWEST to the HIGHEST (the order matters)
+  alpha:
+    design_status: {spec: frozen, interface: open}
+    checks_min: {default: 100, drc: 70, cdc: 70}
+    coverage_min: {code: 70, func: 50, trace: 70}
+    docs: [release_notes]
+    blocking_bugs: any
+  beta:
+    design_status: {spec: frozen, interface: frozen}
+    checks_min: {default: 100, cdc: 90}
+    coverage_min: {code: 85, func: 80, trace: 90}
+    docs: [release_notes, integration_guide]
+    blocking_bugs: 0
+  ga:
+    design_status: {spec: frozen, interface: frozen, compat: true}
+    checks_min: {default: 100}
+    coverage_min: {code: 95, func: 95, trace: 100}
+    docs: [release_notes, integration_guide]
+    blocking_bugs: 0
+quality: {basis: [checks_min, coverage_min]}     # information only (the rule is fixed, see below)
+resolve: highest_level_all_met                   # information only (the rule is fixed, see below)
+```
+
+**The keys of a level** (all optional; a key that is not given is always met):
+
+| Key | Compared with (in the manifest / its results) | How |
+|---|---|---|
+| `design_status` | `design_status: {spec, interface, compat}` | each given key must have the same value (`frozen`, ...; case ignored). `open` or `any` = no requirement (alpha: the interface may still change). `compat: true` = the manifest must say `compat: true`; `compat: false` = no requirement. |
+| `checks_min` | `checks:` scores (%) | `default` = the minimum of every check; a check name (`rtl`, `io`, `bbox`, `vcs`, `xrun`, `drc`, `cdc`, or any other check name the manifests use, lower case) overrides it. A check missing in the manifest = NY = 0%. Without `default` the minimum of the other checks is 0. |
+| `coverage_min` | `coverage:` (%) | one minimum per kind: `code`, `func`, `trace` (or another name the manifests use); a missing coverage = 0%. Only the kinds listed here are checked. |
+| `docs` | `release_notes` and `collaterals` | list of documents that must be there: `release_notes` = the manifest has a `release_notes` section; any other name = a collateral with that key AND a path (e.g. `integration_guide`, `dft_spec`, `upf`). |
+| `blocking_bugs` | `issues` (blocking open issues) | `any` = allowed; a number = at most that many (0 = none). |
+
+**How the page uses it:**
+
+- **Maturity** = the highest level whose keys are ALL met (`resolve: highest_level_all_met`); NONE when the lowest level is not met. A lower level does not have to be met first: each level is judged alone, so keep the minimums rising from the lowest to the highest level.
+- **Target level** of a version = the highest level whose `design_status` and `docs` (what the designer declares) are met; **quality** is judged against ITS `checks_min` + `coverage_min`: DEVELOPING = any check < 50% (failed or NY, whatever the minimum), QUALIFIED = every check and coverage meets the minimums, else IN REVIEW.
+- **Level names** are free (`alpha` / `beta` / `ga`, or e.g. `l1` / `l2` / `l3` / `l4`): the badges, filters, maturity mix and trend follow the names of the schema. The colours: `ga` navy, `beta` blue, `alpha` teal, other names violet.
+- **Check list of the catalog**: always RTL, IO, BBOX, VCS, XRUN, DRC, CDC (+ in the version panel any extra check of the manifest). An extra check counts in the progress and in `checks_min` (`default` or its own name).
+
+**Examples of changes:**
+
+```yaml
+# stricter DRC for beta, a new check "lint" needed at 100% from beta, and the UPF needed for ga
+maturity:
+  alpha: {design_status: {spec: frozen, interface: open}, checks_min: {default: 100, drc: 70, cdc: 70, lint: 0},
+          coverage_min: {code: 70, func: 50, trace: 70}, docs: [release_notes], blocking_bugs: any}
+  beta:  {design_status: {spec: frozen, interface: frozen}, checks_min: {default: 100, drc: 90, cdc: 90},
+          coverage_min: {code: 85, func: 80, trace: 90}, docs: [release_notes, integration_guide], blocking_bugs: 0}
+  ga:    {design_status: {spec: frozen, interface: frozen, compat: true}, checks_min: {default: 100},
+          coverage_min: {code: 95, func: 95, trace: 100}, docs: [release_notes, integration_guide, upf], blocking_bugs: 0}
+```
+
+(`lint: 0` in alpha = not needed yet; the manifests then give `checks: {lint: passed}`. Note that an extra check in a manifest also counts in the progress average.)
+
+**Check after a change:** the log of the run prints `### IP dev: maturity schema <address> (levels alpha, beta, ga) ###`. A file without a `maturity:` section, or that cannot be read / is not valid YAML, gives a WARNING and the built-in schema is used (the run goes on). Open one IP in the version panel: "Design status (declared) & maturity" shows each criterion of each level with ✓ / ✗, and the chips show the minimum of each check for the target level.
+- **The page** (theme of the main dashboard, three tabs):
+  - **OVERVIEW**: tiles AVG PROGRESS (▲ / ▼ points vs one week ago), PUBLIC (ready to shop), PENDING (awaiting leader), QUALIFIED (ready to request), DRAFT (still developing), ISSUES (open, n IPs) - click a tile = the catalog filtered; Progress by IP (bars, lowest first); Maturity mix (donut); Needs attention (DEVELOPING / IN REVIEW / pending / qualified but not requested / manifest errors, with the checks under their minimum, e.g. "3 open · DRC 0% · CDC 20%"); 5-week trend (IPs per maturity level, from `ip_dev_history.json`, one point per day and sheet).
+  - **IP CATALOG**: one row per IP (newest version; pick another line / version in the row): IP / Function, Line, Version, Quality, Status, Progress, the 7 check scores (coloured: passed / meets the minimum, in review, failed, NY; a link when the manifest gives a report URL), Issues, Maturity, Update. Filters Function / Line / Quality / Status / Maturity / Checks + the search box.
+  - **Version panel** (click a row): ALL lines and versions of the IP (Line, Version, Update, Quality, Status, Progress, Features, Changes, Maturity; click one to select it), then for the selected version: COMPARE (with any other version: quality, maturity, every check / coverage, interface, issues, features, collateral paths + revisions; differences highlighted), the approval buttons, checks with their minimums, evidence links (RiDE / RxAUTO), coverage, features (+ Integration Guide link) and changes, owner team / designer / approver / node, design status and the maturity criteria per level, collaterals (root + path + revision as a link, problems), issues, the manifest schema check, the approval history, the manifest link. `#ip=ECM&v=A/1.2.0` in the address opens it (the Summary links use it).
+  - **APPROVALS**: the versions waiting for approval (APPROVE / REJECT for the person who may decide) and the log of every request / decision.
+- **Approval** (needs `redmine_dashboard_server.py`; the page is read-only when opened as a file): DRAFT → **REQUEST APPROVAL** (quality QUALIFIED or IN REVIEW; a DEVELOPING version cannot be requested; with a note to the leader) → PENDING → **APPROVE** → PUBLIC, or **REJECT** (comment needed) → DRAFT (rejected). Approving an IN REVIEW version needs a note. **WITHDRAW** (the requester or the approver) puts a pending request back to DRAFT; **REVOKE** (approver, comment needed) puts a PUBLIC version back to DRAFT. Who decides: the `approver` of the manifest (Redmine login, name or e-mail, several separated by `,`), or a delegate in `ip_dev_leaders.txt` in the data folder (`login` = for every IP; `ECM: login1, login2` = for one IP). Every step is logged with the name, login, date, note and the quality / progress at that moment, in `ip_dev_approvals.json` (data folder, shared). The server only accepts versions of `ip_dev_index.json` (written by the last run of the script) and uses the quality of that run. Exact version only: a new version starts as DRAFT.
+- **Summary**: one group per sheet; one line per IP (its newest version) under the `Name` of its row: "ECM · A / 1.2.0 · QUALIFIED · PUBLIC · progress 100% · GA (3 versions)", link to the page with the panel open. Open = versions not PUBLIC, Close = PUBLIC versions.
+- **Not yet** (next steps of the deck): SoC selections (ADD TO SOCTAG registry) and the update queue (same-line updates / new-line migrations of pinned versions), notification e-mail / Teams of a request and of a new PUBLIC version, reading the results from RiDE / RxAUTO instead of the manifest, library / node progress per node.
+- Files: `ip_dev.py` (manifest reader + rules) and `templates/ip_dev_template.html` must be next to the script. Needs a re-run of the summary script and a restart of the dashboard server (new routes `GET /api/ipdev/approvals`, `POST /api/ipdev/approval`).
+
 ## 3DS change page: one row per 3DS item, its change history and its Redmine tickets (one per ECR#)
 - **One row per 3DS item** (requirement / comment / chapter that changed at least once): columns Last change, Specification, Type, Section, Name, Title, **Revision**, **Maturity**, Change + What changed (the LAST change), **Changes** (how many; the tooltip gives the kinds), Who, **Ticket**, **ECR#**, **Status**, Open. The cards add "Items changed", "With a ticket", "Requirements without ticket"; the charts still count changes.
 - **Same item** = the same id, else the same Name (the requirement id), else the same title, inside one specification - used everywhere: the change tracking (`_ds3_diff`: an item whose id changed is ONE `Updated` change `id changed: a -> b (same name)` and keeps its row and history; name / title pair only when exactly one old and one new item have it, so repeated titles like "Overview" are not paired; the parent chapter is compared through the same pairs), the tickets (page, server, script).
