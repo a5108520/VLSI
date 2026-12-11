@@ -59,6 +59,7 @@ steps:
 
 1. Open the recipe in the panel: its steps, the operations of each, and the **Variables**. Required variables (outlined, *required*) must be filled; the defaults come from the file.
 2. Optional: **From step** N, and **continue on error** (run the following steps even when one is refused or fails).
+   **ECR**: the request the applied steps implement (or a reason when there is none). A recipe can carry it itself: `refs: ECR0001` at the top (every step) or in a step; typed here, it replaces that for this run. With `trace: required: true` in project.yaml every step must have one, checked before anything is applied.
 3. **Dry run**: plans and validates the first step to run on the current design; nothing is written. (Later steps need the earlier ones applied.)
 4. **Run (apply)** (asks first): each validated step is applied to the project files and the design is rebuilt before the next. When the recipe completes, a Build & Check checkpoint is made.
 
@@ -76,6 +77,23 @@ Each step then shows its status, the reason and the files it wrote:
 
 A refused or failing step stops the run unless *continue on error* is ticked.
 
+After a run that applied steps:
+
+- **The run is written at the end of the recipe file** as comments (shown in *Recipe file*), for example:
+
+  ```yaml
+  # >>> last run: written by SoC Builder (comments only; ignored when the recipe is replayed)
+  # 2026-12-11 14:02  design now: snapshot snap-1a2b...
+  #   step 1 connect scan_mode: APPLIED  changes/plan-3f9a...
+  #     rtl/cluster_top.sv  +4 -2
+  #     rtl/soc_top.sv  +2 -1
+  # <<< last run
+  ```
+
+  Each run replaces the block; a replay ignores it. A recipe file from another folder is not written.
+- **Review report…** writes a report of every change since the baseline build (see [History](help:gui-history)): the files of
+  each step are marked *by SoC Builder* with the recipe and step; edits made by hand are marked *outside SoC Builder*.
+
 ## Fix and continue
 
 When a run stops at step N:
@@ -83,7 +101,7 @@ When a run stops at step N:
 1. **→ Change set** on that step puts its operations into the Change set: adjust them and apply by hand (or edit the recipe file).
 2. Then **continue from step N** (runs it again) or **skip it** (continues with N+1). Both set *From step*; press **Run (apply)** again.
 
-Every applied step is an ordinary change set: it appears in History and can be reverted (see [Snapshots, history and comparing](help:gui-history)). A replay proves structure and connectivity like every edit, not functional equivalence.
+Every applied step is an ordinary change set: it appears in History and can be reverted (see [Snapshots, history and comparing](help:gui-history)). A replay proves structure and connectivity like every edit, not functional equivalence: *Check equivalence…* in the [History](help:gui-history) panel proves that for the changed modules.
 
 ## Auto-apply
 

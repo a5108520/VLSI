@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type EcrInput } from "../api";
+import { EcrFields, ecrProblem, useEcrInput, useEcrSettings } from "./Ecr";
 import { NEW_PIN, type Candidate, type CandidateList, type DrawProposal, type DrawnWire, type PlanResult } from "../types";
 
 interface Props {
@@ -12,9 +13,12 @@ interface Props {
 const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 /** The reviewed-apply part shared by both ways in: patch, validation, explicit confirmation. */
-export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: (overrideReason?: string) => void }) {
+export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: (overrideReason?: string, trace?: EcrInput) => void }) {
   const [reviewed, setReviewed] = useState(false);
   const [why, setWhy] = useState("");
+  const [ecr, setEcr] = useEcrInput();
+  const ecrSet = useEcrSettings();
+  const ecrBad = ecrProblem(ecrSet, { refs: ecr.refs, reason: ecr.reason || why });
   const [ovr, setOvr] = useState<{ allowed: boolean; blockers: string[] } | null>(null);
   useEffect(() => { setReviewed(false); setWhy(""); setOvr(null); }, [plan.plan_id]);
   useEffect(() => {
@@ -53,11 +57,13 @@ export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: bool
       {plan.patch && <pre className="patch" data-testid="plan-patch">{plan.patch.split("\n").map((l, i) => (
         <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
       ))}</pre>}
+      {(plan.status === "VALIDATED" || (plan.status === "FAILED" && ovr?.allowed)) && <EcrFields value={ecr} onChange={setEcr} settings={ecrSet} />}
       {plan.status === "VALIDATED" && (
         <div className="apply-row">
           <label className="chk"><input type="checkbox" data-testid="chk-reviewed" checked={reviewed}
             onChange={(e) => setReviewed(e.target.checked)} /> I reviewed this patch</label>
-          <button data-testid="btn-apply" className="primary" disabled={!reviewed || busy} onClick={() => onApply()}>Apply to RTL files</button>
+          <button data-testid="btn-apply" className="primary" disabled={!reviewed || busy || !!ecrBad} title={ecrBad ?? undefined}
+            onClick={() => onApply(undefined, ecr)}>Apply to RTL files</button>
         </div>
       )}
       {plan.status === "FAILED" && ovr && (
@@ -68,7 +74,8 @@ export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: bool
             <label className="chk"><input type="checkbox" data-testid="chk-override-reviewed" checked={reviewed}
               onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the patch and the failed checks</label>
             <input data-testid="override-reason" placeholder="Reason (required), e.g. clock gated later / intentional for bring-up" value={why} onChange={(e) => setWhy(e.target.value)} />
-            <button data-testid="btn-apply-anyway" className="danger" disabled={!reviewed || !why.trim() || busy} onClick={() => onApply(why.trim())}>Apply anyway</button>
+            <button data-testid="btn-apply-anyway" className="danger" disabled={!reviewed || !why.trim() || busy || !!ecrBad} title={ecrBad ?? undefined}
+              onClick={() => onApply(why.trim(), ecr)}>Apply anyway</button>
           </>) : (
             <div className="small muted" data-testid="override-blocked">Cannot be applied, even after review: the patched design does not build
               ({ovr.blockers.join("; ")}).</div>)}
@@ -87,11 +94,12 @@ export function usePlan(onApplied: () => void) {
     setBusy(true); setPlan(null); setErr(null); setDone(null);
     api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
-  const apply = (overrideReason?: string) => {
+  const apply = (overrideReason?: string, trace?: EcrInput) => {
     if (!plan) return;
     setBusy(true);
-    api.apply(plan.plan_id, overrideReason).then(() => api.recompile())
-      .then((r) => { setDone(`Applied${overrideReason ? " with override" : ""}. Recompiled: ${r.snapshot_id} (${r.findings} finding(s))`); setPlan(null); onApplied(); })
+    let rec = "";
+    api.apply(plan.plan_id, overrideReason, trace).then((a) => { rec = a.trace ? (a.trace.refs.length ? ` for ${a.trace.refs.join(" ")}` : " (no ECR)") : ""; return api.recompile(); })
+      .then((r) => { setDone(`Applied${rec}${overrideReason ? " with override" : ""}. Recompiled: ${r.snapshot_id} (${r.findings} finding(s))`); setPlan(null); onApplied(); })
       .catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const reset = () => { setPlan(null); setErr(null); setDone(null); };

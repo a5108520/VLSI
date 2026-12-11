@@ -3,12 +3,34 @@ HDL parsing."""
 
 from __future__ import annotations
 
+import os
+
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from socrtl.model.schema.enums import Language, SourceOrigin
+
+
+def norm_path(p: str | os.PathLike[str]) -> Path:
+    """Absolute, normalised path. On Windows WITHOUT asking the file system: ``Path.resolve()`` costs network round trips
+    per file on a share (3000 files = minutes); symlinks are rare there and kept as written. On POSIX, ``realpath`` (cheap,
+    and symlinked trees are common): the same as ``resolve()``."""
+    if os.name == "nt":
+        return Path(os.path.normpath(os.path.abspath(p)))
+    return Path(os.path.realpath(p))
+
+
+def exist_many(paths: list[Path], dirs: bool = False) -> dict[Path, bool]:
+    """Which of ``paths`` exist (as files, or ``dirs``): checked in parallel - a network share answers slowly but in
+    parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    uniq = list(dict.fromkeys(paths))
+    check = os.path.isdir if dirs else os.path.isfile
+    with ThreadPoolExecutor(32) as ex:
+        return dict(zip(uniq, ex.map(check, uniq)))
 
 
 class ProjectError(Exception):
@@ -59,12 +81,17 @@ class ResolvedProject(BaseModel):
     notes: tuple[str, ...] = ()  # e.g. simulator options of a filelist that were ignored; never part of the model
     blackbox_modules: tuple[str, ...] = ()        # project.yaml blackbox.modules
     skipped_files: tuple[Path, ...] = ()          # missing sources skipped by blackbox.missing_files
+    # project.yaml review: (review reports; never part of the model or the snapshot id)
+    keep_sources: bool = False                    # keep a compressed copy of each compiled file version
+    reports_dir: Path | None = None               # where review reports go (default <project>/reports/review)
+    # project.yaml trace: (ECR / RFQ traceability of applied changes: required, pattern, links; services/trace_service)
+    trace: dict[str, Any] = Field(default_factory=dict)
 
     def rel(self, p: Path) -> str:
         try:
-            return p.resolve().relative_to(self.root_dir).as_posix()
+            return norm_path(p).relative_to(self.root_dir).as_posix()
         except ValueError:
-            return p.resolve().as_posix()
+            return norm_path(p).as_posix()
 
     def languages(self) -> set[Language]:
         return {s.language for s in self.sources}

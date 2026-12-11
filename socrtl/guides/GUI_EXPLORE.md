@@ -53,6 +53,8 @@ Properties > **Port map**, Go > *Port map of the selected instance*, or right-cl
 
 Activity bar (chip icon) or View > **Design overview**: instance, module, port / net, connection and finding counts; a sortable module table (kind, language, instance count, ports, issues, source; **CSV**) that jumps to an instance or its RTL; findings by check, which filter Problems.
 
+**What are the errors?** Click the **Errors** tile (or **Warnings**): the Problems panel at the bottom opens with only that severity. Click a finding to see the explanation (why it matters, how to fix or waive it) and jump to the schematic and the RTL line; *Report* there exports them all as HTML / CSV.
+
 ## Pattern search and bulk selection
 
 Activity bar (magnifier) or Design > **Pattern Search & Bulk Selection…**.
@@ -113,7 +115,7 @@ Open RTL from Properties (*Open RTL*), a finding, a pin, Quick Open, View > *RTL
 
 ## Interfaces
 
-Activity bar > **Interfaces**: logical interfaces recognised on the design (AXI, APB, AHB, CHI, clock, reset, irq, DFT) and how they connect, each link with PASS / WARN / ERROR. Click a link to select it. Design > **Interface Compatibility…** (or a click on an interface connection in the Grouped schematic) shows the per-check table: width, protocol, ...
+Activity bar > **Interfaces**: logical interfaces recognised on the design (AXI, APB, AHB, CHI, clock, reset, irq, DFT) and how they connect, each link with PASS / WARN / ERROR (and which rows fail). **Click a link** to open its check table: every row compared (protocol, roles, address / data / ID widths, members) with the source and target values and why a row fails; **Show in Problems** lists its IF findings (explanation, fix or waive, jump to the RTL), **Connectivity** selects the source port. Design > **Interface Compatibility…** (or a click on an interface connection in the Grouped schematic) shows the per-check table: width, protocol, ...
 
 ## Selection sets
 

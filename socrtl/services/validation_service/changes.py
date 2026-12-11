@@ -5,7 +5,8 @@
       rtl-change.patch    the unified diff (standard: `patch -p1` / `git apply`)
       validation.json     the validation pipeline result
       backup/             (after apply) the original bytes of every file the apply wrote
-      applied.json        (after apply) when, which files, which ones the change created
+      applied.json        (after apply) when, which files, which ones the change created; trace: ECR numbers, reason, by
+      trace-amend.json    (optional) later corrections of the ECR numbers (appended, services.trace_service)
 
 ``revert`` restores the backup, but only while every written file is still exactly what the apply produced: an edit made
 after it (by hand or by a later change set) makes the revert refuse instead of silently losing that edit.
@@ -100,13 +101,14 @@ def override_blockers(plan: TransformationPlan) -> list[str]:
 
 
 def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: Path | None = None,
-                     override_reason: str | None = None) -> list[str]:
+                     override_reason: str | None = None, trace: dict | None = None) -> list[str]:
     """Apply a validated change set to the real tree. Returns the files written.
     Refuses unless: validation passed, every base file is byte-identical to the plan's
     original, and the patch reproduces exactly the planned result hashes.
     ``record_dir`` (the change-set directory): keep a backup of the originals there, so it can be reverted.
     ``override_reason``: apply a FAILED change set after review - only when the patched design still parses, compiles
-    and elaborates (:data:`MUST_PASS`); the reason and the failed stages are recorded with the apply."""
+    and elaborates (:data:`MUST_PASS`); the reason and the failed stages are recorded with the apply.
+    ``trace``: the request numbers / reason / author of the apply (services.trace_service.check), recorded with it."""
     override = None
     if plan.validation is None or not plan.validation.passed:
         if not (override_reason and override_reason.strip()):
@@ -150,6 +152,7 @@ def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: P
             "project_root": str(root), "files": sorted(new), "created": created,
             "summary": plan.report.get("summary", []), "operations": [o.operation for o in plan.operations],
             **({"override": override} if override else {}),
+            **({"trace": trace} if trace else {}),
         }, indent=2), encoding="utf-8")
     for rel, data in new.items():  # all verified: now write (temp file + replace per file)
         p = root / rel
@@ -195,7 +198,10 @@ def revert_change_set(record_dir: Path, project_root: Path | None = None) -> lis
 
 
 def change_history(changes_root: Path) -> list[dict]:
-    """Applied and reverted change sets under ``changes_root``, newest first."""
+    """Applied and reverted change sets under ``changes_root``, newest first; ``trace`` = the ECR numbers / reason as
+    reports show them (amendments applied)."""
+    from socrtl.services.trace_service import effective
+
     out = []
     if not changes_root.is_dir():
         return out
@@ -207,5 +213,5 @@ def change_history(changes_root: Path) -> list[dict]:
                     info = json.loads(f.read_text("utf-8"))
                 except ValueError:
                     continue
-                out.append({**info, "state": state})
+                out.append({**info, "state": state, "plan_dir": d.name, "trace": effective(d, info)})
     return sorted(out, key=lambda x: x.get("reverted_at") or x.get("applied_at") or "", reverse=True)

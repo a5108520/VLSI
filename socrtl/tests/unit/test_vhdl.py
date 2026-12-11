@@ -193,3 +193,24 @@ def test_vhdl_text_edit_is_validated_by_recompiling_with_ghdl(design, tmp_path):
     bad = f["text"].replace("dout <= r;", "dout <= r_missing;")
     p = c.post("/api/edit/plan", json={"operations": [{"operation": "edit_file", "file": "rtl/leaf.vhd", "new_text": bad}]}).json()
     assert p["status"] == "FAILED" and any("r_missing" in x for x in (p["validation"]["new_errors"] + p["validation"]["semantic_failures"] + [s["detail"] for s in p["validation"]["stages"]]))
+
+
+def test_a_case_on_a_slice_of_an_unconstrained_value_gets_a_rewrite_suggestion(tmp_path):
+    """VHDL-93 rejects it (VHDL-2008 and commercial simulators accept it): the build says how to rewrite it."""
+    from socrtl.frontends.base import CompileRequest, SourceSpec
+    from socrtl.frontends.registry import create_frontend
+    from socrtl.model.schema.enums import Language
+
+    f = tmp_path / "p.vhd"
+    f.write_text("library ieee;\nuse ieee.std_logic_1164.all;\npackage p is\n  function f(x : std_logic_vector) return integer;\n"
+                 "end p;\npackage body p is\n  function f(x : std_logic_vector) return integer is\n  begin\n"
+                 "    case x(1 downto 0) is\n      when \"00\" => return 0;\n      when others => return 1;\n    end case;\n"
+                 "  end f;\nend p;\n", encoding="utf-8")
+    req = CompileRequest(root_dir=tmp_path.as_posix(), top="p", sources=(SourceSpec(path=f.as_posix(), language=Language.VHDL),),
+                         options={"std": "93c", "ghdl_options": ["-fsynopsys", "-fexplicit"]})
+    diags = create_frontend("ghdl").compile(req).diagnostics
+    assert any("not locally static" in d.message for d in diags)
+    hint = next(d for d in diags if d.code == "ghdl-rewrite-hint")
+    assert "line 9" in hint.message and "variable case_sel_9 : std_logic_vector(1 downto 0);" in hint.message
+    assert "case_sel_9 := x(1 downto 0);" in hint.message
+    assert any(d.code == "ghdl-synopsys-attributes" for d in diags)

@@ -327,3 +327,12 @@ html[data-theme="dark"] .oldbanner { background: var(--warn-bg); color: var(--wa
 .output-log { margin: 0; padding: 8px 12px; font: 11px/1.5 Consolas, monospace; white-space: pre-wrap; color: var(--ink2); }
 .outline-head { padding: 6px 10px; }
 .small { font-size: 11px; }
+
+/* review report (History panel, recipe run result) */
+.review-box { margin: 6px 10px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
+.review-box .cs-f select, .review-box .cs-f input { flex: 1; min-width: 0; }
+.rv-tag { display: inline-block; font-size: 10.5px; padding: 0 6px; border-radius: 8px; margin: 0 2px; white-space: nowrap; }
+.rv-soc { background: color-mix(in srgb, #3d9a57 18%, transparent); color: #3d9a57; border: 1px solid color-mix(in srgb, #3d9a57 45%, transparent); }
+.rv-out { background: color-mix(in srgb, #e08a2c 18%, transparent); color: #c27420; border: 1px solid color-mix(in srgb, #e08a2c 45%, transparent); }
+.review-files { margin: 4px 0; padding-left: 16px; max-height: 220px; overflow: auto; }
+.review-files code { word-break: break-all; }

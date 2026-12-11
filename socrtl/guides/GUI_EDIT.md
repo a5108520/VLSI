@@ -18,7 +18,7 @@ Options on the way:
 - **Apply anyway?** A FAILED plan whose patched design still parses, compiles and elaborates can be applied after review: tick *I reviewed the patch and the failed checks*, give a **reason** (required), press **Apply anyway**. The reason and the failed checks are recorded; History can revert it. A patch that does not build is never applied.
 - **Add to Change set**: instead of applying now, queue the operations and apply them together with others (below).
 
-Edits are refused with a reason on generated / vendor / macro / included / read-only (library) / stale files, on ambiguous anchors, and where an edit of a module with several instances would hit the others. Validation proves structure and connectivity, not functional equivalence.
+Edits are refused with a reason on generated / vendor / macro / included / read-only (library) / stale files, on ambiguous anchors, and where an edit of a module with several instances would hit the others. Validation proves structure and connectivity, not functional equivalence: for that, *Check equivalence…* in the [History](help:gui-history) panel.
 
 ## Read-only when viewing an older snapshot
 

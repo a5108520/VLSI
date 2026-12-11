@@ -148,7 +148,13 @@ export default function App() {
   useEffect(() => { api.snapshots().then(setSnaps).catch(() => undefined); }, []);
   // desktop app (`socbuilder app`): File > Open project / New project; plain `serve` has no /api/app endpoints
   const [appState, setAppState] = useState<AppState | null | undefined>(undefined);   // undefined = not known yet
-  const [projectDlg, setProjectDlg] = useState<"open" | "new" | null>(null);
+  // ?open=<project.yaml> (a launcher / link): open it through the Open Project dialog, also when a project is open
+  const [launch, setLaunch] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    const p = q.get("open");
+    return p ? { project: p, rebuild: q.get("rebuild") === "1" } : undefined;
+  });
+  const [projectDlg, setProjectDlg] = useState<"open" | "new" | null>(launch ? "open" : null);
   const [remoteDlg, setRemoteDlg] = useState(false);
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
   useEffect(() => {
@@ -203,6 +209,7 @@ export default function App() {
   }, [openTab]);
   const [palette, setPalette] = useState<null | "quick" | "command">(null);
   const [problemFilter, setProblemFilter] = useState<string | undefined>(undefined);
+  const [problemSev, setProblemSev] = useState<{ sev: string; n: number } | undefined>(undefined);   // Overview tile: only this severity
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
@@ -483,7 +490,8 @@ export default function App() {
   }, [tabs, a1]);
   const showLeft = (p: LeftPanel) => { if (leftOpen && leftPanel === p) setLeftOpen(false); else { setLeftPanel(p); setLeftOpen(true); } };
   const showProblems = () => { setBottomTab("problems"); setBottomOpen(true); };
-  const filterProblems = (t: string) => { setProblemFilter(t); setBottomTab("problems"); setBottomOpen(true); };
+  const filterProblems = (t: string) => { setProblemFilter(t); setProblemSev({ sev: "all", n: Date.now() }); setBottomTab("problems"); setBottomOpen(true); };
+  const problemsOfSeverity = (s: string) => { setProblemFilter(""); setProblemSev({ sev: s, n: Date.now() }); setBottomTab("problems"); setBottomOpen(true); };
   const RO = viewingOld ? "read-only: viewing an older snapshot" : undefined;
   const menus: { name: string; items: ("-" | { id: string; label: string; run?: () => void; disabled?: string })[] }[] = [
     { name: "File", items: [
@@ -599,7 +607,7 @@ export default function App() {
     if (t.kind === "overview") return <div className="tab-body"><OverviewView summary={summary} findings={allFindings}
         onSelectInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); }}
         onOpenFile={(rel, line) => openRtl({ object: "", rel_path: rel, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false })}
-        onFilterProblems={filterProblems} /></div>;
+        onFilterProblems={filterProblems} onShowSeverity={problemsOfSeverity} /></div>;
     if (t.kind === "ports") return <div className="tab-body"><PortMapView path={t.arg ?? ""} onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
     if (t.kind === "path") return <div className="tab-body"><PathFinderView from={t.arg ?? ""} onSelectEndpoint={onSelectEndpoint}
@@ -709,7 +717,8 @@ export default function App() {
                 {leftPanel === "explorer" && <ExplorerPanel onOpenFile={onOpenFile} active={activeFile} runEdit={runEdit} onBuild={build} readOnly={viewingOld} />}
                 {leftPanel === "hierarchy" && <HierarchyTree key={`tree-${epoch}`} selectedPath={selectedInstance} issuesByPath={issuesByPath} onSelect={onTreeSelect} />}
                 {leftPanel === "ip" && <IpPanel scope={scope} onApplied={onApplied} drop={ipDrop} />}
-                {leftPanel === "interfaces" && <InterfacesPanel onSelect={(p) => { setSelection({ type: "endpoint", path: p }); setRightTab("connectivity"); setRightOpen(true); }} />}
+                {leftPanel === "interfaces" && <InterfacesPanel onSelect={(p) => { setSelection({ type: "endpoint", path: p }); setRightTab("connectivity"); setRightOpen(true); }}
+                  onProblems={filterProblems} />}
                 {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)} />}
                 {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} />}
                 {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld} onIoStudio={(i, r) => { setIoRecipe(r); setIoOpen(i); }}
@@ -797,7 +806,7 @@ export default function App() {
             </div>
             {bottomOpen && (
               <div className="tab-body">
-                {bottomTab === "problems" && <ProblemsView findings={findings} onOpenFinding={onOpenFinding} filter={problemFilter}
+                {bottomTab === "problems" && <ProblemsView findings={findings} onOpenFinding={onOpenFinding} filter={problemFilter} only={problemSev}
                   onTrace={(ep) => onTrace(ep, "both", true, false)} onChanged={reloadFindings} readOnly={viewingOld} />}
                 {bottomTab === "output" && <OutputPanel lines={log} />}
                 {bottomTab === "connections" && <Connections edge={edge} onSelectEndpoint={onSelectEndpoint} />}
@@ -839,7 +848,8 @@ export default function App() {
         onClose={() => { setSearchOpen(false); setSearchInit(null); }} onTrace={(p) => onTrace(p, "drivers", true, false)} />}
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       {toast && <div className="toast" data-testid="toast" onClick={() => setToast(null)}>{toast}</div>}
-      {projectDlg && appState && <ProjectDialog mode={projectDlg} state={appState} onClose={() => setProjectDlg(null)}
+      {projectDlg && appState && <ProjectDialog mode={projectDlg} state={appState} autoOpen={projectDlg === "open" ? launch : undefined}
+        onClose={() => { setProjectDlg(null); if (launch) { setLaunch(undefined); window.history.replaceState(null, "", window.location.pathname); } }}
         onOpened={reloadOnProject} />}
       {remoteDlg && <RemoteDialog onClose={() => setRemoteDlg(false)} />}
       {dialog && <DesignDialog kind={dialog.kind} instance={dialog.instance} onClose={() => setDialog(null)} onApplied={onApplied} />}

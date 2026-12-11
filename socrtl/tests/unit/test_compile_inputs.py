@@ -143,3 +143,15 @@ def test_a_compile_log_of_a_project_that_does_not_load(tmp_path):
     r = CliRunner().invoke(cli, ["compile", str(bad), "--db", str(tmp_path / "d.db"), "-l", str(tmp_path / "x.log")])
     log = (tmp_path / "x.log").read_text(encoding="utf-8")
     assert r.exit_code != 0 and "Error-[COMPILE-STOPPED]" in log and "missing.sv" in log and "Compilation FAILED" in log
+
+
+def test_a_copy_of_the_project_in_another_folder_is_not_taken_as_up_to_date(tmp_path):
+    a, b = tmp_path / "a" / "soc_v1", tmp_path / "b" / "soc_v1"
+    for d in (a, b):
+        shutil.copytree(SOC_V1, d, ignore=shutil.ignore_patterns(".socrtl", "__pycache__"))
+    db = tmp_path / "design.db"
+    _compile(a / "project.yaml", db)
+    rtl = sorted((b / "rtl").glob("*.sv"))[0]
+    rtl.write_text(rtl.read_text(encoding="utf-8") + "\n// only in b\n", encoding="utf-8")
+    chk = _check(b / "project.yaml", db)
+    assert not chk.up_to_date and "another project folder" in chk.reason

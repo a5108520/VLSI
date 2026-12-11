@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { ReviewBox } from "./ReviewReport";
+import { EcrFields, ecrProblem, useEcrSettings } from "./Ecr";
+import { api, composeRefs, type EcrInput } from "../api";
 import { describe, type Op } from "./ChangeSet";
 
 /* Recipes: every recipe of the project's recipes/ folder. Design (RTL) recipes: saved semantic change sets
@@ -139,23 +141,35 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
   const [vars, setVars] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(1);
   const [cont, setCont] = useState(false);
+  const [ecr, setEcr] = useState<EcrInput>({ refs: "", reason: "", link: "" });   // for every step of this run (else the recipe's refs:)
+  const ecrSet = useEcrSettings();
   const [busy, setBusy] = useState<string | null>(null);
   const [res, setRes] = useState<{ ok: boolean; applied: number; steps: StepResult[]; dry: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [review, setReview] = useState(false);
   const name = pname ?? path ?? "";
   useEffect(() => {
     (path ? api.recipeFile(path) : api.recipe(name)).then((x) => { setR(x); setVars(Object.fromEntries([...new Set([...x.uses, ...Object.keys(x.variables)])].map((k) => [k, x.variables[k] === undefined ? "" : String(x.variables[k])]))); })
       .catch((e) => setErr(e.message));
   }, [name, path]);
   const missing = useMemo(() => (r ? r.uses.filter((k) => !(vars[k] ?? "").trim()) : []), [r, vars]);
+  const rr = r as any;
+  // the recipe gives the ECR itself (refs: / reason: for the recipe, or for every step): nothing to type
+  const covered = !!(rr && (rr.refs?.length || rr.reason || rr.steps?.every((s: any) => s.refs?.length || s.reason)));
+  const ecrBad = ecrProblem(ecrSet, { refs: ecr.refs, reason: ecr.reason || (covered ? "given in the recipe" : "") });
   if (err && !r) return <div className="err">{err}</div>;
   if (!r) return <div className="muted">loading…</div>;
   const run = (apply: boolean) => {
     if (apply && !window.confirm(`Run recipe “${r.name}” from step ${from}? Each validated step is applied to the project files and the design is rebuilt; a refused or failing step stops the run. Every applied step can be reverted from History.`)) return;
     setBusy(apply ? "run" : "dry"); setErr(null); setRes(null);
-    const body = { from_step: from, variables: vars, apply, continue_on_error: cont };
+    const body = { from_step: from, variables: vars, apply, continue_on_error: cont, refs: composeRefs(ecr) || undefined, reason: ecr.reason.trim() || undefined };
     (path ? api.runRecipeFile(path, body) : api.runRecipe(name, body))
-      .then((x) => { setRes({ ...x, dry: !apply }); if (x.applied) onApplied(); })
+      .then((x) => {
+        setRes({ ...x, dry: !apply }); setReview(false);
+        if (x.applied) onApplied();
+        // the run wrote its last-run block (comments) into the recipe file: show the file as it is now
+        if (apply && !path) api.recipe(name).then(setR).catch(() => undefined);
+      })
       .catch((e) => setErr(e.message)).finally(() => setBusy(null));
   };
   const stoppedAt = res?.steps.find((s) => ["REJECTED", "FAILED", "ERROR"].includes(s.status));
@@ -203,11 +217,13 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
           onChange={(e) => setFrom(Math.max(1, Math.min(r.steps.length, Number(e.target.value) || 1)))} /></label>
         <label title="Run the following steps even when one is refused or fails"><input type="checkbox" checked={cont} onChange={(e) => setCont(e.target.checked)} /> continue on error</label>
       </div>
+      <div className="small muted">ECR of the applied steps{rr?.refs?.length ? <> (the recipe says <b>{rr.refs.join(" ")}</b>; typed here it replaces it for this run)</> : ""}:</div>
+      <EcrFields value={ecr} onChange={setEcr} settings={ecrSet} testid="rc-ecr" />
       <div className="xrow">
         <button data-testid="rc-dry" disabled={!!busy || missing.length > 0} title="Plan and validate the first step to run on the current design; nothing is written"
                 onClick={() => run(false)}>{busy === "dry" ? "Validating…" : "Dry run"}</button>
-        <button className="primary" data-testid="rc-run" disabled={!!busy || readOnly || missing.length > 0}
-                title={readOnly ? "read-only: viewing an older snapshot" : "Apply each validated step, rebuilding after each"}
+        <button className="primary" data-testid="rc-run" disabled={!!busy || readOnly || missing.length > 0 || !!ecrBad}
+                title={readOnly ? "read-only: viewing an older snapshot" : ecrBad ?? "Apply each validated step, rebuilding after each"}
                 onClick={() => run(true)}>{busy === "run" ? "Running…" : "Run (apply)"}</button>
         {path ? (r.external && <button data-testid="rc-import" disabled={!!busy || readOnly} style={{ marginLeft: "auto" }}
                 title="Copy this file into this project's recipes/ folder (as it is)" onClick={() => copyIn()}>Copy into project</button>)
@@ -223,7 +239,11 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
         {stoppedAt && <> Stopped at step {stoppedAt.index}: fix it (→ Change set, or edit {r.file}) and
           <button className="small" data-testid="rc-continue" onClick={() => setFrom(stoppedAt.index)}>continue from step {stoppedAt.index}</button>
           or <button className="small" onClick={() => setFrom(Math.min(r.steps.length, stoppedAt.index + 1))}>skip it</button>.</>}
+        {!res.dry && res.applied > 0 && <> <button className="small" data-testid="rc-review" onClick={() => setReview((v) => !v)}
+          title="Every change since the baseline build, each file marked by SoC Builder / outside SoC Builder: HTML, patch, before/after files">Review report…</button>
+          {!path && <span className="muted small"> The run is recorded at the end of {r.file} (comments).</span>}</>}
       </div>}
+      {review && <ReviewBox defaultTitle={`recipe ${r.name}`} onClose={() => setReview(false)} />}
     </div>
   );
 }

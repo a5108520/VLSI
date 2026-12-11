@@ -134,8 +134,8 @@ class CompileLog:
             for d in m.diagnostics:
                 sev = _SEV.get(d.severity.value, d.severity.value.title())
                 by_code[(sev, d.code)] += 1
-                if sev == "Note":
-                    continue
+                if sev == "Note" and not d.code.endswith("-hint"):
+                    continue   # notes are counted; hints (what to change) are shown
                 w(f"{sev}-[{d.code}] {d.message}")
                 r = regions.get(d.region_id) if d.region_id else None
                 f = files.get(r.file_id) if r else None

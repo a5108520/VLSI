@@ -168,15 +168,102 @@ class GhdlFrontend(HdlFrontend):
 
         h = _Handle(g=g, request=request)
         diags: list[RawDiagnostic] = []
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(32) as ex:   # existence in parallel (a network share is slow per file)
+            present = dict(zip((_posix(s.path) for s in request.sources),
+                               ex.map(lambda s: Path(_posix(s.path)).is_file(), request.sources)))
+        if "-fsynopsys" in [str(o) for o in (request.options.get("ghdl_options") or [])]:
+            stub = Path(__file__).with_name("stubs") / "synopsys_attributes.vhd"
+            self._analyze_file(h, str(stub), "synopsys", diags, True)
+            h.files.pop(_posix(str(stub)), None)
+            h.units = [u for u in h.units if u.library != "synopsys"]   # not part of the design model
+            diags.append(RawDiagnostic(severity="note", stage="parse", code="ghdl-synopsys-attributes",
+                                       message="-fsynopsys: library synopsys has SoC Builder's stub of the Synopsys "
+                                               "'attributes' package (synthesis attribute declarations only)"))
         for src in request.sources:
-            self._analyze_file(h, src.path, src.library, diags)
+            try:
+                self._analyze_file(h, src.path, src.library, diags, present.get(_posix(src.path)))
+            except Exception as exc:  # noqa: BLE001 - libghdl raised internally: say where, stop (its state is unreliable)
+                diags.extend(self._messages(h))
+                diags.append(RawDiagnostic(
+                    severity="error", stage="parse", code="ghdl-internal-error",
+                    message=f"GHDL (libghdl {self.version()}) failed internally while analysing {_posix(src.path)}: "
+                            f"{str(exc).splitlines()[0]}. This is a GHDL limitation, not necessarily an error in the "
+                            f"file; GHDL printed the construct it could not handle just before (see the log). Another "
+                            f"VHDL standard may avoid it (project.yaml compiler: ghdl: std: 93c / 08). The remaining "
+                            f"{len(request.sources) - request.sources.index(src) - 1} VHDL file(s) were not analysed."))
+                break
+        diags.extend(self._hints(diags, str(request.options.get("std", "08"))))
         return CompileResult(request=request, diagnostics=diags, handle=h)
 
-    def _analyze_file(self, h: _Handle, path: str, library: str, diags: list[RawDiagnostic]) -> None:
+    @staticmethod
+    def _hints(diags: list[RawDiagnostic], std: str) -> list[RawDiagnostic]:
+        """GHDL says an option would accept the code: one note each, with the project.yaml setting to use."""
+        text = "\n".join(d.message for d in diags if d.severity in ("error", "fatal"))
+        out = []
+        for needle, what in (("needs the -fsynopsys option", "ghdl_options: [-fsynopsys] (Synopsys std_logic_arith / "
+                                                               "std_logic_unsigned packages)"),
+                             ("-fexplicit option", "ghdl_options: [-fexplicit] (explicit operators hide implicit ones, "
+                                                   "as commercial tools do)"),
+                             ("not locally static", "std: '08' (VHDL-2008 relaxes the locally-static rules), or "
+                                                    "rewrite each such case statement as the ghdl-rewrite-hint notes show"
+                                                    if std not in ("08", "19") else "")):
+            if needle in text and what:
+                out.append(RawDiagnostic(severity="note", stage="parse", code="ghdl-option-hint",
+                                         message=f"GHDL suggests an option: in project.yaml set compiler: ghdl: {what}"))
+        out.extend(GhdlFrontend._case_rewrites(diags))
+        return out
+
+    _CASE = re.compile(r"\bcase\s+(.+?)\s+is\b", re.IGNORECASE)
+    _SLICE = re.compile(r"\((.+)\)\s*$")
+
+    @staticmethod
+    def _case_rewrites(diags: list[RawDiagnostic]) -> list[RawDiagnostic]:
+        """VHDL-93: `case x(6 downto 0) is` on an unconstrained `x` is 'choice subtype is not locally static' (VHDL-2008
+        and commercial simulators accept it). For each such case statement: the rewrite that any standard accepts -
+        copy the selector into a constrained variable first. A suggestion only: nothing is changed."""
+        out: list[RawDiagnostic] = []
+        seen: set[tuple[str, int]] = set()
+        lines: dict[str, list[str]] = {}
+        for d in diags:
+            if "not locally static" not in d.message or d.location is None:
+                continue
+            f = d.location.file
+            if f not in lines:
+                try:
+                    lines[f] = Path(f).read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    lines[f] = []
+            src = lines[f]
+            # the error points at a choice: the case statement is the nearest `case ... is` above it
+            hit, at = None, d.location.start_line
+            for n in range(min(at, len(src)), max(0, at - 400), -1):
+                hit = GhdlFrontend._CASE.search(src[n - 1])
+                if hit:
+                    at = n
+                    break
+            if hit is None or (f, at) in seen:
+                continue
+            seen.add((f, at))
+            sel = hit.group(1).strip()
+            rng = GhdlFrontend._SLICE.search(sel)
+            decl = f"std_logic_vector({rng.group(1)})" if rng else "<the selector's subtype>"
+            out.append(RawDiagnostic(
+                severity="note", stage="parse", code="ghdl-rewrite-hint",
+                location=d.location,
+                message=(f"suggested rewrite of the case statement at line {at} (VHDL-93 safe; nothing is changed): "
+                         f"in the declarative part of the enclosing "
+                         f"process / function add\n      variable case_sel_{at} : {decl};\n    then replace that line with\n"
+                         f"      case_sel_{at} := {sel};\n      case case_sel_{at} is")))
+        return out
+
+    def _analyze_file(self, h: _Handle, path: str, library: str, diags: list[RawDiagnostic],
+                      present: bool | None = None) -> None:
         g = h.g
         N = g.nodes
         p = _posix(path)
-        if not Path(p).is_file():
+        if not (Path(p).is_file() if present is None else present):
             diags.append(RawDiagnostic(severity="error", stage="parse", code="ghdl-missing-file",
                                        message=f"source file not found: {p}"))
             return

@@ -111,7 +111,7 @@ def save_cmd(name: str,
     _, proj = _ctx(project, db)
     try:
         plans = [load_change_set(c) for c in changes]
-        data = RS.from_change_sets(name, plans, description)
+        data = RS.from_change_sets(name, plans, description, list(changes))
         data["variables"] = _vars(var)
         data["auto_apply"] = auto_apply
         r = RS.save(Path(proj.manifest_path), data, overwrite=overwrite)
@@ -169,6 +169,9 @@ def run_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path o
             to_step: Annotated[int | None, typer.Option(help="Last step.")] = None,
             continue_on_error: bool = False,
             stop_if_done: Annotated[bool, typer.Option(help="Stop when a step is already done (default: skip it).")] = False,
+            ref: Annotated[list[str] | None, typer.Option("--ref", help="ECR number(s) for every step of this run (else the "
+                                                          "recipe's / step's refs:).")] = None,
+            reason: Annotated[str | None, typer.Option("--reason", help="Why, when there is no ECR.")] = None,
             project: ProjectOpt = None, db: DbOpt = None, json_out: Annotated[bool, typer.Option("--json")] = False) -> None:
     """Replay recipe NAME on the current design: each step is planned on the latest snapshot, validated in a temporary
     copy and, with --yes (or auto_apply: true in the recipe), applied and rebuilt before the next step. A refused /
@@ -201,10 +204,14 @@ def run_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path o
             write_change_set(plan, changes_root / plan.plan_id)
             return plan
 
-    def apply_step(plan):
+    from socrtl.services import trace_service as TR
+
+    tst = TR.settings(proj)
+
+    def apply_step(plan, st):
         from socrtl.services.project_service import load_project
 
-        written = apply_change_set(plan, proj.root_dir, changes_root / plan.plan_id)
+        written = apply_change_set(plan, proj.root_dir, changes_root / plan.plan_id, trace=TR.check(tst, *st))
         from socrtl.services import snapshot_service as SS
 
         with SnapshotStore(dbp) as store:
@@ -215,9 +222,14 @@ def run_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path o
 
     try:
         steps = RS.run(recipe, plan_step=plan_step, apply_step=apply_step if yes else None, from_step=from_step,
-                       to_step=to_step, overrides=_vars(var), skip_done=not stop_if_done, continue_on_error=continue_on_error)
-    except RS.RecipeError as exc:
+                       to_step=to_step, overrides=_vars(var), skip_done=not stop_if_done, continue_on_error=continue_on_error,
+                       refs=ref, reason=reason, check_trace=lambda r, w: TR.check(tst, r, w))
+    except (RS.RecipeError, TR.TraceError) as exc:
         raise _fail(str(exc)) from exc
+    try:   # origin.json per applied change set; the last-run block in the recipe file (comments only)
+        RS.record_run(recipe, steps, changes_root, applied=yes)
+    except (OSError, RS.RecipeError) as exc:
+        typer.echo(f"note: the last-run block was not written: {exc}", err=True)
     if yes and any(s.status == "APPLIED" for s in steps):
         from socrtl.services import snapshot_service as SS
 

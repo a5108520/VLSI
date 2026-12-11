@@ -32,7 +32,7 @@ mkdir -p "$T"
 "$PY" -m venv "$T/venv"
 "$T/venv/bin/pip" install --upgrade pip
 cd "$R"
-"$T/venv/bin/pip" install -e ".[dev,api,vhdl]"
+"$T/venv/bin/pip" install -e ".[dev,api,vhdl,equiv]"
 
 # ----------------------------------------------------------------------------------------------- VHDL (optional)
 VPY="$T/venv/bin/python"

@@ -144,7 +144,7 @@ The smaller designs it is assembled from stay unchanged as regression fixtures (
 |---|---|---|
 | `soc_v1` (CPU, GPU cluster, NoC, SMMU, DDR; 4 generate copies) | `soc_top.u_cpu`, `u_cluster`, `u_noc`, ... | schematic editing, restructuring (Ctrl+G, drag & drop, Ungroup), path finder, port map, IP add / replace |
 | deep `rs` fan-out | 4 x `...u_gpu.g_gpc[*].u_gpc.rs`, `...u_accel.u_pwr0/1.rs` | add top port `rs`, then *Bulk connect from here…* (steps below) |
-| AXI / APB subsystem | `soc_top.u_axi` | Interfaces panel, interface edges, compatibility table, IF findings |
+| AXI / APB subsystem | `soc_top.u_axi` | Interfaces panel (a click shows the pair's check table; *Show in Problems* its IF findings), interface edges, compatibility table, IF findings |
 | mixed VHDL + SystemVerilog | `soc_top.u_mixed` (VHDL `uart_tx`, `fifo_sync`, `mux4`) | `VHDL` tags, the VHDL insides elaborated under the SV instances (trace into `u_fifo`), defects to triage |
 | 100-core array | `soc_top.u_many` | big-scope layout: wrapping, net flags for `clk` / `rst_n` / `cfg_i` / `scan_en`, level of detail |
 | 10-level always-on branch | `soc_top.u_aon.u_pmu.u_pwr_seq.u_dom_ctl.u_isl.g_bank[1].u_sw_bank.u_sw_grp.u_sw_cell.u_rst_sync.u_ff` (and `g_bank[0]`) | deep hierarchy: tree, breadcrumbs, drilling down, a 10-hop path, an open `wake_i` at the bottom of each bank |
@@ -255,7 +255,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `recipe save NAME CHANGES... [-d TEXT] [--var K=V] [--auto-apply]`, `recipe list`, `recipe show NAME\|FILE [--text]`, `recipe delete NAME` | save applied change sets as a re-playable [recipe](#recipes-replay-saved-changes-on-a-new-design-delivery) (`recipes/rtl/NAME.yaml`); `list` marks `[auto-apply]` recipes; `show --text` prints the file as it is |
 | `recipe edit NAME --from FILE` | replace recipe NAME by an edited YAML file (checked first: an invalid recipe is refused and nothing is written; a different `name:` renames it) |
 | `recipe migrate` | move design recipes of older versions (`recipes/NAME.yaml`) into `recipes/rtl/` (they are still read where they are; IO recipes stay in `recipes/io/`) |
-| `recipe run NAME\|FILE [--yes \| --dry-run] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails). A recipe with `auto_apply: true` applies without `--yes`; `--dry-run` only checks. `FILE`: a recipe .yaml anywhere |
+| `recipe run NAME\|FILE [--yes \| --dry-run] [--var K=V] [--from-step N] [--to-step N] [--continue-on-error] [--stop-if-done] [--ref ECR0001] [--reason TEXT] [--json]` | replay it on the current design: plan + validate each step; `--yes` applies each validated step and rebuilds (exit 1 if a step is refused / fails). A recipe with `auto_apply: true` applies without `--yes`; `--dry-run` only checks. `FILE`: a recipe .yaml anywhere. `--ref` / `--reason`: the ECR of every applied step (else the recipe's / step's `refs:`) |
 | `recipe set NAME --auto-apply \| --no-auto-apply` | store in the recipe file whether later `recipe run NAME` applies without `--yes` (the line is edited in place; comments kept) |
 | `recipe import FILE [--overwrite]` | copy a recipe .yaml from another folder into this project's `recipes/rtl/` (as it is) |
 | `io generate INSTANCE\|MODULE... [--ruleset R] [--fill COL=VAL] [--connectivity]`, `io load FILE INSTANCE\|MODULE...`, `io list`, `io rulesets` | [IO Studio](#io-studio-io-definitions-per-module): a new `.io` definition from the RTL and the rules, or open an existing one (kept byte-exact) and compare it with the RTL; working state in `io/<module>.iostate.json` |
@@ -267,8 +267,11 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `io validate MODULE [--json]`, `io export MODULE [-o FILE] [--dry-run] [--overwrite]` | the six validation layers (exit 1 on an error); write the .io (diff shown; an existing file needs `--overwrite`) |
 | `io vsys [NAME] [--save FILE] [--derive [--dry-run] [--module M]...] [--overwrite]` | IO virtual systems (`io/NAME.vsys.yaml`): several instances in a virtual hierarchy of your own; without options: list them / show each instance's chain, the modules and the connections kept; `--save` checks and stores a YAML; `--derive` builds one IO Studio working state per module (reach / UPTO / HI* / NET from the connections; an existing state needs `--overwrite`) |
 | `io recipe-save MODULE NAME [-d TEXT] [--overwrite]`, `io recipe-run NAME\|FILE [--dry-run]`, `io recipe-show NAME\|FILE [--text]`, `io recipes` | IO recipes (`recipes/io/NAME.yaml`): the session's decisions, re-applied to a new delivery with applied / already so / stale per decision; actions chosen by a port regex (`io bulk -m`, `io reach -m`, `io fill`) are stored as `operations` and replayed by the regex; `recipe-show` = its parts in words, `--text` = the file |
-| `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*) |
+| `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON] [--ref ECR0001]... [--reason TEXT]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*); `--ref` records the [ECR](#traceability-ecr--rfq-numbers-of-every-change) it implements, `--reason` why when there is none |
+| `ecr [--ref ECR0001] [--write] [--project P] [--changes DIR] [--db F] [--json]`, `ecr amend CHANGESET --ref ECR0002 [--reason TEXT]` | the [change record](#traceability-ecr--rfq-numbers-of-every-change): every applied change set with its ECR numbers, reason and author, a summary per ECR, the changes without one; `--write` = `reports/trace/change-record.html` / `.csv` / `.yaml`; `amend` corrects the ECR of an applied change set (an amendment, the change set is not rewritten) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
+| `equiv [--scope INSTANCE] [--since SNAPSHOT] [-o DIR] [--depth N] [-j N] [--project P] [--changes DIR] [--db F] [--json]` | [equivalence check](#equivalence-check-of-the-changed-modules) of every module whose RTL changed since the baseline build (SystemVerilog and VHDL), each on its own with its sub-instances as black boxes: EQUIVALENT / NOT PROVEN / INTERFACE CHANGED / NOT CHECKED per module, in `reports/equiv/equiv_<scope>_<date_time>/`; exit 0 = all equivalent (or none changed) |
+| `review [--since SNAPSHOT] [-t TITLE] [-o DIR] [--project P] [--changes DIR] [--no-structure] [--equiv] [--ref ECR0001] [--db F] [--json]` | [review report](#review-reports-every-change-for-dv-and-reviewers) of every change since the baseline build (or `--since` a kept snapshot), each file labelled *by SoC Builder* (change set / recipe step) or *outside SoC Builder*: `reports/review/all-changes_<what>_<date_time>/` with review.html, changes.patch, before/ + after/, review.yaml, README.txt |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
 | `ip new`, `ip import`, `ip add`, `ip register-catalog` | grow the catalog: scaffold an IP, make one from RTL (manifest inferred and verified), add it to a catalog, register a catalog in project.yaml |
 | `project new`, `project init` | create the project folder layout / wrap an existing simulator filelist |
@@ -488,7 +491,7 @@ Properties panel buttons *Replace IP…*, *Remove…*, *Parameters…*):
 * *Restructure / Extract Hierarchy…*: group sibling instances into a NEW module (`extract_hierarchy`). Ports come from the connectivity cut;
   the plan shows the proposed hierarchy and the interface summary; generate/array instances, different parents, a parent used twice,
   bindings that are not plain names/selects/constants and hierarchical references into the moved instances are refused with the reason.
-  Validation proves structure and per-port driver/load counts, NOT functional equivalence.
+  Validation proves structure and per-port driver/load counts, NOT functional equivalence (for that: `socbuilder equiv`, below).
 * *Pattern Search & Bulk Selection…*: `kind:port name:scan_* scope:... dir:input state:open width:1 def:module`; results grouped by hierarchy
   group, each with the RTL statement it comes from. Selecting only some objects of a shared statement is flagged ("2 selected / 4 affected");
   the selection is widened only when you press *Expand*. Selections can be saved (`/api/bulk_selections`).
@@ -594,8 +597,8 @@ module, instance or port is refused with the reason. Navigation is disabled whil
 * **Quick Open** (Ctrl+P, or the search box in the title bar): fuzzy-find any instance of the elaborated hierarchy or any compiled file;
   type `>` (or Ctrl+Shift+P) for the **Command Palette** (every menu item plus view commands). Ctrl+B / Ctrl+J / Ctrl+Alt+B toggle the docks.
 * **Design overview** (activity bar / View menu): instance, module, port/net, connection and finding counts; a sortable module table
-  (kind, language, instance count, ports, issues, source; CSV) that jumps to an instance or its RTL; findings by check, which filter Problems.
-  Backed by `GET /api/definitions`.
+  (kind, language, instance count, ports, issues, source; CSV) that jumps to an instance or its RTL; findings by check, which filter Problems; the **Errors** / **Warnings** tiles open
+  Problems with only that severity (each finding: why, and a jump to the RTL). Backed by `GET /api/definitions`.
 * **Port map** (Properties → *Port map*, Go menu): every port of an instance with direction, width, what it is connected to, driver / load
   counts and a status (unconnected / unloaded / partially driven); filter, sort, export CSV, trace any row, click to inspect.
 * **Path finder** (Trace → *Find connection path*, Properties → *Path to…*): the shortest chain of connections between two ports / nets
@@ -681,7 +684,7 @@ Read: `/api/health`, `/api/snapshots`, `GET /api/snapshots/usage` (database size
 `ip/{name}`, `candidates` (`?q=` type-ahead), and `graph?detail=true` (pins and exact bits). Write (semantic operations only): `POST /api/connect/propose` (a drawn wire -> the semantic operations, changes nothing), `POST /api/edit/plan` (plan + validate; `accept_new_findings=true` lists new error findings instead of failing on them,
 stores the change set), `GET /api/edit/plans/{id}`, `POST /api/edit/apply` (needs `confirm=true`;
 VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `GET /api/edit/plans/{id}/override` (can it be applied after review, and the blockers), `POST /api/recompile`. Export (`/api/export/plan` writes nothing, `/api/export/run` materialises into
-`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), `POST /api/editor/lint` (live checking of an editor buffer: lint hints with quick fixes, and with `compile` the in-memory compile of the design with it), recipes: `GET /api/recipes` (design recipes of `recipes/rtl/`, older ones of `recipes/` marked `legacy`, and `io`: the IO recipes), `GET /api/recipes/{name}` (with `text`: the file as it is), `PUT /api/recipes/{name}` (`text`: the edited file, validated before it is written), `POST /api/recipes/migrate`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), `POST /api/recipes/{name}/settings` (`auto_apply`), recipe files anywhere (clients on this machine only): `GET /api/recipe-files` (`path`), `GET /api/recipe-files/browse` (`path`, default the project folder: sub-folders and .yaml files), `POST /api/recipe-files/run` (`path` + the run fields), `POST /api/recipe-files/import` (`path`, `overwrite`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/connect` (`host`, `user`, `project` = path on the server; `folder` = where SoC Builder is copied, default `~/.socbuilder-server`; `socbuilder` = an installed one instead: one click), `POST /api/remote/check` (`url`), `GET /api/remote/tunnels` (state / progress), `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`, shipped guides: `GET /api/help` (list), `GET /api/help/{name}` (Markdown: the GUI guides `gui-index`, `gui-start`, `gui-explore`, `gui-checks`, `gui-trace`, `gui-edit`, `gui-history`, `gui-export`, `gui-recipes`, `gui-remote`, and `project-yaml`, `io-studio`, `io-rulesets`, `io-rules`), IO Studio (`module` = the module name): `GET /api/io/rulesets`, `GET /api/io/module` (`instance`), `GET /api/io/states`, `GET` / `DELETE /api/io/state`, `POST /api/io/generate` (`instances`, `rulesets`, `connectivity`), `POST /api/io/load` (`instances`, `path` or `text`), `GET /api/io/compare`, `POST /api/io/resolve`, `POST /api/io/cell`, `POST /api/io/fill`, `POST /api/io/accept`, `POST /api/io/boundary`, `GET` / `POST /api/io/structure` (`structure`: `mode`, `levels`, `module_names`, `instances`), `GET /api/io/links` (`instance`), `POST /api/io/bulk` (`columns`, `template`, `ports`, `match`, `direction`, `only_empty`; no `ports` + `match` = chosen by the regex: recorded for IO recipes), `GET` / `POST /api/io/reach` (`ports` or `match` + `direction`, `level`), `POST /api/io/suffix`, `POST /api/io/columns`, `POST /api/io/rulesets`, `POST /api/io/connectivity`, `GET /api/io/validate`, `GET /api/io/text`, `POST /api/io/export` (`path`, `overwrite`, `dry_run`), `POST /api/io/handoff`, virtual systems: `GET /api/io/instances` (`q` = a regex on path / module), `GET` / `POST /api/io/vsys` (`spec`, `overwrite`, `rename_from`), `POST /api/io/vsys/check` (`spec`: chains, modules, connections), `GET` / `DELETE /api/io/vsys/{name}`, `POST /api/io/vsys/{name}/derive` (`spec`, `dry_run`, `overwrite`), `GET` / `POST /api/io/recipes`, `GET /api/io/recipes/{name}` (`text` = the file, `operations` in words), `PUT /api/io/recipes/{name}` (`text`: the edited file, validated first), `DELETE /api/io/recipes/{name}`, `POST /api/io/recipes/{name}/run` (`apply`); a file outside the project folder only for clients on this machine. Sets and plans live in the design database (schema v8, table `artifacts`).
+`output_directory`, `/api/filelist`, `GET /api/export/explain`, `/api/selection_sets` (GET/POST, `DELETE /api/selection_sets/{name}`), `GET /api/export/plans`, `POST /api/export/validate` = build + validate in a temp folder). Also `GET /api/search`, `POST /api/search/export` (csv / tsv / txt / json file), `POST /api/search/impact`, `/api/bulk_selections`, `GET /api/stale`, `GET /api/files` (Explorer), `GET /api/symbol` (editor navigation), `GET /api/completions` (editor completion), `POST /api/editor/lint` (live checking of an editor buffer: lint hints with quick fixes, and with `compile` the in-memory compile of the design with it), recipes: `GET /api/recipes` (design recipes of `recipes/rtl/`, older ones of `recipes/` marked `legacy`, and `io`: the IO recipes), `GET /api/recipes/{name}` (with `text`: the file as it is), `PUT /api/recipes/{name}` (`text`: the edited file, validated before it is written), `POST /api/recipes/migrate`, review reports: `POST /api/review` (`equiv`: include the equivalence check; `ref`: only one ECR's changes), `GET /api/review/reports`, `GET /api/review/page`, equivalence: `POST /api/equiv`, traceability: `GET /api/ecr` (the change record; `ref`), `POST /api/ecr/report`, `POST /api/ecr/amend`, `POST /api/edit/apply` with `refs` / `reason`, `POST /api/recipes` (`plan_ids` or `steps`), `DELETE /api/recipes/{name}`, `POST /api/recipes/{name}/run` (`apply`, `from_step`, `to_step`, `variables`, `continue_on_error`, `skip_done`), `POST /api/recipes/{name}/settings` (`auto_apply`), recipe files anywhere (clients on this machine only): `GET /api/recipe-files` (`path`), `GET /api/recipe-files/browse` (`path`, default the project folder: sub-folders and .yaml files), `POST /api/recipe-files/run` (`path` + the run fields), `POST /api/recipe-files/import` (`path`, `overwrite`), remote servers (answer only clients on this machine, else 403): `POST /api/remote/connect` (`host`, `user`, `project` = path on the server; `folder` = where SoC Builder is copied, default `~/.socbuilder-server`; `socbuilder` = an installed one instead: one click), `POST /api/remote/check` (`url`), `GET /api/remote/tunnels` (state / progress), `POST /api/remote/tunnels` (`host`, `user`, `remote_port`, `local_port`, `command`), `DELETE /api/remote/tunnels/{tid}`, shipped guides: `GET /api/help` (list), `GET /api/help/{name}` (Markdown: the GUI guides `gui-index`, `gui-start`, `gui-explore`, `gui-checks`, `gui-trace`, `gui-edit`, `gui-history`, `gui-export`, `gui-recipes`, `gui-remote`, and `project-yaml`, `io-studio`, `io-rulesets`, `io-rules`), IO Studio (`module` = the module name): `GET /api/io/rulesets`, `GET /api/io/module` (`instance`), `GET /api/io/states`, `GET` / `DELETE /api/io/state`, `POST /api/io/generate` (`instances`, `rulesets`, `connectivity`), `POST /api/io/load` (`instances`, `path` or `text`), `GET /api/io/compare`, `POST /api/io/resolve`, `POST /api/io/cell`, `POST /api/io/fill`, `POST /api/io/accept`, `POST /api/io/boundary`, `GET` / `POST /api/io/structure` (`structure`: `mode`, `levels`, `module_names`, `instances`), `GET /api/io/links` (`instance`), `POST /api/io/bulk` (`columns`, `template`, `ports`, `match`, `direction`, `only_empty`; no `ports` + `match` = chosen by the regex: recorded for IO recipes), `GET` / `POST /api/io/reach` (`ports` or `match` + `direction`, `level`), `POST /api/io/suffix`, `POST /api/io/columns`, `POST /api/io/rulesets`, `POST /api/io/connectivity`, `GET /api/io/validate`, `GET /api/io/text`, `POST /api/io/export` (`path`, `overwrite`, `dry_run`), `POST /api/io/handoff`, virtual systems: `GET /api/io/instances` (`q` = a regex on path / module), `GET` / `POST /api/io/vsys` (`spec`, `overwrite`, `rename_from`), `POST /api/io/vsys/check` (`spec`: chains, modules, connections), `GET` / `DELETE /api/io/vsys/{name}`, `POST /api/io/vsys/{name}/derive` (`spec`, `dry_run`, `overwrite`), `GET` / `POST /api/io/recipes`, `GET /api/io/recipes/{name}` (`text` = the file, `operations` in words), `PUT /api/io/recipes/{name}` (`text`: the edited file, validated first), `DELETE /api/io/recipes/{name}`, `POST /api/io/recipes/{name}/run` (`apply`); a file outside the project folder only for clients on this machine. Sets and plans live in the design database (schema v8, table `artifacts`).
 
 ## Export and selected-block filelists
 
@@ -929,7 +932,121 @@ steps:
   ERROR (cannot be planned), SKIPPED (after a stop). A refused / failing step stops the run unless *continue on error*.
 * **Fix and continue**: *→ Change set* puts a step's operations into the Change set to adjust and apply by hand; then
   *continue from step N* / *skip it* (or `--from-step N`). Every applied step is an ordinary change set: History, Revert.
+* **The run is recorded in the recipe file**: after a run that applied steps, a marked comment block at the end of the
+  recipe (`# >>> last run ...` / `# <<< last run`) says when it ran, each step's status and change set, and the files each
+  step edited with +/- lines. Comments only: a replay ignores it, each run replaces it (a recipe file of another folder is
+  not written). Each applied step's change set also gets `origin.json` (recipe, step, title), so review reports name it.
 * A replay proves structure and connectivity like every edit, NOT functional equivalence.
+
+## Review reports: every change for DV and reviewers
+
+One folder with everything that changed in the design's files since the **baseline** (the first build in the database;
+or any kept snapshot), for DV and reviewers. GUI: **Changes & snapshots** panel > *Review report…*, or *Review report…*
+after a recipe run; CLI `socbuilder review [-t TITLE] [--since SNAPSHOT]`.
+
+```
+<project>/reports/review/all-changes_<title or files>_<YYYY-MM-DD_HHMM>/   (never overwritten: _2, _3, ...)
+  README.txt      what it is, what to open first, the files
+  review.html     one self-contained page (offline): summary, files, side-by-side / unified diffs, design structure
+                  changes (ports, instances, connections, parameters, findings); print it to get a PDF
+  changes.patch   unified diff baseline -> now (git apply); '#' comment lines say where each change came from
+  before/ after/  only the changed files: vimdiff before/FILE after/FILE, git diff --no-index before after
+  review.yaml     the same for scripts
+```
+
+* **Every file says where its changes came from**: *by SoC Builder* = an applied change set (Change set panel,
+  schematic, RTL editor, CLI `edit` + `apply`, a recipe step: named with its step), validated by recompiling the design (or
+  applied with a recorded override); *outside SoC Builder* = another editor, a script, a new delivery: not validated by
+  SoC Builder. A file can have both, in order (e.g. a recipe step, then a fix by hand).
+* **Changes by SoC Builder always have their diff** (from the change set's backup and patch). A file edited **outside**
+  needs its earlier text: from a change set's backup, the project's **git** history, or the copies kept with
+  `review: {keep_sources: true}` in project.yaml (`<database>.sources/`, one compressed copy per distinct file content: the
+  first build stores the RTL once, later builds only new versions; `snapshots clean` removes copies no snapshot uses).
+  Without one, the file is listed as changed with its current text only (*no earlier copy*).
+* Where: `review.reports_dir` of project.yaml, else `reports/review/` next to project.yaml; `-o DIR` (GUI: a folder outside
+  the project only from this machine). REST: `POST /api/review` (`since`, `title`, `out`, `structure`), `GET /api/review/reports`
+  (earlier ones), `GET /api/review/page` (`folder`: its review.html). Each report is logged in `logs/socbuilder.log`.
+* The structure part compares the baseline build with the last build (edits after the last build are in the file diffs
+  only); `--no-structure` leaves it out on big designs. `--equiv` (GUI: *also check the equivalence*) adds the
+  [equivalence check](#equivalence-check-of-the-changed-modules) of the changed modules. Nothing in the project is changed.
+* Each change *by SoC Builder* carries its [ECR number](#traceability-ecr--rfq-numbers-of-every-change) (or *no ECR* and
+  the reason); the report has a *By request (ECR)* table, and `--ref ECR0001` (GUI: *Only ECR*) writes a report of that
+  ECR's changes only (folder `all-changes_ecr0001_<date_time>`), e.g. for the DV of one request.
+
+## Traceability: ECR / RFQ numbers of every change
+
+Every apply - the GUI's *Apply to RTL files*, `socbuilder apply`, `POST /api/edit/apply`, each step of a recipe run -
+records the request it implements: one or more numbers as in Jira, Redmine or SPO (`ECR0001`, `RFQ0012`), or, when
+there is none, the designer's reason (e.g. *lint cleanup*), and who applied it. They are stored with the change set
+(`changes/<id>/applied.json`, `trace`), which is the unit of traceability: History shows them, the review report tags
+each change with them, recipes carry them. project.yaml:
+
+```yaml
+trace:
+  required: true                       # an apply needs an ECR number, or a reason (refused otherwise, nothing written)
+  pattern: "^(ECR|RFQ)\\d{4}$"          # how a request number looks (this is the default): a typo like ECR001 is refused
+  links:                               # optional: numbers become links; per prefix
+    ECR: https://jira.example.com/browse/{id}             # {id} = the whole number: ECR0001
+    RM: http://masl002.eda.renesas.com/issues/{n}         # {n} = what follows the prefix: RM304108 -> issues/304108
+```
+
+**An ECR is shown by its number and points to its ticket**: give the ticket's link with the number - the GUI's
+*Link* field next to *ECR*, or `ECR0001=http://masl002.eda.renesas.com/issues/304108` (also `[ECR0001](http://...)`,
+or the link right after the number) in `--ref`, REST `refs` and a recipe's `refs:`. Everywhere it reads **ECR0001**
+and opens that ticket (Redmine, Jira, SPO: any URL). Given once, the link is used for every change of that ECR; a
+recipe saved from such changes keeps `ECR0001=<link>`. Without a link of its own, an ECR uses the `links` template of
+its prefix, else it is plain text.
+
+A reference can also be another number (`RM304108` for a links prefix the pattern says nothing about) or just a
+ticket link (accepted with or without `links`). A pasted link that matches a `links` template is recorded in its short form (`RM304108`); any other is kept as
+the URL (shown short, e.g. `masl002/304108`, and clickable). `links` only makes numbers clickable: SoC Builder never
+contacts the tracker, and a wrong URL breaks nothing.
+
+* **GUI**: the apply box asks for the *ECR* (the last one typed is proposed again) and, without one, a *Reason (no
+  ECR)*; with `required: true` Apply stays disabled until one of them is given. History shows each change's ECR tags and
+  author; **ECR…** corrects a wrong or missing number later - recorded as an amendment (`trace-amend.json`: who, when),
+  the change set itself is never rewritten. A recipe run has the same fields (they replace the recipe's own `refs:`).
+* **Recipes**: `refs: ECR0001` (and `reason:`) at the top of a recipe applies to every step, or per step; the run
+  checks every step up front, so a missing ECR stops it before anything is applied. The last-run block in the recipe
+  file names each step's ECR.
+* **Change record** (*Changes & snapshots* > **Change record…**, `socbuilder ecr`, `GET /api/ecr`): derived from the
+  change sets each time, so it cannot drift from what was applied - per ECR the change sets, files, authors and dates;
+  the changes without an ECR in red; the log of every change set (reverted ones struck through). *Write* /
+  `socbuilder ecr --write` / `POST /api/ecr/report`: `reports/trace/change-record.html`, `.csv` (spreadsheets) and
+  `.yaml` (replaced each time). `POST /api/ecr/amend` (`plan_id`, `refs`, `reason`) = **ECR…**.
+* **Design overview**: a *Changes* tile (applied change sets, ECRs, how many without one; click = the change record)
+  and an *ECR* column in the module table (the ECRs of the changes applied to each module's file).
+* Edits made **outside SoC Builder** (another editor, a new delivery) cannot carry an ECR: the review report lists them
+  as *outside SoC Builder*; the change record covers changes applied by SoC Builder.
+
+## Equivalence check of the changed modules
+
+Proves that each module whose RTL changed since the baseline build (or `--since` a kept snapshot) behaves the same as
+before, for all inputs. GUI: **Changes & snapshots** panel > *Check equivalence…* (a *Scope*: the whole design or an
+instance path); CLI `socbuilder equiv [--scope soc_top.u_cluster]`; REST `POST /api/equiv` (`scope`, `since`, `depth`).
+
+* **Only the changed modules are compared**, each on its own: its sub-instances are **black boxes** (ports only), so a
+  changed child gets its own check and an unchanged subtree costs nothing. A module is changed when its text changed
+  (VHDL: its entity's or an architecture's file); when a package or include file changed, every module in the scope is
+  compared. One check per distinct parameter set of its instances (up to 4).
+* **SystemVerilog / Verilog**: read by `read_slang` (the slang parser SoC Builder uses) with the children black-boxed;
+  their ports come from a stub written from the elaborated design (per-instance widths, chosen by the instance's
+  parameters). **VHDL**: GHDL's synthesizer (in the bundled libghdl) writes the entity as a Verilog netlist (with the
+  project's `compiler: ghdl` std / options); GHDL's generated net names are hidden so only real names are paired. Mixed
+  designs work: the language of a black box does not matter.
+* **The proof**: Yosys `equiv_make` / `equiv_simple` / `equiv_induct` (`--depth` clock cycles, default 8) on
+  `yowasp-yosys` (Yosys as WebAssembly, installed with SoC Builder: `pip install yowasp-yosys` / the `equiv` extra).
+  The two designs are copied into a local temporary folder first (Yosys cannot read network shares).
+* **Verdicts** (never guessed): **EQUIVALENT** = every output, register and black-box input with the same name is proven
+  equal; **NOT PROVEN** = the listed signals could not be proven equal: a real difference, or a change the check cannot
+  see through (renamed / re-encoded registers; a sub-instance whose ports changed); **INTERFACE CHANGED** = the module's
+  ports differ (listed; what a connect / add port does); **NOT CHECKED** = with the reason (no earlier copy of the file -
+  see review reports, an interface / unpacked port on a black box, GHDL or slang refused it, added / removed module).
+* Needs the design built from what is on disk (*Build & Check* first) and the earlier text of the changed files, like
+  [review reports](#review-reports-every-change-for-dv-and-reviewers) (change sets, git, `review.keep_sources`).
+* Result: `reports/equiv/equiv_<design or instance>_<YYYY-MM-DD_HHMM>/` with `README.txt`, `equiv.yaml` and `logs/` (each
+  module's Yosys script, log and black-box stubs). Logged in `logs/socbuilder.log`.
+* It proves the RTL before and after are the same; it is not a sign-off LEC of a netlist, and VHDL must synthesize with GHDL.
 
 ## IO Studio: .io definitions per module
 
@@ -973,8 +1090,9 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
   describe each one (NET / HINET / HIHINET / TOP list).
 * **Virtual system** (*Design → IO Virtual System…*): several instances - **of any modules, anywhere in the design** - placed
   in a virtual hierarchy of your own (`+ level`, `+ outer level`, move an instance to another level; a repeated level's
-  copies typed as `g0 g1 g2` or `4:g`). **IO boundaries** there: the level that directly holds an instance (its first
-  hierarchy level), and every *layout* and *repeated* level (drawn solid); the other levels are hierarchy only (dashed). The RTL is not changed. The **connections between them are those of the real design** (each port traced
+  copies typed as `g0 g1 g2` or `4:g`; a *multi* level - several instances, not repeated - its instance names as
+  `grp0 grp1` or `2:grp`, as in IO Studio). **IO boundaries** there: the level that directly holds an instance (its first
+  hierarchy level), and every *layout*, *repeated* and *multi* level (drawn solid); the other levels are hierarchy only (dashed). The RTL is not changed. The **connections between them are those of the real design** (each port traced
   outward; a member met at any level, also one that contains another). The panel checks the tree as you edit it: each
   instance's chain of levels, the modules, the connections kept (pair, number of signals, the lowest level holding both).
   **Build IO** makes **one IO Studio working state per module**: its structure = its chain of virtual levels (fully
@@ -1033,7 +1151,7 @@ Calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET 
 and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the wheel. On Windows it also runs
 `tools/build_windows.py` (`--no-windows` to skip): `dist/SoCBuilder-Setup-<version>.exe` (+ `.sha256`, Inno Setup, per-user, a
 fixed AppId so a newer Setup updates in place) and `dist/SoCBuilder-<version>-portable.zip`, built in
-`%TEMP%\socbuilder-build-windows` from python-build-standalone (checksum-verified), the socrtl wheel with `[api,vhdl]` and the GHDL
+`%TEMP%\socbuilder-build-windows` from python-build-standalone (checksum-verified), the socrtl wheel with `[api,vhdl,equiv]` and the GHDL
 `win_amd64` wheel (the build fails if libghdl does not load); needs internet on the build machine only.
 
 ## Tests

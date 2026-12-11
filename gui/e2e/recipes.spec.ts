@@ -48,6 +48,23 @@ test("save an applied change as a recipe, go back to the original design, replay
   expect(await openInputs(request)).not.toContain(GPU);                              // replayed and rebuilt
   await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/recipes-run.png` });
 
+  // the run is recorded (comments) at the end of the recipe file; a review report marks the step's files "by SoC Builder"
+  await expect(page.getByTestId("rc-result")).toContainText("recorded at the end of");
+  await page.getByTestId("rc-review").click();
+  await expect(page.getByTestId("review-title")).toHaveValue("recipe hook_scan");
+  await page.getByTestId("review-create").click();
+  await expect(page.getByTestId("review-result")).toContainText("by SoC Builder", { timeout: 120000 });
+  await expect(page.getByTestId("review-result")).toContainText("rtl/soc_top.sv");
+  const href = await page.getByTestId("review-open").getAttribute("href");
+  const report = await page.context().newPage();
+  await report.goto(`/${href}`);
+  await expect(report.locator("h1")).toHaveText("recipe hook_scan");
+  await expect(report.locator("body")).toContainText('recipe hook_scan, step 1 "connect');
+  await report.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/review-report.png`, fullPage: false });
+  await report.close();
+  await page.getByTestId("rc-review").click();                                        // closed again
+
+
   // a step into the Change set, and a Change set saved as a recipe
   await page.getByTestId("rc-load-1").click();
   await expect(page.getByTestId("cs-list")).toContainText(`connect ${GPU}`);
@@ -56,6 +73,15 @@ test("save an applied change as a recipe, go back to the original design, replay
   await expect(page.getByTestId("cs-recipe-saved")).toContainText("from_cs");
   const list = await (await request.get("/api/recipes")).json();
   expect(list.recipes.map((r: any) => r.name).sort()).toEqual(["from_cs", "hook_scan"]);
+
+  // History > Check equivalence: the recipe added scan_mode ports on the way to the GPU = an interface change, never "equivalent"
+  await page.getByTestId("act-snapshots").click();
+  await page.getByTestId("equiv-start").click();
+  await page.getByTestId("equiv-run").click();
+  await expect(page.getByTestId("equiv-result")).toContainText("interface changed", { timeout: 180000 });
+  await expect(page.getByTestId("equiv-accel_top")).toContainText("INTERFACE CHANGED");
+  await expect(page.getByTestId("equiv-accel_top")).toContainText("scan_mode");
+  await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/equiv.png` });
 });
 
 test("open a recipe file from another folder, dry run it, copy it in; auto-apply setting", async ({ page, request }) => {

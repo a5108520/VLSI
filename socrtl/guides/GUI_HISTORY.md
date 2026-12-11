@@ -29,12 +29,56 @@ Activity bar > **Changes & snapshots** (camera), or the command palette (*Design
 
 ### Applied changes (History) and Revert
 
-Every change set applied through the GUI (edits, Change set, recipe steps, project.yaml edits from the Explorer) is listed with its summary, the time it was applied and the files it wrote.
+Every change set applied through the GUI (edits, Change set, recipe steps, project.yaml edits from the Explorer) is listed with its summary, the time it was applied, the files it wrote, who applied it and its **ECR** number(s) (or *no ECR* and the reason).
+
+### ECR numbers and the change record
+
+- Before **Apply to RTL files**, type the **ECR** the change implements (e.g. `ECR0001`; several separated by spaces) and, optionally, its ticket's **Link** (Redmine / Jira / SPO page): the ECR number is what is shown everywhere, the link is where it points. A link given once is remembered for that ECR (typing ECR0001 again fills it in), or, when there is none, a **Reason (no ECR)**. The last ECR you typed is proposed again. A number that does not look like one (e.g. `ECR001`) is flagged. With `trace: required: true` in project.yaml, Apply stays disabled until an ECR or a reason is given.
+- **ECR…** on a row sets or corrects the number later. It is recorded as an amendment (who, when): the change set itself is never rewritten. The row then says *(corrected)*.
+- **Change record…** (panel header): per ECR the changes, files, authors and last date, and the changes without an ECR in red. **Write change record** writes `reports/trace/change-record.html`, `.csv` and `.yaml` (replaced each time; they are derived from the change sets). The Design overview's **Changes** tile opens the same record; its module table has an **ECR** column.
+- **Review report…** > **Only ECR**: a report of one ECR's changes only, for the DV of that request. Every report tags each SoC Builder change with its ECR and has a *By request (ECR)* table.
 
 1. Press **Revert** on a row.
 2. Confirm: the files it wrote are restored and the design is recompiled.
 
 The revert is refused when a file was edited after the apply. Ctrl+Z in the schematic reverts the last applied change set (with confirmation). Reverted rows stay listed as *reverted*.
+
+### Review report (for DV and reviewers)
+
+**Review report…** (top of Applied changes) writes one folder with every change to the design's files since a build:
+
+1. **Compare from**: *the baseline (first build)*, or a kept checkpoint.
+2. **Title** (optional; it also names the folder), and whether to include the design structure comparison.
+3. **Create report**. The result lists each file with +/- lines and where its changes came from:
+   - **by SoC Builder**: an applied change set (an edit, the Change set, a recipe step: named with its step), validated by recompiling;
+   - **outside SoC Builder**: another editor, a script, a new delivery: not validated by SoC Builder.
+4. **Open the report**: a page with the files and side-by-side (or unified) diffs, each change labelled; print it for a PDF.
+
+The folder is `reports/review/all-changes_<title or files>_<date_time>/` next to project.yaml (never overwritten). It also has
+`changes.patch`, `before/` and `after/` (only the changed files: `vimdiff before/FILE after/FILE`), `review.yaml` and
+`README.txt`: zip or copy it to share. *Earlier reports* lists the previous ones.
+
+A file edited outside SoC Builder needs its earlier text to show a diff: SoC Builder finds it in the change sets, the git
+history, or the copies kept with `review: {keep_sources: true}` in project.yaml. Otherwise it is listed with its current text
+only. CLI: `socbuilder review -t "TITLE"`.
+
+### Check equivalence
+
+**Check equivalence…** (top of Applied changes) proves that each module whose RTL changed since a build behaves the same as
+before (SystemVerilog and VHDL):
+
+1. **Scope**: empty for the whole design, or an instance path (for example `soc_top.u_cluster`).
+2. **Compare with**: the baseline (first build), or a kept checkpoint.
+3. **Check equivalence**. Each changed module is compared on its own, with its sub-instances as black boxes; unchanged modules
+   are not compared. Per module:
+   - **EQUIVALENT**: proven equal for all inputs;
+   - **NOT PROVEN**: the listed signals could not be proven equal (a real difference, or a change the check cannot see through,
+     such as renamed registers or a sub-instance whose ports changed);
+   - **INTERFACE CHANGED**: the ports changed (what a connect or add port does);
+   - **NOT CHECKED**: with the reason.
+
+Build & Check first (the check compares what is built). The result folder `reports/equiv/equiv_<scope>_<date_time>/` has the
+Yosys scripts and logs. *Review report…* can include it (*also check the equivalence*). CLI: `socbuilder equiv`.
 
 ### Snapshots and cleanup
 
@@ -47,7 +91,7 @@ To clean up:
 3. Tick or untick any row yourself (checkpoints too); **Select all removable (N)** / **Select none**.
 4. Press **Remove N selected and compact** and confirm. The database is compacted so the file shrinks. With nothing ticked, **Compact only** gives free space back.
 
-Never removable (the box is disabled and says why): the latest snapshot, the first build, and any snapshot a selection set or export plan refers to. A snapshot is removed whole or not at all. CLI: `socbuilder snapshots clean`.
+Never removable (the box is disabled and says why): the latest snapshot, the first build, and any snapshot a selection set or export plan refers to. A snapshot is removed whole or not at all. Source copies kept for review reports (`review.keep_sources`) that no remaining snapshot uses are removed too. CLI: `socbuilder snapshots clean`.
 
 ## Compare snapshots
 

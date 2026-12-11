@@ -3,7 +3,91 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.13
+
+**Traceability: the ECR / RFQ number of every change.** Each apply (GUI, `socbuilder apply --ref ECR0001`, REST
+`refs`, each recipe step) records the request(s) it implements - as in Jira, Redmine or SPO - or the designer's reason
+when there is none, and who applied it, in the change set. project.yaml `trace:`: `required` (an ECR or a reason, else
+the apply is refused), `pattern` (default `^(ECR|RFQ)\d{4}$`: a typo is refused), `links` (numbers become links:
+`{id}` = the number, `{n}` = what follows the prefix, e.g. `RM: http://<redmine>/issues/{n}` for `RM304108`). An
+ECR is shown by its number and points to its ticket: the *Link* field next to *ECR* (or `ECR0001=http://.../issues/304108`
+in `--ref`, REST and recipes); given once, it is used for every change of that ECR. A reference can also be just a
+ticket link.
+History shows the ECR of each change and **ECR…** corrects it (an amendment, never a rewrite); **Change record…** /
+`socbuilder ecr` / `GET /api/ecr` sum everything up per ECR, with the changes without one, and write
+`reports/trace/change-record.html` / `.csv` / `.yaml`. Recipes carry `refs:` (recipe or step); the last-run block names
+them. Review reports tag each change with its ECR, add a *By request (ECR)* table and `--ref ECR0001` reports one ECR
+only. The Design overview has a *Changes* tile and an *ECR* column per module.
+
+### Fixed
+
+- The History panel's Review report / Check equivalence / Change record boxes closed by themselves right after an
+  apply (the panel is redrawn after the recompile); they stay open now.
+
+## 2026.12.12
+
+**Equivalence check of the changed modules.** *Changes & snapshots* > **Check equivalence…**, `socbuilder equiv` and
+`POST /api/equiv` prove that each module whose RTL changed since the baseline build (or a kept snapshot) behaves the same
+as before, for SystemVerilog and VHDL. Only changed modules are compared, each on its own with its sub-instances as black
+boxes (ports from the elaborated design), in the whole design or a chosen scope (an instance path). VHDL goes through
+GHDL's synthesizer in the bundled libghdl; the proof is Yosys (`yowasp-yosys`, WebAssembly, now installed with SoC
+Builder). Per module: EQUIVALENT, NOT PROVEN (signals listed), INTERFACE CHANGED (ports listed) or NOT CHECKED (reason).
+Results and Yosys logs in `reports/equiv/equiv_<scope>_<date_time>/`; a review report can include it (`--equiv`).
+
+**IO Virtual System: multi levels.** A level of a virtual system can be *multi* (several instances, not repeated: its
+instance names multiply `NET_<instance>` / `CONNECT_<instance>`), as in IO Studio; it stays *multi* in the module's
+IO Studio structure. The engine accepted it already; the window now offers it, with its instance names.
+
+**Interfaces panel: a click shows why.** A link (e.g. AXI4 ERROR) opens its check table - each row compared with the
+source and target values and the reason - with **Show in Problems** (its IF findings) and **Connectivity**. Before, a
+click only selected the interface and nothing visible happened.
+
+**Design overview: the Errors / Warnings tiles open the Problems list** with only that severity (click a finding there
+to see why and jump to the RTL).
+
+### Fixed
+
+- A compile with `review: keep_sources: true` could fail at its very end with `PermissionError: [WinError 32]` on
+  `design.db.sources\...gz.<pid>.tmp`: several files with identical content were copied at once under one temporary
+  name. Identical contents are now copied once, each writer has its own temporary name, and keeping the copies never
+  fails the compile (a warning at most). The snapshot of such a failed run was already saved: reopening is up to date.
+- Review report, *Design structure*: an added / removed finding now says its check title, where it is and its message
+  (two findings of one check on two instances read as a duplicate before).
+
+## 2026.12.11
+
+**Review reports for DV and reviewers.** *Changes & snapshots* > **Review report…** (also after a recipe run) and
+`socbuilder review` write one folder with every change to the design's files since the baseline build (or any kept
+snapshot): `reports/review/all-changes_<title or files>_<YYYY-MM-DD_HHMM>/` next to project.yaml with `review.html` (one
+offline page: summary, side-by-side / unified diffs, design structure changes; print = PDF), `changes.patch` (git apply),
+`before/` + `after/` (only the changed files, for vimdiff / Beyond Compare), `review.yaml` and `README.txt`. Each file's
+changes are labelled **by SoC Builder** (the change set, or the recipe and step) or **outside SoC Builder** (another
+editor, a script, a new delivery), in the order they happened. REST `POST /api/review`, `GET /api/review/reports`,
+`GET /api/review/page`.
+
+**Diffs of edits made outside SoC Builder.** Their earlier text comes from the change sets, the project's git history or,
+with the new `review: {keep_sources: true}` in project.yaml, from copies SoC Builder keeps next to the database (one
+compressed copy per distinct file content; `snapshots clean` removes unused ones). `review.reports_dir` sets where reports go.
+
+**A recipe run is recorded in the recipe file.** After a run that applied steps, a comment block at the end of the recipe
+(`# >>> last run` ... `# <<< last run`) lists when it ran, each step's status and change set, and the files each step
+edited with +/- lines. Comments only: replays ignore it and each run replaces it. Each applied step's change set gets
+`origin.json` (recipe, step, title).
+
 ## 2026.12.10
+
+**Big projects load in seconds.** Resolving every source path asked a network share once per file (`Path.resolve`), and
+existence was checked one file at a time: loading a 3252-file project took 536 s. Paths are now normalised without the
+file system on Windows (as before on Linux) and existence is checked in parallel: 11 s.
+
+**GHDL on legacy VHDL.** `compiler: ghdl: ghdl_options` is now accepted in project.yaml (e.g. `[-fsynopsys, -fexplicit]`);
+the compile log suggests options when GHDL's messages call for them, and for each `case <slice of an unconstrained
+value> is` that VHDL-93 rejects it shows the rewrite to use (`ghdl-rewrite-hint`; nothing is changed); with `-fsynopsys`, `library synopsys` provides a stub
+of the Synopsys `attributes` package. A libghdl internal failure is a `ghdl-internal-error` naming the file and the
+construct GHDL printed, not a crash with a traceback.
+
+**Fix**: a copy of a project in another folder compiled into the same database was taken as up to date (same
+root-relative configuration); the project folder is part of the recorded inputs now.
 
 **Faster builds: unchanged designs are not compiled again.** Every compile records its inputs (configuration, compiler and
 SoC Builder versions, every file the compilers read - includes too - by content, and the folders they are in). Opening a

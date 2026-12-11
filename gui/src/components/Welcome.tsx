@@ -10,7 +10,8 @@ export function Welcome({ state }: { state: AppState }) {
   const q = new URLSearchParams(window.location.search);
   const launch = q.get("open");
   const [dlg, setDlg] = useState<"open" | "new" | null>(launch ? "open" : null);
-  const [auto] = useState(launch ? { project: launch, rebuild: q.get("rebuild") === "1" } : undefined);
+  // the launched project is opened once: closing the dialog forgets it, so File > Open later starts empty
+  const [auto, setAuto] = useState(launch ? { project: launch, rebuild: q.get("rebuild") === "1" } : undefined);
   const [remote, setRemote] = useState(false);
 
   return (
@@ -32,7 +33,7 @@ export function Welcome({ state }: { state: AppState }) {
           </div>)}
       </div>
       {dlg && <ProjectDialog mode={dlg} state={state} autoOpen={dlg === "open" ? auto : undefined}
-        onClose={() => { setDlg(null); if (launch) window.history.replaceState(null, "", window.location.pathname); }}
+        onClose={() => { setDlg(null); if (auto) { setAuto(undefined); window.history.replaceState(null, "", window.location.pathname); } }}
         onOpened={reloadOnProject} />}
       {remote && <RemoteDialog onClose={() => setRemote(false)} />}
     </div>

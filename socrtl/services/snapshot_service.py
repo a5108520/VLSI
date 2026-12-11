@@ -128,6 +128,7 @@ class CleanPlan:
     done: bool = False
     compacted: bool = False
     file_bytes_after: int | None = None
+    kept_sources_removed: int = 0   # copies kept for review reports that no snapshot uses any more
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -186,6 +187,10 @@ def clean(store: SnapshotStore, *, compact: bool = True, **kw: Any) -> CleanPlan
     if compact and (p.remove or p.free_bytes):
         store.compact()
         p.compacted = True
+    if p.remove:
+        from socrtl.services.review_service import prune_sources
+
+        p.kept_sources_removed = prune_sources(store)
     p.done = True
     p.file_bytes_after = store.file_usage()["bytes"]
     return p

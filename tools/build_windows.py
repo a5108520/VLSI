@@ -94,7 +94,7 @@ def stage(build: Path, cache: Path, version: str) -> Path:
     run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(wheels), str(ROOT)])
     whl = next(wheels.glob("socrtl-*.whl"))
     run([str(py), "-m", "pip", "install", "--quiet", "--no-warn-script-location", "--disable-pip-version-check",
-         f"{whl}[api,vhdl]", str(fetch(PYGHDL, cache))])
+         f"{whl}[api,vhdl,equiv]", str(fetch(PYGHDL, cache))])
     site = app / "python" / "Lib" / "site-packages"
     shutil.rmtree(site / "socrtl" / "tests", ignore_errors=True)   # the test suite is not part of the app
     for exe in (app / "python" / "Scripts").glob("*.exe"):       # pip's launchers hold this build's absolute path

@@ -40,6 +40,15 @@ test("design overview: module table with instance counts, filters, and findings 
   const rows = page.locator("[data-testid=issues-list] .issue");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("CONN001");
+  // the Errors / Warnings tiles list that severity only in Problems
+  const tile = page.getByTestId("ov-card-warnings");
+  if (await tile.count()) {
+    await tile.click();
+    await expect(page.getByTestId("pb-filter")).toHaveValue("");
+    await expect(page.getByTestId("pb-sev-warning")).toHaveClass(/on/);
+    await expect(page.getByTestId("pb-sev-error")).not.toHaveClass(/on/);
+    await expect(page.getByTestId("pb-sev-note")).not.toHaveClass(/on/);
+  }
 });
 
 test("port map: every port with its connection and status; filter to what needs attention; CSV export", async ({ page }) => {

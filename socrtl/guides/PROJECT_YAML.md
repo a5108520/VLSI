@@ -145,6 +145,23 @@ compiler:
   slang: {language_version: 1800-2017}   # SystemVerilog: 1364-2005, 1800-2017, 1800-2023
 ```
 
+Legacy VHDL written for commercial simulators often needs GHDL options, as `vcs` / `xrun` accept it by default:
+
+```yaml
+compiler:
+  ghdl:
+    std: "93c"
+    ghdl_options: [-fsynopsys, -fexplicit]   # Synopsys std_logic_arith/unsigned; explicit operators hide implicit ones
+```
+
+With `-fsynopsys`, `library synopsys; use synopsys.attributes.all;` also works (SoC Builder's stub of that package:
+synthesis attribute declarations). The compile log suggests these options when GHDL's messages call for them
+(`ghdl-option-hint` notes). VHDL-93 rejects `case x(6 downto 0) is` when `x` is unconstrained (VHDL-2008 and
+commercial simulators accept it): for each such statement the log shows the rewrite any standard accepts
+(`ghdl-rewrite-hint`: copy the selector into a constrained variable, then `case` on it) - a suggestion, nothing is
+changed. If libghdl itself fails on a construct, the build says which file and what GHDL could not
+handle (`ghdl-internal-error`) instead of crashing.
+
 ## 8. IP
 
 ```yaml
@@ -237,3 +254,40 @@ source files not found:
 Other files next to `project.yaml` that SoC Builder uses: `filelists/` (your `.f` files), `catalog/` (the project's IP
 catalog), `ip/` (IP copied in by Add IP; do not edit by hand), `recipes/` (saved recipes: `rtl/` design changes, `io/` IO Studio), `io/` (IO Studio files),
 `waivers.yaml` (accepted findings) and `.socrtl/` (the design database).
+
+## 12. Review reports and traceability (ECR)
+
+```yaml
+trace:
+  required: true                       # an apply needs an ECR number (e.g. ECR0001) or a reason
+  pattern: "^(ECR|RFQ)\\d{4}$"          # how a request number looks (default)
+  links:                                         # optional, per prefix: numbers become links
+    ECR: https://jira.example.com/browse/{id}     # {id} = the whole number (ECR0001)
+    RM: http://masl002.eda.renesas.com/issues/{n} # {n} = what follows the prefix (RM304108 -> issues/304108)
+```
+
+An ECR is shown by its number and points to its ticket: give the link with it (GUI: the *Link* field; elsewhere
+`ECR0001=http://masl002.eda.renesas.com/issues/304108`). Once given, every change of ECR0001 links to it; `links`
+templates are only the fallback for numbers without a link of their own.
+
+Instead of a number you can also paste the ticket's full link (Redmine, Jira, an SPO list item): it is accepted as
+it is, and made short (`RM304108`) when it matches one of the `links` templates. `links` never contacts the tracker.
+
+Every apply records the ECR / RFQ number(s) it implements, or the designer's reason when there is none, and who applied
+it (in the change set). With `required: true` an apply without either is refused (GUI: Apply stays disabled). History >
+**ECR…** corrects a number later (an amendment); History > **Change record…** (or `socbuilder ecr`) sums it up per ECR
+and writes `reports/trace/change-record.html` / `.csv` / `.yaml`. In a recipe: `refs: ECR0001` at the top or per step.
+
+### Review reports
+
+```yaml
+review:
+  keep_sources: true                 # keep a copy of each compiled file version (for diffs of edits made outside SoC Builder)
+  reports_dir: ${PROJ}/review        # where review reports go (default: reports/review next to project.yaml)
+```
+
+A review report (*Changes & snapshots* > *Review report…*, `socbuilder review`) shows every change since the baseline build.
+Changes made by SoC Builder always have their diff; a file edited in another editor needs its earlier text, which SoC
+Builder takes from the change sets, the git history or, with `keep_sources`, from its own copies next to the database
+(`<database>.sources/`: compressed, one per distinct file content, so later builds only add the files that changed; a
+snapshot cleanup removes unused ones). These settings do not change the snapshot (no rebuild when you set them).

@@ -9,13 +9,21 @@ import { api } from "../api";
 
 type Node = { name: string; kind: string; copies: string[]; members: string[]; children: Node[] };
 type Spec = { name: string; description?: string; root: Node; rulesets?: any[] };
-const KINDS = ["none", "ordinary", "repeated", "layout", "custom"];
-/* IO boundaries of a virtual system: the level holding an instance (its first hierarchy level), and layout / repeated
-   levels; the others are hierarchy only (drawn dashed) */
-const IO_LEVEL_KINDS = ["layout", "repeated"];
+const KINDS = ["none", "ordinary", "repeated", "multi", "layout", "custom"];   // as in IO Studio
+/* IO boundaries of a virtual system: the level holding an instance (its first hierarchy level), and layout / repeated /
+   multi levels; the others are hierarchy only (drawn dashed) */
+const IO_LEVEL_KINDS = ["layout", "repeated", "multi"];
+const KIND_TIP: Record<string, string> = {
+  none: "hierarchy only: not an IO boundary",
+  ordinary: "an IO boundary when it holds the instances; above that, hierarchy only",
+  repeated: "an IO boundary repeated as copies (g0 g1 ...): HI* columns per copy",
+  multi: "an IO boundary with several instances that is NOT repeated: its instance names multiply NET_<instance> / CONNECT_<instance> (no HI* per copy)",
+  layout: "an IO boundary of its own (kind custom in IO Studio, shown with its name)",
+  custom: "hierarchy only above the first level (as none)",
+};
 const DRAFT = "socbuilder.vsysDraft";
 const loadDraft = (): { spec: Spec; savedAs: string | null } | null => { try { return JSON.parse(localStorage.getItem(DRAFT) ?? "null"); } catch { return null; } };
-const COLORS: Record<string, string> = { none: "#8a8f98", ordinary: "#2f7de1", repeated: "#c26a00", layout: "#7a52b3", custom: "#1b8f5a" };
+const COLORS: Record<string, string> = { none: "#8a8f98", ordinary: "#2f7de1", repeated: "#c26a00", multi: "#d63384", layout: "#7a52b3", custom: "#1b8f5a" };
 
 const blank = (name: string, members: string[]): Spec => ({ name, root: { name: "SYS", kind: "ordinary", copies: [], members, children: [] } });
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -167,9 +175,9 @@ function NodeEd({ n, path, target, setTarget, edit, root, modOf, hl, setHl, hlPe
     <div className="xrow small vsys-node-head" onClick={() => setTarget(me)}>
       <input className="vsys-lname" data-testid={`vsys-lname-${n.name}`} value={n.name} onClick={(e) => e.stopPropagation()}
         onChange={(e) => { const v = e.target.value; edit((s) => { at(s).name = v; }); }} />
-      <select data-testid={`vsys-kind-${n.name}`} value={n.kind} onClick={(e) => e.stopPropagation()} onChange={(e) => edit((s) => { at(s).kind = e.target.value; })}>
-        {KINDS.map((k) => <option key={k}>{k}</option>)}</select>
-      {n.kind === "repeated" && <CopiesInput name={n.name} copies={n.copies} onChange={(c) => edit((s) => { at(s).copies = c; })} />}
+      <select data-testid={`vsys-kind-${n.name}`} value={n.kind} title={KIND_TIP[n.kind]} onClick={(e) => e.stopPropagation()} onChange={(e) => edit((s) => { at(s).kind = e.target.value; })}>
+        {KINDS.map((k) => <option key={k} title={KIND_TIP[k]}>{k}</option>)}</select>
+      {(n.kind === "repeated" || n.kind === "multi") && <CopiesInput name={n.name} copies={n.copies} multi={n.kind === "multi"} onChange={(c) => edit((s) => { at(s).copies = c; })} />}
       <button className="small" data-testid={`vsys-addlevel-${n.name}`} title="A new level inside this one" onClick={(e) => { e.stopPropagation();
         const nm = freshName(root, "L"); edit((s) => { at(s).children.push({ name: nm, kind: "ordinary", copies: [], members: [], children: [] }); });
         setTarget(keyOf([...path, n.children.length])); }}>+ level</button>
@@ -192,13 +200,18 @@ function NodeEd({ n, path, target, setTarget, edit, root, modOf, hl, setHl, hlPe
   </div>;
 }
 
-/* the copies of a repeated level as typed ("g0 g1 g2", "g0,g1", or "4:g" = g0 .. g3); the text is kept while you type */
-function CopiesInput({ name, copies, onChange }: { name: string; copies: string[]; onChange: (c: string[]) => void }) {
+/* the copies of a repeated level / instance names of a multi level as typed ("g0 g1 g2", "g0,g1", or "4:g" = g0 .. g3);
+   the text is kept while you type */
+function CopiesInput({ name, copies, onChange, multi }: { name: string; copies: string[]; onChange: (c: string[]) => void; multi?: boolean }) {
   const [text, setText] = useState(copies.join(" "));
   const parse = (t: string) => { const m = /^\s*(\d+)\s*:\s*(\w+)\s*$/.exec(t);
     return m ? Array.from({ length: Math.min(+m[1], 512) }, (_, i) => `${m[2]}${i}`) : t.split(/[\s,]+/).filter(Boolean); };
   useEffect(() => { if (parse(text).join(" ") !== copies.join(" ")) setText(copies.join(" ")); }, [copies.join(" ")]);   // changed elsewhere
   const n = parse(text).length;
+  if (multi) return <><input data-testid={`vsys-copies-${name}`} placeholder="instances: grp0 grp1, or 2:grp" style={{ width: 150 }} value={text}
+    title="instance names of this multi level, separated by spaces or commas; 2:grp = grp0 grp1 (columns NET_grp0 NET_grp1 ...)"
+    onClick={(e) => e.stopPropagation()} onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)); }} />
+    <span className="small muted">{n} instance{n === 1 ? "" : "s"}</span></>;
   return <><input data-testid={`vsys-copies-${name}`} placeholder="copies: g0 g1 g2, or 4:g" style={{ width: 150 }} value={text} title="copy names separated by spaces or commas; 4:g = g0 g1 g2 g3"
     onClick={(e) => e.stopPropagation()} onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)); }} />
     <span className="small muted">{n} cop{n === 1 ? "y" : "ies"}</span></>;

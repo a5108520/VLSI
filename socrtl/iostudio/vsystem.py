@@ -1,7 +1,7 @@
 """Virtual system: several instances (any modules, anywhere in the design) placed in a virtual hierarchy of your own.
 
-The RTL is not changed. A virtual system is a tree of levels (each with a kind: none / ordinary / repeated / layout /
-custom, as in an IO Studio structure) whose leaves are real instances (``members``)::
+The RTL is not changed. A virtual system is a tree of levels (each with a kind: none / ordinary / repeated / multi /
+layout / custom, as in an IO Studio structure) whose leaves are real instances (``members``)::
 
     name: sys1
     kind: vsys
@@ -19,8 +19,8 @@ then builds one IO Studio state per module: its structure is its chain of virtua
 signal that meets another member the lowest virtual level holding both gives its reach (UPTO / HIUPTO / '-' for HI* of
 boundaries not reached / TOP records, as Set reach does), NET / HINET / HIHINET = the RTL net name (proposed, for review).
 IO boundaries in a virtual system: the level that directly holds an instance (its first hierarchy level), and every
-*layout* and *repeated* level; the other levels (none / ordinary / custom above the first) are hierarchy only. In the
-module's IO Studio structure the first level becomes the ordinary IO boundary (a repeated one stays repeated), a layout
+*layout*, *repeated* and *multi* level; the other levels (none / ordinary / custom above the first) are hierarchy only. In the
+module's IO Studio structure the first level becomes the ordinary IO boundary (a repeated / multi one stays repeated / multi), a layout
 level above it an IO boundary of its own (kind custom, shown with its name), the others kind none.
 Signals that only meet instances outside the system keep the current approach: the RTL net is proposed, the reach is
 yours to set. Instances of one module must sit in identically shaped chains (one .io has one structure): otherwise that
@@ -155,7 +155,7 @@ def modules(model: Any, spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def is_io(chain: list[dict[str, Any]], j: int) -> bool:
     """Level j (0 = the one holding the instance) of a member's chain is an IO boundary: the first level, or a layout /
-    repeated one."""
+    repeated / multi one."""
     return j == 0 or chain[j]["kind"] in IO_LEVEL_KINDS
 
 

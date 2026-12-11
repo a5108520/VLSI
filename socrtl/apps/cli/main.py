@@ -821,5 +821,206 @@ def search(
                    f"{'  [' + str(h['width']) + ']' if h['width'] else ''}")
 
 
+
+@app.command("review")
+def review_cmd(
+    since: Annotated[str | None, typer.Option("--since", help="Compare from this snapshot (id or its start; default: "
+                                              "the first build in the database = the baseline).")] = None,
+    title: Annotated[str | None, typer.Option("--title", "-t", help="Title; also names the report folder.")] = None,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Folder to put the report folder in (default: "
+                                             "review.reports_dir of project.yaml, else reports/review next to it).")] = None,
+    project: Annotated[Path | None, typer.Option("--project", help="project.yaml (default: ./project.yaml, else the "
+                                                 "latest snapshot's project folder).")] = None,
+    changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the "
+                                                 "database).")] = None,
+    no_structure: Annotated[bool, typer.Option("--no-structure", help="Leave out the design structure comparison "
+                                               "(faster on big designs).")] = False,
+    equiv: Annotated[bool, typer.Option("--equiv", help="Also check the equivalence of the changed modules (like "
+                                        "'socbuilder equiv') and put the result in the report.")] = False,
+    ref: Annotated[str | None, typer.Option("--ref", help="Only the changes of this ECR (e.g. ECR0001).")] = None,
+    db: DbOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Review report of every change since the baseline build, by SoC Builder or outside it: review.html (print = PDF),
+    changes.patch, before/ + after/ (vimdiff), review.yaml, README.txt in reports/review/all-changes_<what>_<date_time>/."""
+    from socrtl.services import review_service as RV
+
+    dbp = resolve_db(db)
+    if not dbp.exists():
+        typer.echo(f"error: database not found: {dbp}. Run 'compile' first.", err=True)
+        raise typer.Exit(2)
+    proj = _review_project(dbp, project)
+    eq = None
+    if equiv:
+        from socrtl.services import equiv_service as EQ
+
+        try:
+            eq = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", since=since,
+                          say=lambda m: typer.echo(m, err=True))
+        except EQ.EquivError as exc:
+            typer.echo(f"error: equivalence check: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    try:
+        r = RV.report(proj.root_dir, dbp, changes or dbp.resolve().parent / "changes",
+                      out or RV.default_out(proj.root_dir, proj.reports_dir), since=since, title=title,
+                      structure=not no_structure, equiv=eq, ref=ref, trace=_trace_settings(proj))
+    except RV.ReviewError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if as_json:
+        typer.echo(json.dumps(r, indent=1, default=str))
+        return
+    s = r["summary"]
+    typer.echo(f"review report: {r['folder']}")
+    typer.echo(f"  {s['files']} file(s) changed since snapshot {r['compared']['from']['snapshot']} "
+               f"({r['compared']['from']['what']}): {s['by_socbuilder']} by SoC Builder, {s['outside_socbuilder']} "
+               f"outside SoC Builder; +{s['added_lines']} -{s['removed_lines']} lines")
+    for f in r["files"]:
+        typer.echo(f"    {f['path']}  ({f['status']}, +{f['added']} -{f['removed']})  # {f['source']}"
+                   + ("" if f["diff"] == "full" else f"; {f['diff']}"))
+    typer.echo(f"  open {r['html']}")
+
+
+def _trace_settings(proj):
+    from socrtl.services import trace_service as TR
+
+    return TR.settings(proj)
+
+
+ecr_app = typer.Typer(help="Traceability: the ECR / RFQ numbers of the applied changes and the change record.",
+                      invoke_without_command=True, no_args_is_help=False)
+app.add_typer(ecr_app, name="ecr")
+
+
+@ecr_app.callback()
+def ecr_cmd(
+    ctx: typer.Context,
+    ref: Annotated[str | None, typer.Option("--ref", help="Only this request (e.g. ECR0001; '(no ECR)': the changes "
+                                            "without one).")] = None,
+    write: Annotated[bool, typer.Option("--write", "-w", help="Also write reports/trace/change-record.html / .csv / "
+                                        ".yaml.")] = False,
+    project: Annotated[Path | None, typer.Option("--project", help="project.yaml.")] = None,
+    changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the "
+                                                 "database).")] = None,
+    db: DbOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """The change record: every applied change set with its ECR numbers, reason and author, and a summary per ECR."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from socrtl.services import trace_service as TR
+
+    dbp = resolve_db(db)
+    proj = _review_project(dbp, project)
+    rec = TR.change_record(changes or dbp.resolve().parent / "changes", TR.settings(proj), ref)
+    files = TR.write_record(rec, TR.default_out(proj.root_dir, proj.reports_dir), proj.name) if write else None
+    if as_json:
+        typer.echo(json.dumps({**rec, **({"written": files} if files else {})}, indent=1, default=str))
+        return
+    c = rec["counts"]
+    typer.echo(f"{c['change_sets']} applied change set(s), {c['reverted']} reverted, {c['refs']} ECR(s), "
+               f"{c['without_ref']} without an ECR")
+    for g in rec["by_ref"]:
+        typer.echo(f"  {g['ref']:<12} {g['applied']} applied" + (f", {g['reverted']} reverted" if g["reverted"] else "")
+                   + f"  {len(g['files'])} file(s)" + (f"  {g['link']}" if g.get("link") else ""))
+    for r in rec["rows"]:
+        typer.echo(f"    {r['applied_at'][:16]}  {' '.join(r['refs']) or '(no ECR)':<12} {r['summary'][:70]}"
+                   + (f"  - {r['reason'][:50]}" if r["reason"] else "") + ("  [reverted]" if r["state"] == "reverted" else "")
+                   + f"  changes/{r['change_set']}")
+    if files:
+        typer.echo(f"  written: {files['html']}")
+
+
+@ecr_app.command("amend")
+def ecr_amend_cmd(
+    change_set: Annotated[str, typer.Argument(help="Change-set id (or its folder).")],
+    ref: Annotated[list[str] | None, typer.Option("--ref", help="The right ECR number(s) (repeatable).")] = None,
+    reason: Annotated[str | None, typer.Option("--reason", help="Why (when there is no ECR).")] = None,
+    project: Annotated[Path | None, typer.Option("--project", help="project.yaml.")] = None,
+    changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder.")] = None,
+    db: DbOpt = None,
+) -> None:
+    """Correct the ECR numbers of an applied change set (recorded as an amendment; the change set is not rewritten)."""
+    from socrtl.services import trace_service as TR
+
+    dbp = resolve_db(db)
+    d = Path(change_set)
+    if not d.is_dir():
+        d = (changes or dbp.resolve().parent / "changes") / change_set
+    if not d.is_dir():
+        typer.echo(f"error: no change set {change_set}", err=True)
+        raise typer.Exit(2)
+    try:
+        t = TR.amend(TR.settings(_review_project(dbp, project)), d, ref, reason)
+    except TR.TraceError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"change set {d.name}: {' '.join(t['refs']) or 'no ECR'}" + (f" - {t['reason']}" if t["reason"] else ""))
+
+
+def _review_project(dbp: Path, project: Path | None):
+    """--project, else ./project.yaml, else the latest snapshot's project folder (review, equiv)."""
+    pf = project or (Path("project.yaml") if Path("project.yaml").is_file() else None)
+    if pf is None:
+        with SnapshotStore(dbp) as store:
+            sid = store.latest_snapshot_id()
+            pf = Path(store.load(sid).project.root_dir) / "project.yaml" if sid else None
+    if pf is None or not Path(pf).is_file():
+        typer.echo("error: cannot find project.yaml: pass --project, or run from the project folder", err=True)
+        raise typer.Exit(2)
+    try:
+        return load_project(Path(pf))
+    except ProjectError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+@app.command("equiv")
+def equiv_cmd(
+    scope: Annotated[str | None, typer.Option("--scope", "-s", help="Instance path to check under (default: the whole "
+                                              "design), e.g. soc_top.u_cluster.")] = None,
+    since: Annotated[str | None, typer.Option("--since", help="Compare with this snapshot (id or its start; default: "
+                                              "the first build = the baseline).")] = None,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Folder for the result folder (default: "
+                                             "reports/equiv next to project.yaml).")] = None,
+    depth: Annotated[int, typer.Option("--depth", help="Clock cycles the proof looks at (equiv_simple / "
+                                       "equiv_induct -seq).")] = 8,
+    jobs: Annotated[int, typer.Option("--jobs", "-j", help="Modules checked at the same time.")] = 2,
+    project: Annotated[Path | None, typer.Option("--project", help="project.yaml (default: ./project.yaml, else the "
+                                                 "latest snapshot's project folder).")] = None,
+    changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the "
+                                                 "database).")] = None,
+    db: DbOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Equivalence check of every module that changed since the baseline build (SystemVerilog and VHDL), each on its
+    own with its sub-instances as black boxes. Exit 0 when every changed module is EQUIVALENT (or none changed), 1
+    otherwise (NOT PROVEN, INTERFACE CHANGED, NOT CHECKED), 2 when it cannot run."""
+    from socrtl.services import equiv_service as EQ
+
+    dbp = resolve_db(db)
+    if not dbp.exists():
+        typer.echo(f"error: database not found: {dbp}. Run 'compile' first.", err=True)
+        raise typer.Exit(2)
+    proj = _review_project(dbp, project)
+    try:
+        r = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", scope=scope, since=since,
+                     out_root=out, depth=depth, jobs=jobs, say=(lambda m: None) if as_json else typer.echo)
+    except EQ.EquivError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if as_json:
+        typer.echo(json.dumps(r, indent=1, default=str))
+    else:
+        s = r["summary"]
+        typer.echo(f"{s['EQUIVALENT']} equivalent, {s['NOT PROVEN']} not proven, {s['INTERFACE CHANGED']} interface "
+                   f"changed, {s['NOT CHECKED']} not checked; {s['unchanged']} unchanged ({r['seconds']}s)")
+        for m in r["modules"]:
+            if m["verdict"] != EQ.EQUIVALENT:
+                for d in m["differences"][:10]:
+                    typer.echo(f"    {m['module']}: {d}")
+        typer.echo(f"  result: {r['folder']}")
+    raise typer.Exit(0 if all(m["verdict"] == EQ.EQUIVALENT for m in r["modules"]) else 1)
+
 if __name__ == "__main__":
     app()

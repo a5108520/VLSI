@@ -31,6 +31,7 @@ from socrtl.services.connection_service import propose_draw, rank_candidates
 from socrtl.services.interface_service import find_links
 from socrtl.services.ip_service import IPCatalog, IPError
 from socrtl.services.project_service import load_project
+from socrtl.services import trace_service as TR
 from socrtl.services.query_service import DEFAULT_MAX_NODES, QueryError, QueryService
 from socrtl.services.query_service.portgroups import GROUPS, port_group
 from socrtl.services.query_service.schematic import SchGraph, scope_graph
@@ -174,6 +175,33 @@ class RecipeRunIn(BaseModel):
     apply: bool = True                      # False: dry run (plan + validate the first runnable step only)
     skip_done: bool = True
     continue_on_error: bool = False
+    refs: list[str] | str | None = None     # ECR numbers for every step of this run (else the step's / recipe's refs:)
+    reason: str | None = None               # why, when there is no ECR
+
+
+class TraceAmendIn(BaseModel):
+    plan_id: str
+    refs: list[str] | str | None = None
+    reason: str | None = None
+
+
+class TraceReportIn(BaseModel):
+    ref: str | None = None                  # only this request (e.g. ECR0001; "(no ECR)": the changes without one)
+
+
+class ReviewIn(BaseModel):
+    since: str | None = None                # snapshot to compare from (default: the first build = baseline)
+    title: str | None = None                # also names the report folder
+    out: str | None = None                  # folder for the report folder (default: review.reports_dir / reports/review)
+    structure: bool = True                  # include the design structure comparison
+    equiv: bool = False                     # also check the equivalence of the changed modules and include it
+    ref: str | None = None                  # only the changes of this ECR (e.g. ECR0001)
+
+
+class EquivIn(BaseModel):
+    scope: str | None = None                # instance path (default: the whole design)
+    since: str | None = None                # snapshot to compare with (default: the first build = baseline)
+    depth: int = 8                          # clock cycles the proof looks at
 
 
 class RecipeFileRunIn(RecipeRunIn):
@@ -211,6 +239,8 @@ class ApplyRequest(BaseModel):
     plan_id: str
     confirm: bool = False
     override_reason: str | None = None  # apply a FAILED change set after review (the patched design must still build)
+    refs: list[str] | str | None = None  # ECR / RFQ numbers this change implements (project.yaml trace:)
+    reason: str | None = None            # why (needed when there is no ECR and trace.required)
 
 
 class Summary(BaseModel):
@@ -1343,14 +1373,57 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
             project = project_for(store.load(plan.base_snapshot))
             try:
-                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id), override_reason=req.override_reason)
+                trace = TR.check(TR.settings(project), req.refs, req.reason or req.override_reason)
+            except TR.TraceError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            try:
+                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id), override_reason=req.override_reason,
+                                           trace=trace)
             except ChangeSetError as exc:
                 raise HTTPException(409, str(exc)) from exc
         forced = bool(req.override_reason) and not (plan.validation and plan.validation.passed)
         log_activity(project.root_dir, f"change set {plan.plan_id} applied ({len(written)} file(s): "
                      + ", ".join(str(w) for w in written[:20]) + (" ..." if len(written) > 20 else "") + ")"
-                     + (f"; validation overridden: {req.override_reason}" if forced else ""))
-        return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True, "override": forced}
+                     + (f"; validation overridden: {req.override_reason}" if forced else "")
+                     + (f"; {' '.join(trace['refs']) or 'no ECR: ' + trace['reason']}" if trace else ""))
+        return {"applied": True, "files": written, "plan_id": plan.plan_id, "recompile_required": True, "override": forced,
+                "trace": trace}
+
+    # ------------------------------------------------------------------ traceability (ECR / RFQ numbers)
+    def trace_settings() -> Any:
+        try:
+            return TR.settings(project_for(svc(None).model))
+        except HTTPException:
+            return TR.TraceSettings()
+
+    @app.get("/api/ecr", tags=["ecr"])
+    def trace_record(ref: str | None = None) -> dict[str, Any]:
+        """The change record: every applied / reverted change set with its ECR numbers, reason and author, a summary
+        per request, the counts, the project's trace settings and ``files``: file -> the ECRs of its applied changes."""
+        rec = TR.change_record(changes_root(), trace_settings(), ref)
+        return {**rec, "files": TR.files_by_ref(rec)}
+
+    @app.post("/api/ecr/report", tags=["ecr"])
+    def trace_report(b: TraceReportIn) -> dict[str, Any]:
+        """Write the change record: reports/trace/change-record.html / .csv / .yaml (replaced each time)."""
+        proj = project_for(svc(None).model)
+        rec = TR.change_record(changes_root(), TR.settings(proj), b.ref)
+        files = TR.write_record(rec, TR.default_out(Path(proj.root_dir), proj.reports_dir), proj.name)
+        log_activity(Path(proj.root_dir), f"change record written: {files['html']}")
+        return {"files": files, "counts": rec["counts"]}
+
+    @app.post("/api/ecr/amend", tags=["ecr"])
+    def trace_amend(b: TraceAmendIn) -> dict[str, Any]:
+        """Correct the ECR numbers / reason of an applied change set (appended as an amendment, never rewritten)."""
+        d = plan_dir(b.plan_id)
+        if not d.is_dir():
+            raise HTTPException(404, f"no change set {b.plan_id}")
+        try:
+            t = TR.amend(trace_settings(), d, b.refs, b.reason)
+        except TR.TraceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        log_activity(None, f"change set {b.plan_id}: ECR set to {' '.join(t['refs']) or 'none (' + t['reason'] + ')'}")
+        return {"plan_id": b.plan_id, "trace": t}
 
     @app.get("/api/edit/plans/{plan_id}/override", tags=["edit"])
     def edit_override_check(plan_id: str) -> dict[str, Any]:
@@ -1384,6 +1457,95 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def edit_history() -> list[dict[str, Any]]:
         """Change sets applied (and reverted) through this server, newest first."""
         return change_history(changes_root())
+
+    # ------------------------------------------------------------------ review reports (History > Review report)
+    def review_root() -> tuple[Path, Path]:
+        from socrtl.services import review_service as RV
+
+        proj = project_for(svc(None).model)
+        return Path(proj.root_dir), RV.default_out(Path(proj.root_dir), proj.reports_dir)
+
+    def inside(p: Path, root: Path) -> bool:
+        try:
+            p.resolve().relative_to(root.resolve())
+            return True
+        except ValueError:
+            return False
+
+    @app.post("/api/review", tags=["review"])
+    def review_report(b: ReviewIn, request: Request) -> dict[str, Any]:
+        """Write a review report of every change since the baseline build (``since``: another snapshot), each file's
+        changes labelled by SoC Builder (change sets, recipe steps) or outside SoC Builder: review.html, changes.patch,
+        before/ + after/, review.yaml, README.txt. A folder outside the project: clients on this machine only."""
+        from socrtl.services import review_service as RV
+
+        root, default = review_root()
+        out = Path(b.out) if b.out else default
+        if b.out and not inside(out if out.is_absolute() else root / out, root):
+            local_only(request)
+        out = out if out.is_absolute() else root / out
+        eq = run_equiv(EquivIn(since=b.since)) if b.equiv else None
+        try:
+            with lock:
+                r = RV.report(root, db(), changes_root(), out, since=b.since, title=b.title, structure=b.structure,
+                              equiv=eq, ref=b.ref, trace=trace_settings())
+        except RV.ReviewError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        s = r["summary"]
+        log_activity(root, f"review report written: {r['folder']} ({s['files']} file(s): {s['by_socbuilder']} by SoC "
+                           f"Builder, {s['outside_socbuilder']} outside SoC Builder)")
+        return r
+
+    def run_equiv(b: EquivIn) -> dict[str, Any]:
+        from socrtl.services import equiv_service as EQ
+
+        proj = project_for(svc(None).model)
+        try:
+            with lock:
+                r = EQ.check(proj, db(), changes_root(), scope=b.scope, since=b.since, depth=max(1, min(b.depth, 64)))
+        except EQ.EquivError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        s = r["summary"]
+        log_activity(Path(proj.root_dir), f"equivalence check of {r['scope']}: {s['EQUIVALENT']} equivalent, "
+                                          f"{s['NOT PROVEN']} not proven, {s['INTERFACE CHANGED']} interface changed, "
+                                          f"{s['NOT CHECKED']} not checked ({r['folder']})")
+        return r
+
+    @app.post("/api/equiv", tags=["review"])
+    def equiv_check(b: EquivIn) -> dict[str, Any]:
+        """Equivalence check of every module that changed since the baseline build (``since``: another snapshot) in
+        ``scope`` (an instance path; default the whole design): each changed module compared before / now on its own,
+        its sub-instances as black boxes. Per module: EQUIVALENT, NOT PROVEN (signals listed), INTERFACE CHANGED,
+        NOT CHECKED (reason). Written to reports/equiv/equiv_<scope>_<date_time>/."""
+        return run_equiv(b)
+
+    @app.get("/api/review/reports", tags=["review"])
+    def review_reports() -> dict[str, Any]:
+        """Earlier review reports in the default folder, newest first."""
+        import yaml as _yaml
+
+        _root, default = review_root()
+        rows = []
+        for d in sorted(default.glob("all-changes_*"), key=lambda p: p.stat().st_mtime, reverse=True)[:50] \
+                if default.is_dir() else []:
+            try:
+                y = _yaml.safe_load((d / "review.yaml").read_text("utf-8")) or {}
+            except (OSError, _yaml.YAMLError):
+                continue
+            rows.append({"name": d.name, "folder": d.as_posix(), "title": y.get("title"), "created": y.get("created"),
+                         "summary": y.get("summary", {})})
+        return {"folder": default.as_posix(), "reports": rows}
+
+    @app.get("/api/review/page", tags=["review"])
+    def review_page(folder: str, request: Request) -> FileResponse:
+        """The review.html of a report folder (outside the project folder: clients on this machine only)."""
+        root, _default = review_root()
+        p = Path(folder) / "review.html"
+        if not inside(p, root):
+            local_only(request)
+        if not p.is_file():
+            raise HTTPException(404, f"no review.html in {folder}")
+        return FileResponse(p, media_type="text/html")
 
     # ------------------------------------------------------------------ remote servers (File > Connect to Server)
     def local_only(request: Request) -> None:
@@ -2012,7 +2174,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         plans.append(load_change_set(plan_dir(pid)))
                     except ChangeSetError as exc:
                         raise RS.RecipeError(str(exc)) from None
-                data = RS.from_change_sets(b.name, plans, b.description)
+                data = RS.from_change_sets(b.name, plans, b.description, [plan_dir(pid) for pid in b.plan_ids])
                 if b.variables:
                     data["variables"] = b.variables
             elif b.steps:
@@ -2080,12 +2242,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 write_change_set(plan, plan_dir(plan.plan_id))
                 return plan
 
-        def apply_step(plan) -> tuple[list[str], str]:
+        def apply_step(plan, st: tuple[list[str], str]) -> tuple[list[str], str]:
             from socrtl.services import snapshot_service as SS
 
             with lock, SnapshotStore(db()) as store:
                 project = project_for(store.load(plan.base_snapshot))
-                written = apply_change_set(plan, project.root_dir, plan_dir(plan.plan_id))
+                written = apply_change_set(plan, project.root_dir, plan_dir(plan.plan_id),
+                                           trace=TR.check(TR.settings(project), *st))
                 prev = store.latest_snapshot_id()
                 out = CompilationManager(store).compile_project(project)
                 SS.after_compile(store, prev, out.model.snapshot_id, recipe=name)
@@ -2095,10 +2258,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         try:
             steps = RS.run(recipe, plan_step=plan_step, apply_step=apply_step if b.apply else None,
                            from_step=max(1, b.from_step), to_step=b.to_step, overrides=b.variables,
-                           skip_done=b.skip_done, continue_on_error=b.continue_on_error)
-        except RS.RecipeError as exc:
+                           skip_done=b.skip_done, continue_on_error=b.continue_on_error, refs=b.refs, reason=b.reason,
+                           check_trace=lambda r, w: TR.check(trace_settings(), r, w))
+        except (RS.RecipeError, TR.TraceError) as exc:
             raise HTTPException(422, str(exc)) from exc
         applied = [s for s in steps if s.status == "APPLIED"]
+        last_run = None
+        try:   # origin.json per applied change set; the last-run block in the recipe file (comments only)
+            last_run = RS.record_run(recipe, steps, changes_root(), applied=b.apply)
+        except (OSError, RS.RecipeError):
+            pass
         if applied:
             from socrtl.services import snapshot_service as SS
 
@@ -2106,7 +2275,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 SS.mark_checkpoint(store, store.latest_snapshot_id(), recipe=name)
         ok = all(s.status in ("APPLIED", "VALIDATED", "ALREADY_DONE") for s in steps)
         return {"recipe": name, "ok": ok, "applied": len(applied), "steps": [_asdict(s) for s in steps],
-                "recompile_required": False}
+                "recompile_required": False, "last_run": last_run}
 
     @app.post("/api/recompile", tags=["edit"])
     def recompile(b: RecompileIn | None = None) -> dict[str, Any]:

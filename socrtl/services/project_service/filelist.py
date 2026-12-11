@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .models import ProjectError
+from .models import ProjectError, norm_path
 
 _TOKEN = re.compile(r'"[^"]*"|\S+')
 _ENV = re.compile(r"\$\{(\w+)\}|\$\((\w+)\)|\$(\w+)")
@@ -118,7 +118,7 @@ def _libname(arg: str) -> str:
 def parse_filelist(path: Path, root_dir: Path, env: dict[str, str] | None = None,
                    _base: Path | None = None, _stack: tuple[Path, ...] = ()) -> FilelistContent:
     env = dict(os.environ) if env is None else env
-    path = path.resolve()
+    path = norm_path(path)
     if path in _stack:
         raise ProjectError(f"filelist cycle: {' -> '.join(str(p) for p in (*_stack, path))}")
     if not path.is_file():
@@ -128,7 +128,7 @@ def parse_filelist(path: Path, root_dir: Path, env: dict[str, str] | None = None
 
     def resolve(p: str) -> Path:
         q = Path(p)
-        return (q if q.is_absolute() else base / q).resolve()
+        return norm_path(q if q.is_absolute() else base / q)
 
     text = _blank_block_comments(path.read_text(encoding="utf-8"))
     tokens_iter: list[tuple[int, str]] = []
@@ -213,4 +213,4 @@ def parse_filelist(path: Path, root_dir: Path, env: dict[str, str] | None = None
 
 def resolve_rel(base: Path, p: str) -> Path:
     q = Path(p)
-    return (q if q.is_absolute() else base / q).resolve()
+    return norm_path(q if q.is_absolute() else base / q)

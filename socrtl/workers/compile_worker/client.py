@@ -56,6 +56,11 @@ def _run(frontend: str, request: CompileRequest, timeout_s: int, facts: bool) ->
                     "SOCRTL_WORKER_TMP to a shared folder; `socbuilder doctor` runs a test compile)")
             raise WorkerError(f"compile worker died (exit {proc.returncode}) without output:\n{proc.stderr}{hint}")
         payload = json.loads(out_f.read_text("utf-8"))
+        # libghdl prints the construct it could not handle on the worker's output: put it into that error
+        said = [ln.strip() for ln in f"{proc.stdout}\n{proc.stderr}".splitlines() if ln.strip()][-6:]
+        for d in ((payload.get("export") or {}).get("diagnostics") or []) if said else []:
+            if d.get("code") == "ghdl-internal-error":
+                d["message"] += "\nGHDL said: " + " | ".join(said)
     if not payload["ok"]:
         if payload["error_type"] == "FrontendNotImplementedError":
             raise FrontendNotImplementedError(payload["error"])

@@ -195,6 +195,7 @@ table.grid td a, .sd a, .pf a { cursor: pointer; text-decoration: none; } table.
 .ov-card { background: var(--sidebar); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; }
 .ov-val { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; } .ov-label { color: var(--ink2); font-size: 12px; } .ov-sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .ov-card.bad .ov-val { color: var(--err); } .ov-card.good .ov-val { color: var(--ok); } .ov-card.warnc .ov-val { color: var(--warn); }
+.ov-card.click { cursor: pointer; } .ov-card.click:hover { border-color: var(--accent, #4aa3ff); }
 .ov-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; flex: 1; min-height: 0; }
 .ov-sec { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .ov-sec .ov-filter { margin-left: auto; width: 200px; }
 .ov-table { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: calc(100vh - 330px); }
@@ -690,3 +691,10 @@ html[data-theme="light"] .file-row.sel { color: var(--ink); }
 .lint-chip.ok { color: var(--ok); border-color: rgba(79,209,165,.45); }
 .lint-chip.warn { color: var(--warn); border-color: rgba(240,185,85,.45); }
 .lint-chip.bad { color: var(--err); border-color: rgba(255,122,133,.55); }
+.if-detail { margin-top: 6px; } .if-detail table { width: 100%; } .if-detail tr.if-bad td { background: rgba(229, 83, 75, 0.08); }
+/* ECR / RFQ traceability */
+.ecr-tag { display: inline-block; border-radius: 9px; padding: 0 7px; margin-right: 4px; font-size: 11px; font-weight: 600; background: rgba(74, 163, 255, 0.15); color: var(--accent, #4aa3ff); border: 1px solid rgba(74, 163, 255, 0.4); text-decoration: none; }
+.ecr-tag.none { background: rgba(229, 83, 75, 0.12); color: var(--err, #e5534b); border-color: rgba(229, 83, 75, 0.4); font-weight: 500; }
+.ecr-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }
+.ecr-fields label { display: flex; gap: 4px; align-items: center; } .ecr-fields label > span { color: var(--muted, #8a8f98); }
+.ecr-amend { margin-top: 4px; }

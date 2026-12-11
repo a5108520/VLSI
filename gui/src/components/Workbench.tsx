@@ -1,6 +1,7 @@
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, reportUrl, type PathsResult } from "../api";
+import { api, reportUrl, type EcrRecord, type PathsResult } from "../api";
+import { ChangeRecord, refLabel } from "./Ecr";
 import { sortFindings } from "../model";
 import type { CheckHelp, Finding, HierarchyRow, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
 import { Icon } from "./Icons";
@@ -120,14 +121,19 @@ export function CommandPalette({ mode, onClose, commands, onOpenInstance, onOpen
 // ------------------------------------------------------------------------------------------------ overview
 interface DefRow { name: string; kind: string; language: string; elaborated: boolean; instances: number; ports: number; issues: number; representative: string | null; file: string | null; line: number | null }
 
-export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, onFilterProblems }: {
+export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, onFilterProblems, onShowSeverity }: {
   summary: Summary; findings: Finding[]; onSelectInstance: (path: string) => void;
   onOpenFile: (rel: string, line: number) => void; onFilterProblems: (text: string) => void;
+  onShowSeverity?: (sev: "error" | "warning") => void;
 }) {
   const [defs, setDefs] = useState<DefRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [rec, setRec] = useState<EcrRecord | null>(null);
+  const [showRec, setShowRec] = useState(false);
   useEffect(() => { api.definitions().then(setDefs).catch((e) => setErr(e.message)); }, [summary.snapshot_id]);
+  useEffect(() => { api.ecrRecord().then(setRec).catch(() => setRec(null)); }, [summary.snapshot_id]);
+  const ecrOf = (file?: string | null) => (file && rec?.files[file]) || [];
   const shown = useMemo(() => { const m = anyMatcher(q); return defs.filter((d) => m([d.name, d.file])); }, [defs, q]);
   const { sorted, th } = useSort<DefRow>(shown, "instances", true);
   const byCheck = useMemo(() => {
@@ -141,8 +147,10 @@ export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, 
     return m;
   }, [defs]);
   const used = defs.filter((d) => d.instances > 0).length;
-  const card = (label: string, value: string | number, sub?: string, cls = "") => (
-    <div className={`ov-card ${cls}`}><div className="ov-val">{value}</div><div className="ov-label">{label}</div>{sub && <div className="ov-sub">{sub}</div>}</div>);
+  const card = (label: string, value: string | number, sub?: string, cls = "", go?: () => void, tip?: string) => (
+    <div className={`ov-card ${cls} ${go ? "click" : ""}`} onClick={go} title={tip} data-testid={go ? `ov-card-${label.toLowerCase()}` : undefined}>
+      <div className="ov-val">{value}</div><div className="ov-label">{label}</div>{sub && <div className="ov-sub">{sub}</div>}</div>);
+  const nErr = summary.issues.error ?? 0, nWarn = summary.issues.warning ?? 0;
   return (
     <div className="ov" data-testid="overview">
       <div className="ov-head"><h2>{summary.project}</h2><span className="muted">top <code>{summary.top}</code> · snapshot <code>{summary.snapshot_id}</code> · {summary.created_at}</span></div>
@@ -151,10 +159,15 @@ export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, 
         {card("Modules in use", used, `${defs.length - used} unused · ${Object.entries(langs).map(([k, v]) => `${v} ${k}`).join(", ")}`)}
         {card("Ports / nets", summary.counts.endpoints ?? 0)}
         {card("Connections", summary.counts.edges ?? 0)}
-        {card("Errors", summary.issues.error ?? 0, undefined, (summary.issues.error ?? 0) ? "bad" : "good")}
-        {card("Warnings", summary.issues.warning ?? 0, `${summary.issues.note ?? 0} notes`, (summary.issues.warning ?? 0) ? "warnc" : "")}
+        {card("Errors", nErr, nErr ? "click to list them" : undefined, nErr ? "bad" : "good",
+          nErr && onShowSeverity ? () => onShowSeverity("error") : undefined, "List the errors in the Problems panel (bottom); click one to see why and jump to the RTL")}
+        {card("Warnings", nWarn, `${summary.issues.note ?? 0} notes`, nWarn ? "warnc" : "",
+          nWarn && onShowSeverity ? () => onShowSeverity("warning") : undefined, "List the warnings in the Problems panel (bottom)")}
         {card("Compile", summary.compile_pass ? "PASS" : "FAIL", undefined, summary.compile_pass ? "good" : "bad")}
+        {rec && card("Changes", rec.counts.change_sets, `${rec.counts.refs} ECR(s)` + (rec.counts.without_ref ? ` · ${rec.counts.without_ref} without ECR` : ""),
+          rec.counts.without_ref ? "warnc" : "", () => setShowRec((v) => !v), "Applied changes and their ECR numbers: the change record")}
       </div>
+      {showRec && <ChangeRecord onClose={() => setShowRec(false)} />}
       {err && <div className="err">{err}</div>}
       <div className="ov-split">
         <section>
@@ -162,13 +175,14 @@ export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, 
             <input className={`ov-filter ${patternError(q) ? "bad" : ""}`} data-testid="ov-filter" placeholder="filter modules / files (glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
             <button onClick={() => downloadCsv("modules.csv", [["module", "kind", "language", "instances", "ports", "issues", "file", "line"], ...sorted.map((d) => [d.name, d.kind, d.language, d.instances, d.ports, d.issues, d.file, d.line])])}>CSV</button></div>
           <div className="ov-table"><table className="grid" data-testid="ov-defs">
-            <thead><tr>{th("name", "Module")}{th("kind", "Kind")}{th("language", "Lang")}{th("instances", "Instances", "num")}{th("ports", "Ports", "num")}{th("issues", "Issues", "num")}{th("file", "Source")}</tr></thead>
+            <thead><tr>{th("name", "Module")}{th("kind", "Kind")}{th("language", "Lang")}{th("instances", "Instances", "num")}{th("ports", "Ports", "num")}{th("issues", "Issues", "num")}<th title="ECR numbers of the changes applied to this module's file">ECR</th>{th("file", "Source")}</tr></thead>
             <tbody>{sorted.map((d) => (
               <tr key={d.name} data-testid={`ov-def-${d.name}`} className={d.instances ? "" : "dim"}>
                 <td>{d.representative ? <a onClick={() => onSelectInstance(d.representative!)} title={`go to ${d.representative}`}>{d.name}</a> : d.name}</td>
                 <td>{d.kind.replace("SV_", "").replace("VHDL_", "VHDL ").toLowerCase()}</td><td>{d.language === "vhdl" ? "VHDL" : "SV"}</td>
                 <td className="num">{d.instances}</td><td className="num">{d.ports}</td>
                 <td className="num">{d.issues ? <a onClick={() => onFilterProblems(d.name)}>{d.issues}</a> : ""}</td>
+                <td data-testid={`ov-ecr-${d.name}`}>{ecrOf(d.file).map((k) => <span key={k} className={`ecr-tag${k.startsWith("(") ? " none" : ""}`} title={k}>{k.startsWith("(") ? "no ECR" : refLabel(k)}</span>)}</td>
                 <td>{d.file ? <a onClick={() => onOpenFile(d.file!, d.line ?? 1)}><code>{d.file}:{d.line}</code></a> : <span className="muted">—</span>}</td>
               </tr>))}</tbody></table></div>
         </section>
@@ -368,10 +382,11 @@ function checkHelp(): Promise<Record<string, CheckHelp>> {
 
 type ProblemsProps = {
   findings: Finding[]; onOpenFinding: (f: Finding) => void; filter?: string;
+  only?: { sev: string; n: number };   // show only this severity (Overview Errors / Warnings tile); n re-applies it
   onTrace?: (endpoint: string) => void; onChanged?: () => void; readOnly?: boolean;
 };
 
-export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChanged, readOnly }: ProblemsProps) {
+export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, onChanged, readOnly }: ProblemsProps) {
   const [sev, setSev] = useState<Record<string, boolean>>({ error: true, warning: true, note: true });
   const [q, setQ] = useState(filter ?? "");
   const [group, setGroup] = useState("none");
@@ -391,6 +406,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, onTrace, onChang
     : winfo?.error ? `fix the waivers file first: ${winfo.error}` : null;
   const startWaive = (f: Finding) => { setSel(f.id); setWaiveNow((n) => n + 1); setMenu(null); };
   useEffect(() => { if (filter !== undefined) setQ(filter); }, [filter]);
+  useEffect(() => { if (only) setSev(only.sev === "all" ? { error: true, warning: true, note: true } : { error: only.sev === "error", warning: only.sev === "warning", note: false }); }, [only?.n]);
   useEffect(() => { checkHelp().then(setHelp); }, []);
   useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [findings]);
   const active = useMemo(() => findings.filter((f) => !f.waived), [findings]);

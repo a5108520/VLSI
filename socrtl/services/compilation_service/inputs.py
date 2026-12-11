@@ -85,8 +85,8 @@ def record(model: Any, project: Any, started_ns: int) -> dict[str, Any]:
     for f, st in zip(model.files, stats):
         # a file written after the compile started may differ from what was compiled: no stat, so it is hashed next time
         files.append([f.path, f.sha256, list(st) if st and st[1] < started_ns else None])
-    return {"config": config_hash(project), "frontends": dict(model.compilation.frontends), "files": files,
-            "dirs": dir_entries}
+    return {"root": Path(project.root_dir).as_posix(), "config": config_hash(project),
+            "frontends": dict(model.compilation.frontends), "files": files, "dirs": dir_entries}
 
 
 def check(rec: dict[str, Any] | None, project: Any, code: str, versions: dict[str, str]) -> InputCheck:
@@ -97,6 +97,9 @@ def check(rec: dict[str, Any] | None, project: Any, code: str, versions: dict[st
         return InputCheck(False, "no record of its inputs (built by an older SoC Builder)")
     if rec.get("code") != code:
         return InputCheck(False, "SoC Builder was updated since")
+    if inputs.get("root") != Path(project.root_dir).as_posix():
+        # the configuration hash is root-relative: a copy of the project elsewhere has the same one but other files
+        return InputCheck(False, f"another project folder ({inputs.get('root')} -> {Path(project.root_dir).as_posix()})")
     if inputs["config"] != config_hash(project):
         return InputCheck(False, "the project configuration changed (sources, filelists, defines, include dirs, ...)")
     for fe, v in inputs["frontends"].items():

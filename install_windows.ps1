@@ -75,7 +75,7 @@ if (-not (Test-Path "$Venv\Scripts\python.exe")) {
 $Py = "$Venv\Scripts\python.exe"
 & $Py -m pip install --quiet --upgrade pip
 Step "installing socrtl from $Root (editable: edits to HDL_BOX are picked up)"
-& $Py -m pip install --quiet -e "$Root[dev,api,vhdl]"
+& $Py -m pip install --quiet -e "$Root[dev,api,vhdl,equiv]"
 if ($LASTEXITCODE -ne 0) { throw "pip install of socrtl failed" }
 
 # ---------------------------------------------------------------------------------------------- VHDL (pyghdl)

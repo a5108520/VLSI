@@ -85,15 +85,33 @@ class CompilationManager:
                         t1 = time.monotonic()
                         model = self.store.load(sid)
                         self._timings.append(("load the snapshot", time.monotonic() - t1))
-                        return CompilationOutcome(model=model, created=False, timings=tuple(self._timings))
+                        return self._keep(project, CompilationOutcome(model=model, created=False,
+                                                                      timings=tuple(self._timings)))
                     self._say(f"compiling: {chk.reason}")
                     for c in chk.changed[:10]:
                         self._say(f"  changed: {c}")
                     if len(chk.changed) > 10:
                         self._say(f"  ... and {len(chk.changed) - 10} more")
-            return self._compile(project)
+            return self._keep(project, self._compile(project))
         finally:
             self._say = lambda _m: None
+
+    def _keep(self, project: ResolvedProject, out: CompilationOutcome) -> CompilationOutcome:
+        """project.yaml ``review.keep_sources``: keep a compressed copy of each compiled file version (review reports)."""
+        if not getattr(project, "keep_sources", False) or str(self.store.path) == ":memory:":
+            return out
+        from socrtl.services.review_service import keep_sources
+
+        t0 = time.monotonic()
+        try:   # a side job of the compile: it never makes the compile fail
+            n = keep_sources(self.store.path, [(f.path, f.sha256) for f in out.model.files])
+        except Exception as exc:  # noqa: BLE001
+            self._say(f"warning: source copies for review reports were not kept (review.keep_sources): {exc}")
+            n = 0
+        if n:
+            self._say(f"kept a copy of {n} new source file version(s) for review reports (review.keep_sources)")
+        return CompilationOutcome(model=out.model, created=out.created,
+                                  timings=(*out.timings, ("keep source copies", time.monotonic() - t0)))
 
     def check_inputs(self, project: ResolvedProject, snapshot_id: str | None = None) -> InputCheck:
         """Did any input of ``snapshot_id`` (default: the latest) change? Exact, without compiling."""
@@ -116,7 +134,7 @@ class CompilationManager:
         groups: dict[str, list[SourceSpec]] = {}
         for s in project.sources:
             groups.setdefault(frontend_name_for(s.language), []).append(
-                SourceSpec(path=s.path.resolve().as_posix(), language=s.language, library=s.library))
+                SourceSpec(path=s.path.as_posix(), language=s.language, library=s.library))   # already absolute
 
         requests: dict[str, CompileRequest] = {}
         for fe_name in sorted(groups):  # deterministic order
@@ -149,8 +167,8 @@ class CompilationManager:
             root_dir=project.root_dir.as_posix(),
             manifest_sha256=project.manifest_sha256,
             config=project.canonical_config(),
-            source_origins={s.path.resolve().as_posix(): s.origin for s in project.sources},
-            source_languages={s.path.resolve().as_posix(): s.language for s in project.sources},
+            source_origins={s.path.as_posix(): s.origin for s in project.sources},
+            source_languages={s.path.as_posix(): s.language for s in project.sources},
             tool_version=socrtl.__version__,
             code=code_fingerprint(),
         )

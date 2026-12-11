@@ -200,6 +200,25 @@
         }
       }
     },
+    "review": {
+      "description": "Review reports (socbuilder review, History > Review report): keep_sources keeps a compressed copy of each compiled file version next to the database (<database>.sources/; only new contents are added; a snapshot cleanup removes unused ones) so edits made outside SoC Builder can be shown as a diff; reports_dir: where reports are written (default reports/review next to project.yaml; ${VAR} allowed).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keep_sources": {"type": "boolean"},
+        "reports_dir": {"type": "string", "minLength": 1}
+      }
+    },
+    "trace": {
+      "description": "Traceability of applied changes (ECR / RFQ numbers as in Jira, Redmine or SPO). required: an apply needs a request number, or a reason written by the designer; pattern: how a request number looks (regular expression, default ^(ECR|RFQ)\\d{4}$ e.g. ECR0001); links: per prefix, the URL of a request ({id} = the whole number, {n} = what follows the prefix), e.g. ECR: https://jira.example.com/browse/{id}, RM: http://redmine.example.com/issues/{n}; a number with such a prefix is accepted when pattern does not cover it. A full ticket URL is always accepted as a reference.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {"type": "boolean"},
+        "pattern": {"type": "string", "minLength": 1},
+        "links": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+      }
+    },
     "blackbox": {
       "description": "RTL that is not there, compiled around (SoC Builder asks before adding entries). modules: instantiated but undefined SystemVerilog / Verilog modules kept as black boxes (ports from their instantiations, direction unknown). missing_files: listed source files that do not exist, skipped (paths as in the filelist / project, ${VAR} allowed).",
       "type": "object",
@@ -240,6 +259,11 @@
                 "08",
                 "19"
               ]
+            },
+            "ghdl_options": {
+              "description": "GHDL analysis options, e.g. [-fsynopsys, -fexplicit, -frelaxed] (Synopsys packages, explicit operators, relaxed rules as commercial tools)",
+              "type": "array",
+              "items": {"type": "string", "pattern": "^-"}
             }
           }
         }

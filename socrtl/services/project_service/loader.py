@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from socrtl.model.schema.enums import Language, SourceOrigin
 
 from .filelist import _expand, parse_filelist
-from .models import MissingSourcesError, ProjectError, ResolvedProject, ResolvedSource
+from .models import MissingSourcesError, ProjectError, ResolvedProject, ResolvedSource, exist_many, norm_path
 
 _ORIGIN = {
     "direct": SourceOrigin.DIRECT_SOURCE,
@@ -58,7 +58,7 @@ def project_env(declared: dict[str, str], env: dict[str, str] | None, where: str
 
 
 def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -> ResolvedProject:
-    mpath = Path(manifest_path).resolve()
+    mpath = norm_path(manifest_path)
     if not mpath.is_file():
         raise ProjectError(f"project manifest not found: {mpath}")
     raw = mpath.read_bytes()
@@ -85,7 +85,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
 
     def rpath(p: str) -> Path:
         q = Path(_expand(p, str(mpath), env))
-        return (q if q.is_absolute() else root / q).resolve()
+        return norm_path(q if q.is_absolute() else root / q)
 
     bb = data.get("blackbox") or {}
     skip_missing = {rpath(f) for f in bb.get("missing_files", [])}
@@ -108,12 +108,13 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
             file_libs = fl.file_libs
         else:
             file_libs = {}
+        exists = exist_many([p for p in paths if p not in seen])   # in parallel (a share is slow per file)
         for p in paths:
             if p in seen:
                 if seen[p] != lang:
                     raise ProjectError(f"{p} is listed with two languages ({seen[p]} and {lang})")
                 continue  # duplicate listing: keep the first occurrence (order matters)
-            if not p.is_file():
+            if not exists.get(p, False):
                 if p in skip_missing:
                     if p not in skipped:
                         skipped.append(p)
@@ -171,4 +172,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         notes=tuple(notes),
         blackbox_modules=tuple(dict.fromkeys(bb.get("modules", []))),
         skipped_files=tuple(skipped),
+        keep_sources=bool((data.get("review") or {}).get("keep_sources", False)),
+        reports_dir=rpath(data["review"]["reports_dir"]) if (data.get("review") or {}).get("reports_dir") else None,
+        trace=dict(data.get("trace") or {}),
     )

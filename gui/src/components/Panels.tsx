@@ -6,18 +6,41 @@ import type { EndpointInfo, InstanceDetail, InterfaceLink, Selection } from "../
    Connectivity) and the bottom Output log. Everything here reads the real backend; nothing is mocked. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export function InterfacesPanel({ onSelect }: { onSelect: (path: string) => void }) {
+/* Interfaces: each connected pair with its status; a click opens its compatibility table (protocol, roles, widths,
+   members: both sides and why a row fails), with buttons to the IF findings in Problems and to the source port. */
+export function InterfacesPanel({ onSelect, onProblems }: { onSelect: (path: string) => void; onProblems?: (text: string) => void }) {
   const [links, setLinks] = useState<InterfaceLink[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
   useEffect(() => { api.interfaceLinks().then(setLinks).catch(() => setLinks([])); }, []);
+  const pill = (s: string) => `pill ${s === "PASS" ? "pass" : s === "ERROR" ? "fail" : s === "WARNING" ? "warn" : ""}`;
+  const name = (id: string) => id.replace(/^if:/, "");
   return (
     <div data-testid="interfaces-panel">
-      <div className="muted small" style={{ padding: "4px 10px" }}>Logical interfaces recognised on the elaborated design (static checks only).</div>
+      <div className="muted small" style={{ padding: "4px 10px" }}>Logical interfaces recognised on the elaborated design (static checks only). Click one for its check table.</div>
       {!links.length && <div className="empty">No connected interface pairs.</div>}
-      {links.map((l, i) => (
-        <div key={i} className="card-row" onClick={() => onSelect(l.source)}>
-          <div><b>{l.protocol}</b> <span className={`pill ${l.status === "PASS" ? "pass" : l.status === "ERROR" ? "fail" : "warn"}`}>{l.status}</span></div>
-          <code className="small">{l.source}</code><div className="muted small">→ <code>{l.target}</code> · {l.connected_members} member(s)</div>
-        </div>))}
+      {links.map((l, i) => {
+        const bad = l.rows.filter((r) => r.status !== "PASS");
+        return (
+          <div key={i} className={`card-row if-row${open === i ? " sel" : ""}`} data-testid={`if-link-${i}`}>
+            <div onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer" }} title={open === i ? "Hide the check table" : "Show the check table: what is compared and why it fails"}>
+              <div><span className="muted">{open === i ? "▾" : "▸"}</span> <b>{l.protocol}</b> <span className={pill(l.status)}>{l.status}</span>
+                {bad.length > 0 && <span className="muted small"> {bad.length} row(s): {bad.map((r) => r.check).join(", ")}</span>}</div>
+              <code className="small">{l.source}</code><div className="muted small">→ <code>{l.target}</code> · {l.connected_members} member(s)</div>
+            </div>
+            {open === i && <div className="if-detail" data-testid={`if-detail-${i}`}>
+              <table className="xtable small"><thead><tr><th>check</th><th>source</th><th>target</th><th>status</th></tr></thead>
+                <tbody>{l.rows.map((r, k) => <tr key={k} className={r.status !== "PASS" ? "if-bad" : ""} title={r.detail || undefined}>
+                  <td>{r.check}</td><td><code>{r.left}</code></td><td><code>{r.right}</code></td>
+                  <td><span className={pill(r.status)}>{r.status}</span>{r.detail && <div className="muted">{r.detail}</div>}</td></tr>)}</tbody></table>
+              <div className="xrow small" style={{ gap: 6, marginTop: 4 }}>
+                {l.status !== "PASS" && onProblems && <button className="small primary" data-testid={`if-problems-${i}`}
+                  title="The IF findings of this pair in Problems: explanation, fix / waive, jump to the RTL" onClick={() => onProblems(name(l.source))}>Show in Problems</button>}
+                <button className="small" data-testid={`if-select-${i}`} title="Select the source port: its connections in the Connectivity tab (right)"
+                  onClick={() => onSelect(l.source)}>Connectivity</button>
+              </div>
+            </div>}
+          </div>);
+      })}
     </div>
   );
 }

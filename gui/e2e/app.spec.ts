@@ -32,7 +32,8 @@ test("no project at start, launcher open with progress and log, built-in demo", 
   await expect(page.getByTestId("pd-demo")).toContainText("showcase_soc");
   await page.getByTestId("pd-demo").click();
   await expect(page.getByTestId("pd-open")).toHaveText("Opening…");
-  await expect(page.getByTestId("pd-log")).toContainText("compiling", { timeout: 60_000 });   // live progress
+  await expect(page.getByTestId("pd-error")).toHaveCount(0);                                  // not the earlier failure again
+  await expect(page.getByTestId("pd-log")).toContainText("showcase_soc", { timeout: 60_000 }); // live progress of the demo
   await expect(page.getByTestId("hdr-project")).toHaveText("showcase_soc", { timeout: 180_000 });
   await expect(page.getByTestId("welcome")).toHaveCount(0);
 });

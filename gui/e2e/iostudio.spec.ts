@@ -290,6 +290,12 @@ test("virtual system: several instances in a virtual hierarchy, connections kept
   await v.getByTestId("vsys-kind-L1").selectOption("repeated");
   await v.getByTestId("vsys-copies-L1").pressSequentially("g0 g1");                 // typed with a space: kept
   await expect(v.getByTestId("vsys-copies-L1")).toHaveValue("g0 g1");
+  // multi (several instances, not repeated) is offered as in IO Studio: its instance names, an IO boundary
+  await v.getByTestId("vsys-kind-L1").selectOption("multi");
+  await expect(v.getByTestId("vsys-copies-L1")).toHaveAttribute("placeholder", /instances/);
+  await expect(v.getByTestId("vsys-copies-L1")).toHaveValue("g0 g1");
+  await expect(v.getByTestId("vsys-node-L1")).toHaveAttribute("data-io", "1");
+  await v.getByTestId("vsys-kind-L1").selectOption("repeated");
   await expect(v.getByTestId("vsys-node-L1")).toContainText("2 copies");
   await v.getByTestId("vsys-find").fill("g_gpc.[01]..u_gpc$");
   await v.getByTestId("vsys-add-soc_top.u_cluster.u_accel.u_gpu.g_gpc[0].u_gpc").click();

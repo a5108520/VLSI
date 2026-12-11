@@ -229,6 +229,11 @@ test("workbench: activity bar, explorer opens files as tabs, split editor, docks
   // the other panels are real
   await page.getByTestId("act-interfaces").click();
   await expect(page.getByTestId("interfaces-panel")).toBeVisible();
+  if (await page.getByTestId("if-link-0").count()) {                          // a click shows the pair's check table
+    await page.getByTestId("if-link-0").locator("b").first().click();
+    await expect(page.getByTestId("if-detail-0").locator("tbody tr").first()).toBeVisible();
+    await expect(page.getByTestId("if-select-0")).toBeVisible();
+  }
   await page.getByTestId("act-snapshots").click();
   await expect(page.getByTestId("snapshots-panel")).toContainText("latest");
   await page.getByTestId("act-hierarchy").click();
@@ -297,14 +302,27 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
   await expect(page.getByTestId("plan-patch")).toContainText("dbg_cs_b");
   await shot(page, "55-change-set");
+  // the ECR this change implements: a typo is flagged before the apply
+  await page.getByTestId("ecr-refs").fill("ECR12");
+  await expect(page.getByTestId("ecr-problem")).toContainText("ECR0001");
+  await page.getByTestId("ecr-refs").fill("ECR0777");
+  await page.getByTestId("ecr-link").fill("http://masl002.eda.renesas.com/issues/304108");
+  await expect(page.getByTestId("ecr-problem")).toHaveCount(0);
   await page.getByTestId("chk-reviewed").check();
   await page.getByTestId("btn-apply").click();
   await expect(page.getByTestId("cs-done")).toBeVisible({ timeout: 60000 });
+  await expect(page.getByTestId("cs-done")).toContainText("ECR0777");
   await expect(page.locator("[data-testid^=cs-op-]")).toHaveCount(0);
   // undo
   await page.getByTestId("act-snapshots").click();
   const row = page.locator("[data-testid^=hist-]").first();
   await expect(row).toContainText("dbg_cs_a");
+  await expect(row).toContainText("ECR0777");
+  await expect(row.locator("a.ecr-tag", { hasText: "ECR0777" })).toHaveAttribute("href", "http://masl002.eda.renesas.com/issues/304108");
+  await page.getByTestId("ecr-record-start").click();
+  await expect(page.getByTestId("ecr-row-ECR0777")).toBeVisible();
+  await page.getByTestId("ecr-write").click();
+  await expect(page.getByTestId("ecr-written")).toContainText("change-record.html");
   page.once("dialog", (d) => d.accept());
   await row.locator("[data-testid^=revert-]").click();
   await expect(page.locator("[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });

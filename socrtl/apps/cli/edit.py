@@ -511,8 +511,13 @@ def apply_cmd(changes: Annotated[Path, typer.Argument(help="Change-set directory
               yes: Annotated[bool, typer.Option("--yes", help="Explicit engineer approval: write the files.")] = False,
               override: Annotated[str | None, typer.Option("--override", help="Apply a FAILED change set after review, "
                                                            "with this reason (only if the patched design still builds).")] = None,
+              ref: Annotated[list[str] | None, typer.Option("--ref", help="ECR / RFQ number this change implements, e.g. "
+                                                            "ECR0001 (repeatable; project.yaml trace:).")] = None,
+              reason: Annotated[str | None, typer.Option("--reason", help="Why: needed when there is no ECR and "
+                                                         "project.yaml trace.required is set.")] = None,
               db: DbOpt = None) -> None:
-    """Apply a VALIDATED change set to the real tree. Requires --yes (and --override REASON for a FAILED one)."""
+    """Apply a VALIDATED change set to the real tree. Requires --yes (and --override REASON for a FAILED one);
+    --ref ECR0001 records the request it implements (or --reason)."""
     try:
         plan = load_change_set(changes)
     except ChangeSetError as exc:
@@ -526,10 +531,26 @@ def apply_cmd(changes: Annotated[Path, typer.Argument(help="Change-set directory
     if not yes:
         typer.echo("Not applied. Review the patch (socbuilder diff), then re-run with --yes to approve.")
         raise typer.Exit(0)
+    from socrtl.services import trace_service as TR
+
+    proj = None
+    if (Path(root) / "project.yaml").is_file():
+        try:
+            from socrtl.services.project_service import load_project
+
+            proj = load_project(Path(root) / "project.yaml")
+        except Exception:  # noqa: BLE001 - its trace settings only; the apply reports real problems
+            proj = None
     try:
-        written = apply_change_set(plan, root, changes, override_reason=override)
+        trace = TR.check(TR.settings(proj), ref, reason or override)
+    except TR.TraceError as exc:
+        raise _fail(str(exc), 2) from exc
+    try:
+        written = apply_change_set(plan, root, changes, override_reason=override, trace=trace)
     except ChangeSetError as exc:
         raise _fail(str(exc), 1) from exc
+    if trace:
+        typer.echo(f"recorded: {' '.join(trace['refs']) or 'no ECR'}" + (f" - {trace['reason']}" if trace["reason"] else ""))
     if override and not (plan.validation and plan.validation.passed):
         typer.echo(f"APPLIED WITH OVERRIDE (reason recorded: {override})")
     typer.echo(f"APPLIED to {len(written)} file(s): {', '.join(written)}")

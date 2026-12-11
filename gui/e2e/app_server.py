@@ -20,7 +20,7 @@ shutil.copytree(designs / "showcase_soc", scratch / "demo" / "showcase_soc", ign
 shutil.copytree(designs / "soc_v1", scratch / "soc_v1", ignore=skip)
 (scratch / "bad").mkdir(parents=True)
 (scratch / "bad" / "project.yaml").write_text(
-    "schema_version: '1.0'\nproject: {name: bad, top: t}\nsources:\n  - language: systemverilog\n    files: [missing.sv]\n",
+    "schema_version: '1.0'\nproject: {name: bad, top: t}\nsources:\n  - langauge: systemverilog\n    files: [x.sv]\n",   # typo: invalid
     encoding="utf-8")
 # missing RTL: a listed file that does not exist and two undefined modules (the black-box prompt)
 (scratch / "bbt" / "rtl").mkdir(parents=True)

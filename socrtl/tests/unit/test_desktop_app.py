@@ -159,8 +159,8 @@ def test_app_open_shows_compile_progress_and_writes_a_log(home, tmp_path):
     # a project that fails to load: the 422 names the log, the log has the error, and no empty database is left
     bad = tmp_path / "bad" / "project.yaml"
     bad.parent.mkdir()
-    bad.write_text("schema_version: '1.0'\nproject: {name: bad, top: t}\nsources:\n  - language: systemverilog\n"
-                   "    files: [missing.sv]\n", encoding="utf-8")
+    bad.write_text("schema_version: '1.0'\nproject: {name: bad, top: t}\nsources:\n  - langauge: systemverilog\n"
+                   "    files: [x.sv]\n", encoding="utf-8")   # invalid (typo); a missing file would ask about black boxes
     r = c.post("/api/app/open", json={"project": str(bad)})
     assert r.status_code == 422 and "log:" in r.json()["detail"]
     p = c.get("/api/app/progress").json()

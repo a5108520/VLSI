@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { EquivBox, ReviewBox } from "./ReviewReport";
+import { ChangeRecord, EcrAmend, EcrTags, useEcrSettings } from "./Ecr";
 import { api } from "../api";
 import { PlanView, usePlan } from "./ConnectPanel";
 import { saveQueueAsRecipe } from "./Recipes";
@@ -138,10 +140,21 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   );
 }
 
+/* the History panel is re-mounted after every recompile (App epoch): the boxes the user opened stay open */
+const histOpen: Record<string, boolean> = {};
+function useSticky(key: string): [boolean, (f: (v: boolean) => boolean) => void] {
+  const [v, setV] = useState(!!histOpen[key]);
+  return [v, (f) => setV((cur) => { const n = f(cur); histOpen[key] = n; return n; })];
+}
+
 export function HistoryList({ onReverted }: { onReverted: () => void }) {
   const [h, setH] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [review, setReview] = useSticky("review");
+  const [equiv, setEquiv] = useSticky("equiv");
+  const [record, setRecord] = useSticky("record");
+  const ecrSet = useEcrSettings();
   const load = () => api.history().then(setH).catch(() => setH([]));
   useEffect(() => { load(); }, []);
   const revert = (id: string) => {
@@ -151,13 +164,30 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
   };
   return (
     <div data-testid="history">
-      <div className="xtable-title" style={{ padding: "6px 10px" }}>Applied changes</div>
+      <div className="xtable-title" style={{ padding: "6px 10px", display: "flex", alignItems: "center" }}>Applied changes
+        <button className="small" style={{ marginLeft: "auto" }} data-testid="review-start"
+                title="Every change since the baseline build (by SoC Builder or outside it) as a report for DV / reviewers: HTML, patch, before/after files"
+                onClick={() => setReview((v) => !v)}>Review report…</button>
+        <button className="small" style={{ marginLeft: 6 }} data-testid="equiv-start"
+                title="Prove that each module whose RTL changed behaves the same as before (sub-instances as black boxes)"
+                onClick={() => setEquiv((v) => !v)}>Check equivalence…</button>
+        <button className="small" style={{ marginLeft: 6 }} data-testid="ecr-record-start"
+                title="Every applied change with its ECR number: a summary per ECR, the changes without one; written as HTML / CSV / YAML"
+                onClick={() => setRecord((v) => !v)}>Change record…</button></div>
+      {record && <ChangeRecord onClose={() => setRecord(() => false)} />}
+      {review && <ReviewBox onClose={() => setReview(() => false)} />}
+      {equiv && <EquivBox onClose={() => setEquiv(() => false)} />}
       {err && <div className="err">{err}</div>}
       {!h.length && <div className="empty">No change applied through the GUI yet.</div>}
       {h.map((x) => (
         <div key={x.plan_id + x.state} className="card-row" data-testid={`hist-${x.plan_id}`}>
           <div><b>{(x.summary?.[0] as string) ?? x.operations?.join(", ")}</b>{x.summary?.length > 1 && <span className="muted"> +{x.summary.length - 1} more</span>}</div>
-          <div className="muted small">{x.state === "reverted" ? `reverted ${x.reverted_at}` : `applied ${x.applied_at}`} · {x.files.length} file(s)</div>
+          <div className="muted small">{x.state === "reverted" ? `reverted ${x.reverted_at}` : `applied ${x.applied_at}`} · {x.files.length} file(s)
+            {x.trace?.by && <> · by {x.trace.by}</>}</div>
+          <div className="small" data-testid={`ecr-of-${x.plan_id}`}><EcrTags refs={x.trace?.refs} reason={x.trace?.reason} settings={ecrSet} urls={x.trace?.urls} />
+            {x.trace?.refs?.length > 0 && x.trace?.reason && <span className="muted"> {x.trace.reason}</span>}
+            {x.trace?.amended && <span className="muted" title={`amended by ${x.trace.amended.by} ${x.trace.amended.at}`}> (corrected)</span>}
+            {" "}<EcrAmend planId={x.plan_id} refs={x.trace?.refs ?? []} onDone={load} /></div>
           {x.state === "applied" && <button data-testid={`revert-${x.plan_id}`} disabled={busy !== null} onClick={() => revert(x.plan_id)}>{busy === x.plan_id ? "Reverting…" : "Revert"}</button>}
         </div>))}
     </div>

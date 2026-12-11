@@ -69,6 +69,23 @@ def test_connections_are_kept_and_reach_comes_from_the_virtual_levels(soc):
     assert arow["irq"].get("reach") is None and arow["irq"]["cells"]["NET"]["value"] == "irq"   # outside only: yours
 
 
+
+def test_a_multi_level_in_a_virtual_system_is_kept_as_multi(soc):
+    """multi (several instances, NOT repeated) is a level kind of the virtual system as in IO Studio: an IO boundary
+    whose instance names stay in the module's structure."""
+    _, m = soc
+    s = spec()
+    s["root"]["children"][0]["children"][0].update(kind="multi", copies=["grp0", "grp1"])
+    assert V.check(m, s)["root"]["children"][0]["children"][0]["kind"] == "multi"
+    gpc = next(x for x in V.derive(m, s)["modules"] if x["module"] == "gpc_top")
+    assert not gpc.get("error"), gpc
+    lv = S.structure(gpc["state"])["levels"]
+    assert [x["kind"] for x in lv] == ["multi", "none", "none"] and lv[0]["copies"] == ["grp0", "grp1"]
+    with pytest.raises(V.VsysError, match="copies"):
+        bad = spec()
+        bad["root"]["children"][0]["children"][0].update(kind="multi", copies=[])
+        V.check(m, bad)
+
 def test_one_module_in_differently_shaped_chains_is_refused(soc):
     _, m = soc
     s = {"name": "bad", "root": {"name": "SYS", "kind": "ordinary", "members": [GPC[2]], "children": [

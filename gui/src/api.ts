@@ -45,7 +45,27 @@ export class ApiError extends Error {
 let viewSnapshot: string | undefined;
 export function setViewSnapshot(id: string | undefined) { viewSnapshot = id; }
 export function getViewSnapshot() { return viewSnapshot; }
-const SNAP_FREE = new Set(["help", "app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history"]);
+const SNAP_FREE = new Set(["help", "app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history", "review/reports", "ecr"]);
+
+/** A review report (POST /api/review): every change since a build, each file by SoC Builder / outside SoC Builder. */
+export interface ReviewResult {
+  folder: string; html: string; title: string;
+  compared: { from: { snapshot: string; built: string; what: string }; to: string };
+  summary: { files: number; by_socbuilder: number; outside_socbuilder: number; added_lines: number; removed_lines: number };
+  files: { path: string; status: string; added: number; removed: number; source: string; diff: string }[];
+  by_ref?: { ref: string; change_sets: string[]; files: string[]; link: string | null }[];
+  equivalence?: { summary: EquivResult["summary"]; folder: string; scope: string; modules: EquivModule[] };
+}
+/** POST /api/equiv: each changed module compared before / now (its sub-instances as black boxes). */
+export interface EquivModule { module: string; language: string; verdict: "EQUIVALENT" | "NOT PROVEN" | "INTERFACE CHANGED" | "NOT CHECKED";
+  reason: string; params: Record<string, string>; instances: string[]; black_boxes: string[]; differences: string[]; seconds: number; log?: string | null }
+export interface EquivResult { scope: string; folder: string; seconds: number; notes: string[];
+  compared: { from: { snapshot: string; what: string } };
+  summary: { EQUIVALENT: number; "NOT PROVEN": number; "INTERFACE CHANGED": number; "NOT CHECKED": number; unchanged: number };
+  modules: EquivModule[] }
+export interface ReviewRow { name: string; folder: string; title?: string; created?: string; summary?: Partial<ReviewResult["summary"]> }
+/** The review.html of a report folder, served by the API. */
+export function reviewPageUrl(folder: string) { return `api/review/page?folder=${encodeURIComponent(folder)}`; }
 
 /** Download URL of the findings report of the snapshot being viewed (html | csv | json). */
 export function reportUrl(format: "html" | "csv" | "json") {
@@ -162,8 +182,12 @@ export const api = {
     post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
   propose: (b: { from_pin: string; to_pin: string; scope: string; net_name?: string | null; bits?: string | null;
                  new_pin?: { name?: string; width?: number } | null }) => post<DrawProposal>("connect/propose", b),
-  apply: (plan_id: string, override_reason?: string) =>
-    post<{ applied: boolean; files: string[]; override?: boolean }>("edit/apply", { plan_id, confirm: true, override_reason }),
+  apply: (plan_id: string, override_reason?: string, trace?: EcrInput) =>
+    post<{ applied: boolean; files: string[]; override?: boolean; trace?: EcrTrace | null }>("edit/apply",
+      { plan_id, confirm: true, override_reason, refs: composeRefs(trace) || undefined, reason: trace?.reason || undefined }),
+  ecrRecord: (ref?: string) => get<EcrRecord>("ecr", { ref }),
+  ecrReport: (ref?: string) => post<{ files: Record<string, string>; counts: EcrRecord["counts"] }>("ecr/report", { ref }),
+  ecrAmend: (plan_id: string, refs: string, reason?: string) => post<{ plan_id: string; trace: EcrTrace }>("ecr/amend", { plan_id, refs, reason }),
   workspace: () => get<Workspace>("workspace"),
   wsFolder: (path: string) => post<{ created: string }>("workspace/folder", { path }),
   wsFile: (path: string, text?: string) => post<{ created: string }>("workspace/file", { path, text: text ?? null }),
@@ -196,6 +220,9 @@ export const api = {
   path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
   paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
   history: () => get<any[]>("edit/history"),
+  reviewCreate: (b: { since?: string; title?: string; structure?: boolean; equiv?: boolean; ref?: string }) => post<ReviewResult>("review", b),
+  equivCheck: (b: { scope?: string; since?: string; depth?: number }) => post<EquivResult>("equiv", b),
+  reviewReports: () => get<{ folder: string; reports: ReviewRow[] }>("review/reports"),
   recipes: () => get<{ dir: string; root: string; recipes: import("./components/Recipes").RecipeRow[]; io_dir: string;
     io: import("./components/Recipes").IoRecipeRow[] }>("recipes"),
   saveRecipeText: (name: string, text: string) => put<import("./components/Recipes").Recipe>(`recipes/${encodeURIComponent(name)}`, { text }),
@@ -204,11 +231,11 @@ export const api = {
   recipe: (name: string) => get<import("./components/Recipes").Recipe>(`recipes/${encodeURIComponent(name)}`),
   saveRecipe: (body: { name: string; description?: string; plan_ids?: string[]; steps?: { title?: string; operations: unknown[] }[]; overwrite?: boolean }) =>
     post<{ name: string; file: string }>("recipes", body),
-  runRecipe: (name: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean }) =>
+  runRecipe: (name: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean; refs?: string; reason?: string }) =>
     post<{ ok: boolean; applied: number; steps: import("./components/Recipes").StepResult[] }>(`recipes/${encodeURIComponent(name)}/run`, body),
   recipeFile: (path: string) => get<import("./components/Recipes").Recipe>("recipe-files", { path }),
   browseRecipes: (path: string) => get<import("./components/Recipes").Browse>("recipe-files/browse", path ? { path } : undefined),
-  runRecipeFile: (path: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean }) =>
+  runRecipeFile: (path: string, body: { from_step?: number; to_step?: number; variables?: Record<string, string>; apply?: boolean; continue_on_error?: boolean; refs?: string; reason?: string }) =>
     post<{ ok: boolean; applied: number; steps: import("./components/Recipes").StepResult[] }>("recipe-files/run", { ...body, path }),
   importRecipe: (path: string, overwrite = false) => post<{ name: string; file: string }>("recipe-files/import", { path, overwrite }),
   setRecipeAutoApply: (name: string, auto_apply: boolean) =>
@@ -298,3 +325,23 @@ export const api = {
     return r.json() as Promise<{ file: string; included: boolean; chain: string[] }>;
   },
 };
+
+/* ECR / RFQ traceability (project.yaml trace:, GET /api/ecr) */
+/* refs: the number(s) as typed; link: the ticket of a single number (sent as ECR0001=http://...) */
+export type EcrInput = { refs: string; reason: string; link?: string };
+export type EcrTrace = { refs: string[]; urls?: Record<string, string>; reason: string; by?: string; at?: string; amended?: { by?: string; at?: string; count: number } };
+/* known: the ticket link of each ECR number, as last given with an apply (GET /api/ecr links) */
+export type EcrSettings = { required: boolean; pattern: string; links: Record<string, string>; known?: Record<string, string> };
+/** the refs as the server takes them: a link typed for a single number becomes NUMBER=link */
+export function composeRefs(v?: EcrInput): string {
+  if (!v) return "";
+  const refs = v.refs.trim(), link = (v.link ?? "").trim();
+  if (!link) return refs;
+  const ids = refs.split(/[\s,;]+/).filter(Boolean);
+  return ids.length === 1 && !ids[0].includes("=") && !/^https?:/i.test(ids[0]) ? `${ids[0]}=${link}` : `${refs} ${link}`.trim();
+}
+export type EcrRow = { change_set: string; state: string; applied_at: string; reverted_at: string; refs: string[]; urls: Record<string, string>; reason: string; by: string;
+  amended: EcrTrace["amended"] | null; summary: string; files: string[]; validated: boolean; override: string; recipe: string };
+export type EcrGroup = { ref: string; link: string | null; change_sets: string[]; applied: number; reverted: number; files: string[]; first: string; last: string; by: string[] };
+export type EcrRecord = { settings: EcrSettings; rows: EcrRow[]; by_ref: EcrGroup[]; files: Record<string, string[]>; links: Record<string, string>;
+  counts: { change_sets: number; reverted: number; refs: number; without_ref: number } };
