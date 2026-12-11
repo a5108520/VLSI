@@ -1034,7 +1034,7 @@
             <div class="collapse" id="collapse{{group}}">
                 {% if extras and extras.get(group) %}{{ extras[group].html }}{% endif %}
                 <div class="table-responsive">
-                    <table class="ticketSummaryTable" id="table{{group}}" data-rej="{{ rejs.get(group, 0) if rejs else 0 }}" style="width:100%"{% if extras and extras.get(group) %} data-total="{{ extras[group].total }}" data-open="{{ extras[group].open }}" data-closed="{{ extras[group].closed }}" data-overdue="{{ extras[group].overdue }}" data-rejected="{{ extras[group].rejected|default(0) }}"{% endif %}>
+                    <table class="ticketSummaryTable" id="table{{group}}" data-rej="{{ rejs.get(group, 0) if rejs else 0 }}" style="width:100%"{% if extras and extras.get(group) %} data-total="{{ extras[group].total }}" data-open="{{ extras[group].open }}" data-closed="{{ extras[group].closed }}" data-overdue="{{ extras[group].overdue }}" data-rejected="{{ extras[group].rejected|default(0) }}"{% endif %}{% if ipdev_groups and ipdev_groups.get(group) %} data-ipdev="1"{% for k, v in ipdev_groups[group].items() %} data-ip-{{ k }}="{{ v }}"{% endfor %}{% endif %}>
                         {{table}}
                     </table>
                 </div>
@@ -1138,11 +1138,45 @@
         let grandClosed = 0;
         let grandOverdue = 0;
 
+        // ---- header of an IP development group (--ip_dev_sum): the statistics of its overview, like the tiles of the IP Central Shelf page ----
+        function ipdevHeader(card, table) {
+            const n = k => parseInt(table.getAttribute('data-ip-' + k), 10) || 0;
+            const ips = n('ips'), avg = n('avg'), page = table.getAttribute('data-ip-page') || '';
+            const badge = card.querySelector('.group-ticket-count');
+            if (badge) badge.textContent = `${ips} IP${ips === 1 ? '' : 's'} · ${n('vers')} version${n('vers') === 1 ? '' : 's'}`;
+            const wrap = card.querySelector('.group-badges-wrap');
+            if (wrap) {
+                wrap.querySelectorAll('.group-pill').forEach(p => p.remove());
+                const pill = (v, t, bg, fg, tip) => { const s = document.createElement('span'); s.className = 'group-pill' + (v ? '' : ' is-zero'); s.textContent = `${v} ${t}`; s.title = tip;
+                    if (v) { s.style.background = bg; s.style.color = fg; s.style.borderColor = 'transparent'; } return s; };
+                const tog = wrap.querySelector('.toggle-icon');
+                [[n('pub'), 'Public', '#dcfce7', '#166534', 'approved: ready to shop'], [n('pen'), 'Pending', '#fff7ed', '#c2410c', 'awaiting the leader'],
+                 [n('qua'), 'Qualified', '#dbeafe', '#1d4ed8', 'qualified, not requested yet: ready to request'], [n('dra'), 'Draft', '#f1f5f9', '#475569', 'still developing'],
+                 [n('iss'), 'Issues', '#ffe4e6', '#be123c', `open issues in ${n('iss_ips')} IP(s)`]].forEach(x => wrap.insertBefore(pill(...x), tog));
+            }
+            const header = card.querySelector('.group-card-header');
+            if (header && !header.querySelector('.gp')) {
+                const c = avg >= 100 ? '#22b07d' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#f5a524' : '#ef5b6b';
+                const gp = document.createElement('div');
+                gp.className = 'gp';
+                gp.title = `average progress of the newest version of the ${ips} IPs (average of their check scores); ${n('qok')} qualified, ${n('rev')} in review, ${n('dev')} developing`;
+                gp.innerHTML = `<div class="gp-bar"><div class="gp-seg" style="width:${Math.max(0, Math.min(100, avg))}%;background:${c}"></div><span class="gp-txt">${avg}% avg progress</span></div>`;
+                header.insertBefore(gp, header.querySelector('.group-badges-wrap'));
+                header.classList.add(!ips ? 'gh-none' : avg >= 100 ? 'gh-done' : avg >= 80 ? 'gh-good' : n('dev') ? 'gh-late' : 'gh-wip');
+                card.setAttribute('data-group-pct', avg);
+            }
+            card.setAttribute('data-group-tickets', 0);
+            card.setAttribute('data-group-open', 0);
+            card.setAttribute('data-group-overdue', 0);
+            card.setAttribute('data-ipdev', '1');
+        }
+
         const groupCards = document.querySelectorAll('.group-card');
         totalCategories = groupCards.length;
         groupCards.forEach(card => {
             const table = card.querySelector('.ticketSummaryTable');
             if (!table) return;
+            if (table.hasAttribute('data-ipdev')) { ipdevHeader(card, table); return; }     // IP development sheet: IPs, not tickets (not counted in the ticket totals)
 
             let groupTicketCount = 0;
             let groupOpenCount = 0;

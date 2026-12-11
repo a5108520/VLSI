@@ -90,6 +90,7 @@ a{color:var(--blue)}
   <div class="header-card">
     <h1><span class="lg">&#9638; IP CENTRAL SHELF</span> <span id="ttl"></span></h1>
     <div class="meta" id="hmeta"></div>
+    <div id="rowf" class="meta" style="margin-top:8px;display:none"></div>
     <div class="tabs"><button data-t="ov" class="on">OVERVIEW</button><button data-t="cat">IP CATALOG</button><button data-t="ap">APPROVALS<span class="cnt" id="apn" style="display:none"></span></button></div>
   </div>
 
@@ -137,7 +138,7 @@ Object.values(IPS).forEach(a => a.sort((x, y) => -cmpV(x, y)));          // newe
 const NAMES = Object.keys(IPS).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
 const SELV = {}; NAMES.forEach(n => SELV[n] = IPS[n][0].key);         // the version shown on the catalog row
 const LVC = { ga: '#16256b', beta: '#2f6fdc', alpha: '#26b5cf', '': '#cbd5e1' };
-let LIVE = false, ME = null, CAN = {}, FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: '' }, CUR = null, CMP = '';
+let ROWF = '', LIVE = false, ME = null, CAN = {}, FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: '' }, CUR = null, CMP = '';
 
 const stOf = v => v.state || 'draft';
 const stTxt = s => ({ draft: 'DRAFT', pending: 'PENDING', public: 'PUBLIC', rejected: 'DRAFT (rejected)' }[s] || String(s).toUpperCase());
@@ -153,7 +154,8 @@ function scB(v, k, s) { const mn = (v.mins || {})[k] != null ? v.mins[k] : 100, 
 const pColor = p => p >= 100 ? 'linear-gradient(90deg,#22b07d,#7fe0b6)' : p >= 80 ? 'linear-gradient(90deg,#3d7bea,#26b5cf)' : p >= 50 ? 'linear-gradient(90deg,#f5a524,#fcd34d)' : 'linear-gradient(90deg,#ef5b6b,#fca5a5)';
 const bar = p => '<div class="track"><i style="width:' + Math.max(2, Math.min(100, p)) + '%;background:' + pColor(p) + '"></i></div>';
 function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._h); e._h = setTimeout(() => e.style.display = 'none', ms || 4500); }
-const newest = () => NAMES.map(n => IPS[n][0]);
+const inRow = n => !ROWF || IPS[n].some(x => x.row === ROWF);        // #row=<Name of the sheet row>: only the IPs of that row (the link of its Summary line)
+const newest = () => NAMES.filter(inRow).map(n => IPS[n][0]);
 const fmtD = s => String(s || '').slice(0, 16);
 const issTxt = v => v.issues.open ? v.issues.open + ' open' + (v.issues.blocking ? ' (' + v.issues.blocking + ' blocking)' : '') : 'None';
 
@@ -241,6 +243,7 @@ function fbar() {
 }
 function passF(v) {
   const q = $('q').value.trim().toLowerCase(), t = FILT.tile, s = stOf(v);
+  if (!inRow(v.name)) return false;
   if (q && ![v.name, v.function, v.designer, v.owner_team, v.approver, v.row, v.line + '/' + v.version].join(' ').toLowerCase().includes(q)) return false;
   if (FILT.f && v.function !== FILT.f) return false;
   if (FILT.line && v.line !== FILT.line) return false;
@@ -285,10 +288,10 @@ function openVP(key) {
   $('vpsrc').href = v.src || '#'; $('vpsrc').style.display = /^https?:/.test(v.src || '') ? '' : 'none';
   renderVP();
   $('vp').classList.add('open'); $('vp').setAttribute('aria-hidden', 'false');
-  history.replaceState(null, '', '#ip=' + encodeURIComponent(v.name) + '&v=' + encodeURIComponent(v.line + '/' + v.version));
+  history.replaceState(null, '', (ROWF ? '#row=' + encodeURIComponent(ROWF) + '&' : '#') + 'ip=' + encodeURIComponent(v.name) + '&v=' + encodeURIComponent(v.line + '/' + v.version));
   document.querySelectorAll('#cat tbody tr').forEach(r => r.classList.toggle('sel', r.dataset.k === key));
 }
-function closeVP() { $('vp').classList.remove('open'); $('vp').setAttribute('aria-hidden', 'true'); CUR = null; document.querySelectorAll('#cat tbody tr.sel').forEach(r => r.classList.remove('sel')); history.replaceState(null, '', location.pathname); }
+function closeVP() { $('vp').classList.remove('open'); $('vp').setAttribute('aria-hidden', 'true'); CUR = null; document.querySelectorAll('#cat tbody tr.sel').forEach(r => r.classList.remove('sel')); history.replaceState(null, '', ROWF ? '#row=' + encodeURIComponent(ROWF) : location.pathname); }
 $('vpx').onclick = closeVP;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && CUR) closeVP(); });
 function renderVP() {
@@ -411,7 +414,19 @@ function live() {
     renderAll();
   }).catch(() => {});
 }
+function setRow(r) {      // the IPs of one row of the sheet (Summary line) or all
+  ROWF = r || '';
+  const e = $('rowf'), rows = [...new Set(V.map(v => v.row))];
+  e.style.display = ROWF ? '' : 'none';
+  e.innerHTML = ROWF ? 'Showing the IPs of <b>' + esc(ROWF) + '</b> (' + NAMES.filter(inRow).length + ' of ' + NAMES.length + ' IPs of the sheet) &middot; '
+    + (rows.length > 1 ? rows.filter(x => x !== ROWF).map(x => '<a href="#row=' + encodeURIComponent(x) + '">' + esc(x || '(no name)') + '</a>').join(' &middot; ') + ' &middot; ' : '')
+    + '<a href="#" id="rowall">show all</a>' : '';
+  const a = $('rowall'); if (a) a.onclick = ev => { ev.preventDefault(); history.replaceState(null, '', location.pathname); setRow(''); };
+  renderAll();
+}
 fbar(); renderAll(); live();
+(function rowHash() { const m = /row=([^&]*)/.exec(location.hash); if (m) setRow(decodeURIComponent(m[1])); })();
+window.addEventListener('hashchange', () => { const m = /row=([^&]*)/.exec(location.hash); if (m) setRow(decodeURIComponent(m[1])); });
 (function hash() { const m = /ip=([^&]+)(?:&v=([^&]+))?/.exec(location.hash); if (!m) return; const n = decodeURIComponent(m[1]), vv = m[2] ? decodeURIComponent(m[2]) : '';
   const ip = Object.keys(IPS).find(k => k.toLowerCase() === n.toLowerCase()); if (!ip) return;
   const v = IPS[ip].find(x => (x.line + '/' + x.version) === vv) || IPS[ip][0]; tab('cat'); openVP(v.key); })();

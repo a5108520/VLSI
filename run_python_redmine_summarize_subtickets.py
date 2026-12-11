@@ -9099,6 +9099,35 @@ def _ipdev_write_json(path, data):
         print(f'--> WARNING: cannot save {path} ({e})')
 
 
+IPDEV_GROUPS = {}       # sheet -> statistics of the overview (header of its group in the Summary, instead of open / closed / overdue tickets)
+
+
+def _ipdev_stats(tops, vers, schema):
+    """the numbers of the overview tiles for a set of IPs: tops = the newest version of each IP, vers = all their versions."""
+    n = len(tops)
+    draft = lambda r: r['state'] in ('draft', 'rejected')
+    return {'ips': n, 'vers': len(vers), 'avg': round(sum(r['progress'] for r in tops) / n) if n else 0,
+            'pub': sum(1 for r in tops if r['state'] == 'public'), 'pen': sum(1 for r in tops if r['state'] == 'pending'),
+            'qua': sum(1 for r in tops if draft(r) and r['quality'] == 'QUALIFIED'), 'dra': sum(1 for r in tops if draft(r) and r['quality'] != 'QUALIFIED'),
+            'draft_all': sum(1 for r in tops if draft(r)),
+            'qok': sum(1 for r in tops if r['quality'] == 'QUALIFIED'), 'rev': sum(1 for r in tops if r['quality'] == 'IN REVIEW'),
+            'dev': sum(1 for r in tops if r['quality'] == 'DEVELOPING'),
+            'iss': sum(r['issues']['open'] for r in tops), 'iss_ips': sum(1 for r in tops if r['issues']['open']),
+            'mat': {lv: sum(1 for r in tops if r['maturity'] == lv) for lv in list(schema['maturity']) + ['']}}
+
+
+def _ipdev_bar(p):
+    c = '#22b07d' if p >= 100 else '#2f6fdc' if p >= 80 else '#f5a524' if p >= 50 else '#ef5b6b'
+    return ('<div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:9px;border-radius:99px;background:#e2e8f0;overflow:hidden">'
+            '<i style="display:block;height:100%%;width:%d%%;background:%s;border-radius:99px"></i></div><b>%d%%</b></div>') % (max(2, min(100, p)), c, p)
+
+
+def _ipdev_pills(items):
+    out = ['<span style="display:inline-block;margin:1px 3px 1px 0;padding:1px 8px;border-radius:999px;font-size:.7rem;font-weight:800;white-space:nowrap;background:%s;color:%s%s">%d %s</span>'
+           % (bg, fg, ';opacity:.35' if not n else '', n, html_escape(t)) for n, t, bg, fg in items]
+    return ''.join(out)
+
+
 def process_ipdev_sheets():
     """--ip_dev_sum: each sheet = one page output/IPDEV_<sheet>.html + one group of the Summary (one line per IP: its newest version). A row = Name + Manifest
     (an ip_manifest.yaml, or a folder searched for *manifest*.yaml). The approval state (DRAFT / PENDING / PUBLIC) comes from the dashboard server."""
@@ -9202,20 +9231,32 @@ def process_ipdev_sheets():
             fh.write(with_theme(html))
         os.replace(os.path.join(STAGE, page + '.tmp'), os.path.join(STAGE, page))
         print(f'### {outdir}/{page} written: {len(best)} IPs, {len(recs)} versions ###')
-        # ---- the group of the Summary: one line per IP (its newest version), under the Name of its row ----
+        # ---- the group of the Summary: ONE line per row of the sheet (its Name), with the statistics of the overview (newest version of each IP of the row);
+        #      the header of the group shows the same statistics for the whole sheet (IPDEV_GROUPS, read by templates/summary_ticket_template.html) ----
         from urllib.parse import quote as _q
-        for n, r in enumerate(sorted(best.values(), key=lambda x: (x['row'].lower(), x['name'].lower()))):
-            vs = [x for x in recs if x['name'].lower() == r['name'].lower()]
-            n_pub = sum(1 for x in vs if x['state'] == 'public')
-            txt = '%s &middot; %s / %s &middot; %s &middot; %s &middot; progress %d%%%s%s' % (
-                html_escape(r['name']), html_escape(r['line']), html_escape(r['version']), r['quality'], r['state'].upper(), r['progress'],
-                ' &middot; ' + r['maturity'].upper() if r['maturity'] else '', ' (%d versions)' % len(vs) if len(vs) > 1 else '')
+        order = list(dict.fromkeys(r['row'] for r in recs))
+        for n, rn in enumerate(order):
+            tops = [r for r in best.values() if r['row'] == rn]
+            vers = [r for r in recs if r['row'] == rn]
+            if not tops:
+                continue
+            st = _ipdev_stats(tops, vers, schema)
+            label = rn or 'IPs'
             entry = f'{safe}_IPDEV_{n}'
-            issue_sum_dict[entry] = {'ID': html_escape(r['function'] or '-'),
-                                     'Subject': f'<a href="{outdir}/{page}#ip={_q(r["name"], safe="")}" class="ticket-link">{txt}</a>',
-                                     'Assignee': html_escape(r['designer'] or '-'), 'Open': len(vs) - n_pub, 'Close': n_pub, 'OverDueDate': 0}
+            issue_sum_dict[entry] = {
+                'Name': f'<a href="{outdir}/{page}#row={_q(rn, safe="")}" class="ticket-link">{html_escape(label)}</a>',
+                'IPs': '%d IP%s &middot; %d version%s<span style="display:block;color:#64748b;font-size:.75rem">%s</span>' % (
+                    st['ips'], '' if st['ips'] == 1 else 's', st['vers'], '' if st['vers'] == 1 else 's', html_escape(', '.join(sorted(r['name'] for r in tops))[:160])),
+                'Avg progress': _ipdev_bar(st['avg']),
+                'Quality': _ipdev_pills([(st['qok'], 'QUALIFIED', '#d1fae5', '#047857'), (st['rev'], 'IN REVIEW', '#fef3c7', '#b45309'), (st['dev'], 'DEVELOPING', '#ffe4e6', '#be123c')]),
+                'Status': _ipdev_pills([(st['pub'], 'PUBLIC', '#dcfce7', '#166534'), (st['pen'], 'PENDING', '#fff7ed', '#c2410c'), (st['draft_all'], 'DRAFT', '#f1f5f9', '#475569')]),
+                'Maturity': _ipdev_pills([(st['mat'].get(lv, 0), lv.upper(), c, '#fff') for lv, c in zip(reversed(list(schema['maturity'])), ('#16256b', '#2f6fdc', '#26b5cf', '#8b5cf6', '#8b5cf6'))]
+                                         + [(st['mat'].get('', 0), 'NONE', '#e2e8f0', '#64748b')]),
+                'Issues': ('<b style="color:#be123c">%d open</b>' % st['iss']) if st['iss'] else '<span style="color:#94a3b8">none</span>'}
             issue_group_dict.setdefault(sheet, []).append(entry)
-            issue_name_dict[entry] = r['row'] or 'IPs'
+        if best:
+            IPDEV_GROUPS[sheet] = _ipdev_stats(list(best.values()), recs, schema)
+            IPDEV_GROUPS[sheet]['page'] = f'{outdir}/{page}'
         if not best:
             print(f'--> WARNING: IP dev sheet "{sheet}": no manifest could be read')
     _ipdev_write_json(IPDEV_INDEX_FILE, {'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'versions': index})
@@ -11047,6 +11088,7 @@ def build_rejected_by_group():
 summary_data = {
     'groups':issue_group_dict,
     'extras':bug_extras,
+    'ipdev_groups':{g: {k: v for k, v in s.items() if k != 'mat'} for g, s in IPDEV_GROUPS.items()},
     'rejs': build_rejected_by_group(),
     'date': current_time,
     'overview_json': build_overview()
