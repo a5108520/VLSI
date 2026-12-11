@@ -698,3 +698,14 @@ html[data-theme="light"] .file-row.sel { color: var(--ink); }
 .ecr-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }
 .ecr-fields label { display: flex; gap: 4px; align-items: center; } .ecr-fields label > span { color: var(--muted, #8a8f98); }
 .ecr-amend { margin-top: 4px; }
+
+/* toolbar: Equivalence stands out next to Build & Check (its own colour) */
+.hdr2 .tbtn.run.equiv { background: #6d4bc4; margin-left: 0; } .hdr2 .tbtn.run.equiv:hover:not(:disabled) { background: #5a3aa8; }
+/* Change reports: ECR record | Review report | Equivalence, one box */
+.rep-tabs { display: flex; align-items: center; gap: 4px; }
+.rep-tabs .rep-tab:first-of-type { margin-left: 10px; }
+.rep-tab.on { background: var(--btn); color: #fff; border-color: var(--btn); }
+.ecr-tag.click { cursor: pointer; text-decoration: underline dotted; }
+.rep-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 6px; }
+.rep-filter .cs-f { flex: 1 1 260px; margin: 0; }
+.ecr-chip { border-radius: 10px; padding: 1px 8px; } .ecr-chip.on { background: var(--btn); color: #fff; border-color: var(--btn); }

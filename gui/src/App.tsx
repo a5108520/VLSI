@@ -16,6 +16,7 @@ import { VirtualSystem } from "./components/VirtualSystem";
 import { HelpViewer } from "./components/HelpViewer";
 import { ChangeSetView, HistoryList, type Op } from "./components/ChangeSet";
 import { RecipesPanel } from "./components/Recipes";
+import { EquivBox } from "./components/ReviewReport";
 import { RemoteBanner, RemoteDialog } from "./components/RemoteDialog";
 import { Icon } from "./components/Icons";
 import { IP_DRAG, IpPanel, type IpDrop } from "./components/IpPanel";
@@ -398,6 +399,7 @@ export default function App() {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: DialogKind; instance: string | null } | null>(null);
   const [building, setBuilding] = useState(false);
+  const [equivOpen, setEquivOpen] = useState(false);
   const build = useCallback(() => {
     setBuilding(true);
     logOut("Build & Check started…");
@@ -546,7 +548,7 @@ export default function App() {
       { id: "menu-t-loads", label: "Trace loads of selection", disabled: selection?.type === "endpoint" ? undefined : "select a port or net first",
         run: () => { if (selection?.type === "endpoint") onTrace(selection.path, "loads", true, false); } }, "-",
       { id: "menu-t-path", label: "Find connection path…", run: () => openPathFinder(selection?.type === "endpoint" ? selection.path : "") }] },
-    { name: "Build", items: [{ id: "menu-b-build", label: "Build & Check", run: build }] },
+    { name: "Build", items: [{ id: "menu-b-build", label: "Build & Check", run: build }, { id: "menu-b-equiv", label: "Equivalence check…", run: () => setEquivOpen(true) }] },
     { name: "Tools", items: [{ id: "menu-tl-ip", label: "IP Catalog", run: () => { setLeftPanel("ip"); setLeftOpen(true); } }] },
     { name: "Help", items: [
       { id: "menu-h-index", label: "What's where (every menu and panel)", run: () => setHelpDoc("gui-index") },
@@ -665,6 +667,9 @@ export default function App() {
           <span className="grow" />
           <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level"><Icon name="back" size={15} /></button>
           <button className="tbtn run" data-testid="tb-build" disabled={building} onClick={build} title="Build &amp; Check"><Icon name="play" size={13} /> <span>Build &amp; Check</span></button>
+          <button className="tbtn run equiv" data-testid="tb-equiv" disabled={building || viewingOld} onClick={() => setEquivOpen(true)}
+                  title="Equivalence check: does each module whose RTL changed since a build still behave the same? (formal, per module; sub-instances as black boxes)">
+            <Icon name="compare" size={13} /> <span>Equivalence</span></button>
           <span className="tb-info">Top <b data-testid="hdr-top">{summary.top}</b></span>
           <span className={`pill ${summary.compile_pass ? "pass" : "fail"}`} data-testid="hdr-compile"
                 title={summary.compile_pass ? "Compile PASS: the RTL parsed and elaborated with no compiler errors. It says nothing about design checks: their findings (CONN, IF, ...) are the Issues / Problems." : "Compile FAIL: the compiler reported errors (Output tab); the model may be incomplete."}>Compile {summary.compile_pass ? "PASS" : "FAIL"}</span>
@@ -696,6 +701,11 @@ export default function App() {
           <button data-testid="stale-build" onClick={build}>Build &amp; Check</button></div>}
       </header>
 
+      {equivOpen && <div className="xmodal-bg" onClick={() => setEquivOpen(false)}>
+        <div className="xmodal dlg wide" data-testid="dlg-equiv" role="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="dlg-head"><h4>Equivalence check</h4><button data-testid="dlg-equiv-close" onClick={() => setEquivOpen(false)}>✕</button></div>
+          <EquivBox bare />
+        </div></div>}
       <div className="workbench" data-testid="workbench">
         {/* ------------------------------------------------------------ activity bar */}
         <aside className="activity" data-testid="activity-bar">

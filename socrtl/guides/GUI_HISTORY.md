@@ -35,8 +35,11 @@ Every change set applied through the GUI (edits, Change set, recipe steps, proje
 
 - Before **Apply to RTL files**, type the **ECR** the change implements (e.g. `ECR0001`; several separated by spaces) and, optionally, its ticket's **Link** (Redmine / Jira / SPO page): the ECR number is what is shown everywhere, the link is where it points. A link given once is remembered for that ECR (typing ECR0001 again fills it in), or, when there is none, a **Reason (no ECR)**. The last ECR you typed is proposed again. A number that does not look like one (e.g. `ECR001`) is flagged. With `trace: required: true` in project.yaml, Apply stays disabled until an ECR or a reason is given.
 - **ECR…** on a row sets or corrects the number later. It is recorded as an amendment (who, when): the change set itself is never rewritten. The row then says *(corrected)*.
-- **Change record…** (panel header): per ECR the changes, files, authors and last date, and the changes without an ECR in red. **Write change record** writes `reports/trace/change-record.html`, `.csv` and `.yaml` (replaced each time; they are derived from the change sets). The Design overview's **Changes** tile opens the same record; its module table has an **ECR** column.
-- **Review report…** > **Only ECR**: a report of one ECR's changes only, for the DV of that request. Every report tags each SoC Builder change with its ECR and has a *By request (ECR)* table.
+- **Change reports…** (panel header; also the Design overview's **Changes** tile) is one box with three linked tabs:
+  - **ECR record**: why / who / when. Per ECR the changes, files, authors and last date, and the changes without an ECR in red. **Write change record** writes `reports/trace/change-record.html`, `.csv` and `.yaml` (derived from the change sets; a filtered one is `change-record_<filter>.*`). **Review…** on a row opens the review report of only that ECR.
+  - **Review report**: what changed - diffs, patch, before / after files since a build, also edits made outside SoC Builder. Every report tags each SoC Builder change with its ECR and has a *By request (ECR)* table; click an ECR there to see its record.
+  - **Equivalence**: the check below.
+- **ECR filter** (record and review): type one or more ECRs (`ECR0001, ECR0002`), or click the ECR chips to add / remove them; `(no ECR)` = the changes applied without one; **all** clears it. The Design overview's module table has an **ECR** column.
 
 1. Press **Revert** on a row.
 2. Confirm: the files it wrote are restored and the design is recompiled.
@@ -64,7 +67,7 @@ only. CLI: `socbuilder review -t "TITLE"`.
 
 ### Check equivalence
 
-**Check equivalence…** (top of Applied changes) proves that each module whose RTL changed since a build behaves the same as
+**Equivalence** (toolbar, next to *Build & Check*; also *Build > Equivalence check…* and **Check equivalence…** at the top of Applied changes) proves that each module whose RTL changed since a build behaves the same as
 before (SystemVerilog and VHDL):
 
 1. **Scope**: empty for the whole design, or an instance path (for example `soc_top.u_cluster`).

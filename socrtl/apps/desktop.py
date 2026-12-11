@@ -2,8 +2,10 @@
 
 One command (behind the Start-menu / desktop icon) does what ``compile`` + ``serve`` + opening a browser do:
 
-* the design database lives in a per-user application folder on the LOCAL disk (``%LOCALAPPDATA%\\SoCBuilder`` on Windows,
-  ``~/.cache/socbuilder`` elsewhere), one per project - never next to the RTL on a share;
+* the design database and its outputs (change sets, kept source copies) live next to the project: ``<project folder>/db/``
+  (``db/<file name>/`` for a project file not called ``project.yaml``). Only when that folder cannot be written they go
+  to a per-user application folder on the local disk (``%LOCALAPPDATA%\\SoCBuilder\\projects`` on Windows,
+  ``~/.cache/socbuilder/projects`` elsewhere); a database built there by an earlier version is copied over once;
 * the project is compiled when it has no database yet (or with ``--rebuild``); afterwards *Build & Check* in the GUI
   recompiles, and snapshots stay immutable as always;
 * the server runs on a free local port (127.0.0.1 only) and the GUI opens in an app window (Edge / Chrome ``--app`` mode:
@@ -29,7 +31,8 @@ import webbrowser
 from pathlib import Path
 
 HANDOFF_S = 5  # an app window that "closes" faster than this was handed over to an already open one
-IDLE_S = 300   # handed-over window: stop when no page has asked anything for this long (the GUI polls every few seconds)
+IDLE_S = 1800  # handed-over window: stop when no page has asked anything for this long (the GUI polls every few
+               # seconds; a minimized window may be put to sleep by the browser, so this is generous)
 
 
 def app_home() -> Path:
@@ -40,11 +43,50 @@ def app_home() -> Path:
     return Path.home() / ".cache" / "socbuilder"
 
 
-def project_dir(project: Path) -> Path:
-    """The application folder of one project: ``<name>-<hash of its path>`` (two copies never share a database)."""
+def local_project_dir(project: Path) -> Path:
+    """The per-user local folder of one project: ``<name>-<hash of its path>`` (two copies never share a database).
+    Used when the project's own folder cannot be written; earlier versions kept every database here."""
     p = project.resolve()
     h = hashlib.sha256(str(p).lower().encode() if sys.platform == "win32" else str(p).encode()).hexdigest()[:8]
     return app_home() / "projects" / f"{p.parent.name}-{h}"
+
+
+def project_db_dir(project: Path) -> Path:
+    """``<project folder>/db`` for ``project.yaml``; ``<project folder>/db/<stem>`` for any other project file name
+    (two project files in one folder never share a database)."""
+    p = project.resolve()
+    return p.parent / "db" if p.name == "project.yaml" else p.parent / "db" / p.stem
+
+
+def _writable(d: Path) -> bool:
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        t = d / f".write-test-{os.getpid()}"
+        t.write_bytes(b"")
+        t.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def project_dir(project: Path) -> Path:
+    """Where one project's database and outputs live: next to the project (``project_db_dir``), else - that folder
+    cannot be written - the local ``local_project_dir``. A database an earlier version built in the local folder is
+    copied next to the project once (with its change sets and source copies), so it is not compiled again."""
+    d = project_db_dir(project)
+    if not _writable(d):
+        return local_project_dir(project)
+    old = local_project_dir(project)
+    if not (d / "design.db").exists() and (old / "design.db").is_file():
+        try:
+            for name in ("changes", "design.db.sources"):
+                if (old / name).is_dir() and not (d / name).exists():
+                    shutil.copytree(old / name, d / name)
+            shutil.copy2(old / "design.db", d / "design.db.copying")
+            os.replace(d / "design.db.copying", d / "design.db")
+        except OSError:
+            pass   # not copied: it is compiled again there
+    return d
 
 
 def remember(project: Path) -> None:
@@ -322,9 +364,16 @@ def wait_ready(url: str, timeout_s: float = 60) -> bool:
 PORT_BUSY = 5   # exit code of `app --port N` when N is taken (Connect to Server then tries another port)
 
 
-def wait_idle(th: threading.Thread, last_seen: list[float], idle_s: float, step: float = 2.0) -> None:
-    """Return when the server thread ends or no request came for ``idle_s`` seconds."""
-    while th.is_alive() and time.time() - last_seen[0] < idle_s:
+def wait_idle(th: threading.Thread, last_seen: list[float], idle_s: float, step: float = 2.0,
+              busy: list[int] | None = None) -> None:
+    """Return when the server thread ends or no request came for ``idle_s`` seconds. A request still being answered
+    (``busy[0]`` > 0: e.g. File > Open Project compiling a large design for most of an hour) keeps the server alive:
+    stopping then would drop the answer the page is waiting for ("Failed to fetch")."""
+    while th.is_alive():
+        if busy and busy[0] > 0:
+            last_seen[0] = time.time()
+        elif time.time() - last_seen[0] >= idle_s:
+            return
         th.join(step)
 
 
@@ -379,11 +428,17 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
     url = f"http://127.0.0.1:{port}/"
     api = create_app(db, project, home / "changes" if project else None, catalogs or None, app_mode=True)
     last_seen = [time.time()]
+    busy = [0]   # requests being answered now
 
     @api.middleware("http")
     async def _seen(request, call_next):  # noqa: ANN001 - when a page last talked to this server
         last_seen[0] = time.time()
-        return await call_next(request)
+        busy[0] += 1
+        try:
+            return await call_next(request)
+        finally:
+            busy[0] -= 1
+            last_seen[0] = time.time()
 
     server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="warning"))
     th = threading.Thread(target=server.run, daemon=True)
@@ -415,7 +470,7 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
             if time.time() - t0 < HANDOFF_S:  # handed over to an already running window of this profile: keep serving
                 # nothing to wait for (pythonw has no console for Ctrl+C): serve while a page uses this server
                 say(f"the app window is already open elsewhere; this server stops after {IDLE_S // 60} min without a page")
-                wait_idle(th, last_seen, IDLE_S)
+                wait_idle(th, last_seen, IDLE_S, busy=busy)
         else:
             if window:
                 webbrowser.open(url + open_q)

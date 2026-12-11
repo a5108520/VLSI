@@ -230,7 +230,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess] [--force] [-l LOG]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors). **Skipped when no input changed** since the latest snapshot (same configuration, compiler and SoC Builder versions, every file read - includes too - by content, no file added to / removed from their folders): the existing snapshot is reused in seconds. When something changed, compiler runs whose own inputs are unchanged are reused (editing only SystemVerilog skips the VHDL runs of a mixed design, and the other way round; cache next to the database, `<db>.fecache/`). `--force`: compile everything. `-l LOG`: a compile log like a simulator's (design files, progress, every error / warning with its source line, black boxes, top-level modules, design summary, counts by code, stage times, CPU / elapsed / memory) |
 | `snapshots [--no-sizes]` | list snapshots: kind (checkpoint / auto / working), estimated size, why one is kept; database size, auto snapshot on/off |
 | `snapshots clean [ID...] [--yes] [--keep-last N] [--older-than DAYS] [--keep-auto] [--checkpoints] [--no-compact]`, `snapshots auto [on\|off]` | [remove old snapshots](#snapshots-what-is-kept-and-cleaning-up): the ids given, or by rule (dry run without `--yes`; then VACUUM); keep a snapshot of every applied change or not |
-| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server. No argument = no project open (a welcome page: *Open Project* lists the built-in demo and the recent projects). A PROJECT that must be compiled (the first open, `--rebuild`, or a build made by an older SoC Builder; database in the per-user app folder: `%LOCALAPPDATA%\SoCBuilder` / `~/.cache/socbuilder`) is compiled in the window with progress and a log file; with `--no-window` (PROJECT required) it is compiled before serving. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
+| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server. No argument = no project open (a welcome page: *Open Project* lists the built-in demo and the recent projects). A PROJECT that must be compiled (the first open, `--rebuild`, or a build made by an older SoC Builder; database next to the project: `<project folder>/db/` (`db/<file name>/` for a project file not called project.yaml); only when that folder cannot be written the per-user app folder `%LOCALAPPDATA%\SoCBuilder\projects` / `~/.cache/socbuilder/projects`) is compiled in the window with progress and a log file; with `--no-window` (PROJECT required) it is compiled before serving. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
 | `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
@@ -330,7 +330,7 @@ welcome page with *Open Project…* (the built-in demo and the recent projects a
 *Connect to Server…*. Nothing is compiled at start, so a big or broken last project never blocks the app. The server
 starts behind it and stops when the window closes (the script install puts the icons too, `-NoShortcuts` to skip; its console
 starts minimised = the log). To start with a project, drop its `project.yaml` on the icon, or run
-`socbuilder app C:\path\project.yaml`: if it must be compiled first, the window opens at once and compiles it with progress. Each project gets its database in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; after a SoC Builder update the design is rebuilt on open (results made by the old version are never shown as current; `socbuilder serve` shows a banner with *Build & Check now* instead); *Build & Check*
+`socbuilder app C:\path\project.yaml`: if it must be compiled first, the window opens at once and compiles it with progress. Each project keeps its database and outputs (change sets, kept source copies) next to its project.yaml, in `db/` (a read-only project folder: `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`; a database an earlier version built there is copied to `db/` once, so it is not compiled again). The app server keeps running while a request is answered (a long first compile), and a handed-over window's server stops only after 30 min without a page; after a SoC Builder update the design is rebuilt on open (results made by the old version are never shown as current; `socbuilder serve` shows a banner with *Build & Check now* instead); *Build & Check*
 recompiles. Uninstall of the script install: delete the venv folder, `%LOCALAPPDATA%\SoCBuilder` and the two shortcuts.
 
 `install_windows.ps1` creates a venv on the local disk (`%USERPROFILE%\hdlbox-venv`, `-Venv` to change; Python 3.12 / 3.13 from the
@@ -338,7 +338,7 @@ recompiles. Uninstall of the script install: delete the venv folder, `%LOCALAPPD
 GHDL 6.1.0 `win_amd64` wheel (`-PyghdlWheel FILE` offline, `-SkipVhdl`), runs `socbuilder doctor`, and with `-Demo DIR` copies the
 showcase SoC and the demo IP catalog (uart, timer) there and compiles it (VHDL included), so the icon opens it.
 
-* Keep `design.db` on a local disk (`C:\...`), not on the share.
+* The app keeps `design.db` next to project.yaml (`db/`), also on a share: it is used by one SoC Builder at a time (no WAL). Add `db/` to the svn / git ignore list. `socbuilder compile` without `--db` still uses `<project dir>/.socrtl/design.db`.
 * Designs on the Linux server are read and edited through the SMB share; edits keep each file's line endings. Projects must use
   relative paths or `$ENV` variables (set to the Windows path): absolute `/design03/...` paths do not resolve on Windows.
 * Measured: fresh install + demo compile in about 2.5 minutes; the full test-suite and the browser tests pass on Windows.
@@ -941,7 +941,7 @@ steps:
 ## Review reports: every change for DV and reviewers
 
 One folder with everything that changed in the design's files since the **baseline** (the first build in the database;
-or any kept snapshot), for DV and reviewers. GUI: **Changes & snapshots** panel > *Review report…*, or *Review report…*
+or any kept snapshot), for DV and reviewers. GUI: **Changes & snapshots** panel > *Change reports…* > *Review report*, or *Review report…*
 after a recipe run; CLI `socbuilder review [-t TITLE] [--since SNAPSHOT]`.
 
 ```
@@ -1009,7 +1009,14 @@ contacts the tracker, and a wrong URL breaks nothing.
 * **Recipes**: `refs: ECR0001` (and `reason:`) at the top of a recipe applies to every step, or per step; the run
   checks every step up front, so a missing ECR stops it before anything is applied. The last-run block in the recipe
   file names each step's ECR.
-* **Change record** (*Changes & snapshots* > **Change record…**, `socbuilder ecr`, `GET /api/ecr`): derived from the
+* **Change reports** (*Changes & snapshots* > **Change reports…**, or the overview's *Changes* tile): one box with three
+  linked tabs - **ECR record** (why / who / when: the register of every applied change by ECR), **Review report** (what
+  changed: diffs, patch, before / after files since a build, also edits outside SoC Builder) and **Equivalence**. An
+  **ECR filter** (type `ECR0001, ECR0002`, or click the ECR chips; `(no ECR)` = the changes applied without one) is shared
+  by the record and the review; **Review…** on an ECR row opens the review of only that ECR; an ECR in a review result
+  opens its record. `--ref` / `ref` accept the same list (`socbuilder ecr --ref 'ECR0001,ECR0002'`, `socbuilder review
+  --ref ...`); a filtered record is written as `change-record_<filter>.*`, never replacing the whole one.
+* **Change record** (*Change reports* > *ECR record*, `socbuilder ecr`, `GET /api/ecr`): derived from the
   change sets each time, so it cannot drift from what was applied - per ECR the change sets, files, authors and dates;
   the changes without an ECR in red; the log of every change set (reverted ones struck through). *Write* /
   `socbuilder ecr --write` / `POST /api/ecr/report`: `reports/trace/change-record.html`, `.csv` (spreadsheets) and
@@ -1022,7 +1029,8 @@ contacts the tracker, and a wrong URL breaks nothing.
 ## Equivalence check of the changed modules
 
 Proves that each module whose RTL changed since the baseline build (or `--since` a kept snapshot) behaves the same as
-before, for all inputs. GUI: **Changes & snapshots** panel > *Check equivalence…* (a *Scope*: the whole design or an
+before, for all inputs. GUI: the **Equivalence** button next to *Build & Check* (toolbar; also *Build* menu), or **Changes & snapshots**
+panel > *Check equivalence…* (a *Scope*: the whole design or an
 instance path); CLI `socbuilder equiv [--scope soc_top.u_cluster]`; REST `POST /api/equiv` (`scope`, `since`, `depth`).
 
 * **Only the changed modules are compared**, each on its own: its sub-instances are **black boxes** (ports only), so a

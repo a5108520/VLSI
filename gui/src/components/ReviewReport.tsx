@@ -2,16 +2,18 @@
    "by SoC Builder" (change sets, recipe steps) or "outside SoC Builder". Written to reports/review/all-changes_<what>_<date>/
    next to project.yaml: review.html (print = PDF), changes.patch, before/ + after/ (vimdiff), review.yaml, README.txt. */
 import { useEffect, useState } from "react";
-import { refLabel } from "./Ecr";
+import { ChangeRecord, refLabel } from "./Ecr";
 import { api, reviewPageUrl, type EquivModule, type EquivResult, type ReviewResult, type ReviewRow, type SnapRow } from "../api";
 
-export function ReviewBox({ defaultTitle = "", onClose }: { defaultTitle?: string; onClose?: () => void }) {
+export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecord, bare }: {
+  defaultTitle?: string; onClose?: () => void; initialRef?: string; onRecord?: (ref: string) => void; bare?: boolean }) {
   const [snaps, setSnaps] = useState<SnapRow[]>([]);
   const [since, setSince] = useState("");
   const [title, setTitle] = useState(defaultTitle);
   const [structure, setStructure] = useState(true);
   const [equiv, setEquiv] = useState(false);
-  const [ref, setRef] = useState("");
+  const [ref, setRef] = useState(initialRef);
+  useEffect(() => setRef(initialRef), [initialRef]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<ReviewResult | null>(null);
@@ -21,13 +23,13 @@ export function ReviewBox({ defaultTitle = "", onClose }: { defaultTitle?: strin
   const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint");
   const create = () => {
     setBusy(true); setErr(null); setRes(null);
-    api.reviewCreate({ since: since || undefined, title: title.trim() || undefined, structure, equiv, ref: ref.trim().toUpperCase() || undefined })
+    api.reviewCreate({ since: since || undefined, title: title.trim() || undefined, structure, equiv, ref: ref.trim() || undefined })
       .then((r) => { setRes(r); loadEarlier(); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
     <div className="review-box" data-testid="review-box">
-      <div className="xtable-title">Review report {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>
-      <div className="muted small">Every change since a build, for DV and reviewers: each file is marked <span className="rv-tag rv-soc">by SoC Builder</span>
+      {!bare && <div className="xtable-title">Review report {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>}
+      <div className="muted small">What changed in the RTL (diffs, patch, before / after files): every change since a build, for DV and reviewers: each file is marked <span className="rv-tag rv-soc">by SoC Builder</span>
         (applied change sets, recipe steps) or <span className="rv-tag rv-out">outside SoC Builder</span> (another editor, a script, a new delivery).</div>
       <label className="cs-f"><span>Compare from</span>
         <select data-testid="review-since" value={since} onChange={(e) => setSince(e.target.value)}>
@@ -35,8 +37,8 @@ export function ReviewBox({ defaultTitle = "", onClose }: { defaultTitle?: strin
             {i === 0 ? "the baseline (first build)" : `checkpoint ${s.snapshot_id.slice(0, 10)}${s.recipe ? ` (recipe ${s.recipe})` : ""}`} · {(s.at ?? s.created_at).replace("T", " ").slice(0, 16)}
           </option>)}
         </select></label>
-      <label className="cs-f" title="Only the changes applied by SoC Builder for this ECR (e.g. what DV needs for one request)"><span>Only ECR</span>
-        <input data-testid="review-ref" value={ref} placeholder="optional, e.g. ECR0001 (default: every change)" onChange={(e) => setRef(e.target.value)} /></label>
+      <label className="cs-f" title="Only the changes applied by SoC Builder for these ECRs (e.g. what DV needs for one or a few requests); (no ECR) = the changes applied without one"><span>Only ECR(s)</span>
+        <input data-testid="review-ref" value={ref} placeholder="optional, e.g. ECR0001, ECR0002 (default: every change)" onChange={(e) => setRef(e.target.value)} /></label>
       <label className="cs-f"><span>Title</span>
         <input data-testid="review-title" value={title} placeholder="optional, also names the folder" onChange={(e) => setTitle(e.target.value)} /></label>
       <label className="small"><input type="checkbox" checked={structure} onChange={(e) => setStructure(e.target.checked)} /> include the design structure
@@ -55,7 +57,9 @@ export function ReviewBox({ defaultTitle = "", onClose }: { defaultTitle?: strin
             {f.source.split(" + ").map((s) => <span key={s} className={`rv-tag ${s.startsWith("by") ? "rv-soc" : "rv-out"}`}>{s}</span>)}
             {f.diff !== "full" && <span className="muted"> · {f.diff}</span>}</li>))}</ul>
         {!!res.by_ref?.length && <div className="small" data-testid="review-by-ref">By ECR: {res.by_ref.map((g) => (
-          <span key={g.ref} style={{ marginRight: 8 }}><span className={`ecr-tag${g.ref.startsWith("(") || g.ref.startsWith("outside") ? " none" : ""}`} title={g.ref}>{refLabel(g.ref)}</span>
+          <span key={g.ref} style={{ marginRight: 8 }}><span className={`ecr-tag${g.ref.startsWith("(") || g.ref.startsWith("outside") ? " none" : ""}${onRecord ? " click" : ""}`}
+                  title={onRecord ? `${g.ref}: open its change record` : g.ref} data-testid={`review-ecr-${g.ref}`}
+                  onClick={onRecord ? () => onRecord(g.ref) : undefined}>{refLabel(g.ref)}</span>
             {" "}<span className="muted">{g.files.length} file(s)</span></span>))}</div>}
         {res.equivalence && <EquivTable modules={res.equivalence.modules} summary={res.equivalence.summary} />}
         <div><a data-testid="review-open" href={reviewPageUrl(res.folder)} target="_blank" rel="noreferrer">Open the report</a>
@@ -98,7 +102,7 @@ function EquivTable({ modules, summary }: { modules: EquivModule[]; summary: Equ
 }
 
 /** History > Check equivalence…: every module that changed since a build, in a scope (default the whole design). */
-export function EquivBox({ onClose, initialScope = "" }: { onClose?: () => void; initialScope?: string }) {
+export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () => void; initialScope?: string; bare?: boolean }) {
   const [snaps, setSnaps] = useState<SnapRow[]>([]);
   const [since, setSince] = useState("");
   const [scope, setScope] = useState(initialScope);
@@ -113,7 +117,7 @@ export function EquivBox({ onClose, initialScope = "" }: { onClose?: () => void;
   };
   return (
     <div className="review-box" data-testid="equiv-box">
-      <div className="xtable-title">Equivalence check {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>
+      {!bare && <div className="xtable-title">Equivalence check {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>}
       <div className="muted small">Each module whose RTL changed is compared before / now on its own, with its sub-instances as black boxes
         (SystemVerilog and VHDL; Yosys). Unchanged modules are not compared. Build &amp; Check first.</div>
       <label className="cs-f"><span>Scope</span>
@@ -133,6 +137,45 @@ export function EquivBox({ onClose, initialScope = "" }: { onClose?: () => void;
         {res.notes.map((n) => <div key={n} className="muted small">{n}</div>)}
         <div className="muted small">Result, Yosys scripts and logs: {res.folder} <button className="small" onClick={() => navigator.clipboard?.writeText(res.folder)}>copy path</button></div>
       </div>}
+    </div>
+  );
+}
+
+export type ReportTab = "record" | "review" | "equiv";
+const TABS: [ReportTab, string, string][] = [
+  ["record", "ECR record", "Why / who / when: every applied change by ECR number, kept for the whole project (HTML / CSV / YAML)"],
+  ["review", "Review report", "What changed: diffs, patch and before / after files since a build, also edits made outside SoC Builder (for DV / reviewers)"],
+  ["equiv", "Equivalence", "Does each changed module still behave the same? (formal, per module)"],
+];
+
+/** One place for the change reports: the ECR record (the register of applied changes), the review report (the diffs) and
+ *  the equivalence check, linked: an ECR of the record opens its review report, an ECR of a review opens its record. */
+export function ChangeReports({ initial = "record", onClose }: { initial?: ReportTab; onClose?: () => void }) {
+  const [tab, setTab] = useState<ReportTab>(initial);
+  const [filter, setFilter] = useState("");          // one or more ECRs, shared by the record and the review
+  const [all, setAll] = useState<string[]>([]);      // every ECR of the project (the chips)
+  useEffect(() => setTab(initial), [initial]);
+  useEffect(() => { api.ecrRecord().then((r) => setAll(r.by_ref.map((g) => g.ref))).catch(() => setAll([])); }, []);
+  const picked = filter.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const has = (r: string) => (r === "(no ECR)" ? /\(no ecr\)/i.test(filter) : picked.includes(r.toUpperCase()));
+  const toggle = (r: string) => {
+    const now = all.filter((x) => (x === r ? !has(x) : has(x)));
+    setFilter(now.join(", "));
+  };
+  return (
+    <div className="review-box" data-testid="reports">
+      <div className="xtable-title rep-tabs">Change reports
+        {TABS.map(([k, label, tip]) => <button key={k} className={`small rep-tab${tab === k ? " on" : ""}`} data-testid={`rep-tab-${k}`}
+                                               title={tip} onClick={() => setTab(k)}>{label}</button>)}
+        {onClose && <button className="small" style={{ marginLeft: "auto" }} data-testid="reports-close" onClick={onClose}>✕</button>}</div>
+      {tab !== "equiv" && <div className="rep-filter small" data-testid="rep-filter">
+        <label className="cs-f" title="Show only the changes of one or more ECRs, in the record and in the review report"><span>ECR filter</span>
+          <input data-testid="rep-filter-input" value={filter} placeholder="every change; or ECR0001, ECR0002 …" onChange={(e) => setFilter(e.target.value)} /></label>
+        {all.map((r) => <button key={r} className={`small ecr-chip${has(r) ? " on" : ""}`} data-testid={`rep-chip-${r}`} onClick={() => toggle(r)}>{refLabel(r)}</button>)}
+        {filter && <button className="small" data-testid="rep-filter-clear" onClick={() => setFilter("")}>all</button>}</div>}
+      {tab === "record" && <ChangeRecord bare filter={filter} onReview={(r) => { if (!has(r)) setFilter(r); setTab("review"); }} />}
+      {tab === "review" && <ReviewBox bare initialRef={filter} onRecord={(r) => { setFilter(r); setTab("record"); }} />}
+      {tab === "equiv" && <EquivBox bare />}
     </div>
   );
 }

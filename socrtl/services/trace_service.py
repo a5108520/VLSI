@@ -235,9 +235,27 @@ def amend(st: TraceSettings, record_dir: Path, refs: Any, reason: str | None) ->
 
 
 # ------------------------------------------------------------------------------------------ change record
-def change_record(changes_root: Path | None, st: TraceSettings | None = None, ref: str | None = None) -> dict[str, Any]:
+def ref_filter(ref: str | list[str] | None) -> tuple[set[str], bool]:
+    """A filter of one or more requests: ``"ECR0001, ECR0002"``, a list, and ``(no ECR)`` / ``none`` for the changes
+    without one. Returns (the request numbers, whether the changes without one are wanted)."""
+    text = ", ".join(ref) if isinstance(ref, (list, tuple)) else str(ref or "")
+    none = False
+    for tok in (NO_REF, "(none)", "no ecr", "none"):
+        if tok.lower() in text.lower():
+            none = True
+            i = text.lower().index(tok.lower())
+            text = text[:i] + " " + text[i + len(tok):]
+    return set(parse_refs(text)), none
+
+
+def matches(refs: list[str], want: set[str], none: bool) -> bool:
+    return bool(set(refs) & want) if refs else none
+
+
+def change_record(changes_root: Path | None, st: TraceSettings | None = None,
+                  ref: str | list[str] | None = None) -> dict[str, Any]:
     """Every applied / reverted change set (oldest first) with its request numbers, and a summary per request.
-    ``ref``: only the change sets of that request."""
+    ``ref``: only the change sets of those requests (``ref_filter``: one or more, ``(no ECR)`` = those without one)."""
     st = st or TraceSettings()
     rows: list[dict[str, Any]] = []
     if changes_root is not None and changes_root.is_dir():
@@ -271,9 +289,8 @@ def change_record(changes_root: Path | None, st: TraceSettings | None = None, re
     rows.sort(key=lambda r: (r["applied_at"], r["change_set"]))
     known = known_links(rows)
     if ref:
-        want = parse_refs(ref)
-        rows = [r for r in rows if set(r["refs"]) & set(want)] if want and want != [NO_REF.upper()] else \
-            [r for r in rows if not r["refs"]]
+        want, none = ref_filter(ref)
+        rows = [r for r in rows if matches(r["refs"], want, none)]
     by_ref: dict[str, dict[str, Any]] = {}
     for r in rows:
         for k in r["refs"] or [NO_REF]:
@@ -289,6 +306,7 @@ def change_record(changes_root: Path | None, st: TraceSettings | None = None, re
     refs = sorted(by_ref.values(), key=lambda g: (g["ref"] == NO_REF, g["ref"]))
     applied = [r for r in rows if r["state"] == "applied"]
     return {"settings": st.public(), "rows": rows, "by_ref": refs, "links": known,
+            **({"filter": ", ".join(ref) if isinstance(ref, (list, tuple)) else ref} if ref else {}),
             "counts": {"change_sets": len(applied), "reverted": len(rows) - len(applied),
                        "refs": len([g for g in refs if g["ref"] != NO_REF]),
                        "without_ref": len([r for r in applied if not r["refs"]])}}
@@ -323,7 +341,7 @@ def _local(iso: str) -> str:
 
 
 def write_record(rec: dict[str, Any], out_dir: Path, project: str = "") -> dict[str, str]:
-    """change-record.html / .csv / .yaml in ``out_dir`` (replaced)."""
+    """change-record.html / .csv / .yaml in ``out_dir`` (replaced); ``change-record_<filter>.*`` for a filtered one."""
     out_dir.mkdir(parents=True, exist_ok=True)
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -333,8 +351,12 @@ def write_record(rec: dict[str, Any], out_dir: Path, project: str = "") -> dict[
         w.writerow([r["change_set"], r["state"], r["applied_at"], r["reverted_at"], " ".join(r["refs"]), r["reason"],
                     r["by"], r["summary"], " ".join(r["files"]), "yes" if r["validated"] else "no", r["override"],
                     r["recipe"], "yes" if r["amended"] else ""])
-    paths = {"csv": out_dir / "change-record.csv", "yaml": out_dir / "change-record.yaml",
-             "html": out_dir / "change-record.html"}
+    # a filtered record (some ECRs) never replaces the whole one: change-record_ecr0001-ecr0002.*
+    stem = "change-record"
+    if rec.get("filter"):
+        import re as _re
+        stem += "_" + (_re.sub(r"[^a-z0-9]+", "-", str(rec["filter"]).lower()).strip("-")[:60] or "filtered")
+    paths = {"csv": out_dir / f"{stem}.csv", "yaml": out_dir / f"{stem}.yaml", "html": out_dir / f"{stem}.html"}
     paths["csv"].write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
     paths["yaml"].write_text("# SoC Builder change record: derived from the change sets (regenerated, do not edit)\n"
                              + yaml.safe_dump({"project": project, "created": datetime.now().isoformat(timespec="seconds"),
@@ -361,6 +383,7 @@ def _html(rec: dict[str, Any], project: str) -> str:
          ".noref{color:#b00;font-weight:600}.muted{color:#777}.rev{color:#888;text-decoration:line-through}",
          "code{font-size:12px}</style></head><body>",
          f"<h1>Change record{(' - ' + e(project)) if project else ''}</h1>",
+         *([f"<p><b>Only:</b> {e(str(rec['filter']))}</p>"] if rec.get("filter") else []),
          f"<p class='muted'>Derived from the change sets on {datetime.now().strftime('%Y-%m-%d %H:%M')}: "
          f"{c['change_sets']} applied change set(s), {c['reverted']} reverted, {c['refs']} request(s), "
          f"<span class='noref'>{c['without_ref']} without an ECR</span>. Edits made outside SoC Builder are not here "

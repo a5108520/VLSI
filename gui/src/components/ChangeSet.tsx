@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { EquivBox, ReviewBox } from "./ReviewReport";
-import { ChangeRecord, EcrAmend, EcrTags, useEcrSettings } from "./Ecr";
+import { ChangeReports, type ReportTab } from "./ReviewReport";
+import { EcrAmend, EcrTags, useEcrSettings } from "./Ecr";
 import { api } from "../api";
 import { PlanView, usePlan } from "./ConnectPanel";
 import { saveQueueAsRecipe } from "./Recipes";
@@ -140,20 +140,16 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   );
 }
 
-/* the History panel is re-mounted after every recompile (App epoch): the boxes the user opened stay open */
-const histOpen: Record<string, boolean> = {};
-function useSticky(key: string): [boolean, (f: (v: boolean) => boolean) => void] {
-  const [v, setV] = useState(!!histOpen[key]);
-  return [v, (f) => setV((cur) => { const n = f(cur); histOpen[key] = n; return n; })];
-}
+/* the History panel is re-mounted after every recompile (App epoch): the reports box the user opened stays open */
+let histReports: ReportTab | null = null;
 
 export function HistoryList({ onReverted }: { onReverted: () => void }) {
   const [h, setH] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [review, setReview] = useSticky("review");
-  const [equiv, setEquiv] = useSticky("equiv");
-  const [record, setRecord] = useSticky("record");
+  const [reports, setReportsState] = useState<ReportTab | null>(histReports);
+  const setReports = (t: ReportTab | null) => { histReports = t; setReportsState(t); };
+  const toggle = (t: ReportTab) => setReports(reports === t ? null : t);
   const ecrSet = useEcrSettings();
   const load = () => api.history().then(setH).catch(() => setH([]));
   useEffect(() => { load(); }, []);
@@ -165,18 +161,13 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
   return (
     <div data-testid="history">
       <div className="xtable-title" style={{ padding: "6px 10px", display: "flex", alignItems: "center" }}>Applied changes
-        <button className="small" style={{ marginLeft: "auto" }} data-testid="review-start"
-                title="Every change since the baseline build (by SoC Builder or outside it) as a report for DV / reviewers: HTML, patch, before/after files"
-                onClick={() => setReview((v) => !v)}>Review report…</button>
+        <button className="small" style={{ marginLeft: "auto" }} data-testid="ecr-record-start"
+                title="Change reports: the ECR record (why / who: every applied change by ECR), the review report (what changed: diffs for DV / reviewers) and the equivalence check, linked"
+                onClick={() => toggle("record")}>Change reports…</button>
         <button className="small" style={{ marginLeft: 6 }} data-testid="equiv-start"
                 title="Prove that each module whose RTL changed behaves the same as before (sub-instances as black boxes)"
-                onClick={() => setEquiv((v) => !v)}>Check equivalence…</button>
-        <button className="small" style={{ marginLeft: 6 }} data-testid="ecr-record-start"
-                title="Every applied change with its ECR number: a summary per ECR, the changes without one; written as HTML / CSV / YAML"
-                onClick={() => setRecord((v) => !v)}>Change record…</button></div>
-      {record && <ChangeRecord onClose={() => setRecord(() => false)} />}
-      {review && <ReviewBox onClose={() => setReview(() => false)} />}
-      {equiv && <EquivBox onClose={() => setEquiv(() => false)} />}
+                onClick={() => toggle("equiv")}>Check equivalence…</button></div>
+      {reports && <ChangeReports initial={reports} onClose={() => setReports(null)} />}
       {err && <div className="err">{err}</div>}
       {!h.length && <div className="empty">No change applied through the GUI yet.</div>}
       {h.map((x) => (

@@ -837,7 +837,7 @@ def review_cmd(
                                                "(faster on big designs).")] = False,
     equiv: Annotated[bool, typer.Option("--equiv", help="Also check the equivalence of the changed modules (like "
                                         "'socbuilder equiv') and put the result in the report.")] = False,
-    ref: Annotated[str | None, typer.Option("--ref", help="Only the changes of this ECR (e.g. ECR0001).")] = None,
+    ref: Annotated[str | None, typer.Option("--ref", help="Only the changes of these ECRs (e.g. ECR0001 or 'ECR0001,ECR0002'; '(no ECR)': those applied without one).")] = None,
     db: DbOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
@@ -895,7 +895,7 @@ app.add_typer(ecr_app, name="ecr")
 @ecr_app.callback()
 def ecr_cmd(
     ctx: typer.Context,
-    ref: Annotated[str | None, typer.Option("--ref", help="Only this request (e.g. ECR0001; '(no ECR)': the changes "
+    ref: Annotated[str | None, typer.Option("--ref", help="Only these requests (e.g. ECR0001 or 'ECR0001,ECR0002'; '(no ECR)': the changes "
                                             "without one).")] = None,
     write: Annotated[bool, typer.Option("--write", "-w", help="Also write reports/trace/change-record.html / .csv / "
                                         ".yaml.")] = False,

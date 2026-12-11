@@ -323,6 +323,20 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await expect(page.getByTestId("ecr-row-ECR0777")).toBeVisible();
   await page.getByTestId("ecr-write").click();
   await expect(page.getByTestId("ecr-written")).toContainText("change-record.html");
+  // filter by one or more ECRs: a chip toggles it in the filter, shared by the record and the review
+  await page.getByTestId("rep-chip-ECR0777").click();
+  await expect(page.getByTestId("rep-filter-input")).toHaveValue("ECR0777");
+  await expect(page.getByTestId("ecr-row-ECR0777")).toBeVisible();
+  await page.getByTestId("rep-filter-clear").click();
+  // linked: an ECR of the record opens the review report for only that ECR, and back
+  await page.getByTestId("ecr-review-ECR0777").click();
+  await expect(page.getByTestId("review-ref")).toHaveValue("ECR0777");
+  await page.getByTestId("rep-tab-record").click();
+  await expect(page.getByTestId("ecr-row-ECR0777")).toBeVisible();
+  // the toolbar's Equivalence button, next to Build & Check: the check in a dialog
+  await page.getByTestId("tb-equiv").click();
+  await expect(page.getByTestId("dlg-equiv").getByTestId("equiv-run")).toBeVisible();
+  await page.getByTestId("dlg-equiv-close").click();
   page.once("dialog", (d) => d.accept());
   await row.locator("[data-testid^=revert-]").click();
   await expect(page.locator("[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });

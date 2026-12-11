@@ -145,6 +145,10 @@ compiler:
   slang: {language_version: 1800-2017}   # SystemVerilog: 1364-2005, 1800-2017, 1800-2023
 ```
 
+`compiler.slang.timescale` (default `1ns/1ps`): the time scale of a design element without `` `timescale `` - what
+`-timescale=` gives VCS. Without it, a design that sets `` `timescale `` in only some files (e.g. generated packages)
+fails with *MissingTimeScale*. Time units do not change the structure; `none` keeps slang's check.
+
 Legacy VHDL written for commercial simulators often needs GHDL options, as `vcs` / `xrun` accept it by default:
 
 ```yaml

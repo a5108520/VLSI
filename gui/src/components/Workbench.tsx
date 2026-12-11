@@ -1,7 +1,8 @@
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, reportUrl, type EcrRecord, type PathsResult } from "../api";
-import { ChangeRecord, refLabel } from "./Ecr";
+import { refLabel } from "./Ecr";
+import { ChangeReports } from "./ReviewReport";
 import { sortFindings } from "../model";
 import type { CheckHelp, Finding, HierarchyRow, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
 import { Icon } from "./Icons";
@@ -165,9 +166,9 @@ export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, 
           nWarn && onShowSeverity ? () => onShowSeverity("warning") : undefined, "List the warnings in the Problems panel (bottom)")}
         {card("Compile", summary.compile_pass ? "PASS" : "FAIL", undefined, summary.compile_pass ? "good" : "bad")}
         {rec && card("Changes", rec.counts.change_sets, `${rec.counts.refs} ECR(s)` + (rec.counts.without_ref ? ` · ${rec.counts.without_ref} without ECR` : ""),
-          rec.counts.without_ref ? "warnc" : "", () => setShowRec((v) => !v), "Applied changes and their ECR numbers: the change record")}
+          rec.counts.without_ref ? "warnc" : "", () => setShowRec((v) => !v), "Applied changes and their ECR numbers: the change reports (ECR record, review report, equivalence)")}
       </div>
-      {showRec && <ChangeRecord onClose={() => setShowRec(false)} />}
+      {showRec && <ChangeReports onClose={() => setShowRec(false)} />}
       {err && <div className="err">{err}</div>}
       <div className="ov-split">
         <section>

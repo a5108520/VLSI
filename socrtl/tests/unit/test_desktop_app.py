@@ -26,10 +26,14 @@ def home(tmp_path, monkeypatch):
 
 
 def test_project_folders_are_per_project_and_local(home, tmp_path):
-    a = desktop.project_dir(home)
+    a = desktop.local_project_dir(home)
     other = tmp_path / "x" / "soc_v1" / "project.yaml"
-    assert a == desktop.project_dir(home) and a != desktop.project_dir(other)
+    assert a == desktop.local_project_dir(home) and a != desktop.local_project_dir(other)
     assert a.parent.parent == tmp_path / "home" and a.name.startswith("soc_v1-")
+    # the database lives next to the project: <folder>/db, or db/<stem> for another project file name
+    assert desktop.project_dir(home) == home.parent / "db" and (home.parent / "db").is_dir()
+    alt = home.parent / "alt.yaml"
+    assert desktop.project_dir(alt) == home.parent / "db" / "alt"
     assert desktop.last_project() is None
     desktop.remember(home)
     assert desktop.last_project() == home.resolve()
@@ -168,11 +172,47 @@ def test_app_open_shows_compile_progress_and_writes_a_log(home, tmp_path):
     assert not (desktop.project_dir(bad) / "design.db").exists()
 
     # an empty database (an interrupted compile) is compiled again on open, never opened empty
-    shutil.copytree(home.parent, tmp_path / "soc2", ignore=shutil.ignore_patterns("logs"))
+    shutil.copytree(home.parent, tmp_path / "soc2", ignore=shutil.ignore_patterns("logs", "db"))
     two = tmp_path / "soc2" / "project.yaml"
     dbf = desktop.project_dir(two) / "design.db"
-    dbf.parent.mkdir(parents=True)
+    dbf.parent.mkdir(parents=True, exist_ok=True)
     SnapshotStore(dbf).close()
     assert dbf.is_file() and desktop.needs_rebuild(dbf) is True
     r = c.post("/api/app/open", json={"project": str(two)})
     assert r.status_code == 200 and r.json()["compiled"] and c.get("/api/summary").json()["project"] == "soc_v1"
+
+
+def test_a_database_built_by_an_earlier_version_is_copied_next_to_the_project(home):
+    old = desktop.local_project_dir(home)
+    (old / "changes" / "cs1").mkdir(parents=True)
+    (old / "changes" / "cs1" / "plan.json").write_text("{}", encoding="utf-8")
+    (old / "design.db").write_bytes(b"db")
+    d = desktop.project_dir(home)
+    assert d == home.parent / "db" and (d / "design.db").read_bytes() == b"db"
+    assert (d / "changes" / "cs1" / "plan.json").is_file()
+    (d / "design.db").write_bytes(b"new")
+    desktop.project_dir(home)   # copied once: a database already there is never replaced
+    assert (d / "design.db").read_bytes() == b"new"
+
+
+def test_a_read_only_project_folder_falls_back_to_the_local_folder(home, monkeypatch):
+    monkeypatch.setattr(desktop, "_writable", lambda d: False)
+    assert desktop.project_dir(home) == desktop.local_project_dir(home)
+
+
+def test_the_idle_stop_waits_for_a_request_still_being_answered():
+    import threading
+    import time
+
+    stop = threading.Event()
+    th = threading.Thread(target=stop.wait, daemon=True)
+    th.start()
+    seen, busy = [time.time() - 10], [1]
+    t = threading.Thread(target=desktop.wait_idle, args=(th, seen, 0.5, 0.05), kwargs={"busy": busy}, daemon=True)
+    t.start()
+    time.sleep(0.4)
+    assert t.is_alive()          # a long request (a compile) in flight: not idle
+    busy[0] = 0
+    t.join(2)
+    assert not t.is_alive()      # answered and nothing since: idle
+    stop.set()

@@ -82,7 +82,7 @@ Edits are semantic operations (connect, add port, ...). Each one becomes a plan 
 - **Portable**: unzip `SoCBuilder-<version>-portable.zip` anywhere and double-click `SoC Builder.cmd`.
 - **Update**: run a newer Setup (projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder*.
 - The app opens in its own window (no tabs / address bar); the server behind it stops when the window closes.
-- Each project's database is kept in `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`. Keep databases on a local disk, not on a share.
+- Each project's database and outputs are kept next to its project.yaml, in `db/` (only a project folder that cannot be written uses `%LOCALAPPDATA%\SoCBuilder\projects\<name>-<hash>`). Add `db/` to your svn / git ignore list.
 - The log is `%LOCALAPPDATA%\SoCBuilder\logs\app.log`; a failure to open a project is also shown in a message box.
 - Designs on a Linux server can be read and edited through the SMB share (line endings are kept). The project must use relative paths or `$ENV` variables: absolute `/design03/...` paths do not resolve on Windows. The desktop app does not inherit a shell's variables: give defaults with `env:` in `project.yaml` (see the [project.yaml guide](help:project-yaml)).
 - Or work on the server directly: [Working on a remote Linux server](help:gui-remote).

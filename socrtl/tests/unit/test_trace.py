@@ -183,3 +183,26 @@ def test_an_ecr_is_shown_by_its_number_and_points_to_its_ticket(design, tmp_path
     # a recipe saved from these changes keeps the number with its link
     saved = c.post("/api/recipes", json={"name": "keep", "plan_ids": [p["plan_id"]]}).json()
     assert saved["steps"][0]["refs"] == [f"ECR0001={ticket}"]
+
+
+def test_filter_by_one_or_more_ecrs(design, tmp_path):
+    from socrtl.services.trace_service import matches, ref_filter
+
+    assert ref_filter("ECR0001, ecr0002") == ({"ECR0001", "ECR0002"}, False)
+    assert ref_filter(["ECR0001", "(no ECR)"]) == ({"ECR0001"}, True) and ref_filter("none") == (set(), True)
+    assert matches([], set(), True) and not matches(["ECR0003"], {"ECR0001"}, True)
+    root, db, c = env(design, tmp_path, "m", {"links": {}})
+    ids = []
+    for op, refs in ((CONNECT, "ECR0001"), (SIGNAL, "")):
+        p = c.post("/api/edit/plan", json={"operations": [op]}).json()
+        body = {"plan_id": p["plan_id"], "confirm": True, **({"refs": refs} if refs else {"reason": "probe"})}
+        assert c.post("/api/edit/apply", json=body).status_code == 200
+        c.post("/api/recompile", json={})
+        ids.append(p["plan_id"])
+    both = c.get("/api/ecr", params={"ref": "ECR0001, (no ECR)"}).json()
+    assert sorted(x["change_set"] for x in both["rows"]) == sorted(ids) and both["filter"] == "ECR0001, (no ECR)"
+    assert [x["change_set"] for x in c.get("/api/ecr", params={"ref": "ECR0001"}).json()["rows"]] == [ids[0]]
+    w = c.post("/api/ecr/report", json={"ref": "ECR0001"}).json()
+    assert w["files"]["html"].endswith("change-record_ecr0001.html")        # never replaces the whole record
+    rv = c.post("/api/review", json={"ref": "ECR0001, (no ECR)"}).json()
+    assert {x["ref"] for x in rv["by_ref"]} == {"ECR0001", "(no ECR)"}

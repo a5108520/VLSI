@@ -112,27 +112,31 @@ export function EcrAmend({ planId, refs, onDone }: { planId: string; refs: strin
 }
 
 /** The change record: per ECR the change sets and files, the changes without an ECR; written as HTML / CSV / YAML. */
-export function ChangeRecord({ onClose }: { onClose?: () => void }) {
+export function ChangeRecord({ onClose, onReview, bare, filter = "" }: {
+  onClose?: () => void; onReview?: (ref: string) => void; bare?: boolean; filter?: string }) {
   const [rec, setRec] = useState<EcrRecord | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [written, setWritten] = useState<Record<string, string> | null>(null);
-  useEffect(() => { api.ecrRecord().then(setRec).catch((e) => setErr(e.message)); }, []);
+  useEffect(() => { setErr(null); api.ecrRecord(filter.trim() || undefined).then(setRec).catch((e) => setErr(e.message)); }, [filter]);
   const s = rec?.settings ?? null;
-  return <div className="review-box" data-testid="ecr-record">
-    <div className="xtable-title">Change record (ECR) {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>
+  return <div className={bare ? "" : "review-box"} data-testid="ecr-record">
+    {!bare && <div className="xtable-title">Change record (ECR) {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>}
     {err && <div className="err">{err}</div>}
     {rec && <>
       <div className="small" data-testid="ecr-counts">{rec.counts.change_sets} applied change set(s) · {rec.counts.refs} ECR(s)
         {rec.counts.without_ref > 0 && <> · <span className="bad">{rec.counts.without_ref} without an ECR</span></>}
         {rec.counts.reverted > 0 && <> · {rec.counts.reverted} reverted</>}
         {!rec.settings.required && <span className="muted"> · an ECR is optional (project.yaml <code>trace: required: true</code> asks for one, or a reason)</span>}</div>
-      <table className="xtable small"><thead><tr><th>ECR</th><th>changes</th><th>files</th><th>by</th><th>last</th></tr></thead>
+      <table className="xtable small"><thead><tr><th>ECR</th><th>changes</th><th>files</th><th>by</th><th>last</th>{onReview && <th />}</tr></thead>
         <tbody>{rec.by_ref.map((g) => <tr key={g.ref} data-testid={`ecr-row-${g.ref}`}>
           <td>{g.ref === "(no ECR)" ? <span className="ecr-tag none">no ECR</span> : <EcrTags refs={[g.ref]} settings={s} urls={g.link ? { [g.ref]: g.link } : undefined} />}</td>
           <td>{g.applied}{g.reverted ? ` (+${g.reverted} reverted)` : ""}</td>
           <td title={g.files.join("\n")}>{g.files.slice(0, 3).map((f) => <div key={f}><code>{f}</code></div>)}{g.files.length > 3 && <div className="muted">+{g.files.length - 3} more</div>}</td>
-          <td>{g.by.join(", ")}</td><td>{(g.last || "").replace("T", " ").slice(0, 16)}</td></tr>)}</tbody></table>
-      <div className="xrow"><button className="small primary" data-testid="ecr-write" onClick={() => api.ecrReport().then((r) => setWritten(r.files)).catch((e) => setErr(e.message))}>
+          <td>{g.by.join(", ")}</td><td>{(g.last || "").replace("T", " ").slice(0, 16)}</td>
+          {onReview && <td><button className="small" data-testid={`ecr-review-${g.ref}`} onClick={() => onReview(g.ref)}
+                                   title={g.ref === "(no ECR)" ? "Review report of every change" : `Review report of only the changes for ${g.ref}: diffs, patch, before / after`}>Review…</button></td>}</tr>)}</tbody></table>
+      {filter.trim() && !rec.by_ref.length && <div className="muted small" data-testid="ecr-none">No applied change carries {filter}.</div>}
+      <div className="xrow"><button className="small primary" data-testid="ecr-write" onClick={() => api.ecrReport(filter.trim() || undefined).then((r) => setWritten(r.files)).catch((e) => setErr(e.message))}>
         Write change record (HTML / CSV / YAML)</button></div>
       {written && <div className="xnote ok small" data-testid="ecr-written">Written: <code>{written.html}</code>, <code>{written.csv}</code>, <code>{written.yaml}</code>
         <button className="small" onClick={() => navigator.clipboard?.writeText(written.html)}>copy path</button></div>}

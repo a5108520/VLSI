@@ -98,3 +98,20 @@ def test_subprocess_worker_compiles_vhdl(design, store):
     out = CompilationManager(store, isolation="subprocess").compile_project(
         load_project(design("vhdl_project") / "project.yaml"))
     assert out.model.compilation.status == SnapshotStatus.OK
+
+
+@pytest.mark.parametrize("ts, errors", [(None, 0), ("10ns/1ps", 0), ("none", 1)])
+def test_files_without_timescale_get_the_default_one(tmp_path, store, ts, errors):
+    """Some files set `timescale and others do not (generated packages): slang's MissingTimeScale, which VCS avoids with
+    -timescale=. A default time scale (1ns/1ps, or compiler.slang.timescale) is given; "none" keeps the check."""
+    (tmp_path / "a.sv").write_text("`timescale 1ns/1ps\nmodule a; b u_b(); endmodule\n", encoding="utf-8")
+    (tmp_path / "b.sv").write_text("`resetall\nmodule b; endmodule\n", encoding="utf-8")
+    comp = f"compiler: {{slang: {{timescale: '{ts}'}}}}\n" if ts else ""
+    (tmp_path / "project.yaml").write_text(
+        "schema_version: '1.0'\nproject: {name: t, top: a}\n" + comp +
+        "sources:\n  - {language: systemverilog, files: [a.sv, b.sv]}\n", encoding="utf-8")
+    out = CompilationManager(store).compile_project(load_project(tmp_path / "project.yaml"))
+    codes = [d.code for d in out.model.diagnostics if d.severity.value == "error"]
+    assert len([c for c in codes if "MissingTimeScale" in c]) == errors, codes
+    if not errors:
+        assert out.model.compilation.status == SnapshotStatus.OK

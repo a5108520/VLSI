@@ -211,6 +211,15 @@ class SlangFrontend(HdlFrontend):
         co = ast.CompilationOptions()
         co.topModules = [request.top]
         co.paramOverrides = [f"{k}={v}" for k, v in request.parameters.items()]
+        # the time scale of a design element without `timescale (what -timescale= gives VCS): without one, a design that
+        # sets `timescale in only some files fails with MissingTimeScale. Time units do not change the structure, so
+        # 1ns/1ps unless compiler.slang.timescale says otherwise ("none": keep slang's check)
+        ts = str(request.options.get("timescale") or "1ns/1ps").strip()
+        if ts.lower() != "none":
+            try:
+                co.defaultTimeScale = ps.TimeScale.fromString(ts)
+            except Exception as exc:
+                raise ValueError(f"compiler.slang.timescale {ts!r} is not a time scale like 1ns/1ps") from exc
 
         lv = request.options.get("language_version")
         if lv is not None:

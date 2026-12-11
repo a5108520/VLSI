@@ -3,6 +3,29 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.14
+
+**The database lives next to the project.** The app keeps `design.db` and its outputs (change sets, kept source
+copies) in `<project folder>/db/` (`db/<file name>/` for a project file not called project.yaml); only a folder that
+cannot be written falls back to `%LOCALAPPDATA%\SoCBuilder\projects`. A database an earlier version built there is
+copied to `db/` once, so the design is not compiled again.
+
+**Fixed: "Failed to fetch" after a long first compile.** When the window was handed to an already open SoC Builder
+window, the server stopped after 5 min without a *new* request, even while it was still compiling; it then quit as soon
+as the compile finished. A request being answered now counts as activity, and that idle stop is 30 min.
+
+**Fixed: MissingTimeScale.** Design elements without `` `timescale `` get 1ns/1ps (what `-timescale=` gives VCS), so a
+design that sets it in only some files (generated packages) compiles; `compiler.slang.timescale` sets another one,
+`none` keeps the check.
+
+**Equivalence in the toolbar**, next to *Build & Check* (also *Build > Equivalence check…*), in a dialog.
+
+**Change reports: one box, linked.** *Change reports…* (History, the overview's *Changes* tile) has three tabs: **ECR
+record** (why / who / when), **Review report** (what changed: the diffs) and **Equivalence**. **Review…** on an ECR row
+opens the review of only that ECR; an ECR in a review result opens its record. An **ECR filter** shared by the record and
+the review takes one or more ECRs (`ECR0001, ECR0002`, ECR chips to click, `(no ECR)`); `--ref` / `ref` take the same
+list in the CLI and REST; a filtered record is written as `change-record_<filter>.*`.
+
 ## 2026.12.13
 
 **Traceability: the ECR / RFQ number of every change.** Each apply (GUI, `socbuilder apply --ref ECR0001`, REST

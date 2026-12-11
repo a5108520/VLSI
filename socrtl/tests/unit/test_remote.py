@@ -173,7 +173,7 @@ def test_one_click_connect_starts_the_server_remotely_and_stops_it_on_close(desi
     r = _connect_local(t, loc, f)
     assert r["state"] == "open", r["message"]
     assert r["server"]["project"] == "soc_v1" and r["project"] == loc
-    assert (tmp_path / "server_home" / "projects").is_dir()                       # compiled on the "server"
+    assert (root / "db" / "design.db").is_file()                                  # compiled on the "server", next to its project
     assert t.close(r["id"])["state"] == "closed"
     for _ in range(40):
         try:

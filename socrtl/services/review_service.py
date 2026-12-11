@@ -806,14 +806,15 @@ def _known(review: Review) -> dict[str, str]:
 
 
 def only_ref(review: Review, ref: str) -> Review:
-    """Keep only the SoC Builder changes of ECR ``ref``: per file its segments of that ECR, the file's before / after
-    = before the first / after the last of them (a note when changes of other requests lie between)."""
-    from socrtl.services.trace_service import parse_refs
+    """Keep only the SoC Builder changes of the ECR(s) ``ref`` (one or more: ``ECR0001, ECR0002``; ``(no ECR)`` = those
+    applied without one): per file its segments of them, the file's before / after = before the first / after the last
+    of them (a note when changes of other requests lie between)."""
+    from socrtl.services.trace_service import matches, ref_filter
 
-    want = set(parse_refs(ref))
+    want, none = ref_filter(ref)
     keep: list[FileChange] = []
     for fc in review.files:
-        idx = [i for i, s in enumerate(fc.segments) if s.by == "socbuilder" and want & set(s.refs)]
+        idx = [i for i, s in enumerate(fc.segments) if s.by == "socbuilder" and matches(list(s.refs), want, none)]
         if not idx:
             continue
         segs = [fc.segments[i] for i in idx]
