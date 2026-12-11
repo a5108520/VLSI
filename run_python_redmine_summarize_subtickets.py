@@ -3024,6 +3024,22 @@ def extract_multiline_field(description, field_name, regex_pattern=None):
     
     return "\n".join(items)
 
+def _tag_value_rx(tag):
+    """Regex of the value of [tag]: ON ITS LINE only: it stops at the end of the line or at the next [other_tag]: of the same line (an empty value never takes
+    the next line, e.g. [CT_status]: followed by [VER_PIC]: ...)."""
+    return r'\[%s\][ \t]*:*[ \t]*((?:(?!\[[A-Za-z0-9_]+\][ \t]*:)[^\n\r])*)' % re.escape(tag)
+
+
+def _set_tag_value(desc, tag, value):
+    """desc with the value of the first [tag]: replaced by value (the whole old value of that line, never the next line). A [tag]: that an older version of the
+    script glued to the end of the line (e.g. '[CT_status]: DoneDoneDone[VER_PIC]: x') is put back on its own line, so the description is repaired too."""
+    rx = re.compile(_tag_value_rx(tag))
+    def rep(m):
+        glued = m.end() < len(desc) and desc[m.end()] == '['        # the value ended at the next [tag]: of the same line
+        return '[%s]: %s%s' % (tag, value, '\n' if glued else '')
+    return rx.sub(rep, desc, count=1)
+
+
 # get tickets information and write back to excel for Project specifically
 def get_ticket_to_excelPrj(issue_id, row, col):
     global srow, scol, status_file_is_updated
@@ -3094,20 +3110,21 @@ def get_ticket_to_excelPrj(issue_id, row, col):
     UT_number_of_item = extract_multiline_field(subdescription, 'UT_number_of_item')
     ver_pic = extract_multiline_field(subdescription, 'VER_PIC')
     map2ts_number = extract_multiline_field(subdescription, 'Map2TS_number')
-    UT_status = extract_multiline_field(subdescription, 'UT_status')
+    UT_status = extract_multiline_field(subdescription, 'UT_status', _tag_value_rx('UT_status'))
     if UT_item_name and UT_vms:
         UT_status_tmp = get_vms_status(UT_vms,UT_item_name)
         if UT_status_tmp and UT_status_tmp != UT_status:
-            subdescription = re.sub(rf"\[UT_status\]\s*:\s*{re.escape(UT_status)}", f"[UT_status]: {UT_status_tmp}", subdescription)
+            subdescription = _set_tag_value(subdescription, 'UT_status', UT_status_tmp)
             UT_status = UT_status_tmp
     CT_item_name = extract_multiline_field(subdescription, 'CT_item_name')
     CT_number_of_item = extract_multiline_field(subdescription, 'CT_number_of_item')
     CT_vms = extract_multiline_field(subdescription, 'CT_vms', r'\[CT_vms\]\s*\:*\s*(http.*|\/.*)$')
-    CT_status = extract_multiline_field(subdescription, 'CT_status')
+    CT_status = extract_multiline_field(subdescription, 'CT_status', _tag_value_rx('CT_status'))
     if CT_item_name and CT_vms:
         CT_status_tmp = get_vms_status(CT_vms,CT_item_name)
         if CT_status_tmp and CT_status_tmp != CT_status:
-            subdescription = re.sub(rf"\[CT_status\]\s*:\s*{re.escape(CT_status)}", f"[CT_status]: {CT_status_tmp}", subdescription)
+            subdescription = _set_tag_value(subdescription, 'CT_status', CT_status_tmp)
+            CT_status = CT_status_tmp
     # Update ticket description:
     if subissue.description != subdescription:
         subissue.description = subdescription
@@ -8061,7 +8078,7 @@ def ds3_write_changes_page(entries, specs, stats):
     wk_ago = (today - timedelta(days=7)).isoformat()
     n7 = sum(1 for e in entries if e['d'] >= wk_ago)
     CH = {'pie': [{'c': k, 'v': cnt[k], 'fill': int(colors[k][1:], 16)} for k in kinds if cnt[k]], 'weeks': [weeks[k] for k in wk_keys], 'spec': sorted(by_spec.values(), key=lambda h: (-sum(h[x] for x in kinds), h['h'])),
-          'cats': [[k, colors[k]] for k in kinds]}
+          'cats': [[k, colors[k]] for k in kinds], 'wks': [[k, weeks[k]['w']] for k in wk_keys]}      # wks: [monday, 'W12'] of the last 12 weeks (charts of the page)
     n_tk = sum(1 for tl in tl_of if tl)
     n_od = len({str(t['tid']) for tl in tl_of for t in tl if (st_of.get(str(t['tid'])) or {}).get('overdue')})
     n_need = sum(1 for n, it in enumerate(ITEMS) if it['ik'] != 'chap' and not tl_of[n] and it['ch'][0]['k'] != 'Removed')
@@ -8455,46 +8472,92 @@ function tkInit(){
       tkPost({action:'unlink',tid:tid},function(j){return 'Ticket #'+esc(j.removed)+' is no longer linked to this item'})}});
   tkReload();
 }
-function stack(root,id,data,cat,cats,rot){
-  var ch=root.container.children.push(am5xy.XYChart.new(root,{layout:root.verticalLayout,panX:false,panY:false,wheelX:'none',wheelY:'none'}));
-  var xa=ch.xAxes.push(am5xy.CategoryAxis.new(root,{categoryField:cat,renderer:am5xy.AxisRendererX.new(root,{minGridDistance:18})}));
-  xa.get('renderer').labels.template.setAll({rotation:rot,centerY:am5.p50,centerX:am5.p100,fontSize:11});xa.get('renderer').grid.template.set('visible',false);
-  var ya=ch.yAxes.push(am5xy.ValueAxis.new(root,{renderer:am5xy.AxisRendererY.new(root,{}),min:0}));xa.data.setAll(data);
-  cats.forEach(function(k){var s=ch.series.push(am5xy.ColumnSeries.new(root,{name:k[0],xAxis:xa,yAxis:ya,valueYField:k[0],categoryXField:cat,stacked:true,fill:am5.color(k[1]),stroke:am5.color(k[1])}));
-    s.columns.template.setAll({tooltipText:'{name} - {categoryX}: {valueY}',width:am5.percent(72)});s.data.setAll(data)});
-  ch.set('cursor',am5xy.XYCursor.new(root,{}));var lg=ch.children.push(am5.Legend.new(root,{centerX:am5.p50,x:am5.p50}));lg.data.setAll(ch.series.values);
-  return ch;
-}
-/* ---- chart "Tickets of the requirements": per specification, the tickets of its requirements by state + the requirements without ticket; click = filter the table ---- */
-var TKCAT=[['Open','#3b82f6'],['Overdue','#e11d48'],['Closed','#10b981'],['Ended','#94a3b8'],['Status unknown','#cbd5e1'],['No ticket','#f59e0b']],TKF='',TKRT=null,TKON=false;
+/* ---- charts in the look of the main dashboard (navy hero, rounded cards, navy / blue / teal palette); changes AND tickets in the same charts (two bars per week /
+   per specification: left = the changes by kind, right = the tickets by state). Built from ITEMS / TK / ST, so they follow the live statuses of the server. ---- */
+var KCOL=[['Added','#16256b'],['Updated','#2f6fdc'],['Moved','#26b5cf'],['Removed','#8b5cf6']];
+var TKCAT=[['Open','#7cc4f5'],['Overdue','#ef5b6b'],['Closed','#22b07d'],['Ended','#94a3b8'],['Status unknown','#cbd5e1'],['No ticket','#f5a524']],TKF='',TKON=false,RTS=[];
+function tkCat1(tid){var i=tkSI(tid);return !i?'Status unknown':i.overdue?'Overdue':i.state==='closed'?'Closed':i.state==='ended'?'Ended':'Open'}
 function tkCats(it){if(it.ik==='chap')return [];var tks=tkTks(it);      /* chapters: none; a removed requirement without ticket needs none */
   if(!tks.length)return it.ch[0].k==='Removed'?[]:['No ticket'];
-  return tks.map(function(l){var i=tkSI(l.tid);return !i?'Status unknown':i.overdue?'Overdue':i.state==='closed'?'Closed':i.state==='ended'?'Ended':'Open'})}
-function tkChart(){var e=document.getElementById('tkch');if(!e||!window.am5||!window.am5xy)return;TKON=true;
-  var by={};ITEMS.forEach(function(it){tkCats(it).forEach(function(c){var h=by[it.spec]||(by[it.spec]={h:it.spec});h[c]=(h[c]||0)+1})});
-  var data=Object.keys(by).sort().map(function(k){var h=by[k];TKCAT.forEach(function(c){h[c[0]]=h[c[0]]||0});return h});
-  if(TKRT){TKRT.dispose();TKRT=null}
-  if(!data.length){e.innerHTML='<div class="nochart">No requirement has a ticket or needs one.</div>';return}
-  e.innerHTML='';var r=am5.Root.new('tkch');if(r._logo)r._logo.dispose();r.setThemes([am5themes_Animated.new(r)]);TKRT=r;
-  var used=TKCAT.filter(function(c){return data.some(function(h){return h[c[0]]})});
-  var ch=stack(r,'tkch',data,'h',used,data.length>4?-30:0);
-  ch.series.each(function(s){s.columns.template.set('cursorOverStyle','pointer');s.columns.template.events.on('click',function(ev){tkFilt(ev.target.dataItem.dataContext.h,s.get('name'))})})}
-function tkFl(){var l=document.getElementById('tkfl');if(l)l.innerHTML=TKF?'filter: <b>'+esc(TKF)+'</b> <a href="#" id="tkfx">&times; clear</a>':'(click a bar part to filter the table)'}
-function tkFilt(h,c){TKF=c||'';tkFl();if(HS>=0){SEL[HS]={v:{},n:0};if(h)SEL[HS].v[h]=1;msApply(HS)}else DT.draw();
+  return tks.map(function(l){return tkCat1(l.tid)})}
+function amRoot(id){var r=am5.Root.new(id);if(r._logo)r._logo.dispose();var t=am5.Theme.new(r);
+  t.rule('Label').setAll({fill:am5.color(0x6b7794),fontSize:11});t.rule('Grid').setAll({stroke:am5.color(0xdbe3f1),strokeOpacity:1});
+  r.setThemes([am5themes_Animated.new(r),t]);RTS.push(r);return r}
+function noCh(id,t){var e=document.getElementById(id);if(e)e.innerHTML='<div class="nochart">'+esc(t)+'</div>'}
+/* two bars per category: g1 = the changes stacked by kind, g2 = the tickets stacked by state; g = [[field, name, colour], ...] */
+function dual(id,data,cat,g1,g2,rot,click){
+  var r=amRoot(id),ch=r.container.children.push(am5xy.XYChart.new(r,{layout:r.verticalLayout,panX:false,panY:false,wheelX:'none',wheelY:'none',paddingLeft:0}));
+  var xr=am5xy.AxisRendererX.new(r,{minGridDistance:18,cellStartLocation:0.14,cellEndLocation:0.86});
+  var xa=ch.xAxes.push(am5xy.CategoryAxis.new(r,{categoryField:cat,renderer:xr}));xr.grid.template.set('visible',false);
+  if(rot)xr.labels.template.setAll({rotation:rot,centerY:am5.p50,centerX:am5.p100});
+  var ya=ch.yAxes.push(am5xy.ValueAxis.new(r,{renderer:am5xy.AxisRendererY.new(r,{}),min:0,maxPrecision:0}));xa.data.setAll(data);
+  [g1,g2].forEach(function(g,gi){g.forEach(function(k,j){
+    var s=ch.series.push(am5xy.ColumnSeries.new(r,{name:(gi?'Tickets: ':'Changes: ')+k[1],xAxis:xa,yAxis:ya,valueYField:k[0],categoryXField:cat,stacked:j>0,fill:am5.color(k[2]),stroke:am5.color(k[2])}));
+    s.columns.template.setAll({tooltipText:'{name} - {categoryX}: {valueY}',width:am5.percent(92),strokeOpacity:0,cornerRadiusTL:j===g.length-1?6:0,cornerRadiusTR:j===g.length-1?6:0});
+    if(click){s.columns.template.set('cursorOverStyle','pointer');s.columns.template.events.on('click',function(e){click(gi,k,e.target.dataItem.dataContext)})}
+    s.data.setAll(data)})});
+  var lg=ch.children.push(am5.Legend.new(r,{centerX:am5.p50,x:am5.p50,marginTop:8}));lg.markers.template.setAll({width:11,height:11});
+  lg.markerRectangles.template.setAll({cornerRadiusTL:6,cornerRadiusTR:6,cornerRadiusBL:6,cornerRadiusBR:6});lg.labels.template.setAll({fontSize:11,fontWeight:'600',fill:am5.color(0x2c3860)});
+  lg.data.setAll(ch.series.values);return ch}
+/* donut in the look of "Tickets by status" of the main page: rows = [[name, value, colour]] */
+function donut(id,rows,center,sub,click){rows=rows.filter(function(x){return x[1]});if(!rows.length){noCh(id,'Nothing to show yet.');return}
+  var r=amRoot(id),pie=r.container.children.push(am5percent.PieChart.new(r,{innerRadius:am5.percent(64),layout:r.horizontalLayout}));
+  var ps=pie.series.push(am5percent.PieSeries.new(r,{valueField:'v',categoryField:'c',fillField:'f',alignLabels:false}));
+  ps.slices.template.setAll({strokeWidth:3,stroke:am5.color(0xf6f8fd),cornerRadius:4,tooltipText:'{category}: {value} ({valuePercentTotal.formatNumber("0")}%)'});
+  ps.labels.template.set('forceHidden',true);ps.ticks.template.set('forceHidden',true);
+  if(click){ps.slices.template.set('cursorOverStyle','pointer');ps.slices.template.events.on('click',function(e){click(e.target.dataItem.dataContext.c)})}
+  ps.data.setAll(rows.map(function(x){return {c:x[0],v:x[1],f:am5.color(x[2])}}));
+  pie.seriesContainer.children.push(am5.Label.new(r,{text:String(center),fontSize:26,fontWeight:'800',fill:am5.color(0x101a3d),centerX:am5.p50,centerY:am5.p50,dy:-8}));
+  pie.seriesContainer.children.push(am5.Label.new(r,{text:sub,fontSize:11,fill:am5.color(0x7b88a6),centerX:am5.p50,centerY:am5.p50,dy:16}));
+  var lg=pie.children.push(am5.Legend.new(r,{centerY:am5.p50,y:am5.p50,layout:r.verticalLayout,marginLeft:10}));lg.markers.template.setAll({width:11,height:11});
+  lg.markerRectangles.template.setAll({cornerRadiusTL:6,cornerRadiusTR:6,cornerRadiusBL:6,cornerRadiusBR:6});
+  lg.labels.template.setAll({fontSize:12,fontWeight:'600',fill:am5.color(0x2c3860)});lg.valueLabels.template.setAll({fontSize:12,fill:am5.color(0x6b7794)});lg.data.setAll(ps.dataItems)}
+function wkOf(d){d=String(d||'').slice(0,10);if(!d)return -1;for(var i=CH.wks.length-1;i>=0;i--)if(d>=CH.wks[i][0])return i;return -1}
+function chData(){      /* every number of the charts, from the items / their changes / their tickets */
+  var W=CH.wks.map(function(w){return {w:w[1]}}),S={},K={},T={},seen={},req=0,withTk=0,pend=0,od={},nCh=0;
+  ITEMS.forEach(function(it){var sp=S[it.spec]||(S[it.spec]={h:it.spec,req:0,tk:0}),tks=tkTks(it),cats=tkCats(it);
+    it.ch.forEach(function(c){nCh++;K[c.k]=(K[c.k]||0)+1;sp['c_'+c.k]=(sp['c_'+c.k]||0)+1;var w=wkOf(c.d);if(w>=0)W[w]['c_'+c.k]=(W[w]['c_'+c.k]||0)+1});
+    cats.forEach(function(c){sp['t_'+c]=(sp['t_'+c]||0)+1;T[c]=(T[c]||0)+1});
+    if(it.ik!=='chap'){if(tks.length||it.ch[0].k!=='Removed'){req++;sp.req++;if(tks.length){withTk++;sp.tk++}}pend+=tkPending(it,tks).length}
+    tks.forEach(function(l){var k=String(l.tid);if(tkCat1(k)==='Overdue')od[k]=1;var d=String(l.at||'').slice(0,10);if(d&&(!seen[k]||d<seen[k]))seen[k]=d})});
+  Object.keys(seen).forEach(function(k){var w=wkOf(seen[k]);if(w>=0){var c='t_'+tkCat1(k);W[w][c]=(W[w][c]||0)+1}});      /* a ticket counts in the week it was linked / created, in its state now */
+  var specs=Object.keys(S).sort().map(function(k){return S[k]});
+  [W,specs].forEach(function(a){a.forEach(function(h){KCOL.forEach(function(c){h['c_'+c[0]]=h['c_'+c[0]]||0});TKCAT.forEach(function(c){h['t_'+c[0]]=h['t_'+c[0]]||0})})});
+  return {W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:ITEMS.length}}
+function used(rows,pfx,cats){return cats.filter(function(c){return rows.some(function(h){return h[pfx+c[0]]})}).map(function(c){return [pfx+c[0],c[0],c[1]]})}
+function heroHtml(d){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;
+  document.getElementById('h3Req').textContent=d.req.toLocaleString('en-US');
+  document.getElementById('h3Sub').textContent='requirements with a change, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items)';
+  document.getElementById('h3Pct').textContent=p+'%';
+  document.getElementById('h3Gauge').innerHTML='<circle cx="43" cy="43" r="'+R+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+R+'" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p/100)+' '+C+'" transform="rotate(-90 43 43)"/>';
+  document.getElementById('h3Tk').textContent=d.withTk+' with a ticket';
+  document.getElementById('h3Pend').textContent=d.pend+' change'+(d.pend===1?'':'s')+' in no ticket';
+  document.getElementById('h3Od').textContent=d.od+' overdue'}
+function specList(d){var gc=['#3d7bea','#26b5cf','#8b5cf6','#f59e0b','#22b07d','#ef5b6b'],e=document.getElementById('spList');if(!e)return;
+  var tc=0,tt=0;e.innerHTML=d.S.length?d.S.map(function(s,i){tc+=s.tk;tt+=s.req;var p=s.req?Math.round(100*s.tk/s.req):0;
+    return '<div class="ov-goal" data-h="'+esc(s.h)+'" style="cursor:pointer" title="Click: show this specification in the table"><div class="ic" style="background:'+gc[i%gc.length]+'">'+esc(String(s.h).charAt(0))+'</div><div class="nm">'+esc(s.h)+'<span>'+s.tk+' / '+s.req+'</span></div><div class="pc">'+p+'%</div><div class="track"><i style="width:'+p+'%"></i></div></div>'}).join('')
+    :'<div style="color:#6b7794;font-size:.85rem">No specification yet.</div>';
+  document.getElementById('spSum').textContent=tt?tc+' / '+tt+'  '+Math.round(100*tc/tt)+'%':''}
+function fSpec(h){if(HS<0)return;SEL[HS]={v:{},n:0};if(h)SEL[HS].v[h]=1;msApply(HS)}
+function tkFl(){var l=document.getElementById('tkfl');if(l)l.innerHTML=TKF?'ticket filter: <b>'+esc(TKF)+'</b> <a href="#" id="tkfx">&times; clear</a>':''}
+function tkFilt(h,c){TKF=c||'';tkFl();if(HS>=0&&h!==null)fSpec(h);else DT.draw();
   window.scrollTo({top:document.getElementById('chg').getBoundingClientRect().top+window.pageYOffset-60,behavior:'smooth'})}
+function chClick(gi,k,row){var h=row.h!==undefined?row.h:null;      /* per specification: also that specification; per week: the kind / state only */
+  if(gi)tkFilt(h,k[1]);else{TKF='';tkFl();if(h!==null)fSpec(h);setKind(k[1])}}
+function tkChart(){if(!window.am5||!window.am5percent||!window.am5xy)return;TKON=true;
+  RTS.forEach(function(r){r.dispose()});RTS=[];
+  var d=chData();heroHtml(d);specList(d);
+  var g1=used(d.W,'c_',KCOL),g2=used(d.W,'t_',TKCAT.filter(function(c){return c[0]!=='No ticket'}));
+  if(g1.length||g2.length)dual('wk',d.W,'w',g1,g2,0,chClick);else noCh('wk','No change and no ticket in the last 12 weeks.');
+  donut('pie',KCOL.map(function(c){return [c[0],d.K[c[0]]||0,c[1]]}),d.nCh,'changes',function(c){TKF='';tkFl();setKind(c)});
+  donut('tkd',TKCAT.map(function(c){return [c[0],d.T[c[0]]||0,c[1]]}),d.req,'requirements',function(c){tkFilt(null,c)});
+  var s1=used(d.S,'c_',KCOL),s2=used(d.S,'t_',TKCAT);
+  if(d.S.length)dual('sp',d.S,'h',s1,s2,d.S.length>4?-30:0,chClick);else noCh('sp','No specification yet.')}
 function initCharts(){
-  if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkch'].forEach(function(p){var e=document.getElementById(p);if(e)e.innerHTML='<div class="nochart">amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.</div>'});return}
-  var col=function(n){return am5.color(n)};
-  var r1=am5.Root.new('pie');if(r1._logo)r1._logo.dispose();r1.setThemes([am5themes_Animated.new(r1)]);
-  var pie=r1.container.children.push(am5percent.PieChart.new(r1,{innerRadius:am5.percent(58),layout:r1.verticalLayout}));
-  var ps=pie.series.push(am5percent.PieSeries.new(r1,{valueField:'v',categoryField:'c',fillField:'fill',alignLabels:false}));
-  ps.slices.template.setAll({strokeWidth:2,stroke:col(0xffffff),cursorOverStyle:'pointer',tooltipText:'{category}: {value}'});
-  ps.labels.template.setAll({text:'{category}',fontSize:11,radius:6});ps.ticks.template.set('visible',false);ps.labels.template.adapters.add('forceHidden',function(v,t){var d=t.dataItem;return !!(d&&d.get('valuePercentTotal')<5)});
-  ps.slices.template.events.on('click',function(e){setKind(e.target.dataItem.dataContext.c)});
-  CH.pie.forEach(function(p){if(typeof p.fill==='number')p.fill=col(p.fill)});ps.data.setAll(CH.pie);var lg1=pie.children.push(am5.Legend.new(r1,{centerX:am5.p50,x:am5.p50,marginTop:6}));lg1.labels.template.setAll({fontSize:11});lg1.data.setAll(ps.dataItems);
-  var r2=am5.Root.new('wk');if(r2._logo)r2._logo.dispose();r2.setThemes([am5themes_Animated.new(r2)]);stack(r2,'wk',CH.weeks,'w',CH.cats,0);
-  var r3=am5.Root.new('sp');if(r3._logo)r3._logo.dispose();r3.setThemes([am5themes_Animated.new(r3)]);stack(r3,'sp',CH.spec,'h',CH.cats,-30);
+  if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkd'].forEach(function(p){noCh(p,'amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.')});return}
   tkChart();
+  var sl=document.getElementById('spList');if(sl)sl.addEventListener('click',function(e){var g=e.target.closest('.ov-goal');if(!g)return;TKF='';tkFl();fSpec(g.getAttribute('data-h'));
+    window.scrollTo({top:document.getElementById('chg').getBoundingClientRect().top+window.pageYOffset-60,behavior:'smooth'})});
 }
 if(window.jQuery&&jQuery.fn&&jQuery.fn.dataTable)initTable();
 if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('load',initCharts);
@@ -8522,12 +8585,18 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement adds a note to its open and closed tickets and sets the closed ones to Feedback (at the run of the script; ended tickets are not touched). '
             'Status: blue = open (red = open and past its due date: overdue), green = closed, grey = ended (Aborted / Stopped / Suspended: never overdue, never reopened); '
             'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
-            '<div class="charts"><div class="chart-card"><h3>Kind of change <small>(click a slice to filter)</small></h3><div class="chart" id="pie"></div></div>'
-            '<div class="chart-card"><h3>Changes per week</h3><div class="chart" id="wk"></div></div>'
-            '<div class="chart-card"><h3>Changes per specification</h3><div class="chart" id="sp"></div></div></div>'
-            '<div class="chart-card" style="margin:0 0 12px"><h3>Tickets of the requirements, per specification <small id="tkfl"></small></h3>'
-            '<div class="meta" style="margin:0 0 4px">each ticket of a requirement by its state (overdue = open and past its due date; ended = aborted / stopped / suspended ...), '
-            'plus the requirements that have no ticket; a ticket linked to two requirements counts twice; chapters are not counted</div><div class="chart" id="tkch"></div></div>'
+            # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
+            '<section class="ov"><div class="ov-grid">'
+            '<div class="ov-hero"><div><div class="lbl">Requirements changed</div><div class="big" id="h3Req">-</div><div class="lbl" id="h3Sub"></div></div>'
+            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">have a ticket</div></div></div>'
+            '<div class="foot"><span><b id="h3Tk"></b></span><span><span id="h3Pend" style="color:#ffd48a"></span> &nbsp; <span class="neg" id="h3Od"></span></span></div></div>'
+            '<div class="ov-card w8"><h3>Changes and tickets per week <small>last 12 weeks &middot; left bar = changes by kind, right bar = tickets linked / created that week, by their state now</small></h3><div id="wk" style="height:270px"></div></div>'
+            '<div class="ov-card"><h3>Kind of change <small>click = filter</small></h3><div id="pie" style="height:220px"></div></div>'
+            '<div class="ov-card"><h3>Tickets by state <small>click = filter</small></h3><div id="tkd" style="height:220px"></div></div>'
+            '<div class="ov-card"><h3>Requirements with a ticket <small id="spSum"></small></h3><div id="spList" class="ov-scroll" style="max-height:230px"></div></div>'
+            '<div class="ov-card wide"><h3>Changes and tickets per specification <small><span id="tkfl"></span> left bar = changes by kind, right bar = the tickets of the requirements by state + the requirements with no ticket; click = filter the table</small></h3>'
+            '<div id="sp" style="height:330px"></div></div>'
+            '</div></section>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
             '<div id="msg"><input class="mss" placeholder="Search values..."><div class="msa"><a href="#" class="msall">Select all</a><a href="#" class="msnone">Clear</a></div><div class="msl"></div><div class="msfoot" style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button type="button" class="mscn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 12px;font-weight:700;cursor:pointer">Cancel</button><button type="button" class="msok" style="border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;padding:4px 14px;font-weight:700;cursor:pointer">OK</button></div></div>'
             '<div id="tkp" aria-hidden="true"><div id="tkph"><h3 id="tkpt"></h3><a id="tkpl" href="#" target="_blank">Open in Redmine &#8599;</a><button type="button" id="tkpx" title="Close (Esc)">&times;</button></div><div id="tkpb"></div></div>'
