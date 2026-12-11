@@ -82,6 +82,10 @@ textarea.note{width:100%;min-height:70px;border:1.5px solid #d5ddec;border-radiu
 .cmp td.diff{background:#fff7ed}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;z-index:2000;font-size:.85rem;display:none;max-width:80vw;white-space:pre-wrap}
 a{color:var(--blue)}
+.wch{display:inline-block;margin-left:4px;padding:0 6px;border-radius:8px;font-size:.66rem;font-weight:800;letter-spacing:.02em;vertical-align:middle;white-space:nowrap}
+.wch-red{background:#fde2e5;color:#c0263a}.wch-blue{background:#e3edfd;color:#2f6fdc}.wch-teal{background:#dcf5f9;color:#0e7f93}
+.wlog{border-left:3px solid #cbd5e1;padding:3px 0 3px 8px;margin:4px 0;font-size:.8rem}.wlog.content{border-color:#f5a524}.wlog.new,.wlog.back{border-color:#26b5cf}.wlog.evidence{border-color:#2f6fdc}.wlog.bad{border-color:#ef5b6b;background:#fff5f6}
+.wlog .w{color:#7b88a6;font-size:.72rem}
 </style>
 </head>
 <body>
@@ -155,9 +159,26 @@ const pColor = p => p >= 100 ? 'linear-gradient(90deg,#22b07d,#7fe0b6)' : p >= 8
 const bar = p => '<div class="track"><i style="width:' + Math.max(2, Math.min(100, p)) + '%;background:' + pColor(p) + '"></i></div>';
 function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._h); e._h = setTimeout(() => e.style.display = 'none', ms || 4500); }
 const inRow = n => !ROWF || IPS[n].some(x => x.row === ROWF);        // #row=<Name of the sheet row>: only the IPs of that row (the link of its Summary line)
-const newest = () => NAMES.filter(inRow).map(n => IPS[n][0]);
+const rowTop = n => (ROWF && IPS[n].find(x => x.row === ROWF)) || IPS[n][0];   // newest version of the IP among the versions of the selected Name (an IP split across Names counts in each)
+const newest = () => NAMES.filter(inRow).map(rowTop);
 const fmtD = s => String(s || '').slice(0, 16);
 const issTxt = v => v.issues.open ? v.issues.open + ' open' + (v.issues.blocking ? ' (' + v.issues.blocking + ' blocking)' : '') : 'None';
+// ---- manifest monitor (ip_dev.watch): v.watch = {first, new, log: [{d, kind: new | content | evidence | back, what: [...], state}]} ----
+const wlog = v => (v.watch && v.watch.log) || [];
+const lastAct = (v, a) => (v.history || []).filter(h => h.act === a).map(h => String(h.at || '')).sort().pop() || '';
+function chgAfter(v) {   // release record (content) changed after the request (PENDING) or the approval (PUBLIC): the record should be immutable
+  const s = stOf(v); if (s !== 'public' && s !== 'pending') return [];
+  const t = lastAct(v, s === 'public' ? 'approve' : 'request');
+  return wlog(v).filter(e => e.kind === 'content' && (t ? e.d > t : e.state === s));
+}
+const daysAgo = d => (Date.parse(String(D.generated).replace(' ', 'T')) - Date.parse(String(d).replace(' ', 'T'))) / 864e5;
+function chgB(v) {
+  const a = chgAfter(v), l = wlog(v), e = l[l.length - 1];
+  if (a.length) return '<span class="wch wch-red" title="' + esc(a.map(x => x.d + ': ' + x.what.join('; ')).join(' | ')) + '">CHANGED AFTER ' + (stOf(v) === 'public' ? 'PUBLIC' : 'REQUEST') + '</span>';
+  if (v.watch && v.watch.new) return '<span class="wch wch-teal" title="first seen ' + esc(v.watch.first) + '">NEW</span>';
+  if (e && daysAgo(e.d) <= 7) return '<span class="wch wch-blue" title="' + esc(e.d + ': ' + e.what.join('; ')) + '">UPDATED ' + esc(String(e.d).slice(5, 10)) + '</span>';
+  return '';
+}
 
 /* ---------------------------------------------------------------- header + tabs */
 $('ttl').textContent = D.sheet;
@@ -196,17 +217,19 @@ function overview() {
   $('mdn').innerHTML = h;
   $('mleg').innerHTML = mc.map(([l, c]) => '<div><i style="background:' + (LVC[l] || '#8b5cf6') + '"></i>' + esc((l || 'none').toUpperCase()) + '<span>' + c + '</span></div>').join('');
   // needs attention
-  const rank = v => v.quality === 'DEVELOPING' ? 0 : v.quality === 'IN REVIEW' ? 1 : stOf(v) === 'pending' ? 2 : 3;
-  const at = nv.filter(v => v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
+  const rank = v => chgAfter(v).length ? -1 : v.quality === 'DEVELOPING' ? 0 : v.quality === 'IN REVIEW' ? 1 : stOf(v) === 'pending' ? 2 : 3;
+  const at = nv.filter(v => chgAfter(v).length || v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
     .sort((a, b) => rank(a) - rank(b) || a.progress - b.progress);
   $('attn').textContent = at.length + ' of ' + nv.length + ' IPs';
   $('att').innerHTML = at.length ? at.map(v => {
     const bl = v.below.filter(b => b.kind === 'check').map(b => b.what.toUpperCase() + ' ' + Math.round(b.score) + '%');
     const bc = v.below.filter(b => b.kind === 'coverage').map(b => b.what + ' cov ' + Math.round(b.score) + '%');
-    const why = [v.issues.open ? issTxt(v) : '', ...bl, ...bc, stOf(v) === 'pending' ? 'awaiting leader' : '', v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v)) ? 'all checks meet the minimums: REQUEST APPROVAL' : '',
+    const why = [chgAfter(v).length ? 'manifest changed after ' + (stOf(v) === 'public' ? 'it was made PUBLIC' : 'the approval request') + ' (' + chgAfter(v).map(e => e.what.join('; ')).join('; ') + '): leader to re-check' : '', v.issues.open ? issTxt(v) : '', ...bl, ...bc, stOf(v) === 'pending' ? 'awaiting leader' : '', v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v)) ? 'all checks meet the minimums: REQUEST APPROVAL' : '',
       v.problems.filter(p => p[0] === 'error').length ? v.problems.filter(p => p[0] === 'error').length + ' manifest error(s)' : ''].filter(Boolean);
     return '<div class="att" data-k="' + esc(v.key) + '"><div class="h">' + esc(v.name) + ' &middot; ' + esc(v.line + ' / ' + v.version) + ' ' + qB(v.quality) + ' ' + sB(v) + ' ' + mB(v.maturity) + '</div><div class="d">' + esc(why.join(' · ')) + '</div></div>';
   }).join('') : '<div class="none">Nothing needs attention: every IP is QUALIFIED and PUBLIC without open issue.</div>';
+  const gone = (D.gone || []).filter(g => !ROWF);
+  if (gone.length) $('att').insertAdjacentHTML('beforeend', gone.map(g => '<div class="att"><div class="h">' + esc(g.key.split('|').join(' / ')) + ' <span class="wch wch-red">NOT FOUND</span></div><div class="d">its manifest was not found since ' + esc(g.since) + ' (removed from the folder, or it could not be read)</div></div>').join(''));
   $('att').querySelectorAll('.att').forEach(e => e.onclick = () => openVP(e.dataset.k));
   trend();
 }
@@ -235,7 +258,7 @@ function fbar() {
     + '<span id="f_tile"></span><button type="button" id="f_clr">Clear filters</button>';
   ['f', 'line', 'q', 'st', 'm', 'chk'].forEach(k => $('f_' + k).onchange = e => { FILT[k] = e.target.value; FILT.tile = ''; catalog(); });
   $('f_clr').onclick = () => { FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: '' }; $('q').value = ''; catalog(); };
-  const cols = ['IP / Function', 'Line', 'Version', 'Quality', 'Status', 'Progress'].concat(D.checks.map(c => c.toUpperCase())).concat(['Issues', 'Maturity', 'Update']);
+  const cols = ['IP / Function', 'Line', 'Version', 'Maturity', 'Quality', 'Status', 'Progress'].concat(D.checks.map(c => c.toUpperCase())).concat(['Issues']);
   $('cat').tHead.innerHTML = '<tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>';
   $('clegend').innerHTML = '<span class="sc sc-ok">100%</span> passed / meets the minimum &nbsp;<span class="sc sc-rv">50%</span> in review &nbsp;<span class="sc sc-bad">20%</span> failed &nbsp;<span class="sc sc-ny">NY</span> not yet run'
     + ' &nbsp;|&nbsp; Progress = average of the ' + D.checks.length + ' check scores &nbsp;|&nbsp; Quality: QUALIFIED = every check and coverage meets the minimums of the level the IP aims at, IN REVIEW = no failed / NY check but some below the minimum, DEVELOPING = a check failed or NY'
@@ -266,13 +289,13 @@ function catalog() {
   const rows = NAMES.map(n => BYK[SELV[n]]).filter(passF);
   $('cat').tBodies[0].innerHTML = rows.length ? rows.map(v => {
     const all = IPS[v.name], lines = [...new Set(all.map(x => x.line))], vers = all.filter(x => x.line === v.line);
-    return '<tr data-k="' + esc(v.key) + '"' + (CUR === v.key ? ' class="sel"' : '') + '><td><b>' + esc(v.name) + '</b><span class="sub">' + esc(v.function || '-') + (v.row ? ' · ' + esc(v.row) : '') + '</span></td>'
+    return '<tr data-k="' + esc(v.key) + '"' + (CUR === v.key ? ' class="sel"' : '') + '><td><b>' + esc(v.name) + '</b>' + (v.function ? ' &middot; ' + esc(v.function) : '') + (v.row ? '<span class="sub">' + esc(v.row) + '</span>' : '') + '</td>'
       + '<td>' + (lines.length > 1 ? '<select class="sl" data-n="' + esc(v.name) + '">' + lines.map(l => '<option' + (l === v.line ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' : esc(v.line)) + '</td>'
-      + '<td>' + (vers.length > 1 ? '<select class="sv" data-n="' + esc(v.name) + '">' + vers.map(x => '<option value="' + esc(x.key) + '"' + (x.key === v.key ? ' selected' : '') + '>' + esc(x.version) + '</option>').join('') + '</select>' : esc(v.version)) + '</td>'
-      + '<td>' + qB(v.quality) + '</td><td>' + sB(v) + '</td><td style="min-width:120px"><b>' + v.progress + '%</b>' + bar(v.progress) + '</td>'
+      + '<td>' + (vers.length > 1 ? '<select class="sv" data-n="' + esc(v.name) + '">' + vers.map(x => '<option value="' + esc(x.key) + '"' + (x.key === v.key ? ' selected' : '') + '>' + esc(x.version) + '</option>').join('') + '</select>' : esc(v.version)) + '<span class="sub">' + uB(v.update) + chgB(v) + '</span></td>'
+      + '<td>' + mB(v.maturity) + '</td><td>' + qB(v.quality) + '</td><td>' + sB(v) + '</td><td style="min-width:120px"><b>' + v.progress + '%</b>' + bar(v.progress) + '</td>'
       + v.checks_all.filter(c => D.checks.includes(c[0])).map(c => '<td>' + scB(v, c[0], c[1]) + '</td>').join('')
-      + '<td>' + esc(issTxt(v)) + '</td><td>' + mB(v.maturity) + '</td><td>' + uB(v.update) + '</td></tr>';
-  }).join('') : '<tr><td colspan="' + (9 + D.checks.length) + '" class="none">No IP matches the filters.</td></tr>';
+      + '<td>' + esc(issTxt(v)) + '</td></tr>';
+  }).join('') : '<tr><td colspan="' + (8 + D.checks.length) + '" class="none">No IP matches the filters.</td></tr>';
   $('cat').tBodies[0].querySelectorAll('select').forEach(s => { s.onclick = e => e.stopPropagation();
     s.onchange = e => { const n = s.dataset.n; if (s.classList.contains('sl')) SELV[n] = IPS[n].find(x => x.line === s.value).key; else SELV[n] = s.value; catalog(); if (CUR && BYK[CUR].name === n) openVP(SELV[n]); }; });
   $('cat').tBodies[0].querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = () => openVP(tr.dataset.k));
@@ -333,6 +356,15 @@ function renderVP() {
   if (v.issues.items.length || v.issues.open) h += '<h4>Issues &mdash; ' + esc(issTxt(v)) + '</h4><div class="box"><ul>' + (v.issues.items.map(i => '<li>' + (i.id ? (/^\d+$/.test(i.id) ? '<a href="' + esc(D.redmine) + '/issues/' + esc(i.id) + '" target="_blank">#' + esc(i.id) + '</a> ' : esc(i.id) + ' ') : '') + esc(i.title) + (i.blocking ? ' <span class="prob">blocking</span>' : '') + ' <small style="color:var(--mut)">' + esc(i.state) + '</small></li>').join('') || '<li>' + v.issues.open + ' open (no list given)</li>') + '</ul></div>';
   // manifest problems
   if (v.problems.length) h += '<h4>Manifest schema check</h4><div class="box"><ul>' + v.problems.map(p => '<li class="' + (p[0] === 'error' ? 'prob' : 'warnt') + '">' + esc(p[0]) + ': ' + esc(p[1]) + '</li>').join('') + '</ul></div>';
+  // manifest monitor
+  { const l = wlog(v).slice().reverse(), a = chgAfter(v);
+    h += '<h4>Manifest monitor <span style="text-transform:none;letter-spacing:0;font-weight:600">(compared at every run; first seen ' + esc((v.watch || {}).first || '-') + ')</span></h4><div class="box">'
+      + (a.length ? '<div class="warnt" style="margin-bottom:6px"><b>The release record changed after ' + (stOf(v) === 'public' ? 'it was made PUBLIC' : 'the approval request') + '.</b> One manifest = one exact release: a new release should get a new version. The leader should re-check it (REVOKE takes it off the shelf).</div>' : '')
+      + (l.length ? l.map(e => '<div class="wlog ' + esc(e.kind) + (a.includes(e) ? ' bad' : '') + '"><b>' + esc({ new: 'NEW', content: 'RELEASE RECORD CHANGED', evidence: 'RESULTS UPDATED', back: 'FOUND AGAIN' }[e.kind] || e.kind) + '</b> <span class="w">' + esc(e.d) + ' &middot; status then: ' + esc(stTxt(e.state || 'draft')) + '</span><div>' + e.what.map(esc).join('<br>') + '</div></div>').join('') : '<span class="none">No change since it was first seen.</span>') + '</div>';
+    const sr = v.svn_revs || [];
+    if (sr.length) h += '<h4>SVN commits of this version <span style="text-transform:none;letter-spacing:0;font-weight:600">(one manifest file for all versions; the newest commit r' + esc(sr[0].rev) + ' is the record shown)</span></h4><div class="box">'
+      + (sr.length > 1 ? '<div class="legend" style="margin:0 0 6px">' + sr.length + ' commits with the same version ' + esc(v.line + ' / ' + v.version) + ' (normal while it is a DRAFT; once requested or PUBLIC an edit should get a new version number).</div>' : '')
+      + sr.map((c, i) => '<div class="wlog ' + (i ? 'evidence' : 'new') + '"><b>r' + esc(c.rev) + '</b> <span class="w">' + esc(c.date) + ' &middot; ' + esc(c.author || '?') + '</span>' + (c.msg ? '<div>' + esc(c.msg) + '</div>' : '') + '</div>').join('') + '</div>'; }
   // approval history
   h += '<h4>Approval</h4><div class="box">' + (s === 'draft' ? 'DRAFT &middot; not requested yet.' + (['QUALIFIED', 'IN REVIEW'].includes(v.quality) ? ' Click REQUEST APPROVAL to submit it to the leader.' : ' A DEVELOPING version cannot be requested (a check failed or not yet run).') : '')
     + (v.history || []).slice().reverse().map(x => '<div class="hist"><b>' + esc(String(x.act || '').toUpperCase()) + '</b> by ' + esc(x.by || '?') + ' <span class="w">' + esc(fmtD(x.at)) + '</span>' + (x.note ? '<div>' + esc(x.note) + '</div>' : '') + '</div>').join('') + '</div>';
@@ -416,6 +448,7 @@ function live() {
 }
 function setRow(r) {      // the IPs of one row of the sheet (Summary line) or all
   ROWF = r || '';
+  NAMES.forEach(n => SELV[n] = rowTop(n).key);   // the catalog row shows the newest version of that Name
   const e = $('rowf'), rows = [...new Set(V.map(v => v.row))];
   e.style.display = ROWF ? '' : 'none';
   e.innerHTML = ROWF ? 'Showing the IPs of <b>' + esc(ROWF) + '</b> (' + NAMES.filter(inRow).length + ' of ' + NAMES.length + ' IPs of the sheet) &middot; '

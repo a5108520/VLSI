@@ -28,3 +28,5 @@ ds3_*.json
 ip_dev_approvals.json
 ip_dev_index.json
 ip_dev_history.json
+ip_dev_watch.json
+ip_dev_svn_cache.json

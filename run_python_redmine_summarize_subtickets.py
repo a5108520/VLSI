@@ -99,6 +99,11 @@ def parse_arguments():
                                 'default = the schema of the IP Central Shelf proposal')
     argparser.add_argument('--ip_manifest_depth', type=int, default=4,
                            help='--ip_dev_sum folder rows: how many sub-folder levels are searched for *manifest*.yaml files (default 4)')
+    argparser.add_argument('--ip_manifest_history', type=int, default=0,
+                           help='--ip_dev_sum: ONE manifest file kept in SVN for all versions of an IP (no folder / tag per version): read the last N '
+                                'revisions that changed it (svn log) and make one version per ip.version (its newest revision). Only for a manifest FILE '
+                                'without a pinned revision, read with the svn command (svn://, svn+ssh://, file://, or http(s) when svn is installed). '
+                                '0 = off (default; the file is read once, its newest content). The optional sheet column History (a number, yes, no) overrides it per row')
     argparser.add_argument('--3ds_sum', dest='ds3_sum', type=str, default='',
                            help='name of a sheet of Configuration.xlsx with 3DS requirement specifications (columns: Name, Action, Object_ID, HTML_File_Name, Security_Context optional): each row '
                                 'is read from the 3DEXPERIENCE system and written as an HTML page (output/<HTML_File_Name>.html, left navigation + content); the sheet is a group of the Summary')
@@ -8942,6 +8947,7 @@ process_3ds_sheets()
 IPDEV_APPROVALS_FILE = 'ip_dev_approvals.json'   # data folder, written by redmine_dashboard_server.py: {"versions": {"<IP>|<line>|<version>": {state, history}}}
 IPDEV_INDEX_FILE = 'ip_dev_index.json'           # data folder, written here: the versions of the last run (the server checks quality / approver from it)
 IPDEV_HIST_FILE = 'ip_dev_history.json'          # data folder: one point per sheet and day {avg, ga, beta, alpha, none, n} (trend of the overview)
+IPDEV_WATCH_FILE = 'ip_dev_watch.json'            # data folder: per sheet and version, the last snapshot of its manifest and the log of what changed (ip_dev.watch)
 IPDEV_MANIFEST_RE = re.compile(r'manifest[^/]*\.ya?ml$', re.I)
 
 
@@ -9052,10 +9058,12 @@ def _ipdev_find(url, depth):
     return out
 
 
-def _ipdev_results(murl):
+def _ipdev_results(murl, at=None):
     """ip_results.yaml next to a manifest (checks / coverage / issues / evidence measured for this exact release), {} when there is none
-    (same revision as the manifest when it is pinned)."""
+    (same revision as the manifest when it is pinned; at = another revision to read, '' = the newest: used by --ip_manifest_history)."""
     base, rev = _ipdev_peg(murl)
+    if at is not None:
+        rev = at
     names = ('ip_results.yaml', 'ip_results.yml')
     if IPDEV_SVN_RE.match(base):
         parent = base.rsplit('/', 1)[0]
@@ -9075,11 +9083,88 @@ def _ipdev_results(murl):
     if not path:
         return {}
     try:
-        v = ip_dev.parse_yaml(_ipdev_read(path) or '')
+        v = ip_dev.parse_yaml(_ipdev_cat(path) or '')
         return v if isinstance(v, dict) else {}
     except Exception as e:
         print(f'--> WARNING: IP dev: {path} is not valid YAML ({e})')
         return {}
+
+
+IPDEV_REV_CACHE_FILE = 'ip_dev_svn_cache.json'   # data folder: text of manifests / results at a PINNED revision (immutable), so --ip_manifest_history fetches each revision once
+IPDEV_REV_CACHE, IPDEV_REV_USED = {}, set()
+
+
+def _ipdev_cat(u):
+    """_ipdev_read, through the disk cache when the address is pinned to a revision number (url@123 / url?p=123)."""
+    base, rev = _ipdev_peg(u)
+    if not rev.isdigit():
+        return _ipdev_read(u)
+    k = base + '@' + rev
+    IPDEV_REV_USED.add(k)
+    if k not in IPDEV_REV_CACHE:
+        t = _ipdev_read(u)
+        if t is None:
+            return None
+        IPDEV_REV_CACHE[k] = t
+    return IPDEV_REV_CACHE[k]
+
+
+def _ipdev_history_n(cell, default):
+    """revisions to read for one sheet row: column History = a number, yes (= --ip_manifest_history, or 50 when it is 0), no / 0; empty = default."""
+    c = (cell or '').strip().lower()
+    if not c:
+        return default
+    if c.isdigit():
+        return int(c)
+    if c in ('yes', 'y', 'true', 'on', 'x'):
+        return default or 50
+    return 0
+
+
+def _ipdev_history(u, n):
+    """--ip_manifest_history: ONE manifest file in SVN holds all versions of the IP (the team edits it and commits; ip.version changes at each release).
+    Reads the last n revisions that changed it (svn log) and returns one entry per compatibility line / version, its NEWEST revision:
+      [{'url': '<file>@<rev>', 'text', 'results_at': <rev> | '' (newest), 'revs': [{'rev', 'author', 'date', 'msg'}] (newest first)}]
+    The results (ip_results.yaml next to it) of a version = as they were just before the next version was committed (newest results for the newest version).
+    None = not possible here (not SVN, pinned revision, no svn command, svn log failed): the file is then read once as usual."""
+    base, rev = _ipdev_peg(u)
+    if n <= 0 or rev or not (IPDEV_SVN_RE.match(base) or (re.match(r'https?://', base) and shutil.which('svn'))):
+        return None
+    txt = _ipdev_svn('log', '--xml', '-l', str(n), base)
+    if txt is None:
+        print(f'--> WARNING: IP dev: svn log {base} failed: the file is read once (newest content)')
+        return None
+    import xml.etree.ElementTree as ET
+    try:
+        log = [{'rev': e.get('revision', ''), 'author': (e.findtext('author') or '').strip(), 'date': (e.findtext('date') or '')[:16].replace('T', ' '),
+                'msg': (e.findtext('msg') or '').strip()[:200]} for e in ET.fromstring(txt).findall('logentry')]
+    except ET.ParseError as e:
+        print(f'--> WARNING: IP dev: svn log {base}: unreadable output ({e})')
+        return None
+    log = [x for x in log if x['rev'].isdigit()]
+    log.sort(key=lambda x: -int(x['rev']))                   # newest first
+    out, by = [], {}
+    for i, x in enumerate(log):
+        t = _ipdev_cat(base + '@' + x['rev'])
+        if t is None:
+            continue
+        try:
+            d = ip_dev.parse_yaml(t)
+            ip = (d.get('ip') or {}) if isinstance(d, dict) else {}
+        except Exception:
+            print(f'--> WARNING: IP dev: {base}@{x["rev"]} is not valid YAML: this revision is skipped')
+            continue
+        key = (str(ip.get('compatibility_line', ip.get('line', ''))).strip(), str(ip.get('version', '')).strip())
+        if not key[1]:
+            continue
+        if key in by:                                        # an older commit of a version already found: only listed in its commits
+            by[key]['revs'].append(x)
+            continue
+        newer = log[i - 1]['rev'] if i else ''               # the first commit after this one (it belongs to another version)
+        by[key] = {'url': _ipdev_with_rev(base, x['rev']), 'text': t, 'results_at': str(int(newer) - 1) if newer else '', 'revs': [x]}
+        out.append(by[key])
+    print(f'### IP dev: {base}: {len(log)} revision(s) read, {len(out)} version(s) ###')
+    return out
 
 
 def _ipdev_json(path, default):
@@ -9163,6 +9248,9 @@ def process_ipdev_sheets():
     hist = _ipdev_json(IPDEV_HIST_FILE, {}) or {}
     index = {}
     today = date.today().isoformat()
+    watchd = _ipdev_json(IPDEV_WATCH_FILE, {}) or {}
+    IPDEV_REV_CACHE.update(_ipdev_json(IPDEV_REV_CACHE_FILE, {}) or {})
+    now = datetime.now().strftime('%Y-%m-%d %H:%M')
     for sheet in sheets:
         try:
             df = pd.read_excel(config_file, sheet_name=sheet, dtype=str)
@@ -9179,13 +9267,20 @@ def process_ipdev_sheets():
             val = lambda c: '' if c is None or pd.isna(row.get(c)) else str(row.get(c)).strip()
             if val(cols.get('action')).lower() == 'none':
                 continue
-            name = val(cols.get('name'))
+            name = val(cols.get('name')) or 'UNKNOWN'   # rows with the same Name (exact match) = one line of the Summary; empty Name = UNKNOWN
+            nhist = _ipdev_history_n(val(cols.get('history')), args.ip_manifest_history)
             for u in [x for x in re.split(r'[\s;,]+', val(mcol)) if x]:
-                files = [u] if _ipdev_is_file(u) else _ipdev_find(u, args.ip_manifest_depth)
-                if not _ipdev_is_file(u):
-                    print(f'### IP dev [{sheet}] {name or u}: {len(files)} manifest(s) found below {u} ###')
-                for fu in files:
-                    text = _ipdev_read(fu)
+                hist_v = _ipdev_history(u, nhist) if _ipdev_is_file(u) else None     # one file for all versions: one entry per version (its newest revision)
+                if hist_v is not None:
+                    entries = [(e['url'], e['text'], e['results_at'], e['revs']) for e in hist_v]
+                else:
+                    files = [u] if _ipdev_is_file(u) else _ipdev_find(u, args.ip_manifest_depth)
+                    if not _ipdev_is_file(u):
+                        print(f'### IP dev [{sheet}] {name or u}: {len(files)} manifest(s) found below {u} ###')
+                    entries = [(fu, None, None, None) for fu in files]
+                for fu, text, res_at, revs in entries:
+                    if text is None:
+                        text = _ipdev_cat(fu)
                     if text is None:
                         continue
                     try:
@@ -9193,7 +9288,8 @@ def process_ipdev_sheets():
                     except Exception as e:
                         print(f'--> WARNING: IP dev: {fu} is not valid YAML ({e})')
                         continue
-                    r = ip_dev.load_manifest(data, fu, _ipdev_results(fu))
+                    r = ip_dev.load_manifest(data, fu, _ipdev_results(fu, res_at))
+                    r['svn_revs'] = revs or []          # --ip_manifest_history: the commits of this version in the one manifest file (newest first)
                     if not r['name'] or not r['version']:
                         print(f'--> WARNING: IP dev: {fu} has no ip.name / ip.version: skipped')
                         continue
@@ -9214,6 +9310,10 @@ def process_ipdev_sheets():
             r['problems'] = [list(p) for p in r['problems']]
             index[r['key']] = {k: r[k] for k in ('name', 'line', 'version', 'function', 'owner_team', 'designer', 'approver', 'quality', 'maturity', 'progress', 'src')}
             index[r['key']].update({'sheet': sheet, 'page': f'{outdir}/{page}'})
+        # ---- monitor: compare every version with its manifest of the last run (content = the release record, evidence = scores / issues) ----
+        gone = ip_dev.watch(recs, watchd.setdefault(sheet, {}), now)
+        nchg = sum(1 for r in recs for e in r['watch']['log'] if e['d'] == now)
+        print(f'### IP dev [{sheet}]: {nchg} manifest change(s) since the last run' + (f', {len(gone)} version(s) not found any more' if gone else '') + ' ###')
         best = ip_dev.latest(recs)
         # ---- trend: one point per day (the newest version of each IP) ----
         h = hist.setdefault(sheet, {})
@@ -9224,7 +9324,8 @@ def process_ipdev_sheets():
             del h[d]
         data = {'sheet': sheet, 'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': username, 'redmine': base_redmine_url.rstrip('/'),
                 'checks': ip_dev.CHECKS, 'coverage': ip_dev.COVERAGE, 'levels': list(schema['maturity']), 'schema': schema, 'versions': recs,
-                'history': [dict(d=d, **h[d]) for d in sorted(h)]}
+                'history': [dict(d=d, **h[d]) for d in sorted(h)],
+                'gone': [{'key': k, 'since': watchd[sheet][k].get('gone', '')} for k in gone]}
         html = tpl.replace('__IPDEV_TITLE__', html_escape(sheet)).replace('__IPDEV_DATA__', json.dumps(data, ensure_ascii=False, default=str).replace('</', '<\\/'))
         os.makedirs(STAGE, exist_ok=True)
         with open(os.path.join(STAGE, page + '.tmp'), 'w', encoding='utf-8') as fh:
@@ -9236,12 +9337,12 @@ def process_ipdev_sheets():
         from urllib.parse import quote as _q
         order = list(dict.fromkeys(r['row'] for r in recs))
         for n, rn in enumerate(order):
-            tops = [r for r in best.values() if r['row'] == rn]
             vers = [r for r in recs if r['row'] == rn]
+            tops = list(ip_dev.latest(vers).values())   # newest version of each IP AMONG the versions of this Name (an IP split across Names counts in each)
             if not tops:
                 continue
             st = _ipdev_stats(tops, vers, schema)
-            label = rn or 'IPs'
+            label = rn
             entry = f'{safe}_IPDEV_{n}'
             issue_sum_dict[entry] = {
                 'Name': f'<a href="{outdir}/{page}#row={_q(rn, safe="")}" class="ticket-link">{html_escape(label)}</a>',
@@ -9261,6 +9362,9 @@ def process_ipdev_sheets():
             print(f'--> WARNING: IP dev sheet "{sheet}": no manifest could be read')
     _ipdev_write_json(IPDEV_INDEX_FILE, {'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'versions': index})
     _ipdev_write_json(IPDEV_HIST_FILE, hist)
+    _ipdev_write_json(IPDEV_WATCH_FILE, watchd)
+    if IPDEV_REV_USED:
+        _ipdev_write_json(IPDEV_REV_CACHE_FILE, {k: v for k, v in IPDEV_REV_CACHE.items() if k in IPDEV_REV_USED})
 
 
 try:

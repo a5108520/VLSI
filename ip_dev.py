@@ -555,3 +555,105 @@ def latest(recs):
         if k not in best or (vkey(r['line']), vkey(r['version'])) > (vkey(best[k]['line']), vkey(best[k]['version'])):
             best[k] = r
     return best
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Monitor: every run compares each version (one manifest = one exact release) with what it was at the last run.
+#   content  = the release record itself (people, design_status, nodes, repositories, collaterals + revisions, release notes):
+#              per the deck it is immutable once released, so a change of a PENDING / PUBLIC version is flagged
+#   evidence = check scores, coverage, issues, report links (they are expected to move while the IP is qualified)
+# ---------------------------------------------------------------------------------------------------------------
+def snapshot(rec):
+    """the monitored facts of one version, as plain json (stored in ip_dev_watch.json)."""
+    cols = {c['key']: {'required': c['required'], 'repo': c['repo'], 'path': c['path'], 'revision': c['revision']} for c in rec.get('collaterals', [])}
+    return {'content': {'function': rec.get('function', ''), 'owner_team': rec.get('owner_team', ''), 'designer': rec.get('designer', ''),
+                        'approver': rec.get('approver', ''), 'design_status': rec.get('design_status', {}), 'nodes': list(rec.get('nodes') or []),
+                        'repos': rec.get('repos', {}), 'collaterals': cols,
+                        'impact': rec.get('notes', {}).get('impact', ''),
+                        'features': [f['text'] for f in rec.get('notes', {}).get('features', [])],
+                        'changes': [c['type'] + ': ' + c['text'] for c in rec.get('notes', {}).get('changes', [])]},
+            'evidence': {'checks': {k: round(float(v), 1) for k, v in (rec.get('checks') or {}).items()},
+                         'coverage': {k: round(float(v), 1) for k, v in (rec.get('coverage') or {}).items()},
+                         'issues_open': rec.get('issues', {}).get('open', 0), 'issues_blocking': rec.get('issues', {}).get('blocking', 0),
+                         'evidence': rec.get('evidence', {})}}
+
+
+def _short(v):
+    s = ', '.join(str(x) for x in v) if isinstance(v, list) else str(v)
+    return (s[:60] + '...') if len(s) > 63 else (s if s != '' else '(empty)')
+
+
+def diff_snapshot(old, new):
+    """[(kind 'content'|'evidence', text)] of what changed from old to new (two snapshot() results)."""
+    out = []
+    oc, nc = (old or {}).get('content', {}), new.get('content', {})
+    for k in ('function', 'owner_team', 'designer', 'approver', 'impact'):
+        if oc.get(k, '') != nc.get(k, ''):
+            out.append(('content', '%s: %s -> %s' % (k.replace('_', ' '), _short(oc.get(k, '')), _short(nc.get(k, '')))))
+    for k in ('spec', 'interface', 'compat'):
+        a, b = (oc.get('design_status') or {}).get(k, ''), (nc.get('design_status') or {}).get(k, '')
+        if a != b:
+            out.append(('content', 'design_status.%s: %s -> %s' % (k, _short(a), _short(b))))
+    if sorted(oc.get('nodes') or []) != sorted(nc.get('nodes') or []):
+        out.append(('content', 'process node: %s -> %s' % (_short(oc.get('nodes') or []), _short(nc.get('nodes') or []))))
+    if (oc.get('repos') or {}) != (nc.get('repos') or {}):
+        out.append(('content', 'repositories changed'))
+    a, b = oc.get('collaterals') or {}, nc.get('collaterals') or {}
+    for k in sorted(set(a) | set(b)):
+        if k not in a:
+            out.append(('content', 'collateral %s added (revision %s)' % (k, b[k].get('revision') or '-')))
+        elif k not in b:
+            out.append(('content', 'collateral %s removed' % k))
+        else:
+            for f in ('revision', 'path', 'repo', 'required'):
+                if a[k].get(f) != b[k].get(f):
+                    out.append(('content', 'collateral %s %s: %s -> %s' % (k, f, _short(a[k].get(f, '')), _short(b[k].get(f, '')))))
+    for k, lbl in (('features', 'release notes: features'), ('changes', 'release notes: changes')):
+        x, y = oc.get(k) or [], nc.get(k) or []
+        if x != y:
+            add, rem = [t for t in y if t not in x], [t for t in x if t not in y]
+            n = ' '.join(([('+%d' % len(add))] if add else []) + ([('-%d' % len(rem))] if rem else []))
+            out.append(('content', lbl + (' changed (%s)' % n if n else ' reordered')))
+    oe, ne = (old or {}).get('evidence', {}), new.get('evidence', {})
+    for grp, lbl in (('checks', ''), ('coverage', 'coverage ')):
+        a, b = oe.get(grp) or {}, ne.get(grp) or {}
+        for k in sorted(set(a) | set(b)):
+            if a.get(k) != b.get(k):
+                f = lambda v: '-' if v is None else ('NY' if not v else '%g%%' % v)
+                out.append(('evidence', '%s%s: %s -> %s' % (lbl, k.upper() if grp == 'checks' else k, f(a.get(k)), f(b.get(k)))))
+    for k, lbl in (('issues_open', 'open issues'), ('issues_blocking', 'blocking issues')):
+        if oe.get(k, 0) != ne.get(k, 0):
+            out.append(('evidence', '%s: %s -> %s' % (lbl, oe.get(k, 0), ne.get(k, 0))))
+    if (oe.get('evidence') or {}) != (ne.get('evidence') or {}):
+        out.append(('evidence', 'report links changed'))
+    return out
+
+
+def watch(recs, store, today, keep=60):
+    """compare recs with store (= {key: {'first', 'snap', 'log': [{'d', 'kind', 'what': [...], 'state'}], 'gone'}}, one sheet) and update it.
+    Sets rec['watch'] = {'first', 'log', 'new'} on every rec. Returns the keys of the store that were not found in this run (gone)."""
+    baseline = not store                       # the first run with the monitor: everything is the baseline, nothing is "new"
+    for r in recs:
+        snap = snapshot(r)
+        w = store.get(r['key'])
+        if w is None:
+            w = store[r['key']] = {'first': today, 'snap': snap, 'log': [] if baseline else [{'d': today, 'kind': 'new', 'what': ['first seen on the shelf'], 'state': r.get('state', 'draft')}]}
+        else:
+            d = diff_snapshot(w.get('snap'), snap)
+            for kind in ('content', 'evidence'):
+                what = [t for k, t in d if k == kind]
+                if what:
+                    w.setdefault('log', []).append({'d': today, 'kind': kind, 'what': what, 'state': r.get('state', 'draft')})
+            if w.get('gone'):
+                w['log'].append({'d': today, 'kind': 'back', 'what': ['found again (was not found since %s)' % w['gone']], 'state': r.get('state', 'draft')})
+                w.pop('gone', None)
+            w['snap'] = snap
+            w['log'] = w.get('log', [])[-keep:]
+        r['watch'] = {'first': w['first'], 'log': w.get('log', []), 'new': w['first'] == today and not baseline}
+    seen = {r['key'] for r in recs}
+    gone = []
+    for k, w in store.items():
+        if k not in seen:
+            w.setdefault('gone', today)
+            gone.append(k)
+    return gone
