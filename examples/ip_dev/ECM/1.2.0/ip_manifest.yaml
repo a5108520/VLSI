@@ -1,8 +1,12 @@
 # Example (IP_Central_Shelf_Proposal.pptx, slide 4): ONE record per exact IP release. Illustrative values.
 schema_version: "1.0"
 repositories:
-  ip_repo: {type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/ecm}
-  spo: {type: sharepoint, root: https://renesasgroup.sharepoint.com/sites/IP-Collaterals}
+  ip_repo: { type: svn, root: http://masl002.eda.renesas.com/svn/common/ip/ecm }
+  spo:
+    {
+      type: sharepoint,
+      root: https://renesasgroup.sharepoint.com/sites/IP-Collaterals,
+    }
 ip:
   name: ECM
   function: Error_Control
@@ -10,9 +14,9 @@ ip:
   version: "1.2.0"
   owner_team: "ecm_ip_team"
   designer: "designer_x"
-  approver: "ip_owner_ecm"          # Redmine login, name or e-mail of the leader who approves this version (several: a, b)
-  library: {node: N7}
-design_status: {spec: frozen, interface: frozen, compat: true}
+  approver: "bao.phan.uj@renesas.com, duc.tran.ym@renesas.com" # Redmine login, name or e-mail of the leader who approves this version (several: a, b)
+  library: { node: N7 }
+design_status: { spec: frozen, interface: frozen, compat: true }
 collaterals:
   dft_spec:
     required: true
@@ -46,8 +50,12 @@ checks:
   bbox: passed
   vcs: passed
   xrun: passed
-  drc: {score: passed, url: "https://ride.example/ecm/1.2.0/drc"}
+  drc: { score: passed, url: "https://ride.example/ecm/1.2.0/drc" }
   cdc: passed
-coverage: {code: 96, func: 95, trace: 100}
-issues: {open: 0, blocking: 0}
-evidence: {RiDE: "https://ride.example/ecm/1.2.0", RxAUTO: "https://rxauto.example/ecm/1.2.0"}
+coverage: { code: 96, func: 95, trace: 100 }
+issues: { open: 0, blocking: 0 }
+evidence:
+  {
+    RiDE: "https://ride.example/ecm/1.2.0",
+    RxAUTO: "https://rxauto.example/ecm/1.2.0",
+  }

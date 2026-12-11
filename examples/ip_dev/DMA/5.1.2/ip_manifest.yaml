@@ -8,7 +8,7 @@ ip:
   version: "5.1.2"
   owner_team: "dma_ip_team"
   designer: "designer_y"
-  approver: "a5108520"
+  approver: "bao.phan.uj@renesas.com"
 design_status: { spec: frozen, interface: frozen, compat: true }
 collaterals:
   dft_spec:
