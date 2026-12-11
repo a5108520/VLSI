@@ -80,7 +80,10 @@ export interface Workspace { root: string; project_file: string; entries: Worksp
 export interface WorkspaceText { rel_path: string; text: string; language: string; sha256: string; in_build: boolean }
 
 /** Some RTL is missing: undefined modules (with where they are instantiated) / listed files not on disk. */
-export interface NeedsBlackbox { modules: { name: string; used_at: string[] }[]; missing_files: string[] }
+export interface NeedsBlackbox {
+  modules: { name: string; used_at: string[] }[]; missing_files: string[];
+  other_errors?: { count: number; first: string[] };   // errors black boxes do not fix
+}
 export interface AppOpened {
   project: string; compiled: boolean; stale?: InputStale | null; needs_blackbox?: NeedsBlackbox | null; log?: string | null;
 }
@@ -91,7 +94,7 @@ export interface InputStale { up_to_date: boolean; reason: string; changed: stri
 /** GET /api/app/progress: the running (or last) compile of File > Open / New project. */
 export interface AppProgress {
   running: boolean; project: string | null; stage: string; lines: string[];
-  log: string | null; error: string | null; elapsed: number;
+  log: string | null; error: string | null; elapsed: number; cancelled?: boolean;
 }
 
 export interface AppState { app: boolean; current: string | null; demo?: string | null; recent: { project: string; name: string }[] }
@@ -164,6 +167,7 @@ export const api = {
   appState: () => get<AppState>("app/state"),
   appBrowse: (path?: string) => get<AppBrowse>("app/browse", { path }),
   appProgress: () => get<AppProgress>("app/progress"),
+  appCancel: () => post<{ cancelled: boolean; running: boolean }>("app/cancel", {}),
   appOpen: (project: string, rebuild = false) => post<AppOpened>("app/open", { project, rebuild }),
   appBlackbox: (b: { project: string; modules: string[]; missing_files: string[] }) => post<{ project: string; modules: string[]; missing_files: string[] }>("app/blackbox", b),
   appNew: (b: { filelist: string; top: string; name?: string; folder?: string }) => post<AppOpened & { created: string }>("app/new", b),

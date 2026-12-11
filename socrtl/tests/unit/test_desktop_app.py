@@ -216,3 +216,79 @@ def test_the_idle_stop_waits_for_a_request_still_being_answered():
     t.join(2)
     assert not t.is_alive()      # answered and nothing since: idle
     stop.set()
+
+
+def test_a_compile_in_its_own_process_returns_its_snapshot_and_typed_errors(home, tmp_path):
+    import threading
+
+    from socrtl.services.project_service import MissingSourcesError
+
+    lines: list[str] = []
+    db = tmp_path / "p" / "design.db"
+    sid = desktop.compile_cancellable(home, db, tmp_path / "c.log", lines.append, threading.Event())
+    assert sid.startswith("snap-") and any("normalizing" in x for x in lines) and lines[-1].endswith("done")
+    assert "normalizing" in (tmp_path / "c.log").read_text(encoding="utf-8")
+    bad = home.parent / "bad.yaml"
+    bad.write_text("schema_version: '1.0'\nproject: {name: b, top: t}\nsources:\n  - {language: systemverilog, files: [nope.sv]}\n",
+                   encoding="utf-8")
+    with pytest.raises(MissingSourcesError) as e:
+        desktop.compile_cancellable(bad, tmp_path / "b" / "design.db", None, lambda _l: None, threading.Event())
+    assert e.value.missing and e.value.missing[0].endswith("nope.sv")
+
+
+def test_cancel_stops_the_compile_and_keeps_the_database_as_it_was(home, tmp_path):
+    import threading
+
+    from socrtl.model.persistence import SnapshotStore
+
+    db = tmp_path / "x" / "design.db"
+    first = desktop.compile_cancellable(home, db, None, lambda _l: None, threading.Event())
+    cancel = threading.Event()   # cancelled at its first progress line, i.e. while it is compiling
+    with pytest.raises(desktop.CompileCancelled):
+        desktop.compile_cancellable(home, db, None, lambda _l: cancel.set(), cancel)
+    with SnapshotStore(db) as st:
+        assert st.latest_snapshot_id() == first
+
+
+def test_app_cancel_endpoint(home):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.app import create_app
+
+    c = TestClient(create_app(None, None, app_mode=True))
+    assert c.post("/api/app/cancel").json() == {"cancelled": False, "running": False}   # nothing running
+
+
+def test_the_icon_opens_a_window_of_the_running_app_instead_of_a_second_server(home, monkeypatch):
+    assert desktop.running_server() is None                                    # nothing recorded
+    desktop._claim_server("http://127.0.0.1:9/")                               # recorded, but nothing answers there
+    assert desktop.running_server() is None
+    opened = []
+    monkeypatch.setattr(desktop, "running_server", lambda: "http://127.0.0.1:5555/")
+    monkeypatch.setattr(desktop, "app_browser", lambda: "fake-edge")
+    monkeypatch.setattr(desktop.subprocess, "Popen", lambda cmd, **_k: opened.append(cmd))
+    lines: list[str] = []
+    assert desktop.run_app(home, say=lines.append) == 0
+    assert opened and opened[0][1].startswith("--app=http://127.0.0.1:5555/?open=")
+    assert "already running" in lines[-1]
+
+
+def test_the_launcher_starts_also_when_another_one_holds_the_log(tmp_path, monkeypatch):
+    import sys
+
+    from socrtl.apps import winlaunch
+
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    logs = tmp_path / "home" / "logs"
+    logs.mkdir(parents=True)
+    held = open(logs / "app.log", "a", encoding="utf-8")   # another SoC Builder still running   # noqa: SIM115
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    try:
+        log = winlaunch._log_to_file()
+        assert log is not None and log.parent == logs
+        if sys.platform == "win32":
+            assert log.name.startswith("app-")                             # its own log: no crash on the rename
+    finally:
+        sys.stdout.close() if sys.stdout not in (None, sys.__stdout__) else None
+        held.close()

@@ -292,9 +292,135 @@ def add_blackboxes(project: Path, modules: list[str], missing_files: list[str]) 
     return {"project": str(project), "modules": mods, "missing_files": files}
 
 
+class CompileCancelled(Exception):
+    """The user cancelled the compile (File > Open Project > Cancel). Nothing of it is kept: the database is as before."""
+
+
+def _child_compile(project: str, db: str, log_path: str | None, command: str, q: Any) -> None:
+    """The compile of :func:`compile_cancellable`, in its own process: progress lines and the outcome go to ``q``."""
+    from socrtl.services.compilation_service.compile_log import CompileLog
+
+    def echo(line: str) -> None:
+        q.put(("line", line))
+
+    try:
+        log = CompileLog(Path(log_path) if log_path else None, echo=echo, command=command)
+    except OSError:
+        log = CompileLog(None, echo=echo)
+    log.progress(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
+    try:
+        sid = compile_into(Path(project), Path(db), say=lambda *_: None, log=log)
+        log.progress("done")
+        q.put(("done", sid))
+    except BaseException as exc:   # noqa: BLE001 - every failure goes back to the app, typed
+        log.progress(f"FAILED: {type(exc).__name__}: {exc}")
+        q.put(("error", type(exc).__name__, str(exc), list(getattr(exc, "missing", []) or [])))
+
+
+def _rebuild_error(name: str, msg: str, missing: list[str]) -> BaseException:
+    from socrtl.services import compilation_service as CS
+    from socrtl.services import project_service as PS
+
+    if name == "MissingSourcesError":
+        return PS.MissingSourcesError(missing)
+    for mod in (PS, CS):
+        cls = getattr(mod, name, None)
+        if isinstance(cls, type) and issubclass(cls, Exception):
+            try:
+                return cls(msg)
+            except Exception:  # noqa: BLE001 - another signature: a plain error with the same text
+                break
+    return RuntimeError(f"{name}: {msg}")
+
+
+def compile_cancellable(project: Path, db: Path, log_path: Path | None, echo, cancel: threading.Event,
+                        command: str = "File > Open Project (SoC Builder app)") -> str:
+    """:func:`compile_into` in a separate process, so a compile can be cancelled at any moment - also in the middle of a
+    long compiler stage (slang elaborating a big design for many minutes cannot be interrupted inside this process).
+    ``echo`` gets the progress lines; ``cancel`` set: the process is stopped and :class:`CompileCancelled` raised. An
+    unfinished database write is rolled back by SQLite, so the database stays as it was. Errors come back with their
+    type (MissingSourcesError keeps its file list). ``SOCBUILDER_COMPILE_INPROCESS=1``: in this process (no cancel
+    during a compiler stage)."""
+    import queue as _queue
+    import tempfile
+
+    if os.environ.get("SOCBUILDER_COMPILE_INPROCESS") == "1":
+        q: Any = _queue.Queue()
+        _child_compile(str(project), str(db), str(log_path) if log_path else None, command, q)
+        res = None
+        while not q.empty():
+            item = q.get()
+            if item[0] == "line":
+                echo(item[1])
+            else:
+                res = item
+        if res and res[0] == "done":
+            return res[1]
+        raise _rebuild_error(*res[1:]) if res else RuntimeError("the compile ended without a result")
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").is_file():
+        exe = exe.parent / "python.exe"   # a console python (its window hidden below): stdout is a real pipe
+    env = dict(os.environ)
+    pkg_parent = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTHONIOENCODING"] = "utf-8"
+    errf = tempfile.TemporaryFile()
+    proc = subprocess.Popen(
+        [str(exe), "-m", "socrtl.apps.compile_child", str(project), str(db), str(log_path) if log_path else "-", command],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errf, env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    q: Any = _queue.Queue()
+
+    def _read() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            try:
+                q.put(json.loads(raw.decode("utf-8")))
+            except ValueError:
+                q.put({"line": raw.decode("utf-8", "replace").rstrip()})
+        q.put(None)   # the process closed its output
+
+    threading.Thread(target=_read, daemon=True, name="compile-child-output").start()
+    result: dict | None = None
+    try:
+        while True:
+            if cancel.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise CompileCancelled("cancelled: the compile was stopped; nothing of it was kept")
+            try:
+                item = q.get(timeout=0.3)
+            except _queue.Empty:
+                continue
+            if item is None:
+                break
+            if "line" in item:
+                echo(item["line"])
+            else:
+                result = item
+        proc.wait(60)
+    finally:
+        if proc.poll() is None and cancel.is_set():
+            proc.kill()
+    if result is None:
+        errf.seek(0)
+        tail = errf.read().decode("utf-8", "replace").strip().splitlines()[-15:]
+        raise RuntimeError(f"the compile process ended unexpectedly (exit code {proc.returncode})"
+                           + (":\n" + "\n".join(tail) if tail else "; see the compile log"))
+    errf.close()
+    if "done" in result:
+        return str(result["done"])
+    raise _rebuild_error(*result["error"])
+
+
 def blackbox_candidates(db: Path) -> dict[str, Any] | None:
-    """The latest snapshot failed ONLY because modules are undefined: which, and where they are instantiated (the GUI
-    then offers to black-box them). None otherwise."""
+    """The latest snapshot failed with undefined modules: which, and where they are instantiated (the GUI then offers
+    to black-box them). ``other_errors``: the errors black-boxing does not fix (e.g. a VHDL file GHDL could not analyse,
+    after which the rest of the VHDL was not read: a module named here may be defined there). None when no module is
+    undefined."""
     import re
 
     from socrtl.model.persistence import SnapshotStore
@@ -306,7 +432,9 @@ def blackbox_candidates(db: Path) -> dict[str, Any] | None:
             return None
         m = st.load(sid)
     errors = [d for d in m.diagnostics if d.severity in (Severity.ERROR, Severity.FATAL)]
-    if not errors or any("UnknownModule" not in d.code for d in errors):
+    others = [d for d in errors if "UnknownModule" not in d.code]
+    errors = [d for d in errors if "UnknownModule" in d.code]
+    if not errors:
         return None
     regions = {r.id: r for r in m.regions}
     files = {f.id: f for f in m.files}
@@ -314,11 +442,14 @@ def blackbox_candidates(db: Path) -> dict[str, Any] | None:
     for d in errors:
         hit = re.search(r"unknown module '([^']+)'", d.message)
         if not hit:
-            return None
+            continue
         r = regions.get(d.region_id) if d.region_id else None
         where = f"{files[r.file_id].rel_path}:{r.start_line}" if r is not None and r.file_id in files else (d.location_text or "")
         mods.setdefault(hit.group(1), []).append(where)
-    return {"modules": [{"name": n, "used_at": w} for n, w in sorted(mods.items())], "missing_files": []}
+    if not mods:
+        return None
+    return {"modules": [{"name": n, "used_at": w} for n, w in sorted(mods.items())], "missing_files": [],
+            "other_errors": {"count": len(others), "first": [f"[{d.code}] {d.message.splitlines()[0][:400]}" for d in others[:5]]}}
 
 
 def check_inputs(project: Path, db: Path):
@@ -362,6 +493,42 @@ def wait_ready(url: str, timeout_s: float = 60) -> bool:
 
 
 PORT_BUSY = 5   # exit code of `app --port N` when N is taken (Connect to Server then tries another port)
+
+
+def _server_file() -> Path:
+    return app_home() / "server.json"
+
+
+def running_server() -> str | None:
+    """The URL of this user's SoC Builder app server that is running now (``server.json``, answering /api/health),
+    else None. The icon then opens a window of it instead of starting a second server: two servers would compile and
+    write the same project database at the same time."""
+    try:
+        info = json.loads(_server_file().read_text("utf-8"))
+        url = str(info["url"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        with urllib.request.urlopen(url + "api/health", timeout=3) as r:
+            return url if r.status == 200 else None
+    except OSError:
+        return None
+
+
+def _claim_server(url: str) -> None:
+    try:
+        app_home().mkdir(parents=True, exist_ok=True)
+        _server_file().write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _release_server() -> None:
+    try:
+        if json.loads(_server_file().read_text("utf-8")).get("pid") == os.getpid():
+            _server_file().unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def wait_idle(th: threading.Thread, last_seen: list[float], idle_s: float, step: float = 2.0,
@@ -418,6 +585,17 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
             remember(project)
     if project is None:
         home = app_home()
+    if window and not port:
+        running = running_server()
+        if running:   # already running (its window closed or behind others): one more window of it, no second server
+            browser = app_browser()
+            if browser:
+                subprocess.Popen([browser, f"--app={running}{open_q}", f"--user-data-dir={home / 'window'}", "--no-first-run",
+                                  "--no-default-browser-check", "--window-size=1600,950"])
+            else:
+                webbrowser.open(running + open_q)
+            say(f"SoC Builder is already running ({running}): opened a window of it")
+            return 0
     if port:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
@@ -448,6 +626,8 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
         server.should_exit = True
         return 4
     say(f"SoC Builder: {url}   " + (f"project {project}   database {db}" if project else "no project open"))
+    if window:
+        _claim_server(url)
     if exit_on_stdin_close:
         # started by File > Connect to Server through ssh: when the SSH session ends (window closed, network gone), stdin
         # reaches EOF and this server stops - it never lingers on the server
@@ -479,6 +659,8 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
     except KeyboardInterrupt:
         pass
     finally:
+        if window:
+            _release_server()
         server.should_exit = True
         th.join(timeout=10)
     return 0

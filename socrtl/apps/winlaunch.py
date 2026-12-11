@@ -30,15 +30,26 @@ def _log_to_file() -> Path | None:
     logs = app_home() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     log = logs / "app.log"
-    if log.is_file():
-        log.replace(logs / "app.log.1")
-    f = open(log, "a", encoding="utf-8", buffering=1)   # noqa: SIM115 - lives as long as the process
+    try:
+        if log.is_file():
+            log.replace(logs / "app.log.1")
+        f = open(log, "a", encoding="utf-8", buffering=1)   # noqa: SIM115 - lives as long as the process
+    except OSError:
+        # another SoC Builder still has app.log open (Windows cannot rename an open file): never fail the start for it
+        import os
+
+        log = logs / f"app-{os.getpid()}.log"
+        f = open(log, "a", encoding="utf-8", buffering=1)   # noqa: SIM115
     sys.stdout = sys.stderr = f
     return log
 
 
 def main(argv: list[str] | None = None) -> int:
-    log = _log_to_file()
+    try:
+        log = _log_to_file()
+    except Exception as exc:  # noqa: BLE001 - no log file: still start, and say why if it fails later
+        log = None
+        _message(f"SoC Builder could not write its log file:\n\n{exc}\n\nIt starts without one.")
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         from socrtl.apps.desktop import run_app

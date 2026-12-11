@@ -89,3 +89,18 @@ def test_ide_sync_reports_files_changed_outside_the_gui(env):
     assert [x["rel_path"] for x in ch] == ["rtl/gpu_top.sv"] and ch[0]["state"] == "changed"
     assert c.post("/api/recompile").json()["status"] == "ok"
     assert c.get("/api/stale").json()["changed"] == []
+
+
+def test_ide_sync_hashes_a_file_again_only_when_it_changed(env, monkeypatch):
+    """Polled every few seconds: a big design on a share must not be re-read on each poll."""
+    import hashlib
+
+    root, c = env
+    assert c.get("/api/stale").json()["changed"] == []
+    calls = []
+    real = hashlib.sha256
+    monkeypatch.setattr(hashlib, "sha256", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    assert c.get("/api/stale").json()["changed"] == [] and calls == []     # unchanged: nothing read again
+    f = root / "rtl/gpu_top.sv"
+    f.write_text(f.read_text() + "\n// edited\n")
+    assert [x["rel_path"] for x in c.get("/api/stale").json()["changed"]] == ["rtl/gpu_top.sv"] and len(calls) == 1

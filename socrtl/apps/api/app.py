@@ -945,20 +945,59 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             st.put_artifact("bulk_selection", b.name, {"paths": b.paths, "query": b.query})
         return {"name": b.name, "count": len(b.paths)}
 
+    # IDE sync, polled every few seconds: never re-read a big design's files on each poll (3000+ files on a share took
+    # minutes, and overlapping polls then held every server thread). One scan at a time, in the background; a file is
+    # hashed again only when its modification time or size changed; the poll gets the last result at once.
+    stale_cache: dict[str, dict[str, Any]] = {}
+    stale_guard = threading.Lock()
+
+    def _stale_scan(model: Any, ent: dict[str, Any]) -> None:
+        import hashlib
+        import os as _os
+        import time as _t
+
+        try:
+            stat: dict[str, tuple] = ent["stat"]
+            changed = []
+            for f in model.files:
+                try:
+                    st = _os.stat(f.path)
+                except OSError:
+                    stat.pop(f.path, None)
+                    changed.append({"rel_path": f.rel_path, "state": "missing"})
+                    continue
+                key = (st.st_mtime_ns, st.st_size)
+                old = stat.get(f.path)
+                if old is not None and old[0] == key:
+                    state = old[1]
+                else:
+                    try:
+                        state = None if hashlib.sha256(Path(f.path).read_bytes()).hexdigest() == f.sha256 else "changed"
+                    except OSError:
+                        state = "missing"
+                    stat[f.path] = (key, state)
+                if state:
+                    changed.append({"rel_path": f.rel_path, "state": state})
+            ent["changed"], ent["at"] = changed, _t.time()
+        finally:
+            ent["running"] = False
+
     @app.get("/api/stale", tags=["source"])
     def stale(snapshot: Snap = None) -> dict[str, Any]:
-        """IDE sync: compiled files whose bytes on disk differ from the snapshot (edited outside the GUI)."""
-        import hashlib
-
+        """IDE sync: compiled files whose bytes on disk differ from the snapshot (edited outside the GUI). Answers at
+        once with the last scan (``checking``: a scan is running; the first answer of a big design may be empty)."""
         q = svc(snapshot)
-        changed = []
-        for f in q.model.files:
-            p = Path(f.path)
-            if not p.is_file():
-                changed.append({"rel_path": f.rel_path, "state": "missing"})
-            elif hashlib.sha256(p.read_bytes()).hexdigest() != f.sha256:
-                changed.append({"rel_path": f.rel_path, "state": "changed"})
-        return {"snapshot_id": q.model.snapshot_id, "changed": changed}
+        sid = q.model.snapshot_id
+        with stale_guard:
+            ent = stale_cache.setdefault(sid, {"stat": {}, "changed": None, "running": False, "at": 0.0})
+            start = not ent["running"]
+            if start:
+                ent["running"] = True
+                th = threading.Thread(target=_stale_scan, args=(q.model, ent), daemon=True, name="stale-scan")
+                th.start()
+        if start:
+            th.join(5)   # a small design: the answer of this very poll; a big one: the last result, the scan goes on
+        return {"snapshot_id": sid, "changed": list(ent["changed"] or []), "checking": bool(ent["running"])}
 
     @app.get("/api/findings", tags=["checks"])
     def findings(severity: str | None = None, instance: str | None = None,
@@ -2469,7 +2508,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         # what the running (or last) compile is doing: read by GET /api/app/progress WITHOUT the compile lock
         progress: dict[str, Any] = {"running": False, "project": None, "started": None, "finished": None,
-                                    "stage": "", "lines": [], "log": None, "error": None}
+                                    "stage": "", "lines": [], "log": None, "error": None, "cancelled": False}
+        cancel = threading.Event()   # POST /api/app/cancel: stop the running compile
 
         def compile_logged(project: Path, dbf: Path, home: Path) -> None:
             """Compile with progress lines into ``progress`` and a log file ``<project folder>/logs/compile_<time>.log``
@@ -2477,35 +2517,38 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             import time as _t
             from datetime import datetime
 
-            from socrtl.services.compilation_service.compile_log import CompileLog
-
             def echo(line: str) -> None:   # the short progress lines: the dialog's progress box
                 progress["stage"] = line.split("] ", 1)[-1]
                 progress["lines"] = [*progress["lines"][-199:], line]
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            log: CompileLog | None = None
+            log_path: Path | None = None
             for d in (project.parent / "logs", home / "logs"):
                 try:
-                    log = CompileLog(d / f"compile_{stamp}.log", echo=echo, command="File > Open Project (SoC Builder app)")
+                    d.mkdir(parents=True, exist_ok=True)
+                    (d / f"compile_{stamp}.log").touch()
+                    log_path = d / f"compile_{stamp}.log"
                     break
                 except OSError:
-                    log = None
-            if log is None:
-                log = CompileLog(None, echo=echo)
+                    log_path = None
+            cancel.clear()
             progress.update(running=True, project=str(project), started=_t.time(), finished=None, stage="starting",
-                            lines=[], log=str(log.path) if log.path else None, error=None)
-            log.progress(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
+                            lines=[], log=str(log_path) if log_path else None, error=None, cancelled=False)
             try:
-                sid = desktop.compile_into(project, dbf, say=lambda *_: None, log=log)
-                log.progress("done")
+                # in its own process: File > Open Project > Cancel stops it at once (POST /api/app/cancel)
+                sid = desktop.compile_cancellable(project, dbf, log_path, echo, cancel)
                 desktop.activity(project.parent, f"compiled {project.name}: snapshot {sid}"
-                                 + (f"; log {log.path}" if log.path else ""))
+                                 + (f"; log {log_path}" if log_path else ""))
+            except desktop.CompileCancelled as exc:
+                progress.update(error=str(exc), cancelled=True)
+                echo("cancelled")
+                desktop.activity(project.parent, f"compile of {project.name} cancelled"
+                                 + (f"; log {log_path}" if log_path else ""))
+                raise
             except BaseException as exc:
-                log.progress(f"FAILED: {type(exc).__name__}: {exc}")
                 progress["error"] = str(exc)
                 desktop.activity(project.parent, f"compile of {project.name} FAILED: {str(exc).splitlines()[0][:300]}"
-                                 + (f"; log {log.path}" if log.path else ""))
+                                 + (f"; log {log_path}" if log_path else ""))
                 raise
             finally:
                 progress.update(running=False, finished=_t.time())
@@ -2532,11 +2575,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         return {"project": str(project), "database": str(dbf), "compiled": False, "stale": None,
                                 "log": progress["log"],
                                 "needs_blackbox": {"modules": [], "missing_files": exc.missing}}
+                    except desktop.CompileCancelled as exc:
+                        raise HTTPException(409, f"{project.name}: {exc}") from exc
                     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
                         where = f" (log: {progress['log']})" if progress["log"] else ""
                         raise HTTPException(422, f"cannot compile {project.name}: {exc}{where}") from exc
                     compiled = True
-                    needs_bb = desktop.blackbox_candidates(dbf)   # failed only on undefined modules: ask
+                    needs_bb = desktop.blackbox_candidates(dbf)   # undefined modules (and the errors black boxes do not fix): ask
                 else:
                     # a database is there: did the design change since its snapshot? (exact, no compile; the GUI then
                     # offers Rebuild now / Open as is)
@@ -2551,6 +2596,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         progress.update(running=False, finished=_t.time())
                     if not chk.up_to_date:
                         stale = chk.as_dict()
+                    else:
+                        # up to date, but its build failed on undefined modules: offer the black boxes again
+                        needs_bb = desktop.blackbox_candidates(dbf)
                 explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
                 cache.clear()
                 wcache.clear()
@@ -2569,6 +2617,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             end = progress["finished"] or _t.time()
             return {**progress, "lines": list(progress["lines"][-60:]),
                     "elapsed": round(end - progress["started"], 1) if progress["started"] else 0}
+
+        @app.post("/api/app/cancel", tags=["app"])
+        def app_cancel() -> dict[str, Any]:
+            """Desktop app only: stop the running compile of File > Open Project (its process is stopped; the database
+            stays as it was). The open request then answers 409 "cancelled"."""
+            if not progress["running"]:
+                return {"cancelled": False, "running": False}
+            cancel.set()
+            return {"cancelled": True, "running": True}
 
         @app.get("/api/app/state", tags=["app"])
         def app_state() -> dict[str, Any]:

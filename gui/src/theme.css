@@ -709,3 +709,4 @@ html[data-theme="light"] .file-row.sel { color: var(--ink); }
 .rep-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 6px; }
 .rep-filter .cs-f { flex: 1 1 260px; margin: 0; }
 .ecr-chip { border-radius: 10px; padding: 1px 8px; } .ecr-chip.on { background: var(--btn); color: #fff; border-color: var(--btn); }
+.oldbanner.fail { background: rgba(220, 60, 60, .14); color: var(--ink); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

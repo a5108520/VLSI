@@ -3,6 +3,27 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.15
+
+**Cancel while a project opens.** File > Open Project compiles in its own process; **Cancel** (next to the progress)
+stops it at once, also in the middle of a long compiler stage, and the project's database stays as it was
+(`POST /api/app/cancel`).
+
+**Fixed: the app did not start again** (no window, no message) while an earlier SoC Builder was still running: the
+launcher could not rename the log file that one held open. It now uses a log of its own then, and the icon opens a
+window of the SoC Builder already running instead of starting a second server (two would compile and write the same
+project database).
+
+**Fixed: a big design froze the app.** The check for files changed outside the GUI (polled every 4 s) re-read and
+hashed every file each time - minutes for 3000+ files on a share - and the polls piled up until no request was answered.
+Now one scan runs at a time in the background, a file is hashed again only when its time or size changed, the poll
+answers at once, and the GUI asks again only after the last answer.
+
+**A failed build says so.** When the last build elaborated nothing (any compile error leaves the design empty), a banner
+says why, with *Show the errors*, *Black-box undefined modules…* and *Build & Check*; the hierarchy no longer shows
+"loading..." forever. Black boxes are offered also when other errors remain (they are listed next to them, e.g. a VHDL
+file GHDL could not analyse after which the rest of the VHDL was not read), and again when a failed build is reopened.
+
 ## 2026.12.14
 
 **The database lives next to the project.** The app keeps `design.db` and its outputs (change sets, kept source

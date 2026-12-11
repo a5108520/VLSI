@@ -21,6 +21,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   const [top, setTop] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [prog, setProg] = useState<AppProgress | null>(null);
   const [stale, setStale] = useState<(InputStale & { project: string }) | null>(null);   // opened as is; changed since its build
@@ -55,6 +56,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   const sep = dir?.path.includes("\\") ? "\\" : "/";
   const join = (a: string, b: string) => (a.endsWith(sep) ? a + b : a + sep + b);
 
+  useEffect(() => { if (!busy) setCancelling(false); }, [busy]);
   const open = (project: string, rebuild = false) => {
     setBusy(true); setErr(null); setStale(null); setBbox(null);
     api.appOpen(project, rebuild)
@@ -132,12 +134,17 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
             {bbox.modules.length > 0 && <>
               <div className="small">Modules instantiated but not defined ({bbox.modules.length}): kept as black boxes (ports from their instantiations)</div>
               <pre className="pd-log" data-testid="pd-bbox-modules">{bbox.modules.map((m) => `${m.name}    used at ${m.used_at.slice(0, 3).join(", ")}${m.used_at.length > 3 ? ", ..." : ""}`).join("\n")}</pre></>}
+            {!!bbox.other_errors?.count && <>
+              <div className="small bad" data-testid="pd-bbox-other">{bbox.other_errors.count} other error(s) remain: black boxes do not fix them (see the log)
+                {bbox.other_errors.first.some((e) => e.includes("ghdl-internal") || e.includes("not analysed")) &&
+                  <> - the VHDL was not read completely, so some modules above may be defined in it: fix that first</>}</div>
+              <pre className="pd-log" data-testid="pd-bbox-other-list">{bbox.other_errors.first.join("\n")}</pre></>}
             <div className="muted small">They are added to project.yaml (a marked <code>blackbox:</code> block at its end), so later opens and
               <code> socbuilder compile</code> do the same; the compile log and the Problems list (CONN010) name every black box. Their insides are not checked.
               {bbox.missing_files.length > 0 && " Modules that were defined in the skipped files are asked about next."}</div>
             <div className="row">
               <button className="primary" data-testid="pd-bbox-yes" onClick={blackboxAndContinue}>Black-box and continue</button>
-              {bbox.compiled && <button data-testid="pd-bbox-asis" onClick={() => onOpened(bbox.project)}>Open as is (with the errors)</button>}
+              {(bbox.compiled || bbox.modules.length > 0) && <button data-testid="pd-bbox-asis" onClick={() => onOpened(bbox.project)}>Open as is (with the errors)</button>}
               <button data-testid="pd-bbox-no" onClick={() => setBbox(null)}>Cancel</button>
             </div>
           </div>)}
@@ -157,10 +164,13 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
             ? <button className="primary" data-testid="pd-open" disabled={busy || !picked} onClick={() => open(picked)}>{busy ? "Opening…" : "Open"}</button>
             : <button className="primary" data-testid="pd-create" disabled={busy || !picked || !top.trim()} onClick={create}>{busy ? "Compiling…" : "Create & open"}</button>}
         </div>
-        {busy && <div className="muted small">The first open compiles the design (big designs take a while); later opens are instant.</div>}
+        {busy && <div className="muted small pd-busy">The first open compiles the design (big designs take a while); later opens are instant.
+          <button className="small" data-testid="pd-cancel" disabled={cancelling} style={{ marginLeft: 8 }}
+                  title="Stop the compile now: nothing of it is kept, the project's database stays as it was"
+                  onClick={() => { setCancelling(true); api.appCancel().catch(() => undefined); }}>{cancelling ? "Cancelling…" : "Cancel"}</button></div>}
         {prog && prog.lines.length > 0 && (busy || err) && (
           <div className="pd-progress" data-testid="pd-progress">
-            <div className="small"><b>{busy ? "Compiling" : prog.error ? "Failed" : "Done"}</b> · {prog.elapsed.toFixed(0)} s
+            <div className="small"><b>{busy ? "Compiling" : prog.cancelled ? "Cancelled" : prog.error ? "Failed" : "Done"}</b> · {prog.elapsed.toFixed(0)} s
               {busy && <> · {prog.stage}</>}</div>
             <pre className="pd-log" data-testid="pd-log"
                  ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>{prog.lines.join("\n")}</pre>

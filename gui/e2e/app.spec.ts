@@ -30,6 +30,11 @@ test("no project at start, launcher open with progress and log, built-in demo", 
   // File > Open project from the welcome page: the built-in demo is suggested; opening it compiles it, then the app loads it
   await page.getByTestId("wl-open").click();
   await expect(page.getByTestId("pd-demo")).toContainText("showcase_soc");
+  // Cancel while it compiles: the compile is stopped, the dialog stays usable
+  await page.getByTestId("pd-demo").click();
+  await page.getByTestId("pd-cancel").click();
+  await expect(page.getByTestId("pd-error")).toContainText("cancelled", { timeout: 60_000 });
+  await expect(page.getByTestId("pd-cancel")).toHaveCount(0);
   await page.getByTestId("pd-demo").click();
   await expect(page.getByTestId("pd-open")).toHaveText("Opening…");
   await expect(page.getByTestId("pd-error")).toHaveCount(0);                                  // not the earlier failure again

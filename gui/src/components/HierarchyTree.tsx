@@ -45,11 +45,13 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
   const [query, setQuery] = useState("");
   const [fullyLoaded, setFullyLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     api.hierarchy(undefined, 1).then((rows) => {
       const t = treeFromRows(rows);
       setRoot(t);
+      setLoaded(true);
       if (t) setOpen(new Set([t.path]));
     }).catch((e) => setErr(e.message));
   }, []);
@@ -108,7 +110,8 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
              data-testid="tree-search" onChange={(e) => setQuery(e.target.value)} />
       <div className="tree-body">
         {err && <div className="err">{err}</div>}
-        {shown ? row(shown, 0) : <div className="empty">{query ? "no match" : "loading..."}</div>}
+        {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{query ? "no match" : loaded
+          ? "No design: the last build elaborated nothing (the compile failed). See the errors in Problems / the compile log." : "loading..."}</div>}
       </div>
     </div>
   );

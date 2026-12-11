@@ -103,6 +103,10 @@ def test_app_asks_then_blackboxes_and_logs_it(design, tmp_path):
     mods = r["needs_blackbox"]["modules"]                                    # now: the undefined modules, with where
     assert r["compiled"] and [m["name"] for m in mods] == ["ip_missing", "ip_pos"]
     assert mods[0]["used_at"] == ["rtl/top.sv:3"]
+    assert r["needs_blackbox"]["other_errors"] == {"count": 0, "first": []}
+    # opened again, up to date: the same offer (the build still failed on them)
+    again = c.post("/api/app/open", json={"project": str(design)}).json()
+    assert not again["compiled"] and [m["name"] for m in again["needs_blackbox"]["modules"]] == ["ip_missing", "ip_pos"]
 
     assert c.post("/api/app/blackbox", json={"project": str(design), "modules": [m["name"] for m in mods]}).status_code == 200
     r = c.post("/api/app/open", json={"project": str(design), "rebuild": True}).json()
@@ -114,3 +118,17 @@ def test_app_asks_then_blackboxes_and_logs_it(design, tmp_path):
     act = (design.parent / "logs" / "socbuilder.log").read_text(encoding="utf-8")
     assert "black boxes added" in act and "missing file rtl/gone.sv" in act and "module ip_missing" in act
     assert "compiled project.yaml" in act and f"opened {design.resolve()}" in act
+
+
+def test_blackboxes_are_offered_also_when_other_errors_remain(design, tmp_path):
+    """One VHDL file GHDL cannot analyse must not hide the offer: the other errors are listed next to it."""
+    from socrtl.apps import desktop
+
+    top = design.parent / "rtl" / "top.sv"
+    top.write_text(TOP.replace("  assign y = w;", "  assign y = w;\n  assign w = no_such_signal;"), encoding="utf-8")
+    desktop.add_blackboxes(design, [], ["rtl/gone.sv"])
+    db = tmp_path / "o.db"
+    desktop.compile_into(design, db, say=lambda *_: None)
+    bb = desktop.blackbox_candidates(db)
+    assert bb and [m["name"] for m in bb["modules"]] == ["ip_missing", "ip_pos"]
+    assert bb["other_errors"]["count"] >= 1 and bb["other_errors"]["first"]

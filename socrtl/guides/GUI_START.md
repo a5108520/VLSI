@@ -14,6 +14,11 @@ The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entr
    `logs/compile_<date>_<time>.log` next to the `project.yaml` (or in the app's own project folder if that folder is read-only); a failed
    compile names the log file in its error. The log reads like a simulator's compile log: design files, progress, every error and
    warning with its file, line and source line, black boxes, top-level modules, a design summary, counts by code, stage times.
+   **Cancel** (next to the progress) stops the compile at once, also in the middle of a long compiler stage; the project's
+   database stays as it was.
+   If the build fails, the design is empty (any compile error leaves nothing elaborated): a red banner says so, with **Show the
+   errors**, **Black-box undefined modules…** (modules instantiated but defined nowhere, e.g. standard cells or memories) and
+   **Build & Check**.
 4. A project that already has a database opens at once if nothing changed. If files changed since its last build, the dialog lists
    them: **Rebuild now** (only what changed is recompiled; compiler runs with unchanged inputs are reused) or **Open as is**.
 5. **Missing RTL**: if files of the project are not on disk, or modules are used but defined nowhere, the dialog lists them and asks
@@ -38,7 +43,8 @@ Already have a VCS / xrun `.f`?
 
 **File > Recent: name** switches back to one of the last projects. Double-clicking the **SoC Builder** icon opens the app with **no project**: a welcome page with *Open Project…* (the built-in demo
 and the recent projects are listed there), *New Project from Filelist…* and *Connect to Server…*. Dropping a `project.yaml` on the
-icon opens that one (compiled in the window with progress when needed).
+icon opens that one (compiled in the window with progress when needed). If SoC Builder is already running, the icon opens a
+new window of it (one SoC Builder per user, so two never compile the same project at once).
 
 ## The window
 

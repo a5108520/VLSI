@@ -268,10 +268,12 @@ export default function App() {
   useEffect(() => { if (scope) api.instance(scope).then((d) => setScopeDef(d.definition)).catch(() => setScopeDef("")); }, [scope, epoch]);
   const runEdit = useCallback((s: EditSpec) => { setEditSpec(s); openTab({ id: "edit", kind: "edit", title: "Edit" }); }, [openTab]);
 
-  useEffect(() => {
-    const t = setInterval(() => { api.stale().then((r) => setStale(r.changed.map((c) => c.rel_path))).catch(() => undefined); }, 4000);
-    api.stale().then((r) => setStale(r.changed.map((c) => c.rel_path))).catch(() => undefined);
-    return () => clearInterval(t);
+  useEffect(() => {   // files changed outside the GUI: the next poll only after the last one answered (never piled up)
+    let stop = false, timer = 0;
+    const poll = () => api.stale().then((r) => { if (!stop) setStale(r.changed.map((c) => c.rel_path)); }).catch(() => undefined)
+      .finally(() => { if (!stop) timer = window.setTimeout(poll, 4000); });
+    poll();
+    return () => { stop = true; window.clearTimeout(timer); };
   }, [epoch]);
 
   const latestId = snaps.length ? snaps[snaps.length - 1].snapshot_id : null;
@@ -697,6 +699,13 @@ export default function App() {
           <button className="small primary" style={{ marginLeft: 8 }} disabled={building} onClick={build}>Build &amp; Check now</button></div>}
         {viewingOld && <div className="oldbanner" data-testid="old-snapshot-banner">Viewing an older snapshot ({summary.snapshot_id}) — read-only. Edits are disabled; switch to the latest snapshot to change the design.
           <button onClick={() => latestId && switchSnapshot(latestId)}>Back to latest</button></div>}
+        {!viewingOld && (summary.counts?.instances ?? 1) === 0 && <div className="oldbanner fail" data-testid="empty-design-banner">
+          <b>No design to show:</b> the last build elaborated nothing - the compile failed with {summary.counts?.errors ?? summary.issues?.error ?? 0} compile error(s) (any compile error leaves the design empty).
+          Fix them, or black-box modules that are not defined, then rebuild.
+          <button className="small" data-testid="empty-show-errors" onClick={() => problemsOfSeverity("error")}>Show the errors</button>
+          {appState?.app && <button className="small" data-testid="empty-open" onClick={() => { if (appState?.current) setLaunch({ project: appState.current, rebuild: false }); setProjectDlg("open"); }}
+                  title="Lists the modules that are instantiated but not defined and offers to black-box them (project.yaml blackbox:), then rebuilds">Black-box undefined modules…</button>}
+          <button className="small primary" disabled={building} onClick={build}>Build &amp; Check</button></div>}
         {stale.length > 0 && !viewSnap && <div className="oldbanner stale" data-testid="stale-banner">{stale.length} source file(s) changed outside the GUI ({stale.slice(0, 3).join(", ")}{stale.length > 3 ? ", …" : ""}). The design shown is the last build.
           <button data-testid="stale-build" onClick={build}>Build &amp; Check</button></div>}
       </header>
