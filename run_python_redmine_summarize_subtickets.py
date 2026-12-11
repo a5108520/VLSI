@@ -7813,6 +7813,7 @@ def _ds3_diff(old, new, spec, oid, today):
 
 DS3_PAGE = '3DS_Changes.html'      # written to output/, linked from the group of the 3DS sheet
 DS3_TK_FILE = 'ds3_tickets.json'   # data folder, written by redmine_dashboard_server.py: the Redmine ticket of each 3DS item (created / linked on the 3DS change page)
+DS3_HIST_FILE = 'ds3_history.json'   # data folder: {date: {specification: [requirements, with a ticket, changes in no ticket, overdue tickets, changes]}} (trend of the 3DS page)
 
 def _ds3_tk_norm(s):
     return re.sub(r'\s+', ' ', str(s or '')).strip().lower()
@@ -8092,6 +8093,36 @@ def ds3_write_changes_page(entries, specs, stats):
     n_tk = sum(1 for tl in tl_of if tl)
     n_od = len({str(t['tid']) for tl in tl_of for t in tl if (st_of.get(str(t['tid'])) or {}).get('overdue')})
     n_need = sum(1 for n, it in enumerate(ITEMS) if it['ik'] != 'chap' and not tl_of[n] and it['ch'][0]['k'] != 'Removed')
+    # ---- trend of the navy hero card: one point per day and specification [requirements, with a ticket, changes in no ticket, overdue tickets, changes]
+    #      (the same counting as chData() of the page); ds3_history.json in the data folder, 400 days at most ----
+    day = {}
+    for n, it in enumerate(ITEMS):
+        p = day.setdefault(it['spec'], [0, 0, 0, set(), 0])
+        p[4] += len(it['ch'])
+        if it['ik'] == 'chap':
+            continue
+        tl = tl_of[n]
+        if tl or it['ch'][0]['k'] != 'Removed':
+            p[0] += 1
+            p[1] += 1 if tl else 0
+        p[2] += sum(1 for c in it['ch'] if not any(c.get('key') in (l.get('noted') or []) for l in tl))
+        p[3].update(str(t['tid']) for t in tl if (st_of.get(str(t['tid'])) or {}).get('overdue'))
+    ds3_hist = {}
+    try:
+        with open(DS3_HIST_FILE, encoding='utf-8') as fh:
+            ds3_hist = json.load(fh) or {}
+    except (OSError, ValueError):
+        pass
+    ds3_hist[today.isoformat()] = {s: [p[0], p[1], p[2], len(p[3]), p[4]] for s, p in day.items()}
+    for d0 in sorted(ds3_hist)[:-400]:
+        del ds3_hist[d0]
+    try:
+        with open(DS3_HIST_FILE + '.tmp', 'w', encoding='utf-8') as fh:
+            json.dump(ds3_hist, fh, ensure_ascii=False, separators=(',', ':'))
+        os.replace(DS3_HIST_FILE + '.tmp', DS3_HIST_FILE)
+    except OSError as e:
+        print(f'--> WARNING: cannot save {DS3_HIST_FILE} ({e}): the trend of the 3DS page is not kept')
+    hist_js = [{'d': d0, 's': ds3_hist[d0]} for d0 in sorted(ds3_hist)]
     cards = ('<div class="cards"><div>Items changed<b>%d</b></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
              '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div><div>With a ticket<b>%d</b></div><div>Requirements without ticket<b class="warn">%d</b></div><div>Overdue tickets<b class="bad">%d</b></div></div>') % (
         len(ITEMS), len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need, n_od)
@@ -8253,7 +8284,7 @@ function applyHash(){      /* the link of a specification in the Summary opens t
    The Redmine tickets of an item - one per ECR#, so an item can have several - are found by one of its ids, else the same name, else the same title (inside one
    specification); chapters have no ticket. The links are kept by redmine_dashboard_server.py (ds3_tickets.json, shared by everyone); opened from a file the page
    shows the links / statuses of the last run. ---- */
-var ITEMS=__ITEMS__,TK=__TK__,ST=__ST__,RMB=__RMB__,LIVE=false,TKC=-1,ECC=-1,STC=-1,TKM=null,TKR=null;
+var ITEMS=__ITEMS__,TK=__TK__,ST=__ST__,HIST=__HIST__,RMB=__RMB__,LIVE=false,TKC=-1,ECC=-1,STC=-1,TKM=null,TKR=null;
 function tkNorm(s){return String(s||'').replace(/\\s+/g,' ').trim().toLowerCase()}
 function tkIds(it){return it.ids&&it.ids.length?it.ids:[it.id]}
 function tkHasId(x,ids){return ids.some(function(id){return String(x.id)===String(id)||(x.ids||[]).map(String).indexOf(String(id))>=0})}
@@ -8523,9 +8554,10 @@ function donut(id,rows,center,sub,click){rows=rows.filter(function(x){return x[1
   lg.markerRectangles.template.setAll({cornerRadiusTL:6,cornerRadiusTR:6,cornerRadiusBL:6,cornerRadiusBR:6});
   lg.labels.template.setAll({fontSize:12,fontWeight:'600',fill:am5.color(0x2c3860)});lg.valueLabels.template.setAll({fontSize:12,fill:am5.color(0x6b7794)});lg.data.setAll(ps.dataItems)}
 function wkOf(d){d=String(d||'').slice(0,10);if(!d)return -1;for(var i=CH.wks.length-1;i>=0;i--)if(d>=CH.wks[i][0])return i;return -1}
-function chData(){      /* every number of the charts, from the items / their changes / their tickets */
+function chData(only){      /* every number of the charts, from the items / their changes / their tickets; only = [specifications] (the Specification filter) or null = all */
   var W=CH.wks.map(function(w){return {w:w[1]}}),S={},K={},T={},seen={},req=0,withTk=0,pend=0,od={},nCh=0;
-  ITEMS.forEach(function(it){var sp=S[it.spec]||(S[it.spec]={h:it.spec,req:0,tk:0}),tks=tkTks(it),cats=tkCats(it);
+  var its=only?ITEMS.filter(function(it){return only.indexOf(it.spec)>=0}):ITEMS;
+  its.forEach(function(it){var sp=S[it.spec]||(S[it.spec]={h:it.spec,req:0,tk:0}),tks=tkTks(it),cats=tkCats(it);
     it.ch.forEach(function(c){nCh++;K[c.k]=(K[c.k]||0)+1;sp['c_'+c.k]=(sp['c_'+c.k]||0)+1;var w=wkOf(c.d);if(w>=0)W[w]['c_'+c.k]=(W[w]['c_'+c.k]||0)+1});
     cats.forEach(function(c){sp['t_'+c]=(sp['t_'+c]||0)+1;T[c]=(T[c]||0)+1});
     if(it.ik!=='chap'){if(tks.length||it.ch[0].k!=='Removed'){req++;sp.req++;if(tks.length){withTk++;sp.tk++}}pend+=tkPending(it,tks).length}
@@ -8533,11 +8565,29 @@ function chData(){      /* every number of the charts, from the items / their ch
   Object.keys(seen).forEach(function(k){var w=wkOf(seen[k]);if(w>=0){var c='t_'+tkCat1(k);W[w][c]=(W[w][c]||0)+1}});      /* a ticket counts in the week it was linked / created, in its state now */
   var specs=Object.keys(S).sort().map(function(k){return S[k]});
   [W,specs].forEach(function(a){a.forEach(function(h){KCOL.forEach(function(c){h['c_'+c[0]]=h['c_'+c[0]]||0});TKCAT.forEach(function(c){h['t_'+c[0]]=h['t_'+c[0]]||0})})});
-  return {W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:ITEMS.length}}
+  return {W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:its.length}}
 function used(rows,pfx,cats){return cats.filter(function(c){return rows.some(function(h){return h[pfx+c[0]]})}).map(function(c){return [pfx+c[0],c[0],c[1]]})}
-function heroHtml(d){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;
+function selSpecs(){return HS>=0&&SEL[HS]?Object.keys(SEL[HS].v).sort():[]}      /* the specifications of the Specification filter ([] = all) */
+function heroTrend(d,sel){      /* like the hero of the main page: a trend line of "% with a ticket" (one point per run day, ds3_history.json) and the points vs one week ago */
+  var p=d.req?Math.round(100*d.withTk/d.req):0,today=new Date().toISOString().slice(0,10);
+  var pts=(HIST||[]).map(function(h){var r=0,t=0,n=0;Object.keys(h.s||{}).forEach(function(s){if(sel.length&&sel.indexOf(s)<0)return;r+=h.s[s][0];t+=h.s[s][1];n++});return {d:h.d,p:r?Math.round(100*t/r):0,ok:n>0}}).filter(function(x){return x.ok});
+  if(pts.length&&pts[pts.length-1].d===today)pts[pts.length-1].p=p;else pts.push({d:today,p:p});      /* today = the live numbers */
+  var lim=new Date(Date.now()-6.5*864e5).toISOString().slice(0,10),old=null;
+  for(var i=pts.length-1;i>=0;i--)if(pts[i].d<=lim){old=pts[i];break}
+  var dl=document.getElementById('h3Delta');
+  if(dl){if(old){var x=p-old.p;dl.innerHTML='<span style="color:'+(x>=0?'#7fe0b6':'#ff9aa6')+'">'+(x>=0?'&#9650; +':'&#9660; ')+x+' pts</span> vs '+esc(old.d.slice(5))}else dl.textContent='trend from the next runs'}
+  var sp=document.getElementById('h3Spark');if(!sp)return;
+  var q=pts.slice(-30);if(q.length<2){sp.style.display='none';return}
+  var lo=Math.min.apply(null,q.map(function(z){return z.p})),hi=Math.max.apply(null,q.map(function(z){return z.p}));if(hi===lo){hi=lo+1;lo=lo-1}
+  var xy=q.map(function(z,k){return [Math.round(4+292*k/(q.length-1)),Math.round(40-34*(z.p-lo)/(hi-lo))]}),L=xy[xy.length-1];
+  sp.innerHTML='<polyline fill="none" stroke="#7cc4f5" stroke-width="2.5" stroke-linejoin="round" points="'+xy.map(function(a){return a.join(',')}).join(' ')+'"/>'+
+    '<circle cx="'+L[0]+'" cy="'+L[1]+'" r="5" fill="#7cc4f5"><title>'+esc(q[q.length-1].d)+': '+q[q.length-1].p+'% with a ticket</title></circle>';
+  sp.style.display=''}
+function heroHtml(d,sel){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;sel=sel||[];
+  document.getElementById('h3Lbl').textContent='Requirements changed'+(sel.length?' - '+(sel.length===1?sel[0]:sel.length+' specifications'):'');
   document.getElementById('h3Req').textContent=d.req.toLocaleString('en-US');
   document.getElementById('h3Sub').textContent='requirements with a change, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items)';
+  heroTrend(d,sel);
   document.getElementById('h3Pct').textContent=p+'%';
   document.getElementById('h3Gauge').innerHTML='<circle cx="43" cy="43" r="'+R+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+R+'" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p/100)+' '+C+'" transform="rotate(-90 43 43)"/>';
   document.getElementById('h3Tk').textContent=d.withTk+' with a ticket';
@@ -8556,16 +8606,19 @@ function chClick(gi,k,row){var h=row.h!==undefined?row.h:null;      /* per speci
   if(gi)tkFilt(h,k[1]);else{TKF='';tkFl();if(h!==null)fSpec(h);setKind(k[1])}}
 function tkChart(){if(!window.am5||!window.am5percent||!window.am5xy)return;TKON=true;
   RTS.forEach(function(r){r.dispose()});RTS=[];
-  var d=chData();heroHtml(d);specList(d);
+  var sel=selSpecs(),dAll=chData(null),d=sel.length?chData(sel):dAll;TKSEL=sel.join('|');      /* hero / week / donuts = the filtered specifications; per specification = all */
+  heroHtml(d,sel);specList(dAll);
   var g1=used(d.W,'c_',KCOL),g2=used(d.W,'t_',TKCAT.filter(function(c){return c[0]!=='No ticket'}));
   if(g1.length||g2.length)dual('wk',d.W,'w',g1,g2,0,chClick);else noCh('wk','No change and no ticket in the last 12 weeks.');
   donut('pie',KCOL.map(function(c){return [c[0],d.K[c[0]]||0,c[1]]}),d.nCh,'changes',function(c){TKF='';tkFl();setKind(c)});
   donut('tkd',TKCAT.map(function(c){return [c[0],d.T[c[0]]||0,c[1]]}),d.req,'requirements',function(c){tkFilt(null,c)});
-  var s1=used(d.S,'c_',KCOL),s2=used(d.S,'t_',TKCAT);
-  if(d.S.length)dual('sp',d.S,'h',s1,s2,d.S.length>4?-30:0,chClick);else noCh('sp','No specification yet.')}
+  var s1=used(dAll.S,'c_',KCOL),s2=used(dAll.S,'t_',TKCAT);
+  if(dAll.S.length)dual('sp',dAll.S,'h',s1,s2,dAll.S.length>4?-30:0,chClick);else noCh('sp','No specification yet.')}
+var TKSEL=null;
 function initCharts(){
   if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkd'].forEach(function(p){noCh(p,'amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.')});return}
   tkChart();
+  if(DT)DT.on('draw',function(){if(TKON&&selSpecs().join('|')!==TKSEL){TKSEL=selSpecs().join('|');setTimeout(tkChart,0)}});      /* the Specification filter changed (Summary link, filter, Clear all filters): redraw for it */
   var sl=document.getElementById('spList');if(sl)sl.addEventListener('click',function(e){var g=e.target.closest('.ov-goal');if(!g)return;TKF='';tkFl();fSpec(g.getAttribute('data-h'));
     window.scrollTo({top:document.getElementById('chg').getBoundingClientRect().top+window.pageYOffset-60,behavior:'smooth'})});
 }
@@ -8574,6 +8627,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
 """.replace('__CH__', json.dumps(CH).replace('</', '<\\/')).replace('__FC__', json.dumps({v[0]: v[1] for v in specs.values() if v[1]}).replace('</', '<\\/')) \
       .replace('__TK__', json.dumps(tk_links, ensure_ascii=False).replace('</', '<\\/')).replace('__RMB__', json.dumps(base_redmine_url.rstrip('/'))) \
       .replace('__ST__', json.dumps(st_of, ensure_ascii=False).replace('</', '<\\/')) \
+      .replace('__HIST__', json.dumps(hist_js, ensure_ascii=False).replace('</', '<\\/')) \
       .replace('__ITEMS__', json.dumps(ITEMS, ensure_ascii=False).replace('</', '<\\/'))      # last: the 3DS texts in it are not searched for the other place holders
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>3DS changes</title>'
             '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
@@ -8597,8 +8651,10 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
             '<section class="ov"><div class="ov-grid">'
-            '<div class="ov-hero"><div><div class="lbl">Requirements changed</div><div class="big" id="h3Req">-</div><div class="lbl" id="h3Sub"></div></div>'
-            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">have a ticket</div></div></div>'
+            '<div class="ov-hero"><div><div class="lbl" id="h3Lbl">Requirements changed</div><div class="big" id="h3Req">-</div><div class="lbl" id="h3Sub"></div></div>'
+            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">have a ticket</div>'
+            '<div class="s" id="h3Delta" style="margin-top:6px;font-weight:600"></div></div></div>'
+            '<svg id="h3Spark" width="100%" height="46" viewBox="0 0 300 46" preserveAspectRatio="none" style="display:none"></svg>'
             '<div class="foot"><span><b id="h3Tk"></b></span><span><span id="h3Pend" style="color:#ffd48a"></span> &nbsp; <span class="neg" id="h3Od"></span></span></div></div>'
             '<div class="ov-card w8"><h3>Changes and tickets per week <small>last 12 weeks &middot; left bar = changes by kind, right bar = tickets linked / created that week, by their state now</small></h3><div id="wk" style="height:270px"></div></div>'
             '<div class="ov-card"><h3>Kind of change <small>click = filter</small></h3><div id="pie" style="height:220px"></div></div>'
