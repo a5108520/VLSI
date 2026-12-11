@@ -9188,13 +9188,14 @@ IPDEV_GROUPS = {}       # sheet -> statistics of the overview (header of its gro
 
 
 def _ipdev_stats(tops, vers, schema):
-    """the numbers of the overview tiles for a set of IPs: tops = the newest version of each IP, vers = all their versions."""
+    """the numbers of the overview tiles for a set of IPs: tops = the newest version of each IP, vers = all their versions.
+    Status (public / pending / qualified / draft) counts every VERSION (approval is per version, as the APPROVALS tab); progress, quality, issues, maturity use tops."""
     n = len(tops)
     draft = lambda r: r['state'] in ('draft', 'rejected')
     return {'ips': n, 'vers': len(vers), 'avg': round(sum(r['progress'] for r in tops) / n) if n else 0,
-            'pub': sum(1 for r in tops if r['state'] == 'public'), 'pen': sum(1 for r in tops if r['state'] == 'pending'),
-            'qua': sum(1 for r in tops if draft(r) and r['quality'] == 'QUALIFIED'), 'dra': sum(1 for r in tops if draft(r) and r['quality'] != 'QUALIFIED'),
-            'draft_all': sum(1 for r in tops if draft(r)),
+            'pub': sum(1 for r in vers if r['state'] == 'public'), 'pen': sum(1 for r in vers if r['state'] == 'pending'),
+            'qua': sum(1 for r in vers if draft(r) and r['quality'] == 'QUALIFIED'), 'dra': sum(1 for r in vers if draft(r) and r['quality'] != 'QUALIFIED'),
+            'draft_all': sum(1 for r in vers if draft(r)),
             'qok': sum(1 for r in tops if r['quality'] == 'QUALIFIED'), 'rev': sum(1 for r in tops if r['quality'] == 'IN REVIEW'),
             'dev': sum(1 for r in tops if r['quality'] == 'DEVELOPING'),
             'iss': sum(r['issues']['open'] for r in tops), 'iss_ips': sum(1 for r in tops if r['issues']['open']),

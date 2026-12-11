@@ -333,7 +333,7 @@ def load_manifest(data, src='', results=None):
            'line': need(ip.get('compatibility_line', ip.get('line')), 'ip.compatibility_line'),
            'version': need(ip.get('version'), 'ip.version'),
            'owner_team': need(ip.get('owner_team'), 'ip.owner_team'), 'designer': need(ip.get('designer'), 'ip.designer'),
-           'approver': need(ip.get('approver'), 'ip.approver')}
+           'approver': need(', '.join(_s(x) for x in ip['approver']) if isinstance(ip.get('approver'), list) else ip.get('approver'), 'ip.approver')}   # several: "a, b" or [a, b]
     lib = ip.get('library', data.get('library'))
     nodes = []
     for x in (lib if isinstance(lib, list) else [lib]):

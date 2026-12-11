@@ -161,6 +161,9 @@ function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display
 const inRow = n => !ROWF || IPS[n].some(x => x.row === ROWF);        // #row=<Name of the sheet row>: only the IPs of that row (the link of its Summary line)
 const rowTop = n => (ROWF && IPS[n].find(x => x.row === ROWF)) || IPS[n][0];   // newest version of the IP among the versions of the selected Name (an IP split across Names counts in each)
 const newest = () => NAMES.filter(inRow).map(rowTop);
+const rowVers = () => V.filter(v => !ROWF || v.row === ROWF);   // every version (of the selected Name)
+const vtx = n => n === 1 ? 'version' : 'versions';
+const PERV = ['public', 'pending', 'qualified', 'draft'];   // status tiles: the catalog lists one row per matching VERSION
 const fmtD = s => String(s || '').slice(0, 16);
 const issTxt = v => v.issues.open ? v.issues.open + ' open' + (v.issues.blocking ? ' (' + v.issues.blocking + ' blocking)' : '') : 'None';
 // ---- manifest monitor (ip_dev.watch): v.watch = {first, new, log: [{d, kind: new | content | evidence | back, what: [...], state}]} ----
@@ -192,16 +195,16 @@ function tab(t) { document.querySelectorAll('.tabs button').forEach(b => b.class
 /* ---------------------------------------------------------------- overview */
 function overview() {
   const nv = newest(), n = nv.length || 1, avg = Math.round(nv.reduce((a, v) => a + v.progress, 0) / n);
-  const cnt = f => nv.filter(f).length;
-  const pub = cnt(v => stOf(v) === 'public'), pen = cnt(v => stOf(v) === 'pending');
-  const qua = cnt(v => v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))), dra = cnt(v => ['draft', 'rejected'].includes(stOf(v)) && v.quality !== 'QUALIFIED');
+  const cnt = f => nv.filter(f).length, vr = rowVers(), cntV = f => vr.filter(f).length;   // status tiles count every VERSION (approval is per version, = the APPROVALS tab)
+  const pub = cntV(v => stOf(v) === 'public'), pen = cntV(v => stOf(v) === 'pending');
+  const qua = cntV(v => v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))), dra = cntV(v => ['draft', 'rejected'].includes(stOf(v)) && v.quality !== 'QUALIFIED');
   const iss = nv.reduce((a, v) => a + v.issues.open, 0), issIp = cnt(v => v.issues.open > 0);
   const H = D.history || [], last = H[H.length - 1], lim = new Date(Date.now() - 6.5 * 864e5).toISOString().slice(0, 10);
   const old = H.slice().reverse().find(h => h.d <= lim);
   const dl = old ? avg - old.avg : null;
-  const tiles = [['khero', 'Avg progress', avg + '%', dl == null ? (NAMES.length + ' IPs on the shelf') : '<span class="' + (dl >= 0 ? 'up' : 'down') + '">' + (dl >= 0 ? '&#9650; +' : '&#9660; ') + dl + ' pts</span> vs ' + esc(old.d.slice(5)), ''],
-    ['t-pub', 'Public', pub, 'ready to shop', 'public'], ['t-pen', 'Pending', pen, 'awaiting leader', 'pending'], ['t-qua', 'Qualified', qua, 'ready to request', 'qualified'],
-    ['t-dra', 'Draft', dra, 'still developing', 'draft'], ['t-iss', 'Issues', iss, 'open, ' + issIp + ' IP' + (issIp === 1 ? '' : 's'), 'issues']];
+  const tiles = [['khero', 'Avg progress', avg + '%', dl == null ? (nv.length + ' IPs &middot; ' + vr.length + ' versions on the shelf') : '<span class="' + (dl >= 0 ? 'up' : 'down') + '">' + (dl >= 0 ? '&#9650; +' : '&#9660; ') + dl + ' pts</span> vs ' + esc(old.d.slice(5)), ''],
+    ['t-pub', 'Public', pub, vtx(pub) + ' ready to shop', 'public'], ['t-pen', 'Pending', pen, vtx(pen) + ' awaiting leader', 'pending'], ['t-qua', 'Qualified', qua, vtx(qua) + ' ready to request', 'qualified'],
+    ['t-dra', 'Draft', dra, vtx(dra) + ' still developing', 'draft'], ['t-iss', 'Issues', iss, 'open, ' + issIp + ' IP' + (issIp === 1 ? '' : 's') + ' (newest versions)', 'issues']];
   $('tiles').innerHTML = tiles.map(t => '<div class="kt ' + t[0] + '" data-tile="' + t[4] + '" title="' + (t[4] ? 'Click: show these IPs in the catalog' : '') + '"><div class="l">' + t[1] + '</div><div class="n">' + t[2] + '</div><div class="s">' + t[3] + '</div></div>').join('');
   $('tiles').querySelectorAll('.kt').forEach(e => e.onclick = () => { const t = e.dataset.tile; FILT = { f: '', line: '', q: '', st: '', m: '', chk: '', tile: t }; catalog(); tab('cat'); });
   // progress by IP
@@ -218,7 +221,7 @@ function overview() {
   $('mleg').innerHTML = mc.map(([l, c]) => '<div><i style="background:' + (LVC[l] || '#8b5cf6') + '"></i>' + esc((l || 'none').toUpperCase()) + '<span>' + c + '</span></div>').join('');
   // needs attention
   const rank = v => chgAfter(v).length ? -1 : v.quality === 'DEVELOPING' ? 0 : v.quality === 'IN REVIEW' ? 1 : stOf(v) === 'pending' ? 2 : 3;
-  const at = nv.filter(v => chgAfter(v).length || v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
+  const at = [...new Set(nv.concat(rowVers().filter(v => stOf(v) === 'pending' || chgAfter(v).length)))].filter(v => chgAfter(v).length || v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
     .sort((a, b) => rank(a) - rank(b) || a.progress - b.progress);
   $('attn').textContent = at.length + ' of ' + nv.length + ' IPs';
   $('att').innerHTML = at.length ? at.map(v => {
@@ -286,12 +289,13 @@ function passF(v) {
 function catalog() {
   ['f', 'line', 'q', 'st', 'm', 'chk'].forEach(k => { const e = $('f_' + k); if (e) e.value = FILT[k]; });
   $('f_tile').innerHTML = FILT.tile ? 'tile: <b>' + esc(FILT.tile.toUpperCase()) + '</b>' : '';
-  const rows = NAMES.map(n => BYK[SELV[n]]).filter(passF);
+  const perV = PERV.includes(FILT.tile);
+  const rows = perV ? NAMES.flatMap(n => IPS[n].filter(x => (!ROWF || x.row === ROWF) && passF(x))) : NAMES.map(n => BYK[SELV[n]]).filter(passF);
   $('cat').tBodies[0].innerHTML = rows.length ? rows.map(v => {
     const all = IPS[v.name], lines = [...new Set(all.map(x => x.line))], vers = all.filter(x => x.line === v.line);
     return '<tr data-k="' + esc(v.key) + '"' + (CUR === v.key ? ' class="sel"' : '') + '><td><b>' + esc(v.name) + '</b>' + (v.function ? ' &middot; ' + esc(v.function) : '') + (v.row ? '<span class="sub">' + esc(v.row) + '</span>' : '') + '</td>'
-      + '<td>' + (lines.length > 1 ? '<select class="sl" data-n="' + esc(v.name) + '">' + lines.map(l => '<option' + (l === v.line ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' : esc(v.line)) + '</td>'
-      + '<td>' + (vers.length > 1 ? '<select class="sv" data-n="' + esc(v.name) + '">' + vers.map(x => '<option value="' + esc(x.key) + '"' + (x.key === v.key ? ' selected' : '') + '>' + esc(x.version) + '</option>').join('') + '</select>' : esc(v.version)) + '<span class="sub">' + uB(v.update) + chgB(v) + '</span></td>'
+      + '<td>' + (lines.length > 1 && !perV ? '<select class="sl" data-n="' + esc(v.name) + '">' + lines.map(l => '<option' + (l === v.line ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' : esc(v.line)) + '</td>'
+      + '<td>' + (vers.length > 1 && !perV ? '<select class="sv" data-n="' + esc(v.name) + '">' + vers.map(x => '<option value="' + esc(x.key) + '"' + (x.key === v.key ? ' selected' : '') + '>' + esc(x.version) + '</option>').join('') + '</select>' : esc(v.version)) + '<span class="sub">' + uB(v.update) + chgB(v) + '</span></td>'
       + '<td>' + mB(v.maturity) + '</td><td>' + qB(v.quality) + '</td><td>' + sB(v) + '</td><td style="min-width:120px"><b>' + v.progress + '%</b>' + bar(v.progress) + '</td>'
       + v.checks_all.filter(c => D.checks.includes(c[0])).map(c => '<td>' + scB(v, c[0], c[1]) + '</td>').join('')
       + '<td>' + esc(issTxt(v)) + '</td></tr>';
@@ -319,10 +323,10 @@ $('vpx').onclick = closeVP;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && CUR) closeVP(); });
 function renderVP() {
   const v = BYK[CUR], all = IPS[v.name], ig = igUrl(v), s = stOf(v);
-  let h = '<div class="tw"><table class="t"><thead><tr><th>Line</th><th>Version</th><th>Update</th><th>Quality</th><th>Status</th><th>Progress</th><th>Features</th><th>Changes</th><th>Maturity</th></tr></thead><tbody>'
-    + all.map(x => '<tr data-k="' + esc(x.key) + '"' + (x.key === v.key ? ' class="sel"' : '') + '><td><b>' + esc(x.line) + '</b></td><td>' + esc(x.version) + '</td><td>' + uB(x.update) + '</td><td>' + qB(x.quality) + '</td><td>' + sB(x) + '</td><td><b>' + x.progress + '%</b></td>'
+  let h = '<div class="tw"><table class="t"><thead><tr><th>Line</th><th>Version</th><th>Maturity</th><th>Quality</th><th>Status</th><th>Progress</th><th>Features</th><th>Changes</th></tr></thead><tbody>'
+    + all.map(x => '<tr data-k="' + esc(x.key) + '"' + (x.key === v.key ? ' class="sel"' : '') + '><td><b>' + esc(x.line) + '</b></td><td>' + esc(x.version) + '<span class="sub">' + uB(x.update) + chgB(x) + '</span></td><td>' + mB(x.maturity) + '</td><td>' + qB(x.quality) + '</td><td>' + sB(x) + '</td><td><b>' + x.progress + '%</b></td>'
       + '<td>' + esc(x.notes.features.map(f => f.text).join(' · ') || '-') + (igUrl(x) ? ' <a href="' + esc(igUrl(x)) + '" target="_blank" onclick="event.stopPropagation()">IG &#8599;</a>' : '') + '</td>'
-      + '<td>' + esc(x.notes.changes.map(c => (c.type === 'added' ? '+ ' : c.type === 'removed' ? '- ' : '~ ') + c.text).join(' · ') || '-') + '</td><td>' + mB(x.maturity) + '</td></tr>').join('')
+      + '<td>' + esc(x.notes.changes.map(c => (c.type === 'added' ? '+ ' : c.type === 'removed' ? '- ' : '~ ') + c.text).join(' · ') || '-') + '</td></tr>').join('')
     + '</tbody></table></div>';
   h += '<div class="selbar"><b>SELECTED ' + esc(v.line + ' / ' + v.version) + '</b> ' + qB(v.quality) + ' ' + sB(v) + ' ' + mB(v.maturity) + '<span class="sp"></span>'
     + (all.length > 1 ? '<button class="btn" id="b_cmp">COMPARE</button>' : '') + apButtons(v) + '</div><div id="apform"></div>';
