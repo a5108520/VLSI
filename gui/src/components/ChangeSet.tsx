@@ -162,7 +162,7 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
     <div data-testid="history">
       <div className="xtable-title" style={{ padding: "6px 10px", display: "flex", alignItems: "center" }}>Applied changes
         <button className="small" style={{ marginLeft: "auto" }} data-testid="ecr-record-start"
-                title="Change reports: the ECR record (why / who: every applied change by ECR), the review report (what changed: diffs for DV / reviewers) and the equivalence check, linked"
+                title="Changes: by ECR (why / who / when), the change report (ONE HTML with the change log, the diffs, structure and equivalence) and the equivalence check"
                 onClick={() => toggle("record")}>Change reports…</button>
         <button className="small" style={{ marginLeft: 6 }} data-testid="equiv-start"
                 title="Prove that each module whose RTL changed behaves the same as before (sub-instances as black boxes)"

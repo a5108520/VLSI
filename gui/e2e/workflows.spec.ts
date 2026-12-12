@@ -322,7 +322,7 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await page.getByTestId("ecr-record-start").click();
   await expect(page.getByTestId("ecr-row-ECR0777")).toBeVisible();
   await page.getByTestId("ecr-write").click();
-  await expect(page.getByTestId("ecr-written")).toContainText("change-record.html");
+  await expect(page.getByTestId("ecr-written")).toContainText("report.html");
   // filter by one or more ECRs: a chip toggles it in the filter, shared by the record and the review
   await page.getByTestId("rep-chip-ECR0777").click();
   await expect(page.getByTestId("rep-filter-input")).toHaveValue("ECR0777");

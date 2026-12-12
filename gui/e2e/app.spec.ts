@@ -58,3 +58,18 @@ test("missing RTL: asked, black-boxed in project.yaml, compiled", async ({ page 
   await page.getByTestId("pd-bbox-yes").click();
   await expect(page.getByTestId("hdr-project")).toHaveText("bbt", { timeout: 120_000 });
 });
+
+test("VHDL-93 case statements: option 1 shows the fixes, option 2 only after the designer agrees", async ({ page }) => {
+  test.setTimeout(300_000);
+  const proj = [scratch, "cps", "project.yaml"].join(sep);
+  await page.goto(`${base}/?open=${encodeURIComponent(proj)}`);
+  await expect(page.getByTestId("pd-compat")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("pd-compat-list")).toContainText("t.vhd:6");
+  await expect(page.getByTestId("pd-fix-continue")).toBeDisabled();                  // nothing until a choice is made
+  await page.getByTestId("pd-compat-rtl").check();                                    // option 1: the suggested changes
+  await expect(page.getByTestId("pd-compat-suggestions")).toContainText("case_sel_6 := e(6 downto 0)");
+  await page.getByTestId("pd-compat-rewrite").check();                                // option 2: the designer agrees
+  await page.getByTestId("pd-fix-continue").click();
+  await expect(page.getByTestId("hdr-project")).toHaveText("cps", { timeout: 180_000 });
+  await expect(page.getByTestId("hdr-compile")).toHaveText("Compile PASS");
+});

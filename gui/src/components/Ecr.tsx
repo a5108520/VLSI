@@ -2,7 +2,7 @@
    reason it has none; project.yaml trace: (required, pattern, links). Recorded with each apply in the change set
    (applied.json); History shows it, corrects it (an amendment, never a rewrite) and the change record sums it up. */
 import { useEffect, useState } from "react";
-import { api, composeRefs, type EcrInput, type EcrRecord, type EcrSettings } from "../api";
+import { api, composeRefs, localTime, reviewPageUrl, type EcrInput, type EcrRecord, type EcrSettings } from "../api";
 
 const LAST = "socbuilder.lastEcr", LAST_LINK = "socbuilder.lastEcrLink";
 let settingsP: Promise<EcrSettings> | null = null;
@@ -132,14 +132,16 @@ export function ChangeRecord({ onClose, onReview, bare, filter = "" }: {
           <td>{g.ref === "(no ECR)" ? <span className="ecr-tag none">no ECR</span> : <EcrTags refs={[g.ref]} settings={s} urls={g.link ? { [g.ref]: g.link } : undefined} />}</td>
           <td>{g.applied}{g.reverted ? ` (+${g.reverted} reverted)` : ""}</td>
           <td title={g.files.join("\n")}>{g.files.slice(0, 3).map((f) => <div key={f}><code>{f}</code></div>)}{g.files.length > 3 && <div className="muted">+{g.files.length - 3} more</div>}</td>
-          <td>{g.by.join(", ")}</td><td>{(g.last || "").replace("T", " ").slice(0, 16)}</td>
+          <td>{g.by.join(", ")}</td><td>{localTime(g.last, false)}</td>
           {onReview && <td><button className="small" data-testid={`ecr-review-${g.ref}`} onClick={() => onReview(g.ref)}
-                                   title={g.ref === "(no ECR)" ? "Review report of every change" : `Review report of only the changes for ${g.ref}: diffs, patch, before / after`}>Review…</button></td>}</tr>)}</tbody></table>
+                                   title={g.ref === "(no ECR)" ? "Change report of the changes without an ECR" : `Change report of only ${g.ref}: its change log and diffs in one page`}>Report…</button></td>}</tr>)}</tbody></table>
       {filter.trim() && !rec.by_ref.length && <div className="muted small" data-testid="ecr-none">No applied change carries {filter}.</div>}
       <div className="xrow"><button className="small primary" data-testid="ecr-write" onClick={() => api.ecrReport(filter.trim() || undefined).then((r) => setWritten(r.files)).catch((e) => setErr(e.message))}>
-        Write change record (HTML / CSV / YAML)</button></div>
-      {written && <div className="xnote ok small" data-testid="ecr-written">Written: <code>{written.html}</code>, <code>{written.csv}</code>, <code>{written.yaml}</code>
-        <button className="small" onClick={() => navigator.clipboard?.writeText(written.html)}>copy path</button></div>}
+        Write the change report{filter.trim() ? ` (${filter.trim()})` : ""}</button>
+        <span className="muted small"> one report.html: by ECR, the change log, the diffs, structure (+ change-log.csv)</span></div>
+      {written && <div className="xnote ok small" data-testid="ecr-written">Written: <a href={reviewPageUrl(written.folder)} target="_blank" rel="noreferrer">
+        open the report</a> <code>{written.html}</code>
+        <button className="small" onClick={() => navigator.clipboard?.writeText(written.folder)}>copy folder</button></div>}
     </>}
   </div>;
 }

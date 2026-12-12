@@ -64,7 +64,7 @@ export interface EquivResult { scope: string; folder: string; seconds: number; n
   summary: { EQUIVALENT: number; "NOT PROVEN": number; "INTERFACE CHANGED": number; "NOT CHECKED": number; unchanged: number };
   modules: EquivModule[] }
 export interface ReviewRow { name: string; folder: string; title?: string; created?: string; summary?: Partial<ReviewResult["summary"]> }
-/** The review.html of a report folder, served by the API. */
+/** The report.html of a change report folder, served by the API (add ?ecr=ECR0001 to open it filtered). */
 export function reviewPageUrl(folder: string) { return `api/review/page?folder=${encodeURIComponent(folder)}`; }
 
 /** Download URL of the findings report of the snapshot being viewed (html | csv | json). */
@@ -80,12 +80,15 @@ export interface Workspace { root: string; project_file: string; entries: Worksp
 export interface WorkspaceText { rel_path: string; text: string; language: string; sha256: string; in_build: boolean }
 
 /** Some RTL is missing: undefined modules (with where they are instantiated) / listed files not on disk. */
+/** VHDL-93 case statements GHDL rejects: option 1 (fix the RTL) or option 2 (the designer agrees to SoC Builder's rewrite). */
+export interface NeedsCompat { case_statements: string[]; suggestions: string[] }
 export interface NeedsBlackbox {
   modules: { name: string; used_at: string[] }[]; missing_files: string[];
   other_errors?: { count: number; first: string[] };   // errors black boxes do not fix
 }
 export interface AppOpened {
   project: string; compiled: boolean; stale?: InputStale | null; needs_blackbox?: NeedsBlackbox | null; log?: string | null;
+  needs_compat?: NeedsCompat | null;
 }
 
 /** The design changed since its last build (POST /api/app/open on a project with a database). */
@@ -106,6 +109,16 @@ export interface PathsResult {
 }
 
 /** A design snapshot: checkpoint (Build & Check, kept), auto (an applied change, auto snapshot on), working (replaced by the next compile). */
+/** A stored time (UTC, ISO) in this computer's time zone, as everywhere in the app: 2026-12-12 09:04:46. */
+export function localTime(iso: string | null | undefined, seconds = true): string {
+  if (!iso) return "";
+  const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
+  if (isNaN(d.getTime())) return iso;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}${seconds ? `:${p(d.getSeconds())}` : ""}`;
+}
+/** When a snapshot was made, as the toolbar's Snapshot list shows it. */
+export function snapTime(s: { checkpoint_at?: string; at?: string; created_at: string }): string { return localTime(s.checkpoint_at ?? s.at ?? s.created_at); }
+
 export interface SnapRow { snapshot_id: string; status: string; project_name: string; top: string; created_at: string;
   kind: "checkpoint" | "auto" | "working"; checkpoint?: boolean; checkpoint_at?: string; at?: string; recipe?: string; protected?: string | null; bytes?: number }
 
@@ -169,6 +182,7 @@ export const api = {
   appProgress: () => get<AppProgress>("app/progress"),
   appCancel: () => post<{ cancelled: boolean; running: boolean }>("app/cancel", {}),
   appOpen: (project: string, rebuild = false) => post<AppOpened>("app/open", { project, rebuild }),
+  appCompat: (project: string) => post<{ project: string; agreed_by: string; agreed_at: string }>("app/compat", { project }),
   appBlackbox: (b: { project: string; modules: string[]; missing_files: string[] }) => post<{ project: string; modules: string[]; missing_files: string[] }>("app/blackbox", b),
   appNew: (b: { filelist: string; top: string; name?: string; folder?: string }) => post<AppOpened & { created: string }>("app/new", b),
   waivers: () => get<WaiversInfo>("waivers"),
@@ -190,7 +204,8 @@ export const api = {
     post<{ applied: boolean; files: string[]; override?: boolean; trace?: EcrTrace | null }>("edit/apply",
       { plan_id, confirm: true, override_reason, refs: composeRefs(trace) || undefined, reason: trace?.reason || undefined }),
   ecrRecord: (ref?: string) => get<EcrRecord>("ecr", { ref }),
-  ecrReport: (ref?: string) => post<{ files: Record<string, string>; counts: EcrRecord["counts"] }>("ecr/report", { ref }),
+  /** Writes the change report (the same as reviewCreate): one report.html, change-log.csv, report.yaml in its folder. */
+  ecrReport: (ref?: string) => post<{ files: { html: string; csv: string; yaml: string; folder: string }; counts: EcrRecord["counts"] }>("ecr/report", { ref }),
   ecrAmend: (plan_id: string, refs: string, reason?: string) => post<{ plan_id: string; trace: EcrTrace }>("ecr/amend", { plan_id, refs, reason }),
   workspace: () => get<Workspace>("workspace"),
   wsFolder: (path: string) => post<{ created: string }>("workspace/folder", { path }),

@@ -15,6 +15,10 @@ then builds it on first use, which needs internet on the user's computer).
 
 On Windows it also builds the self-contained app for users (tools/build_windows.py): dist/SoCBuilder-Setup-<version>.exe
 and dist/SoCBuilder-<version>-portable.zip (--no-windows to skip).
+
+It also builds the self-contained Linux install (tools/build_linux.py): dist/SoCBuilder-<version>-linux-x86_64.tar
+(+ .sha256): `sh install.sh FOLDER`, no root / internet, the native Qt window and every library it needs
+(--no-linux to skip; downloads are cached in dist/linux-cache/).
 """
 
 from __future__ import annotations
@@ -87,6 +91,8 @@ def main() -> None:
     ap.add_argument("--rebuild-server-runtime", action="store_true", help="download the Linux server runtime again")
     ap.add_argument("--no-windows", action="store_true",
                     help="skip the Windows Setup / portable zip (tools/build_windows.py, a few minutes)")
+    ap.add_argument("--no-linux", action="store_true",
+                    help="skip the self-contained Linux install (tools/build_linux.py)")
     a = ap.parse_args()
     if a.set:
         set_version(a.set)
@@ -125,6 +131,17 @@ def main() -> None:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_windows.py")])
         if r.returncode:
             sys.exit("the Windows Setup was not built (the zip is complete)")
+    if not a.no_linux:
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_linux.py"), "--out", str(dist)])
+        if r.returncode:
+            sys.exit("the Linux install was not built (the zip is complete)")
+        lin = dist / f"SoCBuilder-{v}-linux-x86_64.tar"
+        h = hashlib.sha256()
+        with open(lin, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        (dist / f"{lin.name}.sha256").write_text(f"{h.hexdigest()}  {lin.name}\n", encoding="utf-8")
+        print(f"sha256 {h.hexdigest()}  {lin.name}")
     if not a.no_wheel:
         import importlib.util
 

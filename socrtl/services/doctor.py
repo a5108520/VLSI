@@ -203,7 +203,76 @@ def smoke_vhdl(timeout_s: int = 180) -> tuple[bool, str]:
     return True, f"entity doctor_smoke compiled by GHDL {exp.frontend_version}: ports {', '.join(ports) or '?'}"
 
 
-def diagnose(vhdl_compile: bool = True) -> Report:
+# RHEL / Alma / Rocky package of each library the Qt window may miss (only for the message: the Linux install ships them)
+QT_RPMS = {"libxcb-cursor.so.0": "xcb-util-cursor", "libxcb-icccm.so.4": "xcb-util-wm", "libxcb-image.so.0": "xcb-util-image",
+           "libxcb-keysyms.so.1": "xcb-util-keysyms", "libxcb-render-util.so.0": "xcb-util-renderutil",
+           "libxcb-util.so.1": "xcb-util", "libxkbcommon-x11.so.0": "libxkbcommon-x11", "libnss3.so": "nss",
+           "libasound.so.2": "alsa-lib", "libgbm.so.1": "mesa-libgbm", "libxshmfence.so.1": "libxshmfence",
+           "libEGL.so.1": "libglvnd-egl", "libGL.so.1": "libglvnd-glx", "libxkbfile.so.1": "libxkbfile"}
+
+
+def check_gui(rep: Report, timeout_s: int = 120) -> None:
+    """The app window: really start Qt WebEngine offscreen (no display needed), with the same Python, libraries and
+    fonts the window uses; on failure, ``ldd`` the Qt libraries to name what is missing."""
+    from socrtl.apps.desktop import has_display, window_env, window_python
+
+    py = window_python()
+    if not py:
+        rep.add("GUI: Qt window", False, "no Qt window installed (PySide6 not found; SOCBUILDER_WINDOW_PY not set)")
+        rep.fixes.append("Install SoC Builder for Linux from SoCBuilder-<version>-linux-x86_64.tar (sh install.sh FOLDER): it "
+                         "brings the window and every library it needs. Without it: socbuilder app --no-window PROJECT and "
+                         "open the printed URL through an ssh tunnel.")
+        return
+    env = window_env()
+    try:
+        r = subprocess.run([py, "-m", "socrtl.apps.qtwindow", "--self-test", "--timeout", str(timeout_s - 20)],
+                           capture_output=True, text=True, timeout=timeout_s, env=env)
+        out = (r.stdout + r.stderr).strip()
+        ok = r.returncode == 0 and "SB_QT_OK" in r.stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        ok, out = False, str(exc)
+    line = next((ln for ln in out.splitlines() if ln.startswith(("SB_QT_OK", "SB_QT_FAIL"))), out[-300:])
+    rep.add("GUI: Qt window", ok, line.replace("SB_QT_OK ", "").replace("SB_QT_FAIL ", ""))
+    if not ok:
+        missing = gui_missing_libs(py, env)
+        if missing:
+            rep.fixes.append("The window cannot load: " + ", ".join(missing) + ". Copy these files (built for glibc 2.28 or "
+                             f"older) into {os.environ.get('SOCBUILDER_QTLIBS') or 'the install folder qt-*/lib'} - no root "
+                             "needed - or ask IT for the packages: " + " ".join(sorted({QT_RPMS.get(m, m) for m in missing})))
+        else:
+            rep.fixes.append("The window did not start (output above). Send the output of `socbuilder doctor --gui` to the "
+                             "SoC Builder maintainers.")
+    disp = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    rep.add("GUI: display", True, f"DISPLAY={disp}" if disp else (
+        "here: no display needed" if has_display() else
+        "DISPLAY is not set here: start socbuilder -gui from your desktop's terminal (ETX / VNC / ssh -X) or an LSF job "
+        "with X forwarding, like Verdi"))
+
+
+def gui_missing_libs(py: str, env: dict[str, str]) -> list[str]:
+    """Libraries the Qt window's libraries need but cannot find (``ldd`` with the window's environment)."""
+    if not sys.platform.startswith("linux") or not shutil.which("ldd"):
+        return []
+    try:
+        r = subprocess.run([py, "-c", "import os, PySide6; print(os.path.dirname(PySide6.__file__))"],
+                           capture_output=True, text=True, timeout=60, env=env)
+        qt = Path(r.stdout.strip()) / "Qt"
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    libs = [*sorted((qt / "lib").glob("libQt6*.so.6")), *sorted((qt / "plugins" / "platforms").glob("*.so"))]
+    missing: list[str] = []
+    for lib in libs:
+        try:
+            out = subprocess.run(["ldd", str(lib)], capture_output=True, text=True, timeout=30, env=env).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for m in parse_ldd(out)[0]:
+            if m not in missing:
+                missing.append(m)
+    return missing
+
+
+def diagnose(vhdl_compile: bool = True, gui: bool = False) -> Report:
     rep = Report()
     rep.env = {k: os.environ[k] for k in ENV_VARS if os.environ.get(k)}
     gl = glibc()
@@ -228,6 +297,8 @@ def diagnose(vhdl_compile: bool = True) -> Report:
             rep.fixes.append("The VHDL worker launcher did not compile the test entity. Check that the command runs a Python "
                              "where `import socrtl, pyGHDL.libghdl` works, that it sees this HDL_BOX folder, and - for ssh / "
                              "containers - that SOCRTL_WORKER_TMP is a folder both sides see under the same path.")
+    if gui:
+        check_gui(rep)
     return rep
 
 

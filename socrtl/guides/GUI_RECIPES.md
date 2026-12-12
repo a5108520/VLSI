@@ -91,7 +91,7 @@ After a run that applied steps:
   ```
 
   Each run replaces the block; a replay ignores it. A recipe file from another folder is not written.
-- **Review report…** writes a report of every change since the baseline build (see [History](help:gui-history)): the files of
+- **Change report…** writes one page with every change since the baseline build (see [History](help:gui-history)): the files of
   each step are marked *by SoC Builder* with the recipe and step; edits made by hand are marked *outside SoC Builder*.
 
 ## Fix and continue

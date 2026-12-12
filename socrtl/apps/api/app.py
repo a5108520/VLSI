@@ -262,6 +262,10 @@ class OpenProjectIn(BaseModel):
     rebuild: bool = False
 
 
+class CompatIn(BaseModel):
+    project: str
+
+
 class BlackboxIn(BaseModel):
     project: str
     modules: list[str] = []
@@ -1443,13 +1447,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return {**rec, "files": TR.files_by_ref(rec)}
 
     @app.post("/api/ecr/report", tags=["ecr"])
-    def trace_report(b: TraceReportIn) -> dict[str, Any]:
-        """Write the change record: reports/trace/change-record.html / .csv / .yaml (replaced each time)."""
-        proj = project_for(svc(None).model)
-        rec = TR.change_record(changes_root(), TR.settings(proj), b.ref)
-        files = TR.write_record(rec, TR.default_out(Path(proj.root_dir), proj.reports_dir), proj.name)
-        log_activity(Path(proj.root_dir), f"change record written: {files['html']}")
-        return {"files": files, "counts": rec["counts"]}
+    def trace_report(b: TraceReportIn, request: Request) -> dict[str, Any]:
+        """Write the change report (the same as POST /api/review): one report.html with the change log, the diffs and
+        the rest, change-log.csv, report.yaml in reports/changes/changes_<what>_<date_time>/."""
+        r = review_report(ReviewIn(ref=b.ref), request)
+        f = Path(r["folder"])
+        files = {"html": r["html"], "csv": (f / "change-log.csv").as_posix(), "yaml": (f / "report.yaml").as_posix(),
+                 "folder": r["folder"]}
+        return {"files": files, "counts": (r.get("record") or {}).get("counts", {})}
 
     @app.post("/api/ecr/amend", tags=["ecr"])
     def trace_amend(b: TraceAmendIn) -> dict[str, Any]:
@@ -1531,7 +1536,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         except RV.ReviewError as exc:
             raise HTTPException(422, str(exc)) from exc
         s = r["summary"]
-        log_activity(root, f"review report written: {r['folder']} ({s['files']} file(s): {s['by_socbuilder']} by SoC "
+        log_activity(root, f"change report written: {r['folder']} ({s['files']} file(s): {s['by_socbuilder']} by SoC "
                            f"Builder, {s['outside_socbuilder']} outside SoC Builder)")
         return r
 
@@ -1560,15 +1565,18 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/review/reports", tags=["review"])
     def review_reports() -> dict[str, Any]:
-        """Earlier review reports in the default folder, newest first."""
+        """Earlier change reports in the default folder (and the older reports/review), newest first."""
         import yaml as _yaml
 
-        _root, default = review_root()
+        from socrtl.services import review_service as RV
+
+        root, default = review_root()
+        dirs = [p for base in dict.fromkeys([default, root / "reports" / "review"]) if base.is_dir()
+                for p in [*base.glob("changes_*"), *base.glob("all-changes_*")] if p.is_dir()]
         rows = []
-        for d in sorted(default.glob("all-changes_*"), key=lambda p: p.stat().st_mtime, reverse=True)[:50] \
-                if default.is_dir() else []:
+        for d in sorted(dirs, key=lambda p: p.stat().st_mtime, reverse=True)[:50]:
             try:
-                y = _yaml.safe_load((d / "review.yaml").read_text("utf-8")) or {}
+                y = _yaml.safe_load(RV.data_of(d).read_text("utf-8")) or {}
             except (OSError, _yaml.YAMLError):
                 continue
             rows.append({"name": d.name, "folder": d.as_posix(), "title": y.get("title"), "created": y.get("created"),
@@ -1577,13 +1585,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/review/page", tags=["review"])
     def review_page(folder: str, request: Request) -> FileResponse:
-        """The review.html of a report folder (outside the project folder: clients on this machine only)."""
+        """The report.html of a report folder (outside the project folder: clients on this machine only)."""
+        from socrtl.services import review_service as RV
+
         root, _default = review_root()
-        p = Path(folder) / "review.html"
+        p = RV.page_of(Path(folder))
         if not inside(p, root):
             local_only(request)
         if not p.is_file():
-            raise HTTPException(404, f"no review.html in {folder}")
+            raise HTTPException(404, f"no report.html in {folder}")
         return FileResponse(p, media_type="text/html")
 
     # ------------------------------------------------------------------ remote servers (File > Connect to Server)
@@ -2567,6 +2577,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             with lock:
                 stale: dict[str, Any] | None = None
                 needs_bb: dict[str, Any] | None = None
+                needs_cp: dict[str, Any] | None = None
                 if rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf):   # also after a tool update
                     try:
                         compile_logged(project, dbf, home)
@@ -2582,6 +2593,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         raise HTTPException(422, f"cannot compile {project.name}: {exc}{where}") from exc
                     compiled = True
                     needs_bb = desktop.blackbox_candidates(dbf)   # undefined modules (and the errors black boxes do not fix): ask
+                    needs_cp = desktop.compat_candidates(dbf)     # VHDL-93 case statements: option 1 / option 2
                 else:
                     # a database is there: did the design change since its snapshot? (exact, no compile; the GUI then
                     # offers Rebuild now / Open as is)
@@ -2599,6 +2611,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     else:
                         # up to date, but its build failed on undefined modules: offer the black boxes again
                         needs_bb = desktop.blackbox_candidates(dbf)
+                        needs_cp = desktop.compat_candidates(dbf)
                 explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
                 cache.clear()
                 wcache.clear()
@@ -2606,7 +2619,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             desktop.activity(project.parent, f"opened {project}" + (" (compiled)" if compiled else "")
                              + (f"; changed since the last build: {stale['reason']}" if stale else ""))
             return {"project": str(project), "database": str(dbf), "compiled": compiled, "stale": stale,
-                    "log": progress["log"] if compiled else None, "needs_blackbox": needs_bb}
+                    "log": progress["log"] if compiled else None, "needs_blackbox": needs_bb,
+                    "needs_compat": needs_cp}
 
         @app.get("/api/app/progress", tags=["app"])
         def app_progress() -> dict[str, Any]:
@@ -2660,6 +2674,18 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(422, "nothing to black-box")
             try:
                 return desktop.add_blackboxes(p, req.modules, req.missing_files)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+        @app.post("/api/app/compat", tags=["app"])
+        def app_compat(req: CompatIn) -> dict[str, Any]:
+            """Desktop app only, after the DESIGNER agreed (option 2): project.yaml compat.vhdl_case_select_rewrite (who /
+            when recorded). Then open it again (rebuild). Without it nothing is rewritten (option 1: fix the RTL)."""
+            p = Path(req.project).resolve()
+            if not p.is_file():
+                raise HTTPException(404, f"project file not found: {p}")
+            try:
+                return desktop.add_compat(p)
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
 

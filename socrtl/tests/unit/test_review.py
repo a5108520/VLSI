@@ -22,7 +22,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 CONNECT = {"operation": "connect", "source": "soc_top.scan_mode", "destination": "soc_top.u_cluster.u_accel.u_gpu.scan_mode",
            "strategy": "PROMOTE_THROUGH_PORTS"}
-NAME = re.compile(r"^all-changes_[a-z0-9._+-]+_\d{4}-\d{2}-\d{2}_\d{4}(_\d+)?$")
+NAME = re.compile(r"^changes_[a-z0-9._+-]+_\d{4}-\d{2}-\d{2}_\d{4}(_\d+)?$")
 
 
 def edit(f: Path, old: str, new: str) -> None:
@@ -53,7 +53,7 @@ def test_changes_by_socbuilder_and_outside_it_are_labelled_per_file(design, tmp_
     cpu = root / "rtl" / "cpu.sv"
     edit(cpu, "module cpu", "// reviewed\nmodule cpu")   # outside only, no copy kept
     r = c.post("/api/review", json={"title": "Scan hookup + fixes"}).json()
-    folder = root / "reports" / "review" / r["folder"].rsplit("/", 1)[1]
+    folder = root / "reports" / "changes" / r["folder"].rsplit("/", 1)[1]
     assert folder.is_dir() and NAME.match(folder.name) and "scan-hookup-fixes" in folder.name
     files = {f["path"]: f for f in r["files"]}
     assert set(files) >= {"rtl/soc_top.sv", "rtl/cpu.sv"}
@@ -69,10 +69,13 @@ def test_changes_by_socbuilder_and_outside_it_are_labelled_per_file(design, tmp_
     assert "+// fixed by hand" in patch and "--- a/rtl/soc_top.sv" in patch
     assert (folder / "before" / "rtl" / "soc_top.sv").is_file() and (folder / "after" / "rtl" / "cpu.sv").is_file()
     assert not (folder / "before" / "rtl" / "cpu.sv").exists()
-    html = (folder / "review.html").read_text()
+    html = (folder / "report.html").read_text()
     assert "Scan hookup + fixes" in html and "outside SoC Builder" in html and "table class='d side'" in html
-    assert yaml.safe_load((folder / "review.yaml").read_text())["files"]
-    assert "review.html" in (folder / "README.txt").read_text()
+    assert "id='log'" in html and p["plan_id"] in html                       # the change log is in the same page
+    assert "data-f='__outside__'" in html                                    # outside edits can be filtered too
+    data = yaml.safe_load((folder / "report.yaml").read_text())
+    assert data["files"] and [x["change_set"] for x in data["record"]["change_log"]] == [p["plan_id"]]
+    assert (folder / "change-log.csv").is_file() and "report.html" in (folder / "README.txt").read_text()
     # listed, served; the same title again in the same minute gets its own folder
     again = c.post("/api/review", json={"title": "Scan hookup + fixes"}).json()
     assert again["folder"] != r["folder"]
@@ -82,7 +85,7 @@ def test_changes_by_socbuilder_and_outside_it_are_labelled_per_file(design, tmp_
     assert page.status_code == 200 and "Scan hookup" in page.text
     assert c.post("/api/review", json={"since": "nope"}).status_code == 422
     log = (root / "logs" / "socbuilder.log").read_text()
-    assert "review report written" in log
+    assert "change report written" in log
 
 
 def test_kept_sources_give_outside_edits_a_diff_and_a_cleanup_prunes_them(design, tmp_path):
@@ -141,7 +144,7 @@ def test_cli_review(design, tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "1 file(s) changed" in res.output and "rtl/ddr.sv" in res.output and "outside SoC Builder" in res.output
     (folder,) = out.iterdir()
-    assert folder.name.startswith("all-changes_ddr-note_") and (folder / "review.html").is_file()
+    assert folder.name.startswith("changes_ddr-note_") and (folder / "report.html").is_file()
 
 
 def test_keeping_copies_of_identical_files_at_once_never_fails(tmp_path):

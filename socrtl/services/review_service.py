@@ -1,13 +1,17 @@
-"""Review reports: every change to the design's files since a baseline build, for DV and reviewers.
+"""Change reports: every change to the design's files since a baseline build and the change record (ECR), in one
+report for designers, DV and reviewers.
 
-One report = one folder ``reports/review/all-changes_<what>_<YYYY-MM-DD_HHMM>/`` (next to project.yaml, or
+One report = one folder ``reports/changes/changes_<what>_<YYYY-MM-DD_HHMM>/`` (next to project.yaml, or
 ``review.reports_dir`` of project.yaml, or ``out``)::
 
     README.txt      what this is, what to open first, the comparison, the files
-    review.html     one self-contained page: summary, files, side-by-side / unified diffs, structural changes (print = PDF)
+    report.html     ONE self-contained page: summary, by ECR, the change log (every applied / reverted change set: why,
+                    who, when), the files with side-by-side / unified diffs, design structure, equivalence; an ECR filter
+                    in the page (print = PDF)
     changes.patch   unified diff baseline -> now (``git apply``); comment lines say where each change came from
     before/ after/  only the changed files (vimdiff, Beyond Compare, ``git diff --no-index before after``)
-    review.yaml     the same, for scripts
+    change-log.csv  the change log for spreadsheets
+    report.yaml     all of it, for scripts
 
 Every file's changes are labelled with where they came from:
 
@@ -227,6 +231,7 @@ class Review:
     equiv: dict[str, Any] | None = None     # the equivalence check of the changed modules (equiv_service.check)
     ref: str | None = None                  # only the changes of this ECR
     trace: Any = None                       # trace_service.TraceSettings (links of ECR numbers)
+    record: dict[str, Any] | None = None    # trace_service.change_record: every applied / reverted change set
 
 
 def _lines(data: bytes | None) -> list[str]:
@@ -450,7 +455,7 @@ def folder_name(review: Review, title: str | None, now: datetime | None = None) 
         what = slug(Path(review.files[0].rel).stem)
     else:
         what = f"{slug(Path(review.files[0].rel).stem, 24)}+{len(review.files) - 1}-more"
-    return f"all-changes_{what}_{now.strftime('%Y-%m-%d_%H%M')}"
+    return f"changes_{what}_{now.strftime('%Y-%m-%d_%H%M')}"
 
 
 def _safe_rel(rel: str) -> str:
@@ -484,9 +489,13 @@ def write(review: Review, out_root: Path, title: str | None = None) -> Path:
     data = as_dict(review, title, out)
     import yaml
 
-    (out / "review.yaml").write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120),
+    (out / "report.yaml").write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120),
                                      encoding="utf-8")
-    (out / "review.html").write_text(_html(review, title, data), encoding="utf-8")
+    if review.record is not None:
+        from socrtl.services.trace_service import record_csv
+
+        (out / "change-log.csv").write_text(record_csv(review.record), encoding="utf-8-sig", newline="")
+    (out / "report.html").write_text(_html(review, title, data), encoding="utf-8")
     (out / "README.txt").write_text(_readme(review, title, data), encoding="utf-8")
     return out
 
@@ -525,6 +534,8 @@ def as_dict(review: Review, title: str | None, folder: Path | None = None) -> di
                             "modules": [{k: m[k] for k in ("module", "language", "verdict", "reason", "params",
                                                            "differences")} for m in review.equiv["modules"]]}}
            if review.equiv else {}),
+        **({"record": {"counts": review.record["counts"], "by_ref": review.record["by_ref"],
+                       "change_log": review.record["rows"]}} if review.record is not None else {}),
         "notes": review.notes,
     }
 
@@ -556,12 +567,14 @@ def _readme(review: Review, title: str | None, d: dict[str, Any]) -> str:
              f"{local_time(review.baseline['created_at'])}) -> the files on disk now", "",
              f"{s['files']} file(s) changed: {s['by_socbuilder']} by SoC Builder, {s['outside_socbuilder']} outside "
              f"SoC Builder; +{s['added_lines']} -{s['removed_lines']} lines.", "",
-             "Open first:  review.html  (any browser, works offline; print it to get a PDF)",
+             "Open first:  report.html  (any browser, works offline; print it to get a PDF): everything in one page -",
+             "             summary, by ECR, the change log (why / who / when), the diffs, structure, equivalence",
              "Also:        changes.patch            unified diff (git apply / any diff viewer)",
              "             before/ and after/       only the changed files:",
              "                                      vimdiff before/<file> after/<file>",
              "                                      git diff --no-index before after",
-             "             review.yaml              the same for scripts", "",
+             "             change-log.csv           every applied / reverted change set, for spreadsheets",
+             "             report.yaml              all of it, for scripts", "",
              "Where each change comes from:",
              "  by SoC Builder       an applied change set (validated by recompiling the design), or a recipe step",
              "  outside SoC Builder  another editor, a script or a new delivery: NOT validated by SoC Builder", "",
@@ -684,54 +697,225 @@ def _ecr_html(review: Review, seg: Segment) -> str:
     return "".join(out)
 
 
+_NONE, _OUT = "__none__", "__outside__"        # filter keys of "no ECR" and "outside SoC Builder"
+
+
+def _keys(refs: list[str] | None, outside: bool = False) -> list[str]:
+    return [_OUT] if outside else (list(refs) if refs else [_NONE])
+
+
+def _dk(keys: Any) -> str:
+    """data-k attribute: the filter keys of a row / change (space separated; ECR numbers and URLs have no spaces)."""
+    return html.escape(" ".join(sorted(set(keys))))
+
+
+_JS = """
+(function(){
+  var on = new Set();
+  function apply(){
+    document.querySelectorAll('[data-k]').forEach(function(el){
+      var ks = el.getAttribute('data-k').split(' ');
+      el.classList.toggle('hid', on.size > 0 && !ks.some(function(k){ return on.has(k); }));
+    });
+    document.querySelectorAll('.file').forEach(function(f){
+      var segs = f.querySelectorAll('.chg');
+      f.classList.toggle('hid', on.size > 0 && segs.length > 0 && !Array.prototype.some.call(segs, function(s){ return !s.classList.contains('hid'); }));
+    });
+    document.querySelectorAll('.chip').forEach(function(c){ c.classList.toggle('on', on.has(c.getAttribute('data-f'))); });
+    var n = document.getElementById('only');
+    if (n) n.textContent = on.size ? 'showing only: ' + Array.from(document.querySelectorAll('.chip.on')).map(function(c){ return c.textContent; }).join(', ') : '';
+  }
+  document.querySelectorAll('.chip').forEach(function(c){
+    c.addEventListener('click', function(){ var k = c.getAttribute('data-f'); if (on.has(k)) on.delete(k); else on.add(k); apply(); });
+  });
+  var all = document.getElementById('chip-all');
+  if (all) all.addEventListener('click', function(){ on.clear(); apply(); });
+  var q = new URLSearchParams(location.search).get('ecr');
+  if (q) { q.split(/[ ,;]+/).forEach(function(k){ if (k) on.add(k); }); apply(); }
+})();
+"""
+
+_CSS2 = """
+.cards{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.card{border:1px solid #d8dde6;border-radius:8px;padding:8px 14px;min-width:120px;background:#fafbfc}
+.card b{display:block;font-size:20px}.card.warn{border-color:#f0c48f;background:#fff8ef}.card.bad{border-color:#f1b0b0;background:#fff4f4}
+.card.good{border-color:#a9d3b4;background:#f3faf5}
+nav.toc a{margin-right:12px}.chips{margin-top:4px}.chip{cursor:pointer;border:1px solid #b9c8ef;background:#fff;color:#2f4bb0;
+border-radius:10px;padding:0 8px;font-size:12px;margin:0 3px 3px 0}.chip.on{background:#2f4bb0;color:#fff}
+.chip.none{border-color:#f1b0b0;color:#b00}.chip.none.on{background:#b00;color:#fff}
+.chip.out{border-color:#f0c48f;color:#8a4b08}.chip.out.on{background:#8a4b08;color:#fff}
+#only{color:#2f4bb0;font-weight:600;margin-left:8px}.hid{display:none!important}
+table.log{border-collapse:collapse;width:100%;font-size:13px}table.log th,table.log td{border-bottom:1px solid #eceff4;
+padding:4px 8px;text-align:left;vertical-align:top}table.log th{background:#f4f6f9;position:sticky;top:64px}
+tr.rev td.what{text-decoration:line-through;color:#888}.noref{color:#b00;font-weight:600}.small{font-size:12px}
+a.fl{font-family:ui-monospace,Consolas,monospace;font-size:12px}span.fl{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#777}
+@media print{nav.toc,.chips{display:none}}
+"""
+
+
 def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
+    """One page with everything: summary, by ECR, the change log (record), the files with their diffs, the design
+    structure, the equivalence check, notes; an ECR filter (chips) that hides what is not of the chosen ECR(s)."""
+    from socrtl.services.trace_service import NO_REF, label, local
+
     e = html.escape
     s = d["summary"]
-    h = [f"<!doctype html><html><head><meta charset='utf-8'><title>{e(title or 'All changes')}</title>"
-         f"<style>{_CSS}</style></head><body>",
-         "<div class='bar'><button onclick=\"document.body.classList.remove('unified')\">side by side</button> "
-         "<button onclick=\"document.body.classList.add('unified')\">unified</button> "
-         "<button onclick='window.print()'>print / PDF</button></div>",
-         f"<h1>{e(title or 'All changes')}</h1>",
-         f"<div class='muted'>SoC Builder {e(socrtl.__version__)} &middot; {e(local_time(review.created))} &middot; "
-         f"{e(review.project.as_posix())}</div>",
-         f"<p>From snapshot <code>{e(review.baseline['snapshot_id'])}</code> ({e(str(review.baseline.get('why')))}, "
-         f"built {e(local_time(review.baseline['created_at']))}) to the files on disk now. "
-         f"<b>{s['files']}</b> file(s): {s['by_socbuilder']} with changes <span class='tag soc'>by SoC Builder</span>"
-         f", {s['outside_socbuilder']} with changes <span class='tag out'>outside SoC Builder</span> "
-         f"(+{s['added_lines']} &minus;{s['removed_lines']} lines).</p>",
-         "<p class='muted small'><span class='tag soc'>by SoC Builder</span> an applied change set, validated by "
-         "recompiling the design (or applied with a recorded override). <span class='tag out'>outside SoC Builder</span> "
-         "another editor, a script or a new delivery: not validated by SoC Builder.</p>",
-         "<h2>Files</h2><table class='sum'><tr><th>File</th><th>Status</th><th>Lines</th><th>Changes</th></tr>"]
-    for i, f in enumerate(d["files"]):
-        tags = "".join(f"<span class='tag {'soc' if c['by'] == 'SoC Builder' else 'out'}'>"
-                       f"{'by SoC Builder' if c['by'] == 'SoC Builder' else 'outside SoC Builder'}</span>"
-                       for c in {c["by"]: c for c in f["changes"]}.values())
-        h.append(f"<tr><td><a href='#f{i}'><code>{e(f['path'])}</code></a></td><td>{e(f['status'])}</td>"
-                 f"<td>+{f['added']} &minus;{f['removed']}</td><td>{tags}</td></tr>")
-    h.append("</table>")
-    if d["by_ref"]:
-        h.append("<h2>By request (ECR)</h2><table class='sum'><tr><th>Request</th><th>Change sets</th><th>Files</th>"
-                 "<th>Reason (no ECR)</th></tr>")
-        for g in d["by_ref"]:
-            from socrtl.services.trace_service import label
+    rec = review.record or {"rows": [], "by_ref": [], "links": {}, "counts": {}}
+    c = rec.get("counts") or {}
+    anchor = {fc.rel: f"f{i}" for i, fc in enumerate(review.files)}
+    links = {**_known(review), **(rec.get("links") or {})}
+    tlink = getattr(review.trace, "link", None)
 
-            k = e(label(g["ref"]))
-            k = f"<a href='{e(g['link'])}' title='{e(g['ref'])}'>{k}</a>" if g.get("link") else (
-                f"<span class='tag out'>{k}</span>" if g["ref"].startswith(("(", "outside")) else f"<b>{k}</b>")
-            h.append(f"<tr><td>{k}</td><td>{len(g['change_sets'])}</td><td>"
-                     + "<br>".join(f"<code>{e(f)}</code>" for f in g["files"]) + f"</td><td>{e('; '.join(g['reasons']))}</td></tr>")
+    def ref_html(k: str) -> str:
+        if k in (NO_REF, _NONE):
+            return "<span class='tag out'>no ECR</span>"
+        if k == _OUT:
+            return "<span class='tag out'>outside SoC Builder</span>"
+        u = links.get(k) or next((g.get("link") for g in rec["by_ref"] if g["ref"] == k and g.get("link")), None) \
+            or (tlink(k) if tlink else None)
+        return (f"<a class='tag ecr' href='{e(u)}' title='{e(k)}'>{e(label(k))}</a>" if u
+                else f"<span class='tag ecr'>{e(label(k))}</span>")
+
+    def files_html(files: list[str]) -> str:
+        return "<br>".join(f"<a class='fl' href='#{anchor[f]}'>{e(f)}</a>" if f in anchor
+                           else f"<span class='fl' title='no diff in this report (not changed since the compared build, "
+                                f"or changed back)'>{e(f)}</span>" for f in files)
+
+    outside_files = [fc.rel for fc in review.files if "outside" in fc.sources()]
+    # every filter key in the report: the ECRs of the record and of the diffs, no ECR, outside
+    keys: list[str] = []
+    for g in rec["by_ref"]:
+        k = _NONE if g["ref"] == NO_REF else g["ref"]
+        if k not in keys:
+            keys.append(k)
+    for fc in review.files:
+        for seg in fc.segments:
+            for k in _keys(seg.refs, seg.by != "socbuilder"):
+                if k not in keys:
+                    keys.append(k)
+    keys.sort(key=lambda k: (k in (_NONE, _OUT), k == _OUT, k))
+
+    eq = review.equiv
+    sections = [("summary", "Summary"), ("by-ecr", "By ECR"), ("log", "Change log"), ("files", "Files &amp; diffs")]
+    if review.structure:
+        sections.append(("structure", "Design structure"))
+    if eq:
+        sections.append(("equiv", "Equivalence"))
+    if review.notes:
+        sections.append(("notes", "Notes"))
+    chip_cls = {_NONE: " none", _OUT: " out"}
+    chip_txt = {_NONE: "no ECR", _OUT: "outside SoC Builder"}
+    h = [f"<!doctype html><html><head><meta charset='utf-8'><title>{e(title or 'Change report')}</title>"
+         f"<style>{_CSS}{_CSS2}</style></head><body>",
+         "<div class='bar'><nav class='toc'>" + "".join(f"<a href='#{k}'>{t}</a>" for k, t in sections)
+         + "<button onclick=\"document.body.classList.remove('unified')\">side by side</button> "
+           "<button onclick=\"document.body.classList.add('unified')\">unified</button> "
+           "<button onclick='window.print()'>print / PDF</button></nav>"
+         + (("<div class='chips'><span class='muted small'>ECR filter:</span> "
+             + "".join(f"<button class='chip{chip_cls.get(k, '')}' data-f='{e(k)}' title='show only the changes of {e(k)} "
+                       f"(click several to combine)'>{e(chip_txt.get(k) or label(k))}</button>" for k in keys)
+             + "<button class='chip' id='chip-all' title='show every change'>all</button><span id='only'></span></div>")
+            if keys else "")
+         + "</div>",
+         f"<h1 id='summary'>{e(title or 'Change report')}</h1>",
+         f"<div class='muted'>SoC Builder {e(socrtl.__version__)} &middot; {e(local_time(review.created))} &middot; "
+         f"{e(review.project.as_posix())}</div>"]
+    if review.ref:
+        h.append(f"<p><b>Only the changes of:</b> {e(review.ref)}</p>")
+    cards = [("", s["files"], "file(s) changed", f"+{s['added_lines']} &minus;{s['removed_lines']} lines"),
+             ("", c.get("change_sets", 0), "change set(s) applied", f"{c.get('reverted', 0)} reverted"),
+             ("", c.get("refs", 0), "ECR(s)", "")]
+    if c.get("without_ref"):
+        cards.append(("bad", c["without_ref"], "applied without an ECR", ""))
+    if outside_files:
+        cards.append(("warn", len(outside_files), "file(s) edited outside SoC Builder", "not validated by SoC Builder"))
+    if eq:
+        es = eq["summary"]
+        n = sum(es[k] for k in ("EQUIVALENT", "NOT PROVEN", "INTERFACE CHANGED", "NOT CHECKED"))
+        cards.append(("good" if es["EQUIVALENT"] == n else "warn", f"{es['EQUIVALENT']}/{n}", "module(s) equivalent",
+                      f"{es['NOT PROVEN']} not proven, {es['INTERFACE CHANGED']} interface changed"))
+    h.append("<div class='cards'>" + "".join(f"<div class='card {k}'><b>{v}</b>{t}"
+                                             + (f"<div class='muted small'>{sub}</div>" if sub else "") + "</div>"
+                                             for k, v, t, sub in cards) + "</div>")
+    h.append(f"<p>Diffs: from snapshot <code>{e(review.baseline['snapshot_id'])}</code> "
+             f"({e(str(review.baseline.get('why')))}, built {e(local_time(review.baseline['created_at']))}) to the files on "
+             "disk now. The change log lists every change set applied through SoC Builder in this project (also older "
+             "and reverted ones).</p>"
+             "<p class='muted small'><span class='tag soc'>by SoC Builder</span> an applied change set, validated by "
+             "recompiling the design (or applied with a recorded override), with its ECR. <span class='tag out'>outside "
+             "SoC Builder</span> another editor, a script or a new delivery: not validated by SoC Builder, no ECR known.</p>")
+
+    # ---- by ECR: the record's summary per request + the files with a diff in this report
+    h.append("<h2 id='by-ecr'>By ECR</h2>")
+    reasons: dict[str, list[str]] = {}
+    for r in rec["rows"]:
+        if not r["refs"] and r["reason"]:
+            reasons.setdefault(NO_REF, [])
+            if r["reason"] not in reasons[NO_REF]:
+                reasons[NO_REF].append(r["reason"])
+    if rec["by_ref"] or outside_files:
+        h.append("<table class='log'><tr><th>ECR</th><th>Change sets</th><th>Files</th><th>By</th><th>First</th>"
+                 "<th>Last</th><th>Reason (no ECR)</th></tr>")
+        for g in rec["by_ref"]:
+            k = _NONE if g["ref"] == NO_REF else g["ref"]
+            h.append(f"<tr data-k='{_dk([k])}'><td>{ref_html(g['ref'])}</td><td>{g['applied']} applied"
+                     + (f", {g['reverted']} reverted" if g["reverted"] else "")
+                     + f"</td><td>{files_html(g['files'])}</td><td>{e(', '.join(g['by']))}</td>"
+                       f"<td>{e(local(g['first']))}</td><td>{e(local(g['last']))}</td>"
+                       f"<td>{e('; '.join(reasons.get(g['ref'], [])))}</td></tr>")
+        if outside_files:
+            h.append(f"<tr data-k='{_OUT}'><td>{ref_html(_OUT)}</td><td>-</td><td>{files_html(outside_files)}</td>"
+                     "<td colspan='4' class='muted'>edits made outside SoC Builder: no change set, no ECR</td></tr>")
         h.append("</table>")
+    else:
+        h.append("<p class='muted'>No change was applied through SoC Builder" + (f" for {e(review.ref)}" if review.ref else "")
+                 + ".</p>")
+
+    # ---- change log: every change set (why / who / when), then the edits made outside SoC Builder
+    h.append("<h2 id='log'>Change log</h2><p class='muted small'>Oldest first. A struck-through change was reverted. "
+             "File names link to their diff below (grey: no diff in this report).</p>")
+    if rec["rows"] or outside_files:
+        h.append("<table class='log'><tr><th>When</th><th>ECR</th><th>Change</th><th>Reason</th><th>By</th>"
+                 "<th>Validated</th><th>Files</th><th>Change set</th></tr>")
+        for r in rec["rows"]:
+            rv = r["state"] == "reverted"
+            extra = (f"<div class='muted small'>reverted {e(local(r['reverted_at']))}</div>" if rv else "")
+            am = (f"<div class='muted small'>ECR amended by {e(r['amended'].get('by') or '?')}</div>" if r["amended"] else "")
+            rc = f"<div class='muted small'>recipe {e(r['recipe'])}" + (f", step {r['step']}" if r.get("step") else "") \
+                + "</div>" if r["recipe"] else ""
+            h.append(f"<tr data-k='{_dk(_keys(r['refs']))}'{' class=rev' if rv else ''}><td>{e(local(r['applied_at']))}{extra}</td>"
+                     f"<td>{' '.join(ref_html(k) for k in r['refs'] or [NO_REF])}{am}</td>"
+                     f"<td class='what'>{e(r['summary'])}{rc}</td><td>{e(r['reason'])}</td><td>{e(r['by'])}</td>"
+                     f"<td>{'yes' if r['validated'] else '<span class=noref>override</span>: ' + e(r['override'])}</td>"
+                     f"<td>{files_html(r['files'])}</td><td><code class='small'>{e(r['change_set'])}</code></td></tr>")
+        for f in outside_files:
+            h.append(f"<tr data-k='{_OUT}'><td class='muted'>since the compared build</td><td>{ref_html(_OUT)}</td>"
+                     "<td class='what'>edited outside SoC Builder (not validated)</td><td></td><td></td><td>no</td>"
+                     f"<td>{files_html([f])}</td><td></td></tr>")
+        h.append("</table>")
+    else:
+        h.append("<p class='muted'>No change set.</p>")
+
+    # ---- files and their diffs
+    h.append("<h2 id='files'>Files &amp; diffs</h2>")
     if not d["files"]:
         h.append("<p>No file differs from the snapshot.</p>")
+    else:
+        h.append("<table class='sum'><tr><th>File</th><th>Status</th><th>Lines</th><th>Changes</th></tr>")
+        for i, (f, fc) in enumerate(zip(d["files"], review.files, strict=True)):
+            fk = [k for seg in fc.segments for k in _keys(seg.refs, seg.by != "socbuilder")]
+            tags = "".join(ref_html(k) for k in dict.fromkeys(fk))
+            h.append(f"<tr data-k='{_dk(fk)}'><td><a href='#f{i}'><code>{e(f['path'])}</code></a></td><td>{e(f['status'])}</td>"
+                     f"<td>+{f['added']} &minus;{f['removed']}</td><td>{tags}</td></tr>")
+        h.append("</table>")
     for i, fc in enumerate(review.files):
         add, rem = fc.counts()
         h.append(f"<div class='file' id='f{i}'><h3>{e(fc.rel)}</h3><div class='muted'>{e(fc.status)}, +{add} &minus;{rem}"
                  + ("" if fc.before_known else " &middot; no earlier copy: the whole current text is shown") + "</div>")
         for seg in fc.segments:
             cls = "soc" if seg.by == "socbuilder" else "out"
-            h.append(f"<div class='seg {seg.by}'><span class='tag {cls}'>"
+            h.append(f"<div class='chg' data-k='{_dk(_keys(seg.refs, seg.by != 'socbuilder'))}'>"
+                     f"<div class='seg {seg.by}'><span class='tag {cls}'>"
                      f"{'by SoC Builder' if seg.by == 'socbuilder' else 'outside SoC Builder'}</span>"
                      + (_ecr_html(review, seg) if seg.by == "socbuilder" else "") + f"{e(seg.what)}"
                      + (f" <span class='muted'>&middot; changes/{e(seg.change_set)} &middot; "
@@ -742,25 +926,23 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
             side, uni, _n = _side(seg.before if seg.before_known else None, seg.after)
             h.append("<table class='d side'><colgroup><col class='nc'><col><col class='nc'><col></colgroup>"
                      f"{side}</table><table class='d uni'><colgroup><col class='nc'><col class='nc'><col></colgroup>"
-                     f"{uni}</table>")
+                     f"{uni}</table></div>")
         h.append("</div>")
     if review.structure:
-        st = review.structure
-        h.append("<h2>Design structure: baseline build &rarr; last build</h2><p class='muted'>From the compiled designs "
-                 "(edits made after the last build are not in it yet).</p>")
-        for key, items in st.items():
+        h.append("<h2 id='structure'>Design structure: baseline build &rarr; last build</h2><p class='muted'>From the "
+                 "compiled designs (edits made after the last build are not in it yet).</p>")
+        for key, items in review.structure.items():
             if items:
                 h.append(f"<details open><summary><b>{e(key.replace('_', ' '))}</b> ({len(items)})</summary><ul>"
                          + "".join(f"<li><code>{e(x)}</code></li>" for x in items[:300])
-                         + (f"<li>... {len(items) - 300} more (review.yaml)</li>" if len(items) > 300 else "")
+                         + (f"<li>... {len(items) - 300} more (report.yaml)</li>" if len(items) > 300 else "")
                          + "</ul></details>")
-    if review.equiv:
-        eq = review.equiv
+    if eq:
         cls = {"EQUIVALENT": "soc", "NOT PROVEN": "out", "INTERFACE CHANGED": "out", "NOT CHECKED": "out"}
-        h.append(f"<h2>Equivalence of the changed modules</h2><p class='muted'>Scope {e(eq['scope'])}: each changed module "
-                 "compared before / now on its own, its sub-instances as black boxes (Yosys equiv_make / equiv_induct). "
-                 f"Details and logs: <code>{e(eq['folder'])}</code></p><table class='sum'><tr><th>Module</th><th>Result</th>"
-                 "<th>Why / what differs</th></tr>")
+        h.append(f"<h2 id='equiv'>Equivalence of the changed modules</h2><p class='muted'>Scope {e(eq['scope'])}: each "
+                 "changed module compared before / now on its own, its sub-instances as black boxes (Yosys equiv_make / "
+                 f"equiv_induct). Details and logs: <code>{e(eq['folder'])}</code></p><table class='sum'><tr><th>Module"
+                 "</th><th>Result</th><th>Why / what differs</th></tr>")
         for m in eq["modules"]:
             what = "; ".join([m["reason"]] * bool(m["reason"]) + m["differences"][:8])
             h.append(f"<tr><td><code>{e(m['module'])}</code>" + (f" <span class='muted'>{e(str(m['params']))}</span>"
@@ -768,8 +950,8 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
                      f"{e(m['verdict'])}</span></td><td>{e(what)}</td></tr>")
         h.append("</table>")
     if review.notes:
-        h.append("<h2>Notes</h2><ul>" + "".join(f"<li>{e(n)}</li>" for n in review.notes) + "</ul>")
-    h.append("</body></html>")
+        h.append("<h2 id='notes'>Notes</h2><ul>" + "".join(f"<li>{e(n)}</li>" for n in review.notes) + "</ul>")
+    h.append(f"<script>{_JS}</script></body></html>")
     return "\n".join(h)
 
 
@@ -836,14 +1018,30 @@ def report(project_root: Path, db: Path, changes_root: Path | None, out_root: Pa
     """Collect and write one report; returns the review.yaml content plus ``folder`` and ``html``. ``equiv``: the result
     of an equivalence check (equiv_service.check) to include. ``ref``: only the changes of that ECR (e.g. ECR0001);
     ``trace``: the project's trace settings (ECR links)."""
+    from socrtl.services import trace_service as TR
+
     r = collect(project_root, db, changes_root, since, structure and not ref)
     r.trace = trace
+    r.record = TR.change_record(changes_root, trace or TR.TraceSettings(), ref)
     if ref:
         only_ref(r, ref)
     r.equiv = equiv
     folder = write(r, out_root, title)
-    return {**as_dict(r, title, folder), "html": (folder / "review.html").as_posix()}
+    return {**as_dict(r, title, folder), "html": (folder / "report.html").as_posix()}
 
 
 def default_out(project_root: Path, reports_dir: Path | None = None) -> Path:
-    return Path(reports_dir) if reports_dir else Path(project_root) / "reports" / "review"
+    return Path(reports_dir) if reports_dir else Path(project_root) / "reports" / "changes"
+
+
+def page_of(folder: Path) -> Path:
+    """The page of a report folder (report.html; review.html in reports written before 2026.12.17)."""
+    folder = Path(folder)
+    return folder / "report.html" if (folder / "report.html").is_file() or not (folder / "review.html").is_file() \
+        else folder / "review.html"
+
+
+def data_of(folder: Path) -> Path:
+    folder = Path(folder)
+    return folder / "report.yaml" if (folder / "report.yaml").is_file() or not (folder / "review.yaml").is_file() \
+        else folder / "review.yaml"

@@ -20,14 +20,14 @@ in the short form (``RM304108``), otherwise as the URL itself (its own link).
 Change sets are never rewritten: correcting a request number later appends an amendment (``trace-amend.json``,
 who / when / what), and the latest one is what reports show. The change record (``change_record``) is derived from
 the change sets every time - one row per change set and a summary per request - so it cannot drift from what was
-applied. Written as ``reports/trace/change-record.{html,csv,yaml}`` (replaced: it is a view, not a source).
+applied. It is written as part of the change report (review_service: one report.html with the record, the diffs and the
+equivalence check; change-log.csv for spreadsheets).
 """
 
 from __future__ import annotations
 
 import csv
 import getpass
-import html
 import io
 import json
 import re
@@ -36,7 +36,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 AMEND = "trace-amend.json"
 DEFAULT_PATTERN = r"^(ECR|RFQ)\d{4}$"
@@ -340,9 +339,8 @@ def _local(iso: str) -> str:
         return iso or ""
 
 
-def write_record(rec: dict[str, Any], out_dir: Path, project: str = "") -> dict[str, str]:
-    """change-record.html / .csv / .yaml in ``out_dir`` (replaced); ``change-record_<filter>.*`` for a filtered one."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+def record_csv(rec: dict[str, Any]) -> str:
+    """The change log as CSV (one row per change set), for spreadsheets: written into each change report folder."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["change_set", "state", "applied_at", "reverted_at", "refs", "reason", "by", "summary", "files",
@@ -351,66 +349,8 @@ def write_record(rec: dict[str, Any], out_dir: Path, project: str = "") -> dict[
         w.writerow([r["change_set"], r["state"], r["applied_at"], r["reverted_at"], " ".join(r["refs"]), r["reason"],
                     r["by"], r["summary"], " ".join(r["files"]), "yes" if r["validated"] else "no", r["override"],
                     r["recipe"], "yes" if r["amended"] else ""])
-    # a filtered record (some ECRs) never replaces the whole one: change-record_ecr0001-ecr0002.*
-    stem = "change-record"
-    if rec.get("filter"):
-        import re as _re
-        stem += "_" + (_re.sub(r"[^a-z0-9]+", "-", str(rec["filter"]).lower()).strip("-")[:60] or "filtered")
-    paths = {"csv": out_dir / f"{stem}.csv", "yaml": out_dir / f"{stem}.yaml", "html": out_dir / f"{stem}.html"}
-    paths["csv"].write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
-    paths["yaml"].write_text("# SoC Builder change record: derived from the change sets (regenerated, do not edit)\n"
-                             + yaml.safe_dump({"project": project, "created": datetime.now().isoformat(timespec="seconds"),
-                                               **rec}, sort_keys=False, allow_unicode=True, width=120),
-                             encoding="utf-8")
-    paths["html"].write_text(_html(rec, project), encoding="utf-8")
-    return {k: v.as_posix() for k, v in paths.items()}
+    return buf.getvalue()
 
 
-def _html(rec: dict[str, Any], project: str) -> str:
-    e = html.escape
-
-    def ref_html(k: str) -> str:
-        if k == NO_REF:
-            return "<span class='noref'>no ECR</span>"
-        g = next((x for x in rec["by_ref"] if x["ref"] == k), None)
-        u = (rec.get("links") or {}).get(k) or (g or {}).get("link")
-        return f"<a href='{e(u)}' title='{e(u)}'>{e(label(k))}</a>" if u else f"<b>{e(k)}</b>"
-
-    c = rec["counts"]
-    h = ["<!doctype html><html><head><meta charset='utf-8'><title>Change record</title><style>",
-         "body{font:13px system-ui,sans-serif;margin:24px;color:#222}table{border-collapse:collapse;margin:8px 0 20px}",
-         "th,td{border:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4}",
-         ".noref{color:#b00;font-weight:600}.muted{color:#777}.rev{color:#888;text-decoration:line-through}",
-         "code{font-size:12px}</style></head><body>",
-         f"<h1>Change record{(' - ' + e(project)) if project else ''}</h1>",
-         *([f"<p><b>Only:</b> {e(str(rec['filter']))}</p>"] if rec.get("filter") else []),
-         f"<p class='muted'>Derived from the change sets on {datetime.now().strftime('%Y-%m-%d %H:%M')}: "
-         f"{c['change_sets']} applied change set(s), {c['reverted']} reverted, {c['refs']} request(s), "
-         f"<span class='noref'>{c['without_ref']} without an ECR</span>. Edits made outside SoC Builder are not here "
-         "(see the review report).</p>",
-         "<h2>By request</h2><table><tr><th>Request</th><th>Change sets</th><th>Files</th><th>By</th><th>First</th>"
-         "<th>Last</th></tr>"]
-    for g in rec["by_ref"]:
-        h.append(f"<tr><td>{ref_html(g['ref'])}</td><td>{g['applied']} applied"
-                 + (f", {g['reverted']} reverted" if g["reverted"] else "")
-                 + f"</td><td>{'<br>'.join('<code>' + e(f) + '</code>' for f in g['files'])}</td>"
-                 f"<td>{e(', '.join(g['by']))}</td><td>{_local(g['first'])}</td><td>{_local(g['last'])}</td></tr>")
-    h.append("</table><h2>Log</h2><table><tr><th>When</th><th>Request</th><th>Change</th><th>Reason</th><th>Files</th>"
-             "<th>By</th><th>Validated</th><th>Change set</th></tr>")
-    for r in rec["rows"]:
-        cls = " class='rev'" if r["state"] == "reverted" else ""
-        state = f"<div class='muted'>reverted {_local(r['reverted_at'])}</div>" if r["state"] == "reverted" else ""
-        am = f"<div class='muted'>amended by {e(r['amended'].get('by') or '?')}</div>" if r["amended"] else ""
-        rc = f"<div class='muted'>recipe {e(r['recipe'])}</div>" if r["recipe"] else ""
-        h.append(f"<tr><td>{_local(r['applied_at'])}{state}</td><td>{' '.join(ref_html(k) for k in r['refs'] or [NO_REF])}{am}</td>"
-                 f"<td{cls}>{e(r['summary'])}{rc}</td><td>{e(r['reason'])}</td>"
-                 f"<td>{'<br>'.join('<code>' + e(f) + '</code>' for f in r['files'])}</td><td>{e(r['by'])}</td>"
-                 f"<td>{'yes' if r['validated'] else 'override: ' + e(r['override'])}</td>"
-                 f"<td><code>{e(r['change_set'])}</code></td></tr>")
-    h.append("</table></body></html>")
-    return "".join(h)
-
-
-def default_out(project_root: Path, reports_dir: Path | None = None) -> Path:
-    base = reports_dir.parent if reports_dir else project_root / "reports"
-    return base / "trace"
+def local(iso: str) -> str:
+    return _local(iso)

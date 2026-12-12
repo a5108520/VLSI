@@ -19,6 +19,10 @@ The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entr
    If the build fails, the design is empty (any compile error leaves nothing elaborated): a red banner says so, with **Show the
    errors**, **Black-box undefined modules…** (modules instantiated but defined nowhere, e.g. standard cells or memories) and
    **Build & Check**.
+   VHDL-93 case statements GHDL rejects (*choice subtype is not locally static*) are asked about in the same dialog:
+   **Option 1 - the designer fixes the RTL** (the suggested change for each is shown) or **Option 2 - the designer agrees**
+   that SoC Builder makes that change in a copy for its own compile only (files on disk unchanged; recorded in project.yaml
+   `compat:` with who and when). Black boxes and this choice are applied together, with one rebuild.
 4. A project that already has a database opens at once if nothing changed. If files changed since its last build, the dialog lists
    them: **Rebuild now** (only what changed is recompiled; compiler runs with unchanged inputs are reused) or **Open as is**.
 5. **Missing RTL**: if files of the project are not on disk, or modules are used but defined nowhere, the dialog lists them and asks
@@ -92,6 +96,15 @@ Edits are semantic operations (connect, add port, ...). Each one becomes a plan 
 - The log is `%LOCALAPPDATA%\SoCBuilder\logs\app.log`; a failure to open a project is also shown in a message box.
 - Designs on a Linux server can be read and edited through the SMB share (line endings are kept). The project must use relative paths or `$ENV` variables: absolute `/design03/...` paths do not resolve on Windows. The desktop app does not inherit a shell's variables: give defaults with `env:` in `project.yaml` (see the [project.yaml guide](help:project-yaml)).
 - Or work on the server directly: [Working on a remote Linux server](help:gui-remote).
+
+## Linux app (like Verdi)
+
+On Linux, SoC Builder opens its own window (not a browser) on your display: start `socbuilder -gui` (or
+`socbuilder -gui -project /proj/soc/project.yaml`) from your ETX / VNC terminal, or on the farm like Verdi:
+`bs -os RHEL8 -M 64000 socbuilder -gui -project /proj/soc/project.yaml` (the window needs RHEL 8: use `-os RHEL8`, not
+`"RHEL7 RHEL8"`). Closing the window stops it. It is installed once into a folder you
+choose from `SoCBuilder-<version>-linux-x86_64.tar` (`sh install.sh FOLDER`): no root, no internet, everything it needs is
+inside. If the window does not open, `socbuilder doctor --gui` says why.
 
 ## Next
 

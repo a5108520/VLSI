@@ -3,6 +3,43 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.17
+
+**Linux: `socbuilder -gui`, like Verdi.** SoC Builder runs on the Linux machine and opens a native Qt window (no
+browser) on your display: ETX, VNC, `ssh -X` or an LSF job (`bs -os RHEL8 -M 64000 socbuilder -gui -project P.yaml`).
+New self-contained install `dist/SoCBuilder-<version>-linux-x86_64.tar`: `sh install.sh /folder/you/choose`, no root,
+no internet - Python, the dependencies, GHDL, Qt 6.9 (PySide6) and every library the window needs except glibc /
+libstdc++ (from Debian 10 = glibc 2.28, each checked; computed from Qt's own dependencies) and fonts are inside. The
+window is its own process on the system's C library; the server keeps its runtime. Verdi-style command lines (`-gui`,
+`-batch`, `-project`, `-rebuild`, `-version`); `app --project`; `socbuilder doctor --gui` starts Qt offscreen and names any
+library it cannot load; no display, no window or a RHEL 7 host (the window needs RHEL 8: `bs -os RHEL8`) gives exit
+code 6 with what to do. `SOCBUILDER_WINDOW=qt|browser`.
+
+**One change report.** The review report and the change record are merged into one page: `report.html` in
+`reports/changes/changes_<what>_<date_time>/` has the summary (cards), *By ECR*, the *Change log* (every applied /
+reverted change set: when, ECR, what, reason, who, validated), the *Files & diffs*, the design structure and the
+equivalence check, with a sticky section bar and an ECR filter in the page (chips for each ECR, *no ECR*, *outside SoC
+Builder*; `?ecr=ECR0001`). The folder also has `changes.patch`, `before/`, `after/`, `change-log.csv` and `report.yaml`.
+*Write the change report* (By ECR tab), `socbuilder ecr --write` and `POST /api/ecr/report` write the same report;
+`reports/trace/change-record.*` is no longer written. Earlier `reports/review/` reports stay listed and open.
+GUI: *Changes…* with tabs *By ECR*, *Change report*, *Equivalence*.
+
+**Snapshot times match everywhere.** The *Compare from* / *Compare with* lists (Change report, Equivalence), the
+Compare snapshots tab and the ECR table showed UTC while the toolbar showed local time (e.g. 02:04 vs 09:04 for the
+same checkpoint); all now show this computer's time like the toolbar, with *(latest)* on the last checkpoint.
+
+## 2026.12.16
+
+**VHDL-93 case statements GHDL rejects: option 1 or option 2.** *Choice subtype is not locally static* (accepted by
+VCS / Xcelium) is asked about in File > Open Project: **option 1**, the designer makes the suggested change in the RTL
+(shown per case statement); **option 2**, only if the designer agrees, SoC Builder makes that change in a copy for its
+own compile - the files on disk are unchanged, SoC Builder does not edit them, every rewrite is listed
+(`ghdl-compat-rewrite`), and project.yaml records it (`compat: vhdl_case_select_rewrite`, who and when). Black boxes and
+this choice are applied with one rebuild.
+
+**GHDL fix suggestions in the live progress.** The `ghdl-option-hint` / `ghdl-rewrite-hint` suggestions are
+printed right after the GHDL errors while the compile runs (`fix: ...`), not only in the diagnostics at the end of the log.
+
 ## 2026.12.15
 
 **Cancel while a project opens.** File > Open Project compiles in its own process; **Cancel** (next to the progress)

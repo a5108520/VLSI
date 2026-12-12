@@ -31,6 +31,18 @@ shutil.copytree(designs / "soc_v1", scratch / "soc_v1", ignore=skip)
 (scratch / "bbt" / "project.yaml").write_text(
     "schema_version: '1.0'\nproject: {name: bbt, top: top}\nsources:\n  - language: systemverilog\n"
     "    files: [rtl/top.sv, rtl/gone.sv]\n", encoding="utf-8")
+# VHDL-93 case statement GHDL rejects (option 1 / option 2 prompt)
+(scratch / "cps").mkdir(parents=True)
+(scratch / "cps" / "t.vhd").write_text(
+    "library ieee; use ieee.std_logic_1164.all;\npackage p is function f(e : std_logic_vector) return std_logic; end p;\n"
+    "package body p is\n  function f(e : std_logic_vector) return std_logic is\n  begin\n    case e(6 downto 0) is\n"
+    "      when \"0000000\" => return '1';\n      when others => return '0';\n    end case;\n  end f;\nend p;\n"
+    "library ieee; use ieee.std_logic_1164.all; use work.p.all;\n"
+    "entity t is port (a : in std_logic_vector(15 downto 0); y : out std_logic); end t;\n"
+    "architecture rtl of t is begin y <= f(a); end rtl;\n", encoding="utf-8")
+(scratch / "cps" / "project.yaml").write_text(
+    "schema_version: '1.0'\nproject: {name: cps, top: t}\ncompiler: {ghdl: {std: '93c'}}\n"
+    "sources:\n  - {language: vhdl, files: [t.vhd]}\n", encoding="utf-8")
 os.environ["SOCBUILDER_APP_HOME"] = str(scratch / "home")
 os.environ["SOCBUILDER_DEMO"] = str(scratch / "demo" / "showcase_soc" / "project.yaml")
 

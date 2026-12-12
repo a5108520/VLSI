@@ -265,6 +265,8 @@ def serve(
 def app_cmd(
     project: Annotated[Path | None, typer.Argument(help="project.yaml (default: no project - the window starts empty; "
                                                     "File > Open Project lists the built-in demo and the recent ones).")] = None,
+    project_opt: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (the same as PROJECT; "
+                                                     "Verdi style: socbuilder -gui -project P.yaml).")] = None,
     catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable).")] = None,
     rebuild: Annotated[bool, typer.Option("--rebuild", help="Compile again before opening.")] = False,
     no_window: Annotated[bool, typer.Option("--no-window", help="Only serve; print the URL.")] = False,
@@ -272,15 +274,18 @@ def app_cmd(
     exit_on_stdin_close: Annotated[bool, typer.Option("--exit-on-stdin-close", help="Stop when stdin closes (used by File > Connect to "
                                                       "Server: the server lives as long as the SSH session).")] = False,
 ) -> None:
-    """The desktop app: serve and open an app window, with no project or with PROJECT (compiled if needed, with progress, into
-    the per-user app folder)."""
+    """The desktop app: serve and open an app window, with no project or with PROJECT (compiled if needed, with progress).
+    Also ``socbuilder -gui [-project P.yaml]``. On Linux the window is a native Qt window (no browser): run it from your
+    desktop's terminal (ETX, VNC, ssh -X) or in an LSF job like Verdi (bs ... socbuilder -gui -project P.yaml)."""
     try:
         import uvicorn  # noqa: F401
     except ImportError:
         raise fail("uvicorn is not installed: pip install 'socrtl[api]'", 3) from None
     from socrtl.apps.desktop import run_app
 
-    p = project
+    if project is not None and project_opt is not None and project.resolve() != project_opt.resolve():
+        raise fail(f"two projects given: {project} and --project {project_opt}")
+    p = project or project_opt
     if p is None and no_window:
         raise fail("no project: --no-window needs PATH/TO/project.yaml (without --no-window the window starts with no project)")
     if p is not None and not p.is_file():
@@ -296,12 +301,15 @@ def app_cmd(
 @app.command()
 def doctor(
     no_compile: Annotated[bool, typer.Option("--no-compile", help="Skip the VHDL test compile.")] = False,
+    gui: Annotated[bool, typer.Option("--gui", help="Also check the app window: starts Qt WebEngine offscreen (no display "
+                                      "needed) and lists any library it cannot load.")] = False,
     as_json: JsonOpt = False,
 ) -> None:
-    """Check this installation: SystemVerilog, VHDL (libghdl, GNAT runtime, worker launcher, a real test compile) and the fix."""
+    """Check this installation: SystemVerilog, VHDL (libghdl, GNAT runtime, worker launcher, a real test compile), with
+    --gui the app window, and the fix."""
     from socrtl.services.doctor import diagnose, format_report
 
-    rep = diagnose(vhdl_compile=not no_compile)
+    rep = diagnose(vhdl_compile=not no_compile, gui=gui)
     typer.echo(json.dumps(rep.as_dict(), indent=2) if as_json else format_report(rep))
     raise typer.Exit(0 if rep.ok else 1)
 
@@ -828,7 +836,7 @@ def review_cmd(
                                               "the first build in the database = the baseline).")] = None,
     title: Annotated[str | None, typer.Option("--title", "-t", help="Title; also names the report folder.")] = None,
     out: Annotated[Path | None, typer.Option("--out", "-o", help="Folder to put the report folder in (default: "
-                                             "review.reports_dir of project.yaml, else reports/review next to it).")] = None,
+                                             "review.reports_dir of project.yaml, else reports/changes next to it).")] = None,
     project: Annotated[Path | None, typer.Option("--project", help="project.yaml (default: ./project.yaml, else the "
                                                  "latest snapshot's project folder).")] = None,
     changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the "
@@ -841,8 +849,9 @@ def review_cmd(
     db: DbOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Review report of every change since the baseline build, by SoC Builder or outside it: review.html (print = PDF),
-    changes.patch, before/ + after/ (vimdiff), review.yaml, README.txt in reports/review/all-changes_<what>_<date_time>/."""
+    """Change report: every change since the baseline build (by SoC Builder or outside it) and the change log (ECR, why,
+    who, when) in ONE report.html (print = PDF); also changes.patch, before/ + after/ (vimdiff), change-log.csv,
+    report.yaml, README.txt in reports/changes/changes_<what>_<date_time>/."""
     from socrtl.services import review_service as RV
 
     dbp = resolve_db(db)
@@ -897,8 +906,9 @@ def ecr_cmd(
     ctx: typer.Context,
     ref: Annotated[str | None, typer.Option("--ref", help="Only these requests (e.g. ECR0001 or 'ECR0001,ECR0002'; '(no ECR)': the changes "
                                             "without one).")] = None,
-    write: Annotated[bool, typer.Option("--write", "-w", help="Also write reports/trace/change-record.html / .csv / "
-                                        ".yaml.")] = False,
+    write: Annotated[bool, typer.Option("--write", "-w", help="Also write the change report (like 'socbuilder review "
+                                        "--ref ...'): one report.html with the change log and the diffs, change-log.csv, "
+                                        "report.yaml.")] = False,
     project: Annotated[Path | None, typer.Option("--project", help="project.yaml.")] = None,
     changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the "
                                                  "database).")] = None,
@@ -913,7 +923,17 @@ def ecr_cmd(
     dbp = resolve_db(db)
     proj = _review_project(dbp, project)
     rec = TR.change_record(changes or dbp.resolve().parent / "changes", TR.settings(proj), ref)
-    files = TR.write_record(rec, TR.default_out(proj.root_dir, proj.reports_dir), proj.name) if write else None
+    files = None
+    if write:
+        from socrtl.services import review_service as RV
+
+        try:
+            r = RV.report(proj.root_dir, dbp, changes or dbp.resolve().parent / "changes",
+                          RV.default_out(proj.root_dir, proj.reports_dir), ref=ref, trace=TR.settings(proj))
+        except RV.ReviewError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        files = {"html": r["html"], "csv": f"{r['folder']}/change-log.csv", "yaml": f"{r['folder']}/report.yaml"}
     if as_json:
         typer.echo(json.dumps({**rec, **({"written": files} if files else {})}, indent=1, default=str))
         return
@@ -1022,5 +1042,62 @@ def equiv_cmd(
         typer.echo(f"  result: {r['folder']}")
     raise typer.Exit(0 if all(m["verdict"] == EQ.EQUIVALENT for m in r["modules"]) else 1)
 
-if __name__ == "__main__":
+def _long_options() -> set[str]:
+    """Every ``--name`` option of every command (for the Verdi-style single-dash spelling)."""
+    import click
+
+    out: set[str] = set()
+
+    def walk(cmd: click.Command) -> None:
+        for prm in cmd.params:
+            out.update(o for o in [*getattr(prm, "opts", []), *getattr(prm, "secondary_opts", [])] if o.startswith("--"))
+        for sub in getattr(cmd, "commands", {}).values():
+            walk(sub)
+
+    walk(typer.main.get_command(app))
+    return out
+
+
+def verdi_argv(argv: list[str]) -> list[str]:
+    """Verdi-style command lines, as EDA tools are started::
+
+        socbuilder -gui [-project P.yaml] [-rebuild]   ->  socbuilder app [--project P.yaml] [--rebuild]
+        socbuilder -batch compile -project P.yaml      ->  socbuilder compile --project P.yaml
+        socbuilder -version / -help                    ->  --version / --help
+
+    A single-dash word becomes ``--word`` only when some command has that option (``-o DIR``, ``-t TITLE`` stay as they
+    are); ``-opt=value`` too. Nothing after ``--`` is touched."""
+    if not argv:
+        return argv
+    known = None
+    out: list[str] = []
+    gui = False
+    for i, a in enumerate(argv):
+        if a == "--":
+            out += argv[i:]
+            break
+        low = a.lower()
+        if low in ("-gui", "--gui"):
+            gui = True
+            continue
+        if low in ("-batch", "--batch"):
+            continue
+        if len(a) > 2 and a[0] == "-" and a[1] != "-" and a[1].isalpha():
+            known = _long_options() if known is None else known
+            name, eq, val = a.partition("=")
+            if "-" + name in known:
+                a = "-" + name + eq + val
+        out.append(a)
+    if gui and (not out or out[0] != "app"):
+        out = ["app", *out]
+    return out
+
+
+def main() -> None:
+    """The ``socbuilder`` command (also ``python -m socrtl.apps.cli.main``): Verdi-style single-dash options accepted."""
+    sys.argv[1:] = verdi_argv(sys.argv[1:])
     app()
+
+
+if __name__ == "__main__":
+    main()

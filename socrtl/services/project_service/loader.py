@@ -175,4 +175,5 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         keep_sources=bool((data.get("review") or {}).get("keep_sources", False)),
         reports_dir=rpath(data["review"]["reports_dir"]) if (data.get("review") or {}).get("reports_dir") else None,
         trace=dict(data.get("trace") or {}),
+        compat=dict(data.get("compat") or {}),
     )

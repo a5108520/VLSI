@@ -214,3 +214,96 @@ def test_a_case_on_a_slice_of_an_unconstrained_value_gets_a_rewrite_suggestion(t
     assert "line 9" in hint.message and "variable case_sel_9 : std_logic_vector(1 downto 0);" in hint.message
     assert "case_sel_9 := x(1 downto 0);" in hint.message
     assert any(d.code == "ghdl-synopsys-attributes" for d in diags)
+
+
+COMPAT_VHD = """library ieee; use ieee.std_logic_1164.all;
+package p is function f(e : std_logic_vector) return std_logic; end p;
+package body p is
+  --lint comment
+  function f(e : std_logic_vector) return std_logic is
+  begin
+    case e(6 downto 0) is
+      when "0000000" => return '1';
+      when others => return '0';
+    end case;
+  end f;
+end p;
+library ieee; use ieee.std_logic_1164.all; use work.p.all;
+entity t is port (a : in std_logic_vector(15 downto 0); y : out std_logic); end t;
+architecture rtl of t is
+  signal later_sig : std_logic;
+begin
+  later_sig <= f(a);
+  y <= later_sig;
+end rtl;
+"""
+
+
+@pytest.mark.parametrize("agreed", [False, True])
+def test_vhdl93_case_select_rewrite_only_when_the_designer_agreed(tmp_path, agreed):
+    """VHDL-93 'choice subtype is not locally static': option 1 = the designer rewrites the RTL (suggested); option 2 =
+    project.yaml compat.vhdl_case_select_rewrite (the designer agreed): SoC Builder compiles a rewritten copy, the file on
+    disk is unchanged, positions still point into it, and SoC Builder does not edit it."""
+    import hashlib
+
+    if not GhdlFrontend.available():
+        pytest.skip("libghdl not available")
+    (tmp_path / "t.vhd").write_text(COMPAT_VHD, encoding="utf-8")
+    before = hashlib.sha256((tmp_path / "t.vhd").read_bytes()).hexdigest()
+    (tmp_path / "project.yaml").write_text(
+        "schema_version: '1.0'\nproject: {name: t, top: t}\ncompiler: {ghdl: {std: '93c'}}\n"
+        + ("compat: {vhdl_case_select_rewrite: true, agreed_by: me}\n" if agreed else "")
+        + "sources:\n  - {language: vhdl, files: [t.vhd]}\n", encoding="utf-8")
+    with SnapshotStore(tmp_path / "d.db") as st:
+        m = CompilationManager(st).compile_project(load_project(tmp_path / "project.yaml")).model
+    codes = [d.code for d in m.diagnostics]
+    assert hashlib.sha256((tmp_path / "t.vhd").read_bytes()).hexdigest() == before        # never changed on disk
+    assert "ghdl-compat-plan" not in codes
+    if not agreed:
+        assert m.error_count == 1 and "ghdl-rewrite-hint" in codes and "ghdl-compat-rewrite" not in codes
+        hint = next(d for d in m.diagnostics if d.code == "ghdl-option-hint")
+        assert "option 2" in hint.message and "vhdl_case_select_rewrite" in hint.message
+        return
+    assert m.error_count == 0 and codes.count("ghdl-compat-rewrite") == 1
+    note = next(d for d in m.diagnostics if d.code == "ghdl-compat-rewrite")
+    assert "socb_case_sel_7 := e(6 downto 0)" in note.message and "unchanged" in note.message
+    # positions after the rewritten lines still point into the file on disk
+    text = (tmp_path / "t.vhd").read_bytes()
+    sig = next(s for s in m.signals if s.name == "later_sig")
+    r = next(x for x in m.regions if x.id == sig.region_id)
+    assert text[r.start_byte:r.end_byte] == b"later_sig" and r.start_line == 16
+    f = next(x for x in m.files if x.path.endswith("t.vhd"))
+    assert f.bytes_match_compiler_text is False          # compiled from a copy: SoC Builder refuses to edit it
+
+
+def test_app_asks_option_1_or_2_and_records_who_agreed(tmp_path, monkeypatch):
+    import hashlib
+
+    import yaml
+
+    from socrtl.apps import desktop
+
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    (tmp_path / "t.vhd").write_text(COMPAT_VHD, encoding="utf-8")
+    before = hashlib.sha256((tmp_path / "t.vhd").read_bytes()).hexdigest()
+    proj = tmp_path / "project.yaml"
+    proj.write_text("schema_version: '1.0'\n# mine\nproject: {name: t, top: t}\ncompiler: {ghdl: {std: '93c'}}\n"
+                    "sources:\n  - {language: vhdl, files: [t.vhd]}\n", encoding="utf-8")
+    c = TestClient(create_app(None, None, app_mode=True))
+    r = c.post("/api/app/open", json={"project": str(proj)}).json()
+    cp = r["needs_compat"]
+    assert r["compiled"] and cp["case_statements"] == ["t.vhd:7"] and "case_sel_7" in cp["suggestions"][0]
+    again = c.post("/api/app/open", json={"project": str(proj)}).json()          # up to date: asked again
+    assert not again["compiled"] and again["needs_compat"]["case_statements"] == ["t.vhd:7"]
+    a = c.post("/api/app/compat", json={"project": str(proj)}).json()            # the designer agreed (option 2)
+    text = proj.read_text(encoding="utf-8")
+    assert "# mine" in text and desktop.CP_BEGIN in text and a["agreed_by"]
+    data = yaml.safe_load(text)["compat"]
+    assert data["vhdl_case_select_rewrite"] is True and data["agreed_by"] == a["agreed_by"] and data["agreed_at"]
+    r = c.post("/api/app/open", json={"project": str(proj), "rebuild": True}).json()
+    assert r["compiled"] and r["needs_compat"] is None
+    s = c.get("/api/summary").json()
+    assert s["compile_pass"] and s["counts"]["instances"] >= 1
+    assert hashlib.sha256((tmp_path / "t.vhd").read_bytes()).hexdigest() == before
+    c.post("/api/app/compat", json={"project": str(proj)})                         # again: one block, replaced
+    assert proj.read_text(encoding="utf-8").count(desktop.CP_BEGIN) == 1

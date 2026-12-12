@@ -150,7 +150,9 @@ class CompilationManager:
                 parameters=dict(project.parameters),
                 options={**dict(project.compiler.get(fe_name, {})),
                          **({"blackbox_modules": list(project.blackbox_modules)}
-                            if fe_name == "slang" and project.blackbox_modules else {})},
+                            if fe_name == "slang" and project.blackbox_modules else {}),
+                         **({"case_select_rewrite": True}
+                            if fe_name == "ghdl" and (project.compat or {}).get("vhdl_case_select_rewrite") else {})},
             )
 
         say(f"{len(project.sources)} source file(s): " + ", ".join(f"{fe} {len(groups[fe])}" for fe in sorted(groups))
@@ -382,6 +384,15 @@ class CompilationManager:
         for d in errs[:20]:
             at = f"{d.location.file}:{d.location.start_line}: " if d.location is not None else ""
             self._say(f"  {d.severity}: {at}{d.message}")
+        # how to fix them, right away (the full text of each is also in the diagnostics at the end of the log)
+        hints = [d for d in out.diagnostics if d.code in ("ghdl-option-hint", "ghdl-rewrite-hint")]
+        for d in hints[:21]:
+            first, *rest = d.message.splitlines()
+            self._say(f"  fix: {first}")
+            for line in rest[:6]:
+                self._say(f"       {line}")
+        if len(hints) > 21:
+            self._say(f"  fix: ... {len(hints) - 21} more suggestion(s) in the diagnostics at the end of the log")
         return out
 
     def _run_in_worker(self, frontend: str, request: CompileRequest) -> FrontendExport:

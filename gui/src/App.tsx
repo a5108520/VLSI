@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { PATTERN_HELP } from "./pattern";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type SnapRow, api, setViewSnapshot } from "./api";
+import { type SnapRow, api, localTime, setViewSnapshot } from "./api";
 import { Connections, Trace } from "./components/BottomPanel";
 import { CommandPalette, OverviewView, PathFinderView, PortMapView, ProblemsView, SnapshotDiffView, type PaletteCommand } from "./components/Workbench";
 import { ConnectPanel } from "./components/ConnectPanel";
@@ -279,8 +279,7 @@ export default function App() {
   const latestId = snaps.length ? snaps[snaps.length - 1].snapshot_id : null;
   // snapshots are named by date / time; Build & Check makes checkpoints, an apply an auto snapshot (auto snapshot on) or the one working snapshot
   const [showAllSnaps, setShowAllSnaps] = useState(false);
-  const snapLabel = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0");
-    return isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+  const snapLabel = (iso: string) => localTime(iso);
   const viewingOld = viewSnap !== null && viewSnap !== latestId;
   const switchSnapshot = useCallback((id: string) => {
     const latest = snaps.length ? snaps[snaps.length - 1].snapshot_id : null;

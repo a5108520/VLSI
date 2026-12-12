@@ -1,6 +1,6 @@
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, reportUrl, type EcrRecord, type PathsResult } from "../api";
+import { api, localTime, reportUrl, type EcrRecord, type PathsResult } from "../api";
 import { refLabel } from "./Ecr";
 import { ChangeReports } from "./ReviewReport";
 import { sortFindings } from "../model";
@@ -343,7 +343,7 @@ export function SnapshotDiffView({ snaps, current }: { snaps: { snapshot_id: str
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const compare = () => { setErr(null); setRes(null); api.snapDiff(a, b).then((r) => { setRes(r); setOpen({}); }).catch((e) => setErr(e.message)); };
-  const label = (s: { snapshot_id: string; created_at: string }) => `${s.snapshot_id}  (${s.created_at.replace("T", " ").slice(0, 19)})`;
+  const label = (s: { snapshot_id: string; created_at: string }) => `${localTime(s.created_at)}  (${s.snapshot_id})`;
   const cell = (x: any) => (typeof x === "string" ? <code>{x}</code> : x.port !== undefined && x.old !== undefined
     ? <><code>{x.port}</code>: <span className="del">{x.old ?? "unconnected"}</span> → <span className="add">{x.new ?? "unconnected"}</span></>
     : x.parameter !== undefined ? <><code>{x.parameter}</code>: <span className="del">{x.old ?? "—"}</span> → <span className="add">{x.new ?? "—"}</span></>

@@ -6,6 +6,7 @@ change record and in review reports."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import warnings
 
 import pytest
@@ -100,10 +101,15 @@ def test_apply_records_the_ecr_and_the_change_record_sums_it_up(design, tmp_path
     assert json.loads((tmp_path / "a" / "chg" / q["plan_id"] / "applied.json").read_text())["trace"]["refs"] == []
     rec = c.get("/api/ecr", params={"ref": "ECR0002"}).json()
     assert [x["change_set"] for x in rec["rows"]] == [q["plan_id"]] and rec["rows"][0]["amended"]
+    # "Write change record" writes the one change report: the change log, the diffs and the rest in report.html
     w = c.post("/api/ecr/report", json={}).json()
-    html = (root / "reports" / "trace" / "change-record.html").read_text()
-    assert w["files"]["csv"].endswith("change-record.csv") and "ECR0001" in html and "ECR0002" in html
+    html = Path(w["files"]["html"]).read_text()
+    assert w["files"]["html"].endswith("/report.html") and Path(w["files"]["csv"]).name == "change-log.csv"
+    assert Path(w["files"]["csv"]).is_file() and "ECR0001" in html and "ECR0002" in html
     assert "https://jira.example/browse/ECR0001" in html
+    assert "id='by-ecr'" in html and "id='log'" in html and "id='files'" in html and "table class='d side'" in html
+    assert "class='chip' data-f='ECR0001'" in html and "data-f='__none__'" not in html   # the ECR filter (all have one)
+    assert w["counts"]["change_sets"] == 2
     # the review report: an ECR tag per change, a summary per ECR, and a report of one ECR only
     rv = c.post("/api/review", json={}).json()
     refs = {x["ref"] for x in rv["by_ref"]}
@@ -111,7 +117,7 @@ def test_apply_records_the_ecr_and_the_change_record_sums_it_up(design, tmp_path
     soc = next(x for x in rv["files"] if x["path"] == "rtl/soc_top.sv")
     assert [ch["refs"] for ch in soc["changes"] if ch["by"] == "SoC Builder"] == [["ECR0001"], ["ECR0002"]]
     one = c.post("/api/review", json={"ref": "ECR0001"}).json()
-    assert "all-changes_ecr0001_" in one["folder"] and {x["ref"] for x in one["by_ref"]} == {"ECR0001"}
+    assert "changes_ecr0001_" in one["folder"] and {x["ref"] for x in one["by_ref"]} == {"ECR0001"}
     assert any("also contains" in n for n in one["notes"]) is False      # ECR0002 came after: not in between
     assert "ECR0002" not in "".join(ch.get("refs", [""])[0] for f in one["files"] for ch in f["changes"] if ch.get("refs"))
 
@@ -152,7 +158,7 @@ def test_cli_apply_ref_and_trace(design, tmp_path, monkeypatch):
     r = run(app, ["ecr", "--db", str(db), "--project", str(root / "project.yaml"), "--changes", str(tmp_path / "c" / "chg"),
                   "--write"])
     assert r.exit_code == 0, r.output
-    assert "ECR0003" in r.output and (root / "reports" / "trace" / "change-record.csv").is_file()
+    assert "ECR0003" in r.output and next((root / "reports" / "changes").glob("changes_*/change-log.csv")).is_file()
     r = run(app, ["ecr", "amend", str(chg), "--ref", "ECR0004", "--db", str(db), "--project", str(root / "project.yaml")])
     assert r.exit_code == 0, r.output
     assert TR.effective(chg, json.loads((chg / "applied.json").read_text()))["refs"] == ["ECR0004"]
@@ -174,12 +180,10 @@ def test_an_ecr_is_shown_by_its_number_and_points_to_its_ticket(design, tmp_path
     rec = c.get("/api/ecr").json()
     g = {x["ref"]: x for x in rec["by_ref"]}
     assert list(g) == ["ECR0001"] and g["ECR0001"]["link"] == ticket and rec["links"] == {"ECR0001": ticket}
-    TR.write_record(TR.change_record(tmp_path / "l" / "chg", st), tmp_path / "rec")
-    html = (tmp_path / "rec" / "change-record.html").read_text()
-    assert f"href='{ticket}'" in html and ">ECR0001</a>" in html              # the number shown, the ticket linked
     rv = c.post("/api/review", json={}).json()
     assert {x["ref"]: x["link"] for x in rv["by_ref"]}["ECR0001"] == ticket
-    assert ">ECR0001</a>" in (root / "reports" / "review" / rv["folder"].rsplit("/", 1)[1] / "review.html").read_text()
+    html = (root / "reports" / "changes" / rv["folder"].rsplit("/", 1)[1] / "report.html").read_text()
+    assert f"href='{ticket}'" in html and ">ECR0001</a>" in html              # the number shown, the ticket linked
     # a recipe saved from these changes keeps the number with its link
     saved = c.post("/api/recipes", json={"name": "keep", "plan_ids": [p["plan_id"]]}).json()
     assert saved["steps"][0]["refs"] == [f"ECR0001={ticket}"]
@@ -203,6 +207,7 @@ def test_filter_by_one_or_more_ecrs(design, tmp_path):
     assert sorted(x["change_set"] for x in both["rows"]) == sorted(ids) and both["filter"] == "ECR0001, (no ECR)"
     assert [x["change_set"] for x in c.get("/api/ecr", params={"ref": "ECR0001"}).json()["rows"]] == [ids[0]]
     w = c.post("/api/ecr/report", json={"ref": "ECR0001"}).json()
-    assert w["files"]["html"].endswith("change-record_ecr0001.html")        # never replaces the whole record
+    assert "changes_ecr0001_" in w["files"]["folder"]                         # its own folder: never replaces another
+    assert [x["change_set"] for x in yaml.safe_load(Path(w["files"]["yaml"]).read_text())["record"]["change_log"]] == [ids[0]]
     rv = c.post("/api/review", json={"ref": "ECR0001, (no ECR)"}).json()
     assert {x["ref"] for x in rv["by_ref"]} == {"ECR0001", "(no ECR)"}

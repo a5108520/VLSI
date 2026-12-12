@@ -13,6 +13,9 @@ Phases A-N are implemented and tested. Details, phase table and the NOT IMPLEMEN
 
 ## Install and activate
 
+**Linux users: the self-contained install** (no root, no internet, nothing to ask IT for; the window runs like Verdi):
+see [Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi). The steps below are the developer install from this folder.
+
 ```bash
 bash install.sh                  # creates .tools/venv, installs the package with the [dev,api] extras
                                  # + VHDL: tries the GHDL `pyghdl` wheels (6.1.0, 6.0.0, 5.1.1) and keeps one only if libghdl loads on this
@@ -230,8 +233,9 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `compile PROJECT.yaml [--db F] [--json] [--isolation inprocess\|subprocess] [--force] [-l LOG]` | compile, elaborate, record an immutable snapshot, kept as a checkpoint (exit 1 on errors). **Skipped when no input changed** since the latest snapshot (same configuration, compiler and SoC Builder versions, every file read - includes too - by content, no file added to / removed from their folders): the existing snapshot is reused in seconds. When something changed, compiler runs whose own inputs are unchanged are reused (editing only SystemVerilog skips the VHDL runs of a mixed design, and the other way round; cache next to the database, `<db>.fecache/`). `--force`: compile everything. `-l LOG`: a compile log like a simulator's (design files, progress, every error / warning with its source line, black boxes, top-level modules, design summary, counts by code, stage times, CPU / elapsed / memory) |
 | `snapshots [--no-sizes]` | list snapshots: kind (checkpoint / auto / working), estimated size, why one is kept; database size, auto snapshot on/off |
 | `snapshots clean [ID...] [--yes] [--keep-last N] [--older-than DAYS] [--keep-auto] [--checkpoints] [--no-compact]`, `snapshots auto [on\|off]` | [remove old snapshots](#snapshots-what-is-kept-and-cleaning-up): the ids given, or by rule (dry run without `--yes`; then VACUUM); keep a snapshot of every applied change or not |
-| `app [PROJECT.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens an Edge / Chrome app window; closing it stops the server. No argument = no project open (a welcome page: *Open Project* lists the built-in demo and the recent projects). A PROJECT that must be compiled (the first open, `--rebuild`, or a build made by an older SoC Builder; database next to the project: `<project folder>/db/` (`db/<file name>/` for a project file not called project.yaml); only when that folder cannot be written the per-user app folder `%LOCALAPPDATA%\SoCBuilder\projects` / `~/.cache/socbuilder/projects`) is compiled in the window with progress and a log file (in its own process: *Cancel* stops it at once; `POST /api/app/cancel`); an `app` started while another is running opens a window of that one; with `--no-window` (PROJECT required) it is compiled before serving. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
-| `doctor [--no-compile] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile) and prints the fix that applies (exit 1 if something fails) |
+| `app [PROJECT.yaml \| --project P.yaml] [--rebuild --catalog DIR --no-window --port N --exit-on-stdin-close]` | desktop mode: serves on a free local port (`--port N`: that one, exit code 5 if busy) and opens the app window (Windows: Edge / Chrome; Linux: the native Qt window, exit code 6 when no window can be opened); closing it stops the server. No argument = no project open (a welcome page: *Open Project* lists the built-in demo and the recent projects). A PROJECT that must be compiled (the first open, `--rebuild`, or a build made by an older SoC Builder; database next to the project: `<project folder>/db/` (`db/<file name>/` for a project file not called project.yaml); only when that folder cannot be written the per-user app folder `%LOCALAPPDATA%\SoCBuilder\projects` / `~/.cache/socbuilder/projects`) is compiled in the window with progress and a log file (in its own process: *Cancel* stops it at once; `POST /api/app/cancel`); an `app` started while another is running opens a window of that one; with `--no-window` (PROJECT required) it is compiled before serving. `--exit-on-stdin-close`: stop when stdin closes (how [Connect to Server](#remote-linux-server-file--connect-to-server) runs it over SSH) |
+| `doctor [--no-compile] [--gui] [--json]` | checks this installation: SystemVerilog, VHDL (GNAT runtime, libghdl, worker launcher, a real test compile), with `--gui` the app window (Qt WebEngine started offscreen: no display needed; names any library it cannot load) and prints the fix that applies (exit 1 if something fails) |
+| `-gui [-project P.yaml] [-rebuild]`, `-batch COMMAND ...` | Verdi-style spelling of `app` / any command (single-dash long options accepted): see [Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi) |
 | `hierarchy [--depth N]`, `show PATH`, `ports INSTANCE` | structure, objects, ports with their connections |
 | `drivers`, `loads`, `trace ENDPOINT [--direction --collapse --resolved --bits]` | connectivity (bounded; every hop kept unless collapsed) |
 | `path SRC DST [--max-paths N]` | shortest connection path; SRC / DST may be [patterns](#patterns-glob-and-regex) - then every matching (source, destination) pair, shortest first |
@@ -764,6 +768,14 @@ so every VHDL compile / dependency scan runs in its own worker process.
   tree (literals, generics, package constants, `+ - * / mod rem **`, comparisons); anything else is a diagnostic, not a guess.
   The usual queries, trace, checks, interface detection and export work on it. The last analysed architecture of an entity is used
   (override with `compiler: {ghdl: {architecture: NAME}}`); `compiler.ghdl.std` selects the standard (default 08).
+* **GHDL errors with a known fix** (e.g. *choice subtype is not locally static* under VHDL-93) get a suggestion: an option
+  (`ghdl-option-hint`) and a VHDL-93-safe rewrite per case statement (`ghdl-rewrite-hint`; nothing is changed). They are printed
+  right after the GHDL errors in the live progress (`fix: ...`) and again in the diagnostics at the end of the log. A unit GHDL
+  rejects is not analysed, so a comment (`--lint ...`) cannot waive such an error: it is a compile error, not a lint finding.
+  **Option 1**: the designer makes the suggested change in the RTL. **Option 2**, only if the designer agrees: project.yaml
+  `compat: {vhdl_case_select_rewrite: true}` (File > Open Project asks and records who / when) - SoC Builder compiles a
+  rewritten copy of those files (a second GHDL run; line numbers unchanged, positions mapped back), the files on disk are
+  unchanged, SoC Builder does not edit them, and each rewrite is a `ghdl-compat-rewrite` warning. `POST /api/app/compat`.
 * **Libraries / order**: files are analysed in manifest order (VHDL needs dependency order); the build graph records
   `IMPORTS_PACKAGE` (`use` clauses), `VHDL_ENTITY` (architecture in another file) and `INSTANTIATES` edges, so exports order
   packages before their users and the generated `.f` lists libraries with `-makelib`.
@@ -824,6 +836,51 @@ so every VHDL compile / dependency scan runs in its own worker process.
 Export: boundary actions `KEEP_INTERFACE` / `BLACKBOX_BOUNDARY`; source-template (generate) based export; closure edges for macros, types and configurations; manifest restructuring other than `edit extract-filelist` (merge / flatten / move between filelists, project.yaml sources, conditionals, non-default libraries). VHDL features listed in the VHDL section; filelist options that change parsing beyond the table above (`+libext`/`-y` are supported; `-y` on VHDL is not); interface ports; promotion to output destinations or through generate scopes (a module with other instances on the route needs `shared_tie`); `add-ip` for IPs with include dirs/defines
 or two new-source IPs in one plan; same-module `replace-ip` while another instance uses the module;
 `remove-ip` of generate/array instances; positional `set-parameter`; flattening modules with logic of their own; conditional (parameter / generate-if) mapping of shared templates. Not in the GUI: stored export plans. Full list: [docs/SOC_BUILDER.md](docs/SOC_BUILDER.md).
+
+## Linux: socbuilder -gui (like Verdi)
+
+SoC Builder runs on the Linux machine itself and opens a **native window** (Qt, not a browser) on your display - ETX,
+VNC, `ssh -X`, or an LSF job, exactly like Verdi. Big designs then use the farm's memory (`bs -M ...`) instead of a PC's.
+
+**Install once, into a folder you choose** (`dist/SoCBuilder-<version>-linux-x86_64.tar`, ~330 MB; RHEL / Alma / Rocky 8
+and newer). Everything is inside, nothing is installed with root or downloaded:
+
+```sh
+tar xf SoCBuilder-<version>-linux-x86_64.tar
+sh SoCBuilder-<version>-linux-x86_64/install.sh /folder/you/choose      # ends with: socbuilder doctor --gui
+```
+
+**Start:**
+
+```sh
+/folder/you/choose/bin/socbuilder -gui                                   # the window; File > Open Project
+/folder/you/choose/bin/socbuilder -gui -project /proj/soc/project.yaml   # opens (compiles when needed) that project
+bs -os RHEL8 -M 64000 /folder/you/choose/bin/socbuilder -gui -project /proj/soc/project.yaml   # on the farm
+/folder/you/choose/bin/socbuilder -batch compile /proj/soc/project.yaml  # no window (LSF jobs, regressions)
+```
+
+* **Verdi-style options**: `-gui` = `app`, `-batch` = an ordinary command, and any single-dash word that is an option of
+  some command becomes `--word` (`-project`, `-rebuild`, `-force`, `-log=c.log`, `-version`, `-help`); short options
+  (`-o DIR`, `-t TITLE`) are unchanged. `app --project P.yaml` is the same as `app P.yaml`.
+* **The window** (`socrtl/apps/qtwindow.py`) is its own process on the system's C library, with the bundled Qt 6
+  (PySide6) and every library it needs; the server and the compiles keep their own runtime (VHDL keeps working on RHEL 8).
+  Closing the window stops SoC Builder. Links to tickets (Jira, Redmine) open in the system browser; downloads and
+  *print / PDF* ask where to save. No GPU is assumed (software rendering), so remote displays work.
+* **What is inside** the install: Python 3.12, the dependencies, GHDL (VHDL), Qt 6.9 with Qt WebEngine, and every
+  library the window loads except glibc / libstdc++ (X11, xcb, xkbcommon, NSS, fontconfig, freetype, glib, dbus, EGL /
+  GL, gbm, ALSA, krb5, ...) plus the DejaVu fonts - taken from Debian 10, which is built on glibc 2.28 like RHEL 8, and
+  each one checked to need glibc 2.28 or older (`qt-packages.txt` lists them). The list is computed from the Qt
+  libraries' own dependencies when the release is built (`tools/build_linux.py`), not written by hand.
+* **RHEL 8 for the window**: the window needs glibc 2.28 (RHEL 8 or newer); everything without a window (`-batch`,
+  `compile`, `check`, ...) also runs on RHEL 7. In LSF use `bs -os RHEL8 ... socbuilder -gui` - with `-os "RHEL7 RHEL8"`
+  the job may land on a RHEL 7 host, where `-gui` stops (exit code 6) and says to use `-os RHEL8`.
+* **No display** (`DISPLAY` unset): `-gui` stops with exit code 6 and says how to start it (ETX / VNC terminal, `ssh -X`,
+  LSF with the display forwarded). The window cannot start (a library missing on an unusual host): exit code 6, and
+  `socbuilder doctor --gui` starts Qt offscreen (no display needed), names every library it cannot load and where to
+  put a copy (no root). To serve without a window: `socbuilder app --no-window PROJECT` (prints the URL).
+* **Updating**: install a newer tar into the same folder; the previous version is kept until the one after.
+* Windows / macOS keep the Edge / Chrome app window; `SOCBUILDER_WINDOW=qt` uses the Qt window there too (if PySide6 is
+  installed), `SOCBUILDER_WINDOW=browser` prefers a Chromium app window on Linux.
 
 ## Remote Linux server (File > Connect to Server)
 
@@ -940,18 +997,29 @@ steps:
 
 ## Review reports: every change for DV and reviewers
 
-One folder with everything that changed in the design's files since the **baseline** (the first build in the database;
-or any kept snapshot), for DV and reviewers. GUI: **Changes & snapshots** panel > *Change reports…* > *Review report*, or *Review report…*
-after a recipe run; CLI `socbuilder review [-t TITLE] [--since SNAPSHOT]`.
+**One change report** = one folder, one page: everything that changed in the design's files since the **baseline** (the
+first build in the database; or any kept snapshot) **and** the change record (ECR: why / who / when), for designers, DV
+and reviewers. GUI: **Changes & snapshots** panel > *Changes…* > *Change report* (or *Write the change report* on the
+*By ECR* tab), or *Change report…* after a recipe run; CLI `socbuilder review [-t TITLE] [--since SNAPSHOT] [--ref ...]`
+or `socbuilder ecr --write`.
 
 ```
-<project>/reports/review/all-changes_<title or files>_<YYYY-MM-DD_HHMM>/   (never overwritten: _2, _3, ...)
+<project>/reports/changes/changes_<title, ECR or files>_<YYYY-MM-DD_HHMM>/   (never overwritten: _2, _3, ...)
   README.txt      what it is, what to open first, the files
-  review.html     one self-contained page (offline): summary, files, side-by-side / unified diffs, design structure
-                  changes (ports, instances, connections, parameters, findings); print it to get a PDF
+  report.html     ONE self-contained page (offline, print = PDF), in this order:
+                    Summary        cards: files changed (+/- lines), change sets applied / reverted, ECRs, applied
+                                   without an ECR (red), files edited outside SoC Builder (orange), modules equivalent
+                    By ECR         per ECR: change sets, files (linked to their diff), who, first / last; + outside edits
+                    Change log     every change set applied through SoC Builder in the project, oldest first (also older
+                                   and reverted ones, struck through): when, ECR, what, reason, who, validated, files
+                    Files & diffs  each changed file, side-by-side / unified, each change labelled with its ECR
+                    Design structure, Equivalence, Notes
+                  a sticky bar links the sections and has the ECR filter: click one or more ECR chips (no ECR, outside
+                  SoC Builder) to show only their rows and diffs; report.html?ecr=ECR0001 opens it filtered
   changes.patch   unified diff baseline -> now (git apply); '#' comment lines say where each change came from
   before/ after/  only the changed files: vimdiff before/FILE after/FILE, git diff --no-index before after
-  review.yaml     the same for scripts
+  change-log.csv  the change log for spreadsheets
+  report.yaml     all of it for scripts (files, by_ref, record: counts / by_ref / change_log, structure, equivalence)
 ```
 
 * **Every file says where its changes came from**: *by SoC Builder* = an applied change set (Change set panel,
@@ -963,9 +1031,10 @@ after a recipe run; CLI `socbuilder review [-t TITLE] [--since SNAPSHOT]`.
   `review: {keep_sources: true}` in project.yaml (`<database>.sources/`, one compressed copy per distinct file content: the
   first build stores the RTL once, later builds only new versions; `snapshots clean` removes copies no snapshot uses).
   Without one, the file is listed as changed with its current text only (*no earlier copy*).
-* Where: `review.reports_dir` of project.yaml, else `reports/review/` next to project.yaml; `-o DIR` (GUI: a folder outside
-  the project only from this machine). REST: `POST /api/review` (`since`, `title`, `out`, `structure`), `GET /api/review/reports`
-  (earlier ones), `GET /api/review/page` (`folder`: its review.html). Each report is logged in `logs/socbuilder.log`.
+* Where: `review.reports_dir` of project.yaml, else `reports/changes/` next to project.yaml; `-o DIR` (GUI: a folder outside
+  the project only from this machine). REST: `POST /api/review` (`since`, `title`, `out`, `structure`, `equiv`, `ref`) and
+  `POST /api/ecr/report` (`ref`; the same report), `GET /api/review/reports` (earlier ones, also the older
+  `reports/review/` ones), `GET /api/review/page` (`folder`: its report.html). Each report is logged in `logs/socbuilder.log`.
 * The structure part compares the baseline build with the last build (edits after the last build are in the file diffs
   only); `--no-structure` leaves it out on big designs. `--equiv` (GUI: *also check the equivalence*) adds the
   [equivalence check](#equivalence-check-of-the-changed-modules) of the changed modules. Nothing in the project is changed.
@@ -1009,22 +1078,22 @@ contacts the tracker, and a wrong URL breaks nothing.
 * **Recipes**: `refs: ECR0001` (and `reason:`) at the top of a recipe applies to every step, or per step; the run
   checks every step up front, so a missing ECR stops it before anything is applied. The last-run block in the recipe
   file names each step's ECR.
-* **Change reports** (*Changes & snapshots* > **Change reports…**, or the overview's *Changes* tile): one box with three
-  linked tabs - **ECR record** (why / who / when: the register of every applied change by ECR), **Review report** (what
-  changed: diffs, patch, before / after files since a build, also edits outside SoC Builder) and **Equivalence**. An
+* **Changes** (*Changes & snapshots* > **Changes…**, or the overview's *Changes* tile): one box with three tabs -
+  **By ECR** (why / who / when, in the app), **Change report** (writes the ONE report: change log + diffs + structure +
+  equivalence, see [review reports](#review-reports-every-change-for-dv-and-reviewers)) and **Equivalence**. An
   **ECR filter** (type `ECR0001, ECR0002`, or click the ECR chips; `(no ECR)` = the changes applied without one) is shared
-  by the record and the review; **Review…** on an ECR row opens the review of only that ECR; an ECR in a review result
-  opens its record. `--ref` / `ref` accept the same list (`socbuilder ecr --ref 'ECR0001,ECR0002'`, `socbuilder review
-  --ref ...`); a filtered record is written as `change-record_<filter>.*`, never replacing the whole one.
-* **Change record** (*Change reports* > *ECR record*, `socbuilder ecr`, `GET /api/ecr`): derived from the
-  change sets each time, so it cannot drift from what was applied - per ECR the change sets, files, authors and dates;
-  the changes without an ECR in red; the log of every change set (reverted ones struck through). *Write* /
-  `socbuilder ecr --write` / `POST /api/ecr/report`: `reports/trace/change-record.html`, `.csv` (spreadsheets) and
-  `.yaml` (replaced each time). `POST /api/ecr/amend` (`plan_id`, `refs`, `reason`) = **ECR…**.
+  by both; **Report…** on an ECR row goes to the report of only that ECR. `--ref` / `ref` accept the same list
+  (`socbuilder ecr --ref 'ECR0001,ECR0002'`, `socbuilder review --ref ...`); a filtered report gets its own folder
+  (`changes_ecr0001-..._<date>`), never replacing another.
+* **Change record** (*Changes* > *By ECR*, `socbuilder ecr`, `GET /api/ecr`): derived from the change sets each time, so
+  it cannot drift from what was applied - per ECR the change sets, files, authors and dates; the changes without an ECR in
+  red; the log of every change set (reverted ones struck through). *Write the change report* / `socbuilder ecr --write` /
+  `POST /api/ecr/report` write it as part of the one change report (report.html + change-log.csv; there is no separate
+  change-record file any more). `POST /api/ecr/amend` (`plan_id`, `refs`, `reason`) = **ECR…**.
 * **Design overview**: a *Changes* tile (applied change sets, ECRs, how many without one; click = the change record)
   and an *ECR* column in the module table (the ECRs of the changes applied to each module's file).
-* Edits made **outside SoC Builder** (another editor, a new delivery) cannot carry an ECR: the review report lists them
-  as *outside SoC Builder*; the change record covers changes applied by SoC Builder.
+* Edits made **outside SoC Builder** (another editor, a new delivery) cannot carry an ECR: the change report lists them
+  as *outside SoC Builder* (filter chip *outside SoC Builder*); the change log covers changes applied by SoC Builder.
 
 ## Equivalence check of the changed modules
 

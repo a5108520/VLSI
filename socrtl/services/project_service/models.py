@@ -86,6 +86,7 @@ class ResolvedProject(BaseModel):
     reports_dir: Path | None = None               # where review reports go (default <project>/reports/review)
     # project.yaml trace: (ECR / RFQ traceability of applied changes: required, pattern, links; services/trace_service)
     trace: dict[str, Any] = Field(default_factory=dict)
+    compat: dict[str, Any] = Field(default_factory=dict)   # compat rewrites the designer agreed to
 
     def rel(self, p: Path) -> str:
         try:
@@ -119,6 +120,8 @@ class ResolvedProject(BaseModel):
                             "files": [self.rel(p) for p in self.library_files],
                             "exts": list(self.library_exts)}}
                if (self.library_dirs or self.library_files) else {}),
+            # a compat rewrite changes what is compiled (who agreed / when does not)
+            **({"compat": {"vhdl_case_select_rewrite": True}} if (self.compat or {}).get("vhdl_case_select_rewrite") else {}),
             **({"blackbox": {"modules": sorted(self.blackbox_modules),
                              "skipped_files": sorted(self.rel(p) for p in self.skipped_files)}}
                if (self.blackbox_modules or self.skipped_files) else {}),

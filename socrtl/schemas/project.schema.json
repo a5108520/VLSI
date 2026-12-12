@@ -209,6 +209,19 @@
         "reports_dir": {"type": "string", "minLength": 1}
       }
     },
+    "compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "compatibility rewrites the designer agreed to, for SoC Builder's own compile only (the files on disk are unchanged)",
+      "properties": {
+        "vhdl_case_select_rewrite": {
+          "type": "boolean",
+          "description": "VHDL-93 'choice subtype is not locally static': compile each such case statement with its selector copied into a constrained variable"
+        },
+        "agreed_by": {"type": "string"},
+        "agreed_at": {"type": "string"}
+      }
+    },
     "trace": {
       "description": "Traceability of applied changes (ECR / RFQ numbers as in Jira, Redmine or SPO). required: an apply needs a request number, or a reason written by the designer; pattern: how a request number looks (regular expression, default ^(ECR|RFQ)\\d{4}$ e.g. ECR0001); links: per prefix, the URL of a request ({id} = the whole number, {n} = what follows the prefix), e.g. ECR: https://jira.example.com/browse/{id}, RM: http://redmine.example.com/issues/{n}; a number with such a prefix is accepted when pattern does not cover it. A full ticket URL is always accepted as a reference.",
       "type": "object",

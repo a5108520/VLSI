@@ -114,6 +114,27 @@ class _Handle:
     entities: dict[tuple[str, str], _Unit] = field(default_factory=dict)  # (library, name)
     archs: dict[tuple[str, str], list[_Unit]] = field(default_factory=dict)  # (library, entity)
     packages: list[_Unit] = field(default_factory=list)
+    # compat rewrites (project.yaml compat.vhdl_case_select_rewrite): a file compiled from a rewritten copy. Its edits
+    # (original byte position, original length, new length), sorted: compiler positions map back to the file on disk
+    edits: dict[str, list[tuple[int, int, int]]] = field(default_factory=dict)
+    overrides: dict[str, str] = field(default_factory=dict)  # path -> the rewritten copy that was analysed
+    tmp: Any = None                                           # keeps the copies' folder alive
+
+
+def _to_orig(h: "_Handle", path: str, pos: int) -> int:
+    """A byte position in the text the compiler saw -> the same place in the file on disk (identity without rewrites)."""
+    eds = h.edits.get(path)
+    if not eds:
+        return pos
+    acc = 0
+    for opos, olen, nlen in eds:
+        spos = opos + acc
+        if pos < spos:
+            break
+        if pos < spos + nlen:
+            return opos            # inside the inserted / replaced text: its place in the original
+        acc += nlen - olen
+    return pos - acc
 
 
 def _posix(p: str) -> str:
@@ -143,7 +164,53 @@ class GhdlFrontend(HdlFrontend):
             return False
 
     # ----------------------------------------------------------------- compile
+    PLAN_CODE = "ghdl-compat-plan"   # a compile's rewrite plan, for the runner to compile again with it (not shown)
+
     def compile(self, request: CompileRequest) -> CompileResult:
+        import json
+
+        given = request.options.get("compat_edits")
+        if given:
+            # the second compile of a compat rewrite (the designer agreed): analyse rewritten copies of those files,
+            # registered under their own paths; positions are mapped back to the files on disk (which are unchanged)
+            import tempfile
+
+            tmp = tempfile.TemporaryDirectory(prefix="socb-vhdl-compat-")
+            overrides: dict[str, str] = {}
+            edits: dict[str, list[tuple[int, int, int]]] = {}
+            notes: list[RawDiagnostic] = []
+            for i, (path, plan) in enumerate(sorted(dict(given).items())):   # type: ignore[arg-type]
+                data = _read(path)
+                out, last, eds = bytearray(), 0, []
+                for pos, olen, new in plan["edits"]:
+                    nb = str(new).encode("latin-1")
+                    out += data[last:pos] + nb
+                    last = pos + olen
+                    eds.append((pos, olen, len(nb)))
+                out += data[last:]
+                q = Path(tmp.name) / f"{i:03d}_{Path(path).name}"
+                q.write_bytes(bytes(out))
+                overrides[path] = q.as_posix()
+                edits[path] = eds
+                notes.extend(RawDiagnostic.model_validate(n) for n in plan["notes"])
+            h, diags = self._analyze_all(request, overrides)
+            h.tmp, h.overrides, h.edits = tmp, overrides, edits
+            diags.extend(notes)
+            return CompileResult(request=request, diagnostics=diags, handle=h)
+        h, diags = self._analyze_all(request, {})
+        if request.options.get("case_select_rewrite") and any(
+                "not locally static" in d.message for d in diags if d.severity in ("error", "fatal")):
+            # the designer agreed (project.yaml compat.vhdl_case_select_rewrite): the rewrite of each rejected case
+            # statement, for a second compile (libghdl analyses once per process: the runner starts it)
+            plan = self._compat_plan(h, diags)
+            if plan:
+                diags.append(RawDiagnostic(severity="note", stage="parse", code=self.PLAN_CODE, message=json.dumps({
+                    path: {"edits": [[pos, olen, new.decode("latin-1")] for pos, olen, new in eds],
+                           "notes": [n.model_dump(mode="json") for n in notes]}
+                    for path, (_t, eds, notes) in plan.items()})))
+        return CompileResult(request=request, diagnostics=diags, handle=h)
+
+    def _analyze_all(self, request: CompileRequest, overrides: dict[str, str]) -> tuple["_Handle", list[RawDiagnostic]]:
         g = _import()
         L = g.libghdl
         # a fresh analysis state for every compile (libghdl is process-global)
@@ -166,7 +233,7 @@ class GhdlFrontend(HdlFrontend):
             raise FrontendUnavailableError("libghdl could not initialise its libraries (std/ieee not found)")
         g.errorout_memory.Install_Handler()
 
-        h = _Handle(g=g, request=request)
+        h = _Handle(g=g, request=request, overrides=dict(overrides))
         diags: list[RawDiagnostic] = []
         from concurrent.futures import ThreadPoolExecutor
 
@@ -194,11 +261,11 @@ class GhdlFrontend(HdlFrontend):
                             f"VHDL standard may avoid it (project.yaml compiler: ghdl: std: 93c / 08). The remaining "
                             f"{len(request.sources) - request.sources.index(src) - 1} VHDL file(s) were not analysed."))
                 break
-        diags.extend(self._hints(diags, str(request.options.get("std", "08"))))
-        return CompileResult(request=request, diagnostics=diags, handle=h)
+        diags.extend(self._hints(diags, str(request.options.get("std", "08")), bool(request.options.get("case_select_rewrite"))))
+        return h, diags
 
     @staticmethod
-    def _hints(diags: list[RawDiagnostic], std: str) -> list[RawDiagnostic]:
+    def _hints(diags: list[RawDiagnostic], std: str, rewrite_on: bool = False) -> list[RawDiagnostic]:
         """GHDL says an option would accept the code: one note each, with the project.yaml setting to use."""
         text = "\n".join(d.message for d in diags if d.severity in ("error", "fatal"))
         out = []
@@ -207,13 +274,165 @@ class GhdlFrontend(HdlFrontend):
                              ("-fexplicit option", "ghdl_options: [-fexplicit] (explicit operators hide implicit ones, "
                                                    "as commercial tools do)"),
                              ("not locally static", "std: '08' (VHDL-2008 relaxes the locally-static rules), or "
-                                                    "rewrite each such case statement as the ghdl-rewrite-hint notes show"
-                                                    if std not in ("08", "19") else "")):
+                                                    "rewrite each such case statement as the ghdl-rewrite-hint notes show "
+                                                    "(option 1: in the RTL); or, if the designer agrees, let SoC Builder "
+                                                    "rewrite them for its own compile only, files unchanged (option 2: "
+                                                    "project.yaml compat: {vhdl_case_select_rewrite: true}; the app asks)"
+                                                    if std not in ("08", "19") and not rewrite_on else "")):
             if needle in text and what:
                 out.append(RawDiagnostic(severity="note", stage="parse", code="ghdl-option-hint",
                                          message=f"GHDL suggests an option: in project.yaml set compiler: ghdl: {what}"))
         out.extend(GhdlFrontend._case_rewrites(diags))
         return out
+
+    # ------------------------------------------------------- compat rewrite (option 2: the designer agreed)
+    @staticmethod
+    def _scan(h: "_Handle", path: str) -> list[tuple[str, int, int]]:
+        """GHDL's scanner over a file analysed in ``h``: (token, start byte, end byte); comments skipped."""
+        from pyGHDL.libghdl.vhdl import scanner as S
+        from pyGHDL.libghdl.vhdl import tokens as T
+
+        out: list[tuple[str, int, int]] = []
+        sfe = h.files.get(path)
+        if sfe:
+            S.Set_File(sfe)
+            try:
+                while True:
+                    S.Scan()
+                    t = S.Current_Token.value
+                    if t == T.Tok.Eof:
+                        break
+                    out.append((T.Tok(t).name, S.Get_Token_Position(), S.Get_Position()))
+            finally:
+                S.Close_File()
+        return out
+
+    def _case_types(self, h: "_Handle", path: str) -> dict[int, str]:
+        """Case statements of a file (analysed tree): line -> the name of the selector's base type (e.g.
+        std_logic_vector), when the selector is an array slice."""
+        from pyGHDL.libghdl import utils as U
+        from pyGHDL.libghdl.vhdl import nodes_meta as M
+
+        g = h.g
+        N = g.nodes
+        out: dict[int, str] = {}
+        seen: set[int] = set()
+        stack = [u.node for u in h.units if u.file == path]
+        while stack:
+            x = stack.pop()
+            if x == N.Null_Iir or x in seen:
+                continue
+            seen.add(x)
+            if g.utils.kind_image(N.Get_Kind(x)) == "Case_Statement":
+                try:
+                    e = N.Get_Expression(x)
+                    if g.utils.kind_image(N.Get_Kind(e)) == "Slice_Name":
+                        base = N.Get_Type(e)
+                        for _ in range(20):   # up to the base array type (a slice's type is an anonymous subtype)
+                            if not g.utils.kind_image(N.Get_Kind(base)).endswith("Subtype_Definition"):
+                                break
+                            parent = N.Get_Parent_Type(base)
+                            if parent == N.Null_Iir:
+                                break
+                            base = parent
+                        decl = N.Get_Type_Declarator(base)
+                        if decl != N.Null_Iir and N.Get_Identifier(decl):
+                            loc = N.Get_Location(x)
+                            sfe = g.files_map.Location_To_File(loc)
+                            out[g.files_map.Location_File_To_Line(loc, sfe)] = g.name_table.Get_Name_Ptr(N.Get_Identifier(decl))
+                except Exception:  # noqa: BLE001 - not this one
+                    pass
+            for f in U.fields_iter(x):
+                typ = M.get_field_type(f)
+                attr = M.get_field_attribute(f)
+                if typ == M.types.Iir:
+                    if attr == M.Attr.ANone:
+                        stack.append(M.Get_Iir(x, f))
+                    elif attr == M.Attr.Chain:
+                        c = M.Get_Iir(x, f)
+                        while c != N.Null_Iir:
+                            stack.append(c)
+                            c = N.Get_Chain(c)
+                elif typ in (M.types.Iir_List, M.types.Iir_Flist) and attr == M.Attr.ANone:
+                    lst = U.list_iter(M.Get_Iir_List(x, f)) if typ == M.types.Iir_List else U.flist_iter(M.Get_Iir_Flist(x, f))
+                    stack.extend(lst)
+        return out
+
+    def _compat_plan(self, h: "_Handle", diags: list[RawDiagnostic]) -> dict[str, tuple[bytes, list, list]]:  # (unused, edits, notes)
+        """For each case statement GHDL rejected as 'choice subtype is not locally static': the same rewrite as the
+        ghdl-rewrite-hint suggests, made in a copy of the file - the selector copied into a constrained variable
+        declared before the body's ``begin``. Positions come from GHDL's scanner, the selector's type from the analysed
+        tree; nothing parses VHDL text. Lines are kept (each change stays on its line), so line numbers match the file
+        on disk. Returns path -> (b"", edits (pos, orig len, new bytes), notes); a case statement that cannot be rewritten so is left
+        as it is (its error stays)."""
+        wanted: dict[str, set[int]] = {}
+        for d in diags:
+            if d.severity in ("error", "fatal") and "not locally static" in d.message and d.location is not None:
+                wanted.setdefault(_posix(d.location.file), set()).add(d.location.start_byte)
+        plan: dict[str, tuple[bytes, list, list]] = {}
+        for path, errs in wanted.items():
+            data = _read(path)
+            toks = self._scan(h, path)
+            types = self._case_types(h, path)
+            changes: list[tuple[int, int, bytes]] = []   # (orig pos, orig len, new bytes)
+            notes: list[RawDiagnostic] = []
+            done: set[int] = set()
+            for e in sorted(errs):
+                ci = max((i for i, t in enumerate(toks) if t[0] == "Case" and t[1] <= e), default=None)
+                if ci is None or ci in done:
+                    continue
+                depth, ii = 0, None
+                for j in range(ci + 1, len(toks)):
+                    k = toks[j][0]
+                    depth += k == "Left_Paren"
+                    depth -= k == "Right_Paren"
+                    if k == "Is" and depth == 0:
+                        ii = j
+                        break
+                bi = max((i for i in range(ci) if toks[i][0] == "Begin"), default=None)
+                if ii is None or bi is None or toks[ii - 1][0] != "Right_Paren":
+                    continue
+                # the slice's range: the last parenthesised group of the selector
+                depth, lp = 0, None
+                for j in range(ii - 1, ci, -1):
+                    k = toks[j][0]
+                    depth += k == "Right_Paren"
+                    depth -= k == "Left_Paren"
+                    if depth == 0:
+                        lp = j
+                        break
+                line = data.count(b"\n", 0, toks[ci][1]) + 1
+                tname = types.get(line)
+                if lp is None or not tname:
+                    continue
+                done.add(ci)
+                sel = data[toks[ci + 1][1]:toks[ii - 1][2]]
+                rng = data[toks[lp][2]:toks[ii - 1][1]].strip()
+                var = f"socb_case_sel_{line}".encode()
+                # a labelled case: the assignment goes before the label (`lbl: case ...` keeps its label)
+                at = toks[ci - 2][1] if ci >= 2 and toks[ci - 1][0] == "Colon" and toks[ci - 2][0] == "Identifier" else toks[ci][1]
+                changes.append((toks[bi][1], 0, b"variable " + var + b" : " + tname.encode() + b"(" + rng + b"); "))
+                changes.append((at, 0, var + b" := " + sel + b"; "))
+                changes.append((toks[ci + 1][1], toks[ii - 1][2] - toks[ci + 1][1], var))
+                blines = data.count(b"\n", 0, toks[bi][1]) + 1
+                notes.append(RawDiagnostic(
+                    severity="warning", stage="parse", code="ghdl-compat-rewrite",
+                    location=RawLocation(file=path, start_byte=toks[ci][1], end_byte=toks[ii][2], start_line=line,
+                                         start_col=toks[ci][1] - (data.rfind(b"\n", 0, toks[ci][1]) + 1) + 1,
+                                         end_line=line, end_col=toks[ii][2] - (data.rfind(b"\n", 0, toks[ii][2]) + 1) + 1,
+                                         origin="direct"),
+                    message=(f"compat rewrite (project.yaml compat.vhdl_case_select_rewrite, agreed by the designer): "
+                             f"SoC Builder compiled the case statement at line {line} as "
+                             f"'{var.decode()} := {sel.decode(errors='replace')}; case {var.decode()} is' with "
+                             f"'variable {var.decode()} : {tname}({rng.decode(errors='replace')});' before the 'begin' at "
+                             f"line {blines}, for its own compile only - the file on disk is unchanged (option 1: make "
+                             f"this change in the RTL). Same behaviour for every input. SoC Builder does not edit this "
+                             f"file while it is compiled from a rewritten copy.")))
+            if not changes:
+                continue
+            changes.sort(key=lambda c: (c[0], c[1]))
+            plan[path] = (b"", changes, notes)
+        return plan
 
     _CASE = re.compile(r"\bcase\s+(.+?)\s+is\b", re.IGNORECASE)
     _SLICE = re.compile(r"\((.+)\)\s*$")
@@ -270,7 +489,7 @@ class GhdlFrontend(HdlFrontend):
         lib = (library or "work").lower()
         g.libraries.Work_Library_Name.value = g.name_table.Get_Identifier(lib)
         g.libraries.Load_Work_Library(False)
-        fid = g.name_table.Get_Identifier(p)
+        fid = g.name_table.Get_Identifier(h.overrides.get(p, p))   # a compat-rewritten copy: read it, keep the path
         sfe = g.files_map.Read_Source_File(g.name_table.Null_Identifier, fid)
         if sfe == 0:
             diags.append(RawDiagnostic(severity="error", stage="parse", code="ghdl-read",
@@ -581,6 +800,12 @@ class _Walker:
             col = g.files_map.Location_File_Line_To_Col(location, sfe, line)
         except Exception:
             return None
+        if path in self.h.edits:   # compiled from a rewritten copy: the place in the file on disk
+            pos = _to_orig(self.h, path, pos)
+            data = self._data.get(path)
+            if data is None:
+                data = self._data[path] = _read(path)
+            col = pos - (data.rfind(b"\n", 0, pos) + 1) + 1
         if length is None:
             try:
                 length = len(self.ident(n))
@@ -610,7 +835,8 @@ class _Walker:
                     t = S.Current_Token.value
                     if t == T.Tok.Eof:
                         break
-                    out.append((T.Tok(t).name, S.Get_Token_Position(), S.Get_Position()))
+                    out.append((T.Tok(t).name, _to_orig(self.h, path, S.Get_Token_Position()),
+                                _to_orig(self.h, path, S.Get_Position())))
             finally:
                 S.Close_File()
         self._toks[path] = out
@@ -624,7 +850,7 @@ class _Walker:
         try:
             sfe = g.files_map.Location_To_File(location)
             path = GhdlFrontend._path_of(self.h, sfe)
-            return (path, g.files_map.Location_File_To_Pos(location, sfe)) if path else None
+            return (path, _to_orig(self.h, path, g.files_map.Location_File_To_Pos(location, sfe))) if path else None
         except Exception:
             return None
 

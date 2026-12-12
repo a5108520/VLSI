@@ -1,9 +1,10 @@
-/* Review report (History panel, after a recipe run): every change since the baseline build, each file labelled
-   "by SoC Builder" (change sets, recipe steps) or "outside SoC Builder". Written to reports/review/all-changes_<what>_<date>/
-   next to project.yaml: review.html (print = PDF), changes.patch, before/ + after/ (vimdiff), review.yaml, README.txt. */
+/* Change report (History panel, after a recipe run): every change since the baseline build, each file labelled
+   "by SoC Builder" (change sets, recipe steps) or "outside SoC Builder", and the change log (ECR, why, who, when), in ONE
+   page. Written to reports/changes/changes_<what>_<date>/ next to project.yaml: report.html (print = PDF), changes.patch,
+   before/ + after/ (vimdiff), change-log.csv, report.yaml, README.txt. */
 import { useEffect, useState } from "react";
 import { ChangeRecord, refLabel } from "./Ecr";
-import { api, reviewPageUrl, type EquivModule, type EquivResult, type ReviewResult, type ReviewRow, type SnapRow } from "../api";
+import { api, reviewPageUrl, snapTime, type EquivModule, type EquivResult, type ReviewResult, type ReviewRow, type SnapRow } from "../api";
 
 export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecord, bare }: {
   defaultTitle?: string; onClose?: () => void; initialRef?: string; onRecord?: (ref: string) => void; bare?: boolean }) {
@@ -28,13 +29,14 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
   };
   return (
     <div className="review-box" data-testid="review-box">
-      {!bare && <div className="xtable-title">Review report {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>}
-      <div className="muted small">What changed in the RTL (diffs, patch, before / after files): every change since a build, for DV and reviewers: each file is marked <span className="rv-tag rv-soc">by SoC Builder</span>
-        (applied change sets, recipe steps) or <span className="rv-tag rv-out">outside SoC Builder</span> (another editor, a script, a new delivery).</div>
+      {!bare && <div className="xtable-title">Change report {onClose && <button className="small" style={{ float: "right" }} onClick={onClose}>✕</button>}</div>}
+      <div className="muted small">One page with everything, for designers, DV and reviewers: a summary, the changes by ECR, the change log (why / who / when, also
+        reverted ones), every changed file with its diff (<span className="rv-tag rv-soc">by SoC Builder</span> change sets and recipe steps, or <span className="rv-tag rv-out">outside SoC Builder</span>:
+        another editor, a script, a new delivery), the design structure and the equivalence check. The page has its own ECR filter.</div>
       <label className="cs-f"><span>Compare from</span>
         <select data-testid="review-since" value={since} onChange={(e) => setSince(e.target.value)}>
           {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "" : s.snapshot_id}>
-            {i === 0 ? "the baseline (first build)" : `checkpoint ${s.snapshot_id.slice(0, 10)}${s.recipe ? ` (recipe ${s.recipe})` : ""}`} · {(s.at ?? s.created_at).replace("T", " ").slice(0, 16)}
+            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>
       <label className="cs-f" title="Only the changes applied by SoC Builder for these ECRs (e.g. what DV needs for one or a few requests); (no ECR) = the changes applied without one"><span>Only ECR(s)</span>
@@ -65,7 +67,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
         <div><a data-testid="review-open" href={reviewPageUrl(res.folder)} target="_blank" rel="noreferrer">Open the report</a>
           <span className="muted small"> · {res.folder}</span>{" "}
           <button className="small" onClick={() => navigator.clipboard?.writeText(res.folder)}>copy path</button></div>
-        <div className="muted small">The folder also has changes.patch, before/ and after/ (vimdiff before/FILE after/FILE), review.yaml and
+        <div className="muted small">The folder also has changes.patch, before/ and after/ (vimdiff before/FILE after/FILE), change-log.csv, report.yaml and
           README.txt: zip it or copy it to share. Print the page to get a PDF.</div>
       </div>}
       {earlier && earlier.reports.length > 0 && <details className="small" data-testid="review-earlier">
@@ -125,7 +127,7 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
       <label className="cs-f"><span>Compare with</span>
         <select data-testid="equiv-since" value={since} onChange={(e) => setSince(e.target.value)}>
           {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "" : s.snapshot_id}>
-            {i === 0 ? "the baseline (first build)" : `checkpoint ${s.snapshot_id.slice(0, 10)}${s.recipe ? ` (recipe ${s.recipe})` : ""}`} · {(s.at ?? s.created_at).replace("T", " ").slice(0, 16)}
+            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>
       <div className="xrow"><button className="primary" data-testid="equiv-run" disabled={busy} onClick={run}>{busy ? "Checking…" : "Check equivalence"}</button></div>
@@ -143,8 +145,8 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
 
 export type ReportTab = "record" | "review" | "equiv";
 const TABS: [ReportTab, string, string][] = [
-  ["record", "ECR record", "Why / who / when: every applied change by ECR number, kept for the whole project (HTML / CSV / YAML)"],
-  ["review", "Review report", "What changed: diffs, patch and before / after files since a build, also edits made outside SoC Builder (for DV / reviewers)"],
+  ["record", "By ECR", "Why / who / when: every applied change by ECR number, for the whole project"],
+  ["review", "Change report", "Write ONE report (HTML): by ECR, the change log, the diffs since a build (also edits made outside SoC Builder), structure, equivalence"],
   ["equiv", "Equivalence", "Does each changed module still behave the same? (formal, per module)"],
 ];
 
@@ -164,7 +166,7 @@ export function ChangeReports({ initial = "record", onClose }: { initial?: Repor
   };
   return (
     <div className="review-box" data-testid="reports">
-      <div className="xtable-title rep-tabs">Change reports
+      <div className="xtable-title rep-tabs">Changes
         {TABS.map(([k, label, tip]) => <button key={k} className={`small rep-tab${tab === k ? " on" : ""}`} data-testid={`rep-tab-${k}`}
                                                title={tip} onClick={() => setTab(k)}>{label}</button>)}
         {onClose && <button className="small" style={{ marginLeft: "auto" }} data-testid="reports-close" onClick={onClose}>✕</button>}</div>

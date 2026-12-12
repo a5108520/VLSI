@@ -2,7 +2,7 @@
    The app server runs on the user's own machine, so the folder browser shows that user's own disks, like a native
    "Open" dialog. Opening compiles the project on first use; the GUI then reloads on the new design. */
 import { useEffect, useState } from "react";
-import { api, type AppBrowse, type AppOpened, type AppProgress, type AppState, type InputStale, type NeedsBlackbox } from "../api";
+import { api, type AppBrowse, type AppOpened, type AppProgress, type AppState, type InputStale, type NeedsBlackbox, type NeedsCompat } from "../api";
 
 type Mode = "open" | "new";
 
@@ -27,10 +27,30 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   const [stale, setStale] = useState<(InputStale & { project: string }) | null>(null);   // opened as is; changed since its build
   // missing RTL: ask whether to black-box it and continue (compiled = a failed design is open, "Open as is" possible)
   const [bbox, setBbox] = useState<(NeedsBlackbox & { project: string; compiled: boolean }) | null>(null);
+  // VHDL-93 case statements GHDL rejects: option 1 = the designer fixes the RTL; option 2 = the designer agrees that
+  // SoC Builder rewrites them for its own compile (files unchanged)
+  const [compat, setCompat] = useState<(NeedsCompat & { project: string; compiled: boolean }) | null>(null);
+  const [compatChoice, setCompatChoice] = useState<"rtl" | "rewrite" | null>(null);
   const opened = (r: AppOpened, project: string) => {
-    if (r.needs_blackbox) setBbox({ ...r.needs_blackbox, project: r.project || project, compiled: r.compiled });
-    else if (r.stale) setStale({ ...r.stale, project });
+    if (r.needs_blackbox || r.needs_compat) {
+      const p = r.project || project;
+      setBbox(r.needs_blackbox ? { ...r.needs_blackbox, project: p, compiled: r.compiled } : null);
+      setCompat(r.needs_compat ? { ...r.needs_compat, project: p, compiled: r.compiled } : null);
+      setCompatChoice(null);
+    } else if (r.stale) setStale({ ...r.stale, project });
     else onOpened(project);
+  };
+  /** Both questions answered: black boxes (if any) and, if the designer agreed, the compat rewrite; then ONE rebuild. */
+  const fixAndContinue = () => {
+    const p = (bbox ?? compat)!.project;
+    setBusy(true); setErr(null);
+    let chain: Promise<unknown> = Promise.resolve();
+    if (bbox) chain = chain.then(() => api.appBlackbox({ project: p, modules: bbox.modules.map((m) => m.name), missing_files: bbox.missing_files }));
+    if (compat && compatChoice === "rewrite") chain = chain.then(() => api.appCompat(p));
+    chain.then(() => {
+      setBbox(null); setCompat(null); setBusy(false);
+      if (bbox || compatChoice === "rewrite") open(p, true); else onOpened(p);
+    }).catch((e) => { setErr(e.message); setBusy(false); });
   };
   const blackboxAndContinue = () => {
     if (!bbox) return;
@@ -142,10 +162,32 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
             <div className="muted small">They are added to project.yaml (a marked <code>blackbox:</code> block at its end), so later opens and
               <code> socbuilder compile</code> do the same; the compile log and the Problems list (CONN010) name every black box. Their insides are not checked.
               {bbox.missing_files.length > 0 && " Modules that were defined in the skipped files are asked about next."}</div>
-            <div className="row">
+            {!compat && <div className="row">
               <button className="primary" data-testid="pd-bbox-yes" onClick={blackboxAndContinue}>Black-box and continue</button>
               {(bbox.compiled || bbox.modules.length > 0) && <button data-testid="pd-bbox-asis" onClick={() => onOpened(bbox.project)}>Open as is (with the errors)</button>}
               <button data-testid="pd-bbox-no" onClick={() => setBbox(null)}>Cancel</button>
+            </div>}
+          </div>)}
+        {compat && !busy && (
+          <div className="pd-stale" data-testid="pd-compat">
+            <div><b>GHDL rejects {compat.case_statements.length} VHDL-93 case statement(s)</b> ("choice subtype is not locally static";
+              VCS / Xcelium accept them). Commercial simulators relax this rule; GHDL does not, so these units are not compiled.</div>
+            <pre className="pd-log" data-testid="pd-compat-list">{compat.case_statements.join("\n")}</pre>
+            <label className="small"><input type="radio" name="pd-compat" data-testid="pd-compat-rtl" checked={compatChoice === "rtl"}
+              onChange={() => setCompatChoice("rtl")} /> <b>Option 1 - the designer fixes the RTL</b>: copy each selector into a constrained
+              variable (VHDL-93 safe, same behaviour). The compile log shows the exact change for each one (<code>fix:</code> lines).</label>
+            {compatChoice === "rtl" && <details className="small" open data-testid="pd-compat-suggestions"><summary>The suggested changes</summary>
+              <pre className="pd-log">{compat.suggestions.join("\n\n")}</pre></details>}
+            <label className="small"><input type="radio" name="pd-compat" data-testid="pd-compat-rewrite" checked={compatChoice === "rewrite"}
+              onChange={() => setCompatChoice("rewrite")} /> <b>Option 2 - the designer agrees</b> that SoC Builder makes that same change in
+              a copy, for its own compile only: the files on disk are not changed, SoC Builder does not edit those files, and every rewrite
+              is listed in the log and Problems. Recorded in project.yaml (<code>compat:</code>, who and when).</label>
+            <div className="row">
+              <button className="primary" data-testid="pd-fix-continue" disabled={!compatChoice} onClick={fixAndContinue}>
+                {compatChoice === "rewrite" ? (bbox ? "Black-box, rewrite (designer agreed) and rebuild" : "Rewrite (designer agreed) and rebuild")
+                  : bbox ? "Black-box and rebuild (fix the RTL later)" : "Open as is (fix the RTL)"}</button>
+              {(compat.compiled || bbox?.compiled) && <button data-testid="pd-compat-asis" onClick={() => onOpened(compat.project)}>Open as is (with the errors)</button>}
+              <button data-testid="pd-compat-no" onClick={() => { setCompat(null); setBbox(null); }}>Cancel</button>
             </div>
           </div>)}
         {stale && !busy && (

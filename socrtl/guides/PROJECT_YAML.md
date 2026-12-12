@@ -166,6 +166,27 @@ commercial simulators accept it): for each such statement the log shows the rewr
 changed. If libghdl itself fails on a construct, the build says which file and what GHDL could not
 handle (`ghdl-internal-error`) instead of crashing.
 
+### VHDL-93 case statements GHDL rejects (option 1 / option 2)
+
+Under `std: "93c"` (or 87 / 93) GHDL rejects `case x(6 downto 0) is` on an unconstrained `x` with *choice subtype is not
+locally static*; VCS / Xcelium accept it. Such a unit is not compiled, so the design does not elaborate. A comment in the
+RTL (e.g. `--lint ...`) cannot waive it: it is a compile error, not a lint finding.
+
+1. **Option 1 - the designer fixes the RTL** (preferred): copy the selector into a constrained variable. The compile log
+   prints the exact change for each case statement (`fix:` lines, and `ghdl-rewrite-hint` in the diagnostics).
+2. **Option 2 - only if the designer agrees**: SoC Builder makes that same change in a copy, for its own compile only. The
+   files on disk are not changed, SoC Builder does not edit those files, and every rewrite is listed (`ghdl-compat-rewrite`
+   in the log and in Problems). File > Open Project asks; agreeing writes this block (who and when are recorded):
+
+```yaml
+compat:
+  vhdl_case_select_rewrite: true
+  agreed_by: "<user>"
+  agreed_at: "2026-12-11T19:42:05"
+```
+
+Remove the block when the RTL is fixed (option 1).
+
 ## 8. IP
 
 ```yaml
@@ -279,18 +300,19 @@ it is, and made short (`RM304108`) when it matches one of the `links` templates.
 
 Every apply records the ECR / RFQ number(s) it implements, or the designer's reason when there is none, and who applied
 it (in the change set). With `required: true` an apply without either is refused (GUI: Apply stays disabled). History >
-**ECR…** corrects a number later (an amendment); History > **Change record…** (or `socbuilder ecr`) sums it up per ECR
-and writes `reports/trace/change-record.html` / `.csv` / `.yaml`. In a recipe: `refs: ECR0001` at the top or per step.
+**ECR…** corrects a number later (an amendment); History > **Changes…** (or `socbuilder ecr`) sums it up per ECR,
+and the change report (`socbuilder ecr --write` / `review`) puts the change log and the diffs in one `report.html`. In a recipe: `refs: ECR0001` at the top or per step.
 
 ### Review reports
 
 ```yaml
 review:
   keep_sources: true                 # keep a copy of each compiled file version (for diffs of edits made outside SoC Builder)
-  reports_dir: ${PROJ}/review        # where review reports go (default: reports/review next to project.yaml)
+  reports_dir: ${PROJ}/review        # where change reports go (default: reports/changes next to project.yaml)
 ```
 
-A review report (*Changes & snapshots* > *Review report…*, `socbuilder review`) shows every change since the baseline build.
+A change report (*Changes & snapshots* > *Changes…* > *Change report*, `socbuilder review`) shows every change since the
+baseline build and the change log by ECR, in one page.
 Changes made by SoC Builder always have their diff; a file edited in another editor needs its earlier text, which SoC
 Builder takes from the change sets, the git history or, with `keep_sources`, from its own copies next to the database
 (`<database>.sources/`: compressed, one per distinct file content, so later builds only add the files that changed; a

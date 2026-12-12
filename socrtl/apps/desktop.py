@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shutil
+import re
 import socket
 import subprocess
 import sys
@@ -30,6 +31,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+NO_WINDOW = 6  # exit code: no window could be opened (no display, Qt could not start)
+QT_FAIL_S = 10  # a Qt window that ends with an error faster than this did not start (missing library, no display access)
 HANDOFF_S = 5  # an app window that "closes" faster than this was handed over to an already open one
 IDLE_S = 1800  # handed-over window: stop when no page has asked anything for this long (the GUI polls every few
                # seconds; a minimized window may be put to sleep by the browser, so this is generous)
@@ -175,6 +178,109 @@ def app_browser() -> str | None:
     return next((c for c in cands if Path(c).is_file()), None)
 
 
+# ------------------------------------------------------------------------------------- the app window (Qt / browser)
+class NoWindow(RuntimeError):
+    """No window can be opened here (no display, or Qt could not start): the message says why and what to do."""
+
+
+def window_python() -> str | None:
+    """The Python that runs the Qt window (socrtl.apps.qtwindow): ``$SOCBUILDER_WINDOW_PY`` (set by the Linux install:
+    its Python on the system's C library, with PySide6 in ``$SOCBUILDER_QTSITE``), else this Python if it has PySide6."""
+    env = os.environ.get("SOCBUILDER_WINDOW_PY")
+    if env:
+        return env if Path(env).is_file() else None
+    import importlib.util
+
+    try:
+        return sys.executable if importlib.util.find_spec("PySide6.QtWebEngineWidgets") else None
+    except (ImportError, ValueError):
+        return None
+
+
+def window_env() -> dict[str, str]:
+    """The window process's environment: the bundled Qt site-packages, X11 / NSS / font libraries and fonts first."""
+    env = dict(os.environ)
+
+    def front(var: str, value: str | None, sep: str) -> None:
+        if value:
+            env[var] = value + (sep + env[var] if env.get(var) else "")
+
+    front("PYTHONPATH", os.environ.get("SOCBUILDER_QTSITE"), os.pathsep)
+    front("LD_LIBRARY_PATH", os.environ.get("SOCBUILDER_QTLIBS"), ":")        # a Linux loader variable: always ':' 
+    fc = os.environ.get("SOCBUILDER_FONTCONFIG")
+    if fc and Path(fc).is_file() and "FONTCONFIG_FILE" not in env:
+        env["FONTCONFIG_FILE"] = fc
+    return env
+
+
+def has_display() -> bool:
+    return sys.platform in ("win32", "darwin") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+NO_DISPLAY = ("no display: DISPLAY is not set. Start SoC Builder from a terminal of your desktop (ETX, VNC), with "
+              "'ssh -X', or in an LSF job the way you start Verdi (bs ... socbuilder -gui ...). To serve without a window: "
+              "socbuilder app --no-window PROJECT (prints the URL).")
+
+
+QT_GLIBC = (2, 28)     # the Qt window (PySide6 manylinux_2_28): RHEL 8 or newer
+
+
+def system_glibc(py: str) -> tuple[int, int] | None:
+    """The glibc of this machine as the window's Python sees it (the window runs on the system's C library; this server
+    may run on its own, newer one)."""
+    try:
+        out = subprocess.run([py, "-c", "import os; print(os.confstr('CS_GNU_LIBC_VERSION'))"], capture_output=True,
+                             text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"glibc (\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def too_old_for_window(py: str) -> str | None:
+    """A message when this Linux machine cannot show the Qt window (RHEL 7: glibc 2.17), else None."""
+    if not sys.platform.startswith("linux"):
+        return None
+    g = system_glibc(py)
+    if g is None or g >= QT_GLIBC:
+        return None
+    host = socket.gethostname()
+    return (f"{host} has glibc {g[0]}.{g[1]} (RHEL 7): the SoC Builder window needs RHEL 8 or newer (glibc 2.28). "
+            "Start it on a RHEL 8 machine: in LSF use  bs -os RHEL8 ...  (not \"RHEL7 RHEL8\", which may pick this one). "
+            "Commands without a window (socbuilder -batch ..., compile, check) work here.")
+
+
+def window_order() -> list[str]:
+    """Which windows to try: Windows / macOS the Edge / Chrome app window first; Linux the Qt window first (no browser
+    needed), then a Chromium app window if one is installed. Never a plain browser tab on Linux (it would open Firefox
+    on whatever machine the job runs)."""
+    pref = os.environ.get("SOCBUILDER_WINDOW", "").strip().lower()    # qt | browser: which one first (any platform)
+    if pref in ("qt", "browser"):
+        return [pref, "browser" if pref == "qt" else "qt"]
+    return ["browser", "qt"] if sys.platform in ("win32", "darwin") else ["qt", "browser"]
+
+
+def open_window(url: str, home: Path, say=print) -> tuple[str, subprocess.Popen] | None:
+    """Open the app window at ``url``: ("qt" | "browser", process), or None when neither can be opened."""
+    if not has_display():
+        raise NoWindow(NO_DISPLAY)
+    for kind in window_order():
+        if kind == "qt":
+            py = window_python()
+            if py:
+                old = too_old_for_window(py)
+                if old:
+                    raise NoWindow(old)
+                cmd = [py, "-m", "socrtl.apps.qtwindow", url, "--profile", str(home / "qtwindow")]
+                return "qt", subprocess.Popen(cmd, env=window_env())
+        else:
+            browser = app_browser()
+            if browser:
+                return "browser", subprocess.Popen([browser, f"--app={url}", f"--user-data-dir={home / 'window'}",
+                                                    "--no-first-run", "--no-default-browser-check", "--window-size=1600,950"])
+    return None
+
+
 def compile_into(project: Path, db: Path, say=print, progress=None, force: bool = False, log=None) -> str:
     """Compile ``project`` into ``db``. ``progress`` (optional) gets one line per compile stage; ``log`` (a
     :class:`CompileLog`) gets the whole compile log (header, design files, diagnostics, summary). The project is loaded
@@ -290,6 +396,75 @@ def add_blackboxes(project: Path, modules: list[str], missing_files: list[str]) 
              *(f"missing file {rel(f)}" for f in missing_files)]
     activity(project.parent, f"black boxes added to {project.name} (you confirmed): " + ", ".join(added))
     return {"project": str(project), "modules": mods, "missing_files": files}
+
+
+CP_BEGIN = "# >>> compat: written by SoC Builder after the designer agreed (File > Open Project); edit freely"
+CP_END = "# <<< compat"
+
+
+def compat_candidates(db: Path) -> dict[str, Any] | None:
+    """The latest build failed on VHDL-93 case statements GHDL rejects ('choice subtype is not locally static') and the
+    designer has not agreed to the compat rewrite: where they are (the GUI then offers option 1 = fix the RTL with the
+    suggestions, option 2 = let SoC Builder rewrite them for its own compile). None otherwise."""
+    from socrtl.model.persistence import SnapshotStore
+
+    with SnapshotStore(db) as st:
+        sid = st.latest_snapshot_id()
+        if sid is None:
+            return None
+        m = st.load(sid)
+    hints = [d for d in m.diagnostics if d.code == "ghdl-rewrite-hint"]
+    if not hints:
+        return None
+    regions = {r.id: r for r in m.regions}
+    files = {f.id: f for f in m.files}
+    where = []
+    for d in hints:
+        r = regions.get(d.region_id) if d.region_id else None
+        where.append(f"{files[r.file_id].rel_path}:{r.start_line}" if r is not None and r.file_id in files
+                     else (d.location_text or "?"))
+    return {"case_statements": where, "suggestions": [d.message for d in hints[:50]]}
+
+
+def add_compat(project: Path) -> dict[str, Any]:
+    """The designer agreed to option 2: project.yaml ``compat: vhdl_case_select_rewrite: true`` with who agreed and when,
+    in a block between marker comments at the end (the rest of the file is untouched). A ``compat:`` section the user
+    wrote is not rewritten: ValueError says what to add there."""
+    import yaml
+
+    from socrtl.services.project_service import validate_manifest
+    from socrtl.services.trace_service import author
+
+    text = project.read_text(encoding="utf-8")
+    data = yaml.safe_load(text) or {}
+    if "compat" in data and CP_BEGIN not in text:
+        raise ValueError("project.yaml already has a 'compat:' section: add this there yourself:\n"
+                         "  vhdl_case_select_rewrite: true")
+    from datetime import datetime
+
+    who, when = author(), datetime.now().isoformat(timespec="seconds")
+    block = "\n".join([
+        CP_BEGIN, "compat:",
+        "  # VHDL-93 'choice subtype is not locally static': SoC Builder compiles each such case statement with its selector",
+        "  # copied into a constrained variable, for its own compile only - the files on disk are unchanged. Option 1",
+        "  # instead: make that change in the RTL (the compile log suggests it per case statement), then remove this block.",
+        "  vhdl_case_select_rewrite: true",
+        f"  agreed_by: {json.dumps(who)}",
+        f"  agreed_at: {json.dumps(when)}",
+        CP_END]) + "\n"
+    if CP_BEGIN in text:
+        a = text.index(CP_BEGIN)
+        b = text.index(CP_END, a) + len(CP_END)
+        new = text[:a] + block.rstrip("\n") + text[b:]
+    else:
+        new = text.rstrip("\n") + "\n\n" + block
+    problems = validate_manifest(yaml.safe_load(new))
+    if problems:
+        raise ValueError("the compat entry would make project.yaml invalid: " + "; ".join(problems))
+    project.write_text(new, encoding="utf-8")
+    activity(project.parent, f"compat rewrite of VHDL-93 case statements enabled in {project.name} "
+                             f"(the designer agreed: {who})")
+    return {"project": str(project), "agreed_by": who, "agreed_at": when}
 
 
 class CompileCancelled(Exception):
@@ -588,14 +763,21 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
     if window and not port:
         running = running_server()
         if running:   # already running (its window closed or behind others): one more window of it, no second server
-            browser = app_browser()
-            if browser:
-                subprocess.Popen([browser, f"--app={running}{open_q}", f"--user-data-dir={home / 'window'}", "--no-first-run",
-                                  "--no-default-browser-check", "--window-size=1600,950"])
-            else:
+            try:
+                opened = open_window(running + open_q, home, say)
+            except NoWindow as exc:
+                say(f"error: {exc}")
+                return NO_WINDOW
+            if opened is None:
+                if sys.platform.startswith("linux"):
+                    say(f"error: SoC Builder is running ({running}) but no window can be opened here: socbuilder doctor --gui")
+                    return NO_WINDOW
                 webbrowser.open(running + open_q)
             say(f"SoC Builder is already running ({running}): opened a window of it")
             return 0
+    if window and not has_display():
+        say(f"error: {NO_DISPLAY}")
+        return NO_WINDOW
     if port:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
@@ -639,18 +821,36 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
                 pass
             server.should_exit = True
         threading.Thread(target=_watch, daemon=True).start()
-    browser = app_browser() if window else None
+    code = 0
     try:
-        if browser:
+        try:
+            opened = open_window(url + open_q, home, say) if window else None
+        except NoWindow as exc:
+            say(f"error: {exc}")
+            opened, code = None, NO_WINDOW
+        if code:
+            pass
+        elif opened and opened[0] == "qt":
+            # the Qt window is its own process (the system's C library, the bundled X11 libraries): the app lives as long
+            t0 = time.time()
+            rc = opened[1].wait()
+            if rc != 0 and time.time() - t0 < QT_FAIL_S:
+                say(f"error: the SoC Builder window could not start here (exit code {rc}, the reason is above). "
+                    "Check with: socbuilder doctor --gui")
+                code = NO_WINDOW
+        elif opened:
             # its own profile: the window is a separate process that lives exactly as long as the app window
             t0 = time.time()
-            proc = subprocess.Popen([browser, f"--app={url}{open_q}", f"--user-data-dir={home / 'window'}", "--no-first-run",
-                                     "--no-default-browser-check", "--window-size=1600,950"])
-            proc.wait()
+            opened[1].wait()
             if time.time() - t0 < HANDOFF_S:  # handed over to an already running window of this profile: keep serving
                 # nothing to wait for (pythonw has no console for Ctrl+C): serve while a page uses this server
                 say(f"the app window is already open elsewhere; this server stops after {IDLE_S // 60} min without a page")
                 wait_idle(th, last_seen, IDLE_S, busy=busy)
+        elif window and sys.platform.startswith("linux"):
+            say("error: no window can be opened here (no Qt window installed, no Chromium). Install SoC Builder for "
+                "Linux with its window (install.sh of SoCBuilder-<version>-linux-x86_64.tar), or serve without a window: "
+                "socbuilder app --no-window PROJECT. Check with: socbuilder doctor --gui")
+            code = NO_WINDOW
         else:
             if window:
                 webbrowser.open(url + open_q)
@@ -663,4 +863,4 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
             _release_server()
         server.should_exit = True
         th.join(timeout=10)
-    return 0
+    return code

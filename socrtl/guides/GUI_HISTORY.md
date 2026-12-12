@@ -35,9 +35,9 @@ Every change set applied through the GUI (edits, Change set, recipe steps, proje
 
 - Before **Apply to RTL files**, type the **ECR** the change implements (e.g. `ECR0001`; several separated by spaces) and, optionally, its ticket's **Link** (Redmine / Jira / SPO page): the ECR number is what is shown everywhere, the link is where it points. A link given once is remembered for that ECR (typing ECR0001 again fills it in), or, when there is none, a **Reason (no ECR)**. The last ECR you typed is proposed again. A number that does not look like one (e.g. `ECR001`) is flagged. With `trace: required: true` in project.yaml, Apply stays disabled until an ECR or a reason is given.
 - **ECR…** on a row sets or corrects the number later. It is recorded as an amendment (who, when): the change set itself is never rewritten. The row then says *(corrected)*.
-- **Change reports…** (panel header; also the Design overview's **Changes** tile) is one box with three linked tabs:
-  - **ECR record**: why / who / when. Per ECR the changes, files, authors and last date, and the changes without an ECR in red. **Write change record** writes `reports/trace/change-record.html`, `.csv` and `.yaml` (derived from the change sets; a filtered one is `change-record_<filter>.*`). **Review…** on a row opens the review report of only that ECR.
-  - **Review report**: what changed - diffs, patch, before / after files since a build, also edits made outside SoC Builder. Every report tags each SoC Builder change with its ECR and has a *By request (ECR)* table; click an ECR there to see its record.
+- **Changes…** (panel header; also the Design overview's **Changes** tile) is one box with three tabs:
+  - **By ECR**: why / who / when. Per ECR the changes, files, authors and last date, and the changes without an ECR in red. **Write the change report** writes the one report below (for the ECRs of the filter, if any). **Report…** on a row goes to the report of only that ECR.
+  - **Change report**: writes ONE page with everything (see below). Click an ECR in the result to see it in *By ECR*.
   - **Equivalence**: the check below.
 - **ECR filter** (record and review): type one or more ECRs (`ECR0001, ECR0002`), or click the ECR chips to add / remove them; `(no ECR)` = the changes applied without one; **all** clears it. The Design overview's module table has an **ECR** column.
 
@@ -46,19 +46,19 @@ Every change set applied through the GUI (edits, Change set, recipe steps, proje
 
 The revert is refused when a file was edited after the apply. Ctrl+Z in the schematic reverts the last applied change set (with confirmation). Reverted rows stay listed as *reverted*.
 
-### Review report (for DV and reviewers)
+### Change report (one page for designers, DV and reviewers)
 
-**Review report…** (top of Applied changes) writes one folder with every change to the design's files since a build:
+**Changes…** > **Change report** (or **Change report…** after a recipe run) writes one folder with every change to the design's files since a build and the change log by ECR:
 
 1. **Compare from**: *the baseline (first build)*, or a kept checkpoint.
 2. **Title** (optional; it also names the folder), and whether to include the design structure comparison.
 3. **Create report**. The result lists each file with +/- lines and where its changes came from:
    - **by SoC Builder**: an applied change set (an edit, the Change set, a recipe step: named with its step), validated by recompiling;
    - **outside SoC Builder**: another editor, a script, a new delivery: not validated by SoC Builder.
-4. **Open the report**: a page with the files and side-by-side (or unified) diffs, each change labelled; print it for a PDF.
+4. **Open the report**: one page, in this order - **Summary** (cards: files, change sets, ECRs, without an ECR, edited outside SoC Builder, equivalent modules), **By ECR**, **Change log** (every change set: when, ECR, what, reason, who, validated, files; reverted ones struck through), **Files & diffs** (side-by-side or unified, each change labelled with its ECR), **Design structure**, **Equivalence**, **Notes**. The bar at the top links the sections and has an **ECR filter**: click one or more ECR chips (or *no ECR*, *outside SoC Builder*) to show only their rows and diffs; *all* shows everything. File names in the tables jump to their diff. Print it for a PDF (it prints what the filter shows).
 
-The folder is `reports/review/all-changes_<title or files>_<date_time>/` next to project.yaml (never overwritten). It also has
-`changes.patch`, `before/` and `after/` (only the changed files: `vimdiff before/FILE after/FILE`), `review.yaml` and
+The folder is `reports/changes/changes_<title, ECR or files>_<date_time>/` next to project.yaml (never overwritten). It also has
+`changes.patch`, `before/` and `after/` (only the changed files: `vimdiff before/FILE after/FILE`), `change-log.csv` (spreadsheets), `report.yaml` and
 `README.txt`: zip or copy it to share. *Earlier reports* lists the previous ones.
 
 A file edited outside SoC Builder needs its earlier text to show a diff: SoC Builder finds it in the change sets, the git
@@ -81,7 +81,7 @@ before (SystemVerilog and VHDL):
    - **NOT CHECKED**: with the reason.
 
 Build & Check first (the check compares what is built). The result folder `reports/equiv/equiv_<scope>_<date_time>/` has the
-Yosys scripts and logs. *Review report…* can include it (*also check the equivalence*). CLI: `socbuilder equiv`.
+Yosys scripts and logs. *Change report* can include it (*also check the equivalence*). CLI: `socbuilder equiv`.
 
 ### Snapshots and cleanup
 

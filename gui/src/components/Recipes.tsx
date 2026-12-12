@@ -240,7 +240,7 @@ function RecipeDetail({ name: pname, path, readOnly, onApplied, onLoadOps, onDel
           <button className="small" data-testid="rc-continue" onClick={() => setFrom(stoppedAt.index)}>continue from step {stoppedAt.index}</button>
           or <button className="small" onClick={() => setFrom(Math.min(r.steps.length, stoppedAt.index + 1))}>skip it</button>.</>}
         {!res.dry && res.applied > 0 && <> <button className="small" data-testid="rc-review" onClick={() => setReview((v) => !v)}
-          title="Every change since the baseline build, each file marked by SoC Builder / outside SoC Builder: HTML, patch, before/after files">Review report…</button>
+          title="One HTML with every change since the baseline build (by SoC Builder / outside SoC Builder), the change log by ECR, the diffs, patch and before/after files">Change report…</button>
           {!path && <span className="muted small"> The run is recorded at the end of {r.file} (comments).</span>}</>}
       </div>}
       {review && <ReviewBox defaultTitle={`recipe ${r.name}`} onClose={() => setReview(false)} />}
