@@ -1191,7 +1191,7 @@ The "Clocks per frequency range (STA)" bars of the Overview are clickable like t
 
 A round **bell** with a red unread count (like MS Teams / Facebook) is on **every page served by `redmine_dashboard_server.py`**: Summary.html, the group / ticket pages, My_Work, Chip_Explorer, BOM, 3DS, the IP Central Shelf, Tickets ... (not when a page is opened as a file). Click it to open the panel on the right (Esc or click outside closes it); the bell is highlighted while it is open and rings when there is an unread overdue / rejected item.
 - **How it gets on every page:** the server adds `<script src="/__ntc.js" defer></script>` before `</body>` of each HTML page it sends; `/__ntc.js` = `templates/partials/notify_bell.js` (code folder). No page has to be regenerated for it, and a change of that file is live at the next page load.
-- **Where:** inside the element `id="ntcBellHost"` when the page has one (header of Summary.html, top bar of the IP Central Shelf page next to the search box), else fixed at the top-right corner of the window. To place it on another page, add `<span id="ntcBellHost"></span>` where it should go. The browser tab title also shows the unread count, e.g. `(3) Redmine Ticket Monitoring`.
+- **Where:** inside the element `id="ntcBellHost"` when the page has one (header of Summary.html, top bar of the IP Central Shelf page next to the search box), else fixed at the top-right corner of the window. To place it on another page, add `<span id="ntcBellHost"></span>` where it should go. The browser tab title also shows the unread count, e.g. `(3) R-Car Development Hub`.
 
 **What it lists (for the person logged in):**
 
