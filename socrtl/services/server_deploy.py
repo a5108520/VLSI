@@ -310,11 +310,19 @@ if [ -s requirements.txt ]; then
   ./python/bin/python3 -m pip install --quiet --no-index --find-links wheels --no-warn-script-location -r requirements.txt
 fi
 echo "SB_STEP VHDL support (GHDL)"
+# the wheels are stored as <n>-<wheel name> (n = the order to try them in); pip needs the real wheel name
+mkdir -p vhdl.try; ok=""
 for w in vhdl/*.whl; do
   [ -f "$w" ] || continue
-  ./python/bin/python3 -m pip install --quiet --no-index --no-deps --force-reinstall "$w" >/dev/null 2>&1 && break
+  n=$(basename "$w"); n=${{n#[0-9]-}}; n=${{n#[0-9][0-9]-}}
+  rm -f vhdl.try/*; cp "$w" "vhdl.try/$n"
+  if ./python/bin/python3 -m pip install --quiet --no-index --no-deps --force-reinstall "vhdl.try/$n" >vhdl.log 2>&1; then
+    ok="$n"; break
+  fi
+  echo "SB_WARN VHDL wheel $n did not install: $(tail -n 1 vhdl.log)"
 done
-rm -rf wheels vhdl
+[ -n "$ok" ] && echo "SB_VHDL_WHEEL $ok"
+rm -rf wheels vhdl vhdl.try vhdl.log
 cd "$B"; rm -rf "$D"; mv "$D.tmp" "$D"; rm -f "$B/tmp/rt-{rid}.part"; echo ok > "$D/OK"
 ls -dt "$B"/rt-* 2>/dev/null | grep -v '\\.tmp$' | tail -n +3 | while read -r old; do rm -rf "$old"; done
 echo "SB_DONE runtime"

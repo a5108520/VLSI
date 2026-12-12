@@ -15,6 +15,11 @@ The window uses the X11 platform plugin (ETX, VNC, ssh -X, LSF); the Wayland plu
 asked for a GL context and logged "QRhiGles2: Failed to create context". Qt Quick now draws in software
 (`QT_QUICK_BACKEND=software`); a non-UTF-8 locale ("C") is switched to C.UTF-8 for the window (no more locale warnings).
 
+**Linux / server install: VHDL (pyGHDL) installed again.** The runtime pack stores the GHDL wheels as
+`vhdl/<n>-<wheel>` (n = the order to try); pip refused that file name and the error was hidden, so `doctor` said
+"pyGHDL: not installed". The installer now gives pip the real wheel name and prints pip's reason when a wheel does not
+install (`SB_WARN VHDL wheel ...`). Also for the GUI's server deploy.
+
 **Linux install check fixed.** `install.sh` ended with "No such option: --no-compile": the Verdi-style `-gui` switch
 also caught `doctor --gui`. After a command, `-gui` / `--gui` is now that command's own option.
 

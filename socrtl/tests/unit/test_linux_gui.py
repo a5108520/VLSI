@@ -221,3 +221,30 @@ def test_the_linux_window_draws_in_software_with_a_utf8_locale(monkeypatch):
     monkeypatch.setenv("LANG", "en_US.UTF-8")
     qtwindow._utf8_locale()
     assert "LC_ALL" not in os.environ          # a UTF-8 locale is kept
+
+
+def test_the_vhdl_wheel_is_installed_under_its_real_name(tmp_path):
+    """The runtime pack stores vhdl/0-pyghdl-...whl (the order to try); pip rejects that name ("invalid wheel filename"),
+    so the 2026.12.18 install had no pyGHDL. The installer now gives pip the real name and shows pip's error."""
+    from socrtl.services import server_deploy as SD
+
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("no bash")
+    sh = SD.install_runtime_script("/x", "r" * 12)
+    part = sh[sh.index('echo "SB_STEP VHDL support'):sh.index("rm -rf wheels vhdl")]
+    (tmp_path / "vhdl").mkdir()
+    (tmp_path / "vhdl" / "0-pyghdl-6.1.0-cp312-cp312-manylinux_2_38_x86_64.whl").write_bytes(b"w")
+    (tmp_path / "vhdl" / "1-pyghdl-5.0.0-cp312-cp312-manylinux_2_28_x86_64.whl").write_bytes(b"w")
+    (tmp_path / "python" / "bin").mkdir(parents=True)
+    stub = tmp_path / "python" / "bin" / "python3"      # pip: refuses the 6.1.0 wheel, takes the next one
+    stub.write_text('#!/bin/sh\nfor a; do last=$a; done\necho "$last" >> pip.args\n'
+                    'case "$last" in *6.1.0*) echo "ERROR: not a supported wheel on this platform"; exit 1;; esac\n')
+    stub.chmod(0o755)
+    r = subprocess.run([bash, "-c", part], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "pip.args").read_text().split()
+    assert args == ["vhdl.try/pyghdl-6.1.0-cp312-cp312-manylinux_2_38_x86_64.whl",
+                    "vhdl.try/pyghdl-5.0.0-cp312-cp312-manylinux_2_28_x86_64.whl"]
+    assert "SB_WARN VHDL wheel pyghdl-6.1.0" in r.stdout and "not a supported wheel" in r.stdout
+    assert "SB_VHDL_WHEEL pyghdl-5.0.0" in r.stdout
