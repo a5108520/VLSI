@@ -3927,7 +3927,12 @@ def bom_sum_run(sheet):
             projects.append({'name': pick(row, 'name', 'project') or socf.rsplit('/', 1)[-1], 'ip': ipf, 'soc': socf,
                              'ipr': (pick(row, 'ip svn root').rstrip('/') or repo_root(ipf)) if ipf else '',
                              'socr': (pick(row, 'soc svn root').rstrip('/') or repo_root(socf)) if socf else '',
-                             'pbom': pick(row, 'project bom', 'project bom file')})
+                             'pbom': pick(row, 'project bom', 'project bom file'),
+                             # DFT Ticket = the Redmine ticket of the DFT spec summary of THIS project (its IPs only); several rows may name the same ticket (one table with a Project column)
+                             'dft_ticket': re.sub(r'^#', '', pick(row, 'dft ticket', 'dftspec ticket', 'dft spec ticket', 'dft_ticket', 'dftspec_ticket', 'dft summary ticket'))})
+            if projects[-1]['dft_ticket'] and not projects[-1]['dft_ticket'].isdigit():
+                print(f'--> WARNING: --bom_sum sheet {sheet}: DFT Ticket "{projects[-1]["dft_ticket"]}" of {projects[-1]["name"]} is not a ticket number: ignored')
+                projects[-1]['dft_ticket'] = ''
             # SEC SVN = repository folder of the secured IP files, e.g. http://host/svn/shura_sec/trunk_IP (or the folder itself, ending with its name);
             # SEC Folders = the folder names of the BOM paths kept there (comma separated, default MASTER_CONF_RTL_IP)
             sec = pick(row, 'sec svn', 'sec_svn').rstrip('/')
@@ -9381,14 +9386,15 @@ except Exception as e:                # never lose the rest of the dashboard bec
 DFT_BEGIN, DFT_END = '<!-- DFTSPEC-SUMMARY-BEGIN -->', '<!-- DFTSPEC-SUMMARY-END -->'      # the block of the script in the description (the rest of the text is kept)
 DFT_STATE_FILE = 'dft_summary_state.json'                                                   # data folder: {ticket: {"<project>|<ip>": signature of the change already put in the journal}}
 
-def _dft_table(rows):
-    """Textile table |Hierarchy|IP|BOM Revision|Change Points| (Redmine wiki): navy header, white / grey rows, rows with a change since the last official release in amber."""
+def _dft_table(rows, proj=False):
+    """Textile table |Hierarchy|IP|BOM Revision|Change Points| (Redmine wiki): navy header, white / grey rows, rows with a change since the last official release in amber.
+    proj = a first column Project (a ticket shared by several projects of the BOM sheet)."""
     hs = '_{background:#1e3a8a;color:#ffffff;}. '
     # every cell ends with a space before its '|': Textile reads a link address up to the next SPACE, so "r727":http://...?p=727|{background:..}. would swallow the next cell
-    out = ['|' + '|'.join(hs + t + ' ' for t in ('Hierarchy', 'IP', 'Receptionist', 'BOM Revision (released)', 'DFT Spec Revision (released)', 'Change Points')) + '|']
+    out = ['|' + '|'.join(hs + t + ' ' for t in (('Project',) if proj else ()) + ('Hierarchy', 'IP', 'Receptionist', 'BOM Revision (released)', 'DFT Spec Revision (released)', 'Change Points')) + '|']
     for i, r in enumerate(rows):
         st = '{background:%s;}. ' % ('#fee2e2' if r.get('removed') else '#fef3c7' if r.get('pending') else '#dbeafe' if r.get('recent') else ('#f1f5f9' if i % 2 else '#ffffff'))      # red = taken out, amber = not released yet (ticket issued), blue = changed in the last official release
-        out.append('|' + '|'.join(st + c + ' ' for c in (r['hier'], '@%s@' % r['ip'], r.get('recept') or '-', r['bomrev'], r.get('dftrel') or '-', r['points'])) + '|')
+        out.append('|' + '|'.join(st + c + ' ' for c in ((r.get('proj') or '-',) if proj else ()) + (r['hier'], '@%s@' % r['ip'], r.get('recept') or '-', r['bomrev'], r.get('dftrel') or '-', r['points'])) + '|')
     return '\n'.join(out)
 
 def dft_summary():
@@ -9396,9 +9402,9 @@ def dft_summary():
     (Hierarchy, IP, Receptionist, BOM Revision = full link to that revision of the IP BOM, Change Points = the DFT spec changes of each official release of the change log, newest first).
     A DFT spec change that has no official release ticket yet is not shown and updates nothing. Journal: when an official release brings a DFT spec change, a note with the table of
     those IPs, in the same run in which the description is updated (dft_summary_state.json remembers the last state)."""
-    tid = str(args.dft_ticket or '').strip()
+    targets = dft_targets()                                                     # {ticket: [projects]} from the column DFT Ticket of the BOM sheet
     want_page = dft_enabled()                                                   # the DFT spec dashboard page + its group in the Summary
-    if not BOM_DATA or not (tid or want_page):
+    if not BOM_DATA or not (targets or want_page):
         return None
     mode = args.dft_ticket_write.strip().lower()
     nm = lambda p: p.rsplit('/', 1)[-1]
@@ -9410,7 +9416,6 @@ def dft_summary():
             state = {}
     except Exception:
         state = {}
-    rep = state.setdefault(tid or '_none', {})
 
     def log_items(x, offs):
         """The same changes as log_lines, as data (for the DFT spec dashboard): [{tid, turl, relnum, rev, date, kind updated|added|removed, file, old, new}], newest first."""
@@ -9495,7 +9500,7 @@ def dft_summary():
             dft_rel_rec.append([nm(p), rs(r), fu])
         top = [pend] if pend else []
         body = '\n'.join(top + lines[:12])
-        rows.append({'key': f'{pn}|{x["m"]}', 'hier': x['hier'], 'ip': x['m'], 'recept': _mod_field(x['m'], 'receptionist').replace('|', '/').replace('\n', ' '),
+        rows.append({'key': f'{pn}|{x["m"]}', 'proj': pn, 'hier': x['hier'], 'ip': x['m'], 'recept': _mod_field(x['m'], 'receptionist').replace('|', '/').replace('\n', ' '),
                      'hasdft': bool(x.get('dft') or relf), 'removed': removed, 'pending': bool(pend), 'recent': recent, 'changed': recent or removed or bool(pend), 'hasrel': bool(offs),
                      'top_list': top, 'lines_all': lines,                        # the page text is cut to fewer lines when the ticket gets too long (build_block)
                      'dsig': body, 'jsig': body,                                 # only releases (official or with an issued ticket) decide what is rewritten / reported
@@ -9505,7 +9510,7 @@ def dft_summary():
                      'dftrel': '\n'.join(dft_rel) or '-',                         # DFT spec revision(s) of the latest official release (Redmine table column)
                      'points': body or '-', 'jpoints': body or '-',
                      # the same facts as data, for the DFT spec dashboard page
-                     'rec': {'hier': x['hier'], 'ip': x['m'], 'recept': _mod_field(x['m'], 'receptionist'), 'team': ', '.join(mod_team.get(x['m'], [])) if mod_team else '',
+                     'rec': {'proj': pn, 'hier': x['hier'], 'ip': x['m'], 'recept': _mod_field(x['m'], 'receptionist'), 'team': ', '.join(mod_team.get(x['m'], [])) if mod_team else '',
                              'state': 'Taken out' if removed else ('Not released yet' if pend else ('Changed in last release' if recent else 'No change recorded')),
                              'relrev': offs[-1]['rev'] if offs else None, 'url': x['url'],
                              'rel': ({'id': offs[-1]['id'], 'url': offs[-1]['url'], 'status': offs[-1]['status'], 'relnum': offs[-1].get('relnum', '')} if offs else None),
@@ -9532,50 +9537,85 @@ def dft_summary():
                 make_row(pn, x, offs, False)
             elif gone or offs:                                                  # no DFTSPEC file now: removed in a release (red), or taken out with an issued ticket (amber), or taken out WITHOUT any release ticket:
                 make_row(pn, x, offs, gone)                                     # the row stays as the last official release has it (nothing is reported); make_row skips IPs whose releases never had a DFT spec
-    rows.sort(key=lambda r: (r['hier'], r['ip']))
-    n_rm = sum(1 for r in rows if r['removed'])
-    n_pend = sum(1 for r in rows if r['pending'])
-    n_ch = sum(1 for r in rows if r['recent'] and not r['removed'] and not r['pending'])
-    n_rel = sum(1 for r in rows if r['hasrel'])
-    n_dft = sum(1 for r in rows if r['hasdft'])
+    rows.sort(key=lambda r: (r['hier'], r['ip'], r['proj']))
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
-    def build_block(nl):
-        """The description block with at most `nl` Change Points lines per IP."""
-        for r in rows:
+
+    def counts(rs_):
+        return {'ips': sum(1 for r in rs_ if r['hasdft']), 'rel': sum(1 for r in rs_ if r['hasrel']), 'pending': sum(1 for r in rs_ if r['pending']),
+                'recent': sum(1 for r in rs_ if r['recent'] and not r['removed'] and not r['pending']), 'removed': sum(1 for r in rs_ if r['removed'])}
+
+    def build_block(rs_, nl, multi, title):
+        """The description block of one ticket (rows rs_) with at most `nl` Change Points lines per IP; multi = a Project column."""
+        c = counts(rs_)
+        for r in rs_:
             r['points'] = r['jpoints'] = '\n'.join(r['top_list'] + r['lines_all'][:nl]) or '-'
         cut = '' if nl >= 12 else f' To keep the ticket small only the newest {nl} change line{"s" if nl != 1 else ""} of each IP {"are" if nl != 1 else "is"} listed.'
-        return (DFT_BEGIN + '\n\n' + f'h2. DFT spec summary\n\n_Updated by the script on {stamp}: {n_dft} IPs list a DFTSPEC file in their IP BOM, {n_rel} of them with an official release ticket; '
-                f'{n_pend} changed with a release ticket issued but not closed yet (amber rows); {n_ch} changed in their last official release (blue rows); {n_rm} had it taken out in an official release (red rows)._\n\n'
+        return (DFT_BEGIN + '\n\n' + f'h2. DFT spec summary{title}\n\n_Updated by the script on {stamp}: {c["ips"]} IPs list a DFTSPEC file in their IP BOM, {c["rel"]} of them with an official release ticket; '
+                f'{c["pending"]} changed with a release ticket issued but not closed yet (amber rows); {c["recent"]} changed in their last official release (blue rows); {c["removed"]} had it taken out in an official release (red rows)._\n\n'
                 '_BOM Revision (released) is the revision of the IP BOM in its last official release ticket (Closed / Approved&Closed); "-" when the IP has no official release. '
                 'How to read Change Points: "r40027 -> r41500" means the revision of the DFT spec file listed in the IP BOM changed from r40027 to r41500. Each line starts with the official release '
                 '(Closed / Approved&Closed IP release ticket) that contains the change, newest first. Amber lines are changes not released yet: they appear only when an IP release ticket is issued '
-                'for them. A DFT spec change with no IP release ticket is not shown here and does not update this ticket.' + cut + '_\n\n' + _dft_table(rows) + '\n\n' + DFT_END)         # blank lines around the table and the markers: Textile ends a table only at a blank line
-    nlines = 12
-    block = build_block(nlines)
-    while len(block) > 60000 and nlines > 1:                                  # a Redmine description is a text column (64 KB in MySQL): fewer change lines per IP until it fits
-        nlines = {12: 6, 6: 3}.get(nlines, 1)
-        block = build_block(nlines)
-    if nlines < 12:
-        print(f'--> NOTE: the DFT summary is long ({len(block)} characters): only the newest {nlines} change line(s) per IP are listed')
-    try:
-        os.makedirs(STAGE, exist_ok=True)
-        with open(os.path.join(STAGE, 'DFT_Summary.textile.txt'), 'w', encoding='utf-8') as fh:
-            fh.write(block)
-    except OSError:
-        pass
-    print(f'### DFT spec summary: {n_dft} IPs with a DFTSPEC file ({n_rel} with an official release ticket), {n_pend} not released yet with a ticket issued, {n_ch} changed in their last official release, {n_rm} taken out in an official release ###')
-    stats = {'ips': n_dft, 'pending': n_pend, 'recent': n_ch, 'removed': n_rm}
+                'for them. A DFT spec change with no IP release ticket is not shown here and does not update this ticket.' + cut + '_\n\n' + _dft_table(rs_, multi) + '\n\n' + DFT_END)         # blank lines around the table and the markers: Textile ends a table only at a blank line
+
+    def fit_block(rs_, multi, title):
+        nl = 12
+        b = build_block(rs_, nl, multi, title)
+        while len(b) > 60000 and nl > 1:                                       # a Redmine description is a text column (64 KB in MySQL): fewer change lines per IP until it fits
+            nl = {12: 6, 6: 3}.get(nl, 1)
+            b = build_block(rs_, nl, multi, title)
+        if nl < 12:
+            print(f'--> NOTE: the DFT summary{title} is long ({len(b)} characters): only the newest {nl} change line(s) per IP are listed')
+        return b
+
+    def preview(name, block):
+        try:
+            os.makedirs(STAGE, exist_ok=True)
+            with open(os.path.join(STAGE, name), 'w', encoding='utf-8') as fh:
+                fh.write(block)
+        except OSError:
+            pass
+
+    allc = counts(rows)
+    preview('DFT_Summary.textile.txt', fit_block(rows, len({r['proj'] for r in rows}) > 1, ''))      # every project (preview only)
+    print(f'### DFT spec summary: {allc["ips"]} IPs with a DFTSPEC file ({allc["rel"]} with an official release ticket), {allc["pending"]} not released yet with a ticket issued, '
+          f'{allc["recent"]} changed in their last official release, {allc["removed"]} taken out in an official release ###')
+    stats = {'ips': allc['ips'], 'pending': allc['pending'], 'recent': allc['recent'], 'removed': allc['removed'], 'proj': {}}
+    tick_of = {pn: t for t, ps in targets.items() for pn in ps}
+    for d in BOM_DATA:                                                          # one line per project in the Summary group DFTSPEC
+        pn = d['p']['name']
+        c = counts([r for r in rows if r['proj'] == pn])
+        stats['proj'][pn] = dict(c, ticket=tick_of.get(pn, ''))
     if want_page:
         try:
-            dft_write_page([r['rec'] for r in rows], stats)                    # the DFT spec dashboard page (DFT_Summary.html)
+            dft_write_page([r['rec'] for r in rows], stats, targets)            # the DFT spec dashboard page (DFT_Summary.html)
             stats['page'] = True
         except Exception as e:
             print(f'--> WARNING: DFT spec dashboard page failed ({e}); the Summary has no DFT spec group')
-    if not tid:
+    if not targets:
         return stats
-    if mode != 'yes':
-        print(f'### --dft_ticket_write {mode}: nothing written in Redmine (preview: output/DFT_Summary.textile.txt) ###')
-        return stats
+    mode = args.dft_ticket_write.strip().lower()
+    for tid, projs in targets.items():                                          # one Redmine ticket per DFT Ticket of the BOM sheet, with the IPs of its project(s) only
+        sub = [r for r in rows if r['proj'] in projs]
+        multi = len(projs) > 1
+        title = ' - ' + ', '.join(projs) if len(BOM_DATA) > 1 else ''
+        block = fit_block(sub, multi, title)
+        preview(f'DFT_Summary_{tid}.textile.txt', block)
+        if mode != 'yes':
+            print(f'### --dft_ticket_write {mode}: nothing written in Redmine for #{tid} ({", ".join(projs)}; preview: {outdir}/DFT_Summary_{tid}.textile.txt) ###')
+            continue
+        _dft_write_ticket(tid, sub, block, multi, state, stamp, counts(sub)['ips'])
+    try:
+        with open(DFT_STATE_FILE + '.tmp', 'w') as fh:
+            json.dump(state, fh, separators=(',', ':'))
+        os.replace(DFT_STATE_FILE + '.tmp', DFT_STATE_FILE)
+    except OSError as e:
+        print(f'--> WARNING: cannot save {DFT_STATE_FILE} ({e}): the journal note may be repeated in the next run')
+    return stats
+
+
+def _dft_write_ticket(tid, rows, block, multi, state, stamp, n_dft):
+    """Rewrite the block of the description of DFT summary ticket #tid (only when an IP release ticket is involved) and add the journal note. state[tid] = what was written."""
+    rep = state.setdefault(tid, {})
     try:
         issue = redmine.issue.get(int(tid))
         old_desc = str(issue.description or '')
@@ -9591,7 +9631,7 @@ def dft_summary():
         # a DFT spec change with NO release ticket, a new IP, or an IP BOM revision change does not rewrite it (its BOM Revision link is refreshed at the next such change)
         rhash = {r['key']: md(r['dsig']) for r in official}
         rdesc = {r['key']: md(r['dsig'] + '|' + r['relrev'] + '|' + r['dftrel']) for r in listed}      # the released DFT spec revision is part of what the description shows
-        dsig = md('table-format-13\n' + '\n'.join(f'{k}={v}' for k, v in sorted(rdesc.items())))
+        dsig = md(('table-format-13p' if multi else 'table-format-13') + '\n' + '\n'.join(f'{k}={v}' for k, v in sorted(rdesc.items())))
         rewrote, what = False, ''
         if DFT_BEGIN not in old_desc or DFT_END not in old_desc or rep.get('_desc') != dsig:
             redmine.issue.update(int(tid), description=new_desc)
@@ -9615,39 +9655,59 @@ def dft_summary():
         if newly:
             nrm = sum(1 for r in newly if r['removed'])
             note = (f'h3. DFTSPEC changed, with an IP release ticket ({len(newly)} IP{"s" if len(newly) != 1 else ""}'
-                    + (f', {nrm} with the DFTSPEC taken out' if nrm else '') + f', {stamp})\n\n' + _dft_table(newly))
+                    + (f', {nrm} with the DFTSPEC taken out' if nrm else '') + f', {stamp})\n\n' + _dft_table(newly, multi))
             redmine.issue.update(int(tid), notes=note)
             print(f'### DFT spec summary: journal note added to #{tid} for {len(newly)} IPs ###')
         elif rewrote:                                                    # the description changed without a DFT spec change to report: say what changed in the journal
             redmine.issue.update(int(tid), notes=f'DFT spec summary updated ({stamp}): {what}')
             print(f'### DFT spec summary: short journal note added to #{tid} ###')
-        try:
-            with open(DFT_STATE_FILE + '.tmp', 'w') as fh:
-                json.dump(state, fh, separators=(',', ':'))
-            os.replace(DFT_STATE_FILE + '.tmp', DFT_STATE_FILE)
-        except OSError as e:
-            print(f'--> WARNING: cannot save {DFT_STATE_FILE} ({e}): the journal note may be repeated in the next run')
     except Exception as e:
         print(f'--> WARNING: cannot update the DFT summary ticket #{tid}: {e}')
-    return stats
+
+
+_DFT_TARGETS = None
+
+
+def dft_targets():
+    """{Redmine ticket: [project names]} of the DFT spec summary tickets: the column DFT Ticket of the --bom_sum sheet (one per project row; an empty cell = no ticket
+    for that project; several rows may share a ticket). --dft_ticket (deprecated) is used for EVERY project only while no row of the sheet has a DFT Ticket."""
+    global _DFT_TARGETS
+    if _DFT_TARGETS is not None:
+        return _DFT_TARGETS
+    out = {}
+    for d in BOM_DATA:
+        t = str(d['p'].get('dft_ticket') or '').strip()
+        if t:
+            out.setdefault(t, []).append(d['p']['name'])
+    old = str(args.dft_ticket or '').strip().lstrip('#')
+    if old:
+        if out:
+            print(f'--> WARNING: --dft_ticket {old} is ignored: the BOM sheet has a DFT Ticket column (one ticket per project). Remove --dft_ticket from the command line')
+        elif old.isdigit():
+            print(f'--> NOTE: --dft_ticket is deprecated: put {old} in the column DFT Ticket of the --bom_sum sheet (one ticket per project row). Used for every project this time')
+            out[old] = [d['p']['name'] for d in BOM_DATA]
+    _DFT_TARGETS = out
+    return out
 
 
 def dft_enabled():
-    """--dft_sum: yes = the DFT spec dashboard page and its group in the Summary; no = off; auto (default) = on when --dft_ticket is given."""
+    """--dft_sum: yes = the DFT spec dashboard page and its group in the Summary; no = off; auto (default) = on when a project of the BOM sheet has a DFT Ticket."""
     v = str(args.dft_sum or 'auto').strip().lower()
-    return True if v in ('yes', 'y', 'true', '1') else (False if v in ('no', 'n', 'false', '0') else bool(str(args.dft_ticket or '').strip()))
+    return True if v in ('yes', 'y', 'true', '1') else (False if v in ('no', 'n', 'false', '0') else bool(dft_targets()) if BOM_DATA else False)
+
 
 
 DFT_PAGE = 'DFT_Summary.html'      # written to output/, linked from the Summary (group DFTSPEC)
 
-def dft_write_page(recs, stats):
+def dft_write_page(recs, stats, targets=None):
     """output/DFT_Summary.html: the DFT spec summary as a dashboard page: a scrolling table (like the Redmine table) with the multi-select column filters of the other dashboard tables,
     search, copy / CSV / Excel / print buttons and column chooser, and amCharts (status donut, status per hierarchy, DFT spec changes per month). recs = [dict per IP]."""
     def lk(u, t):
         return '<a href="%s" target="_blank">%s</a>' % (html_escape(u, quote=True), html_escape(str(t)))
     STATE_CLS = {'Changed in last release': 'ok', 'Not released yet': 'warn', 'Taken out': 'bad', 'No change recorded': 'plain'}
     has_team = any(r.get('team') for r in recs)
-    heads = ['Hierarchy', 'IP', 'Receptionist'] + (['Function team'] if has_team else []) + ['Status', 'BOM revision (released)', 'DFT spec revision (released)', 'Release ticket', 'DFT spec file (now)', 'Last change', 'Changes', 'Change points']
+    multi = len(BOM_DATA) > 1                              # several projects in the BOM sheet: a first column Project (filter, and #proj=<name> from the Summary)
+    heads = (['Project'] if multi else []) + ['Hierarchy', 'IP', 'Receptionist'] + (['Function team'] if has_team else []) + ['Status', 'BOM revision (released)', 'DFT spec revision (released)', 'Release ticket', 'DFT spec file (now)', 'Last change', 'Changes', 'Change points']
     body = ''
     months = {}                                             # YYYY-MM -> DFT spec changes of official releases (chart)
     chart_rows = {}
@@ -9678,7 +9738,7 @@ def dft_write_page(recs, stats):
                     'added': '<b>%s</b> added to the IP BOM' % html_escape(c['file']), 'removed': '<b>%s</b> taken out of the IP BOM' % html_escape(c['file'])}[c['kind']]
             meta_ = ', '.join(filter(None, [html_escape('v' + c['relnum']) if c['relnum'] else '', rl(c.get('bu'), 'r%s' % c['rev']), html_escape(c['date'])]))      # release number, the revision of the IP BOM (link), date
             cp.append('<b>Release</b> %s (%s): %s' % (tk, meta_, what))
-        cells = [html_escape(r['hier']), html_escape(r['ip']), html_escape(r['recept'] or '-')] + ([html_escape(r['team'] or '-')] if has_team else []) + [
+        cells = ([html_escape(r.get('proj') or '-')] if multi else []) + [html_escape(r['hier']), html_escape(r['ip']), html_escape(r['recept'] or '-')] + ([html_escape(r['team'] or '-')] if has_team else []) + [
             '<span class="bd bd-%s">%s</span>' % (STATE_CLS[r['state']], html_escape(r['state'])), rv,
             '<br>'.join((html_escape(f[0]) + ' ' + (lk(f[2], f[1]) if f[2] else html_escape(f[1]))) for f in r.get('files_rel', [])) or '-',
             rt, files, html_escape(last or '-'), str(len(ch)),
@@ -9833,7 +9893,10 @@ function initCharts(){
   var s3=c3.series.push(am5xy.ColumnSeries.new(r3,{name:'DFT spec changes',xAxis:x3,yAxis:y3,valueYField:'n',categoryXField:'m',fill:col(0x2563eb),stroke:col(0x2563eb)}));
   s3.columns.template.setAll({tooltipText:'{categoryX}: {valueY} change(s)',cornerRadiusTL:3,cornerRadiusTR:3});s3.data.setAll(CH.months);
 }
+function hashProj(){var m=/proj=([^&]+)/.exec(location.hash),hs=document.querySelectorAll('#dft thead tr:first-child th'),i=-1;if(!m||!DT)return;
+  for(var k=0;k<hs.length;k++)if(hs[k].textContent.trim()==='Project')i=k;if(i<0)return;SEL[i]={v:{},n:0};SEL[i].v[decodeURIComponent(m[1])]=1;msApply(i)}
 if(window.jQuery&&jQuery.fn&&jQuery.fn.dataTable)initTable();
+hashProj();window.addEventListener('hashchange',hashProj);
 if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('load',initCharts);
 """.replace('__CH__', json.dumps(CH).replace('</', '<\\/'))
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>DFT spec summary</title>'
@@ -9851,7 +9914,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<button type="button" id="fclr">Clear all filters</button></span></div>'
             '<div class="header-card"><h1>DFT spec summary</h1><div class="meta">Generated ' + datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) +
             ' &mdash; every IP whose IP BOM lists a DFTSPEC file. Changes are recorded from the IP release tickets: official releases (Closed / Approved&amp;Closed) and releases issued but not closed yet.'
-            + (' Summary ticket: ' + lk('%s/issues/%s' % (base_redmine_url, str(args.dft_ticket).strip()), '#' + str(args.dft_ticket).strip()) if str(args.dft_ticket or '').strip() else '') + '</div>' + cards + '</div>'
+            + ((' Summary ticket' + ('s' if len(targets) > 1 else '') + ': ' + '; '.join(lk('%s/issues/%s' % (base_redmine_url, t), '#' + t) + (' (' + html_escape(', '.join(ps)) + ')' if multi else '') for t, ps in targets.items())) if targets else '') + '</div>' + cards + '</div>'
             '<div class="charts"><div class="chart-card"><h3>Status of the IPs <small>(click a slice to filter)</small></h3><div class="chart" id="pie"></div></div>'
             '<div class="chart-card"><h3>Status per hierarchy</h3><div class="chart" id="bar"></div></div>'
             '<div class="chart-card"><h3>DFT spec changes per month (official releases)</h3><div class="chart" id="mon"></div></div></div>'
@@ -9914,11 +9977,23 @@ def bom_finish():
                                  'Assignee': '-', 'Open': n_bad, 'Close': len(d['ipdet']) - n_bad, 'OverDueDate': 0}
         issue_group_dict.setdefault(sheet, []).append(entry)
     if dft_stats and dft_stats.get('page'):                 # a separate group "DFTSPEC" in the Summary, linking to the DFT spec dashboard (Open = IPs with a change not released yet)
-        entry = f'{safe}_DFTSPEC'
-        issue_sum_dict[entry] = {'ID': '-',
-                                 'Subject': f'<a href="{outdir}/{DFT_PAGE}" class="ticket-link">DFT_Spec_Summary ({dft_stats["ips"]} IPs with a DFTSPEC file)</a>',
-                                 'Assignee': '-', 'Open': dft_stats['pending'], 'Close': max(0, dft_stats['ips'] - dft_stats['pending']), 'OverDueDate': 0}
-        issue_group_dict.setdefault('DFTSPEC', []).append(entry)
+        tk = lambda t: f' &middot; <a href="{base_redmine_url}/issues/{t}" target="_blank" class="ticket-link">#{t}</a>' if t else ''
+        if len(BOM_DATA) > 1:                               # one line per project of the BOM sheet: the page filtered to it (#proj=) + its DFT Ticket
+            for i, d in enumerate(BOM_DATA):
+                pn = d['p']['name']
+                c = dft_stats['proj'].get(pn) or {'ips': 0, 'pending': 0, 'ticket': ''}
+                entry = f'{safe}_DFTSPEC_{i}'
+                issue_sum_dict[entry] = {'ID': '-',
+                                         'Subject': f'<a href="{outdir}/{DFT_PAGE}#proj={requests.utils.quote(pn, safe="")}" class="ticket-link">DFT_Spec_Summary - {html_escape(pn)} ({c["ips"]} IPs with a DFTSPEC file)</a>{tk(c.get("ticket"))}',
+                                         'Assignee': '-', 'Open': c['pending'], 'Close': max(0, c['ips'] - c['pending']), 'OverDueDate': 0}
+                issue_group_dict.setdefault('DFTSPEC', []).append(entry)
+        else:
+            entry = f'{safe}_DFTSPEC'
+            t1 = next(iter((dft_stats.get('proj') or {}).values()), {}).get('ticket', '')
+            issue_sum_dict[entry] = {'ID': '-',
+                                     'Subject': f'<a href="{outdir}/{DFT_PAGE}" class="ticket-link">DFT_Spec_Summary ({dft_stats["ips"]} IPs with a DFTSPEC file)</a>{tk(t1)}',
+                                     'Assignee': '-', 'Open': dft_stats['pending'], 'Close': max(0, dft_stats['ips'] - dft_stats['pending']), 'OverDueDate': 0}
+            issue_group_dict.setdefault('DFTSPEC', []).append(entry)
         print(f'### DFTSPEC group added to the Summary (link to {outdir}/{DFT_PAGE}) ###')
     print(f'### BOM sheet {sheet}: {len(BOM_DATA)} project entr{"y" if len(BOM_DATA) == 1 else "ies"} added to the Summary ###')
 
