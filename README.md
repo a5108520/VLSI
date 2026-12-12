@@ -1229,7 +1229,13 @@ and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the whee
 `tools/build_windows.py` (`--no-windows` to skip): `dist/SoCBuilder-Setup-<version>.exe` (+ `.sha256`, Inno Setup, per-user, a
 fixed AppId so a newer Setup updates in place) and `dist/SoCBuilder-<version>-portable.zip`, built in
 `%TEMP%\socbuilder-build-windows` from python-build-standalone (checksum-verified), the socrtl wheel with `[api,vhdl,equiv]` and the GHDL
-`win_amd64` wheel (the build fails if libghdl does not load); needs internet on the build machine only.
+`win_amd64` wheel (the build fails if libghdl does not load); needs internet on the build machine only. It also runs
+`tools/build_linux.py` (`--no-linux` to skip): `dist/SoCBuilder-<version>-linux-x86_64.tar` (+ `.sha256`), see
+[Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi).
+
+Build output is never committed (`.gitignore`): `dist/` (releases and the download caches `dist/server/`,
+`dist/linux-cache/`), `build/`, `*.egg-info/`, `__pycache__/`, `.pytest_cache/`, `.socrtl/`, databases. Publish releases by copying
+the files from `dist/` (GitHub refuses files over 100 MB in git).
 
 ## Tests
 

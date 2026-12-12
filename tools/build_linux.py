@@ -379,7 +379,8 @@ Bundled packages: see qt-packages.txt.
 
 
 def build(out_dir: Path, version: str) -> Path:
-    pack = SD.find_runtime() or SD.build_runtime(ROOT / "dist" / "server" / SD.PACK_NAME, say=say)
+    cached = ROOT / "dist" / "server" / SD.PACK_NAME          # built once by tools/release.py, reused
+    pack = cached if cached.is_file() else SD.build_runtime(cached, say=say)
     rid = SD.runtime_id(pack)
     cid = SD.code_id()
     wheels = pyside_wheels()

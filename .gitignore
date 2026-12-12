@@ -1,13 +1,20 @@
-__pycache__/
-*.pyc
-.venv/
-.pytest_cache/
-.socrtl/
-.tools/
-gui/node_modules/
-gui/dist/
+# build output and caches (tools/release.py, gui/build.sh, setuptools, pytest): never committed
+/build/
+/dist/
+/server/
 *.egg-info/
-build/
-dist/
-dist/
-server/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# local state
+/.socrtl/
+/.tools/
+*.db
+*.db-wal
+*.db-shm
+
+# GUI sources' dependencies and test output
+node_modules/
+gui/test-results/
+gui/e2e-shots/
