@@ -37,8 +37,21 @@ def _prepare_env(offscreen: bool) -> None:
     os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
     if sys.platform.startswith("linux"):
         os.environ.setdefault("QT_XCB_GL_INTEGRATION", "none")
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")    # X11 (ETX, VNC, ssh -X, LSF): the bundled libraries are for it
+        # no OpenGL: Qt Quick (the web view is a QQuickWidget) must draw in software too, or it asks for a GL / RHI
+        # context and the window stays empty ("QRhiGles2: Failed to create context")
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
+        os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.gl=false;qt.rhi.*=false")
+        _utf8_locale()
     if offscreen:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+
+def _utf8_locale() -> None:
+    """Qt needs a UTF-8 locale; under LSF / ETX it is often "C" (Qt then warns and switches to C.UTF-8 itself)."""
+    cur = os.environ.get("LC_ALL") or os.environ.get("LC_CTYPE") or os.environ.get("LANG") or ""
+    if "utf" not in cur.lower().replace("-", ""):
+        os.environ["LC_ALL"] = "C.UTF-8"
 
 
 def _icon_path() -> Path | None:
@@ -69,6 +82,12 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    if os.environ.get("QT_QUICK_BACKEND") == "software":
+        try:
+            from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
+            QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
+        except ImportError:
+            pass
     app = QApplication([sys.argv[0], *(["--no-sandbox"] if os.environ.get("QTWEBENGINE_DISABLE_SANDBOX") else [])])
     app.setApplicationName("SoC Builder")
     app.setOrganizationName("SoC Builder")

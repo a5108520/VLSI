@@ -659,24 +659,78 @@ def _side(a: bytes | None, b: bytes | None) -> tuple[str, str, int]:
 
 
 _CSS = """
-body{font:14px/1.45 system-ui,Segoe UI,sans-serif;margin:24px;color:#1d2330}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px;border-bottom:1px solid #d8dde6;padding-bottom:4px}
-.muted{color:#5d6675}.tag{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;margin-right:4px}
-.soc{background:#e3f1e6;color:#1f6b33;border:1px solid #a9d3b4}.out{background:#fdeedd;color:#8a4b08;border:1px solid #f0c48f}
-table.sum{border-collapse:collapse}table.sum td,table.sum th{padding:3px 10px;border-bottom:1px solid #eceff4;text-align:left}
-.file{margin:18px 0 26px}.file h3{font:600 15px ui-monospace,Consolas,monospace;margin:0 0 6px}
-.seg{margin:10px 0 4px;padding:6px 10px;border-left:4px solid #9aa3b2;background:#f6f7f9}
-.seg.socbuilder{border-color:#3d9a57}.seg.outside{border-color:#e08a2c}
-table.d{border-collapse:collapse;width:100%;font:12px/1.4 ui-monospace,Consolas,monospace;table-layout:fixed}
-table.d td{padding:0 6px;vertical-align:top;white-space:pre-wrap;word-break:break-all}
-col.nc{width:52px}table.d td.n{color:#8a93a3;text-align:right;user-select:none;background:#fafbfc}
-td.del{background:#fde8e8}td.add{background:#e4f6e7}td.none{background:#f3f4f6}tr.hunk td{background:#eef2fa;color:#4a5a7a}
-b.k{color:#2f4bb0;font-weight:600}i.c{color:#6b7a5b}
+:root{--fg:#1d2330;--mut:#5d6675;--line:#e3e7ee;--bg:#f4f6f9;--pan:#fff;--acc:#2f4bb0;--add:#e4f6e7;--del:#fde8e8;
+--addt:#1f6b33;--delt:#b42318}
+*{box-sizing:border-box}
+body{font:14px/1.5 system-ui,"Segoe UI",sans-serif;margin:0;color:var(--fg);background:var(--bg)}
+.wrap{max-width:1360px;margin:0 auto;padding:0 24px}
+code,.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+a{color:var(--acc)}
+.muted{color:var(--mut)}.small{font-size:12px}
+/* top bar */
+.bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 1px 3px rgba(20,30,50,.06)}
+.bar .row{display:flex;align-items:center;gap:6px;min-height:44px;flex-wrap:wrap}
+.bar .brand{font-weight:600;margin-right:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}
+nav.toc{display:flex;gap:2px;flex-wrap:wrap}
+nav.toc a{padding:5px 10px;border-radius:6px;text-decoration:none;color:var(--fg)}nav.toc a:hover{background:var(--bg)}
+.bar .act{margin-left:auto;display:flex;gap:4px}
+.seg-btn{display:inline-flex;border:1px solid #cdd3dd;border-radius:6px;overflow:hidden}
+button{font:inherit;font-size:13px;cursor:pointer;border:1px solid #cdd3dd;background:#fff;border-radius:6px;padding:3px 10px}
+button:hover{background:var(--bg)}
+.seg-btn button{border:0;border-radius:0}.seg-btn button+button{border-left:1px solid #cdd3dd}
+body:not(.unified) #b-side,body.unified #b-uni{background:var(--acc);color:#fff}
+.chips{padding:0 0 8px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+/* header */
+header.top{padding:22px 0 6px}
+h1{font-size:24px;margin:0 0 2px}
+.meta span+span:before{content:"\\00b7";margin:0 8px;color:#a3abb8}
+/* panels */
+section.panel{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:4px 20px 18px;margin:16px 0}
+h2{font-size:17px;margin:14px 0 10px;scroll-margin-top:96px}
+h2 .count{font-weight:400;color:var(--mut);font-size:14px;margin-left:6px}
+.note{color:var(--mut);font-size:12.5px;margin:-4px 0 10px}
+/* tags */
+.tag{display:inline-block;border-radius:10px;padding:0 8px;font-size:12px;line-height:19px;margin:1px 4px 1px 0;border:1px solid;white-space:nowrap}
+.soc{background:#e3f1e6;color:var(--addt);border-color:#a9d3b4}.out{background:#fdeedd;color:#8a4b08;border-color:#f0c48f}
+.tag.ecr{background:#e8eefc;color:var(--acc);border-color:#b9c8ef;text-decoration:none;font-weight:600}
+.st{display:inline-block;font-size:11.5px;padding:0 7px;border-radius:4px;background:var(--bg);color:var(--mut);border:1px solid var(--line)}
+.plus{color:var(--addt);font-weight:600}.minus{color:var(--delt);font-weight:600}
+/* cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin:16px 0}
+.card{background:#fff;border:1px solid var(--line);border-left:4px solid #9aa3b2;border-radius:8px;padding:10px 14px}
+.card b{display:block;font-size:24px;line-height:1.2}.card .lbl{font-weight:500}
+.card.warn{border-left-color:#e08a2c}.card.bad{border-left-color:#d64545}.card.good{border-left-color:#3d9a57}
+.basis{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:13px}
+.basis p{margin:0 0 6px}.legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:12.5px}
+/* tables */
+table.log,table.sum{border-collapse:collapse;width:100%;font-size:13px}
+table.log th,table.log td,table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+table.log th,table.sum th{background:#f7f8fa;font-weight:600;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}
+table.log tbody tr:hover,table.sum tbody tr:hover{background:#fafbfd}
+td.nw{white-space:nowrap}td.num{white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.rev td.what{text-decoration:line-through;color:#888}.noref{color:var(--delt);font-weight:600}
+a.fl,span.fl{font-family:ui-monospace,Consolas,monospace;font-size:12px;display:block;white-space:nowrap}span.fl{color:#888}
+/* files and diffs */
+.file{border:1px solid var(--line);border-radius:8px;margin:18px 0;overflow:hidden;scroll-margin-top:96px}
+.fh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f7f8fa;border-bottom:1px solid var(--line);padding:8px 12px}
+.fh h3{font:600 14px ui-monospace,Consolas,monospace;margin:0}.fh .top-link{margin-left:auto;font-size:12px}
+.fnote{padding:6px 12px;font-size:12.5px;color:var(--mut);border-bottom:1px solid var(--line)}
+.seg{padding:7px 12px;border-left:4px solid #9aa3b2;background:#fbfbfc;border-bottom:1px solid var(--line);font-size:13px}
+.seg.socbuilder{border-left-color:#3d9a57}.seg.outside{border-left-color:#e08a2c}
+.seg .sm{color:var(--mut);font-size:12px;margin-top:2px}
+table.d{border-collapse:collapse;width:100%;font:12px/1.5 ui-monospace,Consolas,monospace;table-layout:fixed}
+table.d td{padding:0 8px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
+col.nc{width:50px}table.d td.n{color:#9aa2b0;text-align:right;user-select:none;background:#fafbfc;padding:0 6px}
+table.side td:nth-child(3){border-left:1px solid var(--line)}
+td.del{background:var(--del)}td.add{background:var(--add)}td.none{background:#f6f7f9}
+tr.hunk td{background:#eef2fa;color:#4a5a7a;padding:2px 8px}
+.chg+.chg{border-top:2px solid var(--line)}
+b.k{color:var(--acc);font-weight:600}i.c{color:#6b7a5b}
 .uni{display:none}body.unified .uni{display:table}body.unified .side{display:none}
-.bar{position:sticky;top:0;background:#fff;padding:6px 0;border-bottom:1px solid #eceff4;z-index:2}
-button{font:inherit;padding:2px 10px}
-.tag.ecr{background:#e8eefc;color:#2f4bb0;border-color:#b9c8ef;text-decoration:none;font-weight:600}
-@media print{.bar{display:none}.file{page-break-before:always}body{margin:8mm}td.del,td.add{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+details{margin:6px 0}summary{cursor:pointer}details ul{margin:6px 0 10px;columns:2;column-gap:32px}
+@media (max-width:900px){details ul{columns:1}}
+@media print{.bar{display:none}body{background:#fff}.wrap{max-width:none;padding:0}section.panel{border:0;padding:0}
+.file{page-break-inside:auto}td.del,td.add,.card{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 """
 
 
@@ -736,20 +790,11 @@ _JS = """
 """
 
 _CSS2 = """
-.cards{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
-.card{border:1px solid #d8dde6;border-radius:8px;padding:8px 14px;min-width:120px;background:#fafbfc}
-.card b{display:block;font-size:20px}.card.warn{border-color:#f0c48f;background:#fff8ef}.card.bad{border-color:#f1b0b0;background:#fff4f4}
-.card.good{border-color:#a9d3b4;background:#f3faf5}
-nav.toc a{margin-right:12px}.chips{margin-top:4px}.chip{cursor:pointer;border:1px solid #b9c8ef;background:#fff;color:#2f4bb0;
-border-radius:10px;padding:0 8px;font-size:12px;margin:0 3px 3px 0}.chip.on{background:#2f4bb0;color:#fff}
-.chip.none{border-color:#f1b0b0;color:#b00}.chip.none.on{background:#b00;color:#fff}
+.chip{cursor:pointer;border:1px solid #b9c8ef;background:#fff;color:var(--acc);border-radius:12px;padding:1px 10px;font-size:12px}
+.chip.on{background:var(--acc);color:#fff}.chip.none{border-color:#f1b0b0;color:#b00}.chip.none.on{background:#b00;color:#fff}
 .chip.out{border-color:#f0c48f;color:#8a4b08}.chip.out.on{background:#8a4b08;color:#fff}
-#only{color:#2f4bb0;font-weight:600;margin-left:8px}.hid{display:none!important}
-table.log{border-collapse:collapse;width:100%;font-size:13px}table.log th,table.log td{border-bottom:1px solid #eceff4;
-padding:4px 8px;text-align:left;vertical-align:top}table.log th{background:#f4f6f9;position:sticky;top:64px}
-tr.rev td.what{text-decoration:line-through;color:#888}.noref{color:#b00;font-weight:600}.small{font-size:12px}
-a.fl{font-family:ui-monospace,Consolas,monospace;font-size:12px}span.fl{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#777}
-@media print{nav.toc,.chips{display:none}}
+#only{color:var(--acc);font-weight:600;margin-left:8px;font-size:12.5px}.hid{display:none!important}
+table.log th{position:sticky;top:var(--bar,84px);z-index:1}
 """
 
 
@@ -777,7 +822,7 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
                 else f"<span class='tag ecr'>{e(label(k))}</span>")
 
     def files_html(files: list[str]) -> str:
-        return "<br>".join(f"<a class='fl' href='#{anchor[f]}'>{e(f)}</a>" if f in anchor
+        return "".join(f"<a class='fl' href='#{anchor[f]}'>{e(f)}</a>" if f in anchor
                            else f"<span class='fl' title='no diff in this report (not changed since the compared build, "
                                 f"or changed back)'>{e(f)}</span>" for f in files)
 
@@ -805,24 +850,28 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
         sections.append(("notes", "Notes"))
     chip_cls = {_NONE: " none", _OUT: " out"}
     chip_txt = {_NONE: "no ECR", _OUT: "outside SoC Builder"}
-    h = [f"<!doctype html><html><head><meta charset='utf-8'><title>{e(title or 'Change report')}</title>"
-         f"<style>{_CSS}{_CSS2}</style></head><body>",
-         "<div class='bar'><nav class='toc'>" + "".join(f"<a href='#{k}'>{t}</a>" for k, t in sections)
-         + "<button onclick=\"document.body.classList.remove('unified')\">side by side</button> "
-           "<button onclick=\"document.body.classList.add('unified')\">unified</button> "
-           "<button onclick='window.print()'>print / PDF</button></nav>"
-         + (("<div class='chips'><span class='muted small'>ECR filter:</span> "
+    name = title or "Change report"
+    h = [f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+         f"<title>{e(name)}</title><style>{_CSS}{_CSS2}</style></head><body>",
+         f"<div class='bar'><div class='wrap'><div class='row'><span class='brand' title='{e(name)}'>{e(name)}</span>"
+         "<nav class='toc'>" + "".join(f"<a href='#{k}'>{t}</a>" for k, t in sections) + "</nav>"
+         "<span class='act'><span class='seg-btn'>"
+         "<button id='b-side' onclick=\"document.body.classList.remove('unified')\">side by side</button>"
+         "<button id='b-uni' onclick=\"document.body.classList.add('unified')\">unified</button></span>"
+         "<button onclick='window.print()'>print / PDF</button></span></div>"
+         + (("<div class='chips'><span class='muted small'>ECR filter</span> "
              + "".join(f"<button class='chip{chip_cls.get(k, '')}' data-f='{e(k)}' title='show only the changes of {e(k)} "
                        f"(click several to combine)'>{e(chip_txt.get(k) or label(k))}</button>" for k in keys)
              + "<button class='chip' id='chip-all' title='show every change'>all</button><span id='only'></span></div>")
             if keys else "")
-         + "</div>",
-         f"<h1 id='summary'>{e(title or 'Change report')}</h1>",
-         f"<div class='muted'>SoC Builder {e(socrtl.__version__)} &middot; {e(local_time(review.created))} &middot; "
-         f"{e(review.project.as_posix())}</div>"]
+         + "</div></div><main class='wrap'>",
+         f"<header class='top'><h1 id='summary'>{e(name)}</h1>",
+         f"<div class='muted meta'><span>SoC Builder {e(socrtl.__version__)}</span><span>{e(local_time(review.created))}"
+         f"</span><span class='mono'>{e(review.project.as_posix())}</span></div></header>"]
     if review.ref:
         h.append(f"<p><b>Only the changes of:</b> {e(review.ref)}</p>")
-    cards = [("", s["files"], "file(s) changed", f"+{s['added_lines']} &minus;{s['removed_lines']} lines"),
+    cards = [("", s["files"], "file(s) changed", f"<span class='plus'>+{s['added_lines']}</span> "
+              f"<span class='minus'>&minus;{s['removed_lines']}</span> lines"),
              ("", c.get("change_sets", 0), "change set(s) applied", f"{c.get('reverted', 0)} reverted"),
              ("", c.get("refs", 0), "ECR(s)", "")]
     if c.get("without_ref"):
@@ -834,123 +883,141 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
         n = sum(es[k] for k in ("EQUIVALENT", "NOT PROVEN", "INTERFACE CHANGED", "NOT CHECKED"))
         cards.append(("good" if es["EQUIVALENT"] == n else "warn", f"{es['EQUIVALENT']}/{n}", "module(s) equivalent",
                       f"{es['NOT PROVEN']} not proven, {es['INTERFACE CHANGED']} interface changed"))
-    h.append("<div class='cards'>" + "".join(f"<div class='card {k}'><b>{v}</b>{t}"
+    h.append("<div class='cards'>" + "".join(f"<div class='card {k}'><b>{v}</b><span class='lbl'>{t}</span>"
                                              + (f"<div class='muted small'>{sub}</div>" if sub else "") + "</div>"
                                              for k, v, t, sub in cards) + "</div>")
-    h.append(f"<p>Diffs: from snapshot <code>{e(review.baseline['snapshot_id'])}</code> "
+    h.append(f"<div class='basis'><p>Diffs: from snapshot <code>{e(review.baseline['snapshot_id'])}</code> "
              f"({e(str(review.baseline.get('why')))}, built {e(local_time(review.baseline['created_at']))}) to the files on "
              "disk now. The change log lists every change set applied through SoC Builder in this project (also older "
-             "and reverted ones).</p>"
-             "<p class='muted small'><span class='tag soc'>by SoC Builder</span> an applied change set, validated by "
-             "recompiling the design (or applied with a recorded override), with its ECR. <span class='tag out'>outside "
-             "SoC Builder</span> another editor, a script or a new delivery: not validated by SoC Builder, no ECR known.</p>")
+             "and reverted ones).</p><div class='legend'>"
+             "<span><span class='tag soc'>by SoC Builder</span> an applied change set with its ECR, validated by "
+             "recompiling the design (or applied with a recorded override)</span><span><span class='tag out'>outside "
+             "SoC Builder</span> another editor, a script or a new delivery: not validated, no ECR known</span></div></div>")
 
     # ---- by ECR: the record's summary per request + the files with a diff in this report
-    h.append("<h2 id='by-ecr'>By ECR</h2>")
+    h.append("<section class='panel'><h2 id='by-ecr'>By ECR</h2>")
     reasons: dict[str, list[str]] = {}
     for r in rec["rows"]:
         if not r["refs"] and r["reason"]:
             reasons.setdefault(NO_REF, [])
             if r["reason"] not in reasons[NO_REF]:
                 reasons[NO_REF].append(r["reason"])
+    def table(cols: list[tuple[str, str]], rows: list[tuple[str, list[str]]], cls: str = "log") -> str:
+        """A table without the columns that are empty in every row; cols: (header, td class), rows: (tr attrs, cells)."""
+        keep = [i for i in range(len(cols)) if any(r[1][i].strip() for r in rows)]
+        th = "".join(f"<th>{cols[i][0]}</th>" for i in keep)
+        td = [f"<td class='{c}'>" if c else "<td>" for _h, c in cols]
+        body = "".join(f"<tr{attrs}>" + "".join(f"{td[i]}{cells[i]}</td>" for i in keep) + "</tr>" for attrs, cells in rows)
+        return f"<table class='{cls}'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
+
     if rec["by_ref"] or outside_files:
-        h.append("<table class='log'><tr><th>ECR</th><th>Change sets</th><th>Files</th><th>By</th><th>First</th>"
-                 "<th>Last</th><th>Reason (no ECR)</th></tr>")
+        rows = []
         for g in rec["by_ref"]:
             k = _NONE if g["ref"] == NO_REF else g["ref"]
-            h.append(f"<tr data-k='{_dk([k])}'><td>{ref_html(g['ref'])}</td><td>{g['applied']} applied"
-                     + (f", {g['reverted']} reverted" if g["reverted"] else "")
-                     + f"</td><td>{files_html(g['files'])}</td><td>{e(', '.join(g['by']))}</td>"
-                       f"<td>{e(local(g['first']))}</td><td>{e(local(g['last']))}</td>"
-                       f"<td>{e('; '.join(reasons.get(g['ref'], [])))}</td></tr>")
+            rows.append((f" data-k='{_dk([k])}'", [
+                ref_html(g["ref"]), f"{g['applied']} applied" + (f", {g['reverted']} reverted" if g["reverted"] else ""),
+                files_html(g["files"]), e(", ".join(g["by"])), e(local(g["first"])), e(local(g["last"])),
+                e("; ".join(reasons.get(g["ref"], [])))]))
         if outside_files:
-            h.append(f"<tr data-k='{_OUT}'><td>{ref_html(_OUT)}</td><td>-</td><td>{files_html(outside_files)}</td>"
-                     "<td colspan='4' class='muted'>edits made outside SoC Builder: no change set, no ECR</td></tr>")
-        h.append("</table>")
+            rows.append((f" data-k='{_OUT}'", [ref_html(_OUT), "<span class='muted'>no change set</span>",
+                                               files_html(outside_files), "", "", "", ""]))
+        h.append(table([("ECR", "nw"), ("Change sets", "nw"), ("Files", ""), ("By", ""), ("First", "num"),
+                        ("Last", "num"), ("Reason (no ECR)", "")], rows))
     else:
         h.append("<p class='muted'>No change was applied through SoC Builder" + (f" for {e(review.ref)}" if review.ref else "")
                  + ".</p>")
+    h.append("</section>")
 
     # ---- change log: every change set (why / who / when), then the edits made outside SoC Builder
-    h.append("<h2 id='log'>Change log</h2><p class='muted small'>Oldest first. A struck-through change was reverted. "
-             "File names link to their diff below (grey: no diff in this report).</p>")
+    n_log = len(rec["rows"]) + len(outside_files)
+    h.append(f"<section class='panel'><h2 id='log'>Change log<span class='count'>{n_log}</span></h2><p class='note'>"
+             "Oldest first. A struck-through change was reverted. File names link to their diff below (grey: no diff in "
+             "this report).</p>")
     if rec["rows"] or outside_files:
-        h.append("<table class='log'><tr><th>When</th><th>ECR</th><th>Change</th><th>Reason</th><th>By</th>"
-                 "<th>Validated</th><th>Files</th><th>Change set</th></tr>")
+        rows = []
         for r in rec["rows"]:
             rv = r["state"] == "reverted"
             extra = (f"<div class='muted small'>reverted {e(local(r['reverted_at']))}</div>" if rv else "")
             am = (f"<div class='muted small'>ECR amended by {e(r['amended'].get('by') or '?')}</div>" if r["amended"] else "")
             rc = f"<div class='muted small'>recipe {e(r['recipe'])}" + (f", step {r['step']}" if r.get("step") else "") \
                 + "</div>" if r["recipe"] else ""
-            h.append(f"<tr data-k='{_dk(_keys(r['refs']))}'{' class=rev' if rv else ''}><td>{e(local(r['applied_at']))}{extra}</td>"
-                     f"<td>{' '.join(ref_html(k) for k in r['refs'] or [NO_REF])}{am}</td>"
-                     f"<td class='what'>{e(r['summary'])}{rc}</td><td>{e(r['reason'])}</td><td>{e(r['by'])}</td>"
-                     f"<td>{'yes' if r['validated'] else '<span class=noref>override</span>: ' + e(r['override'])}</td>"
-                     f"<td>{files_html(r['files'])}</td><td><code class='small'>{e(r['change_set'])}</code></td></tr>")
+            rows.append((f" data-k='{_dk(_keys(r['refs']))}'" + (" class='rev'" if rv else ""), [
+                e(local(r["applied_at"])) + extra, " ".join(ref_html(k) for k in r["refs"] or [NO_REF]) + am,
+                e(r["summary"]) + rc, e(r["reason"]), e(r["by"]),
+                "<span class='plus'>yes</span>" if r["validated"] else "<span class=noref>override</span>: " + e(r["override"]),
+                files_html(r["files"]), f"<code class='small'>{e(r['change_set'])}</code>"]))
         for f in outside_files:
-            h.append(f"<tr data-k='{_OUT}'><td class='muted'>since the compared build</td><td>{ref_html(_OUT)}</td>"
-                     "<td class='what'>edited outside SoC Builder (not validated)</td><td></td><td></td><td>no</td>"
-                     f"<td>{files_html([f])}</td><td></td></tr>")
-        h.append("</table>")
+            rows.append((f" data-k='{_OUT}'", ["<span class='muted'>since the compared build</span>", ref_html(_OUT),
+                                               "edited outside SoC Builder", "", "", "<span class='minus'>no</span>",
+                                               files_html([f]), ""]))
+        h.append(table([("When", "num"), ("ECR", "nw"), ("Change", "what"), ("Reason", ""), ("By", "nw"),
+                        ("Validated", "nw"), ("Files", ""), ("Change set", "nw")], rows))
     else:
         h.append("<p class='muted'>No change set.</p>")
+    h.append("</section>")
 
     # ---- files and their diffs
-    h.append("<h2 id='files'>Files &amp; diffs</h2>")
+    h.append(f"<section class='panel'><h2 id='files'>Files &amp; diffs<span class='count'>{len(d['files'])}</span></h2>")
     if not d["files"]:
         h.append("<p>No file differs from the snapshot.</p>")
     else:
-        h.append("<table class='sum'><tr><th>File</th><th>Status</th><th>Lines</th><th>Changes</th></tr>")
+        rows = []
         for i, (f, fc) in enumerate(zip(d["files"], review.files, strict=True)):
             fk = [k for seg in fc.segments for k in _keys(seg.refs, seg.by != "socbuilder")]
-            tags = "".join(ref_html(k) for k in dict.fromkeys(fk))
-            h.append(f"<tr data-k='{_dk(fk)}'><td><a href='#f{i}'><code>{e(f['path'])}</code></a></td><td>{e(f['status'])}</td>"
-                     f"<td>+{f['added']} &minus;{f['removed']}</td><td>{tags}</td></tr>")
-        h.append("</table>")
+            rows.append((f" data-k='{_dk(fk)}'", [
+                f"<a href='#f{i}'><code>{e(f['path'])}</code></a>", f"<span class='st'>{e(f['status'])}</span>",
+                f"<span class='plus'>+{f['added']}</span> <span class='minus'>&minus;{f['removed']}</span>",
+                "".join(ref_html(k) for k in dict.fromkeys(fk))]))
+        h.append(table([("File", ""), ("Status", "nw"), ("Lines", "num"), ("Changes", "")], rows, "sum"))
     for i, fc in enumerate(review.files):
         add, rem = fc.counts()
-        h.append(f"<div class='file' id='f{i}'><h3>{e(fc.rel)}</h3><div class='muted'>{e(fc.status)}, +{add} &minus;{rem}"
-                 + ("" if fc.before_known else " &middot; no earlier copy: the whole current text is shown") + "</div>")
+        h.append(f"<div class='file' id='f{i}'><div class='fh'><h3>{e(fc.rel)}</h3><span class='st'>{e(fc.status)}</span>"
+                 f"<span class='small'><span class='plus'>+{add}</span> <span class='minus'>&minus;{rem}</span></span>"
+                 "<a class='top-link' href='#files'>&uarr; files</a></div>"
+                 + ("" if fc.before_known else "<div class='fnote'>No earlier copy: the whole current text is shown.</div>"))
         for seg in fc.segments:
             cls = "soc" if seg.by == "socbuilder" else "out"
+            meta = ([f"changes/{e(seg.change_set)}", "validated" if seg.validated else "override, not validated"]
+                    + ([e(local_time(seg.when))] if seg.when else [])) if seg.by == "socbuilder" else []
             h.append(f"<div class='chg' data-k='{_dk(_keys(seg.refs, seg.by != 'socbuilder'))}'>"
                      f"<div class='seg {seg.by}'><span class='tag {cls}'>"
                      f"{'by SoC Builder' if seg.by == 'socbuilder' else 'outside SoC Builder'}</span>"
                      + (_ecr_html(review, seg) if seg.by == "socbuilder" else "") + f"{e(seg.what)}"
-                     + (f" <span class='muted'>&middot; changes/{e(seg.change_set)} &middot; "
-                        f"{'validated' if seg.validated else 'override, not validated'}"
-                        + (f" &middot; {e(local_time(seg.when))}" if seg.when else "") + "</span>"
-                        if seg.by == "socbuilder" else "")
+                     + (f"<div class='sm'>{' &middot; '.join(meta)}</div>" if meta else "")
                      + "</div>")
             side, uni, _n = _side(seg.before if seg.before_known else None, seg.after)
             h.append("<table class='d side'><colgroup><col class='nc'><col><col class='nc'><col></colgroup>"
                      f"{side}</table><table class='d uni'><colgroup><col class='nc'><col class='nc'><col></colgroup>"
                      f"{uni}</table></div>")
         h.append("</div>")
+    h.append("</section>")
     if review.structure:
-        h.append("<h2 id='structure'>Design structure: baseline build &rarr; last build</h2><p class='muted'>From the "
-                 "compiled designs (edits made after the last build are not in it yet).</p>")
+        h.append("<section class='panel'><h2 id='structure'>Design structure: baseline build &rarr; last build</h2>"
+                 "<p class='note'>From the compiled designs (edits made after the last build are not in it yet).</p>")
         for key, items in review.structure.items():
             if items:
-                h.append(f"<details open><summary><b>{e(key.replace('_', ' '))}</b> ({len(items)})</summary><ul>"
+                h.append(f"<details open><summary><b>{e(key.replace('_', ' '))}</b> <span class='muted'>({len(items)})"
+                         "</span></summary><ul>"
                          + "".join(f"<li><code>{e(x)}</code></li>" for x in items[:300])
                          + (f"<li>... {len(items) - 300} more (report.yaml)</li>" if len(items) > 300 else "")
                          + "</ul></details>")
+        h.append("</section>")
     if eq:
         cls = {"EQUIVALENT": "soc", "NOT PROVEN": "out", "INTERFACE CHANGED": "out", "NOT CHECKED": "out"}
-        h.append(f"<h2 id='equiv'>Equivalence of the changed modules</h2><p class='muted'>Scope {e(eq['scope'])}: each "
-                 "changed module compared before / now on its own, its sub-instances as black boxes (Yosys equiv_make / "
-                 f"equiv_induct). Details and logs: <code>{e(eq['folder'])}</code></p><table class='sum'><tr><th>Module"
-                 "</th><th>Result</th><th>Why / what differs</th></tr>")
+        h.append(f"<section class='panel'><h2 id='equiv'>Equivalence of the changed modules</h2><p class='note'>Scope "
+                 f"{e(eq['scope'])}: each changed module compared before / now on its own, its sub-instances as black boxes "
+                 f"(Yosys equiv_make / equiv_induct). Details and logs: <code>{e(eq['folder'])}</code></p>")
+        rows = []
         for m in eq["modules"]:
             what = "; ".join([m["reason"]] * bool(m["reason"]) + m["differences"][:8])
-            h.append(f"<tr><td><code>{e(m['module'])}</code>" + (f" <span class='muted'>{e(str(m['params']))}</span>"
-                     if m["params"] else "") + f"</td><td><span class='tag {cls.get(m['verdict'], 'out')}'>"
-                     f"{e(m['verdict'])}</span></td><td>{e(what)}</td></tr>")
-        h.append("</table>")
+            rows.append(("", [f"<code>{e(m['module'])}</code>" + (f" <span class='muted'>{e(str(m['params']))}</span>"
+                                                                  if m["params"] else ""),
+                              f"<span class='tag {cls.get(m['verdict'], 'out')}'>{e(m['verdict'])}</span>", e(what)]))
+        h.append(table([("Module", ""), ("Result", "nw"), ("Why / what differs", "")], rows, "sum") + "</section>")
     if review.notes:
-        h.append("<h2 id='notes'>Notes</h2><ul>" + "".join(f"<li>{e(n)}</li>" for n in review.notes) + "</ul>")
+        h.append("<section class='panel'><h2 id='notes'>Notes</h2><ul>" + "".join(f"<li>{e(n)}</li>" for n in review.notes)
+                 + "</ul></section>")
+    h.append("</main>")
     h.append(f"<script>{_JS}</script></body></html>")
     return "\n".join(h)
 

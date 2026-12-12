@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "socrtl"
-version = "2026.12.17"  # calendar version YYYY.MM.DD (e.g. 2026.12.04 is written 2026.12.4: pip normalises the leading zero)
+version = "2026.12.18"  # calendar version YYYY.MM.DD (e.g. 2026.12.04 is written 2026.12.4: pip normalises the leading zero)
 description = "HDLBOX / socrtl - compiler-backed RTL design query and safe-edit platform"
 requires-python = ">=3.12"
 dependencies = [

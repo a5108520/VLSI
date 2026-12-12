@@ -1058,6 +1058,11 @@ def _long_options() -> set[str]:
     return out
 
 
+def _commands() -> set[str]:
+    """The top-level command names (``doctor``, ``compile``, ...)."""
+    return set(getattr(typer.main.get_command(app), "commands", {}) or {})
+
+
 def verdi_argv(argv: list[str]) -> list[str]:
     """Verdi-style command lines, as EDA tools are started::
 
@@ -1066,20 +1071,29 @@ def verdi_argv(argv: list[str]) -> list[str]:
         socbuilder -version / -help                    ->  --version / --help
 
     A single-dash word becomes ``--word`` only when some command has that option (``-o DIR``, ``-t TITLE`` stay as they
-    are); ``-opt=value`` too. Nothing after ``--`` is touched."""
+    are); ``-opt=value`` too. Nothing after ``--`` is touched. After a command (``doctor --gui``) ``-gui`` is that
+    command's own option, not the window switch."""
     if not argv:
         return argv
     known = None
     out: list[str] = []
     gui = False
+    cmds: set[str] | None = None
+    command = False                                   # a command word was seen: -gui belongs to it
     for i, a in enumerate(argv):
         if a == "--":
             out += argv[i:]
             break
         low = a.lower()
         if low in ("-gui", "--gui"):
-            gui = True
+            if command:
+                out.append("--gui")
+            else:
+                gui = True
             continue
+        if not command and not a.startswith("-"):
+            cmds = _commands() if cmds is None else cmds
+            command = a in cmds and a != "app"
         if low in ("-batch", "--batch"):
             continue
         if len(a) > 2 and a[0] == "-" and a[1] != "-" and a[1].isalpha():

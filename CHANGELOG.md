@@ -3,6 +3,25 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.18
+
+**Linux window fixed: "undefined symbol: gbm_bo_get_fd_for_plane".** Qt WebEngine 6.9 needs libgbm from Mesa 21.1 or
+newer; the bundled one (Debian 10, Mesa 18.3) was older and, loaded first, hid RHEL 8's own. libgbm now comes from
+AlmaLinux 8 (Mesa 23.1, rebuilt from RHEL 8: glibc 2.28). The Linux build now checks every symbol the Qt window imports
+against the bundled library that must define it and refuses to build when one is missing (no more surprises at start).
+The window uses the X11 platform plugin (ETX, VNC, ssh -X, LSF); the Wayland plugins are not loaded.
+
+**Linux window no longer empty without OpenGL.** On ETX / VNC / LSF there is no GL: the web view (a Qt Quick widget)
+asked for a GL context and logged "QRhiGles2: Failed to create context". Qt Quick now draws in software
+(`QT_QUICK_BACKEND=software`); a non-UTF-8 locale ("C") is switched to C.UTF-8 for the window (no more locale warnings).
+
+**Linux install check fixed.** `install.sh` ended with "No such option: --no-compile": the Verdi-style `-gui` switch
+also caught `doctor --gui`. After a command, `-gui` / `--gui` is now that command's own option.
+
+**Neater change report.** report.html: centred page, a toolbar with the sections, side-by-side / unified switch and
+print; summary cards with a coloured edge; one panel per section; tables without empty columns; each file's diff in a box
+with its path, status and coloured +/- lines; code lines wrap at word boundaries; a compact legend.
+
 ## 2026.12.17
 
 **Install guide for PC and Linux; nothing generated in git.** README > Install: PC (Setup / portable), Linux

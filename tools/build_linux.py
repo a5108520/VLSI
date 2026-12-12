@@ -28,6 +28,7 @@ import hashlib
 import io
 import lzma
 import os
+import xml.etree.ElementTree as ET
 import re
 import struct
 import subprocess
@@ -58,10 +59,15 @@ SYSTEM = {"ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libdl.so.2", "libpt
           "libutil.so.1", "libcrypt.so.1", "libnsl.so.1", "libanl.so.1", "libgcc_s.so.1", "libstdc++.so.6",
           "libnss_files.so.2", "libnss_dns.so.2"}
 EXTRA_PACKAGES = ["fonts-dejavu-core"]
+# libraries whose Debian 10 / 11 build is too old for what Qt calls: taken from AlmaLinux 8 (rebuilt from RHEL 8, so built
+# for glibc 2.28). libgbm: Qt WebEngine 6.9 calls gbm_bo_get_fd_for_plane (Mesa >= 21.1; Debian 10 has Mesa 18.3).
+ALMA8 = ["https://repo.almalinux.org/almalinux/8/AppStream/x86_64/os", "https://repo.almalinux.org/almalinux/8/BaseOS/x86_64/os"]
+PIN = {"libgbm.so.1": "mesa-libgbm"}
+RPM_LIBDIR = re.compile(r"^\.?/?(?:usr/)?lib64/([^/]+\.so[.\d]*)$")
 # the Qt parts the window loads (the closure of these inside the wheels gives the rest)
 ROOTS = re.compile(r"/Qt/lib/libQt6(Core|Gui|Widgets|Network|OpenGL|WebEngineCore|WebEngineWidgets|WebChannel|Positioning|Qml|"
-                   r"QmlModels|Quick|QuickWidgets|PrintSupport|DBus|XcbQpa|Svg)\.so|/plugins/(platforms|xcbglintegrations|tls|"
-                   r"imageformats|iconengines|platforminputcontexts)/|QtWebEngineProcess$|PySide6/Qt(Core|Gui|Widgets|Network|"
+                   r"QmlModels|Quick|QuickWidgets|PrintSupport|DBus|XcbQpa|Svg)\.so|/plugins/platforms/libq(xcb|offscreen)\.so|"
+                   r"/plugins/(xcbglintegrations|tls|imageformats|iconengines|platforminputcontexts)/|QtWebEngineProcess$|PySide6/Qt(Core|Gui|Widgets|Network|"
                    r"WebEngineCore|WebEngineWidgets|WebChannel|PrintSupport)\.abi3\.so|libpyside6\.abi3|libshiboken6")
 LIBDIR = re.compile(r"^\.?/?(?:usr/)?lib/x86_64-linux-gnu/(.+)$")
 
@@ -95,6 +101,127 @@ def elf_needed(data: bytes) -> list[str] | None:
 
 def glibc_need(data: bytes) -> tuple[int, int]:
     return max([(2, int(m)) for m in re.findall(rb"GLIBC_2\.(\d+)", data)], default=(2, 0))
+
+
+def elf_symbols(d):
+    """(needed, undefined {name: verfile|None} strong only, defined set) of an ELF64 LE shared object."""
+    if d[:4] != b"\x7fELF" or d[4] != 2: return None
+    shoff = struct.unpack_from("<Q", d, 0x28)[0]; es, n = struct.unpack_from("<HH", d, 0x3A)
+    secs = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i*es) for i in range(n)]
+    def cstr(off):
+        return d[off:d.index(b"\0", off)].decode()
+    dynsym = next((s for s in secs if s[1] == 11), None)
+    if not dynsym: return [], {}, set()
+    stro = secs[dynsym[6]][4]
+    versym = next((s for s in secs if s[1] == 0x6fffffff), None)
+    verneed = next((s for s in secs if s[1] == 0x6ffffffe), None)
+    vfile = {}
+    if verneed:
+        vstr = secs[verneed[6]][4]; off = verneed[4]
+        while True:
+            _v, cnt, file_, aux, nxt = struct.unpack_from("<HHIII", d, off)
+            a = off + aux
+            for _ in range(cnt):
+                _h, _f, other, name, anext = struct.unpack_from("<IHHII", d, a)
+                vfile[other] = cstr(vstr + file_)
+                if not anext: break
+                a += anext
+            if not nxt: break
+            off += nxt
+    und, dfn = {}, set()
+    count = dynsym[5] // 24
+    for i in range(1, count):
+        st_name, st_info, _o, shndx, _v, _s = struct.unpack_from("<IBBHQQ", d, dynsym[4] + i*24)
+        name = cstr(stro + st_name)
+        if not name: continue
+        bind = st_info >> 4
+        if shndx == 0:
+            if bind == 1:
+                vi = struct.unpack_from("<H", d, versym[4] + i*2)[0] & 0x7fff if versym else 1
+                und[name] = vfile.get(vi)
+        else:
+            dfn.add(name)
+    return und, dfn
+
+
+def missing_symbols(files: dict[str, bytes]) -> list[str]:
+    """Every strong symbol a file imports that the library it is bound to (or, unversioned, any of these files) does not
+    define - what makes the loader fail with "undefined symbol" (glibc / libstdc++ / libgcc and Python's own excluded)."""
+    info = {k: r for k, d in files.items() if (r := elf_symbols(d))}
+    by_soname: dict[str, set[str]] = {}
+    for k, (_u, dfn) in info.items():
+        by_soname.setdefault(k.rsplit("/", 1)[-1], set()).update(dfn)
+    every = set().union(*(v[1] for v in info.values())) if info else set()
+
+    def exports(soname: str) -> set[str]:
+        return set().union(*[v for n, v in by_soname.items() if n.startswith(soname)] or [set()])
+
+    out = []
+    for k, (und, _d) in sorted(info.items()):
+        for sym, vfile in sorted(und.items()):
+            if vfile in SYSTEM or sym.startswith(("Py", "_Py")):
+                continue
+            if (vfile is None and sym in every) or (vfile is not None and sym in exports(vfile)):
+                continue
+            out.append(f"{k.rsplit('/', 1)[-1]} needs {sym}" + (f" from {vfile}" if vfile else ""))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------- rpm (AlmaLinux 8)
+def _hdr(d, off):
+    assert d[off:off+3] == b"\x8e\xad\xe8", "bad rpm header"
+    n, size = struct.unpack_from(">II", d, off + 8)
+    idx = off + 16; store = idx + 16 * n
+    tags = {}
+    for i in range(n):
+        tag, typ, o, cnt = struct.unpack_from(">IIII", d, idx + 16 * i)
+        if typ == 6:  # STRING
+            tags[tag] = d[store + o: d.index(b"\0", store + o)].decode()
+    return tags, store + size
+def rpm_files(data: bytes) -> dict[str, tuple[str, bytes | str]]:
+    """{path: ("file", bytes) | ("link", target)} of an rpm (newc cpio payload, xz / zstd / gzip)."""
+    assert data[:4] == b"\xed\xab\xee\xdb", "not an rpm"
+    _sig, end = _hdr(data, 96)
+    end = (end + 7) & ~7
+    tags, end = _hdr(data, end)
+    comp = tags.get(1125, "gzip")
+    payload = data[end:]
+    if comp == "xz" or payload[:6] == b"\xfd7zXZ\x00": raw = lzma.decompress(payload)
+    elif comp == "gzip": raw = gzip.decompress(payload)
+    elif comp == "zstd":
+        import zstandard; raw = zstandard.ZstdDecompressor().decompressobj().decompress(payload)
+    else: raise ValueError(comp)
+    out, p = {}, 0
+    while True:
+        h = raw[p:p+110]; assert h[:6] in (b"070701", b"070702"), "bad cpio"
+        f = [int(h[6+8*i:14+8*i], 16) for i in range(13)]
+        mode, fsize, nsize = f[1], f[6], f[11]
+        name = raw[p+110:p+110+nsize-1].decode(); p = (p + 110 + nsize + 3) & ~3
+        body = raw[p:p+fsize]; p = (p + fsize + 3) & ~3
+        if name == "TRAILER!!!": break
+        name = name.lstrip("./")
+        if (mode & 0o170000) == 0o120000: out[name] = ("link", body.decode())
+        elif (mode & 0o170000) == 0o100000: out[name] = ("file", body)
+    return out
+def primary(base: str, fetch=None) -> dict[str, dict]:
+    """name -> {href, sha256, ver} (newest x86_64 / noarch) from a yum repo."""
+    fetch = fetch or globals()["fetch"]
+    md = ET.fromstring(fetch(f"{base}/repodata/repomd.xml"))
+    ns = {"r": "http://linux.duke.edu/metadata/repo"}
+    href = next(d.find("r:location", ns).get("href") for d in md.findall("r:data", ns) if d.get("type") == "primary")
+    raw = fetch(f"{base}/{href}")
+    raw = gzip.decompress(raw) if href.endswith(".gz") else (lzma.decompress(raw) if href.endswith(".xz") else raw)
+    c = "{http://linux.duke.edu/metadata/common}"
+    out = {}
+    for pk in ET.fromstring(raw).iter(c + "package"):
+        arch = pk.findtext(c + "arch")
+        if arch not in ("x86_64", "noarch"): continue
+        name = pk.findtext(c + "name"); v = pk.find(c + "version")
+        t = int(pk.find(c + "time").get("build"))
+        if name in out and out[name]["time"] >= t: continue
+        out[name] = {"href": pk.find(c + "location").get("href"), "sha256": pk.findtext(c + "checksum"),
+                     "ver": f"{v.get('ver')}-{v.get('rel')}", "time": t}
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------- downloads
@@ -174,6 +301,17 @@ def deb_libs(deb: bytes) -> dict[str, tuple[str, bytes | str]]:
     return out
 
 
+_ALMA: dict[str, dict] = {}
+
+
+def alma_index() -> dict[str, dict]:
+    if not _ALMA:
+        for base in reversed(ALMA8):                  # AppStream wins over BaseOS
+            for name, info in primary(base).items():
+                _ALMA[name] = {**info, "base": base}
+    return _ALMA
+
+
 def deb_fonts(deb: bytes) -> dict[str, bytes]:
     comp, data = SD._deb_data(deb)
     with tarfile.open(fileobj=io.BytesIO(data), mode=f"r:{comp}") as tf:
@@ -239,6 +377,24 @@ def qt_libraries(wheels: list[Path]) -> tuple[dict[str, tuple[str, bytes | str]]
             s = want.pop()
             if s in provided or s in SYSTEM:
                 continue
+            if s in PIN:
+                pkg = PIN[s]
+                alma = alma_index()
+                if pkg not in alma:
+                    raise SystemExit(f"{s}: AlmaLinux 8 has no package {pkg}")
+                info = alma[pkg]
+                used.append(f"alma8:{pkg}={info['ver']}")
+                for path, item in rpm_files(fetch(f"{info['base']}/{info['href']}", info["sha256"])).items():
+                    m = RPM_LIBDIR.match(path)
+                    if not m or m.group(1) in libs:
+                        continue
+                    libs[m.group(1)] = item
+                    provided.add(m.group(1))
+                    if item[0] == "file":
+                        need(item[1], f"alma8:{pkg}:{m.group(1)}")
+                if s not in provided:
+                    raise SystemExit(f"alma8:{pkg} did not provide {s}")
+                continue
             hit = next(((dn, pk, pick(ct[s])) for dn, pk, ct in dists if s in ct and pick(ct[s])), None)
             if hit is None:
                 raise SystemExit(f"no Debian 10 / 11 package ships {s} (needed by the Qt window)")
@@ -257,6 +413,10 @@ def qt_libraries(wheels: list[Path]) -> tuple[dict[str, tuple[str, bytes | str]]
                     need(item[1], f"{pkg}:{rel}")
             if s not in provided:
                 raise SystemExit(f"{pkg} did not provide {s}")
+    gaps = missing_symbols({**{k: inside[k] for k in seen_wheel},
+                            **{rel: item[1] for rel, item in libs.items() if item[0] == "file" and "/" not in rel}})
+    if gaps:
+        raise SystemExit("the Qt window would not load on RHEL 8 (a bundled library is too old):\n  " + "\n  ".join(gaps[:40]))
     fonts: dict[str, bytes] = {}
     for pkg in EXTRA_PACKAGES:
         dname, pkgs, _ct = dists[0]

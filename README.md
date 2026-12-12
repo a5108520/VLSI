@@ -919,12 +919,18 @@ bs -os RHEL8 -M 64000 /folder/you/choose/bin/socbuilder -gui -project /proj/soc/
 * **The window** (`socrtl/apps/qtwindow.py`) is its own process on the system's C library, with the bundled Qt 6
   (PySide6) and every library it needs; the server and the compiles keep their own runtime (VHDL keeps working on RHEL 8).
   Closing the window stops SoC Builder. Links to tickets (Jira, Redmine) open in the system browser; downloads and
-  *print / PDF* ask where to save. No GPU is assumed (software rendering), so remote displays work.
+  *print / PDF* ask where to save. No GPU or OpenGL is assumed (Chromium and
+  Qt Quick both draw in software: `QT_QUICK_BACKEND=software`), so remote displays work; a "C" locale is switched to
+  C.UTF-8 for the window.
 * **What is inside** the install: Python 3.12, the dependencies, GHDL (VHDL), Qt 6.9 with Qt WebEngine, and every
   library the window loads except glibc / libstdc++ (X11, xcb, xkbcommon, NSS, fontconfig, freetype, glib, dbus, EGL /
   GL, gbm, ALSA, krb5, ...) plus the DejaVu fonts - taken from Debian 10, which is built on glibc 2.28 like RHEL 8, and
-  each one checked to need glibc 2.28 or older (`qt-packages.txt` lists them). The list is computed from the Qt
-  libraries' own dependencies when the release is built (`tools/build_linux.py`), not written by hand.
+  each one checked to need glibc 2.28 or older (`qt-packages.txt` lists them). `libgbm` comes from AlmaLinux 8
+  (Mesa 23) instead, because Qt WebEngine needs `gbm_bo_get_fd_for_plane`, which Debian 10's Mesa 18 lacks. The list is
+  computed from the Qt libraries' own dependencies when the release is built (`tools/build_linux.py`), not written by
+  hand, and the build stops if any bundled library needs a symbol (function) that no library in the bundle or the
+  system's glibc / libstdc++ provides - the check that catches errors like `undefined symbol: gbm_bo_get_fd_for_plane`.
+  Only the X11 (xcb) display plugin is shipped; Wayland sessions use it through XWayland.
 * **RHEL 8 for the window**: the window needs glibc 2.28 (RHEL 8 or newer); everything without a window (`-batch`,
   `compile`, `check`, ...) also runs on RHEL 7. In LSF use `bs -os RHEL8 ... socbuilder -gui` - with `-os "RHEL7 RHEL8"`
   the job may land on a RHEL 7 host, where `-gui` stops (exit code 6) and says to use `-os RHEL8`.
@@ -1068,8 +1074,10 @@ or `socbuilder ecr --write`.
                                    and reverted ones, struck through): when, ECR, what, reason, who, validated, files
                     Files & diffs  each changed file, side-by-side / unified, each change labelled with its ECR
                     Design structure, Equivalence, Notes
-                  a sticky bar links the sections and has the ECR filter: click one or more ECR chips (no ECR, outside
-                  SoC Builder) to show only their rows and diffs; report.html?ecr=ECR0001 opens it filtered
+                  a sticky bar links the sections, switches side-by-side / unified, prints, and has the ECR filter:
+                  click one or more ECR chips (no ECR, outside SoC Builder) to show only their rows and diffs;
+                  report.html?ecr=ECR0001 opens it filtered. Each section is a panel; tables leave out columns that
+                  are empty in every row; each file's diff is a box with its path, status and +/- lines
   changes.patch   unified diff baseline -> now (git apply); '#' comment lines say where each change came from
   before/ after/  only the changed files: vimdiff before/FILE after/FILE, git diff --no-index before after
   change-log.csv  the change log for spreadsheets

@@ -29,6 +29,11 @@ def test_verdi_style_command_lines():
     assert verdi_argv(["search", "-nosuchoption"]) == ["search", "-nosuchoption"]
     assert verdi_argv(["search", "--", "-project"]) == ["search", "--", "-project"]
     assert verdi_argv([]) == []
+    # after a command, -gui is that command's option (the installer runs "doctor --gui --no-compile")
+    assert verdi_argv(["doctor", "--gui", "--no-compile"]) == ["doctor", "--gui", "--no-compile"]
+    assert verdi_argv(["doctor", "-gui"]) == ["doctor", "--gui"]
+    assert verdi_argv(["p.yaml", "-gui"]) == ["app", "p.yaml"]
+    assert verdi_argv(["app", "-gui", "p.yaml"]) == ["app", "p.yaml"]
 
 
 def test_gui_project_option_is_checked(tmp_path):
@@ -174,3 +179,45 @@ def test_a_rhel7_host_says_to_use_rhel8(monkeypatch, tmp_path):
     assert "glibc 2.17" in str(e.value) and "bs -os RHEL8" in str(e.value) and "-batch" in str(e.value)
     monkeypatch.setattr(desktop, "system_glibc", lambda _py: (2, 28))
     assert desktop.too_old_for_window(str(py)) is None
+
+
+def test_the_build_stops_on_a_symbol_no_bundled_library_provides(monkeypatch):
+    """The 2026.12.17 bug: Debian 10's libgbm (Mesa 18) lacks gbm_bo_get_fd_for_plane, which Qt WebEngine imports."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        import build_linux as BL
+    finally:
+        sys.path.pop(0)
+    syms = {  # file -> (imported {symbol: version file or None}, defined symbols)
+        "lib/libQt6WebEngineCore.so.6": ({"gbm_bo_get_fd_for_plane": None, "gbm_create_device": None,
+                                          "memcpy": "libc.so.6", "PyErr_Clear": None}, {"qt_web"}),
+        "lib/libgbm.so.1.0.0": ({}, {"gbm_create_device"}),
+        "lib/libnss3.so": ({"PR_Now": "libnspr4.so"}, set()),
+        "lib/libnspr4.so": ({}, {"PR_Now"}),
+    }
+    monkeypatch.setattr(BL, "elf_symbols", lambda d: syms[d.decode()])
+    gaps = BL.missing_symbols({k: k.encode() for k in syms})
+    assert gaps == ["libQt6WebEngineCore.so.6 needs gbm_bo_get_fd_for_plane"]
+    syms["lib/libgbm.so.1.0.0"][1].add("gbm_bo_get_fd_for_plane")  # AlmaLinux 8's Mesa 23 libgbm
+    assert BL.missing_symbols({k: k.encode() for k in syms}) == []
+    assert BL.PIN["libgbm.so.1"] == "mesa-libgbm"
+
+
+def test_the_linux_window_draws_in_software_with_a_utf8_locale(monkeypatch):
+    """No OpenGL on ETX / VNC / LSF: Qt Quick (the web view) must use its software backend, or the window stays empty."""
+    from socrtl.apps import qtwindow
+
+    for k in ("QT_QUICK_BACKEND", "QT_XCB_GL_INTEGRATION", "QT_QPA_PLATFORM", "QT_LOGGING_RULES", "LC_ALL", "LC_CTYPE",
+              "QTWEBENGINE_CHROMIUM_FLAGS", "QTWEBENGINE_DISABLE_SANDBOX"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("LANG", "C")
+    monkeypatch.setattr(qtwindow.sys, "platform", "linux")
+    qtwindow._prepare_env(False)
+    import os
+    assert os.environ["QT_QUICK_BACKEND"] == "software" and os.environ["QT_XCB_GL_INTEGRATION"] == "none"
+    assert os.environ["QT_QPA_PLATFORM"] == "xcb" and os.environ["LC_ALL"] == "C.UTF-8"
+    assert "--disable-gpu" in os.environ["QTWEBENGINE_CHROMIUM_FLAGS"]
+    monkeypatch.delenv("LC_ALL")
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    qtwindow._utf8_locale()
+    assert "LC_ALL" not in os.environ          # a UTF-8 locale is kept
