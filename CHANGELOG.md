@@ -10,6 +10,8 @@ and checks read it); every older one becomes one compressed block, about 25x sma
 after it was read back identical. Same content, still read-only, and faster to open. Existing databases convert at their
 next build or *Clean up* (showcase SoC with 18 snapshots: 356 MB -> 33 MB).
 
+**Activity bar redrawn.** New line icons in one consistent style; the open panel's icon and its left bar are pink.
+
 ## 2026.12.19
 
 **The option 1 / 2 question comes at once.** File > Open Project asks about VHDL-93 case statements GHDL rejects as soon

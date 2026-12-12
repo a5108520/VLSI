@@ -50,16 +50,16 @@ const SCHEMATIC: TabDef = { id: "schematic", kind: "schematic", title: "Schemati
    "-" = a separator. A panel entry toggles the left dock; an action opens a tab / dialog. */
 type ActItem = "-" | { panel?: LeftPanel; action?: "overview" | "diff" | "search"; icon: string; title: string; tid: string };
 const ACTIVITY: ActItem[] = [
-  { action: "overview", icon: "chip", title: "Design overview: modules, instance counts, issues", tid: "act-overview" }, "-",
-  { panel: "hierarchy", icon: "hierarchy", title: "Hierarchy: the elaborated instance tree", tid: "act-hierarchy" },
-  { panel: "explorer", icon: "sources", title: "Explorer: the compiled source files", tid: "act-explorer" },
-  { action: "search", icon: "search", title: "Pattern search & bulk selection (find ports, flip-flops, resets... and export)", tid: "act-search" }, "-",
-  { panel: "interfaces", icon: "bus", title: "Interfaces: logical buses (AXI, APB...) and their links", tid: "act-interfaces" },
-  { panel: "ip", icon: "package", title: "IP catalog: add / replace / upgrade IP blocks", tid: "tab-ip" },
-  { panel: "sets", icon: "checklist", title: "Selection sets: saved selections for export and edits", tid: "act-sets" }, "-",
-  { panel: "snapshots", icon: "camera", title: "Changes & snapshots: undo applied changes, browse / clean up snapshots", tid: "act-snapshots" },
-  { action: "diff", icon: "compare", title: "Compare snapshots: what changed between two builds", tid: "act-diff" },
-  { panel: "recipes", icon: "replay", title: "Recipes: saved changes to replay on a new design delivery", tid: "act-recipes" },
+  { action: "overview", icon: "a-overview", title: "Design overview: modules, instance counts, issues", tid: "act-overview" }, "-",
+  { panel: "hierarchy", icon: "a-hierarchy", title: "Hierarchy: the elaborated instance tree", tid: "act-hierarchy" },
+  { panel: "explorer", icon: "a-files", title: "Explorer: the compiled source files", tid: "act-explorer" },
+  { action: "search", icon: "a-search", title: "Pattern search & bulk selection (find ports, flip-flops, resets... and export)", tid: "act-search" }, "-",
+  { panel: "interfaces", icon: "a-interfaces", title: "Interfaces: logical buses (AXI, APB...) and their links", tid: "act-interfaces" },
+  { panel: "ip", icon: "a-ip", title: "IP catalog: add / replace / upgrade IP blocks", tid: "tab-ip" },
+  { panel: "sets", icon: "a-sets", title: "Selection sets: saved selections for export and edits", tid: "act-sets" }, "-",
+  { panel: "snapshots", icon: "a-snapshots", title: "Changes & snapshots: undo applied changes, browse / clean up snapshots", tid: "act-snapshots" },
+  { action: "diff", icon: "a-diff", title: "Compare snapshots: what changed between two builds", tid: "act-diff" },
+  { panel: "recipes", icon: "a-recipes", title: "Recipes: saved changes to replay on a new design delivery", tid: "act-recipes" },
 ];
 
 function drag(onMove: (dx: number, dy: number) => void) {
@@ -720,9 +720,9 @@ export default function App() {
           {ACTIVITY.map((a, i) => a === "-" ? <span key={i} className="act-sep" /> : (
             <button key={a.tid} className={`act ${a.panel && leftOpen && leftPanel === a.panel ? "on" : ""}`} title={a.title} aria-label={a.title} data-testid={a.tid}
                     onClick={() => a.panel ? showLeft(a.panel) : a.action === "overview" ? openOverview() : a.action === "diff" ? openDiff() : setSearchOpen(true)}>
-              <Icon name={a.icon} size={22} /></button>))}
+              <Icon name={a.icon} size={24} stroke={1.5} /></button>))}
           <span className="grow" />
-          <button className="act" title="Export & filelist" data-testid="act-export" onClick={() => setExportOpen(true)}><Icon name="export" size={22} /></button>
+          <button className="act" title="Export & filelist" data-testid="act-export" onClick={() => setExportOpen(true)}><Icon name="a-export" size={24} stroke={1.5} /></button>
         </aside>
 
         {/* ------------------------------------------------------------ left dock */}

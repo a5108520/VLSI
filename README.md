@@ -627,7 +627,8 @@ module, instance or port is refused with the reason. Navigation is disabled whil
 **Theme** (toolbar / View menu): dark (default) or light, remembered. The RTL editor (Monaco, ~2 MB) is loaded only when the RTL source tab is first opened, so the first screen loads lighter.
 **Workbench** (VS Code style; every panel reads the real backend):
 
-* *Activity bar*, top to bottom in the order of the work (separators between the groups; hover = what each does):
+* *Activity bar*, top to bottom in the order of the work (separators between the groups; hover = what each does). Grey line
+  icons in one style; the open panel's icon is pink with a pink bar on its left (light and dark theme):
   **Design overview** (chip) | **Hierarchy** (tree), **Explorer** (the project folder, see *Workspace* below), **Pattern search**
   (magnifier) | **Interfaces** (bus), **IP catalog** (package), **Selection sets** (export sets and saved search selections) |
   **Changes & snapshots** (camera), **Compare snapshots**, **Recipes**; at the bottom the export workspace. The panel entries switch the

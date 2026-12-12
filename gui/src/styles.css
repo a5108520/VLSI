@@ -1,6 +1,7 @@
 :root {
   --bg: #f3f6fa; --panel: #ffffff; --line: #d5dde8; --ink: #1b2533; --muted: #6a7b90;
   --accent: #1769e0; --err: #d64545; --warn: #d89614; --note: #7a8aa0; --ok: #2e9e5b;
+  --pink: #d6336c; --pink-bg: rgba(214,51,108,.09); --act-ink: #7b8798;
   font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; font-size: 13px; color:var(--ink);
 }
 * { box-sizing: border-box; }
@@ -261,6 +262,7 @@ html[data-theme="dark"] {
   --bg: #181a1f; --panel: #1e2127; --line: #2e333d; --ink: #d8dee9; --muted: #8b94a5;
   --accent: #4c8dff; --err: #ef5b5b; --warn: #e0b13a; --note: #8b94a5; --ok: #3fbf72;
   --surf2: #252932; --surf3: #2c313c; --ink2: #aeb7c6; color-scheme: dark;
+  --pink: #f472b6; --pink-bg: rgba(244,114,182,.10); --act-ink: #858d9b;
 }
 html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea { background: var(--input); color: var(--ink); border-color: var(--line); }
 html[data-theme="dark"] button { background: var(--btn2); color: var(--ink); border-color: var(--bd); }
@@ -291,10 +293,14 @@ html[data-theme="dark"] .oldbanner { background: var(--warn-bg); color: var(--wa
 /* ======================= workbench shell (VS Code style) ======================= */
 #app.ws { display: flex; flex-direction: column; height: 100%; }
 .workbench { flex: 1; min-height: 0; display: flex; background: var(--line); }
-.activity { width: 44px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 4px 0; gap: 2px; }
-.act { width: 38px; height: 36px; padding: 0; border: none; border-left: 2px solid transparent; border-radius: 0; background: transparent; font-size: 16px; line-height: 1; }
-.act:hover { background: var(--surf2); }
-.act.on { border-left-color: var(--accent); background: var(--surf3); }
+/* activity bar: grey line icons, brighter on hover, the open panel in pink with a pink bar on the left */
+.activity { width: 48px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 2px 0 4px; gap: 0; }
+.activity .act, html[data-theme="dark"] .activity .act { width: 48px; height: 46px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-left: 2px solid transparent; border-right: 2px solid transparent; border-radius: 0; background: transparent; color: var(--act-ink); transition: color .12s, background .12s; }
+.activity .act:hover, html[data-theme="dark"] .activity .act:hover { color: var(--ink); background: transparent; }
+.activity .act.on, html[data-theme="dark"] .activity .act.on { color: var(--pink); border-left-color: var(--pink); background: var(--pink-bg); }
+.activity .act:focus-visible { outline: 1px solid var(--pink); outline-offset: -3px; }
+.activity .act svg { display: block; }
+.act-sep { width: 24px; height: 1px; background: var(--line); margin: 5px 0; flex-shrink: 0; }
 .grow { flex: 1; }
 .dock { background: var(--panel); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ldock, .rdock { flex-shrink: 0; }

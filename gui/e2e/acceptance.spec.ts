@@ -169,3 +169,24 @@ test("API errors surface to the user instead of a blank screen", async ({ page }
   await page.goto("/");
   await expect(page.getByTestId("schematic-error")).toContainText("unknown instance");
 });
+
+test("activity bar: line icons, the open panel in pink (light and dark)", async ({ page }) => {
+  const bar = page.getByTestId("activity-bar");
+  const on = page.getByTestId("act-hierarchy");
+  if (!/\bon\b/.test((await on.getAttribute("class")) ?? "")) await on.click();
+  await expect(on).toHaveClass(/\bon\b/);
+  const ink = async (tid: string) => page.getByTestId(tid).evaluate((e) => getComputedStyle(e).color);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+    await page.waitForTimeout(400);                                 // the icon colour fades (.12s)
+    const sel = await ink("act-hierarchy"), off = await ink("act-explorer");
+    const [r, g, b] = sel.match(/\d+/g)!.map(Number);
+    expect(r > g + 60 && b > g, `${theme}: selected icon is pink (${sel})`).toBeTruthy();
+    expect(off).not.toBe(sel);
+    expect(await on.evaluate((e) => getComputedStyle(e).borderLeftColor)).toBe(sel);
+    await bar.screenshot({ path: `${process.env.E2E_SHOTS ?? "e2e-shots"}/activity-${theme}.png` });
+  }
+  await page.getByTestId("act-hierarchy").click();               // closes the panel: nothing pink
+  await expect(page.getByTestId("left-dock")).toHaveCount(0);
+  await expect(page.locator(".activity .act.on")).toHaveCount(0);
+});
