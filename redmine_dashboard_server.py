@@ -52,14 +52,28 @@ MAX_IDS = 200
 MAX_UPLOAD = 25 * 1024 * 1024        # largest attachment the server keeps in memory while forwarding it
 
 
+NTC_TAG = b'<script src="/__ntc.js" defer></script>'     # the notification bell (templates/partials/notify_bell.js), added to every HTML page served
+NTC_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates', 'partials', 'notify_bell.js')
+ETAG_SFX = '-n1'                                       # part of the page ETag: changes when what is added to the pages changes
+
+
+def page_bytes(full):
+    """bytes of a served file; an HTML page gets the notification bell script before its last </body> (or at its end)."""
+    with open(full, 'rb') as f:
+        data = f.read()
+    if full.lower().endswith('.html') and NTC_TAG not in data:
+        i = data.lower().rfind(b'</body>')
+        data = data[:i] + NTC_TAG + data[i:] if i >= 0 else data + NTC_TAG
+    return data
+
+
 def gz_body(full, etag):
     """Compressed bytes of a file version (cached by etag)."""
     with _gz_lock:
         hit = _gz_cache.get(full)
     if hit and hit[0] == etag:
         return hit[1]
-    with open(full, 'rb') as f:
-        body = gzip.compress(f.read(), 6)
+    body = gzip.compress(page_bytes(full), 6)
     with _gz_lock:
         if sum(len(v[1]) for v in _gz_cache.values()) + len(body) > GZ_CACHE_MAX:
             _gz_cache.clear()
@@ -79,7 +93,7 @@ def prewarm_loop(root):
                         try:
                             st = os.stat(full)
                             if st.st_size > 1400:
-                                gz_body(full, '"%x-%x"' % (st.st_mtime_ns, st.st_size))
+                                gz_body(full, '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, ETAG_SFX))
                         except OSError:
                             pass                  # replaced while scanning: seen again on the next pass
                         time.sleep(0.02)          # leave the CPU to the users
@@ -2064,6 +2078,212 @@ def ipdev_action(req, creds):
     return 200, {'ok': True, 'key': key, 'versions': out}
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Notification center of the main dashboard (bell in the header of Summary.html): GET /api/notify, POST /api/notify/seen
+#   - Redmine tickets assigned to the logged-in person: OVERDUE (open, due date passed), DUE SOON (3 days), NEW ASSIGNMENT
+#   - IP Central Shelf approvals: versions waiting for YOUR decision (approver / delegate); YOUR requests: waiting, approved, rejected,
+#     withdrawn, revoked (also for the designer of the version)
+#   - My Tasks (My_Work page): own tasks overdue / due soon
+# Read marks and the tickets already known are kept per Redmine login in notify_state.json (data folder).
+# ---------------------------------------------------------------------------------------------------------------
+NOTIFY_FILE = 'notify_state.json'      # {login: {"seen": {item id: when read}, "known": [ticket ids], "new": {ticket id: first seen}}}
+NOTIFY_SOON_DAYS = 3                   # "due soon" = due within this many days
+NOTIFY_NEW_DAYS = 14                   # a new assignment / a decision stays in the list this many days (read or not)
+_notify_lock = threading.Lock()
+_notify_cache = {}                     # creds -> (time, payload): Redmine is asked at most once a minute per person
+
+
+def notify_load():
+    try:
+        with open(os.path.join(S.root, NOTIFY_FILE), encoding='utf-8') as fh:
+            return json.load(fh) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def notify_save(d):
+    path = os.path.join(S.root, NOTIFY_FILE)
+    with open(path + '.tmp', 'w', encoding='utf-8') as fh:
+        json.dump(d, fh, indent=1, sort_keys=True)
+    os.replace(path + '.tmp', path)
+
+
+def _nt_d(s):
+    return datetime.datetime.strptime(str(s)[:10], '%Y-%m-%d').date()
+
+
+def _nt_days(a, b):
+    """days from date a to date b ('YYYY-MM-DD')."""
+    try:
+        return (_nt_d(b) - _nt_d(a)).days
+    except ValueError:
+        return 0
+
+
+def _nt_redmine(creds, st, today, now):
+    """items of the open Redmine tickets assigned to the person; updates st['known'] / st['new']."""
+    issues, err = [], ''
+    try:
+        for off in (0, 100, 200, 300, 400):
+            r = redmine('GET', '/issues.json', creds, params={'assigned_to_id': 'me', 'status_id': 'open', 'limit': 100, 'offset': off, 'sort': 'due_date:asc'})
+            if r.status_code != 200:
+                err = 'Redmine answered %s' % r.status_code
+                break
+            js = r.json()
+            issues += js.get('issues') or []
+            if off + 100 >= int(js.get('total_count') or 0):
+                break
+    except Exception as e:
+        err = 'Redmine cannot be reached (%s)' % str(e)[:100]
+    if err and not issues:
+        return [], err
+    first = 'known' not in st                       # first visit: the tickets of today are the baseline (only the last 2 days count as new)
+    known, new = set(st.get('known') or []), st.setdefault('new', {})
+    soon = (_nt_d(today) + datetime.timedelta(days=NOTIFY_SOON_DAYS)).isoformat()
+    out, cur = [], set()
+    for i in issues:
+        sname = (i.get('status') or {}).get('name', '')
+        if sname.strip().lower() in DS3_ENDED:      # Aborted / Stopped / Suspended ...: ended, never overdue
+            continue
+        tid = str(i.get('id'))
+        cur.add(tid)
+        subj, proj, due = i.get('subject', ''), (i.get('project') or {}).get('name', ''), i.get('due_date') or ''
+        base = {'ticket': tid, 'url': '%s/issues/%s' % (S.base, tid), 'title': '#%s %s' % (tid, subj),
+                'sub': ' · '.join(x for x in (proj, sname, (i.get('tracker') or {}).get('name', '')) if x)}
+        if due and due < today:
+            n = _nt_days(due, today)
+            out.append(dict(base, id='od:%s:%s' % (tid, due), kind='overdue', sev='critical', when=due,
+                            text='Overdue %d day%s (due %s)' % (n, '' if n == 1 else 's', due)))
+        elif due and due <= soon:
+            n = _nt_days(today, due)
+            out.append(dict(base, id='ds:%s:%s' % (tid, due), kind='due_soon', sev='warning', when=due,
+                            text='Due ' + ('today' if n == 0 else 'tomorrow' if n == 1 else 'in %d days' % n) + ' (%s)' % due))
+        if tid not in known and tid not in new and (not first or _nt_days((i.get('created_on') or '')[:10] or today, today) <= 2):
+            new[tid] = now
+        if tid in new:
+            out.append(dict(base, id='as:%s' % tid, kind='assigned', sev='info', when=new[tid],
+                            text='Assigned to you' + (' · due %s' % due if due else '') + ' · ' + (i.get('priority') or {}).get('name', '')))
+    st['known'] = sorted(cur)
+    for tid in list(new):                           # no longer assigned, or older than NOTIFY_NEW_DAYS: out of the list
+        if tid not in cur or _nt_days(new[tid], today) > NOTIFY_NEW_DAYS:
+            del new[tid]
+    return out, err
+
+
+def _nt_ipdev(me, today):
+    """IP Central Shelf: versions waiting for my decision, and the requests I made (or of the versions I design)."""
+    idx, lead = ipdev_index(), ipdev_leaders()
+    with _ipdev_lock:
+        vs = ipdev_load()['versions']
+    mine = {_ipdev_norm(me.get('login')), _ipdev_norm(me.get('name')), _ipdev_norm(me.get('mail')), _ipdev_norm((me.get('mail') or '').split('@')[0])} - {''}
+    out = []
+    for key, rec in vs.items():
+        ent, hist, state = idx.get(key) or {}, rec.get('history') or [], rec.get('state') or 'draft'
+        name, line, ver = (key.split('|') + ['', '', ''])[:3]
+        label = '%s %s / %s' % (name, line, ver)
+        url = (ent.get('page') or '') + '#ip=%s&v=%s' % (quote(name), quote(line + '/' + ver)) if ent.get('page') else ''
+        sub = ' · '.join(x for x in (ent.get('sheet', ''), ent.get('quality', ''), ('progress %s%%' % ent['progress']) if ent.get('progress') is not None else '') if x)
+        reqs = [k for k, h in enumerate(hist) if h.get('act') == 'request']
+        last = hist[reqs[-1]] if reqs else {}
+        if state == 'pending' and ent and ipdev_can_decide(me, ent, lead) and _ipdev_norm(last.get('login')) not in mine:
+            out.append({'id': 'ad:%s:%s' % (key, last.get('at', '')), 'kind': 'decide', 'sev': 'warning', 'when': last.get('at', ''), 'url': url, 'sub': sub,
+                        'title': 'Approval needed: ' + label,
+                        'text': 'Requested by %s on %s' % (last.get('by') or last.get('login') or '?', last.get('at', '')) + (': ' + last['note'][:160] if last.get('note') else '')})
+        own = reqs and _ipdev_norm(last.get('login')) in mine
+        designer = ent and _ipdev_norm(ent.get('designer')) in mine
+        if not (own or designer):
+            continue
+        if own and state == 'pending':
+            out.append({'id': 'aw:%s:%s' % (key, last.get('at', '')), 'kind': 'waiting', 'sev': 'info', 'when': last.get('at', ''), 'url': url, 'sub': sub,
+                        'title': 'Your request: ' + label, 'text': 'Waiting for the leader (approver: %s) since %s' % (ent.get('approver') or '?', last.get('at', ''))})
+        for h in hist[(reqs[-1] + 1) if reqs else 0:]:  # the decisions after the last request (or all, for the designer)
+            act = h.get('act')
+            if act not in ('approve', 'reject', 'revoke', 'withdraw') or _ipdev_norm(h.get('login')) in mine or _nt_days(h.get('at', '') or today, today) > NOTIFY_NEW_DAYS:
+                continue
+            word = {'approve': 'approved (PUBLIC)', 'reject': 'rejected', 'revoke': 'revoked (back to DRAFT)', 'withdraw': 'withdrawn'}[act]
+            out.append({'id': 'dc:%s:%s:%s' % (key, act, h.get('at', '')), 'kind': 'decided', 'sev': 'good' if act == 'approve' else 'critical' if act in ('reject', 'revoke') else 'info',
+                        'when': h.get('at', ''), 'url': url, 'sub': sub, 'title': '%s %s' % (label, word),
+                        'text': 'by %s on %s' % (h.get('by') or h.get('login') or '?', h.get('at', '')) + (': ' + h['note'][:160] if h.get('note') else '')})
+    return out
+
+
+def _nt_tasks(login, today):
+    """my own tasks (My_Work page) that are overdue or due soon."""
+    with S.lock:
+        mine = (load_tasks().get('users') or {}).get(login) or {}
+    soon = (_nt_d(today) + datetime.timedelta(days=NOTIFY_SOON_DAYS)).isoformat()
+    out = []
+    for t in (mine.get('tasks') or {}).values():
+        due, stt = str(t.get('due') or '')[:10], t.get('status') or ''
+        if not due or stt in ('Resolved', 'Closed', 'Cancelled'):
+            continue
+        if due < today or due <= soon:
+            od = due < today
+            n = _nt_days(due, today) if od else _nt_days(today, due)
+            out.append({'id': 'tk:%s:%s' % (t.get('id', ''), due), 'kind': 'task_overdue' if od else 'task_soon', 'sev': 'critical' if od else 'warning', 'when': due,
+                        'url': 'My_Work.html', 'title': 'Task %s %s' % (t.get('id', ''), t.get('title') or ''), 'sub': ' · '.join(x for x in (stt, t.get('ip_name', ''), t.get('priority', '')) if x),
+                        'text': ('Overdue %d day%s' % (n, '' if n == 1 else 's') if od else 'Due ' + ('today' if n == 0 else 'tomorrow' if n == 1 else 'in %d days' % n)) + ' (%s)' % due})
+    return out
+
+
+NOTIFY_ORDER = {'decide': 0, 'overdue': 1, 'task_overdue': 2, 'decided': 3, 'assigned': 4, 'due_soon': 5, 'task_soon': 6, 'waiting': 7}
+
+
+def notify_get(creds, refresh=False):
+    hit = _notify_cache.get(creds)
+    if hit and not refresh and time.time() - hit[0] < 60:
+        payload = hit[1]
+    else:
+        me = ipdev_me(creds)
+        now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+        today = now[:10]
+        with _notify_lock:
+            st = (notify_load().get(creds[0]) or {})
+        items, err = _nt_redmine(creds, st, today, now)
+        for f, a in ((_nt_ipdev, (me, today)), (_nt_tasks, (creds[0], today))):
+            try:
+                items += f(*a)
+            except Exception as e:                  # one broken source never hides the others
+                err = (err + '; ' if err else '') + '%s failed (%s)' % (f.__name__.strip('_'), str(e)[:100])
+        items.sort(key=lambda x: (NOTIFY_ORDER.get(x['kind'], 9), x.get('when') or ''))
+        with _notify_lock:
+            allst = notify_load()
+            old = allst.get(creds[0]) or {}
+            ids = {x['id'] for x in items}
+            st['seen'] = {k: v for k, v in (old.get('seen') or {}).items() if k in ids}     # read marks of the items still in the list
+            allst[creds[0]] = st
+            try:
+                notify_save(allst)
+            except OSError:
+                pass
+        payload = {'user': creds[0], 'name': me.get('name', ''), 'items': items, 'error': err, 'at': now, 'shared': bool(S.creds)}
+        _notify_cache[creds] = (time.time(), payload)
+    with _notify_lock:
+        seen = (notify_load().get(creds[0]) or {}).get('seen') or {}
+    items = [dict(x, read=x['id'] in seen) for x in payload['items']]
+    return dict(payload, items=items, unread=sum(1 for x in items if not x['read']))
+
+
+def notify_seen(creds, req):
+    """POST /api/notify/seen {ids: [...]} or {all: true}: mark items read (per login)."""
+    hit = _notify_cache.get(creds)
+    cur = {x['id'] for x in (hit[1]['items'] if hit else [])}
+    ids = cur if req.get('all') else {str(i)[:300] for i in (req.get('ids') or [])[:500]}
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    with _notify_lock:
+        allst = notify_load()
+        st = allst.setdefault(creds[0], {})
+        seen = st.setdefault('seen', {})
+        for i in ids:
+            if req.get('unread'):
+                seen.pop(i, None)
+            else:
+                seen.setdefault(i, now)
+        notify_save(allst)
+    return 200, {'ok': True, 'marked': len(ids)}
+
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'RedmineDashboard/1.0'
 
@@ -2139,6 +2359,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 code, obj = 502, {'error': 'cannot reach Redmine: %s' % e}
             return self._json(code, obj)
+        if path == '/api/notify':                # notification center of the main page (bell): overdue / due soon / new assignments, IP approvals, My Tasks
+            if self.headers.get('X-Requested-By') != 'dashboard':
+                return self._json(403, {'error': 'missing X-Requested-By header'})
+            if not user_ok(creds):
+                return self._need_auth() if not S.creds else self._json(401, {'error': 'Redmine rejected the configured account'})
+            return self._json(200, notify_get(creds, refresh=bool(parse_qs(urlparse(self.path).query).get('refresh'))))
         if path == '/api/ipdev/approvals':       # IP Central Shelf pages: the approval state of every IP version + which ones this person may decide
             if self.headers.get('X-Requested-By') != 'dashboard':
                 return self._json(403, {'error': 'missing X-Requested-By header'})
@@ -2236,6 +2462,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(code, obj)
         if path == '/':
             return self._send(302, b'', extra={'Location': '/Summary.html'})
+        if path == '/__ntc.js':                   # the notification bell added to every page (from the code folder, not the data folder)
+            try:
+                with open(NTC_JS, 'rb') as f:
+                    return self._send(200, f.read(), ctype='application/javascript; charset=utf-8')
+            except OSError:
+                return self._send(404, b'', ctype='application/javascript')
         return self._static(path)
 
     def _meta(self, creds):
@@ -2571,7 +2803,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         post_path = urlparse(self.path).path
-        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist', '/api/ds3/ticket', '/api/ipdev/approval'):
+        if post_path not in ('/api/update', '/api/review', '/api/jira/update', '/api/stage', '/api/classify', '/api/tasks', '/api/plans', '/api/journal', '/api/rm', '/api/views', '/api/jrm', '/api/jira/login', '/api/ip_release', '/api/bom/read', '/api/bom/commit', '/api/checklist', '/api/ds3/ticket', '/api/ipdev/approval', '/api/notify/seen'):
             return self._json(404, {'error': 'not found'})
         creds = self._creds()
         if not creds:
@@ -2618,11 +2850,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {'error': str(e)[:300]})
             sys.stderr.write('ip release ticket by %s: %s\n' % (creds[0], {k: v for k, v in res.items() if k != 'subject'}))
             return self._json(code, res)
+        if post_path == '/api/notify/seen':           # notification center of the main page: mark items read / unread (per login)
+            if not user_ok(creds):
+                return self._need_auth() if not S.creds else self._json(401, {'error': 'Redmine rejected the configured account'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                code, res = notify_seen(creds, json.loads(self.rfile.read(length) or b'{}'))
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json(400, {'error': 'bad request: %s' % e})
+            return self._json(code, res)
         if post_path == '/api/ipdev/approval':        # IP Central Shelf: request / approve / reject / withdraw / revoke the approval of an exact IP version
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 req = json.loads(self.rfile.read(length) or b'{}')
                 code, res = ipdev_action(req, creds)
+                _notify_cache.clear()           # the bells of the requester / approver show it at once
             except (KeyError, ValueError, TypeError) as e:
                 return self._json(400, {'error': 'bad request: %s' % e})
             except Exception as e:
@@ -2718,6 +2960,7 @@ class Handler(BaseHTTPRequestHandler):
         if post_path == '/api/classify':
             return self._post_classify(creds)
         if post_path == '/api/tasks':
+            _notify_cache.pop(creds, None)          # the bell re-reads My Tasks
             return self._post_tasks(creds)
         if post_path == '/api/plans':
             return self._post_plans(creds)
@@ -2811,7 +3054,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self._send(404, b'Not found', ctype='text/plain')
         # Big generated pages: ETag + 304 (an unchanged page is not sent again) and gzip (HTML shrinks about 10 times; compressed once per file version)
-        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        etag = '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, ETAG_SFX)
         base_hdr = {'ETag': etag, 'Cache-Control': 'no-cache', 'Vary': 'Accept-Encoding',
                     'Last-Modified': email.utils.formatdate(st.st_mtime, usegmt=True)}
         if self.headers.get('If-None-Match') == etag:
@@ -2825,8 +3068,7 @@ class Handler(BaseHTTPRequestHandler):
             if gz:
                 body = gz_body(full, etag)
             else:
-                with open(full, 'rb') as f:
-                    body = f.read()
+                body = page_bytes(full)
         except OSError:                 # the file was replaced by a new generation while it was read: the browser retries
             return self._send(503, b'The page is being regenerated, reload in a few seconds', ctype='text/plain', extra={'Retry-After': '3'})
         self.send_response(200)

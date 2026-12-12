@@ -9184,7 +9184,8 @@ def _ipdev_write_json(path, data):
         print(f'--> WARNING: cannot save {path} ({e})')
 
 
-IPDEV_GROUPS = {}       # sheet -> statistics of the overview (header of its group in the Summary, instead of open / closed / overdue tickets)
+IPDEV_GROUPS = {}
+IPDEV_LIVE = {}           # sheet -> [[version key, row Name, quality]]: the Summary recounts Public / Pending / Qualified / Draft with the live approvals       # sheet -> statistics of the overview (header of its group in the Summary, instead of open / closed / overdue tickets)
 
 
 def _ipdev_stats(tops, vers, schema):
@@ -9320,7 +9321,9 @@ def process_ipdev_sheets():
         h = hist.setdefault(sheet, {})
         tops = list(best.values())
         h[today] = {'n': len(tops), 'avg': round(sum(r['progress'] for r in tops) / len(tops)) if tops else 0,
-                    **{lv: sum(1 for r in tops if r['maturity'] == lv) for lv in list(schema['maturity']) + ['']}}
+                    **{lv: sum(1 for r in tops if r['maturity'] == lv) for lv in list(schema['maturity']) + ['']},
+                    # status of every VERSION that day (chart 'Status per week' of the overview; same rules as the tiles)
+                    **{k: v for k, v in _ipdev_stats(tops, recs, schema).items() if k in ('pub', 'pen', 'qua', 'dra', 'qok', 'rev', 'dev')}, 'nv': len(recs)}   # qok / rev / dev = quality of the newest version of each IP
         for d in sorted(h)[:-400]:
             del h[d]
         data = {'sheet': sheet, 'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': username, 'redmine': base_redmine_url.rstrip('/'),
@@ -9351,7 +9354,8 @@ def process_ipdev_sheets():
                     st['ips'], '' if st['ips'] == 1 else 's', st['vers'], '' if st['vers'] == 1 else 's', html_escape(', '.join(sorted(r['name'] for r in tops))[:160])),
                 'Avg progress': _ipdev_bar(st['avg']),
                 'Quality': _ipdev_pills([(st['qok'], 'QUALIFIED', '#d1fae5', '#047857'), (st['rev'], 'IN REVIEW', '#fef3c7', '#b45309'), (st['dev'], 'DEVELOPING', '#ffe4e6', '#be123c')]),
-                'Status': _ipdev_pills([(st['pub'], 'PUBLIC', '#dcfce7', '#166534'), (st['pen'], 'PENDING', '#fff7ed', '#c2410c'), (st['draft_all'], 'DRAFT', '#f1f5f9', '#475569')]),
+                # the Status cell is recounted in the page with the LIVE approval states (summary_ticket_template.html, ipdevLive)
+                'Status': '<span class="ipdev-st" data-sheet="%s" data-row="%s">%s</span>' % (html_escape(sheet), html_escape(rn), _ipdev_pills([(st['pub'], 'PUBLIC', '#dcfce7', '#166534'), (st['pen'], 'PENDING', '#fff7ed', '#c2410c'), (st['draft_all'], 'DRAFT', '#f1f5f9', '#475569')])),
                 'Maturity': _ipdev_pills([(st['mat'].get(lv, 0), lv.upper(), c, '#fff') for lv, c in zip(reversed(list(schema['maturity'])), ('#16256b', '#2f6fdc', '#26b5cf', '#8b5cf6', '#8b5cf6'))]
                                          + [(st['mat'].get('', 0), 'NONE', '#e2e8f0', '#64748b')]),
                 'Issues': ('<b style="color:#be123c">%d open</b>' % st['iss']) if st['iss'] else '<span style="color:#94a3b8">none</span>'}
@@ -9359,6 +9363,7 @@ def process_ipdev_sheets():
         if best:
             IPDEV_GROUPS[sheet] = _ipdev_stats(list(best.values()), recs, schema)
             IPDEV_GROUPS[sheet]['page'] = f'{outdir}/{page}'
+            IPDEV_LIVE[sheet] = [[r['key'], r['row'], r['quality']] for r in recs]     # for the live recount of the Summary (approval states change after the run)
         if not best:
             print(f'--> WARNING: IP dev sheet "{sheet}": no manifest could be read')
     _ipdev_write_json(IPDEV_INDEX_FILE, {'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'versions': index})
@@ -11194,6 +11199,7 @@ summary_data = {
     'groups':issue_group_dict,
     'extras':bug_extras,
     'ipdev_groups':{g: {k: v for k, v in s.items() if k != 'mat'} for g, s in IPDEV_GROUPS.items()},
+    'ipdev_live_json': json.dumps(IPDEV_LIVE, ensure_ascii=False).replace('</', '<\\/'),
     'rejs': build_rejected_by_group(),
     'date': current_time,
     'overview_json': build_overview()

@@ -27,10 +27,12 @@ section.tab{display:none;margin-top:18px}section.tab.on{display:block}
 .up{color:#7fe0b6}.down{color:#ff9aa6}
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px;margin-top:18px}
 .card{grid-column:span 4;background:var(--card);border-radius:24px;padding:18px 20px;box-shadow:8px 8px 22px rgba(150,166,196,.38),-6px -6px 18px rgba(255,255,255,.9);min-width:0}
-.card.w8{grid-column:span 8}.card.wide{grid-column:1/-1}
+.card.w8{grid-column:span 8}.card.wide{grid-column:1/-1}.card.w3{grid-column:span 3}.card.w4{grid-column:span 4}.card.w5{grid-column:span 5}.card.w7{grid-column:span 7}
+.seg{float:right;display:inline-flex;background:#e8eef9;border-radius:999px;padding:2px}.seg button{border:0;background:none;font:inherit;font-size:.72rem;font-weight:700;color:#4a5a85;padding:3px 10px;border-radius:999px;cursor:pointer}.seg button.on{background:#16256b;color:#fff}
+.leg.lgh{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px}
 .card h3{margin:0 0 12px;font-size:.98rem;display:flex;gap:8px;align-items:center}.card h3 small{margin-left:auto;font-weight:600;font-size:.74rem;color:var(--mut)}
-@media(max-width:1150px){.card,.card.w8{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,1fr)}}
-.pb{display:grid;grid-template-columns:150px 1fr 46px;gap:10px;align-items:center;margin:7px 0;font-size:.82rem;cursor:pointer}.pb .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:1150px){.card,.card.w8,.card.w3,.card.w4,.card.w5,.card.w7{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,1fr)}}
+.pb{display:grid;grid-template-columns:112px 1fr 40px;gap:10px;align-items:center;margin:7px 0;font-size:.82rem;cursor:pointer}.pb .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .track{height:10px;border-radius:99px;background:#dfe6f3;overflow:hidden;box-shadow:inset 2px 2px 5px rgba(150,166,196,.3)}.track i{display:block;height:100%;border-radius:99px}
 .pb b{text-align:right}
 .dn{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.leg{display:grid;gap:8px;font-size:.84rem}.leg div{display:flex;align-items:center;gap:8px;font-weight:600;color:#2c3860}.leg i{width:11px;height:11px;border-radius:50%}.leg span{margin-left:auto;color:var(--mut);padding-left:14px}
@@ -90,7 +92,7 @@ a{color:var(--blue)}
 </head>
 <body>
 <div class="wrap">
-  <div class="top-nav"><a href="../Summary.html">&larr; Back to dashboard</a><input id="q" placeholder="Search IP / function / designer ..."></div>
+  <div class="top-nav"><a href="../Summary.html">&larr; Back to dashboard</a><span style="display:inline-flex;align-items:center;gap:12px"><input id="q" placeholder="Search IP / function / designer ..."><span id="ntcBellHost" style="display:inline-flex"></span></span></div>
   <div class="header-card">
     <h1><span class="lg">&#9638; IP CENTRAL SHELF</span> <span id="ttl"></span></h1>
     <div class="meta" id="hmeta"></div>
@@ -101,10 +103,11 @@ a{color:var(--blue)}
   <section class="tab on" id="t-ov">
     <div class="tiles" id="tiles"></div>
     <div class="grid">
-      <div class="card w8"><h3>Progress by IP <small>newest version &middot; progress = average of the check scores &middot; click = version panel</small></h3><div id="pbars" class="scroll" style="max-height:330px"></div></div>
-      <div class="card"><h3>Maturity mix <small>newest version of each IP</small></h3><div class="dn"><svg id="mdn" width="170" height="170" viewBox="0 0 170 170"></svg><div class="leg" id="mleg"></div></div></div>
-      <div class="card w8"><h3>Needs attention <small id="attn"></small></h3><div id="att" class="scroll"></div></div>
-      <div class="card"><h3>5-week trend <small>IPs per maturity level</small></h3><svg id="trend" width="100%" height="200" viewBox="0 0 330 200"></svg><div class="leg" id="tleg" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px"></div></div>
+      <div class="card w4"><h3>Progress by IP <small>newest version &middot; click = panel</small></h3><div id="pbars" class="scroll" style="max-height:236px"></div></div>
+      <div class="card w5"><h3><span id="wkTitle">Status per week</span> <small id="wkSub"></small><span class="seg" id="wkSeg"><button type="button" data-m="st" class="on">Status</button><button type="button" data-m="q">Quality</button><button type="button" data-m="mat">Maturity</button></span></h3><svg id="trend" width="100%" height="200" viewBox="0 0 420 200"></svg><div class="leg lgh" id="tleg"></div></div>
+      <div class="card w3"><h3>Maturity mix <small>newest version</small></h3><div class="dn"><svg id="mdn" width="150" height="150" viewBox="0 0 170 170"></svg><div class="leg" id="mleg"></div></div></div>
+      <div class="card w7"><h3>Needs attention <small id="attn"></small></h3><div id="att" class="scroll"></div></div>
+      <div class="card w5"><h3>Approvals per week <small>from the approval log &middot; last 8 weeks</small></h3><svg id="apwk" width="100%" height="200" viewBox="0 0 420 200"></svg><div class="leg lgh" id="apleg"></div></div>
     </div>
   </section>
 
@@ -190,7 +193,7 @@ $('hmeta').innerHTML = 'Generated ' + esc(D.generated) + ' by ' + esc(D.by) + ' 
   + 'quality and maturity are judged automatically from the manifest and its results against the maturity schema (levels ' + esc(D.levels.join(' / ').toUpperCase()) + '); '
   + 'DRAFT &rarr; PENDING &rarr; PUBLIC is the approval of the exact version (designer requests, leader decides) <span id="livet"></span>.';
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
-function tab(t) { document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 't-' + t)); }
+function tab(t) { document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 't-' + t)); if (t === 'ov') trend(); }
 
 /* ---------------------------------------------------------------- overview */
 function overview() {
@@ -223,7 +226,7 @@ function overview() {
   const rank = v => chgAfter(v).length ? -1 : v.quality === 'DEVELOPING' ? 0 : v.quality === 'IN REVIEW' ? 1 : stOf(v) === 'pending' ? 2 : 3;
   const at = [...new Set(nv.concat(rowVers().filter(v => stOf(v) === 'pending' || chgAfter(v).length)))].filter(v => chgAfter(v).length || v.quality !== 'QUALIFIED' || v.issues.open > 0 || stOf(v) === 'pending' || (v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))) || v.problems.some(p => p[0] === 'error'))
     .sort((a, b) => rank(a) - rank(b) || a.progress - b.progress);
-  $('attn').textContent = at.length + ' of ' + nv.length + ' IPs';
+  $('attn').textContent = at.length + ' version' + (at.length === 1 ? '' : 's');
   $('att').innerHTML = at.length ? at.map(v => {
     const bl = v.below.filter(b => b.kind === 'check').map(b => b.what.toUpperCase() + ' ' + Math.round(b.score) + '%');
     const bc = v.below.filter(b => b.kind === 'coverage').map(b => b.what + ' cov ' + Math.round(b.score) + '%');
@@ -236,20 +239,69 @@ function overview() {
   $('att').querySelectorAll('.att').forEach(e => e.onclick = () => openVP(e.dataset.k));
   trend();
 }
-function trend() {   // the last point of each of the last 5 weeks, stacked per maturity level
-  const H = D.history || [], wk = {};
-  H.forEach(h => { const d = new Date(h.d + 'T00:00:00'), m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); wk[m.toISOString().slice(0, 10)] = h; });
-  const ks = Object.keys(wk).sort().slice(-5), lv = D.levels.slice().reverse().concat(['']), W = 330, Hh = 200, pl = 28, pb = 24, pt = 8;
-  if (!ks.length) { $('trend').innerHTML = '<text x="165" y="100" text-anchor="middle" font-size="12" fill="#7b88a6">The trend starts with the next runs.</text>'; return; }
-  const top = Math.max(1, ...ks.map(k => wk[k].n || 0)), gw = (W - pl - 8) / ks.length, bw = Math.min(38, gw * .55);
+// ---- per-week charts (8 weeks, Monday = start of the week; the current week = the live numbers) ----
+const STC = [['pub', 'Public', '#22b07d'], ['pen', 'Pending', '#f5a524'], ['qua', 'Qualified', '#2f6fdc'], ['dra', 'Draft', '#94a3b8']];
+const QLC = [['qok', 'Qualified', '#22b07d'], ['rev', 'In review', '#f5a524'], ['dev', 'Developing', '#ef5b6b']];
+const APC = [['request', 'Requested', '#2f6fdc'], ['approve', 'Made public', '#22b07d'], ['reject', 'Rejected / revoked', '#ef5b6b']];
+let WKM = 'st';
+const monOf = d => { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate()); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return m; };
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function weeks(n) { const m = monOf(new Date()), out = []; for (let i = n - 1; i >= 0; i--) { const d = new Date(m); d.setDate(m.getDate() - 7 * i); out.push(ymd(d)); } return out; }
+const wkOf = s => ymd(monOf(new Date(String(s).slice(0, 10) + 'T00:00:00')));
+function bars(svg, legId, wks, ser, val, stack, empty) {   // one y-axis; stacked or grouped bars; hover tooltip per bar segment
+  const W = Math.max(320, Math.round($(svg).getBoundingClientRect().width) || 420), Hh = 200, pl = 30, pb = 24, pt = 14, ph = Hh - pb - pt;   // drawn at the real width of the card (no letterbox)
+  $(svg).setAttribute('viewBox', '0 0 ' + W + ' ' + Hh);
+  const tot = w => stack ? ser.reduce((a, s) => a + (val(w, s[0]) || 0), 0) : Math.max(0, ...ser.map(s => val(w, s[0]) || 0));
+  const top0 = Math.max(0, ...wks.map(tot)), nt = Math.min(4, Math.max(1, top0)), step = Math.max(1, Math.ceil(top0 / nt)), top = step * nt;   // up to 4 grid steps, whole numbers
   let g = '';
-  for (let i = 0; i <= 4; i++) { const t = Math.round(top * i / 4), y = Hh - pb - (Hh - pb - pt) * t / top; g += '<line x1="' + pl + '" x2="' + (W - 6) + '" y1="' + y + '" y2="' + y + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + t + '</text>'; }
-  ks.forEach((k, i) => { let y0 = Hh - pb; const x = pl + gw * i + (gw - bw) / 2;
-    lv.forEach(l => { const c = wk[k][l] || 0; if (!c) return; const hh = (Hh - pb - pt) * c / top; y0 -= hh; g += '<rect x="' + x + '" y="' + y0 + '" width="' + bw + '" height="' + hh + '" rx="4" fill="' + (LVC[l] || '#8b5cf6') + '"><title>' + esc((l || 'none').toUpperCase()) + ' week of ' + k + ': ' + c + '</title></rect>'; });
-    g += '<text x="' + (pl + gw * i + gw / 2) + '" y="' + (Hh - 7) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + esc(k.slice(5)) + '</text>'; });
-  $('trend').innerHTML = g;
-  $('tleg').innerHTML = lv.map(l => '<div><i style="background:' + (LVC[l] || '#8b5cf6') + '"></i>' + esc((l || 'none').toUpperCase()) + '</div>').join('');
+  for (let i = 0; i <= nt; i++) { const t = step * i, y = Hh - pb - ph * t / top; g += '<line x1="' + pl + '" x2="' + (W - 6) + '" y1="' + y + '" y2="' + y + '" stroke="' + (i ? '#e6ecf6' : '#c9d3e6') + '"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + t + '</text>'; }
+  const gw = (W - pl - 8) / wks.length, cur = wks[wks.length - 1];
+  wks.forEach((w, i) => {
+    const x0 = pl + gw * i, tip = esc('Week of ' + w + (w === cur ? ' (this week, live)' : '') + ' — ' + ser.map(s => s[1] + ' ' + (val(w, s[0]) || 0)).join(', '));
+    if (stack) { const bw = Math.min(30, gw * .56), x = x0 + (gw - bw) / 2; let y0 = Hh - pb;
+      ser.forEach(s => { const c = val(w, s[0]) || 0; if (!c) return; const hh = ph * c / top; y0 -= hh; g += '<rect x="' + x + '" y="' + y0 + '" width="' + bw + '" height="' + Math.max(1, hh - 2) + '" rx="3" fill="' + s[2] + '"><title>' + tip + '</title></rect>'; });
+      const t = tot(w); if (t) g += '<text x="' + (x + bw / 2) + '" y="' + (y0 - 4) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#2c3860">' + t + '</text>';
+    } else { const bw = Math.min(12, (gw * .74) / ser.length), x = x0 + (gw - bw * ser.length - 2 * (ser.length - 1)) / 2;
+      ser.forEach((s, j) => { const c = val(w, s[0]) || 0; if (!c) return; const hh = ph * c / top; g += '<rect x="' + (x + j * (bw + 2)) + '" y="' + (Hh - pb - hh) + '" width="' + bw + '" height="' + hh + '" rx="3" fill="' + s[2] + '"><title>' + tip + '</title></rect>'; });
+    }
+    g += '<rect x="' + x0 + '" y="' + pt + '" width="' + gw + '" height="' + ph + '" fill="transparent"><title>' + tip + '</title></rect>';   // hit area bigger than the bars
+    g += '<text x="' + (x0 + gw / 2) + '" y="' + (Hh - 7) + '" text-anchor="middle" font-size="10" fill="' + (w === cur ? '#16256b' : '#7b88a6') + '"' + (w === cur ? ' font-weight="700"' : '') + '>' + esc(w.slice(5)) + '</text>';
+  });
+  if (!top0) g += '<text x="' + (W / 2) + '" y="' + (pt + ph / 2) + '" text-anchor="middle" font-size="12" fill="#7b88a6">' + esc(empty) + '</text>';
+  $(svg).innerHTML = g;
+  $(legId).innerHTML = ser.map(s => '<div><i style="background:' + s[2] + '"></i>' + esc(s[1]) + '</div>').join('');
 }
+function trend() {   // Status per week (every version: public / pending / qualified / draft) or Maturity per week (newest version of each IP)
+  const wks = weeks(8), cur = wks[wks.length - 1], H = D.history || [], wk = {};
+  H.forEach(h => { wk[wkOf(h.d)] = h; });                 // the last point of each week (history is sorted by day)
+  const vr = rowVers(), nv = newest(), live = {
+    pub: vr.filter(v => stOf(v) === 'public').length, pen: vr.filter(v => stOf(v) === 'pending').length,
+    qua: vr.filter(v => v.quality === 'QUALIFIED' && ['draft', 'rejected'].includes(stOf(v))).length,
+    dra: vr.filter(v => ['draft', 'rejected'].includes(stOf(v)) && v.quality !== 'QUALIFIED').length };
+  D.levels.concat(['']).forEach(l => live[l] = nv.filter(v => v.maturity === l).length);
+  live.qok = nv.filter(v => v.quality === 'QUALIFIED').length; live.rev = nv.filter(v => v.quality === 'IN REVIEW').length; live.dev = nv.filter(v => v.quality === 'DEVELOPING').length;
+  const val = (w, k) => w === cur ? live[k] : (wk[w] || {})[k];
+  if (WKM === 'st') {
+    $('wkTitle').textContent = 'Status per week';
+    $('wkSub').textContent = 'every version' + (ROWF ? ' · past weeks = whole sheet' : '');
+    bars('trend', 'tleg', wks, STC, val, true, 'Past weeks fill in from the next runs.');
+  } else if (WKM === 'q') {
+    $('wkTitle').textContent = 'Quality per week';
+    $('wkSub').textContent = 'newest version of each IP' + (ROWF ? ' · past weeks = whole sheet' : '');
+    bars('trend', 'tleg', wks, QLC, val, true, 'Past weeks fill in from the next runs.');
+  } else {
+    $('wkTitle').textContent = 'Maturity per week';
+    $('wkSub').textContent = 'newest version of each IP' + (ROWF ? ' · past weeks = whole sheet' : '');
+    bars('trend', 'tleg', wks, D.levels.slice().reverse().concat(['']).map(l => [l, (l || 'none').toUpperCase(), LVC[l] || '#8b5cf6']), val, true, 'Past weeks fill in from the next runs.');
+  }
+  // approvals per week: rebuilt from the approval log of every version (no stored history needed)
+  const ev = {};
+  rowVers().forEach(v => (v.history || []).forEach(h => { const a = h.act === 'revoke' ? 'reject' : h.act; if (!['request', 'approve', 'reject'].includes(a) || !h.at) return;
+    const w = wkOf(h.at); (ev[w] = ev[w] || {})[a] = ((ev[w] || {})[a] || 0) + 1; }));
+  bars('apwk', 'apleg', wks, APC, (w, k) => (ev[w] || {})[k], false, 'No request or decision in the last 8 weeks.');
+}
+document.querySelectorAll('#wkSeg button').forEach(b => b.onclick = () => { WKM = b.dataset.m; document.querySelectorAll('#wkSeg button').forEach(x => x.classList.toggle('on', x === b)); trend(); });
+let _rsz; window.addEventListener('resize', () => { clearTimeout(_rsz); _rsz = setTimeout(() => { if (document.querySelector('#t-ov.on')) trend(); }, 150); });
 
 /* ---------------------------------------------------------------- catalog */
 const opt = (id, label, vals) => '<label>' + label + ' <select id="' + id + '"><option value="">All</option>' + vals.map(v => '<option value="' + esc(v[0]) + '">' + esc(v[1]) + '</option>').join('') + '</select></label>';
