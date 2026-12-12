@@ -8026,6 +8026,7 @@ def _ds3_ecr_of(link):
 
 DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket: {object id: [changes not posted yet]}}}: a note that failed is posted at the next run
 DS3_NOTE_MAX = 200                           # rows of the table of one journal note (the rest: "N more" + the link to the change page)
+DS3_SPEC_TK = {}                             # specification heading -> its ticket (column Ticket of the 3DS sheet), shown on the change page and the content page
 
 
 def _ds3_cell(s, n=300):
@@ -8277,7 +8278,7 @@ body.tklive .tkadd::after{content:'+ ticket';color:var(--s500);font-size:.74rem;
 .tkj{border-top:1px solid var(--s100);padding:8px 0}.tkj .meta{font-size:.76rem}.tkw{overflow-wrap:anywhere}.tkw table{border-collapse:collapse}.tkw td,.tkw th{border:1px solid var(--s200);padding:3px 6px}
 """
     js = """
-var CH=__CH__,FC=__FC__,HS=-1,DT=null,SEL=[],TXT=[],MS={i:null};
+var CH=__CH__,FC=__FC__,SPT=__SPT__,HS=-1,DT=null,SEL=[],TXT=[],MS={i:null};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function plain(h){var d=document.createElement('div');d.innerHTML=h;return d.textContent.trim()}
 function rx(s){return s.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&')}
@@ -8359,8 +8360,9 @@ function initTable(){
 function fcFromFilter(){var k=HS>=0&&SEL[HS]?Object.keys(SEL[HS].v):[];showFc(k.length===1?k[0]:'')}
 function showFc(n){      /* the link to the full content page: of the specification the table is filtered to, else of all */
   var e=document.getElementById('fc');if(!e)return;
-  if(n&&FC[n]){e.innerHTML='<a class="fcbtn" href="'+esc(FC[n])+'">Open the full content of <b>'+esc(n)+'</b> &rarr;</a>';return}
-  e.innerHTML='Full content pages: '+Object.keys(FC).map(function(k){return '<a href="'+esc(FC[k])+'">'+esc(k)+'</a>'}).join(' &middot; ');
+  var tk=function(k){var t=SPT[k];return t?'<a class="fcbtn" href="'+esc(t[1])+'" target="_blank" title="the changes of this specification are added to the journal of this ticket">Ticket #'+esc(t[0])+' &#8599;</a>':''};      /* column Ticket of the 3DS sheet */
+  if(n&&FC[n]){e.innerHTML='<a class="fcbtn" href="'+esc(FC[n])+'">Open the full content of <b>'+esc(n)+'</b> &rarr;</a> '+tk(n);return}
+  e.innerHTML='Full content pages: '+Object.keys(FC).map(function(k){return '<a href="'+esc(FC[k])+'">'+esc(k)+'</a>'+(SPT[k]?' (<a href="'+esc(SPT[k][1])+'" target="_blank" title="ticket of this specification">#'+esc(SPT[k][0])+'</a>)':'')}).join(' &middot; ');
 }
 function applyHash(){      /* the link of a specification in the Summary opens this page with #spec=<name>: the table is filtered to it */
   if(!DT||location.hash.indexOf('#spec=')!==0)return;
@@ -8714,6 +8716,7 @@ function initCharts(){
 if(window.jQuery&&jQuery.fn&&jQuery.fn.dataTable)initTable();
 if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('load',initCharts);
 """.replace('__CH__', json.dumps(CH).replace('</', '<\\/')).replace('__FC__', json.dumps({v[0]: v[1] for v in specs.values() if v[1]}).replace('</', '<\\/')) \
+      .replace('__SPT__', json.dumps({h: [t, f'{base_redmine_url.rstrip("/")}/issues/{t}'] for h, t in DS3_SPEC_TK.items()}, ensure_ascii=False).replace('</', '<\\/')) \
       .replace('__TK__', json.dumps(tk_links, ensure_ascii=False).replace('</', '<\\/')).replace('__RMB__', json.dumps(base_redmine_url.rstrip('/'))) \
       .replace('__ST__', json.dumps(st_of, ensure_ascii=False).replace('</', '<\\/')) \
       .replace('__HIST__', json.dumps(hist_js, ensure_ascii=False).replace('</', '<\\/')) \
@@ -8968,6 +8971,7 @@ def process_3ds_sheets():
             tkt = ''
         if tkt:
             spec_tk.append((tkt, oid, heading, new_entries))
+            DS3_SPEC_TK[heading] = tkt
         chg[oid] = (new_entries + (chg.get(oid) or []))[:3000]
         snap[oid] = {'date': today_s, 'items': recs}
         since7 = (date.today() - timedelta(days=7)).isoformat()
@@ -8994,7 +8998,7 @@ def process_3ds_sheets():
                 '.it:target{background:#fffbe6;outline:2px solid #fcd34d}</style></head><body><div id="nav"><div style="padding:0 14px 6px"><a href="../Summary.html" style="padding:0">&larr; Back to dashboard</a></div>'
                 '<h3>Contents</h3><ul id="toc"></ul></div><div id="content"><div class="meta">3DS requirement specification ' + html_escape(oid) + ' &mdash; generated ' +
                 datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) + ' &mdash; <a href="' + DS3_PAGE + '#spec=' + __import__('urllib.parse', fromlist=['quote']).quote(heading, safe='') +
-                '">changes of this specification</a></div>' + '\n'.join(parts) + '</div>'
+                '">changes of this specification</a>' + (f' &mdash; ticket <a href="{base_redmine_url.rstrip("/")}/issues/{tkt}" target="_blank">#{tkt}</a> (the changes are added to its journal)' if tkt else '') + '</div>' + '\n'.join(parts) + '</div>'
                 '<script>var toc=document.getElementById("toc");document.querySelectorAll("#content h1,#content h2,#content h3,#content h4,#content h5,#content h6").forEach(function(h,i){'
                 'var id="section_"+i;h.id=id;var li=document.createElement("li");li.className=h.tagName.toLowerCase();var a=document.createElement("a");a.href="#"+id;a.textContent=h.innerText;li.appendChild(a);toc.appendChild(li)});</script>'
                 '</body></html>')
