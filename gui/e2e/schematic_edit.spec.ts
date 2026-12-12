@@ -132,3 +132,24 @@ test("canvas menu adds a wire; Ctrl+Z undoes the last applied change", async ({ 
   await page.keyboard.press("Control+z");
   await expect(page.getByTestId("toast")).toContainText("Undone", { timeout: 60000 });
 });
+
+test("Properties panel: quick tie / float on a port row (hover buttons and right-click)", async ({ page }) => {
+  await openTopPins(page);
+  await page.getByTestId(`node-${S}.u_smmu`).locator(".pin-head").click();
+  await expect(page.getByTestId("props-title")).toHaveText("u_smmu");
+  const row = page.getByTestId("port-bypass");
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await page.getByTestId("qa-float-bypass").click();                  // tied to 1'b0 by the first test: float it
+  await expect(page.getByTestId("edit-title")).toContainText("Float bypass");
+  await expect(page.getByTestId("edit-ops")).toContainText(`disconnect ${S}.u_smmu.bypass`);
+  await expect(page.getByTestId("edit-accept")).toBeChecked();         // leaving it open is the point
+  await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
+  await row.click({ button: "right" });
+  await expect(page.getByTestId("ctxmenu")).toBeVisible();
+  await page.getByTestId("cm-pp-tie").hover();
+  await page.getByTestId("cm-pp-tie1").click();
+  await expect(page.getByTestId("edit-ops")).toContainText(`reconnect ${S}.u_smmu.bypass ← 1'b1`);
+  await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
+  await shot(page, "75-props-tie-float");
+});

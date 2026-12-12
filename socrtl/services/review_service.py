@@ -264,11 +264,19 @@ def _files_of(store: Any, sid: str) -> dict[str, tuple[str, str]]:
 
 
 def _pick_snapshot(store: Any, since: str | None) -> dict[str, Any]:
+    """The snapshot to compare with: ``None`` / ``"baseline"`` the first build; ``"previous"`` the one before the latest
+    (the latest itself when it is the only one); else a snapshot id or its start."""
     rows = store.list_snapshots()
     if not rows:
         raise ReviewError("no snapshots in the database: build the design first")
-    if not since:
+    if not since or since == "baseline":
         return {**rows[0], "why": "first build (baseline)"}
+    if since == "previous":
+        latest = store.latest_snapshot_id()
+        ids = [r["snapshot_id"] for r in rows]
+        i = ids.index(latest) if latest in ids else len(rows) - 1
+        return ({**rows[i - 1], "why": "previous build"} if i > 0
+                else {**rows[0], "why": "first build (baseline; no earlier build)"})
     hits = [r for r in rows if r["snapshot_id"].startswith(since)]
     if len(hits) != 1:
         raise ReviewError(f"snapshot {since!r}: " + ("not in the database" if not hits else "ambiguous, give more of it"))

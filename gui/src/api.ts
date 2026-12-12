@@ -98,6 +98,7 @@ export interface InputStale { up_to_date: boolean; reason: string; changed: stri
 export interface AppProgress {
   running: boolean; project: string | null; stage: string; lines: string[];
   log: string | null; error: string | null; elapsed: number; cancelled?: boolean;
+  needs_compat?: NeedsCompat | null;   // found by the VHDL step of the running compile: asked at once
 }
 
 export interface AppState { app: boolean; current: string | null; demo?: string | null; recent: { project: string; name: string }[] }

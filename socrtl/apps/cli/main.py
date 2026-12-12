@@ -864,7 +864,7 @@ def review_cmd(
         from socrtl.services import equiv_service as EQ
 
         try:
-            eq = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", since=since,
+            eq = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", since=since or "baseline",
                           say=lambda m: typer.echo(m, err=True))
         except EQ.EquivError as exc:
             typer.echo(f"error: equivalence check: {exc}", err=True)
@@ -999,8 +999,8 @@ def _review_project(dbp: Path, project: Path | None):
 def equiv_cmd(
     scope: Annotated[str | None, typer.Option("--scope", "-s", help="Instance path to check under (default: the whole "
                                               "design), e.g. soc_top.u_cluster.")] = None,
-    since: Annotated[str | None, typer.Option("--since", help="Compare with this snapshot (id or its start; default: "
-                                              "the first build = the baseline).")] = None,
+    since: Annotated[str | None, typer.Option("--since", help="Compare with this snapshot: id or its start, 'baseline' "
+                                              "(the first build) or 'previous' (default: the previous build).")] = None,
     out: Annotated[Path | None, typer.Option("--out", "-o", help="Folder for the result folder (default: "
                                              "reports/equiv next to project.yaml).")] = None,
     depth: Annotated[int, typer.Option("--depth", help="Clock cycles the proof looks at (equiv_simple / "
@@ -1013,7 +1013,8 @@ def equiv_cmd(
     db: DbOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Equivalence check of every module that changed since the baseline build (SystemVerilog and VHDL), each on its
+    """Equivalence check of every module that changed since the previous build (``--since baseline``: since the first
+    build; or a snapshot) (SystemVerilog and VHDL), each on its
     own with its sub-instances as black boxes. Exit 0 when every changed module is EQUIVALENT (or none changed), 1
     otherwise (NOT PROVEN, INTERFACE CHANGED, NOT CHECKED), 2 when it cannot run."""
     from socrtl.services import equiv_service as EQ

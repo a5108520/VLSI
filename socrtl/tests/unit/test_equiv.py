@@ -133,8 +133,13 @@ def test_vhdl_through_ghdl_synthesis_and_an_sv_parent_with_vhdl_black_boxes(desi
     assert {"mux4", "fifo_sync", "uart_tx"} <= set(mods["msoc_top"]["black_boxes"])
     edit(rtl / "mux4.vhd", 'elsif sel = "10" then y <= in2;', 'elsif sel = "10" then y <= in3;')
     build(root, db)
-    mods = by_module(run(root, db))
+    r = run(root, db)                    # default: compared with the previous build - only what the last change did
+    mods = by_module(r)
+    assert r["compared"]["from"]["what"] == "previous build"
     assert mods["mux4"]["verdict"] == EQ.NOT_PROVEN and mods["mux4"]["differences"][0].startswith("y")
+    assert "msoc_top" not in mods                                                   # unchanged since the previous build
+    mods = by_module(run(root, db, since="baseline"))   # everything since the first build
+    assert mods["mux4"]["verdict"] == EQ.NOT_PROVEN
     assert mods["msoc_top"]["verdict"] == EQ.EQUIVALENT                             # the change is in mux4 (a black box here)
 
 

@@ -3,8 +3,8 @@ Cancel can stop it at any moment. Started by :func:`socrtl.apps.desktop.compile_
 
 usage: python -m socrtl.apps.compile_child PROJECT DB LOG|- COMMAND
 
-Writes one JSON object per line to stdout: ``{"line": ...}`` (progress), then ``{"done": SNAPSHOT_ID}`` or
-``{"error": [TYPE, MESSAGE, MISSING_FILES]}``.
+Writes one JSON object per line to stdout: ``{"line": ...}`` (progress), ``{"notice": [KIND, DATA]}`` (something that
+needs the designer, while the compile goes on), then ``{"done": SNAPSHOT_ID}`` or ``{"error": [TYPE, MESSAGE, MISSING_FILES]}``.
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
         def put(item: tuple) -> None:
             if item[0] == "line":
                 send({"line": item[1]})
+            elif item[0] == "notice":
+                send({"notice": [item[1], item[2]]})
             elif item[0] == "done":
                 send({"done": item[1]})
             else:

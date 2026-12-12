@@ -113,6 +113,7 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
   const [res, setRes] = useState<EquivResult | null>(null);
   useEffect(() => { api.snapshots().then(setSnaps).catch(() => setSnaps([])); }, []);
   const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint");
+  const prev = snaps.length > 1 ? snaps[snaps.length - 2] : snaps[0];   // the default: the build before the latest
   const run = () => {
     setBusy(true); setErr(null); setRes(null);
     api.equivCheck({ scope: scope.trim() || undefined, since: since || undefined }).then(setRes).catch((e) => setErr(e.message)).finally(() => setBusy(false));
@@ -126,7 +127,8 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
         <input data-testid="equiv-scope" value={scope} placeholder="the whole design, or an instance path (soc_top.u_cluster)" onChange={(e) => setScope(e.target.value)} /></label>
       <label className="cs-f"><span>Compare with</span>
         <select data-testid="equiv-since" value={since} onChange={(e) => setSince(e.target.value)}>
-          {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "" : s.snapshot_id}>
+          <option value="">{prev ? `${snapTime(prev)} · ` : ""}the previous build (what the last change did){prev ? ` · ${prev.snapshot_id.slice(0, 10)}` : ""}</option>
+          {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "baseline" : s.snapshot_id}>
             {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>

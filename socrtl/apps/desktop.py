@@ -281,7 +281,7 @@ def open_window(url: str, home: Path, say=print) -> tuple[str, subprocess.Popen]
     return None
 
 
-def compile_into(project: Path, db: Path, say=print, progress=None, force: bool = False, log=None) -> str:
+def compile_into(project: Path, db: Path, say=print, progress=None, force: bool = False, log=None, notice=None) -> str:
     """Compile ``project`` into ``db``. ``progress`` (optional) gets one line per compile stage; ``log`` (a
     :class:`CompileLog`) gets the whole compile log (header, design files, diagnostics, summary). The project is loaded
     BEFORE the database is touched, so a bad project.yaml / filelist never leaves an empty database behind."""
@@ -312,7 +312,7 @@ def compile_into(project: Path, db: Path, say=print, progress=None, force: bool 
     try:
         with SnapshotStore(db) as st:
             prev = st.latest_snapshot_id()
-            out = CompilationManager(st).compile_project(resolved, progress=step, force=force)
+            out = CompilationManager(st).compile_project(resolved, progress=step, force=force, notice=notice)
             if out.created or out.model.snapshot_id != prev:
                 SS.after_compile(st, prev, out.model.snapshot_id, checkpoint=True)   # opening / rebuilding = a build
     except BaseException as exc:
@@ -484,7 +484,8 @@ def _child_compile(project: str, db: str, log_path: str | None, command: str, q:
         log = CompileLog(None, echo=echo)
     log.progress(f"SoC Builder {__import__('socrtl').__version__}: compiling {project}")
     try:
-        sid = compile_into(Path(project), Path(db), say=lambda *_: None, log=log)
+        sid = compile_into(Path(project), Path(db), say=lambda *_: None, log=log,
+                           notice=lambda kind, data: q.put(("notice", kind, data)))
         log.progress("done")
         q.put(("done", sid))
     except BaseException as exc:   # noqa: BLE001 - every failure goes back to the app, typed
@@ -509,13 +510,14 @@ def _rebuild_error(name: str, msg: str, missing: list[str]) -> BaseException:
 
 
 def compile_cancellable(project: Path, db: Path, log_path: Path | None, echo, cancel: threading.Event,
-                        command: str = "File > Open Project (SoC Builder app)") -> str:
+                        command: str = "File > Open Project (SoC Builder app)", notice=None) -> str:
     """:func:`compile_into` in a separate process, so a compile can be cancelled at any moment - also in the middle of a
     long compiler stage (slang elaborating a big design for many minutes cannot be interrupted inside this process).
     ``echo`` gets the progress lines; ``cancel`` set: the process is stopped and :class:`CompileCancelled` raised. An
     unfinished database write is rolled back by SQLite, so the database stays as it was. Errors come back with their
     type (MissingSourcesError keeps its file list). ``SOCBUILDER_COMPILE_INPROCESS=1``: in this process (no cancel
-    during a compiler stage)."""
+    during a compiler stage). ``notice(kind, data)``: what needs the designer while the compile goes on (see
+    ``CompilationManager.compile_project``)."""
     import queue as _queue
     import tempfile
 
@@ -527,6 +529,9 @@ def compile_cancellable(project: Path, db: Path, log_path: Path | None, echo, ca
             item = q.get()
             if item[0] == "line":
                 echo(item[1])
+            elif item[0] == "notice":
+                if notice:
+                    notice(item[1], item[2])
             else:
                 res = item
         if res and res[0] == "done":
@@ -574,6 +579,9 @@ def compile_cancellable(project: Path, db: Path, log_path: Path | None, echo, ca
                 break
             if "line" in item:
                 echo(item["line"])
+            elif "notice" in item:
+                if notice:
+                    notice(*item["notice"])
             else:
                 result = item
         proc.wait(60)

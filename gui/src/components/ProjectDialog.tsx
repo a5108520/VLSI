@@ -1,7 +1,7 @@
 /* File > Open project / New project from filelist (desktop app only: `socbuilder app`).
    The app server runs on the user's own machine, so the folder browser shows that user's own disks, like a native
    "Open" dialog. Opening compiles the project on first use; the GUI then reloads on the new design. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AppBrowse, type AppOpened, type AppProgress, type AppState, type InputStale, type NeedsBlackbox, type NeedsCompat } from "../api";
 
 type Mode = "open" | "new";
@@ -31,6 +31,9 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   // SoC Builder rewrites them for its own compile (files unchanged)
   const [compat, setCompat] = useState<(NeedsCompat & { project: string; compiled: boolean }) | null>(null);
   const [compatChoice, setCompatChoice] = useState<"rtl" | "rewrite" | null>(null);
+  // asked during the compile (the VHDL step found them): "keep compiling" hides it for that project; option 2 restarts
+  const compatDismissed = useRef<string | null>(null);
+  const restartWith = useRef<string | null>(null);
   const opened = (r: AppOpened, project: string) => {
     if (r.needs_blackbox || r.needs_compat) {
       const p = r.project || project;
@@ -43,6 +46,14 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   /** Both questions answered: black boxes (if any) and, if the designer agreed, the compat rewrite; then ONE rebuild. */
   const fixAndContinue = () => {
     const p = (bbox ?? compat)!.project;
+    if (busy && compat) {   // asked while compiling
+      if (compatChoice === "rewrite") {   // record the agreement, stop this compile, start it again with the rewrite
+        api.appCompat(p).then(() => { restartWith.current = p; setCompat(null); setCancelling(true); return api.appCancel(); })
+          .catch((e) => setErr(e.message));
+      } else { compatDismissed.current = p; setCompat(null); }   // option 1: the compile goes on
+      return;
+    }
+    if (compat && !compat.compiled && !bbox && compatChoice !== "rewrite") { setCompat(null); return; }   // fix the RTL first
     setBusy(true); setErr(null);
     let chain: Promise<unknown> = Promise.resolve();
     if (bbox) chain = chain.then(() => api.appBlackbox({ project: p, modules: bbox.modules.map((m) => m.name), missing_files: bbox.missing_files }));
@@ -66,6 +77,14 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
     const t = window.setInterval(() => api.appProgress().then(setProg).catch(() => undefined), 700);
     return () => window.clearInterval(t);
   }, [busy]);
+  // the VHDL step found case statements GHDL rejects: ask now (while compiling, or after a failed compile)
+  useEffect(() => {
+    const nc = prog?.needs_compat, p = prog?.project;
+    if (!nc || !p || compat || compatDismissed.current === p || restartWith.current) return;
+    if (busy || (err && prog?.error && !prog?.cancelled)) {
+      setCompat({ ...nc, project: p, compiled: false }); setCompatChoice(null);
+    }
+  }, [prog, busy, err]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (path?: string) => {
     setErr(null);
@@ -79,9 +98,14 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   useEffect(() => { if (!busy) setCancelling(false); }, [busy]);
   const open = (project: string, rebuild = false) => {
     setBusy(true); setErr(null); setStale(null); setBbox(null);
+    if (!rebuild) compatDismissed.current = null;
     api.appOpen(project, rebuild)
       .then((r) => opened(r, project))
-      .catch((e) => setErr(e.message)).finally(() => setBusy(false));
+      .catch((e) => setErr(e.message)).finally(() => {
+        setBusy(false);
+        const again = restartWith.current;   // option 2 chosen during the compile: compile again, now with the rewrite
+        if (again) { restartWith.current = null; setCancelling(false); open(again, true); }
+      });
   };
   const create = () => {
     setBusy(true); setErr(null);
@@ -168,8 +192,9 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
               <button data-testid="pd-bbox-no" onClick={() => setBbox(null)}>Cancel</button>
             </div>}
           </div>)}
-        {compat && !busy && (
+        {compat && (
           <div className="pd-stale" data-testid="pd-compat">
+            {busy && <div className="small" data-testid="pd-compat-live"><b>Found while compiling</b> - answer now; the compile goes on meanwhile.</div>}
             <div><b>GHDL rejects {compat.case_statements.length} VHDL-93 case statement(s)</b> ("choice subtype is not locally static";
               VCS / Xcelium accept them). Commercial simulators relax this rule; GHDL does not, so these units are not compiled.</div>
             <pre className="pd-log" data-testid="pd-compat-list">{compat.case_statements.join("\n")}</pre>
@@ -184,10 +209,12 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
               is listed in the log and Problems. Recorded in project.yaml (<code>compat:</code>, who and when).</label>
             <div className="row">
               <button className="primary" data-testid="pd-fix-continue" disabled={!compatChoice} onClick={fixAndContinue}>
-                {compatChoice === "rewrite" ? (bbox ? "Black-box, rewrite (designer agreed) and rebuild" : "Rewrite (designer agreed) and rebuild")
-                  : bbox ? "Black-box and rebuild (fix the RTL later)" : "Open as is (fix the RTL)"}</button>
-              {(compat.compiled || bbox?.compiled) && <button data-testid="pd-compat-asis" onClick={() => onOpened(compat.project)}>Open as is (with the errors)</button>}
-              <button data-testid="pd-compat-no" onClick={() => { setCompat(null); setBbox(null); }}>Cancel</button>
+                {busy ? (compatChoice === "rewrite" ? "Agree: stop this compile and restart it with the rewrite" : "Keep compiling (fix the RTL later)")
+                  : compatChoice === "rewrite" ? (bbox ? "Black-box, rewrite (designer agreed) and rebuild" : "Rewrite (designer agreed) and rebuild")
+                  : bbox ? "Black-box and rebuild (fix the RTL later)" : compat.compiled ? "Open as is (fix the RTL)" : "OK (fix the RTL, then open again)"}</button>
+              {!busy && (compat.compiled || bbox?.compiled) && <button data-testid="pd-compat-asis" onClick={() => onOpened(compat.project)}>Open as is (with the errors)</button>}
+              <button data-testid="pd-compat-no" onClick={() => { if (busy) compatDismissed.current = compat.project; setCompat(null); setBbox(null); }}>
+                {busy ? "Ask me later" : "Cancel"}</button>
             </div>
           </div>)}
         {stale && !busy && (

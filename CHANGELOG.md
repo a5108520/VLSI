@@ -3,6 +3,23 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.19
+
+**The option 1 / 2 question comes at once.** File > Open Project asks about VHDL-93 case statements GHDL rejects as soon
+as the VHDL step finds them, while the rest of the compile goes on (and also after a compile that failed), not only after a
+finished build: a big design's SystemVerilog step can take long. Option 2 records the agreement, stops that compile and
+starts it again with the rewrite; option 1 lets it go on.
+
+**Equivalence compares with the previous build by default** (what the last change did); `--since baseline` / "the baseline"
+for everything since the first build. In a change report it still uses the report's own baseline.
+
+**Quick tie / float in the Properties panel.** Hover a port: `0` / `1` / `⌀`; right-click: *Tie to* (1'b0, 1'b1, '0, a
+constant), *Float*, *Connect…*; a selected port: *Tie 0* / *Tie 1* / *Float*; *Tie all to '0* for the unconnected inputs.
+Each is one validated plan, previewed before it is applied.
+
+**New app logo.** A flat, modern tile (a chip feeding a hierarchy) instead of the chip with pins and a check badge:
+window, Start menu / desktop icon, Setup and the GUI.
+
 ## 2026.12.18
 
 **Linux window fixed: "undefined symbol: gbm_bo_get_fd_for_plane".** Qt WebEngine 6.9 needs libgbm from Mesa 21.1 or

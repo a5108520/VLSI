@@ -328,7 +328,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `replay CHANGES`, `diff CHANGES`, `apply CHANGES [--yes] [--override REASON] [--ref ECR0001]... [--reason TEXT]` | reproduce, show, and (with `--yes`) write a change set (apply keeps a backup of every file it writes); `--override` applies a FAILED set after review (see *Apply with override*); `--ref` records the [ECR](#traceability-ecr--rfq-numbers-of-every-change) it implements, `--reason` why when there is none |
 | `ecr [--ref ECR0001] [--write] [--project P] [--changes DIR] [--db F] [--json]`, `ecr amend CHANGESET --ref ECR0002 [--reason TEXT]` | the [change record](#traceability-ecr--rfq-numbers-of-every-change): every applied change set with its ECR numbers, reason and author, a summary per ECR, the changes without one; `--write` = `reports/trace/change-record.html` / `.csv` / `.yaml`; `amend` corrects the ECR of an applied change set (an amendment, the change set is not rewritten) |
 | `revert CHANGES --yes` | undo an applied change set (refused if a file was edited after the apply) |
-| `equiv [--scope INSTANCE] [--since SNAPSHOT] [-o DIR] [--depth N] [-j N] [--project P] [--changes DIR] [--db F] [--json]` | [equivalence check](#equivalence-check-of-the-changed-modules) of every module whose RTL changed since the baseline build (SystemVerilog and VHDL), each on its own with its sub-instances as black boxes: EQUIVALENT / NOT PROVEN / INTERFACE CHANGED / NOT CHECKED per module, in `reports/equiv/equiv_<scope>_<date_time>/`; exit 0 = all equivalent (or none changed) |
+| `equiv [--scope INSTANCE] [--since SNAPSHOT] [-o DIR] [--depth N] [-j N] [--project P] [--changes DIR] [--db F] [--json]` | [equivalence check](#equivalence-check-of-the-changed-modules) of every module whose RTL changed since the previous build (`--since baseline`: the first build) (SystemVerilog and VHDL), each on its own with its sub-instances as black boxes: EQUIVALENT / NOT PROVEN / INTERFACE CHANGED / NOT CHECKED per module, in `reports/equiv/equiv_<scope>_<date_time>/`; exit 0 = all equivalent (or none changed) |
 | `review [--since SNAPSHOT] [-t TITLE] [-o DIR] [--project P] [--changes DIR] [--no-structure] [--equiv] [--ref ECR0001] [--db F] [--json]` | [review report](#review-reports-every-change-for-dv-and-reviewers) of every change since the baseline build (or `--since` a kept snapshot), each file labelled *by SoC Builder* (change set / recipe step) or *outside SoC Builder*: `reports/review/all-changes_<what>_<date_time>/` with review.html, changes.patch, before/ + after/, review.yaml, README.txt |
 | `ip list`, `ip show`, `ip validate` | IP catalog and manifest-vs-RTL verification |
 | `ip new`, `ip import`, `ip add`, `ip register-catalog` | grow the catalog: scaffold an IP, make one from RTL (manifest inferred and verified), add it to a catalog, register a catalog in project.yaml |
@@ -671,7 +671,11 @@ module, instance or port is refused with the reason. Navigation is disabled whil
   signals, files and findings - for ECO review (`GET /api/snapshots/diff?a=&b=`).
 * **Schematic editing** (EDA style; every action opens the *Edit* tab with the operations it means, previews ONE plan
   validated in a temporary copy, and is applied after review - or *Add to Change set* to batch it with other edits):
-  * **Right-click a pin** (Pins view): *Connect…* (ranked sources), *Disconnect*, *Tie to* 1'b0 / 1'b1 / '0 / a constant,
+  * **Properties panel, quick tie / float**: hover a port of the selected instance for `0` / `1` (tie; `'0` / `'1` on a
+    vector) and `⌀` (float = leave it unconnected, `.port()`, the open port accepted on purpose); right-click it for *Tie to*
+    1'b0 / 1'b1 / '0 / a constant…, *Float*, *Connect…*; a selected port has *Tie 0* / *Tie 1* / *Float* buttons; the
+    "unconnected inputs" box has *Tie all to '0*. Same Edit tab: one plan, previewed and validated before it is applied.
+  * **Right-click a pin** (Pins view): *Connect…* (ranked sources), *Disconnect (float)*, *Tie to* 1'b0 / 1'b1 / '0 / a constant,
     *Connect to a new wire…*, *Export as port of <module>…*, *Fan out to the selected pins* / *Bulk connect from here (Pattern Search)…*
     (output pins), *Find every open '<name>' input…*, trace, RTL, properties. On the scope's own ports: *Bulk connect from here…*,
     *Connect to the selected pins*, *Remove port*. A pin of a generate group (x4) acts on every copy (one statement edit).
@@ -827,7 +831,9 @@ so every VHDL compile / dependency scan runs in its own worker process.
   right after the GHDL errors in the live progress (`fix: ...`) and again in the diagnostics at the end of the log. A unit GHDL
   rejects is not analysed, so a comment (`--lint ...`) cannot waive such an error: it is a compile error, not a lint finding.
   **Option 1**: the designer makes the suggested change in the RTL. **Option 2**, only if the designer agrees: project.yaml
-  `compat: {vhdl_case_select_rewrite: true}` (File > Open Project asks and records who / when) - SoC Builder compiles a
+  `compat: {vhdl_case_select_rewrite: true}` (File > Open Project asks and records who / when; it asks as soon as the VHDL
+  step finds them - while the rest of the compile goes on - and also after a compile that failed; option 2 then stops that
+  compile and starts it again with the rewrite) - SoC Builder compiles a
   rewritten copy of those files (a second GHDL run; line numbers unchanged, positions mapped back), the files on disk are
   unchanged, SoC Builder does not edit them, and each rewrite is a `ghdl-compat-rewrite` warning. `POST /api/app/compat`.
 * **Libraries / order**: files are analysed in manifest order (VHDL needs dependency order); the build graph records
@@ -1159,8 +1165,10 @@ contacts the tracker, and a wrong URL breaks nothing.
 
 ## Equivalence check of the changed modules
 
-Proves that each module whose RTL changed since the baseline build (or `--since` a kept snapshot) behaves the same as
-before, for all inputs. GUI: the **Equivalence** button next to *Build & Check* (toolbar; also *Build* menu), or **Changes & snapshots**
+Proves that each module whose RTL changed since the **previous build** (what the last change did; `--since baseline`:
+since the first build; or `--since` a kept snapshot) behaves the same as before, for all inputs. Inside a change report
+(`review --equiv`) it compares with the report's own baseline, so the report's diffs and its equivalence cover the same
+changes. GUI: the **Equivalence** button next to *Build & Check* (toolbar; also *Build* menu), or **Changes & snapshots**
 panel > *Check equivalence…* (a *Scope*: the whole design or an
 instance path); CLI `socbuilder equiv [--scope soc_top.u_cluster]`; REST `POST /api/equiv` (`scope`, `since`, `depth`).
 

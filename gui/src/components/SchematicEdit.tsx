@@ -173,21 +173,38 @@ export interface Ctx {
   onUp: () => void; onAddIp: () => void; onToggleView: () => void; detail: boolean; instDef: (path: string) => Promise<{ definition: string; ports: { name: string; connected: boolean; direction: string }[] }>;
 }
 
-const tieSub = (c: Ctx, ids: string, paths: string[], connected: boolean): MenuItem[] => {
+const tieSub = (c: Ctx, ids: string, paths: string[], connected: boolean): MenuItem[] => tieItems(c.run, ids, paths, connected);
+
+/** Tie instance input(s) to a constant: 1'b0, 1'b1, '0, or one typed in. ONE plan, previewed before it is applied. */
+export function tieSpec(paths: string[], connected: boolean, k: string): EditSpec {
+  const op = paths.length === 1
+    ? { operation: connected ? "reconnect" : "connect", source: k, destination: paths[0], strategy: "SAME_SCOPE" }
+    : { operation: "bulk_connect", source: k, destinations: paths, mode: connected ? "reconnect" : "connect", strategy: "SAME_SCOPE" };
+  return { title: `Tie ${paths.length === 1 ? leaf(paths[0]) : `${paths.length} pins`} to ${k}`, lines: paths.slice(0, 8), build: () => [op as Op] };
+}
+
+/** Float = leave the port unconnected on purpose (`.port()`); the open input / output is reported, accepted by default. */
+export function floatSpec(paths: string[], current?: string): EditSpec {
+  return { title: `Float ${paths.length === 1 ? leaf(paths[0]) : `${paths.length} pins`} (leave unconnected)`,
+    lines: [...(current ? [`currently: ${current}`] : []), ...paths.slice(0, 8)], accept: true,
+    build: () => [paths.length === 1 ? { operation: "disconnect", port: paths[0] } : { operation: "bulk_disconnect", ports: paths }] };
+}
+
+export function tieItems(run: (s: EditSpec) => void, ids: string, paths: string[], connected: boolean): MenuItem[] {
   const one = (k: string) => (paths.length === 1
     ? { operation: connected ? "reconnect" : "connect", source: k, destination: paths[0], strategy: "SAME_SCOPE" }
     : { operation: "bulk_connect", source: k, destinations: paths, mode: connected ? "reconnect" : "connect", strategy: "SAME_SCOPE" });
-  const spec = (k: string): EditSpec => ({ title: `Tie ${paths.length === 1 ? leaf(paths[0]) : `${paths.length} pins`} to ${k}`, lines: paths.slice(0, 8), build: () => [one(k)] });
+  const spec = (k: string): EditSpec => tieSpec(paths, connected, k);
   return [
-    { id: `${ids}-tie0`, label: "1'b0", run: () => c.run(spec("1'b0")) },
-    { id: `${ids}-tie1`, label: "1'b1", run: () => c.run(spec("1'b1")) },
-    { id: `${ids}-tiez`, label: "'0 (all bits)", run: () => c.run(spec("'0")) },
-    { id: `${ids}-tiec`, label: "Constant…", run: () => c.run({
+    { id: `${ids}-tie0`, label: "1'b0", run: () => run(spec("1'b0")) },
+    { id: `${ids}-tie1`, label: "1'b1", run: () => run(spec("1'b1")) },
+    { id: `${ids}-tiez`, label: "'0 (all bits)", run: () => run(spec("'0")) },
+    { id: `${ids}-tiec`, label: "Constant…", run: () => run({
       title: `Tie ${paths.length === 1 ? leaf(paths[0]) : `${paths.length} pins`} to a constant`, lines: paths.slice(0, 8),
       fields: [{ key: "k", label: "constant", value: "", placeholder: "8'hA5" }],
-      build: (v) => (CONST.test(v.k.trim()) ? [one(v.k.trim())] : "enter a constant such as 1'b0, 8'hFF, '0") }) },
+      build: (v) => (CONST.test(v.k.trim()) ? [one(v.k.trim()) as Op] : "enter a constant such as 1'b0, 8'hFF, '0") }) },
   ];
-};
+}
 
 // ------------------------------------------------------------------------------------------------ pins
 export function pinMenu(c: Ctx, path: string): MenuState["items"] {
@@ -207,7 +224,7 @@ export function pinMenu(c: Ctx, path: string): MenuState["items"] {
 
   if (r.kind === "child") {
     if (isIn && r.members.length === 1) items.push({ id: "pin-connect", label: "Connect… (pick a source)", run: () => c.onConnect(path) });
-    items.push({ id: "pin-disconnect", label: "Disconnect", hint: "Del", disabled: conn ? undefined : "not connected", run: () => c.run(disc()) });
+    items.push({ id: "pin-disconnect", label: "Disconnect (float)", hint: "Del", disabled: conn ? undefined : "not connected", run: () => c.run(disc()) });
     if (isIn) items.push({ id: "pin-tie", label: "Tie to", sub: tieSub(c, "pin", r.members, conn) });
     items.push({ id: "pin-newwire", label: "Connect to a new wire…", run: () => c.run({
       title: `New wire for ${leaf(r.owner)}.${pin.name}`,

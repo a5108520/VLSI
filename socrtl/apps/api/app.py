@@ -200,7 +200,7 @@ class ReviewIn(BaseModel):
 
 class EquivIn(BaseModel):
     scope: str | None = None                # instance path (default: the whole design)
-    since: str | None = None                # snapshot to compare with (default: the first build = baseline)
+    since: str | None = None                # snapshot to compare with: default the previous build; "baseline"; an id
     depth: int = 8                          # clock cycles the proof looks at
 
 
@@ -1528,7 +1528,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         if b.out and not inside(out if out.is_absolute() else root / out, root):
             local_only(request)
         out = out if out.is_absolute() else root / out
-        eq = run_equiv(EquivIn(since=b.since)) if b.equiv else None
+        eq = run_equiv(EquivIn(since=b.since or "baseline")) if b.equiv else None   # the report's own baseline
         try:
             with lock:
                 r = RV.report(root, db(), changes_root(), out, since=b.since, title=b.title, structure=b.structure,
@@ -1557,7 +1557,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.post("/api/equiv", tags=["review"])
     def equiv_check(b: EquivIn) -> dict[str, Any]:
-        """Equivalence check of every module that changed since the baseline build (``since``: another snapshot) in
+        """Equivalence check of every module that changed since the previous build (``since``: "baseline" = the first
+        build, or another snapshot) in
         ``scope`` (an instance path; default the whole design): each changed module compared before / now on its own,
         its sub-instances as black boxes. Per module: EQUIVALENT, NOT PROVEN (signals listed), INTERFACE CHANGED,
         NOT CHECKED (reason). Written to reports/equiv/equiv_<scope>_<date_time>/."""
@@ -2518,7 +2519,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         # what the running (or last) compile is doing: read by GET /api/app/progress WITHOUT the compile lock
         progress: dict[str, Any] = {"running": False, "project": None, "started": None, "finished": None,
-                                    "stage": "", "lines": [], "log": None, "error": None, "cancelled": False}
+                                    "stage": "", "lines": [], "log": None, "error": None, "cancelled": False,
+                                    "needs_compat": None}
         cancel = threading.Event()   # POST /api/app/cancel: stop the running compile
 
         def compile_logged(project: Path, dbf: Path, home: Path) -> None:
@@ -2543,10 +2545,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     log_path = None
             cancel.clear()
             progress.update(running=True, project=str(project), started=_t.time(), finished=None, stage="starting",
-                            lines=[], log=str(log_path) if log_path else None, error=None, cancelled=False)
+                            lines=[], log=str(log_path) if log_path else None, error=None, cancelled=False,
+                            needs_compat=None)
+
+            def notice(kind: str, data: dict[str, Any]) -> None:   # the dialog asks now, while the compile goes on
+                if kind == "compat":
+                    progress["needs_compat"] = data
             try:
                 # in its own process: File > Open Project > Cancel stops it at once (POST /api/app/cancel)
-                sid = desktop.compile_cancellable(project, dbf, log_path, echo, cancel)
+                sid = desktop.compile_cancellable(project, dbf, log_path, echo, cancel, notice=notice)
                 desktop.activity(project.parent, f"compiled {project.name}: snapshot {sid}"
                                  + (f"; log {log_path}" if log_path else ""))
             except desktop.CompileCancelled as exc:

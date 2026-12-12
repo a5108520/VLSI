@@ -90,6 +90,12 @@ table.plain td { padding: 1px 8px 1px 0; }
 .port-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; padding: 2px 12px 2px 24px; cursor: pointer; }
 .port-row:hover { background:var(--surf3); } .port-row .pd { color:var(--muted); } .port-row .pc { color:var(--ink2); text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .port-row.unconn .pc { color:var(--err); font-weight: 600; }
+/* tie / float quick actions on a port row: shown on hover (right-click: the full menu) */
+.port-row { position: relative; }
+.port-row .qa { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 2px; background: var(--surf3); padding-left: 6px; }
+.port-row:hover .qa { display: inline-flex; }
+.port-row .qa button { font-size: 11px; line-height: 16px; padding: 0 6px; min-width: 20px; border-radius: 4px; }
+.qa-row { display: flex; gap: 6px; margin-top: 6px; }
 
 .tabs { display: flex; gap: 2px; border-bottom:1px solid var(--line); padding: 4px 8px 0; }
 .tabs button { border:1px solid transparent; border-bottom:none; background:transparent; border-radius:4px 4px 0 0; }

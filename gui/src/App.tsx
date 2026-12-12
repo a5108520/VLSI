@@ -846,7 +846,7 @@ export default function App() {
                 {rightTab === "properties" && <Properties key={`props-${epoch}`} selection={selection} onSelectEndpoint={onSelectEndpoint} onTrace={onTrace}
                   onOpenSource={onOpenSource} onDrill={onDrill} onConnect={onConnect} onDesign={(k, i) => openDesign(k, i)}
                   onPortMap={openPortMap} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
-                  onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} />}
+                  onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} onEdit={viewingOld ? undefined : runEdit} />}
                 {rightTab === "outline" && <OutlinePanel selection={selection} onSelect={(p) => { onSelectEndpoint(p); setRightTab("connectivity"); }} />}
                 {rightTab === "connectivity" && <ConnectivityPanel selection={selection} />}
               </div>

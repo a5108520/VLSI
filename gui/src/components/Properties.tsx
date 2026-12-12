@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { EndpointInfo, InstanceDetail, InterfaceLink, SchEdge, Selection } from "../types";
 import { totalIssues } from "../model";
+import { ContextMenu, floatSpec, tieItems, tieSpec, type EditSpec, type MenuState } from "./SchematicEdit";
 
 interface Props {
   selection: Selection;
@@ -17,6 +18,7 @@ interface Props {
   onPathFrom?: (endpoint: string) => void;
   onBulkFrom?: (source: string) => void;
   onIssues?: (instance: string) => void;
+  onEdit?: (spec: EditSpec) => void;        // tie / float quick actions: ONE plan, previewed and validated before applying
 }
 
 function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?: () => void }) {
@@ -31,8 +33,9 @@ function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?:
   );
 }
 
-function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onIoStudio, onChangeSet, onIssues }: { path: string } & Omit<Props, "selection" | "onTrace" | "onConnect">) {
+function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onIoStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
   const [d, setD] = useState<InstanceDetail | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => {
@@ -42,6 +45,19 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
   if (err) return <div className="err">{err}</div>;
   if (!d) return <div className="empty">loading...</div>;
   const unconnected = d.port_groups.flatMap((g) => g.ports).filter((p) => !p.connected && p.direction === "input" && !d.is_top);
+  const editable = !!onEdit && !d.is_top;    // the top's own ports are not bound here
+  type Port = (typeof d.port_groups)[number]["ports"][number];
+  const portMenu = (p: Port, x: number, y: number) => {
+    const full = `${d.path}.${p.name}`, isIn = p.direction === "input";
+    setMenu({ x, y, title: `${d.name}.${p.name}`, items: [
+      { id: "pp-tie", label: "Tie to", disabled: isIn ? undefined : "only inputs are tied (an output is floated)", sub: tieItems(onEdit!, "pp", [full], p.connected) },
+      { id: "pp-float", label: "Float (leave unconnected)", disabled: p.connected ? undefined : "already unconnected",
+        run: () => onEdit!(floatSpec([full], p.expression ? `.${p.name}(${p.expression})` : undefined)) },
+      ...(isIn && onConnect ? [{ id: "pp-connect", label: "Connect… (pick a source)", run: () => onConnect(full) }] : []),
+      "-",
+      { id: "pp-select", label: "Properties of this port", run: () => onSelectEndpoint(full) },
+    ] });
+  };
   return (
     <div data-testid="props-instance">
       <div className="props-title" data-testid="props-title">{d.name}</div>
@@ -74,6 +90,12 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
       {unconnected.length > 0 && (
         <div className="warnbox" data-testid="unconnected-warning">
           {unconnected.length} unconnected input{unconnected.length > 1 ? "s" : ""}: {unconnected.map((p) => p.name).join(", ")}
+          {editable && <div className="qa-row">
+            <button className="small" data-testid="qa-tie-all0" title="tie every unconnected input of this instance to '0 (all bits): one plan, previewed first"
+                    onClick={() => onEdit!(tieSpec(unconnected.map((p) => `${d.path}.${p.name}`), false, "'0"))}>Tie all to '0</button>
+            <button className="small" data-testid="qa-float-all" title="keep them unconnected on purpose: nothing to edit, the findings stay (waive them in Problems)"
+                    onClick={() => onIssues?.(d.path)}>Review in Problems</button>
+          </div>}
         </div>
       )}
       <div className="section">PORTS (grouped)</div>
@@ -84,27 +106,49 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
           </div>
           {open[g.group] && g.ports.map((p) => (
             <div key={p.name} className={`port-row ${!p.connected && !d.is_top ? "unconn" : ""}`}
-                 data-testid={`port-${p.name}`} onClick={() => onSelectEndpoint(`${d.path}.${p.name}`)}>
+                 data-testid={`port-${p.name}`} onClick={() => onSelectEndpoint(`${d.path}.${p.name}`)}
+                 onContextMenu={editable ? (e) => { e.preventDefault(); portMenu(p, e.clientX, e.clientY); } : undefined}
+                 title={editable ? "right-click: tie / float" : undefined}>
               <span className="pn">{p.name}</span>
               <span className="pd">{p.direction === "input" ? "in" : p.direction === "output" ? "out" : p.direction}{p.width && p.width > 1 ? ` [${p.width - 1}:0]` : ""}</span>
               <span className="pc">{p.connected ? p.expression : d.is_top ? "" : "unconnected"}</span>
+              {editable && <span className="qa" onClick={(e) => e.stopPropagation()}>
+                {p.direction === "input" && <>
+                  <button data-testid={`qa-tie0-${p.name}`} title={`tie ${p.name} to ${p.width && p.width > 1 ? "'0" : "1'b0"}`}
+                          onClick={() => onEdit!(tieSpec([`${d.path}.${p.name}`], p.connected, p.width && p.width > 1 ? "'0" : "1'b0"))}>0</button>
+                  <button data-testid={`qa-tie1-${p.name}`} title={`tie ${p.name} to ${p.width && p.width > 1 ? "'1 (all bits)" : "1'b1"}`}
+                          onClick={() => onEdit!(tieSpec([`${d.path}.${p.name}`], p.connected, p.width && p.width > 1 ? "'1" : "1'b1"))}>1</button></>}
+                {p.connected && <button data-testid={`qa-float-${p.name}`} title={`float ${p.name} (leave unconnected)`}
+                          onClick={() => onEdit!(floatSpec([`${d.path}.${p.name}`], `.${p.name}(${p.expression})`))}>⌀</button>}
+              </span>}
             </div>
           ))}
         </div>
       ))}
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
 }
 
-function EndpointProps({ path, onTrace, onOpenSource, onConnect, onPathFrom, onBulkFrom }: { path: string } & Pick<Props, "onTrace" | "onOpenSource" | "onConnect" | "onPathFrom" | "onBulkFrom">) {
+function EndpointProps({ path, onTrace, onOpenSource, onConnect, onPathFrom, onBulkFrom, onEdit }: { path: string } & Pick<Props, "onTrace" | "onOpenSource" | "onConnect" | "onPathFrom" | "onBulkFrom" | "onEdit">) {
   const [e, setE] = useState<EndpointInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [collapse, setCollapse] = useState(false);
   const [resolved, setResolved] = useState(false);
+  const [bound, setBound] = useState<{ connected: boolean; expression?: string | null } | null>(null);   // the port's binding
   useEffect(() => {
-    setE(null); setErr(null);
-    api.endpoint(path).then(setE).catch((x) => setErr(x.message));
-  }, [path]);
+    setE(null); setErr(null); setBound(null);
+    api.endpoint(path).then((x) => {
+      setE(x);
+      if (onEdit && x.endpoint.kind === "PORT" && x.instance.includes(".")) {
+        api.instance(x.instance).then((d) => {
+          const name = path.slice(x.instance.length + 1);
+          const port = d.port_groups.flatMap((g) => g.ports).find((q) => q.name === name);
+          if (port) setBound({ connected: port.connected, expression: port.expression });
+        }).catch(() => undefined);
+      }
+    }).catch((x) => setErr(x.message));
+  }, [path]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="err">{err}</div>;
   if (!e) return <div className="empty">loading...</div>;
   const ep = e.endpoint, s = e.summary;
@@ -127,6 +171,14 @@ function EndpointProps({ path, onTrace, onOpenSource, onConnect, onPathFrom, onB
         {ep.kind === "PORT" && ep.direction === "input" && e.instance.includes(".") && (
           <button data-testid="btn-connect" className="primary" onClick={() => onConnect(path)}>Connect…</button>
         )}
+        {onEdit && bound && <>
+          {ep.direction === "input" && <>
+            <button data-testid="btn-tie0" title="tie this input to 0 (one plan, previewed first)"
+                    onClick={() => onEdit(tieSpec([path], bound.connected, (ep.width ?? 1) > 1 ? "'0" : "1'b0"))}>Tie 0</button>
+            <button data-testid="btn-tie1" title="tie this input to 1 (all bits)"
+                    onClick={() => onEdit(tieSpec([path], bound.connected, (ep.width ?? 1) > 1 ? "'1" : "1'b1"))}>Tie 1</button></>}
+          <button data-testid="btn-float" disabled={!bound.connected} title={bound.connected ? "leave this port unconnected on purpose (.port())" : "already unconnected"}
+                  onClick={() => onEdit(floatSpec([path], bound.expression ?? undefined))}>Float</button></>}
         {onBulkFrom && (ep.kind === "NET" || !!ep.direction) && (
           <button data-testid="btn-bulkfrom" title="open Pattern Search with this signal as the bulk-connect source: search, select (group by), preview ONE validated plan"
                   onClick={() => onBulkFrom(path)}>Bulk connect from here…</button>)}
@@ -185,8 +237,8 @@ export function Properties(p: Props) {
     <div className="panel props" data-testid="properties">
       <div className="props-body">
         {!sel && <div className="empty">Select an instance, connection or port.</div>}
-        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onIoStudio={p.onIoStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} />}
-        {sel?.type === "endpoint" && <EndpointProps path={sel.path} onTrace={p.onTrace} onOpenSource={p.onOpenSource} onConnect={p.onConnect} onPathFrom={p.onPathFrom} onBulkFrom={p.onBulkFrom} />}
+        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onIoStudio={p.onIoStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} onEdit={p.onEdit} onConnect={p.onConnect} />}
+        {sel?.type === "endpoint" && <EndpointProps path={sel.path} onTrace={p.onTrace} onOpenSource={p.onOpenSource} onConnect={p.onConnect} onPathFrom={p.onPathFrom} onBulkFrom={p.onBulkFrom} onEdit={p.onEdit} />}
         {sel?.type === "edge" && <EdgeProps edge={sel.edge} onSelectEndpoint={p.onSelectEndpoint} />}
       </div>
     </div>

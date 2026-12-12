@@ -307,3 +307,30 @@ def test_app_asks_option_1_or_2_and_records_who_agreed(tmp_path, monkeypatch):
     assert hashlib.sha256((tmp_path / "t.vhd").read_bytes()).hexdigest() == before
     c.post("/api/app/compat", json={"project": str(proj)})                         # again: one block, replaced
     assert proj.read_text(encoding="utf-8").count(desktop.CP_BEGIN) == 1
+
+
+def test_the_compat_question_is_asked_as_soon_as_the_vhdl_step_finds_them(tmp_path, monkeypatch):
+    """Not only after a finished build: a big design's later steps can run for a long time (or fail), and the designer
+    must be able to choose option 1 / 2 meanwhile. The notice comes through the compile's own process too."""
+    import threading
+
+    from socrtl.apps import desktop
+
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    (tmp_path / "t.vhd").write_text(COMPAT_VHD, encoding="utf-8")
+    proj = tmp_path / "project.yaml"
+    proj.write_text("schema_version: '1.0'\nproject: {name: t, top: t}\ncompiler: {ghdl: {std: '93c'}}\n"
+                    "sources:\n  - {language: vhdl, files: [t.vhd]}\n", encoding="utf-8")
+    for inprocess in ("1", ""):
+        monkeypatch.setenv("SOCBUILDER_COMPILE_INPROCESS", inprocess)
+        got: list[tuple[str, dict]] = []
+        lines: list[str] = []
+        desktop.compile_cancellable(proj, tmp_path / f"db{inprocess}" / "design.db", None, lines.append,
+                                    threading.Event(), notice=lambda k, d: got.append((k, d)))
+        assert [k for k, _ in got] == ["compat"], (inprocess, got)
+        assert got[0][1]["case_statements"] == ["t.vhd:7"] and "case_sel_7" in got[0][1]["suggestions"][0]
+    # the app keeps it in its progress: the Open dialog asks while the compile goes on
+    monkeypatch.setenv("SOCBUILDER_COMPILE_INPROCESS", "1")
+    c = TestClient(create_app(None, None, app_mode=True))
+    c.post("/api/app/open", json={"project": str(proj), "rebuild": True})
+    assert c.get("/api/app/progress").json()["needs_compat"]["case_statements"] == ["t.vhd:7"]

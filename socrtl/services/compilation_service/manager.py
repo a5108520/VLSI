@@ -58,17 +58,22 @@ class CompilationManager:
         self.isolation = isolation
         self.worker_timeout_s = worker_timeout_s
         self._say: Callable[[str], None] = lambda _m: None
+        self._notice: Callable[[str, dict[str, Any]], None] = lambda _k, _d: None
         self._timings: list[tuple[str, float]] = []
         self._use_cache = False
 
     def compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
-                        force: bool = False) -> CompilationOutcome:
+                        force: bool = False,
+                        notice: Callable[[str, dict[str, Any]], None] | None = None) -> CompilationOutcome:
         """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save).
+        ``notice`` (optional) gets ``(kind, data)`` as soon as something needs the designer, while the compile goes on:
+        ``("compat", {case_statements, suggestions})`` when the VHDL step reports case statements GHDL rejects.
 
         When no input changed since the latest snapshot (see :mod:`.inputs`: configuration, compiler and SoC Builder
         versions, the content of every file the compilers read, the folders they are in), compiling again would give the
         same snapshot: it is returned without compiling (``created`` False). ``force`` compiles anyway."""
         self._say = progress or (lambda _m: None)
+        self._notice = notice or (lambda _k, _d: None)
         self._timings = []
         # reuse unchanged compiler runs (not with force: that means compile everything again)
         self._use_cache = not force and not os.environ.get("SOCRTL_NO_RUN_CACHE") and str(self.store.path) != ":memory:"
@@ -95,6 +100,7 @@ class CompilationManager:
             return self._keep(project, self._compile(project))
         finally:
             self._say = lambda _m: None
+            self._notice = lambda _k, _d: None
 
     def _keep(self, project: ResolvedProject, out: CompilationOutcome) -> CompilationOutcome:
         """project.yaml ``review.keep_sources``: keep a compressed copy of each compiled file version (review reports)."""
@@ -393,6 +399,12 @@ class CompilationManager:
                 self._say(f"       {line}")
         if len(hints) > 21:
             self._say(f"  fix: ... {len(hints) - 21} more suggestion(s) in the diagnostics at the end of the log")
+        cands = compat_from_diagnostics(out.diagnostics, request.root_dir)
+        if cands:
+            try:
+                self._notice("compat", cands)    # ask the designer now, not after the rest of a long compile
+            except Exception:  # noqa: BLE001 - informational: the compile goes on
+                pass
         return out
 
     def _run_in_worker(self, frontend: str, request: CompileRequest) -> FrontendExport:
@@ -423,6 +435,28 @@ class CompilationManager:
 
 
 _PATH_FIELDS = ("path", "parent_path", "endpoint", "endpoint_path", "alias_of", "representative_instance", "iface_instance")
+
+
+def compat_from_diagnostics(diags: Any, root_dir: str | None = None) -> dict[str, Any] | None:
+    """The VHDL-93 case statements GHDL rejects ("choice subtype is not locally static"), from a frontend's diagnostics:
+    ``{case_statements: ["rel/file.vhd:LINE", ...], suggestions: [...]}`` (what File > Open Project asks about), or None."""
+    hints = [d for d in diags if d.code == "ghdl-rewrite-hint"]
+    if not hints:
+        return None
+    root = Path(root_dir) if root_dir else None
+    where = []
+    for d in hints:
+        loc = d.location
+        if loc is None:
+            where.append("?")
+            continue
+        f = Path(loc.file)
+        try:
+            rel = f.relative_to(root).as_posix() if root is not None else f.as_posix()
+        except ValueError:
+            rel = f.as_posix()
+        where.append(f"{rel}:{loc.start_line}")
+    return {"case_statements": where, "suggestions": [d.message for d in hints[:50]]}
 
 
 def _reroot(obj: Any, old: str, new: str) -> Any:

@@ -353,7 +353,9 @@ def _verdict(rc: int, log: str) -> tuple[str, str, list[str], int, int]:
 def check(project: Any, db: Path, changes_root: Path | None, scope: str | None = None, since: str | None = None,
           out_root: Path | None = None, depth: int = 8, timeout_s: int = 900, jobs: int = 2,
           say: Callable[[str], None] = lambda _m: None) -> dict[str, Any]:
-    """Check every changed module in ``scope``. Returns the equiv.yaml content (``folder`` = where it was written)."""
+    """Check every changed module in ``scope``. Returns the equiv.yaml content (``folder`` = where it was written).
+    ``since``: the snapshot to compare with - default the previous build (what the last change did); ``"baseline"`` the
+    first build; or a snapshot id."""
     why = available()
     if why:
         raise EquivError(why)
@@ -364,7 +366,8 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
     root = Path(project.root_dir)
     t0 = time.monotonic()
     with SnapshotStore(db) as store:
-        base = RV._pick_snapshot(store, since)
+        base = RV._pick_snapshot(store, since or "previous")
+        since = base["snapshot_id"]          # the diffs below: from that same snapshot
         latest = store.latest_snapshot_id()
         chk = CompilationManager(store).check_inputs(project, latest)
         if not chk.up_to_date:
