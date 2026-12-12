@@ -5,6 +5,11 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## 2026.12.17
 
+**Install guide for PC and Linux; nothing generated in git.** README > Install: PC (Setup / portable), Linux
+(`install.sh` into your folder, PATH for bash / csh, `-gui`, LSF) and the developer install; README > Releases: how to
+build `dist/`. `.gitignore` keeps out everything that can be generated (`dist/`, `build/`, caches, and a project's
+`db/`, `reports/`, `logs/`, `changes/`).
+
 **Linux: `socbuilder -gui`, like Verdi.** SoC Builder runs on the Linux machine and opens a native Qt window (no
 browser) on your display: ETX, VNC, `ssh -X` or an LSF job (`bs -os RHEL8 -M 64000 socbuilder -gui -project P.yaml`).
 New self-contained install `dist/SoCBuilder-<version>-linux-x86_64.tar`: `sh install.sh /folder/you/choose`, no root,

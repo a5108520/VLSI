@@ -99,12 +99,16 @@ Edits are semantic operations (connect, add port, ...). Each one becomes a plan 
 
 ## Linux app (like Verdi)
 
-On Linux, SoC Builder opens its own window (not a browser) on your display: start `socbuilder -gui` (or
-`socbuilder -gui -project /proj/soc/project.yaml`) from your ETX / VNC terminal, or on the farm like Verdi:
-`bs -os RHEL8 -M 64000 socbuilder -gui -project /proj/soc/project.yaml` (the window needs RHEL 8: use `-os RHEL8`, not
-`"RHEL7 RHEL8"`). Closing the window stops it. It is installed once into a folder you
-choose from `SoCBuilder-<version>-linux-x86_64.tar` (`sh install.sh FOLDER`): no root, no internet, everything it needs is
-inside. If the window does not open, `socbuilder doctor --gui` says why.
+- **Install** once, into a folder you choose (RHEL / Alma / Rocky 8 or newer; no root, no internet, nothing from IT - everything is inside):
+  `tar xf SoCBuilder-<version>-linux-x86_64.tar -C /tmp` then `sh /tmp/SoCBuilder-<version>-linux-x86_64/install.sh /folder/you/choose`.
+  It ends with a check (`socbuilder doctor --gui`) that must say ok.
+- **PATH**: bash `export PATH=/folder/you/choose/bin:$PATH`, csh / tcsh `setenv PATH /folder/you/choose/bin:$PATH`.
+- **Start** from your ETX / VNC terminal: `socbuilder -gui` or `socbuilder -gui -project /proj/soc/project.yaml`. On the farm, like Verdi:
+  `bs -os RHEL8 -M 64000 socbuilder -gui -project /proj/soc/project.yaml` (the window needs RHEL 8: `-os RHEL8`, not `"RHEL7 RHEL8"`).
+  Without a window (LSF jobs, RHEL 7 too): `socbuilder -batch compile /proj/soc/project.yaml`.
+- It opens its own window (not a browser); closing it stops SoC Builder. If the window does not open, `socbuilder doctor --gui` says why.
+- **Update**: install the newer tar into the same folder. **Uninstall**: delete the folder.
+- The PC and Linux use the same project: its database and outputs are next to `project.yaml` (`db/`).
 
 ## Next
 

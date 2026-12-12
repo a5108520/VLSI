@@ -1,20 +1,33 @@
-# build output and caches (tools/release.py, gui/build.sh, setuptools, pytest): never committed
-/build/
+# Everything that can be generated stays out of git (sources, docs and the built GUI are committed).
+# Rebuild it with:  python tools/release.py --no-wheel   (see README > Releases)
+
+# release output and its download caches (tools/release.py, build_windows.py, build_linux.py)
 /dist/
+/build/
 /server/
 *.egg-info/
+*.part
+
+# Python / test caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
+gui/test-results/
+gui/playwright-report/
+gui/e2e-shots/
+node_modules/
+
+# what SoC Builder writes next to a project (also for the demo designs in this repo)
+db/
+reports/
+logs/
+changes/
+*.db
+*.db-wal
+*.db-shm
+*.sources/
+*.log
 
 # local state
 /.socrtl/
 /.tools/
-*.db
-*.db-wal
-*.db-shm
-
-# GUI sources' dependencies and test output
-node_modules/
-gui/test-results/
-gui/e2e-shots/

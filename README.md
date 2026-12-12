@@ -11,10 +11,63 @@ Phases A-N are implemented and tested. Details, phase table and the NOT IMPLEMEN
 > **Keeping this file true:** every change that adds or alters a command, option, default, rule or limit
 > must update this README in the same change. `test_readme.py` fails if a CLI command is not mentioned here.
 
-## Install and activate
+## Install
 
-**Linux users: the self-contained install** (no root, no internet, nothing to ask IT for; the window runs like Verdi):
-see [Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi). The steps below are the developer install from this folder.
+Releases are on the shared drive in `HDL_BOX/dist/` (or build them: [Releases](#releases)). Pick the one for your machine;
+none needs admin / root rights, internet or anything from IT - everything is inside. A project's database and outputs live
+next to its `project.yaml` (`db/`, `reports/`, `logs/`), so the PC and Linux open the same project.
+
+### PC (Windows 10 / 11)
+
+1. Run **`SoCBuilder-Setup-<version>.exe`** and click through (per user, into `%LOCALAPPDATA%\Programs\SoC Builder`;
+   options: desktop icon, `socbuilder` on PATH).
+2. Start **SoC Builder** from the Start menu: the window opens with no project; **File > Open Project…** (a `project.yaml`)
+   or **File > New Project from Filelist…** (a `.f` file + the top module).
+3. Check it any time: `socbuilder doctor` (in a terminal, if you chose PATH).
+
+* **Portable** (no Setup): unzip `SoCBuilder-<version>-portable.zip` anywhere, double-click `SoC Builder.cmd`.
+* **Update**: run the newer Setup (projects and settings are kept). **Uninstall**: *Settings > Apps > SoC Builder*.
+* **Silent** (IT / scripts): `SoCBuilder-Setup-<version>.exe /VERYSILENT /TASKS=desktopicon`.
+* Designs on a Linux disk: open them through the SMB share (`\\server\...\project.yaml`), or compile on Linux (below) when the
+  design is too big for the PC's memory. Details: [Windows](#windows).
+
+### Linux (RHEL / Alma / Rocky 8 or newer)
+
+1. Unpack and install into a folder you choose (no root, no internet, any login shell):
+
+   ```sh
+   tar xf SoCBuilder-<version>-linux-x86_64.tar -C /tmp
+   sh /tmp/SoCBuilder-<version>-linux-x86_64/install.sh /folder/you/choose
+   rm -rf /tmp/SoCBuilder-<version>-linux-x86_64          # optional: the installer copied what it needs
+   ```
+
+   The installer ends with `socbuilder doctor --gui`: SystemVerilog, VHDL and the window (started offscreen) must say ok.
+2. Put it on your PATH (or call `/folder/you/choose/bin/socbuilder` directly):
+
+   | Shell | Line (e.g. in `~/.bashrc` / `~/.cshrc`) |
+   |---|---|
+   | bash / sh / zsh | `export PATH=/folder/you/choose/bin:$PATH` |
+   | csh / tcsh | `setenv PATH /folder/you/choose/bin:$PATH` |
+
+3. Start it like Verdi:
+
+   ```sh
+   socbuilder -gui                                         # from your ETX / VNC terminal (or ssh -X)
+   socbuilder -gui -project /proj/soc/project.yaml
+   bs -os RHEL8 -M 64000 socbuilder -gui -project /proj/soc/project.yaml   # on the farm (big designs)
+   socbuilder -batch compile /proj/soc/project.yaml        # no window: LSF jobs, regressions (RHEL 7 too)
+   ```
+
+* The **window needs RHEL 8** (`bs -os RHEL8`, not `"RHEL7 RHEL8"`) and a display; everything without a window also runs
+  on RHEL 7. Problems: `socbuilder doctor --gui` names what is missing and the fix.
+* **Update**: install the newer tar into the same folder. **Uninstall**: delete the folder (your projects are untouched).
+* Details: [Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi). Working from the PC on a Linux design without
+  installing there: [File > Connect to Server](#remote-linux-server-file--connect-to-server).
+
+### Developer install (from this source folder)
+
+For working on SoC Builder itself (editable; needs Python 3.12+ and internet). Windows: double-click
+`Install SoC Builder.cmd` (see [Windows](#windows)). Linux:
 
 ```bash
 bash install.sh                  # creates .tools/venv, installs the package with the [dev,api] extras
@@ -23,6 +76,7 @@ bash install.sh                  # creates .tools/venv, installs the package wit
 ```
 
 Python 3.12+ is required (developed on 3.12/3.13; a proxy may be needed for pip).
+To build the installers above from this folder, see [Releases](#releases).
 **Activate in every new terminal with `source` (never `bash activate.sh`: a child shell cannot
 change your terminal):**
 
@@ -1233,8 +1287,29 @@ fixed AppId so a newer Setup updates in place) and `dist/SoCBuilder-<version>-po
 `tools/build_linux.py` (`--no-linux` to skip): `dist/SoCBuilder-<version>-linux-x86_64.tar` (+ `.sha256`), see
 [Linux: socbuilder -gui](#linux-socbuilder--gui-like-verdi).
 
-Build output is never committed (`.gitignore`): `dist/` (releases and the download caches `dist/server/`,
-`dist/linux-cache/`), `build/`, `*.egg-info/`, `__pycache__/`, `.pytest_cache/`, `.socrtl/`, databases. Publish releases by copying
+**How to build `dist/`** (on Windows, from this folder, in the Python environment that has SoC Builder installed):
+
+```sh
+bash gui/build.sh                          # 1. only when the GUI sources (gui/src) changed: rebuild the GUI (needs Node.js)
+python tools/release.py --set 2026.12.18   # 2. a new version: bump it, then add "## 2026.12.18" at the top of CHANGELOG.md
+python tools/release.py --no-wheel         # 3. build everything into dist/ (~20 min)
+```
+
+| Output in `dist/` | For |
+|---|---|
+| `SoCBuilder-Setup-<version>.exe` (+ `.sha256`) | PC install |
+| `SoCBuilder-<version>-portable.zip` | PC, no install |
+| `SoCBuilder-<version>-linux-x86_64.tar` (+ `.sha256`) | Linux install (`install.sh`) |
+| `socbuilder-<version>.zip` (+ `.sha256`) | developer / source zip |
+
+`--no-windows` / `--no-linux` skip a platform. The first build needs internet (Python, PySide6, the Debian libraries,
+~600 MB); the downloads are cached in `dist/server/` and `dist/linux-cache/` - keep them, later builds reuse them. Then
+delete the older versions in `dist/` and copy the new files where users install from (the shared drive).
+
+Nothing that can be generated is committed (`.gitignore`): `dist/` (releases and the download caches `dist/server/`,
+`dist/linux-cache/`), `build/`, `*.egg-info/`, `__pycache__/`, test output, `.socrtl/`, and what SoC Builder writes next to
+a project (`db/`, `reports/`, `logs/`, `changes/`, databases, `*.log`). Committed: the sources, the docs (all `.md`) and the built
+GUI (`socrtl/apps/api/static/`: the developer install runs from a checkout without Node.js). Publish releases by copying
 the files from `dist/` (GitHub refuses files over 100 MB in git).
 
 ## Tests
