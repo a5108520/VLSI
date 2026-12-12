@@ -3,6 +3,13 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.20
+
+**Much smaller databases: older snapshots are stored compressed.** Only the latest snapshot keeps its rows (the views
+and checks read it); every older one becomes one compressed block, about 25x smaller, right after each build and only
+after it was read back identical. Same content, still read-only, and faster to open. Existing databases convert at their
+next build or *Clean up* (showcase SoC with 18 snapshots: 356 MB -> 33 MB).
+
 ## 2026.12.19
 
 **The option 1 / 2 question comes at once.** File > Open Project asks about VHDL-93 case statements GHDL rejects as soon

@@ -389,4 +389,15 @@ CREATE TABLE IF NOT EXISTS snapshot_discards (
     snapshot_id TEXT PRIMARY KEY
 );
 
+-- Older snapshots, stored compressed: the whole snapshot (its DesignModel as JSON) in ONE block instead of rows in the
+-- tables above (about 25x smaller). Only the latest snapshot keeps its rows. The content is the same: SnapshotStore.load
+-- reads either form; a snapshot is archived only after its block was read back and found identical.
+CREATE TABLE IF NOT EXISTS snapshot_archive (
+    snapshot_id TEXT PRIMARY KEY REFERENCES snapshots(snapshot_id) DEFERRABLE INITIALLY DEFERRED,
+    codec       TEXT NOT NULL,                 -- zlib (of the model's JSON)
+    raw_bytes   INTEGER NOT NULL,
+    files       TEXT NOT NULL,                 -- [[rel_path, path, sha256], ...]: its source files, without unpacking
+    data        BLOB NOT NULL
+);
+
 PRAGMA user_version = 8;

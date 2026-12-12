@@ -80,11 +80,13 @@ def listing(store: SnapshotStore, sizes: bool = False) -> list[dict[str, Any]]:
     first = rows[0]["snapshot_id"] if rows else None
     share: dict[str, int] = {}
     if sizes and rows:
-        per = store.rows_per_snapshot()
+        per = store.rows_per_snapshot()               # snapshots kept as rows (the latest)
+        packed = store.archived_bytes()               # older snapshots: one compressed block each
         use = store.file_usage()
-        used = max(0, use["bytes"] - use["free_bytes"])
+        used = max(0, use["bytes"] - use["free_bytes"] - sum(packed.values()))
         total = sum(per.values()) or 1
         share = {sid: int(used * n / total) for sid, n in per.items()}
+        share.update(packed)
     out = []
     for r in rows:
         sid = r["snapshot_id"]
@@ -102,7 +104,8 @@ def after_compile(store: SnapshotStore, previous: str | None, new: str, *, check
     """Apply the policy after a compile that produced ``new`` (``previous`` = the latest before it).
 
     ``checkpoint``: mark ``new`` as a checkpoint (an explicit build). Otherwise (an applied change) with auto snapshot on,
-    ``new`` is kept as ``auto``. Either way, with auto snapshot off a superseded WORKING ``previous`` is discarded."""
+    ``new`` is kept as ``auto``. Either way, with auto snapshot off a superseded WORKING ``previous`` is discarded. Then
+    every other snapshot is stored compressed (``SnapshotStore.archive_older``): only ``new`` keeps its rows."""
     marks = _marks(store)
     if checkpoint:
         mark_checkpoint(store, new, **extra)
@@ -114,7 +117,8 @@ def after_compile(store: SnapshotStore, previous: str | None, new: str, *, check
         first = rows[0]["snapshot_id"] if rows else None
         if kind_of(previous, marks, first) == "working" and previous not in protected(store):
             discarded = store.discard([previous])
-    return {"snapshot_id": new, "kind": "checkpoint" if checkpoint else kind_of(new, _marks(store), None),
+    archived = store.archive_older(keep=new)
+    return {"snapshot_id": new, "archived": archived, "kind": "checkpoint" if checkpoint else kind_of(new, _marks(store), None),
             "discarded": discarded}
 
 
@@ -181,10 +185,12 @@ def plan_clean(store: SnapshotStore, *, keep_last: int = 0, older_than_days: flo
 
 
 def clean(store: SnapshotStore, *, compact: bool = True, **kw: Any) -> CleanPlan:
-    """Discard what ``plan_clean`` lists, then (``compact``) VACUUM so the file shrinks."""
+    """Discard what ``plan_clean`` lists, store the other older snapshots compressed (a database from before that
+    format), then (``compact``) VACUUM so the file shrinks."""
     p = plan_clean(store, **kw)
     store.discard([r["snapshot_id"] for r in p.remove])
-    if compact and (p.remove or p.free_bytes):
+    archived = store.archive_older()
+    if compact and (p.remove or p.free_bytes or archived):
         store.compact()
         p.compacted = True
     if p.remove:

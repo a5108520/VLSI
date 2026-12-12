@@ -5,6 +5,12 @@ transaction and seals it; the database itself (triggers) refuses any later
 UPDATE/DELETE or INSERT into a sealed snapshot. Saving a model whose snapshot
 ID already exists is a no-op (same ID == same inputs == same content).
 
+Storage: the latest snapshot keeps its rows in the tables; older ones are
+stored compressed, each as ONE block (``snapshot_archive``: about 25x smaller,
+and faster to load than thousands of rows). Their content does not change -
+``load`` reads either form, and a snapshot is archived only after its block was
+read back and found identical (``archive``).
+
 NOTE: use a local disk for the database. SQLite file locking is unreliable on
 network shares (SMB/NFS), and WAL mode is deliberately NOT enabled for that
 reason.
@@ -14,6 +20,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import zlib
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -174,6 +181,13 @@ def _trigger_parts() -> list[str]:
             f"WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
             f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
         ]
+    parts += [   # a compressed snapshot: written once, never changed, removed only with its snapshot
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshot_archive_upd BEFORE UPDATE ON snapshot_archive "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshot_archive_del BEFORE DELETE ON snapshot_archive "
+        "WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+    ]
     return parts
 
 
@@ -319,6 +333,72 @@ class SnapshotStore:
             raise
         return SaveResult(sid, created=True)
 
+    # ------------------------------------------------------------------ compressed storage of older snapshots
+    def is_archived(self, snapshot_id: str) -> bool:
+        return self._conn.execute("SELECT 1 FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone() is not None
+
+    def archive(self, snapshot_id: str) -> bool:
+        """Store ``snapshot_id`` as one compressed block instead of rows (its content is unchanged). The block is read
+        back and compared with the snapshot first; only then are its rows removed, in one transaction. False when it is
+        already archived; StoreError when the read-back differs (nothing is changed then)."""
+        if not self.exists(snapshot_id) or self.is_archived(snapshot_id):
+            return False
+        model = self.load(snapshot_id)
+        raw = model.model_dump_json().encode("utf-8")
+        blob = zlib.compress(raw, 6)
+        if DesignModel.model_validate_json(zlib.decompress(blob)) != model:
+            raise StoreError(f"snapshot {snapshot_id}: the compressed copy does not read back identical; kept as rows")
+        c = self._conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            files = json.dumps([[f.rel_path, f.path, f.sha256] for f in model.files])
+            c.execute("INSERT INTO snapshot_archive (snapshot_id, codec, raw_bytes, files, data) VALUES (?,?,?,?,?)",
+                      (snapshot_id, "zlib", len(raw), files, blob))
+            c.execute("INSERT OR IGNORE INTO snapshot_discards (snapshot_id) VALUES (?)", (snapshot_id,))
+            for t in {t.name for t in TABLES}:
+                c.execute(f"DELETE FROM {t} WHERE snapshot_id = ?", (snapshot_id,))
+            c.execute("DELETE FROM snapshot_discards")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+        return True
+
+    def archive_older(self, keep: str | None = None) -> list[str]:
+        """Archive every snapshot that still has rows except ``keep`` (default: the latest). When that leaves more than
+        half of the file free, the file is compacted once (VACUUM), so the database really gets smaller."""
+        keep = keep or self.latest_snapshot_id()
+        todo = [sid for (sid,) in self._conn.execute(
+            "SELECT s.snapshot_id FROM snapshots s WHERE s.sealed = 1 AND s.snapshot_id != ? "
+            "AND NOT EXISTS (SELECT 1 FROM snapshot_archive a WHERE a.snapshot_id = s.snapshot_id) "
+            "AND EXISTS (SELECT 1 FROM instances i WHERE i.snapshot_id = s.snapshot_id)", (keep or "",)).fetchall()]
+        done = [sid for sid in todo if self.archive(sid)]
+        if done and str(self.path) != ":memory:":
+            use = self.file_usage()
+            if use["bytes"] and use["free_bytes"] > use["bytes"] // 2:
+                self.compact()
+        return done
+
+    def snapshot_files(self, snapshot_id: str) -> list[tuple[str, str, str]]:
+        """(rel_path, path, sha256) of every source file of a snapshot, in either storage form."""
+        row = self._conn.execute("SELECT files FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+        if row is not None:
+            return [tuple(x) for x in json.loads(row[0])]  # type: ignore[misc]
+        return [tuple(r) for r in self._conn.execute(  # type: ignore[misc]
+            "SELECT rel_path, path, sha256 FROM source_files WHERE snapshot_id = ?", (snapshot_id,))]
+
+    def all_file_hashes(self) -> set[str]:
+        """The sha256 of every source file any snapshot in the database uses (both storage forms)."""
+        out = {r[0] for r in self._conn.execute("SELECT DISTINCT sha256 FROM source_files")}
+        for (files,) in self._conn.execute("SELECT files FROM snapshot_archive"):
+            out.update(x[2] for x in json.loads(files))
+        return out
+
+    def archived_bytes(self) -> dict[str, int]:
+        """Bytes each compressed snapshot takes in the file."""
+        return {sid: n for sid, n in self._conn.execute("SELECT snapshot_id, length(data) FROM snapshot_archive")}
+
     # ------------------------------------------------------------------ discard (cleanup)
     def discard(self, snapshot_ids: list[str]) -> list[str]:
         """Remove whole snapshots (every row of each, its compile-log entries and checkpoint / auto marks) in one
@@ -334,6 +414,7 @@ class SnapshotStore:
             for sid in ids:
                 for t in TABLES:
                     c.execute(f"DELETE FROM {t.name} WHERE snapshot_id = ?", (sid,))
+                c.execute("DELETE FROM snapshot_archive WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshots WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM compile_log WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto', 'build') AND name = ?", (sid,))
@@ -416,6 +497,11 @@ class SnapshotStore:
         ).fetchone()
         if row is None:
             raise StoreError(f"unknown snapshot: {snapshot_id}")
+        arc = self._conn.execute("SELECT codec, data FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+        if arc is not None:
+            if arc[0] != "zlib":
+                raise StoreError(f"snapshot {snapshot_id}: unknown storage codec {arc[0]!r} (made by a newer SoC Builder?)")
+            return DesignModel.model_validate_json(zlib.decompress(arc[1]))
         head = json.loads(row[0])
         fields: dict[str, Any] = {
             "project": Project.model_validate(head["project"]),

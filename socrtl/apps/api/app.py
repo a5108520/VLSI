@@ -2347,7 +2347,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                          f"snapshot {m.snapshot_id} ({m.compilation.status.value}, {m.error_count} error(s), "
                          f"{len(m.check_findings)} finding(s)" + (", no input changed: compile skipped" if not out.created else "") + ")")
             return {"snapshot_id": m.snapshot_id, "status": m.compilation.status.value, "kind": pol["kind"],
-                    "discarded": pol["discarded"], "errors": m.error_count, "findings": len(m.check_findings),
+                    "discarded": pol["discarded"], "archived": pol["archived"], "errors": m.error_count, "findings": len(m.check_findings),
                     "reused": not out.created}
 
     # ------------------------------------------------------------------ export / filelist

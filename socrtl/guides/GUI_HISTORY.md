@@ -14,7 +14,7 @@ The design is recompiled after every applied change, so the views always follow 
 
 ## Auto snapshot
 
-Tick **Auto snapshot** in the title bar (or in the *Changes & snapshots* panel) to keep a snapshot of every applied change, so you can browse or compare it later. Each one costs about one copy of the design model (for example ~19 MB for a 244-instance SoC). The setting is stored in the database. CLI: `socbuilder snapshots auto on|off`.
+Tick **Auto snapshot** in the title bar (or in the *Changes & snapshots* panel) to keep a snapshot of every applied change, so you can browse or compare it later. Older snapshots are stored compressed, so each kept one costs about 1/25 of a copy of the design model (for example ~0.8 MB for a 244-instance SoC whose latest snapshot takes ~19 MB); only the latest is kept uncompressed. The setting is stored in the database. CLI: `socbuilder snapshots auto on|off`.
 
 ## Browse an older snapshot (read-only)
 

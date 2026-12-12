@@ -166,8 +166,12 @@ compile produced, even when it reused an older snapshot.
 
 ### Snapshots: what is kept, and cleaning up
 
-Each snapshot is a complete copy of the compiled design model (about 19 MB for the 244-instance showcase SoC; it grows with
-the design). Kinds:
+Each snapshot is a complete copy of the compiled design model. **Storage**: only the latest snapshot keeps its rows in the
+database's tables (about 19 MB for the 244-instance showcase SoC; the views and checks read it); every older one is stored
+compressed as one block (~0.8 MB for the same SoC, about 25x smaller) - written right after each build, and only after it
+was read back identical. Its content does not change, it stays read-only, and it opens faster than from rows (browsing,
+comparing, change reports, equivalence). A database made before this format is converted at its next build or *Clean up*
+(e.g. 18 snapshots: 356 MB -> 33 MB). Kinds:
 
 | Kind | Made by | Kept? |
 |---|---|---|

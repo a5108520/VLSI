@@ -123,7 +123,7 @@ def prune_sources(store: Any) -> int:
     d = sources_dir(store.path)
     if not d.is_dir():
         return 0
-    used = {r[0] for r in store.connection.execute("SELECT DISTINCT sha256 FROM source_files")}
+    used = store.all_file_hashes()          # also the compressed (older) snapshots' files
     n = 0
     for f in d.glob("*/*.gz"):
         if f.name[:-3] not in used:
@@ -259,8 +259,7 @@ def _at(s: str | None) -> datetime | None:
 
 
 def _files_of(store: Any, sid: str) -> dict[str, tuple[str, str]]:
-    return {rel: (path, sha) for rel, path, sha in store.connection.execute(
-        "SELECT rel_path, path, sha256 FROM source_files WHERE snapshot_id = ?", (sid,))}
+    return {rel: (path, sha) for rel, path, sha in store.snapshot_files(sid)}
 
 
 def _pick_snapshot(store: Any, since: str | None) -> dict[str, Any]:

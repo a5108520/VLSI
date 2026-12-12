@@ -284,3 +284,38 @@ def test_code_fingerprint_is_cached_per_user_but_follows_source_changes(tmp_path
     assert second != first and reads                                   # a source changed: read again
     (tmp_path / "home" / "code-fingerprint.json").write_text("not json")
     assert B._compute() == second                                      # a broken cache is ignored
+
+
+def test_older_snapshots_are_stored_compressed_and_read_back_identical(env):
+    """Disk usage: only the latest snapshot keeps its rows; older ones are one compressed block each. Their content is
+    the same (load gives the identical model), they stay immutable, and cleanup still removes them whole."""
+    db, c = env
+    base = kinds(c)[0][0]
+    with SnapshotStore(db) as st:
+        before = st.load(base)
+    _apply(c)
+    r = c.post("/api/recompile", json={"checkpoint": True}).json()      # an explicit build: kept
+    new = r["snapshot_id"]
+    assert r["archived"] == [base]
+    with SnapshotStore(db) as st:
+        assert st.is_archived(base) and not st.is_archived(new)
+        assert st.load(base) == before                                   # identical content
+        assert st.connection.execute("SELECT COUNT(*) FROM instances WHERE snapshot_id=?", (base,)).fetchone()[0] == 0
+        assert st.connection.execute("SELECT COUNT(*) FROM instances WHERE snapshot_id=?", (new,)).fetchone()[0] > 0
+        assert {f.sha256 for f in before.files} <= st.all_file_hashes()  # kept source copies of it are still in use
+        assert sorted(st.snapshot_files(base)) == sorted((f.rel_path, f.path, f.sha256) for f in before.files)
+        packed = st.archived_bytes()[base]
+        raw = st.connection.execute("SELECT raw_bytes FROM snapshot_archive WHERE snapshot_id=?", (base,)).fetchone()[0]
+        assert packed * 5 < raw                                          # really smaller
+        for sql in ("UPDATE snapshot_archive SET codec='x'", "DELETE FROM snapshot_archive"):
+            with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                st.connection.execute(sql)
+        assert st.archive(base) is False                                 # already archived: nothing to do
+    sizes = {s["snapshot_id"]: s["bytes"] for s in c.get("/api/snapshots/usage").json()["snapshots"]}
+    assert sizes[base] == packed
+    # the GUI reads an archived snapshot like any other
+    assert c.get("/api/summary", params={"snapshot": base}).json()["snapshot_id"] == base
+    # a cleanup that includes it removes it whole (rows and block)
+    with SnapshotStore(db) as st:
+        assert st.discard([base]) == [base]
+        assert not st.exists(base) and base not in st.archived_bytes()
