@@ -113,6 +113,9 @@ def parse_arguments():
                            help='3DS login "user:password" (visible in the process list: prefer --3ds_cred_file)')
     argparser.add_argument('--3ds_dump', dest='ds3_dump', type=str, default='no',
                            help='yes = print the key names (and short values, never the content) of the first 3DS answers in the log, to see which facts (who / when modified) 3DS gives for the change tracking')
+    argparser.add_argument('--3ds_ticket_write', dest='ds3_ticket_write', type=str, default='yes',
+                           help='--3ds_sum, column "Ticket" of the 3DS sheet (one Redmine ticket per specification row): yes (default) = the changes of that specification found in a run '
+                                'are added to the journal of its ticket (one note per run); dry = only write the previews output/3DS_ticket_<ticket>.textile.txt (nothing in Redmine)')
     argparser.add_argument('--3ds_reopen', dest='ds3_reopen', type=str, default='yes',
                            help='yes (default) = a 3DS requirement / comment whose CONTENT changed in this run: every open or closed ticket of it gets a journal note listing the content '
                                 'changes, a closed one is also set to Feedback; ended tickets (aborted / stopped / suspended ...) are not touched (made with the Redmine account '
@@ -124,14 +127,13 @@ def parse_arguments():
     argparser.add_argument('--3ds_security_context', dest='ds3_secctx', type=str, default='VPLMCreator.BU-0000009.Renesas',
                            help='SecurityContext header of the structure request (a wrong role gives HTTP 500); a row may name its own in the column Security_Context')
     argparser.add_argument('--dft_ticket', type=str, default='',
-                           help='--bom_sum: id of the Redmine SUMMARY TICKET for the DFT spec. Its description gets the table |Hierarchy|IP|BOM Revision|Change Points| of every IP whose IP BOM lists a '
-                                'DFTSPEC file (between two marker comments, the rest of the description is kept); when the DFT spec of an IP differs from the one of its last official release, '
-                                'a journal note with the same table (changed IPs only, once per change) is added')
+                           help='DEPRECATED: put the DFT spec summary ticket in the column "DFT Ticket" of the --bom_sum sheet (one per project row; empty = no ticket for that project). '
+                                'This option is used for EVERY project only while no row of the sheet has a DFT Ticket, and ignored (with a warning) once one has')
     argparser.add_argument('--dft_sum', type=str, default='auto',
                            help='--bom_sum: the DFT spec dashboard page (output/DFT_Summary.html: table with filters / export / copy, charts) and its separate group "DFTSPEC" in the Summary: '
-                                'yes = on, no = off, auto (default) = on when --dft_ticket is given')
+                                'yes = on, no = off, auto (default) = on for a project that has a DFT Ticket. It is the DEFAULT of the column "DFT Sum" of the --bom_sum sheet (yes / no / auto per project row; an empty cell = this option)')
     argparser.add_argument('--dft_ticket_write', type=str, default='yes',
-                           help='--dft_ticket: yes (default) = write the description / journal in Redmine; dry = only write output/DFT_Summary.textile.txt (a preview), nothing in Redmine')
+                           help='the DFT Ticket(s) of the --bom_sum sheet: yes (default) = write the description / journal in Redmine; dry = only write output/DFT_Summary_<ticket>.textile.txt (a preview), nothing in Redmine')
     argparser.add_argument('--bom_diff_max', type=int, default=400,
                            help='--bom_diff: at most this many NEW comparisons per run (the rest follow in the next runs, the cache keeps the done ones)')
     argparser.add_argument('--bom_release_never', type=str, default='error',
@@ -3929,7 +3931,9 @@ def bom_sum_run(sheet):
                              'socr': (pick(row, 'soc svn root').rstrip('/') or repo_root(socf)) if socf else '',
                              'pbom': pick(row, 'project bom', 'project bom file'),
                              # DFT Ticket = the Redmine ticket of the DFT spec summary of THIS project (its IPs only); several rows may name the same ticket (one table with a Project column)
-                             'dft_ticket': re.sub(r'^#', '', pick(row, 'dft ticket', 'dftspec ticket', 'dft spec ticket', 'dft_ticket', 'dftspec_ticket', 'dft summary ticket'))})
+                             'dft_ticket': re.sub(r'^#', '', pick(row, 'dft ticket', 'dftspec ticket', 'dft spec ticket', 'dft_ticket', 'dftspec_ticket', 'dft summary ticket')),
+                             # DFT Sum = yes / no / auto for THIS project (empty = --dft_sum): no = no DFT spec at all for it (page, Summary line, ticket)
+                             'dft_sum': pick(row, 'dft sum', 'dft_sum', 'dftspec sum', 'dft spec sum').lower()})
             if projects[-1]['dft_ticket'] and not projects[-1]['dft_ticket'].isdigit():
                 print(f'--> WARNING: --bom_sum sheet {sheet}: DFT Ticket "{projects[-1]["dft_ticket"]}" of {projects[-1]["name"]} is not a ticket number: ignored')
                 projects[-1]['dft_ticket'] = ''
@@ -8020,6 +8024,81 @@ def _ds3_ecr_of(link):
     v = re.sub(r'^ECR[#_\s-]*', '', v.strip().upper())
     return ('ECR' + (v.zfill(4) if v.isdigit() else v)) if v else ''
 
+DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket: {object id: [changes not posted yet]}}}: a note that failed is posted at the next run
+DS3_NOTE_MAX = 200                           # rows of the table of one journal note (the rest: "N more" + the link to the change page)
+
+
+def _ds3_cell(s, n=300):
+    """a Textile table cell: no | (it splits the cell), one line, at most n characters."""
+    s = re.sub(r'\s+', ' ', str(s or '')).replace('|', '/').strip()
+    return (s[:n - 3] + '...') if len(s) > n else (s or '-')
+
+
+def _ds3_spec_notes(spec_tk):
+    """Column "Ticket" of the 3DS sheet: the changes of a specification found in this run -> ONE journal note in its ticket (Redmine account of this script):
+    a summary line, the table |Kind|Name|Title|Chapter|What changed|Who|When| and the link to the change page. spec_tk = [(ticket, object id, heading, changes of this run)].
+    A note that cannot be written is kept in ds3_spec_tickets.json and posted with the changes of the next run. --3ds_ticket_write dry = previews only."""
+    if not spec_tk:
+        return
+    dry = str(args.ds3_ticket_write or 'yes').strip().lower() != 'yes'
+    try:
+        with open(DS3_SPEC_TK_FILE, encoding='utf-8') as fh:
+            st = json.load(fh) or {}
+    except (OSError, ValueError):
+        st = {}
+    pend = st.setdefault('pending', {})
+    dash = (args.dashboard_url or '').rstrip('/')
+    by_tk = {}                                                    # ticket -> [(object id, heading, changes)]: a ticket named on several rows gets one note
+    for tid, oid, heading, es in spec_tk:
+        old = (pend.get(tid) or {}).get(oid) or [] if not dry else []
+        allc = old + list(es)
+        if allc:
+            by_tk.setdefault(tid, []).append((oid, heading, allc))
+    stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
+    from urllib.parse import quote as _q
+    for tid, specs_ in by_tk.items():
+        parts = []
+        for oid, heading, es in specs_:
+            cnt = {k: sum(1 for e in es if e.get('k') == k) for k in ('Added', 'Updated', 'Moved', 'Removed')}
+            url = f'{dash}/{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}' if dash else ''
+            head = (f'h3. 3DS changes of {heading} ({stamp})\n\n*{len(es)} change{"s" if len(es) != 1 else ""}*: '
+                    + ', '.join(f'{v} {k.lower()}' for k, v in cnt.items() if v)
+                    + (f' - "see them on the change page":{url} ' if url else '') + f' (3DS object {oid})')
+            rows = ['|_. Kind |_. Name |_. Title |_. Chapter |_. What changed |_. Who |_. When |']
+            col = {'Added': '#dcfce7', 'Updated': '#fef3c7', 'Moved': '#e2e8f0', 'Removed': '#fee2e2'}
+            for e in sorted(es, key=lambda e: (str(e.get('sec') or ''), str(e.get('name') or '')))[:DS3_NOTE_MAX]:
+                k = e.get('k', '')
+                rows.append('|{background:%s;}. %s |%s |%s |%s |%s |%s |%s |' % (col.get(k, '#ffffff'), k, _ds3_cell(e.get('name'), 60), _ds3_cell(e.get('title'), 120),
+                                                                              _ds3_cell(e.get('sec'), 20), _ds3_cell(e.get('what')), _ds3_cell(e.get('who'), 40), _ds3_cell(e.get('when') or e.get('d'), 20)))
+            more = len(es) - DS3_NOTE_MAX
+            parts.append(head + '\n\n' + '\n'.join(rows) + ('\n\n_%d more change(s): see the change page._' % more if more > 0 else ''))
+        note = '\n\n'.join(parts)
+        if dry:
+            try:
+                os.makedirs(STAGE, exist_ok=True)
+                with open(os.path.join(STAGE, f'3DS_ticket_{tid}.textile.txt'), 'w', encoding='utf-8') as fh:
+                    fh.write(note)
+            except OSError:
+                pass
+            print(f'### --3ds_ticket_write dry: 3DS changes for #{tid} not posted (preview: {outdir}/3DS_ticket_{tid}.textile.txt) ###')
+            continue
+        try:
+            redmine.issue.update(int(tid), notes=note)
+            pend.pop(tid, None)
+            print(f'### 3DS: journal note added to #{tid} ({sum(len(x[2]) for x in specs_)} changes of {", ".join(x[1] for x in specs_)}) ###')
+        except Exception as e:
+            pend[tid] = {oid: es[-3000:] for oid, heading, es in specs_}          # posted with the changes of the next run
+            print(f'--> WARNING: 3DS: the changes could not be added to ticket #{tid} ({e}): kept, they are posted at the next run')
+    if not dry:
+        try:
+            with open(DS3_SPEC_TK_FILE + '.tmp', 'w', encoding='utf-8') as fh:
+                json.dump(st, fh, separators=(',', ':'))
+            os.replace(DS3_SPEC_TK_FILE + '.tmp', DS3_SPEC_TK_FILE)
+        except OSError as e:
+            print(f'--> WARNING: cannot save {DS3_SPEC_TK_FILE} ({e})')
+
+
+
 def ds3_write_changes_page(entries, specs, stats):
     """output/3DS_Changes.html: the change tracking of the 3DS specifications as a dashboard page: cards, charts (amCharts) and a scrolling table with the multi-select column filters of the
     other dashboard tables, search, Copy / CSV / Excel / Print. entries = change dicts (newest first); specs = {object id: (heading, html file)}."""
@@ -8794,6 +8873,7 @@ def process_3ds_sheets():
     snap, chg = load_json(DS3_SNAP_FILE), load_json(DS3_CHG_FILE)       # what the items looked like at the last run / the changes found so far
     specs = {}                                                         # object id -> (heading, html file) of this run
     run_new = []                                                       # the changes found in THIS run (a closed ticket of such an item goes to Feedback)
+    spec_tk = []                                                       # column Ticket: (ticket, object id, heading, changes of this run) -> one journal note per ticket
     dump = args.ds3_dump.strip().lower() in ('yes', 'y', 'true', '1')
     for n, row in enumerate(rows, start=1):
         oid = cell(row, 'object_id')
@@ -8882,6 +8962,12 @@ def process_3ds_sheets():
             print(f'### 3DS {oid}: {len(new_entries)} changes since the last run ({sum(1 for e in new_entries if e["k"] == "Added")} added, {sum(1 for e in new_entries if e["k"] == "Removed")} removed, '
                   f'{sum(1 for e in new_entries if e["k"] == "Updated")} updated, {sum(1 for e in new_entries if e["k"] == "Moved")} moved) ###')
         run_new.extend(new_entries)
+        tkt = re.sub(r'^#', '', cell(row, 'ticket') or cell(row, '3ds_ticket') or cell(row, 'spec_ticket') or cell(row, 'change_ticket') or cell(row, 'redmine_ticket'))
+        if tkt and not tkt.isdigit():
+            print(f'--> WARNING: 3DS sheet {sheet}: Ticket "{tkt}" of {heading} is not a ticket number: ignored')
+            tkt = ''
+        if tkt:
+            spec_tk.append((tkt, oid, heading, new_entries))
         chg[oid] = (new_entries + (chg.get(oid) or []))[:3000]
         snap[oid] = {'date': today_s, 'items': recs}
         since7 = (date.today() - timedelta(days=7)).isoformat()
@@ -8923,7 +9009,7 @@ def process_3ds_sheets():
         n_all = len(chg[oid])
         n_7 = sum(1 for e in chg[oid] if e['d'] >= since7)
         chg_txt = f'{n_all} changes recorded, {n_7} in the last 7 days' if old_items is not None else 'baseline saved, changes are tracked from the next run'
-        issue_sum_dict[entry] = {'ID': oid, 'Subject': f'<a href="{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}" class="ticket-link">{html_escape(heading)} ({chg_txt})</a>',
+        issue_sum_dict[entry] = {'ID': oid, 'Subject': f'<a href="{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}" class="ticket-link">{html_escape(heading)} ({chg_txt})</a>' + (f' &middot; <a href="{base_redmine_url}/issues/{tkt}" target="_blank" class="ticket-link" title="the changes are added to the journal of this ticket">#{tkt}</a>' if tkt else ''),
                                  'Assignee': '-', 'Open': 0, 'Close': 0, 'OverDueDate': 0}      # ONE link: the change table; the link to the full content is on that page
         issue_group_dict.setdefault(sheet, []).append(entry)
         issue_name_dict[entry] = name or heading
@@ -8939,6 +9025,10 @@ def process_3ds_sheets():
         _ds3_reopen(run_new)
     except Exception as e:
         print(f'--> WARNING: 3DS: setting closed tickets to Feedback failed ({e})')
+    try:
+        _ds3_spec_notes(spec_tk)                                       # column Ticket: the changes of each specification in the journal of its ticket
+    except Exception as e:
+        print(f'--> WARNING: 3DS: the journal notes of the specification tickets failed ({e})')
     if specs:
         entries = sorted([e for o in specs for e in (chg.get(o) or [])], key=lambda e: e['d'], reverse=True)
         try:
@@ -9518,6 +9608,8 @@ def dft_summary():
                              'changes': log_items(x, offs)[:40], 'pending': pinfo}})
     todo = set()
     for d in BOM_DATA:                                                          # the IP BOMs as they were at their last official release, for the IPs that have a ticket issued (cached)
+        if not dft_on(d['p']):                                              # DFT Sum = no for this project
+            continue
         for x in d['ipdet']:
             if x.get('found') and x.get('url') and x.get('rev') is not None and (issued(x) or x.get('dft')):
                 offs0 = [t for t in ((x.get('rel') or {}).get('list') or []) if t['official'] and t['rev'] is not None]
@@ -9528,6 +9620,8 @@ def dft_summary():
             list(ex.map(svn_read, sorted(todo)))
     for d in BOM_DATA:
         pn = d['p']['name']
+        if not dft_on(d['p']):                                              # DFT Sum = no for this project: no row, no ticket, no Summary line
+            continue
         for x in d['ipdet']:
             if not (x.get('found') and x.get('url') and x.get('rev') is not None):
                 continue
@@ -9582,6 +9676,8 @@ def dft_summary():
     stats = {'ips': allc['ips'], 'pending': allc['pending'], 'recent': allc['recent'], 'removed': allc['removed'], 'proj': {}}
     tick_of = {pn: t for t, ps in targets.items() for pn in ps}
     for d in BOM_DATA:                                                          # one line per project in the Summary group DFTSPEC
+        if not dft_on(d['p']):
+            continue
         pn = d['p']['name']
         c = counts([r for r in rows if r['proj'] == pn])
         stats['proj'][pn] = dict(c, ticket=tick_of.get(pn, ''))
@@ -9668,32 +9764,54 @@ def _dft_write_ticket(tid, rows, block, multi, state, stamp, n_dft):
 _DFT_TARGETS = None
 
 
+def _dft_legacy():
+    """--dft_ticket (deprecated): used for every project only while no row of the BOM sheet has a DFT Ticket ('' otherwise)."""
+    old = str(args.dft_ticket or '').strip().lstrip('#')
+    return old if old.isdigit() and not any(str(d['p'].get('dft_ticket') or '').strip() for d in BOM_DATA) else ''
+
+
+def dft_on(p):
+    """Is the DFT spec on for this project of the BOM sheet? Column DFT Sum (yes / no / auto; empty = --dft_sum): yes = on, no = off (no page rows, no Summary line,
+    no ticket update), auto = on when the project has a DFT Ticket (or the deprecated --dft_ticket applies)."""
+    v = str(p.get('dft_sum') or args.dft_sum or 'auto').strip().lower()
+    if v in ('yes', 'y', 'true', '1', 'on'):
+        return True
+    if v in ('no', 'n', 'false', '0', 'off'):
+        return False
+    return bool(str(p.get('dft_ticket') or '').strip() or _dft_legacy())
+
+
 def dft_targets():
     """{Redmine ticket: [project names]} of the DFT spec summary tickets: the column DFT Ticket of the --bom_sum sheet (one per project row; an empty cell = no ticket
-    for that project; several rows may share a ticket). --dft_ticket (deprecated) is used for EVERY project only while no row of the sheet has a DFT Ticket."""
+    for that project; several rows may share a ticket), for the projects whose DFT spec is on (dft_on). --dft_ticket (deprecated) is used for EVERY project only while
+    no row of the sheet has a DFT Ticket."""
     global _DFT_TARGETS
     if _DFT_TARGETS is not None:
         return _DFT_TARGETS
     out = {}
     for d in BOM_DATA:
         t = str(d['p'].get('dft_ticket') or '').strip()
-        if t:
+        if t and dft_on(d['p']):
             out.setdefault(t, []).append(d['p']['name'])
+        elif t:
+            print(f'### DFT spec: DFT Sum = no for {d["p"]["name"]}: its DFT Ticket #{t} is not updated ###')
     old = str(args.dft_ticket or '').strip().lstrip('#')
     if old:
-        if out:
-            print(f'--> WARNING: --dft_ticket {old} is ignored: the BOM sheet has a DFT Ticket column (one ticket per project). Remove --dft_ticket from the command line')
-        elif old.isdigit():
+        if _dft_legacy():
             print(f'--> NOTE: --dft_ticket is deprecated: put {old} in the column DFT Ticket of the --bom_sum sheet (one ticket per project row). Used for every project this time')
-            out[old] = [d['p']['name'] for d in BOM_DATA]
+            ps = [d['p']['name'] for d in BOM_DATA if dft_on(d['p'])]
+            if ps:
+                out[old] = ps
+        else:
+            print(f'--> WARNING: --dft_ticket {old} is ignored: the BOM sheet has a DFT Ticket column (one ticket per project). Remove --dft_ticket from the command line')
     _DFT_TARGETS = out
     return out
 
 
 def dft_enabled():
-    """--dft_sum: yes = the DFT spec dashboard page and its group in the Summary; no = off; auto (default) = on when a project of the BOM sheet has a DFT Ticket."""
-    v = str(args.dft_sum or 'auto').strip().lower()
-    return True if v in ('yes', 'y', 'true', '1') else (False if v in ('no', 'n', 'false', '0') else bool(dft_targets()) if BOM_DATA else False)
+    """The DFT spec page and the Summary group DFTSPEC: when the DFT spec is on for at least one project (column DFT Sum, else --dft_sum)."""
+    return bool(BOM_DATA) and any(dft_on(d['p']) for d in BOM_DATA)
+
 
 
 
@@ -9706,7 +9824,7 @@ def dft_write_page(recs, stats, targets=None):
         return '<a href="%s" target="_blank">%s</a>' % (html_escape(u, quote=True), html_escape(str(t)))
     STATE_CLS = {'Changed in last release': 'ok', 'Not released yet': 'warn', 'Taken out': 'bad', 'No change recorded': 'plain'}
     has_team = any(r.get('team') for r in recs)
-    multi = len(BOM_DATA) > 1                              # several projects in the BOM sheet: a first column Project (filter, and #proj=<name> from the Summary)
+    multi = sum(1 for d in BOM_DATA if dft_on(d['p'])) > 1      # several projects with the DFT spec on: a first column Project (filter, and #proj=<name> from the Summary)
     heads = (['Project'] if multi else []) + ['Hierarchy', 'IP', 'Receptionist'] + (['Function team'] if has_team else []) + ['Status', 'BOM revision (released)', 'DFT spec revision (released)', 'Release ticket', 'DFT spec file (now)', 'Last change', 'Changes', 'Change points']
     body = ''
     months = {}                                             # YYYY-MM -> DFT spec changes of official releases (chart)
@@ -9978,8 +10096,9 @@ def bom_finish():
         issue_group_dict.setdefault(sheet, []).append(entry)
     if dft_stats and dft_stats.get('page'):                 # a separate group "DFTSPEC" in the Summary, linking to the DFT spec dashboard (Open = IPs with a change not released yet)
         tk = lambda t: f' &middot; <a href="{base_redmine_url}/issues/{t}" target="_blank" class="ticket-link">#{t}</a>' if t else ''
-        if len(BOM_DATA) > 1:                               # one line per project of the BOM sheet: the page filtered to it (#proj=) + its DFT Ticket
-            for i, d in enumerate(BOM_DATA):
+        on_ = [(i, d) for i, d in enumerate(BOM_DATA) if dft_on(d['p'])]      # the projects with the DFT spec on (column DFT Sum)
+        if len(on_) > 1:                                    # one line per project of the BOM sheet: the page filtered to it (#proj=) + its DFT Ticket
+            for i, d in on_:
                 pn = d['p']['name']
                 c = dft_stats['proj'].get(pn) or {'ips': 0, 'pending': 0, 'ticket': ''}
                 entry = f'{safe}_DFTSPEC_{i}'

@@ -446,6 +446,29 @@ At every `--bom_sum` run the script records, for each **IP BOM, hierarchy BOM an
 - **Column title "BOM Revision (released)"** in the DFT summary table (it is the revision of the last official release ticket, not the current IP BOM revision). Format tag `table-format-12`.
 - **Size guard of the DFT summary ticket:** a Redmine description is a text column (about 64 KB on MySQL). If the block is longer than 60000 characters, the script lists fewer Change Points lines per IP (12 -> 6 -> 3 -> 1; the table says so, the log prints a NOTE); the full history stays in `bom_changes.json` and the IP panel of the BOM page. Description rewrites and journal notes happen only on release events, so the ticket history grows slowly.
 
+## DFT spec summary ticket per project: column "DFT Ticket" of the BOM sheet (replaces --dft_ticket)
+
+The DFT spec summary ticket belongs to the BOM sheet now, so several projects can be followed, each with its own ticket.
+
+- **Column `DFT Ticket`** in the `--bom_sum` sheet (also read as `DFTSPEC Ticket`, `DFT Spec Ticket`, `DFT_Ticket`; `#351046` or `351046`): the Redmine ticket of the DFT spec summary of THAT project row. Its description gets the table of the IPs of that project only, and the journal note for their official DFT spec changes (same rules as before: rewritten only when an IP release ticket is involved).
+  - **Empty cell** = no Redmine ticket for that project: its IPs are still on the DFT spec page and in the Summary group (when `--dft_sum` is on).
+  - **Several rows with the same ticket** = one table for those projects, with a first column **Project**.
+  - Not a number = ignored with a warning.
+
+  | Name | IP SVN | SOC SVN | ... | DFT Ticket | DFT Sum |
+  |---|---|---|---|---|---|
+  | SHURA | http://.../ip | http://.../soc | | 351046 | |
+  | X5Lv2 | http://.../ip | http://.../soc | | 352210 | yes |
+  | Project E | http://.../ip | http://.../soc | | | yes |
+  | Project F | http://.../ip | http://.../soc | | 353000 | no |
+
+- **Column `DFT Sum`** (also `DFTSPEC Sum`, `DFT Spec Sum`): turns the DFT spec on / off PER PROJECT row: `yes` = on (its IPs on the DFT spec page, a line in the Summary group DFTSPEC, and its DFT Ticket updated when it has one); `no` = off (not on the page, no Summary line, its DFT Ticket is NOT updated, the log says so); `auto` = on when the project has a DFT Ticket; **empty = `--dft_sum`** (so an old sheet works as before). In the example: SHURA follows `--dft_sum`, Project E is on the page without a ticket, Project F is off although it has a ticket. The page and the group DFTSPEC exist when at least one project is on.
+
+- **`--dft_sum yes | no | auto`** is the DEFAULT of the column DFT Sum (for the rows where it is empty; `auto` = on for a project that has a DFT Ticket). `--dft_ticket_write yes | dry` applies to every ticket (dry = only the previews `output/DFT_Summary_<ticket>.textile.txt`; `output/DFT_Summary.textile.txt` = every project, preview only).
+- **`--dft_ticket` is deprecated:** it is used for EVERY project only while no row of the sheet has a DFT Ticket (a note says so in the log); once one row has one, it is ignored with a warning. To move: put the ticket number in the DFT Ticket cell of the project row(s), then remove `--dft_ticket` from `run_redmine_subticket_summary.csh`. The state of the ticket (`dft_summary_state.json`) is kept per ticket number, so the same ticket continues without a new table (a ticket shared by several projects gets the Project column once: one rewrite).
+- **DFT spec page:** with several projects, a first column **Project** (filter like the other columns); `DFT_Summary.html#proj=<name>` opens it filtered to one project. The header lists the ticket of each project.
+- **Summary, group DFTSPEC:** one line per project (link = the page filtered to the project, plus a link to its DFT Ticket; Open = IPs with a change not released yet), or one line when the sheet has one project.
+
 ## DFT spec dashboard page and its group in the Summary (--dft_sum)
 - `--dft_sum yes|no|auto` (default `auto` = on when `--dft_ticket` is given; `no` switches the page and the group off, the Redmine ticket update is controlled only by `--dft_ticket` / `--dft_ticket_write`). With `--bom_sum` the script writes `output/DFT_Summary.html` and adds a separate group **DFTSPEC** to the top dashboard (Summary) with a link to it (Open = IPs whose DFT spec change is not released yet but has a release ticket issued; Close = the others). `--bom_only yes` does not write it.
 - **The page** (same look as the BOM page): cards (IPs with a DFTSPEC file, changed in the last release, not released yet, taken out, no change), charts (amCharts: status donut - click a slice to filter the table, status per hierarchy, DFT spec changes per month of the official releases) and a table that scrolls (vertical + horizontal) with: the multi-select column filters of the other dashboard tables, a search box, sorting, paging, **Copy / CSV / Excel / Print** buttons (links are exported as text, change points joined with `;`). Columns: Hierarchy, IP, Receptionist, [Function team], Status, BOM revision (released) (link `?p=<revision>`), Release ticket (link, release number, status), DFT spec file (now) with its revision, Last change, Changes (count), Change points (each line starts with its release ticket; amber "Not released yet" lines when a ticket is issued; scrolls inside the cell).
@@ -454,6 +477,15 @@ At every `--bom_sum` run the script records, for each **IP BOM, hierarchy BOM an
 
 ## 3DS requirement specifications (--3ds_sum)
 - **Sheet of Configuration.xlsx** (like the Jira sheets): columns `Name` (sub-group of the group in the Summary), `Action` (`none` = skip the row), `Object_ID` (the requirement specification), `HTML_File_Name`, optional `Security_Context` (default `--3ds_security_context`, HTTP 500 = wrong role). Option `--3ds_sum "<sheet>"`; the sheet is a group of the Summary with one line per row.
+- **Column `Ticket` (one Redmine ticket per specification row, like the DFT Ticket of the BOM sheet):** also read as `3DS Ticket`, `Spec Ticket`, `Change Ticket`, `Redmine Ticket` (`#123456` or `123456`; empty = no ticket for that specification). When a run finds changes in the specification, the ticket gets **one journal note** (Redmine account of the script):
+  - `h3. 3DS changes of <specification> (<date>)`, the counts (added / updated / moved / removed), a link to the change page (`--dashboard_url` + `output/3DS_Changes.html#spec=<name>`) and the 3DS object id;
+  - the table `|Kind|Name|Title|Chapter|What changed|Who|When|` (row colour = kind; at most 200 rows, the rest = "N more" + the link). "What changed" is the same text as on the change page (title / name / type / content diff, revision, maturity, moved, id changed);
+  - every change of every kind is reported (not only content changes); a run without change posts nothing; the first run (baseline) posts nothing;
+  - several rows with the same ticket: one note with one block per specification;
+  - a note that cannot be written (Redmine down, no right on the ticket) is kept in `ds3_spec_tickets.json` (data folder) and posted together with the changes of the next run;
+  - `--3ds_ticket_write dry` = nothing in Redmine, previews `output/3DS_ticket_<ticket>.textile.txt` (default `yes`);
+  - the Summary line of the specification shows a link to its ticket.
+  - This is separate from the tickets of single 3DS items (created / linked on the change page, `--3ds_reopen`): those still get their own notes for content changes.
 - **What it does** (port of the Windows script): CAS login (`3dpassport/login`, ticket `lt` + user/password) -> CSRF token (`3dspace/resources/v1/application/CSRF`) -> `RetrieveRSStructure` for the Object_ID (Level, Child Id, Type, Title ...) -> every Requirement / Comment / Chapter item through `dsreq:<Type>/<id>` (fetched in parallel, 3 tries) -> `output/<HTML_File_Name>.html` with a left navigation built from the headings. Other item types are skipped. Chapters are numbered 1, 1.1, 1.2 ... by level (Python replacement of the Excel macro `ConvertLevels_ToSectionNo_ChapterOnly`; chapters only - CHECK against the macro).
 - **Login:** `--3ds_cred_file <file with one line user:password>` (chmod 600) or `--3ds_cred` or the environment variable `DS3_CRED`; never printed. **Certificate:** `--3ds_verify yes|<PEM file of the Renesas CA>|no` (the Linux host does not trust the 3DS CA: curl error 60; the Windows script used `truststore`). `ContentData` HTML is written into the page as it is (internal system); images that need the 3DS login will not load.
 - **Relative login file:** with `--data_dir` the script works in the data folder, so `--3ds_cred_file 3ds_credentials.txt` is looked for where the command started, next to the script and in the data folder (the log lists the places tried when it is not found); `--3ds_cred_file` is made absolute like `--jira_cred_file`.
