@@ -1,0 +1,111 @@
+"""SystemVerilog instances of VHDL entities whose port ranges follow generics, and VHDL ports that are lane arrays.
+
+Regressions for two DXS-48-1536-MC failures:
+
+* ``img_round_robin_index_arch1``: ``width`` has no default and two port ranges call package functions
+  (``dpg_max(1, dpg_log2c(width))-1 downto 0``). No SV declaration was made for it, because the widths could not be
+  computed with default generics, so the SV instance had no definition. The declaration now carries the ranges as SV
+  expressions (the functions become SV constant functions) and each instance gets its own widths.
+* ``rgx_usc3_itr_alu``: ports of type ``array (natural range <>) of std_logic_vector(5 downto 0)``. They were declared
+  as ``logic [3:0]`` (the lane count as the bit width), so connecting unpacked slices gave BadAssignment. They are now
+  unpacked arrays of packed elements: ``logic [5:0] x_lsbs [lanes-1:0]``.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import pytest
+
+from socrtl.frontends.ghdl import GhdlFrontend
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+pytestmark = pytest.mark.skipif(not GhdlFrontend.available(), reason="pyGHDL (libghdl) is not installed")
+
+RR = "img_round_robin_index_arch1"
+
+
+def build(root, db):
+    with SnapshotStore(db) as st:
+        return CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+
+
+def ports(m, inst):
+    return {e.name: (e.direction.value if e.direction is not None else None, e.width)
+            for e in m.endpoints if e.kind.value == "PORT" and e.path.startswith(inst + ".") and e.path.count(".") == inst.count(".") + 1}
+
+
+def test_vhdl_entity_with_generic_port_ranges_binds_per_instance(design, tmp_path):
+    root = design("mixed_generic_ports")
+    m = build(root, tmp_path / "d.db").model
+    assert m.compilation.status.value == "ok", [d.message for d in m.diagnostics if d.severity.value == "error"]
+    defs = {d.id: d for d in m.definitions}
+    by_path = {i.path: defs[i.definition_id] for i in m.instances}
+    # the exact entity, not the trailing-underscore SV module and not an inferred black box
+    for p in ("rr_top.i_img_round_robin_index_arch1_curr_req", "rr_top.i_rr_b"):
+        assert (by_path[p].name, by_path[p].kind.value, by_path[p].language.value) == (RR, "VHDL_ENTITY", "vhdl")
+    assert by_path["rr_top.i_any"].name == RR + "_" and by_path["rr_top.i_any"].language.value == "systemverilog"
+    # two width overrides in one build: each instance has its own port widths (NUM_REQS=5 -> 3-bit index, 16 -> 4)
+    assert ports(m, "rr_top.i_img_round_robin_index_arch1_curr_req") == {
+        "valids": ("input", 5), "previous_index": ("input", 3), "next_index": ("output", 3)}
+    assert ports(m, "rr_top.i_rr_b") == {"valids": ("input", 16), "previous_index": ("input", 4), "next_index": ("output", 4)}
+    codes = {d.code for d in m.diagnostics}
+    # slang sized the ports per instance too (no width conversions at the connections), GHDL elaborated the insides
+    assert not codes & {"UnknownModule", "port-width-trunc", "port-width-expand", "ghdl-range", "mixed-port-width",
+                        "mixed-vhdl-not-elaborated", "blackbox-not-needed"}
+    kinds = {e.path: e.kind.value for e in m.endpoints}
+    assert kinds["rr_top.i_rr_b.pick"] == "NET"
+
+
+def test_a_reused_vhdl_stage_binds_the_same(design, tmp_path):
+    root = design("mixed_generic_ports")
+    db = tmp_path / "d.db"
+    clean = build(root, db)
+    top = root / "rtl" / "rr_top.sv"
+    top.write_text(top.read_text() + "// edited: the SV side compiles again, the VHDL stage is reused\n")
+    again = build(root, db)
+    assert any(n.startswith("VHDL (GHDL)") and n.endswith("(reused)") for n, _ in again.timings), again.timings
+    assert any(n.startswith("SystemVerilog") and not n.endswith("(reused)") for n, _ in again.timings)
+    for m in (clean.model, again.model):
+        assert ports(m, "rr_top.i_img_round_robin_index_arch1_curr_req") == {
+            "valids": ("input", 5), "previous_index": ("input", 3), "next_index": ("output", 3)}
+        assert ports(m, "rr_top.i_rr_b") == {"valids": ("input", 16), "previous_index": ("input", 4), "next_index": ("output", 4)}
+        assert not any(d.code == "UnknownModule" for d in m.diagnostics)
+
+
+def test_vhdl_lane_arrays_are_unpacked_on_the_sv_side(design, tmp_path):
+    m = build(design("mixed_lane_arrays"), tmp_path / "d.db").model
+    assert m.compilation.status.value == "ok", [d.message for d in m.diagnostics if d.severity.value == "error"]
+    assert not any(d.code == "BadAssignment" for d in m.diagnostics)
+    for a in (0, 1):
+        p = ports(m, f"alu_top.g_alu[{a}].u_alu")
+        assert p == {"x_lsbs": ("input", 24), "y_lsbs": ("input", 24), "z": ("output", 128)}   # 4 lanes x 6 / 32 bits
+
+
+def test_the_sv_declaration_of_the_entities():
+    from pathlib import Path
+
+    from socrtl.frontends.base import CompileRequest, SourceSpec
+    from socrtl.frontends.ghdl import blackbox_stubs
+    from socrtl.model.schema import Language
+    from socrtl.workers.compile_worker.runner import run_frontend
+
+    corpus = Path(__file__).resolve().parents[1] / "language_corpus"
+
+    def stubs(name, files):
+        root = corpus / name
+        req = CompileRequest(root_dir=root.as_posix(), top="none", options={"mixed": True}, sources=tuple(
+            SourceSpec(path=(root / f).as_posix(), language=Language.VHDL, library="work") for f in files))
+        return {s["name"]: s for s in blackbox_stubs(run_frontend("ghdl", req))}
+
+    rr = stubs("mixed_generic_ports", ["rtl/dpg_pkg.vhd", "rtl/img_round_robin_index_arch1.vhd"])[RR]
+    t = rr["text"]
+    assert t.startswith(f"module {RR} #(parameter width, parameter hold_previous = 1'b1) (")
+    assert "input logic [(width - 1):0] valids" in t
+    assert "function automatic integer vhdl_dpg_log2c_" in t and "function automatic integer vhdl_dpg_max_" in t
+    assert "output logic [(vhdl_dpg_max_" in t and rr["notes"] == []
+    lane = stubs("mixed_lane_arrays", ["rtl/lane_pkg.vhd", "rtl/lane_alu.vhd"])["lane_alu"]["text"]
+    assert "input logic [5:0] x_lsbs [(lanes - 1):0]" in lane and "output logic [31:0] z [(lanes - 1):0]" in lane

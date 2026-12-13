@@ -3,6 +3,20 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.21
+
+**VHDL entities with generic-dependent ports bind from SystemVerilog.** An entity whose port ranges need the instance's
+generics (`width-1 downto 0` with no default for `width`, `dpg_max(1, dpg_log2c(width))-1 downto 0`) got no SV
+declaration, so its SV instances were "unknown modules" and ended up as inferred black boxes. The declaration now keeps
+the ranges as SV expressions over the generics, and the functions become SV constant functions. Each instance gets its
+own widths, both on the SV side and in GHDL's elaboration of its insides. Generics such as `hold_previous : std_logic`
+accept `1'b0`.
+
+**VHDL lane arrays no longer give BadAssignment.** A port of type `array (...) of std_logic_vector(5 downto 0)` was
+declared to SystemVerilog as `logic [3:0]` (the lane count as the bit width), so connecting an unpacked slice such as
+`x[ALU*N +: N]` failed. It is now `logic [5:0] x_lsbs [3:0]`, an unpacked array of 6-bit elements, and the model gives
+it its full width (24 bits, unpacked).
+
 ## 2026.12.20
 
 **Much smaller databases: older snapshots are stored compressed.** Only the latest snapshot keeps its rows (the views

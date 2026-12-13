@@ -876,6 +876,20 @@ so every VHDL compile / dependency scan runs in its own worker process.
   compiler cannot elaborate one (an entity without architecture, a non-integer generic, a compile error), it stays a BLACKBOX
   (ports only, CONN010) and the build warning `mixed-vhdl-not-elaborated` / `mixed-sv-not-elaborated` says why. A VHDL entity
   under an SV module under a VHDL top (three levels of alternation) is not descended into.
+* **VHDL port ranges that follow generics, seen from SystemVerilog.** The SV declaration of a VHDL entity keeps each port
+  range as an SV expression over the entity's generics, so Slang sizes every instance's ports with that instance's
+  overrides. `std_logic_vector(width-1 downto 0)` becomes `logic [(width - 1):0]`, even when `width` has no default. A
+  VHDL function used in a range (`dpg_max(1, dpg_log2c(width))-1 downto 0`) becomes an SV constant function, translated
+  from the body GHDL analysed (integers and booleans: variables, `if`, `while` / `for` loops, `exit` / `next`,
+  `return`). GHDL evaluates the same functions when it elaborates the entity under each instance. Generics are untyped
+  parameters, so `.hold_previous(1'b0)` on a `std_logic` generic works. A port that is an **array of vectors** (lanes,
+  `array (natural range <>) of std_logic_vector(5 downto 0)`) is an unpacked array of packed elements,
+  `logic [5:0] x_lsbs [(lanes - 1):0]`, so unpacked SV slices connect to it. Its width in the model is all its bits
+  (4 lanes x 6 = 24, flagged unpacked). A range that cannot be translated (reals, attributes, a non-integer function)
+  falls back to its width with the default generics. If that is unknown too, the SV side sees 1 bit, the instance is
+  still bound to the entity, GHDL's per-instance elaboration gives the real width, and the warning `mixed-port-width`
+  names the port. Such entities do not need `blackbox.modules`; if one is listed there, `blackbox-not-needed` says so.
+  Demo designs `mixed_generic_ports` (two widths of one entity in one build) and `mixed_lane_arrays`.
 * **Demo designs** (`socrtl/tests/language_corpus/`): `mixed_soc` = SV top (`msoc_top`) with VHDL `uart_tx` / `fifo_sync` / `mux4`, a VHDL package, an SV generate array of 4 lanes and deliberate defects (open VHDL input, 4 bits into an 8-bit VHDL port, an undriven SV net); `mixed_vhdl_led` = VHDL top with a generate of `uart_tx` and an SV module; `vhdl_soc` = pure VHDL (packages, generics, `for` / `if` generate, case process). Try `socrtl compile socrtl/tests/language_corpus/mixed_soc/project.yaml` then `socrtl check`.
 * **Editing VHDL**: `add_port` / `remove_port`, `add_signal` / `remove_signal` / `rename_local_signal`, `connect` / `reconnect` /
   `disconnect` (also `bulk_connect` / `bulk_disconnect`, e.g. all copies of a `for generate`) work on VHDL entities and port maps,

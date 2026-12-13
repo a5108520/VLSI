@@ -239,8 +239,16 @@ class CompilationManager:
                 self._graft_sv(requests["slang"], g_exp)
             return [g_exp]
         s_req = requests["slang"]
-        s_req = s_req.model_copy(update={"options": {**s_req.options, "vhdl_blackboxes": blackbox_stubs(g_exp)}})
+        stubs = blackbox_stubs(g_exp)
+        s_req = s_req.model_copy(update={"options": {**s_req.options, "vhdl_blackboxes": stubs}})
         s_exp = self._run("slang", s_req)
+        used = {i.definition_name for i in s_exp.instances}
+        for st in stubs:   # ports the SV declaration of an instantiated entity could not size per instance
+            for n in st.get("notes") or ():
+                if st["name"] in used:
+                    s_exp.diagnostics.append(RawDiagnostic(
+                        severity="warning", stage="elaborate", code="mixed-port-width",
+                        message=f"VHDL entity '{st['name']}' seen from SystemVerilog: {n}"))
         if s_exp.succeeded:
             self._graft_vhdl(requests["ghdl"], g_exp, s_exp)
         seen = {d.name for d in s_exp.definitions if d.language.value == "vhdl"}

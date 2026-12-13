@@ -131,6 +131,10 @@ class RawDefinition(_Raw):
     processes: list[RawProcess] = Field(default_factory=list)
     syntax: RawDefinitionSyntax | None = None
     references: list[RawRef] = Field(default_factory=list)
+    # a VHDL entity as seen from SystemVerilog: a ports-only `module` whose port ranges are SV expressions over its
+    # generics (the SV compiler evaluates them per instance), and what could not be expressed that way
+    sv_declaration: str | None = None
+    sv_declaration_notes: list[str] = Field(default_factory=list)
 
 
 class RawExpr(_Raw):

@@ -71,6 +71,31 @@ class _Skip(Exception):
     """An object the model cannot represent: a diagnostic is recorded and the construct is skipped."""
 
 
+class _Return(Exception):
+    """``return`` in an evaluated VHDL function."""
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+
+class _Loop(Exception):
+    """``exit`` (leave=True) / ``next`` in an evaluated VHDL function."""
+
+    def __init__(self, leave: bool, label: str) -> None:
+        self.leave, self.label = leave, label
+
+
+class _AllNoted(set):
+    """A ``noted`` set that contains everything: ``note`` records nothing while it is in place."""
+
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+class _NoEval(Exception):
+    """An evaluated VHDL function did something the evaluator does not model: its value is unknown."""
+
+
 def _import() -> Any:
     from socrtl.frontends.ghdl.runtime import preload
 
@@ -1145,12 +1170,12 @@ class _Walker:
             return N.Get_Value(e)
         if k == "Parenthesis_Expression":
             return self.ev(N.Get_Expression(e), env)
-        if k in ("Simple_Name", "Selected_Name"):
+        if k in ("Simple_Name", "Selected_Name", "Character_Literal"):
             ent = N.Get_Named_Entity(e)
             if ent == N.Null_Iir:
                 return None
             ek = self.kind(ent)
-            if ek == "Interface_Constant_Declaration":
+            if ek in ("Interface_Constant_Declaration", "Variable_Declaration", "Interface_Variable_Declaration"):
                 return env.get(self.ident(ent))
             if ek == "Iterator_Declaration":
                 return env.get(f"#iter:{self.ident(ent)}")
@@ -1158,8 +1183,11 @@ class _Walker:
                 return self.ev(N.Get_Default_Value(ent), env)
             if ek == "Enumeration_Literal":
                 n = self.ident(ent)
-                return True if n == "true" else False if n == "false" else None
+                # booleans; '0' / '1' (std_logic, bit) as 0 / 1, the values a SystemVerilog 1'b0 / 1'b1 is handed over as
+                return {"true": True, "false": False, "'0'": 0, "'1'": 1, "0": 0, "1": 1}.get(n)
             return None
+        if k == "Function_Call":
+            return self.call(e, env)
         if k in ("Identity_Operator",):
             return self.ev(N.Get_Operand(e), env)
         if k == "Negation_Operator":
@@ -1190,6 +1218,153 @@ class _Walker:
                 return None
         return None
 
+    _CALL_DEPTH = 32         # nested / recursive calls
+    _CALL_STEPS = 200_000    # statements per top-level evaluation (a loop that never ends must not hang the compile)
+
+    def call(self, e: int, env: dict[str, Any]) -> Any:
+        """The value of a call of a VHDL function on integers / booleans (``dpg_log2c(width)``), or None.
+
+        The function body GHDL analysed is executed: variables, constants, ``:=``, if / elsif / else, while / for / plain
+        loops with exit / next, return. Anything else (reals, arrays, attributes, signals) gives None: the caller then
+        reports what it could not evaluate."""
+        N = self.N
+        impl = N.Get_Implementation(e)
+        if impl == N.Null_Iir:
+            return None
+        formals = list(self.chain(N.Get_Interface_Declaration_Chain(impl)))
+        args: dict[str, Any] = {}
+        pos = 0
+        for a in self.chain(N.Get_Parameter_Association_Chain(e)):
+            if self.kind(a) != "Association_Element_By_Expression":
+                return None
+            f = N.Get_Formal(a)
+            if f != N.Null_Iir:
+                fe = N.Get_Named_Entity(f) if self.kind(f) in ("Simple_Name", "Selected_Name") else N.Null_Iir
+                if fe == N.Null_Iir:
+                    return None
+                name = self.ident(fe)
+            else:
+                if pos >= len(formals):
+                    return None
+                name = self.ident(formals[pos])
+                pos += 1
+            args[name] = self.ev(N.Get_Actual(a), env)
+        for f in formals:  # defaults of the parameters not given
+            if self.ident(f) not in args:
+                d = N.Get_Default_Value(f)
+                args[self.ident(f)] = self.ev(d, {}) if d != N.Null_Iir else None
+        if any(v is None for v in args.values()):
+            return None
+        name = self.ident(impl)
+        body = N.Get_Subprogram_Body(impl)
+        if body == N.Null_Iir:  # predefined (VHDL-2008 minimum / maximum on integers)
+            vals = list(args.values())
+            if name in ("minimum", "maximum") and len(vals) == 2 and all(isinstance(v, int) for v in vals):
+                return min(vals) if name == "minimum" else max(vals)
+            return None
+        depth = env.get("#depth", 0)
+        if depth >= self._CALL_DEPTH:
+            return None
+        local: dict[str, Any] = {**args, "#depth": depth + 1, "#steps": env.get("#steps") or [0]}
+        for decl in self.chain(N.Get_Declaration_Chain(body)):
+            dk = self.kind(decl)
+            if dk in ("Variable_Declaration", "Constant_Declaration"):
+                d = N.Get_Default_Value(decl)
+                local[self.ident(decl)] = self.ev(d, local) if d != N.Null_Iir else 0
+            elif dk not in ("Use_Clause", "Attribute_Specification"):
+                return None  # local types / functions ...: not evaluated
+        try:
+            self._exec(N.Get_Sequential_Statement_Chain(body), local)
+        except _Return as r:
+            return r.value
+        except _NoEval:
+            return None
+        return None  # fell off the end
+
+    def _exec(self, chain: int, env: dict[str, Any]) -> None:
+        N = self.N
+        for s in self.chain(chain):
+            steps = env["#steps"]
+            steps[0] += 1
+            if steps[0] > self._CALL_STEPS:
+                raise _NoEval()
+            k = self.kind(s)
+            if k == "Return_Statement":
+                v = self.ev(N.Get_Expression(s), env)
+                raise _Return(v) if v is not None else _NoEval()
+            if k == "Variable_Assignment_Statement":
+                t = N.Get_Target(s)
+                te = N.Get_Named_Entity(t) if self.kind(t) == "Simple_Name" else N.Null_Iir
+                v = self.ev(N.Get_Expression(s), env)
+                if te == N.Null_Iir or v is None:
+                    raise _NoEval()
+                env[self.ident(te)] = v
+            elif k == "If_Statement":
+                c = s
+                while c != N.Null_Iir:
+                    cond = N.Get_Condition(c)
+                    taken = True if cond == N.Null_Iir else self.ev(cond, env)
+                    if taken is None:
+                        raise _NoEval()
+                    if taken:
+                        self._exec(N.Get_Sequential_Statement_Chain(c), env)
+                        break
+                    c = N.Get_Else_Clause(c)
+            elif k in ("While_Loop_Statement", "For_Loop_Statement"):
+                label = self._label(s)
+                if k == "For_Loop_Statement":
+                    spec = N.Get_Parameter_Specification(s)
+                    r = self.range_of(N.Get_Subtype_Indication(spec), env)
+                    if r is None:
+                        raise _NoEval()
+                    left, right, desc = r
+                    key = f"#iter:{self.ident(spec)}"
+                    values: Any = range(left, right - 1, -1) if desc else range(left, right + 1)
+                else:
+                    key, values = None, None
+                it = iter(values) if values is not None else None
+                while True:
+                    if it is not None:
+                        try:
+                            env[key] = next(it)
+                        except StopIteration:
+                            break
+                    else:
+                        cond = N.Get_Condition(s)
+                        go = True if cond == N.Null_Iir else self.ev(cond, env)
+                        if go is None:
+                            raise _NoEval()
+                        if not go:
+                            break
+                    try:
+                        self._exec(N.Get_Sequential_Statement_Chain(s), env)
+                    except _Loop as lc:
+                        if lc.label and lc.label != label:
+                            raise
+                        if lc.leave:
+                            break
+                    steps[0] += 1
+                    if steps[0] > self._CALL_STEPS:
+                        raise _NoEval()
+            elif k in ("Exit_Statement", "Next_Statement"):
+                cond = N.Get_Condition(s)
+                taken = True if cond == N.Null_Iir else self.ev(cond, env)
+                if taken is None:
+                    raise _NoEval()
+                if taken:
+                    lab = N.Get_Loop_Label(s)
+                    raise _Loop(k == "Exit_Statement", self._label(N.Get_Named_Entity(lab)) if lab != N.Null_Iir else "")
+            elif k in ("Null_Statement", "Assertion_Statement", "Report_Statement"):
+                pass
+            else:
+                raise _NoEval()
+
+    def _label(self, stmt: int) -> str:
+        if stmt == self.N.Null_Iir:
+            return ""
+        i = self.N.Get_Label(stmt)
+        return self.g.name_table.Get_Name_Ptr(i) if i else ""
+
     def range_of(self, constraint: int, env: dict[str, Any]) -> tuple[int, int, bool] | None:
         """(left, right, descending) of one index constraint node."""
         N = self.N
@@ -1209,9 +1384,15 @@ class _Walker:
             return int(left), int(right), N.Get_Direction(constraint) == 1  # Dir_Downto
         return None
 
-    def subtype_info(self, ind: int, env: dict[str, Any], node: int) -> dict[str, Any]:
-        """type_text / width / msb / lsb / descending / unpacked of a subtype indication."""
+    def subtype_info(self, ind: int, env: dict[str, Any], node: int, quiet: bool = False) -> dict[str, Any]:
+        """type_text / width / msb / lsb / descending / unpacked of a subtype indication (``quiet``: no notes)."""
         N = self.N
+        if quiet:
+            noted, self.noted = self.noted, _AllNoted()
+            try:
+                return self.subtype_info(ind, env, node)
+            finally:
+                self.noted = noted
         k = self.kind(ind)
         tname = ""
         if k in ("Simple_Name", "Selected_Name"):
@@ -1237,8 +1418,22 @@ class _Walker:
                 self.note("ghdl-range", f"the range of '{self.ident(node)}' ({tname}) cannot be evaluated with the generics", node)
                 return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=False)
             left, right, desc = r
-            return dict(type_text=f"{tname}({left} {'downto' if desc else 'to'} {right})", width=abs(left - right) + 1,
-                        msb=left, lsb=right, descending=desc, unpacked=False)
+            text = f"{tname}({left} {'downto' if desc else 'to'} {right})"
+            from socrtl.frontends.ghdl.sv_decl import element_kind, one_range
+
+            elem = element_kind(self, ind)
+            if elem not in ("bit", None):
+                # an array of vectors / integers (lanes): unpacked; its width is all its bits, as for an SV unpacked array
+                ew: int | None = 32 if elem == "int" else None
+                if elem == "vector":
+                    er = one_range(self, N.Get_Element_Subtype(ind))
+                    lr = (self.ev(N.Get_Left_Limit_Expr(er), env), self.ev(N.Get_Right_Limit_Expr(er), env)) if er else (None, None)
+                    ew = abs(int(lr[0]) - int(lr[1])) + 1 if None not in lr else None
+                if ew is None:
+                    self.note("ghdl-range", f"the element width of '{self.ident(node)}' ({tname}) cannot be evaluated", node)
+                return dict(type_text=text, width=(abs(left - right) + 1) * ew if ew else None,
+                            msb=None, lsb=None, descending=desc, unpacked=True)
+            return dict(type_text=text, width=abs(left - right) + 1, msb=left, lsb=right, descending=desc, unpacked=False)
         self.note("ghdl-type", f"type of '{self.ident(node)}' ({k}) is not modelled", node)
         return dict(type_text=k, width=None, msb=None, lsb=None, descending=True, unpacked=True)
 
@@ -1273,12 +1468,27 @@ class _Walker:
                     d.parameters.append(RawParameter(name=self.ident(g_), type_text="", is_local=False, is_port=True,
                                                      value=str(genv.get(self.ident(g_))) if genv.get(self.ident(g_)) is not None else None))
                 for p_ in self.chain(self.N.Get_Port_Chain(u.node)):
-                    info = self.subtype_info(self.N.Get_Subtype_Indication(p_), genv, p_)
+                    # with the DEFAULT generics: a range that needs an instance's generics is unknown here, and that is
+                    # not a problem (no instance needs it, or the SV declaration below carries the range): no note
+                    info = self.subtype_info(self.N.Get_Subtype_Indication(p_), genv, p_, quiet=True)
                     d.ports.append(RawPort(name=self.ident(p_), direction=_DIRECTION[self.N.Get_Mode(p_)],
                                            type_text=info["type_text"], width=info["width"], signal_name=self.ident(p_),
                                            location=self.loc(p_)))
+                if self.h.request.options.get("mixed"):
+                    self._declare_for_sv(u, d)
                 self.defs[n] = d
         self.exp.definitions = sorted(self.defs.values(), key=lambda d: (d.kind, d.name))
+
+    def _declare_for_sv(self, u: _Unit, d: RawDefinition) -> None:
+        """``d.sv_declaration``: the entity as a SystemVerilog declaration (see ``sv_decl``)."""
+        from socrtl.frontends.ghdl.sv_decl import SvDeclaration
+
+        try:
+            b = SvDeclaration(self, u.node, d.name)
+            d.sv_declaration = b.build({p.name: p.width for p in d.ports}, _DIRECTION)
+            d.sv_declaration_notes = b.problems
+        except Exception as exc:  # noqa: BLE001 - the SV side then reports the entity as unknown, with this reason
+            d.sv_declaration, d.sv_declaration_notes = None, [f"no SystemVerilog declaration could be made: {exc}"]
 
     def _pick_arch(self, ent: _Unit, request: CompileRequest) -> _Unit | None:
         archs = self.h.archs.get((ent.library, ent.name), [])
@@ -1331,6 +1541,8 @@ class _Walker:
             if collect:
                 d.ports.append(RawPort(name=pname, direction=direction, type_text=info["type_text"], width=info["width"],
                                        signal_name=pname, location=self.loc(pnode)))
+        if collect and self.h.request.options.get("mixed"):
+            self._declare_for_sv(ent, d)
         if arch is None:
             self.note("ghdl-no-architecture", f"entity '{dname}' has no architecture: it is a black box", e)
             return raw
@@ -1828,15 +2040,21 @@ _DIRECTION = {0: "inout", 1: "inout", 2: "output", 3: "output", 4: "inout", 5: "
 def blackbox_stubs(export: FrontendExport) -> list[dict[str, Any]]:
     """VHDL entities (interface only) as SystemVerilog black-box declarations for the SV compiler.
 
-    Each stub is ``{name, library, text, location}``: ``text`` is a ports-only ``module``; generics become parameters with
-    their DEFAULT values (port widths that depend on an overridden generic are therefore those of the defaults);
-    ``location`` is the entity's place in the VHDL file, so the black box points back at the VHDL source. An entity
-    with a port of unknown width cannot be declared: it is listed in ``skipped`` of the second return value elsewhere
-    (the SV compile then reports it as an unknown module).
+    Each stub is ``{name, library, text, location, notes}``: ``text`` is a ports-only ``module``. In a mixed compile it is
+    the walker's ``sv_declaration``: generics are untyped parameters and port ranges are SV expressions over them, so the
+    SV compiler sizes each instance's ports with that instance's overrides; ``notes`` are the ports it could not express.
+    Otherwise (an export from an older run) generics are parameters with their DEFAULT values, and an entity with a port
+    of unknown width is not declared (the SV compile then reports it as an unknown module). ``location`` is the entity's
+    place in the VHDL file, so the black box points back at the VHDL source.
     """
     out: list[dict[str, Any]] = []
     for d in export.definitions:
         if d.kind != "module" or d.language != Language.VHDL:
+            continue
+        if d.sv_declaration:   # port ranges follow each instance's generics
+            out.append({"name": d.name, "library": d.library, "text": d.sv_declaration,
+                        "location": d.location.model_dump() if d.location else None,
+                        "notes": list(d.sv_declaration_notes)})
             continue
         if any(p.width is None for p in d.ports):
             continue
