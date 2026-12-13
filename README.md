@@ -1,4 +1,249 @@
-# Redmine script - new features (to add to Guideline.xlsx)
+# R-Car Development Hub
+
+The Hub gives one web dashboard for the R-Car SoC design work. It collects data from:
+
+- Redmine tickets;
+- bug and IP release tickets;
+- SVN BOM files;
+- the DFT spec;
+- 3DEXPERIENCE (3DS) requirement specifications;
+- IP development manifests (IP Central Shelf);
+- Jira.
+
+It shows the results as static HTML pages, with a small server that makes the pages interactive.
+
+- **Contents of this file:** the first part is the reference: architecture, quick start, sheets, options, files and pages. The second part, [Feature details](#feature-details), has one section per feature, in the order the features were added.
+- **Later notes win:** some later sections replace earlier ones. Each such section says what it replaces.
+
+---
+
+## 1. Architecture
+
+| Part | File | Role |
+|---|---|---|
+| Generator | `run_python_redmine_summarize_subtickets.py` | Reads `Configuration.xlsx`, Redmine, SVN, Jira and 3DS. Writes `Summary.html`, `output/*.html` and the `.json` data into `--data_dir`. Writes back to Redmine where this README says so (DFT ticket, 3DS ticket journals, Create / Update rows). Run it from cron / `bs`. |
+| Server | `redmine_dashboard_server.py` | Serves the data folder. Adds the API used by the pages: editing tickets, approvals, BOM commit, My Tasks and notifications. Injects the notification bell into every page. |
+| Templates | `templates/*.html`, `templates/partials/` | Jinja templates of the generated pages (`summary_ticket_template.html`, `summary_detailed_template.html`, `summary_bug_detailed_template.html`, `ip_dev_template.html`). |
+| IP dev library | `ip_dev.py` | IP Central Shelf logic. Covers: manifest parsing, maturity schema, checks, approvals, the version monitor (`ip_dev_watch.json`). |
+| Jira client | `jira_client.py` | Small Jira REST client for `--jira_sum` and the server. |
+| Fixed pages | `My_Task.html`, `My_Work.html`, `Overview.html`, `Release_Plan.html`, `Chip_Explorer.html`, `Dashboard_Preview.html` | Hand-written pages. The generator copies them into the data folder. |
+| Helpers | `read_redmine_info.py`, `IP_Dev_Progress_Filter/run_python_ip_dev_progress_filter.py` | `read_redmine_info.py` prints a ticket summary by hierarchy. The filter splits / filters an IP dev progress workbook (`--file`, `--filter_field`, `--filter_value`, `--filter_by_hier`, `--ref_sheet`). |
+
+```
+Configuration.xlsx --> generator (cron) --> DATA_DIR/Summary.html, output/*.html, *.json
+                                                    ^
+browser <-- redmine_dashboard_server.py --dir DATA_DIR  (API: edit, approve, notify ...)
+```
+
+## 2. Quick start
+
+1. Requirements:
+   - Python 3.9 with `python-redmine`, `pandas`, `openpyxl`, `jinja2`, `requests` and `pyyaml`;
+   - the `svn` command for SVN features such as `--ip_manifest_history`.
+2. Edit `run_redmine_subticket_summary.csh`:
+   - set `DATA_DIR` and the sheets / options you need (section 4);
+   - keep logins out of the script: use `--3ds_cred_file` and `--jira_cred_file` with `chmod 600` files in your home directory.
+3. Run it. It writes `DATA_DIR/Summary.html` and `DATA_DIR/output/`.
+4. Start the server with `run_dashboard_server.csh`:
+   - The script runs `redmine_dashboard_server.py --dir DATA_DIR --per_user --host 0.0.0.0 --port 8765`.
+   - With `--per_user`, each person logs in with their own Redmine account. Edits are made as that person.
+   - Without `--per_user`, the server uses one fixed account: `--username` / `--password`.
+5. Open `http://<host>:8765/`. The bell at the top right shows your notifications on every page.
+
+## 3. Configuration.xlsx sheets
+
+Each option below names a sheet. Several options take several sheets separated by `;`.
+
+| Option | Sheet kind | Main columns |
+|---|---|---|
+| `--sheet` | Normal Redmine sheet | `Action`, `ID`, `ProjectName`, `Tracker`, `Subject`, `Status`, `Priority`, `Assignee`, `Watcher`, `Start Date`, `Due Date`, `Description`, `Comment`, `Checklist`, `ParentID`, `LinktoID` |
+| `--sheet_w_classification` | Any tickets, classified by hierarchy / function team ("Classified Report") | Same as `--sheet` |
+| `--bug_sum` | Bug analysis | Same as `--sheet`. Custom field columns: `--bug_fields`. |
+| `--ip_release_sum` | IP release tickets, classified with the BOM and `--master_mod_list_url` | Same as `--sheet` |
+| `--bom_sum` | BOM chain check, one row per project | `Name`, `IP SVN`, `SOC SVN`; optional `Project BOM`, `IP SVN Root`, `SOC SVN Root`, `SEC SVN`, `SEC Folders`, **`DFT Ticket`**, **`DFT Sum`** |
+| `--ip_dev_sum` | IP development (IP Central Shelf) | `Name`, `Manifest`; optional `History`, `approver` (in the manifest) |
+| `--3ds_sum` | 3DS requirement specifications | `Name`, `Action`, `Object_ID`, `HTML_File_Name`; optional `Security_Context`, **`Ticket`** |
+| `--jira_sum` | Jira queries | `JQL`, or `ProjectName` / `Status` / `Priority` / `Tracker` / `Assignee` / `Subject`; optional `Name`, `Action` |
+| `--notify_sheet` | Teams notification rules | `Name`, `Type`, `Target`, `Report`; optional `Sheet`, `Hierarchy`, `Assignee`, `Days`, `Max`, `Action`, `Frequency`, `Time`, `Min`, `Only on change` |
+
+**`Action` values of a normal sheet:**
+
+| Action | Effect |
+|---|---|
+| `None` | The row is skipped. |
+| `Create` | Creates the ticket from the columns. |
+| `Update` | Updates ticket `ID` from the columns. |
+| `Summarize` | Summarizes the subtickets of `ID`. |
+| `Monitor` | Shows ticket `ID` (or the tickets matched by the `Subject` / `Assignee` regex) on the dashboard. |
+| `MonitorPrj` | Monitors a project. |
+| `Get` | Writes the ticket to the output Excel file. |
+| `Get with children` | Same as `Get`, plus the ticket's children. |
+
+`Get` and `Get with children` use `--excel_output_status_file` and `--status_sheet`. With `--get_related_tickets yes`, they also write the related tickets.
+
+## 4. Command-line options (generator)
+
+The help text in the script (`--help`) is the full reference. Below, each option is shown with its default.
+
+**General**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--base_redmine_url` | `http://masl002.eda.renesas.com` | Redmine address. |
+| `--username` / `--password` | | Redmine login of the script. |
+| `--excel_config` | | Configuration workbook (`Configuration.xlsx`). |
+| `--sheet` | | Normal Redmine sheet(s). |
+| `--sheet_w_classification` | | Sheet(s) of any tickets, classified like the bug sheets. |
+| `--tickets` | | Process only these ticket numbers (e.g. `23008,12345`). |
+| `--get_related_tickets` | `no` | `yes`: `Get` rows also write the related tickets. |
+| `--excel_output_status_file` | | Excel file filled by `Get` rows (project status collection, e.g. `X5Hv2_IP_dev_progress.xlsx`). |
+| `--status_sheet` | | Sheet of that file to fill (e.g. `DBG_GPU_SEC`). |
+| `--data_dir` | current folder | Output folder. Start the server with the same `--dir`. |
+| `--workers` | `8` | Parallel Redmine requests (`1` = off). |
+| `--embed_details` | `no` | `yes`: embed descriptions and journals in the HTML (slow, works offline). `no`: the server loads them on click. |
+
+**Bugs and classification**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--bug_sum` | | Bug analysis sheet. |
+| `--bug_fields` | `default` | Custom field columns: `default`, `all`, or a list of names / ids. |
+| `--master_mod_list_url` | | Master module list (`.xlsx` / `.xlsm`, or the older text file). Used for the hierarchy classification. |
+| `--master_mod_list_sheets` | `ModuleList;CommonList` | Sheets of that list to scan. |
+| `--master_mod_list_team_column` | `Function Team` | Function team column. |
+| `--master_mod_list_group_column` | `Synthesis group` | Synthesis group column. A module with an empty "1st Hierarchy instance" gets the hierarchy of the other modules of its group. |
+| `--master_mod_list_alias_columns` | `instance;redmine gen;ut;ct` | Columns holding other names of an IP. A last-choice classification from the subject uses them. |
+| `--master_mod_list_alias_exclude` | | Words of column titles that are not used as aliases (e.g. `pic,leader`). |
+| `--subject_ignore` | | Words that never classify a ticket from its subject. |
+| `--subject_ip_regex` | | Regex (repeatable). Its first group is an IP name in the subject; it is tried before the automatic search (e.g. `^\[?(\w+?)_BOM`). |
+| `--clock_spec` | | Clock spec workbook, used by the Clock tab of `Chip_Explorer.html`. |
+
+**IP release and BOM**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--ip_release_sum` | | IP release ticket sheet. |
+| `--bom_search_depth` | `3` | Sub-folder depth searched when the BOM path of a release ticket cannot be read. |
+| `--bom_sum` | | BOM check sheet. Writes `BOM_Summary.html`. |
+| `--bom_only` | `no` | `yes`: stop after the BOM page. |
+| `--bom_quality` | `yes` | Check that every IP BOM file exists and that its revision is not older than the last change in SVN. |
+| `--bom_release` | `yes` | An IP BOM newer than the last official IP release ticket is an error. |
+| `--bom_release_never` | `error` | `info`: a BOM never covered by any release ticket gets an amber tag only, and is not counted as an error. |
+| `--bom_diff` | `log` | Compare the IP BOMs of official releases: `no` / `bom` / `log`. |
+| `--bom_diff_max` | `400` | Maximum new comparisons per run. |
+
+**DFT spec** (settings per project: columns `DFT Ticket` and `DFT Sum` of the `--bom_sum` sheet)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--dft_sum` | `auto` | Default of the `DFT Sum` column: `yes` / `no` / `auto` (`auto` = on for a project with a DFT Ticket). |
+| `--dft_ticket_write` | `yes` | `dry`: write only the previews `output/DFT_Summary_<ticket>.textile.txt`. |
+| `--dft_ticket` | | **Deprecated.** Used only while no row of the sheet has a `DFT Ticket`. |
+
+**IP development (IP Central Shelf)**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--ip_dev_sum` | | IP dev sheet(s). Writes one page per sheet: `output/IPDEV_<sheet>.html`. |
+| `--ip_maturity_schema` | built-in | Custom `maturity_schema.yaml`. |
+| `--ip_manifest_depth` | `4` | Folder depth searched for `*manifest*.yaml`. |
+| `--ip_manifest_history` | `0` | One manifest file in SVN for all versions: read its last N revisions. The sheet column `History` overrides this per row. |
+
+**3DS**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--3ds_sum` | | 3DS sheet. |
+| `--3ds_server` | `3ds.eapp.renesas.com` | Host of 3DPassport / 3DSpace (port 443). |
+| `--3ds_security_context` | `VPLMCreator.BU-0000009.Renesas` | SecurityContext header. A row can name its own in the `Security_Context` column. |
+| `--3ds_cred_file` / `--3ds_cred` | | 3DS login. Prefer the file (`chmod 600`); the environment variable `DS3_CRED` also works. |
+| `--3ds_verify` | `yes` | Certificate check: `yes`, the path of a PEM file, or `no` (first test only). |
+| `--3ds_dump` | `no` | `yes`: log the key names of the first 3DS answers. |
+| `--3ds_reopen` | `yes` | When a requirement's content changes: add a note to its tickets, and set closed ones to Feedback. |
+| `--3ds_ticket_write` | `yes` | `Ticket` column: add each run's changes to that ticket's journal. `dry`: write only the previews. |
+
+**Jira**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--jira_url` | | Jira address. |
+| `--jira_sum` | | Jira query sheet(s). |
+| `--jira_user` / `--jira_password` / `--jira_token` | | Jira login. |
+| `--jira_cred` / `--jira_cred_file` | | One login per Jira site (`<url>=<user>:<password>` or `<url>=token:<token>`). |
+| `--jira_hier` | `auto` | Classify Jira tickets by hierarchy. |
+| `--jira_limit` | `2000` | Maximum issues read per query row. |
+| `--jira_info` | `no` | `yes`: write every field / project / issue type / status / priority usable in a filter to `jira_info.txt`, then stop. |
+
+**Teams notifications**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--notify` | `no` | `no` / `test` (print only) / `yes` (send). |
+| `--notify_sheet` | `Notify` | Rules sheet. |
+| `--notify_only` | | Send only the named rule(s). |
+| `--notify_force` | `no` | `yes`: send now, ignoring Frequency / Time / Min / Only on change. |
+| `--notify_proxy` | `auto` | `auto` / `no` / a proxy URL. |
+| `--teams_webhook_file` | `~/.teams_webhook` | `name=URL` lines; `chmod 600` the file. |
+| `--dashboard_url` | `http://mlsl006.eda.renesas.com:8765/` | Address used by the "Open the dashboard" buttons. |
+
+## 5. Command-line options (server)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--dir` | `.` | Data folder (the generator's `--data_dir`). |
+| `--host` / `--port` | `127.0.0.1` / `8765` | `0.0.0.0` makes the server reachable by others. |
+| `--per_user` | off | Each user logs in with their own Redmine account. |
+| `--base_redmine_url`, `--username`, `--password` | | Redmine address, and the fixed account used without `--per_user`. |
+| `--jira_url` (repeatable), `--jira_cred`, `--jira_cred_file`, `--jira_user`, `--jira_token` | | Jira editing. |
+| `--ip_release_project` / `--ip_release_tracker` | | Defaults of the form "Create an IP release ticket" (BOM page). |
+| `--ds3_ticket_project` / `--ds3_ticket_tracker` | the IP release values | Defaults of the form "Create a ticket" (3DS change page). |
+
+## 6. Data files
+
+Most files live in the data folder; they are runtime data and are not in git.
+
+| File | Content |
+|---|---|
+| `review_state.json` | Review column (New / Updated / Reviewed). |
+| `my_tasks.json` | My Tasks entries. |
+| `notify_state.json` | Notification-center state (seen items per user). |
+| `notify_last_*.json` | Last Teams message per rule, used by "only on change". |
+| `bom_history.json`, `bom_diff_cache.json` | BOM history and the cache of comparisons. |
+| `ip_dev_watch.json`, `ip_dev_svn_cache.json` | IP dev manifest monitor and the SVN revision cache. |
+| `ds3_*.json` | 3DS snapshots, change history and pending ticket notes. |
+| `manual_classification.json`, `master_ip_list.json` | Hand-chosen hierarchies and the IP list. |
+| `redmine_*_data.json` | Cached Redmine lists (users, projects, trackers, statuses ...). |
+
+Plain-text settings files:
+
+| File | Content |
+|---|---|
+| `hier_leaders.txt` | Hierarchy leaders: assignees and watchers of IP release tickets. |
+| `ip_dev_leaders.txt` | Default approvers of IP dev versions (when the manifest sets no `approver`). |
+| `bom_edit_allowed.txt` | Who may edit and commit BOM files from the dashboard. |
+| `bom_path_map.txt` | BOM files kept in another repository. |
+
+**Never commit** credential files: `3ds_credentials.txt`, `jira_credentials.txt`, `~/.teams_webhook`, or any file holding a password.
+
+## 7. Pages
+
+| Page | Content |
+|---|---|
+| `Summary.html` | Main page: one group per sheet; notification bell; live IP dev status. |
+| `output/Tickets.html` | All tickets. |
+| `output/<sheet>.html` | Detailed page of each sheet: hierarchy / flat view, filters, side panel editing. |
+| `BOM_Summary.html` | BOM check, release state, SOCTAG, charts, BOM edit and commit. |
+| `output/DFT_Summary.html` | DFT spec, all projects (`#proj=` filter). |
+| `output/<HTML_File_Name>.html`, 3DS change page | 3DS specifications, change history and tickets. |
+| `output/IPDEV_<sheet>.html` | IP Central Shelf: overview, catalog, version panel, approvals, manifest monitor. |
+| `My_Task.html`, `My_Work.html` | Personal task list and work view. |
+| `Overview.html`, `Release_Plan.html` | Charts over time, and the release plan. |
+| `Chip_Explorer.html` | Chip hierarchy and clock explorer. |
+
+---
+
+<a id="feature-details"></a>
+# Feature details
 
 
 ## Bug analysis dashboard (--bug_sum)
@@ -158,7 +403,7 @@ When the Excel master module list has a function team column, the IP release and
 Each Jira site has its own accounts, passwords and tokens. Give the login of every site with a repeatable option (script and helper server):
 
 ```
---jira_cred "https://jira.global.renesas.com=bao.phan.uj@renesas.com:<password>"
+--jira_cred "https://jira.global.renesas.com=first.last@renesas.com:<password>"
 --jira_cred "https://onefieldjira.renesas.com=a5108520:<other password>"
 --jira_cred "https://other.jira.com=token:<personal access token>"
 ```
@@ -728,7 +973,7 @@ maturity:
 
 ## IP release ticket: assignee = hierarchy lead, leads as watchers
 
-- Lead table: `hier_leaders.txt` (from X5Lv2_Hierarchy_Leader.xlsx; the server cannot read SharePoint, so edit the text file when a lead changes). Line format `02_VIO | an.nguyen.vz@renesas.com` (several e-mails separated by `/`). Put it in the DATA_DIR (a copy next to the server script is used when there is none there). Hierarchy names are matched without number, `_`, `-` and case (`12_HSC_UCI` = `HSCUCI`). `13_PER_STORAGE` has no e-mail in the sheet: no lead is added for it.
+- Lead table: `hier_leaders.txt` (from X5Lv2_Hierarchy_Leader.xlsx; the server cannot read SharePoint, so edit the text file when a lead changes). Line format `02_VIO | first.last@renesas.com` (several e-mails separated by `/`). Put it in the DATA_DIR (a copy next to the server script is used when there is none there). Hierarchy names are matched without number, `_`, `-` and case (`12_HSC_UCI` = `HSCUCI`). `13_PER_STORAGE` has no e-mail in the sheet: no lead is added for it.
 - Form: Assignee default is "Hierarchy lead (automatic)" = the first e-mail of the first hierarchy of the ticket (sorted); the tick box "add all hierarchy leads as watchers" (default on) adds every e-mail of every hierarchy in the ticket. You can still pick a project member or "not assigned".
 - E-mail -> Redmine user: 1) `redmine_email_data.json`, 2) `/users.json?name=` (works for administrators only), 3) the project member whose name has the first and last name of the e-mail (only if exactly one fits). Leads that cannot be found, or who are not project members, are listed in the green/red message after creation. If Redmine refuses assignee/watchers the ticket is still created without them.
 - Restart the dashboard server and re-run the summary script.
