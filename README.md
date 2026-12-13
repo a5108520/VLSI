@@ -12,7 +12,7 @@ The Hub gives one web dashboard for the R-Car SoC design work. It collects data 
 
 It shows the results as static HTML pages, with a small server that makes the pages interactive.
 
-- **Contents of this file:** the first part is the reference: architecture, quick start, sheets, options, files and pages. The second part, [Feature details](#feature-details), has one section per feature, in the order the features were added.
+- **Contents of this file:** the first part is the reference: architecture, quick start, sheets, options, files, pages and the IP dev maturity schema guide. The second part, [Feature details](#feature-details), has one section per feature, in the order the features were added.
 - **Later notes win:** some later sections replace earlier ones. Each such section says what it replaces.
 
 ---
@@ -239,6 +239,127 @@ Plain-text settings files:
 | `My_Task.html`, `My_Work.html` | Personal task list and work view. |
 | `Overview.html`, `Release_Plan.html` | Charts over time, and the release plan. |
 | `Chip_Explorer.html` | Chip hierarchy and clock explorer. |
+
+---
+
+## 8. IP dev: how to write the maturity schema
+
+The maturity schema is one YAML file with the rules that turn a manifest into **Maturity** and **Quality**. The IP governance team owns it. Without `--ip_maturity_schema`, the built-in rules of the deck apply. A ready-to-copy file with the same values is [examples/ip_dev/maturity_schema.yaml](examples/ip_dev/maturity_schema.yaml).
+
+### 8.1 What each value means
+
+| Value | Rule | Uses the schema? |
+|---|---|---|
+| **Progress** | Average % of all checks. A missing built-in check counts as 0. | no |
+| **Maturity** | Highest level whose rules are **all** met. Empty ("—") when no level is met. | yes |
+| **Target level** | Highest level whose `design_status` and `docs` are met, i.e. what the team declares it is aiming for. The lowest level when none is met. | yes |
+| **Quality** | `DEVELOPING`: any check is under 50% (failed or not run), whatever the minimums. `QUALIFIED`: every check and coverage value meets the `checks_min` / `coverage_min` of the **target level**. `IN REVIEW`: anything else. | yes |
+| **Status** | DRAFT → PENDING → PUBLIC / REJECTED. Set by people on the APPROVALS tab, not by the schema. Only QUALIFIED or IN REVIEW versions can be requested. | no |
+
+**How manifest values become %** (for `checks:` and `coverage:`):
+
+| Value in the yaml | % |
+|---|---|
+| `passed`, `pass`, `ok`, `done`, `clean`, `true` | 100 |
+| `in review`, `waived` | 50 |
+| `failed`, `ng`, `error`, `false` | 20 |
+| a number (`85`, `85%`) | that number (0..100) |
+| `NY`, empty, missing, anything else | 0 |
+
+`{score: 85, url: ...}` also works, and adds a link to the report.
+
+### 8.2 Step by step
+
+1. **Copy** [examples/ip_dev/maturity_schema.yaml](examples/ip_dev/maturity_schema.yaml).
+2. **Choose the levels.** List them under `maturity:` from the lowest to the highest. The names are free (`alpha` / `beta` / `ga`, or `l1` .. `l4`); the badges, filters and charts use them. Colours: `ga` navy, `beta` blue, `alpha` teal, any other name violet.
+3. **Fill in the five rules of each level.** A rule you leave out is always met:
+
+   | Key | Compared with (manifest or `ip_results.yaml`) | How |
+   |---|---|---|
+   | `design_status` | `design_status: {spec, interface, compat}` | Each key must have the same word as the manifest; case is ignored. `open`, `any` or empty = no requirement. `compat: true` = the manifest must say `compat: true`; `compat: false` = no requirement. |
+   | `checks_min` | `checks:` | Minimum % per check. `default` applies to every check not named; without `default` their minimum is 0. Check names are lower case with symbols removed (`RTL-Lint` → `rtllint`). |
+   | `coverage_min` | `coverage:` | Minimum % per coverage kind. Only the kinds listed are checked; a missing coverage value counts as 0. `functional` = `func`, `traceability` = `trace`. |
+   | `docs` | `release_notes:` and `collaterals:` | Each name must be present. `release_notes` = the manifest has a `release_notes:` section. Any other name = a collateral with that key **and** a `path` (e.g. `integration_guide`, `dft_spec`, `upf`). |
+   | `blocking_bugs` | `issues:` | `any`, or the maximum number of open blocking issues (`0` = none). The count is `issues.blocking`, or the open `items` with `blocking: true`. |
+
+4. **Keep the minimums rising** from level to level. Each level is judged on its own, so a version that met the `ga` rules but not the `beta` rules would show `ga`.
+5. **Commit it to SVN** and give its address to the generator:
+
+   ```
+   --ip_maturity_schema "http://masl002.eda.renesas.com/svn/common/ip_governance/trunk/maturity_schema.yaml"
+   --ip_maturity_schema "svn://host/ip_governance/maturity_schema.yaml@57"     # @REV pins a revision
+   --ip_maturity_schema "/path/to/maturity_schema.yaml"                        # local file
+   ```
+
+   The address is read like a manifest. In SVN, every run uses the same rules, and each rule change is a commit with a log message.
+6. **Check the result:**
+   - The run log prints `### IP dev: maturity schema <address> (levels alpha, beta, ga) ###`.
+   - A file that cannot be read, is not valid YAML or has no `maturity:` section gives a `WARNING`. The run then goes on with the built-in schema.
+   - Open an IP's version panel. "Design status (declared) & maturity" shows each rule of each level with ✓ / ✗. The check chips show the minimums of the target level.
+
+One schema applies to every `--ip_dev_sum` sheet of the run.
+
+### 8.3 Worked example
+
+The schema is the default one. The manifest is [examples/ip_dev/DMA/5.1.2](examples/ip_dev/DMA/5.1.2) with these results:
+
+```yaml
+design_status: {spec: frozen, interface: frozen, compat: true}
+collaterals: {integration_guide: {required: true, path: docs/dma_ig.pdf, ...}, ...}
+release_notes: {...}
+checks: {rtl: passed, io: passed, bbox: passed, vcs: passed, xrun: passed, drc: in review, cdc: in review}
+coverage: {code: 90, func: 85, trace: 95}
+issues: {open: 2, blocking: 0}
+```
+
+| | Result | Why |
+|---|---|---|
+| Progress | **86%** | (5 × 100 + 50 + 50) / 7 |
+| Target level | **ga** | `ga`'s design_status (incl. `compat: true`) and docs are all declared |
+| Maturity | **—** (none) | alpha needs DRC and CDC ≥ 70; both are 50 |
+| Quality | **IN REVIEW** | no check under 50, but under `ga`'s minimums: DRC 50 / CDC 50 < 100, code 90 < 95, func 85 < 95, trace 95 < 100 |
+| Can be requested? | yes | IN REVIEW is allowed; the approver must add a note to approve |
+
+With `drc: passed` and `cdc: passed`, Maturity becomes **beta**: beta's coverage needs 85 / 80 / 90, and blocking is 0. Quality stays IN REVIEW, because the coverage is still under `ga`'s minimums.
+
+### 8.4 Recipes
+
+```yaml
+# a) Accept "in review" (50%) for DRC and CDC at alpha
+  alpha: {checks_min: {default: 100, drc: 50, cdc: 50}, ...}
+
+# b) DFT spec needed from beta on (a collateral with the key dft_spec and a path)
+  beta:  {docs: [release_notes, integration_guide, dft_spec], ...}
+
+# c) Up to 2 blocking bugs allowed at alpha
+  alpha: {blocking_bugs: 2, ...}
+
+# d) No coverage requirement at alpha: leave coverage_min out
+  alpha: {design_status: {spec: frozen, interface: open}, checks_min: {default: 100}, docs: [release_notes]}
+
+# e) Four levels with your own names
+maturity:
+  l1: {design_status: {spec: frozen},                    checks_min: {default: 50},  docs: [release_notes]}
+  l2: {design_status: {spec: frozen, interface: frozen}, checks_min: {default: 100, drc: 70, cdc: 70}, coverage_min: {code: 70}}
+  l3: {design_status: {spec: frozen, interface: frozen}, checks_min: {default: 100}, coverage_min: {code: 90, func: 85}, blocking_bugs: 0}
+  l4: {design_status: {spec: frozen, interface: frozen, compat: true}, checks_min: {default: 100},
+       coverage_min: {code: 95, func: 95, trace: 100}, docs: [release_notes, integration_guide], blocking_bugs: 0}
+
+# f) A minimum for an extra check "lint" (only for manifests that list it, see the pitfalls)
+  beta:  {checks_min: {default: 100, cdc: 90, lint: 100}, ...}
+```
+
+In recipe (e), `l1` has no `coverage_min` or `blocking_bugs`, so those rules are always met at `l1`.
+
+### 8.5 Pitfalls
+
+- **A schema cannot add a check.** The checks are always RTL, IO, BBOX, VCS, XRUN, DRC and CDC, plus the extra checks that a manifest itself lists under `checks:`. A minimum for `lint` applies only to manifests that list `lint`; IPs without it are not held back. To require a new check from everybody, the IP teams must add it to their manifests (or `ip_results.yaml`).
+- **Under 50% is always DEVELOPING.** A check that a manifest lists as `NY` or `failed` makes the version DEVELOPING, even if its minimum is 0. Leave a check out of the manifest until it has a result. This works for extra checks only; a missing built-in check counts as 0.
+- **Extra checks count in Progress.** Adding `lint: passed` raises the average, and `lint: NY` lowers it.
+- **design_status words must match.** `frozen` ≠ `freeze`. Only `open`, `any` or empty mean "no requirement".
+- **docs need a `path`.** A collateral listed without a path does not count as present.
+- **`quality:` and `resolve:` are for information only.** The rules in 8.1 are fixed in `ip_dev.py`.
+- **A schema change applies at the next run**, to every version, old ones included. A PUBLIC version stays PUBLIC; its quality and maturity are judged again.
 
 ---
 
@@ -786,80 +907,11 @@ After `IP_Central_Shelf_Proposal.pptx`: the IP team writes ONE `ip_manifest.yaml
   - **Maturity** = the highest level (ALPHA / BETA / GA) whose criteria are ALL met: design_status (alpha: spec frozen, interface may be open; beta: spec + interface frozen; ga: + compat), documents (alpha: release notes; beta / ga: + integration_guide collateral), check minimums (alpha: 100%, DRC / CDC 70%; beta: CDC 90%; ga: all 100%), coverage minimums (code / func / trace: 70/50/70, 85/80/90, 95/95/100), blocking bugs (alpha: any; beta / ga: none). NONE when even ALPHA is not met. The version panel shows each criterion per level (✓ / ✗).
   - **Quality** is judged against the minimums of the level the version AIMS at (the highest level whose design_status + documents are declared): **DEVELOPING** = a check failed (< 50%) or NY; **QUALIFIED** = every check and coverage meets the minimums; else **IN REVIEW**. E.g. CDC 75% = QUALIFIED for an ALPHA-type release, IN REVIEW for a BETA-type one.
   - **Update** of a version vs the previous one of the same IP: PATCH / MINOR / MAJOR (same compatibility line), NEW LINE (first version of a new line = contract change, migration), BASELINE.
-  - Other minimums: `--ip_maturity_schema <address of a maturity_schema.yaml>`, see **How to write a maturity schema** below.
+  - Other minimums: `--ip_maturity_schema <address of a maturity_schema.yaml>`, see [section 8](#8-ip-dev-how-to-write-the-maturity-schema).
 
 ### How to write a maturity schema (--ip_maturity_schema)
 
-Without the option the built-in schema of the deck is used (slides 11 / 12, the values below). To change the minimums, add a level or rename the levels, write a `maturity_schema.yaml` and give its address:
-
-```
---ip_maturity_schema "http://masl002.eda.renesas.com/svn/common/ip_governance/trunk/maturity_schema.yaml"
---ip_maturity_schema "svn://hpc/common/ip_governance/maturity_schema.yaml@57"      (pinned revision)
---ip_maturity_schema "/shsv/.../ip_governance/maturity_schema.yaml"
-```
-
-The address is read like a manifest (http(s) SVN, `svn://` / `svn+ssh://` / `file://` with the svn command, local path; `@REV` pins a revision). Keep it in SVN, owned by IP governance: every run uses the same rules, and a change of the rules is a commit with a log message.
-
-**Full example (= the built-in default):**
-
-```yaml
-schema_version: "1.3"            # version of the SCHEMA format / rules (shown for information)
-maturity:                         # the levels, from the LOWEST to the HIGHEST (the order matters)
-  alpha:
-    design_status: {spec: frozen, interface: open}
-    checks_min: {default: 100, drc: 70, cdc: 70}
-    coverage_min: {code: 70, func: 50, trace: 70}
-    docs: [release_notes]
-    blocking_bugs: any
-  beta:
-    design_status: {spec: frozen, interface: frozen}
-    checks_min: {default: 100, cdc: 90}
-    coverage_min: {code: 85, func: 80, trace: 90}
-    docs: [release_notes, integration_guide]
-    blocking_bugs: 0
-  ga:
-    design_status: {spec: frozen, interface: frozen, compat: true}
-    checks_min: {default: 100}
-    coverage_min: {code: 95, func: 95, trace: 100}
-    docs: [release_notes, integration_guide]
-    blocking_bugs: 0
-quality: {basis: [checks_min, coverage_min]}     # information only (the rule is fixed, see below)
-resolve: highest_level_all_met                   # information only (the rule is fixed, see below)
-```
-
-**The keys of a level** (all optional; a key that is not given is always met):
-
-| Key | Compared with (in the manifest / its results) | How |
-|---|---|---|
-| `design_status` | `design_status: {spec, interface, compat}` | each given key must have the same value (`frozen`, ...; case ignored). `open` or `any` = no requirement (alpha: the interface may still change). `compat: true` = the manifest must say `compat: true`; `compat: false` = no requirement. |
-| `checks_min` | `checks:` scores (%) | `default` = the minimum of every check; a check name (`rtl`, `io`, `bbox`, `vcs`, `xrun`, `drc`, `cdc`, or any other check name the manifests use, lower case) overrides it. A check missing in the manifest = NY = 0%. Without `default` the minimum of the other checks is 0. |
-| `coverage_min` | `coverage:` (%) | one minimum per kind: `code`, `func`, `trace` (or another name the manifests use); a missing coverage = 0%. Only the kinds listed here are checked. |
-| `docs` | `release_notes` and `collaterals` | list of documents that must be there: `release_notes` = the manifest has a `release_notes` section; any other name = a collateral with that key AND a path (e.g. `integration_guide`, `dft_spec`, `upf`). |
-| `blocking_bugs` | `issues` (blocking open issues) | `any` = allowed; a number = at most that many (0 = none). |
-
-**How the page uses it:**
-
-- **Maturity** = the highest level whose keys are ALL met (`resolve: highest_level_all_met`); NONE when the lowest level is not met. A lower level does not have to be met first: each level is judged alone, so keep the minimums rising from the lowest to the highest level.
-- **Target level** of a version = the highest level whose `design_status` and `docs` (what the designer declares) are met; **quality** is judged against ITS `checks_min` + `coverage_min`: DEVELOPING = any check < 50% (failed or NY, whatever the minimum), QUALIFIED = every check and coverage meets the minimums, else IN REVIEW.
-- **Level names** are free (`alpha` / `beta` / `ga`, or e.g. `l1` / `l2` / `l3` / `l4`): the badges, filters, maturity mix and trend follow the names of the schema. The colours: `ga` navy, `beta` blue, `alpha` teal, other names violet.
-- **Check list of the catalog**: always RTL, IO, BBOX, VCS, XRUN, DRC, CDC (+ in the version panel any extra check of the manifest). An extra check counts in the progress and in `checks_min` (`default` or its own name).
-
-**Examples of changes:**
-
-```yaml
-# stricter DRC for beta, a new check "lint" needed at 100% from beta, and the UPF needed for ga
-maturity:
-  alpha: {design_status: {spec: frozen, interface: open}, checks_min: {default: 100, drc: 70, cdc: 70, lint: 0},
-          coverage_min: {code: 70, func: 50, trace: 70}, docs: [release_notes], blocking_bugs: any}
-  beta:  {design_status: {spec: frozen, interface: frozen}, checks_min: {default: 100, drc: 90, cdc: 90},
-          coverage_min: {code: 85, func: 80, trace: 90}, docs: [release_notes, integration_guide], blocking_bugs: 0}
-  ga:    {design_status: {spec: frozen, interface: frozen, compat: true}, checks_min: {default: 100},
-          coverage_min: {code: 95, func: 95, trace: 100}, docs: [release_notes, integration_guide, upf], blocking_bugs: 0}
-```
-
-(`lint: 0` in alpha = not needed yet; the manifests then give `checks: {lint: passed}`. Note that an extra check in a manifest also counts in the progress average.)
-
-**Check after a change:** the log of the run prints `### IP dev: maturity schema <address> (levels alpha, beta, ga) ###`. A file without a `maturity:` section, or that cannot be read / is not valid YAML, gives a WARNING and the built-in schema is used (the run goes on). Open one IP in the version panel: "Design status (declared) & maturity" shows each criterion of each level with ✓ / ✗, and the chips show the minimum of each check for the target level.
+Moved to the reference part: see [section 8, IP dev: how to write the maturity schema](#8-ip-dev-how-to-write-the-maturity-schema). The ready-to-copy file is [examples/ip_dev/maturity_schema.yaml](examples/ip_dev/maturity_schema.yaml).
 - **The page** (theme of the main dashboard, three tabs):
   - **OVERVIEW**: tiles AVG PROGRESS (▲ / ▼ points vs one week ago), PUBLIC (ready to shop), PENDING (awaiting leader), QUALIFIED (ready to request), DRAFT (still developing), ISSUES (open, n IPs) - click a tile = the catalog filtered; Progress by IP (bars, lowest first); Maturity mix (donut); Needs attention (DEVELOPING / IN REVIEW / pending / qualified but not requested / manifest errors, with the checks under their minimum, e.g. "3 open · DRC 0% · CDC 20%"); 5-week trend (IPs per maturity level, from `ip_dev_history.json`, one point per day and sheet).
   - **IP CATALOG**: one row per IP (newest version; pick another line / version in the row): IP / Function, Line, Version, Quality, Status, Progress, the 7 check scores (coloured: passed / meets the minimum, in review, failed, NY; a link when the manifest gives a report URL), Issues, Maturity, Update. Filters Function / Line / Quality / Status / Maturity / Checks + the search box.

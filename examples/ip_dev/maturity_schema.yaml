@@ -1,0 +1,30 @@
+# maturity_schema.yaml - rules that judge the maturity and quality of every IP version (--ip_maturity_schema).
+# This file = the built-in default (IP Central Shelf deck). Copy it, change the numbers, commit it to SVN.
+# Guide: README.md, section 8 "IP dev: how to write the maturity schema".
+
+schema_version: "1.3"              # for information only
+
+maturity:                           # levels from the LOWEST to the HIGHEST - the order matters
+  alpha:
+    design_status: {spec: frozen, interface: open}   # open / any = no requirement
+    checks_min: {default: 100, drc: 70, cdc: 70}     # % per check; default = every check not named
+    coverage_min: {code: 70, func: 50, trace: 70}    # % per coverage kind; only the kinds listed are checked
+    docs: [release_notes]                            # release_notes, or the key of a collateral that has a path
+    blocking_bugs: any                               # any, or the maximum number of open blocking issues
+
+  beta:
+    design_status: {spec: frozen, interface: frozen}
+    checks_min: {default: 100, cdc: 90}
+    coverage_min: {code: 85, func: 80, trace: 90}
+    docs: [release_notes, integration_guide]
+    blocking_bugs: 0
+
+  ga:
+    design_status: {spec: frozen, interface: frozen, compat: true}
+    checks_min: {default: 100}
+    coverage_min: {code: 95, func: 95, trace: 100}
+    docs: [release_notes, integration_guide]
+    blocking_bugs: 0
+
+quality: {basis: [checks_min, coverage_min]}   # for information only (the quality rule is fixed)
+resolve: highest_level_all_met                 # for information only (the maturity rule is fixed)
