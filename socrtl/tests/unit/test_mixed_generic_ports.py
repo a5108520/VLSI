@@ -109,3 +109,19 @@ def test_the_sv_declaration_of_the_entities():
     assert "output logic [(vhdl_dpg_max_" in t and rr["notes"] == []
     lane = stubs("mixed_lane_arrays", ["rtl/lane_pkg.vhd", "rtl/lane_alu.vhd"])["lane_alu"]["text"]
     assert "input logic [5:0] x_lsbs [(lanes - 1):0]" in lane and "output logic [31:0] z [(lanes - 1):0]" in lane
+
+
+def test_vhdl_2008_function_generics_and_package_instances_do_not_crash_the_worker(design, tmp_path):
+    """2026.12.21 died in libghdl (ADA.ASSERTIONS.ASSERTION_ERROR vhdl-nodes.adb:875) on DXS-48-1536-MC: it read a field
+    that a node kind does not have (the body of a function reached through an instance, the default of a function
+    generic). libghdl asserts and the worker process ends. Compiled in a worker, like the app does."""
+    root = design("mixed_vhdl2008_funcs")
+    with SnapshotStore(tmp_path / "d.db") as st:
+        m = CompilationManager(st, isolation="subprocess").compile_project(load_project(root / "project.yaml")).model
+    assert m.compilation.status.value == "ok", [d.message for d in m.diagnostics if d.severity.value == "error"]
+    defs = {d.id: d.name for d in m.definitions}
+    assert {i.path: defs[i.definition_id] for i in m.instances}["f08_top.u_reg"] == "scaled_reg"
+    assert "fn_generic_box" in defs.values()
+    # scale() of a package instance has no body to translate: the port falls back, says so, and the instance stays bound
+    msgs = [d.message for d in m.diagnostics if d.code == "mixed-port-width"]
+    assert any("'scaled_reg'" in x and "port 'd'" in x for x in msgs)

@@ -804,6 +804,13 @@ class _Walker:
             yield n
             n = self.N.Get_Chain(n)
 
+    def generics(self, n: int):
+        """The CONSTANT generics of an entity / component. VHDL-2008 type, function, procedure and package generics
+        have no value, default or subtype: libghdl asserts (and the process ends) when those fields are read."""
+        for g in self.chain(self.N.Get_Generic_Chain(n)):
+            if self.kind(g) == "Interface_Constant_Declaration":
+                yield g
+
     def note(self, code: str, msg: str, node: int | None = None, sev: str = "warning") -> None:
         key = f"{code}:{msg}"
         if key in self.noted:
@@ -1227,19 +1234,21 @@ class _Walker:
         The function body GHDL analysed is executed: variables, constants, ``:=``, if / elsif / else, while / for / plain
         loops with exit / next, return. Anything else (reals, arrays, attributes, signals) gives None: the caller then
         reports what it could not evaluate."""
+        from socrtl.frontends.ghdl.sv_decl import field
+
         N = self.N
-        impl = N.Get_Implementation(e)
+        impl = field(self, e, "Implementation")
         if impl == N.Null_Iir:
             return None
-        formals = list(self.chain(N.Get_Interface_Declaration_Chain(impl)))
+        formals = list(self.chain(field(self, impl, "Interface_Declaration_Chain")))
         args: dict[str, Any] = {}
         pos = 0
-        for a in self.chain(N.Get_Parameter_Association_Chain(e)):
+        for a in self.chain(field(self, e, "Parameter_Association_Chain")):
             if self.kind(a) != "Association_Element_By_Expression":
                 return None
-            f = N.Get_Formal(a)
+            f = field(self, a, "Formal")
             if f != N.Null_Iir:
-                fe = N.Get_Named_Entity(f) if self.kind(f) in ("Simple_Name", "Selected_Name") else N.Null_Iir
+                fe = field(self, f, "Named_Entity") if self.kind(f) in ("Simple_Name", "Selected_Name") else N.Null_Iir
                 if fe == N.Null_Iir:
                     return None
                 name = self.ident(fe)
@@ -1248,15 +1257,15 @@ class _Walker:
                     return None
                 name = self.ident(formals[pos])
                 pos += 1
-            args[name] = self.ev(N.Get_Actual(a), env)
+            args[name] = self.ev(field(self, a, "Actual"), env)
         for f in formals:  # defaults of the parameters not given
             if self.ident(f) not in args:
-                d = N.Get_Default_Value(f)
+                d = field(self, f, "Default_Value")
                 args[self.ident(f)] = self.ev(d, {}) if d != N.Null_Iir else None
         if any(v is None for v in args.values()):
             return None
         name = self.ident(impl)
-        body = N.Get_Subprogram_Body(impl)
+        body = field(self, impl, "Subprogram_Body")
         if body == N.Null_Iir:  # predefined (VHDL-2008 minimum / maximum on integers)
             vals = list(args.values())
             if name in ("minimum", "maximum") and len(vals) == 2 and all(isinstance(v, int) for v in vals):
@@ -1266,15 +1275,15 @@ class _Walker:
         if depth >= self._CALL_DEPTH:
             return None
         local: dict[str, Any] = {**args, "#depth": depth + 1, "#steps": env.get("#steps") or [0]}
-        for decl in self.chain(N.Get_Declaration_Chain(body)):
+        for decl in self.chain(field(self, body, "Declaration_Chain")):
             dk = self.kind(decl)
             if dk in ("Variable_Declaration", "Constant_Declaration"):
-                d = N.Get_Default_Value(decl)
+                d = field(self, decl, "Default_Value")
                 local[self.ident(decl)] = self.ev(d, local) if d != N.Null_Iir else 0
             elif dk not in ("Use_Clause", "Attribute_Specification"):
                 return None  # local types / functions ...: not evaluated
         try:
-            self._exec(N.Get_Sequential_Statement_Chain(body), local)
+            self._exec(field(self, body, "Sequential_Statement_Chain"), local)
         except _Return as r:
             return r.value
         except _NoEval:
@@ -1282,6 +1291,8 @@ class _Walker:
         return None  # fell off the end
 
     def _exec(self, chain: int, env: dict[str, Any]) -> None:
+        from socrtl.frontends.ghdl.sv_decl import field
+
         N = self.N
         for s in self.chain(chain):
             steps = env["#steps"]
@@ -1290,31 +1301,31 @@ class _Walker:
                 raise _NoEval()
             k = self.kind(s)
             if k == "Return_Statement":
-                v = self.ev(N.Get_Expression(s), env)
+                v = self.ev(field(self, s, "Expression"), env)
                 raise _Return(v) if v is not None else _NoEval()
             if k == "Variable_Assignment_Statement":
-                t = N.Get_Target(s)
-                te = N.Get_Named_Entity(t) if self.kind(t) == "Simple_Name" else N.Null_Iir
-                v = self.ev(N.Get_Expression(s), env)
+                t = field(self, s, "Target")
+                te = field(self, t, "Named_Entity") if self.kind(t) == "Simple_Name" else N.Null_Iir
+                v = self.ev(field(self, s, "Expression"), env)
                 if te == N.Null_Iir or v is None:
                     raise _NoEval()
                 env[self.ident(te)] = v
             elif k == "If_Statement":
                 c = s
                 while c != N.Null_Iir:
-                    cond = N.Get_Condition(c)
+                    cond = field(self, c, "Condition")
                     taken = True if cond == N.Null_Iir else self.ev(cond, env)
                     if taken is None:
                         raise _NoEval()
                     if taken:
-                        self._exec(N.Get_Sequential_Statement_Chain(c), env)
+                        self._exec(field(self, c, "Sequential_Statement_Chain"), env)
                         break
-                    c = N.Get_Else_Clause(c)
+                    c = field(self, c, "Else_Clause")
             elif k in ("While_Loop_Statement", "For_Loop_Statement"):
                 label = self._label(s)
                 if k == "For_Loop_Statement":
-                    spec = N.Get_Parameter_Specification(s)
-                    r = self.range_of(N.Get_Subtype_Indication(spec), env)
+                    spec = field(self, s, "Parameter_Specification")
+                    r = self.range_of(field(self, spec, "Subtype_Indication"), env)
                     if r is None:
                         raise _NoEval()
                     left, right, desc = r
@@ -1330,14 +1341,14 @@ class _Walker:
                         except StopIteration:
                             break
                     else:
-                        cond = N.Get_Condition(s)
+                        cond = field(self, s, "Condition")
                         go = True if cond == N.Null_Iir else self.ev(cond, env)
                         if go is None:
                             raise _NoEval()
                         if not go:
                             break
                     try:
-                        self._exec(N.Get_Sequential_Statement_Chain(s), env)
+                        self._exec(field(self, s, "Sequential_Statement_Chain"), env)
                     except _Loop as lc:
                         if lc.label and lc.label != label:
                             raise
@@ -1347,22 +1358,24 @@ class _Walker:
                     if steps[0] > self._CALL_STEPS:
                         raise _NoEval()
             elif k in ("Exit_Statement", "Next_Statement"):
-                cond = N.Get_Condition(s)
+                cond = field(self, s, "Condition")
                 taken = True if cond == N.Null_Iir else self.ev(cond, env)
                 if taken is None:
                     raise _NoEval()
                 if taken:
-                    lab = N.Get_Loop_Label(s)
-                    raise _Loop(k == "Exit_Statement", self._label(N.Get_Named_Entity(lab)) if lab != N.Null_Iir else "")
+                    lab = field(self, s, "Loop_Label")
+                    raise _Loop(k == "Exit_Statement", self._label(field(self, lab, "Named_Entity")) if lab != N.Null_Iir else "")
             elif k in ("Null_Statement", "Assertion_Statement", "Report_Statement"):
                 pass
             else:
                 raise _NoEval()
 
     def _label(self, stmt: int) -> str:
+        from socrtl.frontends.ghdl.sv_decl import field
+
         if stmt == self.N.Null_Iir:
             return ""
-        i = self.N.Get_Label(stmt)
+        i = field(self, stmt, "Label")
         return self.g.name_table.Get_Name_Ptr(i) if i else ""
 
     def range_of(self, constraint: int, env: dict[str, Any]) -> tuple[int, int, bool] | None:
@@ -1419,14 +1432,14 @@ class _Walker:
                 return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=False)
             left, right, desc = r
             text = f"{tname}({left} {'downto' if desc else 'to'} {right})"
-            from socrtl.frontends.ghdl.sv_decl import element_kind, one_range
+            from socrtl.frontends.ghdl.sv_decl import element_kind, field, one_range
 
             elem = element_kind(self, ind)
             if elem not in ("bit", None):
                 # an array of vectors / integers (lanes): unpacked; its width is all its bits, as for an SV unpacked array
                 ew: int | None = 32 if elem == "int" else None
                 if elem == "vector":
-                    er = one_range(self, N.Get_Element_Subtype(ind))
+                    er = one_range(self, field(self, ind, "Element_Subtype"))
                     lr = (self.ev(N.Get_Left_Limit_Expr(er), env), self.ev(N.Get_Right_Limit_Expr(er), env)) if er else (None, None)
                     ew = abs(int(lr[0]) - int(lr[1])) + 1 if None not in lr else None
                 if ew is None:
@@ -1462,9 +1475,9 @@ class _Walker:
             if n not in self.defs:
                 d = RawDefinition(name=n, kind="module", language=Language.VHDL, library=lib,
                                   location=self.loc(u.node), elaborated=False)
-                genv = {self.ident(g): self.ev(self.N.Get_Default_Value(g), {}) for g in self.chain(self.N.Get_Generic_Chain(u.node))
+                genv = {self.ident(g): self.ev(self.N.Get_Default_Value(g), {}) for g in self.generics(u.node)
                         if self.N.Get_Default_Value(g) != self.N.Null_Iir}
-                for g_ in self.chain(self.N.Get_Generic_Chain(u.node)):
+                for g_ in self.generics(u.node):
                     d.parameters.append(RawParameter(name=self.ident(g_), type_text="", is_local=False, is_port=True,
                                                      value=str(genv.get(self.ident(g_))) if genv.get(self.ident(g_)) is not None else None))
                 for p_ in self.chain(self.N.Get_Port_Chain(u.node)):
@@ -1508,7 +1521,7 @@ class _Walker:
         collect = dname not in self.defs
         # generics: actual values (defaults for the unmapped ones)
         genv: dict[str, Any] = {}
-        for gnode in self.chain(N.Get_Generic_Chain(e)):
+        for gnode in self.generics(e):
             gname = self.ident(gnode)
             if gname in env and env[gname] is not None:
                 genv[gname] = env[gname]
@@ -1523,7 +1536,7 @@ class _Walker:
         d = self.defs[dname]
         omap = dict(objmap)  # object -> endpoint path, per instance scope
 
-        for gnode in self.chain(N.Get_Generic_Chain(e)):
+        for gnode in self.generics(e):
             gname = self.ident(gnode)
             if collect:
                 d.parameters.append(RawParameter(
@@ -1714,7 +1727,7 @@ class _Walker:
         ports: list[int] = []
         genv: dict[str, Any] = {}
         if decl != N.Null_Iir and self.kind(decl) == "Component_Declaration":
-            for g_ in self.chain(N.Get_Generic_Chain(decl)):
+            for g_ in self.generics(decl):
                 dv = N.Get_Default_Value(g_)
                 genv[self.ident(g_)] = self.ev(dv, {}) if dv != N.Null_Iir else None
             for a in self.chain(N.Get_Generic_Map_Aspect_Chain(s)):

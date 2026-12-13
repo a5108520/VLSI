@@ -39,20 +39,34 @@ class _Untranslatable(Exception):
     """A construct with no SystemVerilog translation here: the caller falls back."""
 
 
+def field(w: Any, node: int, name: str) -> int:
+    """``Get_<name>(node)``, or Null_Iir when ``node`` is null or its kind has no such field. libghdl ASSERTS that the
+    field exists, and a failed Ada assertion ends the process (Python cannot catch it), so the bridge never calls an
+    accessor on a node kind it has not checked: a VHDL-2008 generic / instantiated function has no body, for example."""
+    from pyGHDL.libghdl.vhdl import nodes_meta
+
+    N = w.N
+    if not node or node == N.Null_Iir:
+        return N.Null_Iir
+    if not getattr(nodes_meta, f"Has_{name}")(N.Get_Kind(node)):
+        return N.Null_Iir
+    return getattr(N, f"Get_{name}")(node)
+
+
 def one_range(w: Any, arr: int) -> int | None:
     """The Range_Expression of a one-dimensional array subtype: its index constraint as written, else its index
     subtype (an element subtype from a type declaration may only have the latter); None if not one-dimensional."""
     from pyGHDL.libghdl.vhdl import flists
 
     N = w.N
-    for lst in (N.Get_Index_Constraint_List(arr), N.Get_Index_Subtype_List(arr)):
-        if lst == N.Null_Iir or lst == 0:
+    for lst in (field(w, arr, "Index_Constraint_List"), field(w, arr, "Index_Subtype_List")):
+        if lst in (0, 1, 2):   # Null_Iir_Flist, Iir_Flist_Others, Iir_Flist_All: no elements to count
             continue
         if flists.Length(lst) != 1:
             return None
         c = flists.Get_Nth_Element(lst, 0)
         if c != N.Null_Iir and w.kind(c).endswith("_Subtype_Definition"):
-            c = N.Get_Range_Constraint(c)
+            c = field(w, c, "Range_Constraint")
         if c != N.Null_Iir and w.kind(c) == "Range_Expression":
             return c
     return None
@@ -64,7 +78,7 @@ def element_kind(w: Any, ind: int) -> str | None:
     N = w.N
     if ind == N.Null_Iir or w.kind(ind) != "Array_Subtype_Definition":
         return None
-    e = N.Get_Element_Subtype(ind)
+    e = field(w, ind, "Element_Subtype")
     if e == N.Null_Iir:
         return "other"
     k = w.kind(e)
@@ -73,7 +87,7 @@ def element_kind(w: Any, ind: int) -> str | None:
     if k in ("Integer_Type_Definition", "Integer_Subtype_Definition"):
         return "int"
     if k in ("Array_Subtype_Definition", "Array_Type_Definition"):
-        sub = N.Get_Element_Subtype(e)
+        sub = field(w, e, "Element_Subtype")
         if sub != N.Null_Iir and w.kind(sub) in ("Enumeration_Type_Definition", "Enumeration_Subtype_Definition"):
             return "vector" if k == "Array_Subtype_Definition" else "other"   # an unconstrained element: no width
     return "other"
@@ -97,9 +111,9 @@ class SvDeclaration:
     def build(self, default_widths: dict[str, int | None], directions: dict[int, str]) -> str:
         N, w = self.N, self.w
         params = []
-        for g in w.chain(N.Get_Generic_Chain(self.node)):
+        for g in w.generics(self.node):   # constant generics only: a type / function generic has no SV parameter
             gname = w.ident(g)
-            d = N.Get_Default_Value(g)
+            d = field(w, g, "Default_Value")
             lit = None
             if d != N.Null_Iir:
                 saved = (dict(self.funcs), len(self.func_text))
@@ -117,12 +131,12 @@ class SvDeclaration:
             pname = w.ident(p)
             saved = (dict(self.funcs), len(self.func_text))
             try:
-                rng, unpacked = self.range_text(N.Get_Subtype_Indication(p))
+                rng, unpacked = self.range_text(field(w, p, "Subtype_Indication"))
             except _Untranslatable as exc:
                 self.funcs, self.func_text = saved[0], self.func_text[:saved[1]]   # no half-translated functions
                 wd = default_widths.get(pname)
                 unpacked = ""
-                if wd is not None and element_kind(w, N.Get_Subtype_Indication(p)) in ("bit", None):
+                if wd is not None and element_kind(w, field(w, p, "Subtype_Indication")) in ("bit", None):
                     rng = f" [{wd - 1}:0]" if wd > 1 else ""
                 else:
                     rng = ""
@@ -142,7 +156,7 @@ class SvDeclaration:
         N, w = self.N, self.w
         k = w.kind(ind)
         if k in ("Simple_Name", "Selected_Name"):
-            t = N.Get_Named_Entity(ind)
+            t = field(w, ind, "Named_Entity")
             tname = w.ident(t) if t != N.Null_Iir else w.ident(ind)
             if tname in ("std_logic", "std_ulogic", "bit", "boolean"):
                 return "", ""
@@ -157,7 +171,7 @@ class SvDeclaration:
             if elem == "int":
                 return " [31:0]", outer
             if elem == "vector":
-                return self._range(N.Get_Element_Subtype(ind), None), outer
+                return self._range(field(w, ind, "Element_Subtype"), None), outer
             raise _Untranslatable("its element type")
         raise _Untranslatable(f"its type ({k})")
 
@@ -167,7 +181,7 @@ class SvDeclaration:
         r = one_range(w, arr)
         if r is None:
             raise _Untranslatable("its index range")
-        return f" [{self.expr(N.Get_Left_Limit_Expr(r), scope)}:{self.expr(N.Get_Right_Limit_Expr(r), scope)}]"
+        return f" [{self.expr(field(w, r, "Left_Limit_Expr"), scope)}:{self.expr(field(w, r, "Right_Limit_Expr"), scope)}]"
 
     # ------------------------------------------------------------------------------------------------ expressions
     def expr(self, e: int, scope: dict[int, str] | None) -> str:
@@ -177,9 +191,9 @@ class SvDeclaration:
         if k == "Integer_Literal":
             return str(N.Get_Value(e))
         if k == "Parenthesis_Expression":
-            return f"({self.expr(N.Get_Expression(e), scope)})"
+            return f"({self.expr(field(w, e, "Expression"), scope)})"
         if k in ("Simple_Name", "Selected_Name", "Character_Literal"):
-            ent = N.Get_Named_Entity(e)
+            ent = field(w, e, "Named_Entity")
             if ent == N.Null_Iir:
                 raise _Untranslatable(f"'{w.ident(e)}'")
             if scope is not None and ent in scope:
@@ -193,41 +207,41 @@ class SvDeclaration:
                     raise _Untranslatable(f"the literal {w.ident(ent)}")
                 return v
             if ek == "Constant_Declaration":   # a package constant: its value (it cannot depend on a generic)
-                v = w.ev(N.Get_Default_Value(ent), {})
+                v = w.ev(field(w, ent, "Default_Value"), {})
                 if isinstance(v, bool):
                     return "1" if v else "0"
                 if isinstance(v, int):
                     return str(v)
             raise _Untranslatable(f"'{w.ident(ent)}'")
         if k == "Negation_Operator":
-            return f"(-{self.expr(N.Get_Operand(e), scope)})"
+            return f"(-{self.expr(field(w, e, "Operand"), scope)})"
         if k == "Identity_Operator":
-            return self.expr(N.Get_Operand(e), scope)
+            return self.expr(field(w, e, "Operand"), scope)
         if k == "Not_Operator":
-            return f"(!{self.expr(N.Get_Operand(e), scope)})"
+            return f"(!{self.expr(field(w, e, "Operand"), scope)})"
         if k == "Modulus_Operator":   # VHDL mod takes the sign of the right operand; SV % that of the left
-            a, b = self.expr(N.Get_Left(e), scope), self.expr(N.Get_Right(e), scope)
+            a, b = self.expr(field(w, e, "Left"), scope), self.expr(field(w, e, "Right"), scope)
             return f"((({a}) % ({b}) + ({b})) % ({b}))"
         if k in _BIN:
-            return f"({self.expr(N.Get_Left(e), scope)} {_BIN[k]} {self.expr(N.Get_Right(e), scope)})"
+            return f"({self.expr(field(w, e, "Left"), scope)} {_BIN[k]} {self.expr(field(w, e, "Right"), scope)})"
         if k == "Function_Call":
             return self.call(e, scope)
         raise _Untranslatable(f"the expression ({k.replace('_', ' ').lower()})")
 
     def call(self, e: int, scope: dict[int, str] | None) -> str:
         N, w = self.N, self.w
-        impl = N.Get_Implementation(e)
+        impl = field(w, e, "Implementation")
         if impl == N.Null_Iir:
             raise _Untranslatable("a call")
-        formals = list(w.chain(N.Get_Interface_Declaration_Chain(impl)))
+        formals = list(w.chain(field(w, impl, "Interface_Declaration_Chain")))
         args: dict[int, str] = {}
         pos = 0
-        for a in w.chain(N.Get_Parameter_Association_Chain(e)):
+        for a in w.chain(field(w, e, "Parameter_Association_Chain")):
             if w.kind(a) != "Association_Element_By_Expression":
                 raise _Untranslatable(f"a call of '{w.ident(impl)}'")
-            f = N.Get_Formal(a)
+            f = field(w, a, "Formal")
             if f != N.Null_Iir:
-                fe = N.Get_Named_Entity(f)
+                fe = field(w, f, "Named_Entity")
                 if fe not in formals:
                     raise _Untranslatable(f"a call of '{w.ident(impl)}'")
             else:
@@ -235,16 +249,16 @@ class SvDeclaration:
                     raise _Untranslatable(f"a call of '{w.ident(impl)}'")
                 fe = formals[pos]
                 pos += 1
-            args[fe] = self.expr(N.Get_Actual(a), scope)
+            args[fe] = self.expr(field(w, a, "Actual"), scope)
         for f in formals:
             if f not in args:
-                d = N.Get_Default_Value(f)
+                d = field(w, f, "Default_Value")
                 if d == N.Null_Iir:
                     raise _Untranslatable(f"a call of '{w.ident(impl)}'")
                 args[f] = self.expr(d, None)
         vals = [args[f] for f in formals]
         name = w.ident(impl)
-        if N.Get_Subprogram_Body(impl) == N.Null_Iir:
+        if field(w, impl, "Subprogram_Body") == N.Null_Iir:
             if name in ("minimum", "maximum") and len(vals) == 2:
                 op = "<" if name == "minimum" else ">"
                 return f"(({vals[0]}) {op} ({vals[1]}) ? ({vals[0]}) : ({vals[1]}))"
@@ -256,7 +270,7 @@ class SvDeclaration:
         N, w = self.N, self.w
         if mark == N.Null_Iir:
             return ""
-        t = N.Get_Named_Entity(mark) if w.kind(mark) in ("Simple_Name", "Selected_Name") else N.Null_Iir
+        t = field(w, mark, "Named_Entity") if w.kind(mark) in ("Simple_Name", "Selected_Name") else N.Null_Iir
         return w.ident(t) if t != N.Null_Iir else ""
 
     def function(self, impl: int) -> str:
@@ -265,31 +279,31 @@ class SvDeclaration:
             return self.funcs[impl]
         N, w = self.N, self.w
         name = w.ident(impl)
-        if self._type_name(N.Get_Return_Type_Mark(impl)) not in _INT_TYPES:
+        if self._type_name(field(w, impl, "Return_Type_Mark")) not in _INT_TYPES:
             raise _Untranslatable(f"the function '{name}' (it does not return an integer)")
         sv = f"vhdl_{name}_{len(self.funcs)}"
         self.funcs[impl] = sv          # before the body: a recursive call refers to itself
         scope: dict[int, str] = {}
         formals = []
-        for f in w.chain(N.Get_Interface_Declaration_Chain(impl)):
-            if self._type_name(N.Get_Subtype_Indication(f)) not in _INT_TYPES:
+        for f in w.chain(field(w, impl, "Interface_Declaration_Chain")):
+            if self._type_name(field(w, f, "Subtype_Indication")) not in _INT_TYPES:
                 raise _Untranslatable(f"the function '{name}' (parameter '{w.ident(f)}' is not an integer)")
             scope[f] = _sv_name(w.ident(f))
             formals.append(f"input integer {scope[f]}")
-        body = N.Get_Subprogram_Body(impl)
+        body = field(w, impl, "Subprogram_Body")
         decls, inits = [], []
-        for d in w.chain(N.Get_Declaration_Chain(body)):
+        for d in w.chain(field(w, body, "Declaration_Chain")):
             dk = w.kind(d)
             if dk not in ("Variable_Declaration", "Constant_Declaration"):
                 raise _Untranslatable(f"the function '{name}' (a local {dk.replace('_', ' ').lower()})")
-            if self._type_name(N.Get_Subtype_Indication(d)) not in _INT_TYPES:
+            if self._type_name(field(w, d, "Subtype_Indication")) not in _INT_TYPES:
                 raise _Untranslatable(f"the function '{name}' (local '{w.ident(d)}' is not an integer)")
             scope[d] = _sv_name(w.ident(d))
             decls.append(f"    integer {scope[d]};\n")
-            dv = N.Get_Default_Value(d)
+            dv = field(w, d, "Default_Value")
             if dv != N.Null_Iir:
                 inits.append(f"    {scope[d]} = {self.expr(dv, scope)};\n")
-        stmts = self.statements(N.Get_Sequential_Statement_Chain(body), scope, "    ", [])
+        stmts = self.statements(field(w, body, "Sequential_Statement_Chain"), scope, "    ", [])
         self.func_text.append(f"  function automatic integer {sv}({', '.join(formals)});\n"
                               + "".join(decls) + "".join(inits) + stmts + "  endfunction\n")
         return sv
@@ -300,52 +314,52 @@ class SvDeclaration:
         for s in w.chain(chain):
             k = w.kind(s)
             if k == "Return_Statement":
-                out.append(f"{ind}return {self.expr(N.Get_Expression(s), scope)};\n")
+                out.append(f"{ind}return {self.expr(field(w, s, "Expression"), scope)};\n")
             elif k == "Variable_Assignment_Statement":
-                t = N.Get_Target(s)
-                te = N.Get_Named_Entity(t) if w.kind(t) == "Simple_Name" else N.Null_Iir
+                t = field(w, s, "Target")
+                te = field(w, t, "Named_Entity") if w.kind(t) == "Simple_Name" else N.Null_Iir
                 if te not in scope:
                     raise _Untranslatable("an assignment")
-                out.append(f"{ind}{scope[te]} = {self.expr(N.Get_Expression(s), scope)};\n")
+                out.append(f"{ind}{scope[te]} = {self.expr(field(w, s, "Expression"), scope)};\n")
             elif k == "If_Statement":
                 c, first = s, True
                 while c != N.Null_Iir:
-                    cond = N.Get_Condition(c)
+                    cond = field(w, c, "Condition")
                     kw = "if" if first else "end else if"
                     if cond == N.Null_Iir:
                         out.append(f"{ind}end else begin\n")
                     else:
                         out.append(f"{ind}{kw} ({self.expr(cond, scope)}) begin\n")
-                    out.append(self.statements(N.Get_Sequential_Statement_Chain(c), scope, ind + "  ", loops))
+                    out.append(self.statements(field(w, c, "Sequential_Statement_Chain"), scope, ind + "  ", loops))
                     first = False
-                    c = N.Get_Else_Clause(c)
+                    c = field(w, c, "Else_Clause")
                 out.append(f"{ind}end\n")
             elif k == "While_Loop_Statement":
-                cond = N.Get_Condition(s)
+                cond = field(w, s, "Condition")
                 c = self.expr(cond, scope) if cond != N.Null_Iir else "1"
                 out.append(f"{ind}while ({c}) begin\n"
-                           + self.statements(N.Get_Sequential_Statement_Chain(s), scope, ind + "  ", [*loops, s])
+                           + self.statements(field(w, s, "Sequential_Statement_Chain"), scope, ind + "  ", [*loops, s])
                            + f"{ind}end\n")
             elif k == "For_Loop_Statement":
-                spec = N.Get_Parameter_Specification(s)
-                rng = N.Get_Subtype_Indication(spec)
+                spec = field(w, s, "Parameter_Specification")
+                rng = field(w, spec, "Subtype_Indication")
                 if w.kind(rng).endswith("_Subtype_Definition"):
-                    rng = N.Get_Range_Constraint(rng)
+                    rng = field(w, rng, "Range_Constraint")
                 if rng == N.Null_Iir or w.kind(rng) != "Range_Expression":
                     raise _Untranslatable("a for loop")
                 i = _sv_name(w.ident(spec))
                 scope = {**scope, spec: i}
-                lo, hi = self.expr(N.Get_Left_Limit_Expr(rng), scope), self.expr(N.Get_Right_Limit_Expr(rng), scope)
+                lo, hi = self.expr(field(w, rng, "Left_Limit_Expr"), scope), self.expr(field(w, rng, "Right_Limit_Expr"), scope)
                 cmp, step = (">=", "--") if N.Get_Direction(rng) == 1 else ("<=", "++")
                 out.append(f"{ind}for (integer {i} = {lo}; {i} {cmp} {hi}; {i}{step}) begin\n"
-                           + self.statements(N.Get_Sequential_Statement_Chain(s), scope, ind + "  ", [*loops, s])
+                           + self.statements(field(w, s, "Sequential_Statement_Chain"), scope, ind + "  ", [*loops, s])
                            + f"{ind}end\n")
             elif k in ("Exit_Statement", "Next_Statement"):
-                lab = N.Get_Loop_Label(s)
-                if not loops or (lab != N.Null_Iir and N.Get_Named_Entity(lab) != loops[-1]):
+                lab = field(w, s, "Loop_Label")
+                if not loops or (lab != N.Null_Iir and field(w, lab, "Named_Entity") != loops[-1]):
                     raise _Untranslatable("an exit / next of an outer loop")
                 word = "break" if k == "Exit_Statement" else "continue"
-                cond = N.Get_Condition(s)
+                cond = field(w, s, "Condition")
                 out.append(f"{ind}if ({self.expr(cond, scope)}) {word};\n" if cond != N.Null_Iir else f"{ind}{word};\n")
             elif k in ("Null_Statement", "Assertion_Statement", "Report_Statement"):
                 continue

@@ -3,6 +3,15 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.22
+
+**Fix: the VHDL step no longer dies in libghdl** (`ADA.ASSERTIONS.ASSERTION_ERROR : vhdl-nodes.adb:875`, "compile worker
+died (exit 1) without output"). 2026.12.21 evaluates VHDL function calls, and on a large design it reached a function of
+an instantiated VHDL-2008 package and read a field that kind of node does not have. libghdl ends the process when that
+happens. Every field the bridge reads is now checked against GHDL's own field table first, and type / function /
+package generics are skipped where only constant generics have a value. A port whose range goes through such a function
+is still bound and is reported as `mixed-port-width`.
+
 ## 2026.12.21
 
 **VHDL entities with generic-dependent ports bind from SystemVerilog.** An entity whose port ranges need the instance's
