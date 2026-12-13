@@ -889,7 +889,8 @@ so every VHDL compile / dependency scan runs in its own worker process.
   falls back to its width with the default generics. If that is unknown too, the SV side sees 1 bit, the instance is
   still bound to the entity, GHDL's per-instance elaboration gives the real width, and the warning `mixed-port-width`
   names the port. Such entities do not need `blackbox.modules`; if one is listed there, `blackbox-not-needed` says so.
-  The bridge reads only fields that GHDL's field table lists for a node kind (libghdl ends the process on any other read).
+  The bridge reads only fields that GHDL's field table lists for a node kind, and never examines a null node (libghdl
+  ends the process on either; a null node met gives the note `ghdl-null-node` with the code location).
   A function reached through an instantiated VHDL-2008 package has no body of its own, so it is not translated, and
   VHDL-2008 type / function / package generics are not SV parameters. Demo designs `mixed_generic_ports` (two widths of
   one entity in one build), `mixed_lane_arrays` and `mixed_vhdl2008_funcs`.

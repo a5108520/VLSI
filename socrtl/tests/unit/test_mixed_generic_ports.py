@@ -125,3 +125,31 @@ def test_vhdl_2008_function_generics_and_package_instances_do_not_crash_the_work
     # scale() of a package instance has no body to translate: the port falls back, says so, and the instance stays bound
     msgs = [d.message for d in m.diagnostics if d.code == "mixed-port-width"]
     assert any("'scaled_reg'" in x and "port 'd'" in x for x in msgs)
+
+
+def test_a_null_vhdl_node_is_never_handed_to_libghdl():
+    """2026.12.21 / .22 died on Linux with ADA.ASSERTIONS.ASSERTION_ERROR : vhdl-nodes.adb:875, the "node is not null"
+    assertion of Get_Kind (on Windows pyGHDL turns it into a Python exception, so the compile went on). The walker never
+    asks libghdl for the kind of a null node: it answers "Null_Iir" and leaves a note naming the caller."""
+    from types import SimpleNamespace
+
+    from socrtl.frontends.base import FrontendExport
+    from socrtl.frontends.ghdl.adapter import _Walker
+    from socrtl.frontends.ghdl.sv_decl import SvDeclaration, _Untranslatable
+
+    class Nodes:
+        Null_Iir = 0
+
+        @staticmethod
+        def Get_Kind(n):
+            raise AssertionError("libghdl Get_Kind called on a null node")
+
+    w = _Walker.__new__(_Walker)
+    w.N, w.noted = Nodes, set()
+    w.g = SimpleNamespace(utils=None)
+    w.exp = FrontendExport.model_construct(diagnostics=[])
+    assert w.kind(0) == "Null_Iir"
+    assert [d.code for d in w.exp.diagnostics] == ["ghdl-null-node"]
+    assert "test_a_null_vhdl_node_is_never_handed_to_libghdl" in w.exp.diagnostics[0].message
+    with pytest.raises(_Untranslatable):
+        SvDeclaration(w, 0, "x").expr(0, None)       # the SV translator refuses a missing expression without asking

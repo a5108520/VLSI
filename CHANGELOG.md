@@ -3,6 +3,15 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.23
+
+**Fix: the VHDL step no longer dies in libghdl, second part** (still `vhdl-nodes.adb:875` with 2026.12.22). Line 875 is
+the "node is not null" assertion of `Get_Kind`: the bridge asked for the kind of a missing node, for example a range
+GHDL built itself (it keeps the computed limits, not an expression) or a loop range kept in another field. On Windows
+pyGHDL turns this into an exception that the compile survives; on Linux it ends the worker. A null node is now never
+handed to libghdl: it counts as "not modelled", computed range limits are used when no expression was kept, and a note
+`ghdl-null-node` names the code that met it.
+
 ## 2026.12.22
 
 **Fix: the VHDL step no longer dies in libghdl** (`ADA.ASSERTIONS.ASSERTION_ERROR : vhdl-nodes.adb:875`, "compile worker

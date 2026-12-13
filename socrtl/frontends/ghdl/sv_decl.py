@@ -53,6 +53,13 @@ def field(w: Any, node: int, name: str) -> int:
     return getattr(N, f"Get_{name}")(node)
 
 
+def limit(w: Any, rng: int, side: str) -> int:
+    """The left / right limit of a Range_Expression: as written, else the value GHDL computed (a range GHDL built
+    itself keeps only the latter)."""
+    e = field(w, rng, f"{side}_Limit_Expr")
+    return e if e and e != w.N.Null_Iir else field(w, rng, f"{side}_Limit")
+
+
 def one_range(w: Any, arr: int) -> int | None:
     """The Range_Expression of a one-dimensional array subtype: its index constraint as written, else its index
     subtype (an element subtype from a type declaration may only have the latter); None if not one-dimensional."""
@@ -181,12 +188,14 @@ class SvDeclaration:
         r = one_range(w, arr)
         if r is None:
             raise _Untranslatable("its index range")
-        return f" [{self.expr(field(w, r, "Left_Limit_Expr"), scope)}:{self.expr(field(w, r, "Right_Limit_Expr"), scope)}]"
+        return f" [{self.expr(limit(w, r, 'Left'), scope)}:{self.expr(limit(w, r, 'Right'), scope)}]"
 
     # ------------------------------------------------------------------------------------------------ expressions
     def expr(self, e: int, scope: dict[int, str] | None) -> str:
         """An SV constant expression. ``scope``: the names of a translated function (None: the entity's generics)."""
         N, w = self.N, self.w
+        if not e or e == N.Null_Iir:
+            raise _Untranslatable("an expression GHDL did not keep")
         k = w.kind(e)
         if k == "Integer_Literal":
             return str(N.Get_Value(e))
@@ -342,14 +351,14 @@ class SvDeclaration:
                            + f"{ind}end\n")
             elif k == "For_Loop_Statement":
                 spec = field(w, s, "Parameter_Specification")
-                rng = field(w, spec, "Subtype_Indication")
+                rng = field(w, spec, "Subtype_Indication") or field(w, spec, "Discrete_Range")
                 if w.kind(rng).endswith("_Subtype_Definition"):
                     rng = field(w, rng, "Range_Constraint")
                 if rng == N.Null_Iir or w.kind(rng) != "Range_Expression":
                     raise _Untranslatable("a for loop")
                 i = _sv_name(w.ident(spec))
                 scope = {**scope, spec: i}
-                lo, hi = self.expr(field(w, rng, "Left_Limit_Expr"), scope), self.expr(field(w, rng, "Right_Limit_Expr"), scope)
+                lo, hi = self.expr(limit(w, rng, "Left"), scope), self.expr(limit(w, rng, "Right"), scope)
                 cmp, step = (">=", "--") if N.Get_Direction(rng) == 1 else ("<=", "++")
                 out.append(f"{ind}for (integer {i} = {lo}; {i} {cmp} {hi}; {i}{step}) begin\n"
                            + self.statements(field(w, s, "Sequential_Statement_Chain"), scope, ind + "  ", [*loops, s])

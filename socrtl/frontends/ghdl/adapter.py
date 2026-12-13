@@ -793,6 +793,16 @@ class _Walker:
 
     # ------------------------------------------------------------ small tools
     def kind(self, n: int) -> str:
+        # Get_Kind ASSERTS that the node is not null, and on Linux a failed libghdl assertion ends the worker process
+        # ("raised ADA.ASSERTIONS.ASSERTION_ERROR : vhdl-nodes.adb:875"). A null node has kind "Null_Iir", matches
+        # no real kind, and leaves a note saying which code asked, so the place can be fixed
+        if not n or n == self.N.Null_Iir:
+            import traceback
+
+            fr = traceback.extract_stack(limit=4)[:-1]
+            at = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(fr))
+            self.note("ghdl-null-node", f"internal: a null VHDL node was examined ({at}); the construct is not modelled")
+            return "Null_Iir"
         return self.g.utils.kind_image(self.N.Get_Kind(n))
 
     def ident(self, n: int) -> str:
@@ -1325,7 +1335,7 @@ class _Walker:
                 label = self._label(s)
                 if k == "For_Loop_Statement":
                     spec = field(self, s, "Parameter_Specification")
-                    r = self.range_of(field(self, spec, "Subtype_Indication"), env)
+                    r = self.range_of(field(self, spec, "Subtype_Indication") or field(self, spec, "Discrete_Range"), env)
                     if r is None:
                         raise _NoEval()
                     left, right, desc = r
