@@ -18,6 +18,7 @@ const port9 = Number(process.env.E2E_PORT9 ?? 8791);   // fresh soc_v1 for the p
 const port10 = Number(process.env.E2E_PORT10 ?? 8790); // fresh soc_v1 for the workspace (Explorer) test, only when E2E_DB10 is set
 const port11 = Number(process.env.E2E_PORT11 ?? 8789); // fresh soc_v1 for the recipes test (it applies changes), only when E2E_DB11 is set
 const port12 = Number(process.env.E2E_PORT12 ?? 8788); // fresh soc_v1 for IO Studio (it writes io/ files), only when E2E_DB12 is set
+const port14 = Number(process.env.E2E_PORT14 ?? 8786); // a design whose build FAILED (unknown_module), only when E2E_DB14 is set
 const port13 = Number(process.env.E2E_PORT13 ?? 8787); // the desktop app with NO project (e2e/app_server.py), only when E2E_APPSCRATCH is set
 const server = (p: number, db: string | undefined, project?: string, catalog?: string) => ({
   command: `"${process.env.E2E_PYTHON}" -m socrtl.apps.cli.main serve --port ${p} --db "${db}"${project ? ` --project "${project}"` : ""}${catalog ? ` --catalog "${catalog}"` : ""}`,
@@ -49,6 +50,7 @@ export default defineConfig({
     ...(process.env.E2E_DB10 ? [server(port10, process.env.E2E_DB10, process.env.E2E_PROJECT10)] : []),
     ...(process.env.E2E_DB11 ? [server(port11, process.env.E2E_DB11, process.env.E2E_PROJECT11)] : []),
     ...(process.env.E2E_DB12 ? [server(port12, process.env.E2E_DB12, process.env.E2E_PROJECT12)] : []),
+    ...(process.env.E2E_DB14 ? [server(port14, process.env.E2E_DB14, process.env.E2E_PROJECT14)] : []),
     ...(process.env.E2E_APPSCRATCH ? [{
       // e2e/app_server.py of the repo (E2E_PYTHONPATH = the repo root when the tests run from a copy of gui/)
       command: `"${process.env.E2E_PYTHON}" "${process.env.E2E_PYTHONPATH ? process.env.E2E_PYTHONPATH + "/gui/" : ""}e2e/app_server.py" ${port13} "${process.env.E2E_APPSCRATCH}"`,

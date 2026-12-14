@@ -382,6 +382,8 @@ lists them (with where each module is used) and asks **Black-box and continue?**
 modules are kept as black boxes - ports from their instantiations (direction unknown, modelled as inout), widths from the
 connected signals, no insides. Any other undefined module stays an error. The compile log lists every black box and skipped
 file, and the Problems list has one CONN010 finding per black-box instance. `socbuilder compile` does the same from `project.yaml`.
+**A build that failed** leaves the design empty (banner "No design to show"); its compile errors are in Problems as
+`COMPILE` rows with file and line (*Show the errors* on the banner opens them; a click opens the RTL there).
 **Activity log**: `logs/socbuilder.log` next to `project.yaml` records projects opened, compiles (with their log file), black boxes
 added, change sets applied / reverted, Build & Check, files saved in the editor, recipe runs, exports and IO handoffs.
 These menu entries exist only in the desktop app (`socbuilder app`: endpoints `/api/app/state`, `/api/app/browse`, `/api/app/open`,
@@ -885,7 +887,8 @@ so every VHDL compile / dependency scan runs in its own worker process.
   parameters, so `.hold_previous(1'b0)` on a `std_logic` generic works. A port that is an **array of vectors** (lanes,
   `array (natural range <>) of std_logic_vector(5 downto 0)`) is an unpacked array of packed elements,
   `logic [5:0] x_lsbs [(lanes - 1):0]`, so unpacked SV slices connect to it. Its width in the model is all its bits
-  (4 lanes x 6 = 24, flagged unpacked). A range that cannot be translated (reals, attributes, a non-integer function)
+  (4 lanes x 6 = 24, flagged unpacked). Named constrained array types (`lod_U4p8_x4`), arrays of arrays and
+  multi-dimensional arrays keep every dimension: `logic [31:0] x [0:1] [0:3]` (256 bits). A range that cannot be translated (reals, attributes, a non-integer function)
   falls back to its width with the default generics. If that is unknown too, the SV side sees 1 bit, the instance is
   still bound to the entity, GHDL's per-instance elaboration gives the real width, and the warning `mixed-port-width`
   names the port. Such entities do not need `blackbox.modules`; if one is listed there, `blackbox-not-needed` says so.

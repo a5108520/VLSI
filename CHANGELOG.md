@@ -3,6 +3,18 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.25
+
+**"Show the errors" works.** After a failed build, the button on the "No design to show" banner opened an empty Problems
+list: Problems showed only design checks, and a failed build has none. Problems now lists the compile errors of a failed
+build (`COMPILE` rows with file and line; click to open the RTL there; not waivable).
+
+**More VHDL port types seen from SystemVerilog.** Ports of a named constrained array type (`lod_U4p8_x4` =
+`array (0 to 3) of std_logic_vector(11 downto 0)`), arrays of arrays and multi-dimensional arrays were declared 1 bit
+wide, so `rgx_tag2` gave "value of type 'logic[31:0]$[2][4]' cannot be assigned to type 'logic'". They are now unpacked
+arrays of packed elements with every dimension (`logic [31:0] x [0:1] [0:3]`, `logic [11:0] lod [0:3]`), and the model
+gives them their full width (256 / 48 bits, unpacked).
+
 ## 2026.12.24
 
 **VHDL names in another case from SystemVerilog.** `rgx_twiddle_addvolume #(.ADDRESS_W(...))` against a VHDL generic

@@ -60,44 +60,71 @@ def limit(w: Any, rng: int, side: str) -> int:
     return e if e and e != w.N.Null_Iir else field(w, rng, f"{side}_Limit")
 
 
-def one_range(w: Any, arr: int) -> int | None:
-    """The Range_Expression of a one-dimensional array subtype: its index constraint as written, else its index
-    subtype (an element subtype from a type declaration may only have the latter); None if not one-dimensional."""
-    from pyGHDL.libghdl.vhdl import flists
+_BIT_NAMES = ("std_logic", "std_ulogic", "bit", "boolean")
+_INT_NAMES = ("integer", "natural", "positive")
 
+
+def shape(w: Any, ind: int, depth: int = 0) -> tuple[list[int], str] | None:
+    """The shape of a VHDL subtype as (ranges, leaf): the Range_Expression of every array dimension, outermost first
+    (a multi-dimensional array gives one per index, an array of arrays continues with the element's), and the leaf
+    "bit" (std_logic, bit, boolean, an enumeration) or "int". A named type or subtype is followed to its declaration
+    (``lod_U4p8_x4`` = ``array (0 to 3) of std_logic_vector(11 downto 0)``). None: not modelled (records, reals, an
+    unconstrained array, a range that is neither written nor computed)."""
     N = w.N
-    for lst in (field(w, arr, "Index_Constraint_List"), field(w, arr, "Index_Subtype_List")):
-        if lst in (0, 1, 2):   # Null_Iir_Flist, Iir_Flist_Others, Iir_Flist_All: no elements to count
-            continue
-        if flists.Length(lst) != 1:
+    if depth > 16 or not ind or ind == N.Null_Iir:
+        return None
+    k = w.kind(ind)
+    if k in ("Simple_Name", "Selected_Name"):
+        decl = field(w, ind, "Named_Entity")
+        if not decl:
             return None
-        c = flists.Get_Nth_Element(lst, 0)
-        if c != N.Null_Iir and w.kind(c).endswith("_Subtype_Definition"):
-            c = field(w, c, "Range_Constraint")
-        if c != N.Null_Iir and w.kind(c) == "Range_Expression":
-            return c
+        if w.ident(decl) in _BIT_NAMES:
+            return [], "bit"
+        if w.ident(decl) in _INT_NAMES:
+            return [], "int"
+        dk = w.kind(decl)
+        if dk == "Subtype_Declaration":
+            return shape(w, field(w, decl, "Subtype_Indication"), depth + 1)
+        if dk in ("Type_Declaration", "Anonymous_Type_Declaration"):
+            return shape(w, field(w, decl, "Type_Definition"), depth + 1)
+        return None
+    if k in ("Enumeration_Type_Definition", "Enumeration_Subtype_Definition"):
+        return [], "bit"
+    if k in ("Integer_Type_Definition", "Integer_Subtype_Definition"):
+        return [], "int"
+    if k == "Array_Subtype_Definition":
+        from pyGHDL.libghdl.vhdl import flists
+
+        written, sem = field(w, ind, "Index_Constraint_List"), field(w, ind, "Index_Subtype_List")
+        n = max((flists.Length(x) for x in (written, sem) if x not in (0, 1, 2)), default=0)
+        if n == 0:
+            return None
+        ranges = []
+        for i in range(n):
+            r = None
+            for lst in (written, sem):   # the range as written, else the index subtype GHDL computed
+                if lst in (0, 1, 2) or flists.Length(lst) <= i:
+                    continue
+                c = flists.Get_Nth_Element(lst, i)
+                if c and c != N.Null_Iir and w.kind(c).endswith("_Subtype_Definition"):
+                    c = field(w, c, "Range_Constraint")
+                if c and c != N.Null_Iir and w.kind(c) == "Range_Expression":
+                    r = c
+                    break
+            if r is None:
+                return None
+            ranges.append(r)
+        sub = shape(w, field(w, ind, "Element_Subtype"), depth + 1)
+        if sub is None:
+            return None
+        return ranges + sub[0], sub[1]
     return None
 
 
-def element_kind(w: Any, ind: int) -> str | None:
-    """What an array subtype holds: "bit" (std_logic, bit, boolean), "int", "vector" (a one-dimensional array of
-    bits, such as std_logic_vector(5 downto 0)), "other"; None if ``ind`` is not an array subtype."""
-    N = w.N
-    if ind == N.Null_Iir or w.kind(ind) != "Array_Subtype_Definition":
-        return None
-    e = field(w, ind, "Element_Subtype")
-    if e == N.Null_Iir:
-        return "other"
-    k = w.kind(e)
-    if k in ("Enumeration_Type_Definition", "Enumeration_Subtype_Definition"):
-        return "bit"
-    if k in ("Integer_Type_Definition", "Integer_Subtype_Definition"):
-        return "int"
-    if k in ("Array_Subtype_Definition", "Array_Type_Definition"):
-        sub = field(w, e, "Element_Subtype")
-        if sub != N.Null_Iir and w.kind(sub) in ("Enumeration_Type_Definition", "Enumeration_Subtype_Definition"):
-            return "vector" if k == "Array_Subtype_Definition" else "other"   # an unconstrained element: no width
-    return "other"
+def _flat(w: Any, ind: int) -> bool:
+    """A port type whose default-generics width can stand for it as one packed vector (not an array of arrays)."""
+    sh = shape(w, ind)
+    return sh is None or (len(sh[0]) <= 1 and sh[1] == "bit") or (not sh[0] and sh[1] == "int")
 
 
 def _sv_name(n: str) -> str:
@@ -143,7 +170,7 @@ class SvDeclaration:
                 self.funcs, self.func_text = saved[0], self.func_text[:saved[1]]   # no half-translated functions
                 wd = default_widths.get(pname)
                 unpacked = ""
-                if wd is not None and element_kind(w, field(w, p, "Subtype_Indication")) in ("bit", None):
+                if wd is not None and _flat(w, field(w, p, "Subtype_Indication")):
                     rng = f" [{wd - 1}:0]" if wd > 1 else ""
                 else:
                     rng = ""
@@ -157,38 +184,24 @@ class SvDeclaration:
 
     def range_text(self, ind: int) -> tuple[str, str]:
         """(packed, unpacked) dimensions of a port subtype: ``(" [l:r]", "")`` for a vector, ``("", "")`` for one bit,
-        ``(" [5:0]", " [l:r]")`` for an array of 6-bit vectors (lanes). An array of vectors is an UNPACKED array of
-        packed elements, as the SV side declares lanes (``logic [5:0] x [4]``); flattening it to ``[l:r]`` would keep
-        the lane count as the bit width and lose the element width."""
-        N, w = self.N, self.w
-        k = w.kind(ind)
-        if k in ("Simple_Name", "Selected_Name"):
-            t = field(w, ind, "Named_Entity")
-            tname = w.ident(t) if t != N.Null_Iir else w.ident(ind)
-            if tname in ("std_logic", "std_ulogic", "bit", "boolean"):
-                return "", ""
-            if tname in ("integer", "natural", "positive"):
-                return " [31:0]", ""
-            raise _Untranslatable(f"type '{tname}'")
-        if k == "Array_Subtype_Definition":
-            outer = self._range(ind, None)
-            elem = element_kind(w, ind)
-            if elem == "bit":
-                return outer, ""
-            if elem == "int":
-                return " [31:0]", outer
-            if elem == "vector":
-                return self._range(field(w, ind, "Element_Subtype"), None), outer
-            raise _Untranslatable("its element type")
-        raise _Untranslatable(f"its type ({k})")
+        ``(" [5:0]", " [l:r]")`` for an array of 6-bit vectors (lanes), ``(" [31:0]", " [a:b][c:d]")`` for a 2-level
+        array of 32-bit vectors. Arrays of vectors are UNPACKED arrays of packed elements, as the SV side declares
+        lanes (``logic [5:0] x [4]``); flattening them would lose the element width."""
+        sh = shape(self.w, ind)
+        if sh is None:
+            k = self.w.kind(ind) if ind else "Null_Iir"
+            name = self.w.ident(field(self.w, ind, "Named_Entity")) if k in ("Simple_Name", "Selected_Name") else ""
+            raise _Untranslatable(f"type '{name}'" if name else f"its type ({k})")
+        ranges, leaf = sh
+        dims = [self._dim(r) for r in ranges]
+        if leaf == "int":
+            return " [31:0]", "".join(dims)
+        if not dims:
+            return "", ""
+        return dims[-1], "".join(dims[:-1])
 
-    def _range(self, arr: int, scope: dict[int, str] | None) -> str:
-        """`` [l:r]`` of a one-dimensional array subtype (its index constraint as written, else its index subtype)."""
-        N, w = self.N, self.w
-        r = one_range(w, arr)
-        if r is None:
-            raise _Untranslatable("its index range")
-        return f" [{self.expr(limit(w, r, 'Left'), scope)}:{self.expr(limit(w, r, 'Right'), scope)}]"
+    def _dim(self, r: int) -> str:
+        return f" [{self.expr(limit(self.w, r, 'Left'), None)}:{self.expr(limit(self.w, r, 'Right'), None)}]"
 
     # ------------------------------------------------------------------------------------------------ expressions
     def expr(self, e: int, scope: dict[int, str] | None) -> str:

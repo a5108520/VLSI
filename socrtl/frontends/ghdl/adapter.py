@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from socrtl.frontends.ghdl import sv_decl as _svd
 from socrtl.frontends.base import (
     CompileRequest,
     CompileResult,
@@ -1426,39 +1427,42 @@ class _Walker:
                 return dict(type_text=tname, width=32, msb=31, lsb=0, descending=True, unpacked=False)
             if tname in _VECTORS:
                 self.note("ghdl-unconstrained", f"unconstrained vector type '{tname}' of '{self.ident(node)}': width unknown", node)
+                return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=False)
+            if _svd.shape(self, ind) is not None:   # a named constrained array type: lod_U4p8_x4 = array (0 to 3) of slv(11 downto 0)
+                return self._array_info(ind, env, node, tname)
             return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=False)
         if k == "Array_Subtype_Definition":
-            mark = N.Get_Subtype_Type_Mark(ind)
-            tname = self.ident(N.Get_Named_Entity(mark)) if N.Get_Named_Entity(mark) != N.Null_Iir else self.ident(mark)
-            cons = N.Get_Index_Constraint_List(ind)
-            from pyGHDL.libghdl.vhdl import flists
-
-            if flists.Length(cons) != 1:
-                self.note("ghdl-multidim", f"multi-dimensional type of '{self.ident(node)}' is not modelled", node)
-                return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=True)
-            r = self.range_of(flists.Get_Nth_Element(cons, 0), env)
-            if r is None:
-                self.note("ghdl-range", f"the range of '{self.ident(node)}' ({tname}) cannot be evaluated with the generics", node)
-                return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=False)
-            left, right, desc = r
-            text = f"{tname}({left} {'downto' if desc else 'to'} {right})"
-            from socrtl.frontends.ghdl.sv_decl import element_kind, field, one_range
-
-            elem = element_kind(self, ind)
-            if elem not in ("bit", None):
-                # an array of vectors / integers (lanes): unpacked; its width is all its bits, as for an SV unpacked array
-                ew: int | None = 32 if elem == "int" else None
-                if elem == "vector":
-                    er = one_range(self, field(self, ind, "Element_Subtype"))
-                    lr = (self.ev(N.Get_Left_Limit_Expr(er), env), self.ev(N.Get_Right_Limit_Expr(er), env)) if er else (None, None)
-                    ew = abs(int(lr[0]) - int(lr[1])) + 1 if None not in lr else None
-                if ew is None:
-                    self.note("ghdl-range", f"the element width of '{self.ident(node)}' ({tname}) cannot be evaluated", node)
-                return dict(type_text=text, width=(abs(left - right) + 1) * ew if ew else None,
-                            msb=None, lsb=None, descending=desc, unpacked=True)
-            return dict(type_text=text, width=abs(left - right) + 1, msb=left, lsb=right, descending=desc, unpacked=False)
+            mark = _svd.field(self, ind, "Subtype_Type_Mark")
+            ent = _svd.field(self, mark, "Named_Entity")
+            tname = self.ident(ent) if ent else (self.ident(mark) if mark else "array")
+            return self._array_info(ind, env, node, tname)
         self.note("ghdl-type", f"type of '{self.ident(node)}' ({k}) is not modelled", node)
         return dict(type_text=k, width=None, msb=None, lsb=None, descending=True, unpacked=True)
+
+    def _array_info(self, ind: int, env: dict[str, Any], node: int, tname: str) -> dict[str, Any]:
+        """subtype_info of an array (written or named): one dimension of bits is a vector (msb / lsb); anything else
+        (lanes, arrays of arrays, several dimensions) is unpacked and its width is all its bits, as for an SV unpacked
+        array."""
+        sh = _svd.shape(self, ind)
+        if sh is None:
+            self.note("ghdl-type", f"type of '{self.ident(node)}' ({tname}) is not modelled", node)
+            return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=True)
+        ranges, leaf = sh
+        vals = []
+        for r in ranges:
+            lo, hi = self.ev(_svd.limit(self, r, "Left"), env), self.ev(_svd.limit(self, r, "Right"), env)
+            if not isinstance(lo, int) or not isinstance(hi, int):
+                self.note("ghdl-range", f"the range of '{self.ident(node)}' ({tname}) cannot be evaluated with the generics", node)
+                return dict(type_text=tname, width=None, msb=None, lsb=None, descending=True, unpacked=len(ranges) > 1)
+            vals.append((int(lo), int(hi), self.N.Get_Direction(r) == 1))
+        text = tname + "".join(f"({a} {'downto' if d else 'to'} {b})" for a, b, d in vals)
+        if leaf == "bit" and len(vals) == 1:
+            left, right, desc = vals[0]
+            return dict(type_text=text, width=abs(left - right) + 1, msb=left, lsb=right, descending=desc, unpacked=False)
+        width = 32 if leaf == "int" else 1
+        for a, b, _ in vals:
+            width *= abs(a - b) + 1
+        return dict(type_text=text, width=width, msb=None, lsb=None, descending=vals[0][2] if vals else True, unpacked=True)
 
     # ----------------------------------------------------------------- driver
     def run(self, request: CompileRequest) -> None:

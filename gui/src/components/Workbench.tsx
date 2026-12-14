@@ -405,6 +405,8 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const cannotWaive = readOnly ? "read-only: you are viewing an older snapshot (switch to the latest)"
     : winfo && !winfo.file ? "no waivers file: open the design as a project (File > Open Project, or serve --project)"
     : winfo?.error ? `fix the waivers file first: ${winfo.error}` : null;
+  // a compile error (failed build) is not a design finding: it is fixed, not waived
+  const noWaive = (f: Finding) => f.check_id === "COMPILE" ? "a compile error cannot be waived: fix it and build again" : cannotWaive;
   const startWaive = (f: Finding) => { setSel(f.id); setWaiveNow((n) => n + 1); setMenu(null); };
   useEffect(() => { if (filter !== undefined) setQ(filter); }, [filter]);
   useEffect(() => { if (only) setSev(only.sev === "all" ? { error: true, warning: true, note: true } : { error: only.sev === "error", warning: only.sev === "warning", note: false }); }, [only?.n]);
@@ -467,8 +469,8 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
                     <span className="ititle">{f.title}{f.waived && <span className="wtag" title={f.waiver?.reason}>waived</span>}</span>
                     <span className="imsg">{f.message}</span>
                     <span className="iloc">{f.file ? `${f.file}:${f.line}` : ""}</span>
-                    {!f.waived && <button className="pb-row-waive" data-testid={`pb-row-waive-${i}`} disabled={!!cannotWaive}
-                      title={cannotWaive ?? "Waive this finding (reviewed and accepted): a reason is recorded in waivers.yaml"}
+                    {!f.waived && <button className="pb-row-waive" data-testid={`pb-row-waive-${i}`} disabled={!!noWaive(f)}
+                      title={noWaive(f) ?? "Waive this finding (reviewed and accepted): a reason is recorded in waivers.yaml"}
                       onClick={(e) => { e.stopPropagation(); startWaive(f); }}>Waive…</button>}
                   </div>);
               })}
@@ -476,11 +478,11 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
           {!rows.length && <div className="empty">No finding matches the filter.</div>}
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
-          onTrace={onTrace} cannotWaive={cannotWaive} waiveNow={waiveNow}
+          onTrace={onTrace} cannotWaive={noWaive(current)} waiveNow={waiveNow}
           onWaived={(n, file) => { setDone(`Waived ${n} finding${n === 1 ? "" : "s"} - recorded in ${file}`); onChanged?.(); }} />}
         {menu && <div className="ctx-menu pb-menu" data-testid="pb-menu" style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 60 }} onClick={(e) => e.stopPropagation()}>
-          {!menu.f.waived && <div className={`mi${cannotWaive ? " disabled" : ""}`} data-testid="pb-mi-waive" title={cannotWaive ?? ""}
-            onClick={() => { if (!cannotWaive) startWaive(menu.f); }}>Waive…</div>}
+          {!menu.f.waived && <div className={`mi${noWaive(menu.f) ? " disabled" : ""}`} data-testid="pb-mi-waive" title={noWaive(menu.f) ?? ""}
+            onClick={() => { if (!noWaive(menu.f)) startWaive(menu.f); }}>Waive…</div>}
           <div className="mi" data-testid="pb-mi-show" onClick={() => { onOpenFinding(menu.f); setMenu(null); }}>Show in schematic &amp; RTL</div>
           {menu.f.endpoint_path && onTrace && <div className="mi" onClick={() => { onTrace(menu.f.endpoint_path!); setMenu(null); }}>Trace</div>}
           <div className="mi" onClick={() => { navigator.clipboard?.writeText(`${menu.f.check_id} ${menu.f.severity}: ${menu.f.message}`); setMenu(null); }}>Copy</div>

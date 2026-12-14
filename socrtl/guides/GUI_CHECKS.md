@@ -27,6 +27,9 @@ Bottom dock > **Problems (N)**, View > *Problems*, or click **Issues: N**.
 - **show waived (N)**: lists waived findings struck through, with their reason.
 - **Report** downloads a self-contained HTML report; **CSV** one row per finding.
 - A banner names stale waivers or a malformed waivers file.
+- **A build that failed** has no design checks (they need an elaborated design). Problems then lists its **compile
+  errors** as `COMPILE` rows with their file and line, and clicking one opens the RTL there. **Show the errors** on the
+  "No design to show" banner opens this list. Compile errors cannot be waived: fix them and build again.
 
 ## Going to a finding
 

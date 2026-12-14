@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 import socrtl
 from socrtl.model.persistence import SnapshotStore
-from socrtl.model.schema import Severity
+from socrtl.model.schema import Severity, SnapshotStatus
 from socrtl.services.check_service import filter_findings, sort_for_display
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.connection_service import propose_draw, rank_candidates
@@ -1003,6 +1003,34 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             th.join(5)   # a small design: the answer of this very poll; a big one: the last result, the scan goes on
         return {"snapshot_id": sid, "changed": list(ent["changed"] or []), "checking": bool(ent["running"])}
 
+    def compile_error_rows(m: Any) -> list[dict[str, Any]]:
+        """The compile errors of a FAILED build as Problems rows (check COMPILE, with file / line to open)."""
+        import re as _re
+
+        if m.compilation.status == SnapshotStatus.OK:
+            return []
+        regions = {r.id: r for r in m.regions}
+        files = {f.id: f for f in m.files}
+        out = []
+        for d in m.diagnostics:
+            if d.severity.value not in ("error", "fatal"):
+                continue
+            file = line = col = None
+            r = regions.get(d.region_id) if d.region_id else None
+            if r is not None:
+                f = files.get(r.file_id)
+                file, line, col = (f.rel_path if f else None), r.start_line, r.start_col
+            elif d.location_text:
+                mt = _re.match(r"^(.*?):(\d+)(?::(\d+))?$", d.location_text)
+                if mt:
+                    file, line, col = mt.group(1), int(mt.group(2)), int(mt.group(3)) if mt.group(3) else None
+            out.append({"id": d.id, "check_id": "COMPILE", "severity": "error", "category": "compile",
+                        "instance_path": None, "endpoint_path": None, "title": f"compile error {d.code}",
+                        "message": d.message, "file": file, "line": line, "column": col, "region_id": d.region_id,
+                        "evidence": {"code": d.code, "stage": d.stage.value}, "suggested_actions": [],
+                        "fingerprint": f"compile:{d.code}:{file}:{line}:{d.message}", "waived": False})
+        return out
+
     @app.get("/api/findings", tags=["checks"])
     def findings(severity: str | None = None, instance: str | None = None,
                  check: str | None = None, waived: bool = True, snapshot: Snap = None) -> list[dict]:
@@ -1018,7 +1046,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         q = svc(snapshot)
         shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, None, check))
         by_id = {f.id: w for f, w in waiver_view(q)["applied"].rows}
-        return [finding_row(f, by_id.get(f.id)) for f in shown if waived or by_id.get(f.id) is None]
+        rows = [finding_row(f, by_id.get(f.id)) for f in shown if waived or by_id.get(f.id) is None]
+        # a build that failed has no design checks (they need an elaborated design) but has its compile errors: those
+        # are what Problems must show ("Show the errors" on the empty-design banner)
+        if sev in (None, Severity.ERROR) and (check in (None, "COMPILE")) and instance is None:
+            rows = compile_error_rows(q.model) + rows
+        return rows
 
     @app.get("/api/checks", tags=["checks"])
     def checks() -> list[dict[str, str]]:

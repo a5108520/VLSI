@@ -83,6 +83,9 @@ def test_vhdl_lane_arrays_are_unpacked_on_the_sv_side(design, tmp_path):
     for a in (0, 1):
         p = ports(m, f"alu_top.g_alu[{a}].u_alu")
         assert p == {"x_lsbs": ("input", 24), "y_lsbs": ("input", 24), "z": ("output", 128)}   # 4 lanes x 6 / 32 bits
+    # rgx_tag2: a named constrained lane type (lod_U4p8_x4) and two-level arrays ([2][4] of 32 bits) were 1-bit ports
+    assert ports(m, "alu_top.u_mix") == {"lod": ("output", 48), "nest": ("input", 256), "grid": ("input", 256),
+                                         "first": ("output", 32)}
 
 
 def test_the_sv_declaration_of_the_entities():
@@ -107,8 +110,12 @@ def test_the_sv_declaration_of_the_entities():
     assert "input logic [(width - 1):0] valids" in t
     assert "function automatic integer vhdl_dpg_log2c_" in t and "function automatic integer vhdl_dpg_max_" in t
     assert "output logic [(vhdl_dpg_max_" in t and rr["notes"] == []
-    lane = stubs("mixed_lane_arrays", ["rtl/lane_pkg.vhd", "rtl/lane_alu.vhd"])["lane_alu"]["text"]
+    lanes = stubs("mixed_lane_arrays", ["rtl/lane_pkg.vhd", "rtl/lane_alu.vhd", "rtl/lane_mix.vhd"])
+    lane = lanes["lane_alu"]["text"]
     assert "input logic [5:0] x_lsbs [(lanes - 1):0]" in lane and "output logic [31:0] z [(lanes - 1):0]" in lane
+    mix = lanes["lane_mix"]
+    assert "output logic [11:0] lod [0:3]" in mix["text"] and mix["notes"] == []
+    assert "input logic [31:0] nest [0:1] [0:3]" in mix["text"] and "input logic [31:0] grid [0:1] [0:3]" in mix["text"]
 
 
 def test_vhdl_2008_function_generics_and_package_instances_do_not_crash_the_worker(design, tmp_path):

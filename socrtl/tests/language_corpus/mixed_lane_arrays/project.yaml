@@ -4,6 +4,6 @@ project:
   top: alu_top
 sources:
   - language: vhdl
-    files: [rtl/lane_pkg.vhd, rtl/lane_alu.vhd]
+    files: [rtl/lane_pkg.vhd, rtl/lane_alu.vhd, rtl/lane_mix.vhd]
   - language: systemverilog
     files: [rtl/alu_top.sv]
