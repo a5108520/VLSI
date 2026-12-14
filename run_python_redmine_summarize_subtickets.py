@@ -8037,9 +8037,17 @@ def _ds3_ecr_of(link):
     v = re.sub(r'^ECR[#_\s-]*', '', v.strip().upper())
     return ('ECR' + (v.zfill(4) if v.isdigit() else v)) if v else ''
 
-DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket: {object id: [changes not posted yet]}}}: a note that failed is posted at the next run
+DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket: {object id: [changes not posted yet]}}, "posted": {ticket: [keys of the changes already in its journal]}}
 DS3_NOTE_MAX = 200                           # rows of the table of one journal note (the rest: "N more" + the link to the change page)
+DS3_POSTED_MAX = 5000                        # keys kept per ticket in "posted"
 DS3_SPEC_TK = {}                             # specification heading -> its ticket (column Ticket of the 3DS sheet), shown on the change page and the content page
+
+
+def _ds3_post_key(oid, e):
+    """identity of ONE 3DS change for the spec ticket notes: specification, item, kind, what changed and WHEN 3DS says it was modified (not the day the run found it),
+    so the same change found again by a later run (a snapshot that was not saved, two runs at once ...) is never posted twice. Without a 3DS time: the day it was found."""
+    import hashlib
+    return '%s|%s|%s|%s|%s' % (oid, e.get('id', ''), e.get('k', ''), hashlib.md5(str(e.get('what', '')).encode('utf-8')).hexdigest()[:10], e.get('when') or e.get('d', ''))
 
 
 def _ds3_cell(s, n=300):
@@ -8061,13 +8069,26 @@ def _ds3_spec_notes(spec_tk):
     except (OSError, ValueError):
         st = {}
     pend = st.setdefault('pending', {})
+    posted = st.setdefault('posted', {})                          # ticket -> keys of the changes already in its journal: never posted twice
     dash = (args.dashboard_url or '').rstrip('/')
     by_tk = {}                                                    # ticket -> [(object id, heading, changes)]: a ticket named on several rows gets one note
+    seen = {}                                                     # ticket -> keys posted before + keys put in this note
+    n_dup = 0
     for tid, oid, heading, es in spec_tk:
         old = (pend.get(tid) or {}).get(oid) or [] if not dry else []
-        allc = old + list(es)
+        sk = seen.setdefault(tid, set(posted.get(tid) or []))
+        allc = []
+        for e in old + list(es):
+            k = _ds3_post_key(oid, e)
+            if k in sk:
+                n_dup += 1
+                continue
+            sk.add(k)
+            allc.append(e)
         if allc:
             by_tk.setdefault(tid, []).append((oid, heading, allc))
+    if n_dup:
+        print(f'### 3DS: {n_dup} change(s) already in the journal of their specification ticket: not posted again ###')
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
     from urllib.parse import quote as _q
     for tid, specs_ in by_tk.items():
@@ -8099,6 +8120,7 @@ def _ds3_spec_notes(spec_tk):
         try:
             redmine.issue.update(int(tid), notes=note)
             pend.pop(tid, None)
+            posted[tid] = ((posted.get(tid) or []) + [_ds3_post_key(oid, e) for oid, heading, es in specs_ for e in es])[-DS3_POSTED_MAX:]
             print(f'### 3DS: journal note added to #{tid} ({sum(len(x[2]) for x in specs_)} changes of {", ".join(x[1] for x in specs_)}) ###')
         except Exception as e:
             pend[tid] = {oid: es[-3000:] for oid, heading, es in specs_}          # posted with the changes of the next run
