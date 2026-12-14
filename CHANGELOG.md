@@ -3,6 +3,14 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.24
+
+**VHDL names in another case from SystemVerilog.** `rgx_twiddle_addvolume #(.ADDRESS_W(...))` against a VHDL generic
+`address_w` gave ParamHasNoValue (and `.CLK(...)` against a port `clk` gave PortDoesNotExist): GHDL gives VHDL names in
+lower case, and SV names are case-sensitive. The SV declaration of a VHDL entity now uses the spellings its SV instances
+write (taken from slang's syntax tree), as a mixed-language simulator matches them, and those connections reach the VHDL
+ports. If instances spell one name in different ways, the most used spelling wins.
+
 ## 2026.12.23
 
 **Fix: the VHDL step no longer dies in libghdl, second part** (still `vhdl-nodes.adb:875` with 2026.12.22). Line 875 is

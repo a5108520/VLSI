@@ -2077,7 +2077,9 @@ def blackbox_stubs(export: FrontendExport) -> list[dict[str, Any]]:
         if d.sv_declaration:   # port ranges follow each instance's generics
             out.append({"name": d.name, "library": d.library, "text": d.sv_declaration,
                         "location": d.location.model_dump() if d.location else None,
-                        "notes": list(d.sv_declaration_notes)})
+                        "notes": list(d.sv_declaration_notes),
+                        # VHDL names (lower case): the SV compiler respells them as the SV instances write them
+                        "names": [p.name for p in d.parameters] + [p.name for p in d.ports]})
             continue
         if any(p.width is None for p in d.ports):
             continue

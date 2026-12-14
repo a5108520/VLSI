@@ -250,9 +250,11 @@ class SlangFrontend(HdlFrontend):
 
         # VHDL entities of a mixed design: ports-only SystemVerilog declarations (black boxes) made by the manager
         self._stubs = {str(b["name"]): b for b in (request.options.get("vhdl_blackboxes") or [])}
+        respelled = _respell_stubs(self._stubs, trees)
         for b in self._stubs.values():
             try:
-                trees.append(syntax.SyntaxTree.fromText(str(b["text"]), sm, f"vhdl-blackbox:{b['name']}"))
+                trees.append(syntax.SyntaxTree.fromText(respelled.get(str(b["name"]), str(b["text"])), sm,
+                                                        f"vhdl-blackbox:{b['name']}"))
             except Exception as exc:  # pragma: no cover
                 read_errors.append(RawDiagnostic(severity="error", stage="parse", code="socrtl-blackbox",
                                                  message=f"cannot declare VHDL entity {b['name']} as a black box: {exc}"))
@@ -1055,6 +1057,55 @@ def _range_select(e: Any) -> tuple[int | None, int | None]:
     if kind.endswith("IndexedUp"):
         return left, right
     return left - right + 1, right  # IndexedDown
+
+
+def _respell_stubs(stubs: dict[str, Any], trees: list[Any]) -> dict[str, str]:
+    """VHDL names are case-insensitive and GHDL gives them in lower case; SystemVerilog names are case-sensitive. A
+    VHDL entity's declaration is respelled as its SV instances write its parameters and ports
+    (``#(.ADDRESS_W(10))``, ``.CLK(clk)``), as a mixed-language simulator matches them. Returns {stub name: new text}
+    for the stubs that need it. The names come from the instances' syntax (slang), not from reading text."""
+    import re
+
+    wanted = {n.lower(): n for n, b in stubs.items() if b.get("names")}
+    if not wanted:
+        return {}
+    seen: dict[str, dict[str, dict[str, int]]] = {}   # stub -> lower name -> spelling -> uses
+
+    def visit(n: Any) -> None:
+        if not str(n.kind).endswith("HierarchyInstantiation"):
+            return
+        try:
+            stub = wanted.get(str(n.type.valueText).lower())
+        except Exception:  # noqa: BLE001 - an instantiation of something else
+            return
+        if stub is None:
+            return
+        names: list[str] = []
+        if n.parameters is not None:
+            names += [str(p.name.valueText) for p in n.parameters.parameters
+                      if type(p).__name__ == "NamedParamAssignmentSyntax"]
+        for inst in n.instances:
+            if hasattr(inst, "connections"):
+                names += [str(c.name.valueText) for c in inst.connections if type(c).__name__ == "NamedPortConnectionSyntax"]
+        for nm in names:
+            seen.setdefault(stub, {}).setdefault(nm.lower(), {}).setdefault(nm, 0)
+            seen[stub][nm.lower()][nm] += 1
+
+    for t in trees:
+        t.root.visit(visit)
+    out: dict[str, str] = {}
+    for stub, uses in seen.items():
+        text = str(stubs[stub]["text"])
+        own = {str(x).lower() for x in stubs[stub]["names"]}
+        changed = False
+        for low, spellings in uses.items():
+            best = max(sorted(spellings), key=lambda k: spellings[k])   # the most used spelling (ties: sorted order)
+            if low in own and best != low:
+                text = re.sub(rf"(?<![\w$]){re.escape(low)}(?![\w$])", best, text)
+                changed = True
+        if changed:
+            out[stub] = text
+    return out
 
 
 def _typeinfo(t: Any) -> dict[str, Any]:

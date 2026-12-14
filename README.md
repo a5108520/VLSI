@@ -892,8 +892,11 @@ so every VHDL compile / dependency scan runs in its own worker process.
   The bridge reads only fields that GHDL's field table lists for a node kind, and never examines a null node (libghdl
   ends the process on either; a null node met gives the note `ghdl-null-node` with the code location).
   A function reached through an instantiated VHDL-2008 package has no body of its own, so it is not translated, and
-  VHDL-2008 type / function / package generics are not SV parameters. Demo designs `mixed_generic_ports` (two widths of
-  one entity in one build), `mixed_lane_arrays` and `mixed_vhdl2008_funcs`.
+  VHDL-2008 type / function / package generics are not SV parameters. VHDL names are case-insensitive: the
+  declaration uses the spellings the SV instances write (`#(.ADDRESS_W(10))`, `.CLK(clk)` for `address_w`, `clk`; the
+  most used one if they differ), and those connections reach the VHDL ports. The entity name itself must still be
+  written as GHDL gives it (lower case). Demo designs `mixed_generic_ports` (two widths of
+  one entity in one build), `mixed_lane_arrays`, `mixed_vhdl2008_funcs` and `mixed_name_case`.
 * **Demo designs** (`socrtl/tests/language_corpus/`): `mixed_soc` = SV top (`msoc_top`) with VHDL `uart_tx` / `fifo_sync` / `mux4`, a VHDL package, an SV generate array of 4 lanes and deliberate defects (open VHDL input, 4 bits into an 8-bit VHDL port, an undriven SV net); `mixed_vhdl_led` = VHDL top with a generate of `uart_tx` and an SV module; `vhdl_soc` = pure VHDL (packages, generics, `for` / `if` generate, case process). Try `socrtl compile socrtl/tests/language_corpus/mixed_soc/project.yaml` then `socrtl check`.
 * **Editing VHDL**: `add_port` / `remove_port`, `add_signal` / `remove_signal` / `rename_local_signal`, `connect` / `reconnect` /
   `disconnect` (also `bulk_connect` / `bulk_disconnect`, e.g. all copies of a `for generate`) work on VHDL entities and port maps,

@@ -286,6 +286,11 @@ class CompilationManager:
                 continue
             # the SV side keeps the instance itself (name, place, syntax, connections); the VHDL side gives its insides
             inst.endpoints = got.endpoints
+            # VHDL names are case-insensitive: `.ADDR(a)` of the SV instance is the VHDL port `addr`
+            vports = {e.name.lower(): e.name for e in got.endpoints if e.kind == "port"}
+            for c in inst.connections:
+                if c.port_name not in vports.values() and c.port_name.lower() in vports:
+                    c.port_name = vports[c.port_name.lower()]
             inst.assignments = got.assignments
             inst.n_procedures = got.n_procedures
             inst.parameter_values = {**inst.parameter_values, **got.parameter_values}

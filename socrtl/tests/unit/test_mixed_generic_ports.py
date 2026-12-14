@@ -153,3 +153,16 @@ def test_a_null_vhdl_node_is_never_handed_to_libghdl():
     assert "test_a_null_vhdl_node_is_never_handed_to_libghdl" in w.exp.diagnostics[0].message
     with pytest.raises(_Untranslatable):
         SvDeclaration(w, 0, "x").expr(0, None)       # the SV translator refuses a missing expression without asking
+
+
+def test_sv_instance_spells_vhdl_generic_and_port_names_in_another_case(design, tmp_path):
+    """DXS-48-1536-MC: `rgx_twiddle_addvolume #(.ADDRESS_W(...))` against a VHDL generic `address_w` gave
+    ParamHasNoValue (GHDL gives VHDL names in lower case, SV names are case-sensitive). The declaration is respelled as
+    the SV instance writes the names, and the connections land on the VHDL ports."""
+    m = build(design("mixed_name_case"), tmp_path / "d.db").model
+    assert m.compilation.status.value == "ok", [d.message for d in m.diagnostics if d.severity.value == "error"]
+    assert not {d.code for d in m.diagnostics} & {"ParamHasNoValue", "PortDoesNotExist", "undefined-param-override"}
+    assert ports(m, "ctop.i_twiddle") == {"clk": ("input", 1), "addr": ("output", 10)}   # ADDRESS_W = 10 reached GHDL
+    eps = {e.id: e.path for e in m.endpoints}
+    edges = {(eps[e.source_id], eps[e.target_id]) for e in m.edges if e.kind.value == "PORT_BINDING"}
+    assert {("ctop.clk", "ctop.i_twiddle.clk"), ("ctop.i_twiddle.addr", "ctop.a")} <= edges
