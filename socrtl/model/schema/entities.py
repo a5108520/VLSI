@@ -259,7 +259,7 @@ class Expression(_Entity):
     """One node of an expression tree. Roots are owned by a port binding
     (``owner_id`` = PortConnection id) or an assignment; children are linked by
     ``ExpressionOperand`` rows. ``dependencies`` are the endpoints the subtree reads
-    (block-local variables excluded)."""
+    (block-local variables excluded); only roots carry them (empty below the root)."""
 
     id: str
     kind: str  # ExprKind value, or INTERFACE_REFERENCE for interface bindings

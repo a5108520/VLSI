@@ -90,13 +90,13 @@ def test_findings_are_stored_inside_the_immutable_snapshot(compile_design, store
     _, out = compile_design("soc_v1")
     assert store.load(out.model.snapshot_id).check_findings == out.model.check_findings
     n = store.connection.execute(
-        "SELECT COUNT(*) FROM check_findings WHERE snapshot_id=?", (out.model.snapshot_id,)
+        "SELECT SUM(n) FROM snapshot_chunks WHERE snapshot_id=? AND tbl='check_findings'", (out.model.snapshot_id,)
     ).fetchone()[0]
     assert n == len(out.model.check_findings) == 5
     import sqlite3
 
     with pytest.raises(sqlite3.DatabaseError, match="immutable"):
-        store.connection.execute("DELETE FROM check_findings")
+        store.connection.execute("DELETE FROM snapshot_chunks WHERE tbl='check_findings'")
     assert CheckRunner(store).run(out.model.snapshot_id) == out.model.check_findings
 
 

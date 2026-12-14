@@ -993,7 +993,7 @@
     },
     "Expression": {
       "additionalProperties": false,
-      "description": "One node of an expression tree. Roots are owned by a port binding\n(``owner_id`` = PortConnection id) or an assignment; children are linked by\n``ExpressionOperand`` rows. ``dependencies`` are the endpoints the subtree reads\n(block-local variables excluded).",
+      "description": "One node of an expression tree. Roots are owned by a port binding\n(``owner_id`` = PortConnection id) or an assignment; children are linked by\n``ExpressionOperand`` rows. ``dependencies`` are the endpoints the subtree reads\n(block-local variables excluded); only roots carry them (empty below the root).",
       "properties": {
         "const": {
           "anyOf": [

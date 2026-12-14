@@ -5,11 +5,13 @@ transaction and seals it; the database itself (triggers) refuses any later
 UPDATE/DELETE or INSERT into a sealed snapshot. Saving a model whose snapshot
 ID already exists is a no-op (same ID == same inputs == same content).
 
-Storage: the latest snapshot keeps its rows in the tables; older ones are
-stored compressed, each as ONE block (``snapshot_archive``: about 25x smaller,
-and faster to load than thousands of rows). Their content does not change -
-``load`` reads either form, and a snapshot is archived only after its block was
-read back and found identical (``archive``).
+Storage: a snapshot is saved PACKED (``snapshot_chunks``): every table of it as
+compressed chunks of about 20,000 objects, in id order. Rows with promoted
+columns, 17 indexes and a JSON copy each took 176 GB on a 125k-instance design.
+Databases from before keep their forms readable: the latest snapshot as rows,
+older ones as ONE compressed block each (``snapshot_archive``). ``load`` reads all
+three, and content never changes: a snapshot is archived only after its block
+was read back and found identical (``archive``).
 
 NOTE: use a local disk for the database. SQLite file locking is unreliable on
 network shares (SMB/NFS), and WAL mode is deliberately NOT enabled for that
@@ -19,8 +21,10 @@ reason.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -56,7 +60,9 @@ from socrtl.model.schema.entities import (
     SourceRegion,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
+CHUNK = 20_000          # objects per packed chunk
+_LEVEL = 3              # zlib level: near level 6's size, about twice as fast on tens of GB of JSON
 
 
 class StoreError(Exception):
@@ -181,6 +187,16 @@ def _trigger_parts() -> list[str]:
             f"WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
             f"BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
         ]
+    parts += [   # a packed snapshot: chunks written while it is unsealed, never changed, removed only with it
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshot_chunks_ins BEFORE INSERT ON snapshot_chunks "
+        "WHEN EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = NEW.snapshot_id AND sealed = 1) "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is sealed'); END;",
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshot_chunks_upd BEFORE UPDATE ON snapshot_chunks "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+        "CREATE TRIGGER IF NOT EXISTS trg_snapshot_chunks_del BEFORE DELETE ON snapshot_chunks "
+        "WHEN NOT EXISTS (SELECT 1 FROM snapshot_discards WHERE snapshot_id = OLD.snapshot_id) "
+        "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
+    ]
     parts += [   # a compressed snapshot: written once, never changed, removed only with its snapshot
         "CREATE TRIGGER IF NOT EXISTS trg_snapshot_archive_upd BEFORE UPDATE ON snapshot_archive "
         "BEGIN SELECT RAISE(ABORT, 'snapshot is immutable'); END;",
@@ -229,7 +245,7 @@ class SnapshotStore:
 
     def _init_schema(self) -> None:
         ver = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if ver not in (0, 1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
+        if ver not in (0, 1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION):
             raise StoreError(f"database schema version {ver} unsupported (expected {SCHEMA_VERSION})")
         rebuilt: list[str] = []
         if ver in (1, 2):
@@ -314,16 +330,7 @@ class SnapshotStore:
                  comp.input_hash, comp.created_at,
                  json.dumps({"project": model.project.model_dump(mode="json"),
                              "compilation": comp.model_dump(mode="json")}, sort_keys=True)))
-            for t in TABLES:
-                cols = ["snapshot_id", "id", *[c_ for c_, _ in t.columns], "data"]
-                sql = (f"INSERT INTO {t.name} ({', '.join(cols)}) "
-                       f"VALUES ({', '.join('?' * len(cols))})")
-                rows = [
-                    (sid, getattr(e, t.id_attr), *[_sql_value(getattr(e, a)) for _, a in t.columns],
-                     e.model_dump_json())
-                    for e in getattr(model, t.attr)
-                ]
-                c.executemany(sql, rows)
+            self._save_packed(sid, model)
             c.execute("UPDATE snapshots SET sealed = 1 WHERE snapshot_id = ?", (sid,))
             c.execute("INSERT INTO compile_log (snapshot_id) VALUES (?)", (sid,))
             c.execute("COMMIT")
@@ -333,6 +340,41 @@ class SnapshotStore:
             raise
         return SaveResult(sid, created=True)
 
+    def _save_packed(self, sid: str, model: DesignModel) -> None:
+        """Every table of ``model`` as compressed chunks (inside the caller's transaction). Objects are sorted by id, as
+        rows were loaded, so a snapshot loads back in the same order whatever form it is stored in. Serialising (pydantic
+        core) and compressing run on several threads, one chunk each; chunks are written in order as they finish."""
+        with ThreadPoolExecutor(max_workers=_workers()) as pool:
+            for t in TABLES:
+                items = sorted(getattr(model, t.attr), key=lambda e, a=t.id_attr: getattr(e, a))  # type: ignore[misc]
+                ta = _adapter(t.cls)
+                parts = [items[i:i + CHUNK] for i in range(0, len(items), CHUNK)]
+
+                def pack(part: list[Any], ta: Any = ta) -> tuple[int, int, bytes]:
+                    raw = ta.dump_json(part)
+                    return len(part), len(raw), zlib.compress(raw, _LEVEL)
+
+                self._conn.executemany(
+                    "INSERT INTO snapshot_chunks (snapshot_id, tbl, seq, n, raw_bytes, data) VALUES (?,?,?,?,?,?)",
+                    ((sid, t.attr, seq, n, raw, blob) for seq, (n, raw, blob) in enumerate(pool.map(pack, parts))))
+
+    def is_packed(self, snapshot_id: str) -> bool:
+        return self._conn.execute("SELECT 1 FROM snapshot_chunks WHERE snapshot_id = ? LIMIT 1",
+                                  (snapshot_id,)).fetchone() is not None
+
+    def _load_packed(self, snapshot_id: str) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        with ThreadPoolExecutor(max_workers=_workers()) as pool:
+            for t in TABLES:
+                blobs = [r[0] for r in self._conn.execute(
+                    "SELECT data FROM snapshot_chunks WHERE snapshot_id = ? AND tbl = ? ORDER BY seq", (snapshot_id, t.attr))]
+                ta = _adapter(t.cls)
+                items: list[Any] = []
+                for part in pool.map(lambda b, ta=ta: ta.validate_json(zlib.decompress(b)), blobs):
+                    items.extend(part)
+                out[t.attr] = tuple(items)
+        return out
+
     # ------------------------------------------------------------------ compressed storage of older snapshots
     def is_archived(self, snapshot_id: str) -> bool:
         return self._conn.execute("SELECT 1 FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone() is not None
@@ -341,8 +383,8 @@ class SnapshotStore:
         """Store ``snapshot_id`` as one compressed block instead of rows (its content is unchanged). The block is read
         back and compared with the snapshot first; only then are its rows removed, in one transaction. False when it is
         already archived; StoreError when the read-back differs (nothing is changed then)."""
-        if not self.exists(snapshot_id) or self.is_archived(snapshot_id):
-            return False
+        if not self.exists(snapshot_id) or self.is_archived(snapshot_id) or self.is_packed(snapshot_id):
+            return False   # a packed snapshot is already compressed
         model = self.load(snapshot_id)
         raw = model.model_dump_json().encode("utf-8")
         blob = zlib.compress(raw, 6)
@@ -385,6 +427,8 @@ class SnapshotStore:
         row = self._conn.execute("SELECT files FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
         if row is not None:
             return [tuple(x) for x in json.loads(row[0])]  # type: ignore[misc]
+        if self.is_packed(snapshot_id):
+            return [(f.rel_path, f.path, f.sha256) for f in self._packed_files(snapshot_id)]
         return [tuple(r) for r in self._conn.execute(  # type: ignore[misc]
             "SELECT rel_path, path, sha256 FROM source_files WHERE snapshot_id = ?", (snapshot_id,))]
 
@@ -393,11 +437,24 @@ class SnapshotStore:
         out = {r[0] for r in self._conn.execute("SELECT DISTINCT sha256 FROM source_files")}
         for (files,) in self._conn.execute("SELECT files FROM snapshot_archive"):
             out.update(x[2] for x in json.loads(files))
+        for (sid,) in self._conn.execute("SELECT DISTINCT snapshot_id FROM snapshot_chunks WHERE tbl = 'files'").fetchall():
+            out.update(f.sha256 for f in self._packed_files(sid))
+        return out
+
+    def _packed_files(self, snapshot_id: str) -> list[SourceFile]:
+        ta = _adapter(SourceFile)
+        out: list[SourceFile] = []
+        for (blob,) in self._conn.execute(
+                "SELECT data FROM snapshot_chunks WHERE snapshot_id = ? AND tbl = 'files' ORDER BY seq", (snapshot_id,)):
+            out.extend(ta.validate_json(zlib.decompress(blob)))
         return out
 
     def archived_bytes(self) -> dict[str, int]:
-        """Bytes each compressed snapshot takes in the file."""
-        return {sid: n for sid, n in self._conn.execute("SELECT snapshot_id, length(data) FROM snapshot_archive")}
+        """Bytes each compressed snapshot (archived or packed) takes in the file."""
+        out = {sid: n for sid, n in self._conn.execute("SELECT snapshot_id, length(data) FROM snapshot_archive")}
+        for sid, n in self._conn.execute("SELECT snapshot_id, SUM(length(data)) FROM snapshot_chunks GROUP BY snapshot_id"):
+            out[sid] = out.get(sid, 0) + int(n)
+        return out
 
     # ------------------------------------------------------------------ discard (cleanup)
     def discard(self, snapshot_ids: list[str]) -> list[str]:
@@ -415,6 +472,7 @@ class SnapshotStore:
                 for t in TABLES:
                     c.execute(f"DELETE FROM {t.name} WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshot_archive WHERE snapshot_id = ?", (sid,))
+                c.execute("DELETE FROM snapshot_chunks WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshots WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM compile_log WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto', 'build') AND name = ?", (sid,))
@@ -439,6 +497,8 @@ class SnapshotStore:
         for t in TABLES:
             for sid, k in self._conn.execute(f"SELECT snapshot_id, COUNT(*) FROM {t.name} GROUP BY snapshot_id"):
                 out[sid] = out.get(sid, 0) + k
+        for sid, k in self._conn.execute("SELECT snapshot_id, SUM(n) FROM snapshot_chunks GROUP BY snapshot_id"):
+            out[sid] = out.get(sid, 0) + int(k)
         return out
 
     def compact(self) -> None:
@@ -507,6 +567,8 @@ class SnapshotStore:
             "project": Project.model_validate(head["project"]),
             "compilation": Compilation.model_validate(head["compilation"]),
         }
+        if self.is_packed(snapshot_id):
+            return DesignModel(**fields, **self._load_packed(snapshot_id))
         for t in TABLES:
             extra = f" AND {t.where}" if t.where else ""
             rows = self._conn.execute(
@@ -514,3 +576,19 @@ class SnapshotStore:
             ).fetchall()
             fields[t.attr] = tuple(t.cls.model_validate_json(r[0]) for r in rows)
         return DesignModel(**fields)
+
+
+_ADAPTERS: dict[type, Any] = {}
+
+
+def _adapter(cls: type[BaseModel]) -> Any:
+    """pydantic TypeAdapter of ``list[cls]``: a whole chunk is serialised / validated in one call (pydantic core)."""
+    if cls not in _ADAPTERS:
+        from pydantic import TypeAdapter
+
+        _ADAPTERS[cls] = TypeAdapter(list[cls])  # type: ignore[valid-type]
+    return _ADAPTERS[cls]
+
+
+def _workers() -> int:
+    return max(1, min(8, (os.cpu_count() or 2) - 1))

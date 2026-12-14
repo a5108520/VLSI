@@ -190,31 +190,31 @@ def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of
     exprs: dict[str, Expression] = {}
     ops: dict[str, ExpressionOperand] = {}
 
-    def walk(e: RawExpr, eid: str, owner: str, role: str | None) -> Expression:
+    def walk(e: RawExpr, eid: str, owner: str, role: str | None) -> tuple[Expression, dict[str, None]]:
+        """The node and the endpoints its subtree reads. Only a ROOT (``role`` set) stores them: a node inside the tree
+        repeating its subtree's endpoints made the database grow with the depth of every expression (176 GB on a
+        125k-instance design), and nothing reads them below the root."""
         endpoint = None
         if e.kind == ExprKind.ENDPOINT_REFERENCE and e.endpoint:
             ep = eps.by_path(e.endpoint)
             endpoint = ep.id if ep else None
-        children = []
-        for i, o in enumerate(e.operands):
-            cid = ids.child_expression_id(eid, i)
-            children.append(walk(o, cid, owner, None))
-            oid = ids.operand_id(eid, i)
-            ops[oid] = ExpressionOperand(id=oid, expression_id=eid, ordinal=i, operand_id=cid)
         deps: dict[str, None] = {}
         if endpoint:
             deps[endpoint] = None
-        for c in children:
-            deps.update(dict.fromkeys(c.dependencies))
+        for i, o in enumerate(e.operands):
+            cid = ids.child_expression_id(eid, i)
+            deps.update(walk(o, cid, owner, None)[1])
+            oid = ids.operand_id(eid, i)
+            ops[oid] = ExpressionOperand(id=oid, expression_id=eid, ordinal=i, operand_id=cid)
         node = Expression(
             id=eid, kind=e.kind.value, text=e.text, region_id=region_of(e.location),
             owner_id=owner, role=role, width=e.width, signed=e.signed, op=e.op, const=e.const,
             endpoint_id=endpoint, index_lo=e.index_lo, sel_width=e.sel_width, count=e.count,
-            implicit=e.implicit, dependencies=tuple(deps))
+            implicit=e.implicit, dependencies=tuple(deps) if role is not None else ())
         if eid in exprs:
             raise ConnectivityError(f"duplicate expression id {eid}")
         exprs[eid] = node
-        return node
+        return node, deps
 
     for exp in exports:
         for ri in exp.instances:
@@ -222,7 +222,7 @@ def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of
             for rc in ri.connections:
                 if rc.expr is not None:
                     cid = ids.connection_id(iid, rc.port_name)
-                    root = walk(rc.expr, ids.expression_id(cid), cid, "connection")
+                    root = walk(rc.expr, ids.expression_id(cid), cid, "connection")[0]
                     if rc.expression_text is not None:  # keep the connection-level source text
                         exprs[root.id] = root.model_copy(update={"text": rc.expression_text})
             for aid, ra in zip(assignment_ids(ri), ri.assignments, strict=True):

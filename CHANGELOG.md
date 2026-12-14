@@ -3,6 +3,21 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.26
+
+**A database about 20x smaller, saved about 25x faster.** The full GPU build (125,215 instances) wrote a 176 GB database
+and then stayed on "Opening…": every object of a snapshot was a row with promoted columns, a JSON copy and 17 indexes,
+and every node of an expression tree repeated the dependency paths of its whole subtree (33.6 M expression rows).
+Now:
+
+* a snapshot is saved as compressed chunks of 20,000 objects per table (`snapshot_chunks`, schema v9), serialised and
+  compressed on several threads; a generated 649-instance design: 40 MB -> 1.8 MB, save 6 s -> 0.2 s, open 0.85 s ->
+  0.43 s, identical model;
+* dependencies are stored once, on the root of each expression tree (they were only read there).
+
+Databases from earlier versions are still read (rows, and archived blocks); build again or delete `db/` to get the
+smaller form. Opening still loads the whole snapshot; per-definition storage with opening on demand is the next step.
+
 ## 2026.12.25
 
 **"Show the errors" works.** After a failed build, the button on the "No design to show" banner opened an empty Problems

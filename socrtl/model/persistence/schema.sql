@@ -400,4 +400,17 @@ CREATE TABLE IF NOT EXISTS snapshot_archive (
     data        BLOB NOT NULL
 );
 
-PRAGMA user_version = 8;
+-- Snapshots saved by SoC Builder 2026.12.26 and later: every table of the snapshot as compressed chunks of about 20,000
+-- objects (the JSON of a list of them, zlib), in id order. No per-row tables, indexes or JSON copies: a 125k-instance
+-- design took 176 GB as rows. SnapshotStore.load reads this form, the rows above (older databases) and snapshot_archive.
+CREATE TABLE IF NOT EXISTS snapshot_chunks (
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id) DEFERRABLE INITIALLY DEFERRED,
+    tbl         TEXT NOT NULL,                 -- the DesignModel field (endpoints, expressions, edges, ...)
+    seq         INTEGER NOT NULL,              -- chunk order within the field
+    n           INTEGER NOT NULL,              -- objects in the chunk
+    raw_bytes   INTEGER NOT NULL,
+    data        BLOB NOT NULL,                 -- zlib of the JSON list
+    PRIMARY KEY (snapshot_id, tbl, seq)
+);
+
+PRAGMA user_version = 9;

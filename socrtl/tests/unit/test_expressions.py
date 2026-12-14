@@ -210,7 +210,10 @@ def test_expression_ids_are_stable_across_recompiles(compile_design):
     assert a.snapshot_id == b.snapshot_id
 
 
-def test_expression_table_is_queryable(compile_design, store):
+def test_expression_table_is_queryable(compile_design, store, monkeypatch):
+    from socrtl.tests.legacy_store import rows_writer
+
+    monkeypatch.setattr(store, "_save_packed", rows_writer(store))  # SQL rows: snapshots of older versions
     _, out = compile_design("soc_v1")
     c = store.connection
     n = c.execute("SELECT COUNT(*) FROM expressions WHERE snapshot_id=? AND kind='REPLICATION'",

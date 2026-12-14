@@ -7,6 +7,7 @@ import pytest
 import socrtl.model.persistence.store as store_mod
 from socrtl.model.persistence import SnapshotStore, StoreError
 from socrtl.model.persistence.store import SCHEMA_VERSION, TABLES
+from socrtl.tests.legacy_store import rows_writer
 
 
 def test_roundtrip_is_lossless(compile_design, store):
@@ -14,20 +15,45 @@ def test_roundtrip_is_lossless(compile_design, store):
     assert store.load(out.model.snapshot_id) == out.model
 
 
-def test_every_table_is_populated_and_columns_match_schema(compile_design, store):
+def test_every_table_is_saved_packed(compile_design, store):
+    """A snapshot is saved as compressed chunks per table, no per-object rows (176 GB on a 125k-instance design)."""
     _, out = compile_design("param_generate")
     sid = out.model.snapshot_id
     for t in TABLES:
-        extra = f" AND {t.where}" if t.where else ""  # hierarchical/resolved edges share a table
         n = store.connection.execute(
-            f"SELECT COUNT(*) FROM {t.name} WHERE snapshot_id=?{extra}", (sid,)).fetchone()[0]
+            "SELECT COALESCE(SUM(n), 0) FROM snapshot_chunks WHERE snapshot_id=? AND tbl=?", (sid, t.attr)).fetchone()[0]
         assert n == len(getattr(out.model, t.attr)), t.attr
+        assert store.connection.execute(f"SELECT COUNT(*) FROM {t.name}").fetchone()[0] == 0, t.name
+    assert store.is_packed(sid)
     assert out.model.edges and out.model.endpoints and out.model.endpoint_summaries
     assert out.model.data_types and out.model.instance_parameters
 
 
-def test_promoted_columns_are_queryable(compile_design, store):
+def test_packed_chunks_split_and_keep_id_order(compile_design, store, monkeypatch):
+    monkeypatch.setattr(store_mod, "CHUNK", 7)
+    _, out = compile_design("soc_v1")
+    sid = out.model.snapshot_id
+    seqs = [r[0] for r in store.connection.execute(
+        "SELECT seq FROM snapshot_chunks WHERE snapshot_id=? AND tbl='endpoints' ORDER BY seq", (sid,))]
+    assert len(seqs) > 1 and seqs == list(range(len(seqs)))
+    back = store.load(sid)
+    assert back == out.model
+    assert [e.id for e in back.endpoints] == sorted(e.id for e in out.model.endpoints)
+
+
+def test_non_root_expressions_carry_no_dependencies(compile_design):
+    """Dependencies are stored once, on the root of each expression tree (each node repeated its subtree's paths)."""
+    _, out = compile_design("soc_v1")
+    roots = [e for e in out.model.expressions if e.role is not None]
+    assert roots and any(e.dependencies for e in roots)
+    assert all(not e.dependencies for e in out.model.expressions if e.role is None)
+
+
+def test_a_row_stored_snapshot_from_older_versions_is_still_read(compile_design, store, monkeypatch):
+    monkeypatch.setattr(store, "_save_packed", rows_writer(store))
     _, out = compile_design("first_usecase")
+    assert not store.is_packed(out.model.snapshot_id)
+    assert store.load(out.model.snapshot_id) == out.model
     row = store.connection.execute(
         "SELECT path, is_top FROM instances WHERE snapshot_id=? AND parent_id IS NULL",
         (out.model.snapshot_id,)).fetchone()
@@ -38,8 +64,10 @@ def test_database_enforces_immutability(compile_design, store):
     _, out = compile_design("first_usecase")
     sid, c = out.model.snapshot_id, store.connection
     for sql in (
-        "UPDATE definitions SET name='x'",
-        "DELETE FROM definitions",
+        "UPDATE snapshot_chunks SET n=0",
+        "DELETE FROM snapshot_chunks",
+        "INSERT INTO snapshot_chunks(snapshot_id,tbl,seq,n,raw_bytes,data) "
+        f"VALUES('{sid}','definitions',999,0,0,x'00')",
         "DELETE FROM snapshots",
         "UPDATE snapshots SET status='failed'",
         "UPDATE snapshots SET sealed=0",
@@ -60,19 +88,23 @@ def test_snapshots_must_be_inserted_unsealed(store):
 def test_failed_save_leaves_no_partial_snapshot(compile_design, store, tmp_path, monkeypatch):
     _, out = compile_design("first_usecase")
     other = SnapshotStore(tmp_path / "other.db")
-    real, calls = store_mod._sql_value, {"n": 0}
+    real, calls = store_mod._adapter, {"n": 0}
 
-    def boom(v):
-        calls["n"] += 1
-        if calls["n"] > 20:
-            raise RuntimeError("disk on fire")
-        return real(v)
+    class Boom:
+        def __init__(self, ta):
+            self.ta = ta
 
-    monkeypatch.setattr(store_mod, "_sql_value", boom)
+        def dump_json(self, part):
+            calls["n"] += 1
+            if calls["n"] > 3:
+                raise RuntimeError("disk on fire")
+            return self.ta.dump_json(part)
+
+    monkeypatch.setattr(store_mod, "_adapter", lambda cls: Boom(real(cls)))
     with pytest.raises(RuntimeError):
         other.save(out.model)
     assert other.connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 0
-    assert other.connection.execute("SELECT COUNT(*) FROM definitions").fetchone()[0] == 0
+    assert other.connection.execute("SELECT COUNT(*) FROM snapshot_chunks").fetchone()[0] == 0
     monkeypatch.undo()
     assert other.save(out.model).created  # a clean retry works
     other.close()
@@ -95,7 +127,8 @@ def test_unsupported_db_version_is_refused(tmp_path):
         SnapshotStore(p)
 
 
-def test_spec_table_names_exist_as_views(compile_design, store):
+def test_spec_table_names_exist_as_views(compile_design, store, monkeypatch):
+    monkeypatch.setattr(store, "_save_packed", rows_writer(store))  # the views read row-stored snapshots
     _, out = compile_design("param_generate")
     sid, c = out.model.snapshot_id, store.connection
     n = lambda sql: c.execute(sql, (sid,)).fetchone()[0]  # noqa: E731
@@ -108,7 +141,8 @@ def test_spec_table_names_exist_as_views(compile_design, store):
     assert kinds == {"PORT", "PARAMETER"}
 
 
-def test_range_edges_are_queryable_in_sql(compile_design, store):
+def test_range_edges_are_queryable_in_sql(compile_design, store, monkeypatch):
+    monkeypatch.setattr(store, "_save_packed", rows_writer(store))  # row-stored snapshots (older versions)
     _, out = compile_design("soc_v1")
     c = store.connection
     rows = c.execute(
@@ -160,7 +194,7 @@ def test_v1_migration_refuses_if_old_edges_contain_data(tmp_path):
         SnapshotStore(p)
 
 
-def test_v2_database_is_migrated_with_snapshot_rows_preserved(compile_design, tmp_path):
+def test_v2_database_is_migrated_with_snapshot_rows_preserved(compile_design, tmp_path, monkeypatch):
     """v2 -> v3 rebuilds `expressions` and `connectivity_edges`; stored snapshots must survive."""
     if sqlite3.sqlite_version_info < (3, 35):
         pytest.skip(f"SQLite {sqlite3.sqlite_version} cannot ALTER TABLE ... DROP COLUMN (needs 3.35): "
@@ -168,6 +202,7 @@ def test_v2_database_is_migrated_with_snapshot_rows_preserved(compile_design, tm
     _, out = compile_design("soc_v1")
     p = tmp_path / "v2.db"
     with SnapshotStore(p) as s:
+        monkeypatch.setattr(s, "_save_packed", rows_writer(s))
         s.save(out.model)
         sid = out.model.snapshot_id
         n_expr = s.connection.execute("SELECT COUNT(*) FROM expressions").fetchone()[0]

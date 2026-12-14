@@ -121,7 +121,7 @@ def test_snapshot_rows_stay_immutable_outside_discard(env):
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
             s.connection.execute("DELETE FROM snapshots WHERE snapshot_id=?", (sid,))
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
-            s.connection.execute("DELETE FROM endpoints WHERE snapshot_id=?", (sid,))
+            s.connection.execute("DELETE FROM snapshot_chunks WHERE snapshot_id=?", (sid,))
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
             s.connection.execute("UPDATE snapshots SET top='x'")
         assert s.exists(sid)
@@ -193,7 +193,7 @@ def test_old_database_delete_triggers_are_upgraded_once_even_with_concurrent_ope
         sql = s.connection.execute("SELECT sql FROM sqlite_master WHERE name='trg_endpoints_del'").fetchone()[0]
         assert "snapshot_discards" in sql
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
-            s.connection.execute("DELETE FROM endpoints")
+            s.connection.execute("DELETE FROM snapshot_chunks")
 
 
 def test_a_code_change_under_the_same_version_is_a_new_snapshot(design, tmp_path, monkeypatch):
@@ -286,10 +286,49 @@ def test_code_fingerprint_is_cached_per_user_but_follows_source_changes(tmp_path
     assert B._compute() == second                                      # a broken cache is ignored
 
 
-def test_older_snapshots_are_stored_compressed_and_read_back_identical(env):
-    """Disk usage: only the latest snapshot keeps its rows; older ones are one compressed block each. Their content is
-    the same (load gives the identical model), they stay immutable, and cleanup still removes them whole."""
+@pytest.fixture
+def legacy_env(design, tmp_path, monkeypatch):
+    """A database whose first snapshot was saved as rows, as versions up to 2026.12.25 did."""
+    from socrtl.tests.legacy_store import save_rows
+
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with monkeypatch.context() as m, SnapshotStore(db) as st:
+        m.setattr(SnapshotStore, "_save_packed", lambda self, sid, model: save_rows(self, sid, model))
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    return db, TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
+
+
+def test_new_snapshots_are_packed_and_not_archived_again(env):
     db, c = env
+    base = kinds(c)[0][0]
+    _apply(c)
+    r = c.post("/api/recompile", json={"checkpoint": True}).json()
+    assert r["archived"] == []                                           # packed snapshots are already compressed
+    with SnapshotStore(db) as st:
+        before = st.load(base)
+        assert st.is_packed(base) and st.is_packed(r["snapshot_id"]) and st.archive(base) is False
+        raw, packed = st.connection.execute(
+            "SELECT SUM(raw_bytes), SUM(length(data)) FROM snapshot_chunks WHERE snapshot_id=?", (base,)).fetchone()
+        assert packed * 5 < raw                                          # really smaller
+        assert st.archived_bytes()[base] == packed
+        assert st.rows_per_snapshot()[base] > 0
+        assert {f.sha256 for f in before.files} <= st.all_file_hashes()
+        assert sorted(st.snapshot_files(base)) == sorted((f.rel_path, f.path, f.sha256) for f in before.files)
+    sizes = {s["snapshot_id"]: s["bytes"] for s in c.get("/api/snapshots/usage").json()["snapshots"]}
+    assert sizes[base] == packed
+    assert c.get("/api/summary", params={"snapshot": base}).json()["snapshot_id"] == base
+    with SnapshotStore(db) as st:                                        # cleanup removes it whole
+        assert st.discard([base]) == [base]
+        assert not st.exists(base) and base not in st.archived_bytes()
+        assert st.connection.execute("SELECT COUNT(*) FROM snapshot_chunks WHERE snapshot_id=?", (base,)).fetchone()[0] == 0
+
+
+def test_older_snapshots_are_stored_compressed_and_read_back_identical(legacy_env):
+    """Databases from older versions: a row-stored snapshot is archived (one compressed block) once a newer one is kept.
+    Its content is the same (load gives the identical model), it stays immutable, and cleanup still removes it whole."""
+    db, c = legacy_env
     base = kinds(c)[0][0]
     with SnapshotStore(db) as st:
         before = st.load(base)
@@ -301,7 +340,7 @@ def test_older_snapshots_are_stored_compressed_and_read_back_identical(env):
         assert st.is_archived(base) and not st.is_archived(new)
         assert st.load(base) == before                                   # identical content
         assert st.connection.execute("SELECT COUNT(*) FROM instances WHERE snapshot_id=?", (base,)).fetchone()[0] == 0
-        assert st.connection.execute("SELECT COUNT(*) FROM instances WHERE snapshot_id=?", (new,)).fetchone()[0] > 0
+        assert st.is_packed(new)                                         # the new build is saved packed
         assert {f.sha256 for f in before.files} <= st.all_file_hashes()  # kept source copies of it are still in use
         assert sorted(st.snapshot_files(base)) == sorted((f.rel_path, f.path, f.sha256) for f in before.files)
         packed = st.archived_bytes()[base]

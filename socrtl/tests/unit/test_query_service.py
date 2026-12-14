@@ -257,7 +257,10 @@ def test_from_store_errors_on_empty_database(store):
 
 
 # ----------------------------------------------------- stored resolved layer
-def test_resolved_layer_is_persisted_and_references_hierarchical_edges(compile_design, store):
+def test_resolved_layer_is_persisted_and_references_hierarchical_edges(compile_design, store, monkeypatch):
+    from socrtl.tests.legacy_store import rows_writer
+
+    monkeypatch.setattr(store, "_save_packed", rows_writer(store))  # SQL rows: snapshots of older versions
     _, out = compile_design("soc_v1")
     m = out.model
     assert m.resolved_edges and all(e.layer == EdgeLayer.RESOLVED for e in m.resolved_edges)
