@@ -1,0 +1,153 @@
+schema_version: "1.0"
+
+repositories:
+  ip_repo:
+    type: svn
+    root: http://masl002.eda.renesas.com/svn/common/ip/gpu
+
+ip:
+  name: GPU
+  function: 3D Graphics Processing
+  module_name: u7808hrgx000top0
+  classification: ip #ip or soc_ip
+  compatibility_line: A
+  version: "2.0.0"
+  owner_team: GPU
+  designer: duc.tran.ym@renesas.com
+  approver: "bao.phan.uj@renesas.com takaaki.imai.hx@renesas.com"
+
+design_status:
+  spec: frozen #open/frozen
+  interface: open #open/frozen
+
+compatibility:
+  baseline: "1.8.3"
+  backward_compatible: false
+  breaking_changes:
+    - "AXI address width changed from 32 to 40 bits"
+
+design:
+  rtl:
+    required: true
+    sources:
+      - repo: ip_repo
+        path: master_rtl_ip/GPU
+        revision: 1234
+
+      - repo: ip_repo
+        path: master_rtl_ip/u7808hrgx000top0.v
+        revision: 1235
+  io:
+    required: true
+    sources:
+      repo: ip_repo
+      path: null
+      revision: null
+  bbox:
+    required: true
+    sources:
+      repo: ip_repo
+      path: null
+      revision: null
+  filelist:
+    required: true
+    sources:
+      repo: ip_repo
+      path: null
+      revision: null
+
+technology:
+  node: 7nm
+  libraries:
+    - "/design03/rcarlib/macro1"
+    - "/design03/rcarlib/macro2"
+    - "/design03/rcarlib/macro3"
+
+collaterals:
+  integration_guide:
+    required: true
+    sources:
+      repo: ip_repo
+      path: docs/gpu_ig.pdf
+      revision: 98
+
+  dft_spec:
+    required: false
+    sources:
+      repo: null
+      path: null
+      revision: null
+
+  synthesis:
+    meta:
+      required: true
+      sources:
+      repo: ip_repo
+      path: master_layout/meta/gpu_meta.list
+      revision: 123
+    tmr:
+      required: false
+      sources:
+      repo: null
+      path: null
+      revision: null
+    prevent_boundary_opt:
+      required: false
+      sources:
+      repo: null
+      path: null
+      revision: null
+    dont_touch_design:
+      required: true
+      sources:
+      repo: ip_repo
+      path: synth_constraint/dont_touch_design/gpu_dont_touch_design.tcl
+      revision: 1234
+    timing_exception:
+      required: true
+      sources:
+      repo: ip_repo
+      path: synth_constraint/timing_exception/gpu_timing_exception.tcl
+      revision: 1234
+    generated_clock:
+      required: false
+      sources:
+      repo: null
+      path: null
+      revision: null
+
+  timing:
+    sdc: null
+    exceptions: null
+
+  dft:
+    icl: null
+    pdl: null
+    mbist: null
+    fbist: null
+    prohibited_tpi: null
+    fixed_port_spec: null
+
+  power:
+    upf: null
+
+  physical:
+    layout_guide: null
+    gca: null
+
+  verification:
+    testbench: null
+    verification_plan: null
+
+  safety:
+    safety_spec: null
+    diagnostic_spec: null
+
+release_notes:
+  impact: patch
+  features:
+    - text: "Scatter-gather"
+  changes:
+    - type: changed
+      text: "CDC waiver fix"
+  known_issues: []

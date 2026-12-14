@@ -8248,9 +8248,18 @@ def ds3_write_changes_page(entries, specs, stats):
     except OSError as e:
         print(f'--> WARNING: cannot save {DS3_HIST_FILE} ({e}): the trend of the 3DS page is not kept')
     hist_js = [{'d': d0, 's': ds3_hist[d0]} for d0 in sorted(ds3_hist)]
-    cards = ('<div class="cards"><div>Items changed<b>%d</b></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
-             '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div><div>With a ticket<b>%d</b></div><div>Requirements without ticket<b class="warn">%d</b></div><div>Overdue tickets<b class="bad">%d</b></div></div>') % (
-        len(ITEMS), len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need, n_od)
+    n_chap = sum(1 for it in ITEMS if it['ik'] == 'chap')
+    n_pend = sum(p[2] for p in day.values())                    # changes of requirements in no ticket note (= the orange dots, the "not noted" of the navy card)
+    cards = ('<div class="cards"><div title="requirements, comments and chapters with at least one change">Items changed<b>%d</b><small>%s</small></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
+             '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div>'
+             '<div title="requirements (and comments) with at least one linked ticket">Requirements with a ticket<b class="good">%d</b></div>'
+             '<div title="requirements (and comments) still in the specification with no linked ticket (chapters and removed items need none)">Requirements without ticket<b class="warn">%d</b></div>'
+             '<div title="changes of requirements not added to a ticket as a note yet (orange dots), also when the requirement has a ticket">Changes not noted in a ticket<b class="warn">%d</b></div>'
+             '<div>Overdue tickets<b class="bad">%d</b></div></div>'
+             '<div class="meta" style="margin-top:8px"><b>Requirements</b> = requirements and comments; <b>chapters need no ticket</b> and are not counted. '
+             'A requirement <b>has a ticket</b> when a ticket is linked to it (with + without = the requirements of the navy card). '
+             'A <b>change is noted</b> when it was added to its ticket as a note (by the script or with "Add ... as a note"); a requirement can have a ticket and still have changes not noted (orange dots).</div>') % (
+        len(ITEMS), html_escape('%d chapter%s, no ticket needed' % (n_chap, '' if n_chap == 1 else 's')) if n_chap else '', len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need, n_pend, n_od)
     css = """
 :root{--primary:#2563eb;--primary-light:#eff6ff;--s900:#0f172a;--s800:#1e293b;--s700:#334155;--s500:#64748b;--s200:#e2e8f0;--s100:#f1f5f9;--s50:#f8fafc;--r:14px}
 *{box-sizing:border-box}
@@ -8262,6 +8271,7 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Aria
 .header-card h1{font-size:1.35rem;margin:0 0 6px;color:var(--s900)}.meta{color:var(--s500);font-size:.85rem;line-height:1.6}
 .cards{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.cards div{background:var(--s50);border:1px solid var(--s200);border-radius:10px;padding:8px 14px;font-size:.78rem;color:var(--s500);font-weight:600}
 .cards b{display:block;font-size:1.4rem;color:var(--s900)}.cards b.good{color:#16a34a}.cards b.warn{color:#d97706}.cards b.bad{color:#e11d48}
+.cards small{display:block;font-size:.68rem;font-weight:500;color:var(--s500);margin-top:1px}.cards div[title]{cursor:help}
 a[title*="amCharts"],a[href*="amcharts.com"]{display:none!important}
 .charts{display:grid;grid-template-columns:minmax(280px,1fr) minmax(420px,2fr) minmax(300px,1fr);gap:14px;margin:12px 0}
 .chart-card{background:rgba(255,255,255,.98);border:1px solid var(--s200);border-radius:var(--r);padding:12px 14px;box-shadow:0 4px 20px rgba(15,23,42,.05)}
@@ -8691,7 +8701,7 @@ function chData(only){      /* every number of the charts, from the items / thei
   Object.keys(seen).forEach(function(k){var w=wkOf(seen[k]);if(w>=0){var c='t_'+tkCat1(k);W[w][c]=(W[w][c]||0)+1}});      /* a ticket counts in the week it was linked / created, in its state now */
   var specs=Object.keys(S).sort().map(function(k){return S[k]});
   [W,specs].forEach(function(a){a.forEach(function(h){KCOL.forEach(function(c){h['c_'+c[0]]=h['c_'+c[0]]||0});TKCAT.forEach(function(c){h['t_'+c[0]]=h['t_'+c[0]]||0})})});
-  return {W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:its.length}}
+  return {W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:its.length,nChap:its.filter(function(it){return it.ik==='chap'}).length}}
 function used(rows,pfx,cats){return cats.filter(function(c){return rows.some(function(h){return h[pfx+c[0]]})}).map(function(c){return [pfx+c[0],c[0],c[1]]})}
 function selSpecs(){return HS>=0&&SEL[HS]?Object.keys(SEL[HS].v).sort():[]}      /* the specifications of the Specification filter ([] = all) */
 function heroTrend(d,sel){      /* like the hero of the main page: a trend line of "% with a ticket" (one point per run day, ds3_history.json) and the points vs one week ago */
@@ -8712,12 +8722,14 @@ function heroTrend(d,sel){      /* like the hero of the main page: a trend line 
 function heroHtml(d,sel){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;sel=sel||[];
   document.getElementById('h3Lbl').textContent='Requirements changed'+(sel.length?' - '+(sel.length===1?sel[0]:sel.length+' specifications'):'');
   document.getElementById('h3Req').textContent=d.req.toLocaleString('en-US');
-  document.getElementById('h3Sub').textContent='requirements with a change, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items)';
+  document.getElementById('h3Sub').textContent='requirements with a change, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items'+(d.nChap?'; '+d.nChap+' chapter'+(d.nChap===1?'':'s')+': no ticket needed':'')+')';
   heroTrend(d,sel);
-  document.getElementById('h3Pct').textContent=p+'%';
-  document.getElementById('h3Gauge').innerHTML='<circle cx="43" cy="43" r="'+R+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+R+'" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p/100)+' '+C+'" transform="rotate(-90 43 43)"/>';
-  document.getElementById('h3Tk').textContent=d.withTk+' with a ticket';
-  document.getElementById('h3Pend').textContent=d.pend+' change'+(d.pend===1?'':'s')+' in no ticket';
+  var gc=p>=80?'#34d399':p>=50?'#fbbf24':'#f87171';      /* green / amber / red, bright enough on the navy card */
+  document.getElementById('h3Pct').innerHTML='<span style="color:'+gc+'">'+p+'%</span>';
+  document.getElementById('h3Gauge').innerHTML='<circle cx="43" cy="43" r="'+R+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+R+'" fill="none" stroke="'+gc+'" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p/100)+' '+C+'" transform="rotate(-90 43 43)"/>';
+  document.getElementById('h3Tk').textContent=d.withTk+' of '+d.req+' requirements with a ticket';
+  var pe=document.getElementById('h3Pend');pe.textContent=d.pend+' change'+(d.pend===1?'':'s')+' not noted in a ticket';
+  pe.title='changes of requirements (with or without a ticket) that were not added to a ticket as a note yet = the orange dots of the table';
   document.getElementById('h3Od').textContent=d.od+' overdue'}
 function specList(d){var gc=['#3d7bea','#26b5cf','#8b5cf6','#f59e0b','#22b07d','#ef5b6b'],e=document.getElementById('spList');if(!e)return;
   var tc=0,tt=0;e.innerHTML=d.S.length?d.S.map(function(s,i){tc+=s.tk;tt+=s.req;var p=s.req?Math.round(100*s.tk/s.req):0;
@@ -8779,7 +8791,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
             '<section class="ov"><div class="ov-grid">'
             '<div class="ov-hero"><div><div class="lbl" id="h3Lbl">Requirements changed</div><div class="big" id="h3Req">-</div><div class="lbl" id="h3Sub"></div></div>'
-            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">have a ticket</div>'
+            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">of the requirements have a ticket</div>'
             '<div class="s" id="h3Delta" style="margin-top:6px;font-weight:600"></div></div></div>'
             '<svg id="h3Spark" width="100%" height="46" viewBox="0 0 300 46" preserveAspectRatio="none" style="display:none"></svg>'
             '<div class="foot"><span><b id="h3Tk"></b></span><span><span id="h3Pend" style="color:#ffd48a"></span> &nbsp; <span class="neg" id="h3Od"></span></span></div></div>'
