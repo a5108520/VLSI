@@ -5308,16 +5308,28 @@ def bom_write_page(rel, dest=None):
                         sc_attr[f_] = sc_attr.get(f_, 0) + 1
         sc_attrs = [f_ for f_, _n in sorted(sc_attr.items(), key=lambda kv_: (-kv_[1], kv_[0]))[:12]]          # the 12 most used Yes/No items
         sc_rev = {}                                                                  # SOCTAG -> hierarchy / ALL -> the revisions recorded when it was FIRST accepted (listed in the hier BOM at that IP revision)
-        for n_, e_ in enumerate(ACCH):
+        for n_, e_ in enumerate(ACCH):                                               # + lhr / lpr / ld = the LAST recorded revisions that still accept it (the range first -> last)
+            all_ = set()
             for hh_, cc_ in e_['h'].items():
                 for tg_, c_ in cc_.items():
                     if not c_ or soc_ver(tg_) is None:
                         continue
                     tr_ = sc_rev.setdefault(tg_, {})
+                    hrv_ = (e_.get('hr') or {}).get(hh_)
                     if hh_ not in tr_:
-                        tr_[hh_] = {'d': e_['d'], 'pr': e_.get('pr'), 'hr': (e_.get('hr') or {}).get(hh_), 'ini': n_ == 0}
+                        tr_[hh_] = {'d': e_['d'], 'pr': e_.get('pr'), 'hr': hrv_, 'ini': n_ == 0}
+                    if hrv_ is not None:
+                        tr_[hh_]['lhr'] = hrv_
+                    if e_.get('pr') is not None:
+                        tr_[hh_]['lpr'] = e_.get('pr')
+                    tr_[hh_]['ld'] = e_['d']
                     if 'ALL' not in tr_:
                         tr_['ALL'] = {'d': e_['d'], 'pr': e_.get('pr'), 'ini': n_ == 0}
+                    if tg_ not in all_:
+                        all_.add(tg_)
+                        if e_.get('pr') is not None:
+                            tr_['ALL']['lpr'] = e_.get('pr')
+                        tr_['ALL']['ld'] = e_['d']
         SC = {'tags': sorted(sc_rows.get('ALL', {}), key=soc_ver), 'hs': [h_ for h_ in order_h if h_ in sc_rows], 'attrs': sc_attrs, 'rev': sc_rev, 'pr': d.get('prev'), 'pu': d['purl'],
               'hu': {h_: d['hurls'].get(h_, '') for h_ in order_h}, 'since': ACCH[0]['d'] if ACCH else '',
               'rows': {sk_: {tg_: {'n': v_['n'], 'ips': len(v_['ips']), 'f': v_['first'], 'l': v_['last'], 'a': {a_: v_['a'][a_] for a_ in sc_attrs if v_['a'].get(a_)}, 'cp': v_['cp'], 'c': v_['c']} for tg_, v_ in tgs_.items()}
@@ -6305,6 +6317,7 @@ function scKinds(k){      /* small badges: D = design update, C = collateral, B 
   return String(k||'').split('').map(function(x){var q=m[x];return q?'<span title="'+q[0]+'" style="display:inline-block;min-width:16px;text-align:center;background:'+q[1]+';color:'+q[2]+';border-radius:5px;font-size:10px;font-weight:800;margin-right:3px;padding:0 3px">'+x+'</span>':''}).join('');
 }
 function scRevL(u,n,ini){return n==null?'-':(u?'<a href="'+esc(u+'?p='+n)+'" target="_blank">r'+n+'</a>':'r'+n)+(ini?'*':'')}
+function scRng(u,v,f,l){if(!v||v[f]==null)return '-';var s=scRevL(u,v[f],v.ini),L=v[l];return (L!=null&&L!=v[f])?'<span style="white-space:nowrap" title="first -> last recorded revision with this SOCTAG accepted">'+s+' &rarr; '+scRevL(u,L,false)+'</span>':s}      /* first (when the SOCTAG was first accepted) -> last revision still accepting it */
 function scTable(i){
   var c=CH2[i].sc,sel=document.querySelector('select.scsel[data-i="'+i+'"]'),k=sel?sel.value:'ALL',rows=c.rows[k]||{},all=k==='ALL';
   var tags=c.tags.slice().reverse().filter(function(t){return rows[t]});
@@ -6314,12 +6327,12 @@ function scTable(i){
     var e=rows[t],rv=scRev(c,k,t),pc;
     if(all){      /* one folded cell: a small list hierarchy / IP releases / hier BOM revision */
       var hl=c.hs.filter(function(q){return c.rows[q]&&c.rows[q][t]});
-      pc='<details><summary>'+hl.length+' hierarchies</summary><table class="sct" style="margin-top:6px"><tbody>'+hl.map(function(q){var v=scRev(c,q,t);return '<tr><td>'+esc(q)+'</td><td><b>'+c.rows[q][t].n+'</b></td><td>'+(v&&v.hr!=null?scRevL(c.hu[q],v.hr,v.ini):'-')+'</td></tr>'}).join('')+'</tbody></table></details>';
-    }else pc=rv?scRevL(c.hu[k],rv.hr,rv.ini):'-';
+      pc='<details><summary>'+hl.length+' hierarchies</summary><table class="sct" style="margin-top:6px"><tbody>'+hl.map(function(q){var v=scRev(c,q,t);return '<tr><td>'+esc(q)+'</td><td><b>'+c.rows[q][t].n+'</b></td><td>'+scRng(c.hu[q],v,'hr','lhr')+'</td></tr>'}).join('')+'</tbody></table></details>';
+    }else pc=scRng(c.hu[k],rv,'hr','lhr');
     var up=c.attrs.filter(function(n){return e.a[n]}).map(function(n){return '<span class="chip">'+esc(n)+' <b>'+e.a[n]+'</b></span>'}).join('')||'<span class="meta">-</span>';
     var cp=e.cp||[],one=function(p){return '<div>'+scKinds(p.k)+a(p.u,p.ip+' #'+p.id)+(p.d?' <span class="meta">'+esc(p.d)+'</span>':'')+': '+esc(p.s)+(p.fx?' <i>(bugs fixed: '+esc(p.fx)+')</i>':'')+'</div>'};
     var cph=cp.length?cp.slice(0,3).map(one).join('')+(cp.length>3?'<details><summary>'+(cp.length-3)+' more</summary>'+cp.slice(3).map(one).join('')+'</details>':''):'<span class="meta">none written in the tickets</span>';
-    h+='<tr><td><b>'+esc(t)+'</b></td><td>'+esc(e.f||'-')+'</td><td>'+esc(e.l||'-')+'</td><td><b>'+e.n+'</b></td><td>'+e.ips+'</td>'+cnt(e,'d','db')+cnt(e,'k','kb')+'<td style="max-width:260px">'+up+'</td><td>'+(rv?scRevL(c.pu,rv.pr,rv.ini):'-')+'</td><td>'+pc+'</td><td style="min-width:300px;max-width:480px">'+cph+'</td></tr>';
+    h+='<tr><td><b>'+esc(t)+'</b></td><td>'+esc(e.f||'-')+'</td><td>'+esc(e.l||'-')+'</td><td><b>'+e.n+'</b></td><td>'+e.ips+'</td>'+cnt(e,'d','db')+cnt(e,'k','kb')+'<td style="max-width:260px">'+up+'</td><td>'+scRng(c.pu,rv,'pr','lpr')+'</td><td>'+pc+'</td><td style="min-width:300px;max-width:480px">'+cph+'</td></tr>';
   });
   if(!tags.length)h+='<tr><td colspan="11">No official release ticket with a valid SOCTAG (SOCRTL_x.y.z) for '+(all?'this project':esc(k))+' yet.</td></tr>';
   document.getElementById('sctb'+i).innerHTML=h+'</tbody></table>';
@@ -6327,7 +6340,7 @@ function scTable(i){
   document.getElementById('scn'+i).innerHTML='<div style="margin-top:8px"><b>Legend</b> &nbsp; '+scKinds('D')+' Design update: RTL / IO / BBOX / Port list = YES &nbsp; '+scKinds('C')+' Collateral: any other YES item (META FLOP, DRC, SDC ...) &nbsp; '+
     scKinds('B')+' contains a bug fix (a fix without a YES item counts as a design update)</div>'+
     '<div><b>IP release</b> = one closed release ticket of one IP with the SOCTAG. <b>Updated items</b> = the YES answers.</div>'+
-    '<div><b>BOM revisions</b> are recorded at each run (since '+esc(c.since||'the first run')+'), when the SOCTAG was first accepted in the hier BOM. <b>*</b> = already accepted at the first recording (the real revision may be older); <b>-</b> = not the accepted SOCTAG now.</div>';
+    '<div><b>BOM revisions</b> are recorded at each run (since '+esc(c.since||'the first run')+'), <b>first &rarr; last</b> = the revision when the SOCTAG was first accepted in the BOM &rarr; the last recorded revision that still accepts it (one revision = no change since). <b>*</b> = already accepted at the first recording (the real first revision may be older); <b>-</b> = not the accepted SOCTAG now.</div>';
 }
 function scInit(i){
   var c=CH2[i].sc,sel=document.querySelector('select.scsel[data-i="'+i+'"]');if(!sel)return;
