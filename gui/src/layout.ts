@@ -6,7 +6,7 @@ import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { SchEdge, SchGraph, SchNode, SchPin, SchSignal } from "./types";
 import { edgeIssueColor } from "./model";
-import { anyMatcher } from "./pattern";
+import { anyMatcher, matcher, parsePinQuery } from "./pattern";
 
 // ELK runs in a Web Worker: a big layout never freezes the page. Without workers (unit tests) the bundled build is used.
 type Elk = { layout: (g: any) => Promise<any> };
@@ -243,10 +243,38 @@ export const PIN_FOOT = 22;
 
 export interface PinFilter { q: string; unconnectedOnly: boolean }
 
-/** Pins that pass the filter, in declaration order. */
+/** Whether an instance passes the def: / inst: words of a structured pin query (other nodes: only when neither is set). */
+export function nodePasses(n: SchNode, q: string): boolean {
+  const pq = parsePinQuery(q);
+  if (!pq.structured || (!pq.def && !pq.inst)) return true;
+  if (n.kind !== "instance") return false;   // scope terminals, logic, constants belong to no instance
+  if (pq.def && !matcher(pq.def)(n.definition ?? "")) return false;
+  if (pq.inst) {
+    const m = matcher(pq.inst);
+    if (![n.label, ...(n.members ?? [])].some((s) => s != null && m(s))) return false;
+  }
+  return true;
+}
+
+/** Pins that pass the filter, in declaration order. Plain text: one pattern against the pin name or its connection (as
+ *  before); a query with key: words (see parsePinQuery): name / free words / dir / state / width on the pin, def / inst on
+ *  the instance, all combined with AND. */
 export function visiblePins(n: SchNode, f: PinFilter) {
-  const m = anyMatcher(f.q);   // plain text, glob (* ** ?) or regex (re:... / /.../)
-  return n.pins.filter((p) => m([p.name, p.expression]) && (!f.unconnectedOnly || !p.connected));
+  const pq = parsePinQuery(f.q);
+  const base = (p: SchPin) => !f.unconnectedOnly || !p.connected;
+  if (!pq.structured) {
+    const m = anyMatcher(f.q);   // plain text, glob (* ** ?) or regex (re:... / /.../)
+    return n.pins.filter((p) => base(p) && m([p.name, p.expression]));
+  }
+  if (!nodePasses(n, f.q)) return [];
+  const name = pq.name ? matcher(pq.name) : null;
+  const words = pq.words.map((w) => anyMatcher(w));
+  return n.pins.filter((p) => base(p)
+    && (!name || name(p.name))
+    && words.every((m) => m([p.name, p.expression]))
+    && (!pq.dir || p.direction === pq.dir)
+    && (!pq.state || (pq.state === "open" ? !p.connected : !!p.connected))
+    && (pq.width === undefined || (p.width ?? 1) === pq.width));
 }
 
 /** Which side a pin's handle is on: drivers on the right, loads on the left (the boundary is inverted). */

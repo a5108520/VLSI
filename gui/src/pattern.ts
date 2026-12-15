@@ -57,3 +57,83 @@ export function anyMatcher(text: string, plain: Plain = "substring"): (fields: (
 }
 
 export const PATTERN_HELP = "plain text · glob: * (one level) ** (any levels) ? · regex: re:^scan_ or /_(i|o)$/";
+
+// ------------------------------------------------------------------------------------------------
+// The schematic's pin filter speaks the Pattern Search language (SearchDialog) for what the schematic itself knows:
+//   name:  free words  dir:input|output|inout  state:open|connected  unconnected  width:N  def:module  inst:instance
+// Words only the server can answer (kind: scope: driver: state:driven|undriven) are kept in `serverOnly`: the
+// schematic ignores them and offers to run the whole query in Pattern Search. Text without any key: word is matched
+// exactly as before (one pattern against the pin name or its connection).
+
+export interface PinQuery {
+  structured: boolean;   // false: plain text, use `text` as one pattern (the old behaviour)
+  text: string;
+  words: string[];       // free words: each must match the pin name or its connection
+  name?: string;
+  dir?: string;
+  state?: "open" | "connected";
+  width?: number;
+  def?: string;
+  inst?: string;
+  serverOnly: string[];  // key:value words the schematic cannot evaluate
+  problems: string[];    // malformed words (e.g. width:abc), shown to the user
+}
+
+const LOCAL_KEYS = new Set(["name", "dir", "state", "width", "def", "inst"]);
+const SERVER_KEYS = new Set(["kind", "scope", "driver"]);
+
+/** Words of a query: `key:value`, `key:"a b"`, `"a b"` or a plain word (an unknown key such as re: stays one word). */
+export function queryWords(t: string): { key: string | null; value: string; raw: string }[] {
+  const out: { key: string | null; value: string; raw: string }[] = [];
+  const rx = /(?:([A-Za-z_]+):)?(?:"([^"]*)"|(\S+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(t)) !== null) {
+    const key = m[1]?.toLowerCase() ?? null;
+    const value = m[2] ?? m[3] ?? "";
+    if (key && (LOCAL_KEYS.has(key) || SERVER_KEYS.has(key))) out.push({ key, value, raw: m[0] });
+    else out.push({ key: null, value: m[0].replace(/^"|"$/g, ""), raw: m[0] });
+  }
+  return out;
+}
+
+let lastPq: { t: string; q: PinQuery } | null = null;
+
+export function parsePinQuery(text: string): PinQuery {
+  const t = text.trim();
+  if (lastPq && lastPq.t === t) return lastPq.q;   // called for every node of a layout: parse once
+  const q: PinQuery = { structured: false, text: t, words: [], serverOnly: [], problems: [] };
+  for (const w of queryWords(t)) {
+    if (w.key === null) {
+      if (w.value.toLowerCase() === "unconnected") { q.structured = true; q.state = "open"; }
+      else q.words.push(w.value);
+      continue;
+    }
+    q.structured = true;
+    const v = w.value.trim();
+    if (SERVER_KEYS.has(w.key)) { q.serverOnly.push(w.raw); continue; }
+    switch (w.key) {
+      case "name": q.name = v; break;
+      case "def": q.def = v; break;
+      case "inst": q.inst = v; break;
+      case "dir":
+        if (["input", "output", "inout"].includes(v.toLowerCase())) q.dir = v.toLowerCase();
+        else q.problems.push(`dir:${v} (input, output or inout)`);
+        break;
+      case "state":
+        if (v === "open" || v === "connected") q.state = v;
+        else if (v === "driven" || v === "undriven") q.serverOnly.push(w.raw);
+        else q.problems.push(`state:${v} (open or connected)`);
+        break;
+      case "width":
+        if (/^\d+$/.test(v)) q.width = Number(v);
+        else q.problems.push(`width:${v} (a number)`);
+        break;
+    }
+  }
+  for (const p of [q.name, q.def, q.inst, ...q.words]) { const e = p ? patternError(p) : null; if (e) q.problems.push(`${p}: ${e}`); }
+  lastPq = { t, q };
+  return q;
+}
+
+export const PIN_QUERY_HELP = PATTERN_HELP + "\nFilters (as in Pattern Search): name:  dir:input|output|inout  state:open|connected  " +
+  "unconnected  width:N  def:module  inst:instance — combine with spaces (AND). kind: scope: driver: run in Pattern Search (Bulk…).";

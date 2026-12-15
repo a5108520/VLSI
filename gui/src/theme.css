@@ -727,3 +727,18 @@ html[data-theme="light"] .file-row.sel { color: var(--ink); }
 .rep-filter .cs-f { flex: 1 1 260px; margin: 0; }
 .ecr-chip { border-radius: 10px; padding: 1px 8px; } .ecr-chip.on { background: var(--btn); color: #fff; border-color: var(--btn); }
 .oldbanner.fail { background: rgba(220, 60, 60, .14); color: var(--ink); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* ------------------------------------------------------------------ readable text fields and disabled buttons
+   (last in the file, so it wins): a field is LIGHTER than the panel behind it, with a visible border, bright text and a
+   readable placeholder; a disabled button is greyed, never faded into its background */
+:root, html[data-theme="dark"] { --input: #1c2438; --input-bd: #4a5a7c; --placeholder: #8e9cb6; }
+html[data-theme="light"] { --input: #ffffff; --input-bd: #9aa8bc; --placeholder: #6b778a; }
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+  background: var(--input); color: var(--ink); border: 1px solid var(--input-bd); caret-color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
+input:not([type=checkbox]):not([type=radio]):focus, select:focus, textarea:focus {
+  border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); outline: none; }
+input:disabled, select:disabled, textarea:disabled { opacity: .75; color: var(--ink2); }
+select option { background: var(--menu-bg); color: var(--ink); }
+button:disabled { opacity: .62; cursor: not-allowed; }
+button.primary:disabled { opacity: 1; background: color-mix(in srgb, var(--btn) 35%, var(--btn2)); color: rgba(255,255,255,.75); }

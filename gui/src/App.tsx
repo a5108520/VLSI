@@ -797,8 +797,21 @@ export default function App() {
                       </span>
                       {detail && (
                         <>
-                          <input className="pinq" data-testid="pin-filter" placeholder="find pin / net (glob, re:)…" title={PATTERN_HELP} value={pinQ}
-                                 onChange={(e) => setPinQ(e.target.value)} />
+                          <input className="pinq" data-testid="pin-filter" style={{ width: 280 }}
+                                 placeholder="pin / net, or name:clk* dir:input state:open width:1 def:… inst:…"
+                                 title={PATTERN_HELP + "\nFilters (as in Pattern Search): name:  dir:input|output|inout  state:open|connected  unconnected  width:N  def:module  inst:instance; combine with spaces (AND).\nkind: scope: driver: are answered by Pattern Search: press Bulk…"}
+                                 value={pinQ} onChange={(e) => setPinQ(e.target.value)}
+                                 onKeyDown={(e) => { if (e.key === "Escape") setPinQ(""); }} />
+                          <button data-testid="pin-bulk" disabled={!scope}
+                                  title="Open this filter in Pattern Search & Bulk Selection (whole hierarchy below this view; select and edit in bulk)"
+                                  onClick={() => {
+                                    const t = pinQ.trim();
+                                    const words = t ? t.split(/\s+/).map((w) => (/^inst:/i.test(w) ? `scope:${scope}.${w.slice(5)}` : w)) : [];
+                                    if (!words.some((w) => /^kind:/i.test(w))) words.unshift("kind:port");
+                                    if (!words.some((w) => /^scope:/i.test(w))) words.push(`scope:${scope}`);
+                                    if (unconnectedOnly && !words.some((w) => /^state:|^unconnected$/i.test(w))) words.push("state:open");
+                                    setSearchInit({ query: words.join(" "), source: "" }); setSearchOpen(true);
+                                  }}>Bulk…</button>
                           <label className="chk"><input type="checkbox" data-testid="pin-unconnected" checked={unconnectedOnly}
                             onChange={(e) => setUnconnectedOnly(e.target.checked)} /> unconnected only</label>
                         </>

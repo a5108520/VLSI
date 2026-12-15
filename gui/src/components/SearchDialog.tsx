@@ -70,7 +70,13 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
   const [bGenvar, setBGenvar] = useState("i");
   const [bSlice, setBSlice] = useState("");
   const [bTie, setBTie] = useState("");
-  const [bOp, setBOp] = useState("connect");            // connect | disconnect | set_parameter
+  const [bOp, setBOp] = useState("connect");   // ports: connect | tie | disconnect; instances: set_parameter | remove | flatten | move_out | move_into | group | convert_named
+  const [bTieVal, setBTieVal] = useState("'0");
+  const [bTieCustom, setBTieCustom] = useState("");
+  const [bInto, setBInto] = useState("");
+  const [bModule, setBModule] = useState("");
+  const [bInstName, setBInstName] = useState("");
+  const [bRemoveSrc, setBRemoveSrc] = useState(false);
   const [bParam, setBParam] = useState("");
   const [bValue, setBValue] = useState("");
   const P = usePlan(onApplied);
@@ -79,13 +85,32 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
     .flatMap((p: any) => (p.ports_added ?? []).map((a: any) => `${a.module}.${a.name} (${a.direction})`)))] as string[], [P.plan]);
   const bulkReport = ((P.plan?.report as any)?.bulk_connect ?? (P.plan?.report as any)?.bulk_disconnect ?? (P.plan?.report as any)?.bulk_set_parameter) as { kind: string; destinations: string[]; statement: string; shared_by: number }[] | undefined;
 
-  const search = () => {
+  // a search on a big design can take long: the newest query always wins (a slow older answer is ignored), the button
+  // stays usable, the elapsed time is shown and Cancel frees the dialog (the server may still finish the old one)
+  const searchSeq = useRef(0);
+  const [elapsed, setElapsed] = useState(0);
+  const runQuery = (query: string) => {
+    const n = ++searchSeq.current;
     setBusy(true); setErr(null); setSaved(null);
-    lastQuery = q;   // the dialog reopens on the last query
-    api.search(q).then((r) => { setRes(r); setSel(new Set()); setImpact(null); setOpen({}); })
-      .catch((e) => { setRes(null); setErr(e.message); }).finally(() => setBusy(false));
+    lastQuery = query;   // the dialog reopens on the last query
+    api.search(query).then((r) => { if (n !== searchSeq.current) return; setRes(r); setSel(new Set()); setImpact(null); setOpen({}); })
+      .catch((e) => { if (n !== searchSeq.current) return; setRes(null); setErr(e.message); })
+      .finally(() => { if (n === searchSeq.current) setBusy(false); });
   };
-  useEffect(search, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  const search = () => runQuery(q);
+  const cancelSearch = () => {
+    searchSeq.current++; setBusy(false);
+    setErr("Search cancelled. The server may still finish it in the background; its result is ignored.");
+  };
+  useEffect(() => {
+    if (!busy) { setElapsed(0); return; }
+    const t0 = Date.now();
+    const id = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+  // no automatic search on open (on a big design the last query can run for minutes); only a query handed in by another
+  // view (e.g. the schematic filter) runs at once
+  useEffect(() => { if (init?.query) search(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   // the rows of the table, grouped as the engineer chooses (client side, from the hits)
   const groups: Group[] = useMemo(() => {
     if (!res) return [];
@@ -133,6 +158,13 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
     api.saveBulk(name, [...sel], q).then((r) => setSaved(`Saved “${r.name}” (${r.count} objects)`)).catch((e) => setErr(e.message));
   };
   const shared = useMemo(() => impact?.templates.filter((t) => t.shared) ?? [], [impact]);
+  // instance operations: an instance inside another selected one is left out (the outer edit already covers it)
+  const selList = [...sel];
+  const tops = selList.filter((p) => !selList.some((o) => o !== p && p.startsWith(o + ".")));
+  const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf(".")));
+  const sameParent = tops.length > 0 && tops.every((p) => parentOf(p) === parentOf(tops[0]));
+  const IDENT_RX = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+  const previewEach = (list: string[], mk: (p: string) => any) => P.preview(list.map(mk));
 
   return (
     <div className="xmodal-bg" onClick={onClose}>
@@ -142,10 +174,12 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
         <div className="xrow"><label>Query:</label>
           <input data-testid="sr-query" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") search(); }}
                  placeholder="kind:port|net|variable|signal|instance name:scan_* scope:soc_top.u_cluster dir:input state:open width:1 def:gpc_top driver:ff|comb|latch|always|assign|none" />
-          <button className="primary" data-testid="sr-go" disabled={busy} onClick={search}>Search</button>
+          <button className="primary" data-testid="sr-go" onClick={search} title={busy ? "Run this query instead of the one still running" : "Run the query (Enter)"}>Search</button>
+          {busy && <><span className="muted small" data-testid="sr-busy"><span className="spin" /> Searching… {elapsed}s</span>
+            <button data-testid="sr-cancel" onClick={cancelSearch} title="Stop waiting for this search">Cancel</button></>}
           <select data-testid="sr-preset" value="" title="Ready-made extractions (flip-flops, resets, ...)"
-                  onChange={(e) => { const p = PRESETS[Number(e.target.value)]; if (p) { setQ(p.q); setExpFile(p.file); lastQuery = p.q; setBusy(true); setErr(null);
-                    api.search(p.q).then((r) => { setRes(r); setSel(new Set()); setImpact(null); setOpen({}); }).catch((x) => { setRes(null); setErr(x.message); }).finally(() => setBusy(false)); } }}>
+                  onChange={(e) => { const p = PRESETS[Number(e.target.value)]; if (p) { setQ(p.q); setExpFile(p.file);
+                    runQuery(p.q); } }}>
             <option value="">Presets…</option>{PRESETS.map((p, i) => <option key={p.file} value={i}>{p.label}</option>)}</select>
           <button data-testid="sr-help" className={help ? "primary" : ""} title="Supported filters and examples" onClick={() => setHelp((v) => !v)}>? Syntax</button></div>
         {help && <div className="xtable small sr-syntax" data-testid="sr-syntax" style={{ maxHeight: 220 }}>
@@ -156,6 +190,7 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
           <div className="muted" style={{ padding: "4px 6px" }}>Filters combine with AND; quote a value with spaces (<code>name:"a b"</code>). Results can be exported (Export ▾) as csv / tsv / txt / json, or from the CLI: <code>socbuilder search "kind:signal driver:ff" -o flops.csv</code>.</div>
         </div>}
         {err && <div className="err" data-testid="sr-error">{err}</div>}
+        {!res && !busy && !err && <div className="muted" data-testid="sr-idle">Press Search or Enter to run the query.</div>}
         {res && <div className="muted" data-testid="sr-summary">{res.total} elaborated object{res.total === 1 ? "" : "s"} · {res.templates.length} source statement{res.templates.length === 1 ? "" : "s"} · {res.groups.length} hierarchy group{res.groups.length === 1 ? "" : "s"}{res.truncated ? " · list truncated" : ""}</div>}
         <div className="xrow small"><label>Group by:</label>
           {(Object.keys(GROUP_LABEL) as GroupBy[]).map((g) => (
@@ -217,17 +252,57 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
           </span>
           <button data-testid="sr-save" disabled={!sel.size} onClick={saveSel}>Save Selection…</button>
           <button data-testid="sr-trace" disabled={!sel.size} onClick={() => { onTrace([...sel][0]); onClose(); }}>Trace first selected</button>
-          <button data-testid="sr-connect" disabled={!sel.size || readOnly} title={readOnly ? "read-only: older snapshot" : "Bind every selected port to one source in ONE validated plan"}
-                  onClick={() => { setBulk(true); P.reset(); }}>Connect Selected…</button>
+          <button data-testid="sr-connect" disabled={!sel.size || readOnly} title={readOnly ? "read-only: older snapshot" : "Connect, tie, float, set parameters, remove, flatten, move, group… the selection in ONE validated plan"}
+                  onClick={() => { setBulk(true); P.reset(); }}>Edit Selected…</button>
         </div>
         {bulk && (
           <div className="bulkbox" data-testid="sr-bulk">
             <div className="xtable-title">Apply to {sel.size} selected object(s)</div>
             <div className="xrow"><label>Operation:</label>
               <select data-testid="sr-bulk-op" value={bOp} onChange={(e) => { setBOp(e.target.value); P.reset(); }}>
-                <option value="connect">Connect ports to one source</option>
-                <option value="disconnect">Disconnect ports</option>
-                <option value="set_parameter">Set a parameter on instances</option></select></div>
+                <optgroup label="Ports">
+                  <option value="connect">Connect ports to one source</option>
+                  <option value="tie">Tie ports to a constant</option>
+                  <option value="disconnect">Leave ports floating (disconnect)</option></optgroup>
+                <optgroup label="Instances">
+                  <option value="set_parameter">Set a parameter on instances</option>
+                  <option value="remove">Remove instances</option>
+                  <option value="flatten">Flatten instances (ungroup one level)</option>
+                  <option value="move_out">Move instances out one level</option>
+                  <option value="move_into">Move instances into a sibling instance</option>
+                  <option value="group">Group instances into a new module</option>
+                  <option value="convert_named">Convert connections to named ports</option></optgroup></select>
+              <span className="muted small">Ports and instances: pick the group that matches what you selected; anything else is refused in the preview with the reason.</span></div>
+            {bOp === "tie" && <div className="xrow"><label>Constant:</label>
+              <select data-testid="sr-bulk-tieval" value={bTieVal} onChange={(e) => { setBTieVal(e.target.value); P.reset(); }}>
+                <option value="'0">'0 (every bit low)</option><option value="'1">'1 (every bit high)</option>
+                <option value="1'b0">1'b0</option><option value="1'b1">1'b1</option><option value="custom">other…</option></select>
+              {bTieVal === "custom" && <input data-testid="sr-bulk-tiecustom" style={{ width: 120 }} value={bTieCustom} placeholder="8'hA5" onChange={(e) => setBTieCustom(e.target.value)} />}
+              <label>Existing connections:</label>
+              <select data-testid="sr-bulk-tiemode" value={bMode} onChange={(e) => setBMode(e.target.value)}>
+                <option value="connect">only unconnected ports</option><option value="reconnect">replace what is there</option></select>
+              <button className="primary" data-testid="sr-bulk-preview-tie" disabled={P.busy || !sel.size || (bTieVal === "custom" && !bTieCustom.trim())}
+                onClick={() => P.preview([{ operation: "bulk_connect", destinations: selList, source: bTieVal === "custom" ? bTieCustom.trim() : bTieVal,
+                  mode: bMode, strategy: "SAME_SCOPE", per_copy: "none" }])}>Preview RTL…</button></div>}
+            {["remove", "flatten", "move_out", "convert_named"].includes(bOp) && <div className="xrow">
+              {bOp === "remove" && <label className="chk"><input type="checkbox" data-testid="sr-bulk-rmsrc" checked={bRemoveSrc} onChange={(e) => setBRemoveSrc(e.target.checked)} /> also unlist source files that become unused (files stay on disk)</label>}
+              <span className="muted small" data-testid="sr-bulk-tops">{tops.length} instance(s){tops.length < sel.size ? ` · ${sel.size - tops.length} inside another selected instance left out` : ""}</span>
+              <button className="primary" data-testid="sr-bulk-preview-inst" disabled={P.busy || !tops.length}
+                onClick={() => previewEach(tops, (p) => bOp === "remove" ? { operation: "remove_ip", instance: p, remove_sources: bRemoveSrc }
+                  : bOp === "flatten" ? { operation: "flatten_instance", instance: p }
+                  : bOp === "move_out" ? { operation: "move_instance_out", instance: p }
+                  : { operation: "convert_named", instance: p })}>Preview RTL…</button></div>}
+            {bOp === "move_into" && <div className="xrow"><label>Into instance:</label>
+              <input data-testid="sr-bulk-into" value={bInto} placeholder="soc_top.u_sibling (same parent)" onChange={(e) => setBInto(e.target.value)} />
+              <button className="primary" data-testid="sr-bulk-preview-into" disabled={P.busy || !bInto.trim() || !tops.filter((p) => p !== bInto.trim()).length}
+                onClick={() => previewEach(tops.filter((p) => p !== bInto.trim()), (p) => ({ operation: "move_instance", instance: p, into: bInto.trim() }))}>Preview RTL…</button></div>}
+            {bOp === "group" && <div className="xrow"><label>New module:</label>
+              <input data-testid="sr-bulk-module" style={{ width: 150 }} value={bModule} placeholder="my_cluster" onChange={(e) => setBModule(e.target.value)} />
+              <label>Instance name:</label>
+              <input data-testid="sr-bulk-instname" style={{ width: 150 }} value={bInstName} placeholder="u_my_cluster" onChange={(e) => setBInstName(e.target.value)} />
+              <button className="primary" data-testid="sr-bulk-preview-group" disabled={P.busy || !sameParent || !IDENT_RX.test(bModule.trim()) || !IDENT_RX.test(bInstName.trim())}
+                onClick={() => P.preview([{ operation: "extract_hierarchy", instances: tops, module: bModule.trim(), instance_name: bInstName.trim() }])}>Preview RTL…</button>
+              {tops.length > 0 && !sameParent && <span className="warnicon" data-testid="sr-bulk-parent">⚠ all selected instances must have the same parent</span>}</div>}
             {bOp === "set_parameter" && <div className="xrow"><label>Parameter:</label>
               <input data-testid="sr-bulk-param" value={bParam} placeholder="NAME" onChange={(e) => setBParam(e.target.value)} />
               <label>Value:</label><input data-testid="sr-bulk-value" value={bValue} placeholder="constant expression" onChange={(e) => setBValue(e.target.value)} />

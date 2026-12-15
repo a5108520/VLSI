@@ -23,6 +23,7 @@ editing that statement changes ALL of them - the selection is never broadened si
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -107,6 +108,26 @@ def parse_query(text: str) -> Query:
     return q
 
 
+_CTX_CACHE: dict[str, _Ctx] = {}
+_CTX_KEEP = 2   # snapshots whose lookup context is kept (the current one and e.g. an older one being viewed)
+_CTX_LOCK = threading.Lock()
+
+
+def _ctx_for(model: DesignModel) -> _Ctx:
+    """The lookup context of a snapshot, built once: snapshots are immutable, so it never goes stale."""
+    sid = model.snapshot_id
+    with _CTX_LOCK:
+        ctx = _CTX_CACHE.get(sid)
+        if ctx is None:
+            ctx = _Ctx(model)
+            _CTX_CACHE[sid] = ctx
+            while len(_CTX_CACHE) > _CTX_KEEP:
+                _CTX_CACHE.pop(next(iter(_CTX_CACHE)))
+        else:   # most recently used last
+            _CTX_CACHE[sid] = _CTX_CACHE.pop(sid)
+        return ctx
+
+
 def group_of(path: str) -> str:
     parent = path.rpartition(".")[0]
     return _IDX.sub("[*]", parent) or path
@@ -124,6 +145,37 @@ class _Ctx:
         self.defs = {d.id: d for d in model.definitions}
         self._lines: dict[str, list[str]] = {}
         self._drivers: dict[str, list[str]] | None = None
+        self._eps_sorted: list[Any] | None = None
+        self._inst_sorted: list[Any] | None = None
+        self._by_path: dict[str, Any] | None = None
+        self._members: dict[str, list[str]] | None = None
+
+    # computed once per snapshot (a snapshot never changes), then reused by every query / export / impact
+    def endpoints_sorted(self) -> list[Any]:
+        if self._eps_sorted is None:
+            self._eps_sorted = sorted(self.m.endpoints, key=lambda x: x.path)
+        return self._eps_sorted
+
+    def instances_sorted(self) -> list[Any]:
+        if self._inst_sorted is None:
+            self._inst_sorted = sorted(self.m.instances, key=lambda x: x.path)
+        return self._inst_sorted
+
+    def eps_by_path(self) -> dict[str, Any]:
+        if self._by_path is None:
+            self._by_path = {e.path: e for e in self.m.endpoints}
+        return self._by_path
+
+    def template_members(self) -> dict[str, list[str]]:
+        """statement key -> every elaborated object it binds (model order), for the 'affected' counts."""
+        if self._members is None:
+            by_key: dict[str, list[str]] = {}
+            for ep in self.m.endpoints:
+                t = self.template_of(ep)
+                if t:
+                    by_key.setdefault(t["key"], []).append(ep.path)
+            self._members = by_key
+        return self._members
 
     def drivers(self) -> dict[str, list[str]]:
         """endpoint id -> the kinds of what assigns it (``always_ff``, ``always_comb``, ``assign``, ...): every
@@ -190,7 +242,7 @@ class _Ctx:
 
 def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, Any]:
     q = parse_query(text)
-    ctx = _Ctx(model)
+    ctx = _ctx_for(model)
     hits: list[dict[str, Any]] = []
     try:
         m_name = compile_pattern(q.name) if q.name else None
@@ -210,7 +262,7 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
         return m_def is None or (d is not None and m_def(d))
 
     if q.kind == "instance":
-        for i in sorted(model.instances, key=lambda x: x.path):
+        for i in ctx.instances_sorted():
             if not (ok_name(i.name) and in_scope(i.path)) or not ok_def(i.definition_name):
                 continue
             syn = ctx.isyn.get(i.id)
@@ -219,7 +271,7 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
     else:
         want = _EP_KINDS[q.kind]
         drv = ctx.drivers()
-        for ep in sorted(model.endpoints, key=lambda x: x.path):
+        for ep in ctx.endpoints_sorted():
             if ep.kind not in want or not ok_name(ep.name) or not in_scope(ep.path):
                 continue
             kinds = drv.get(ep.id, [])
@@ -262,18 +314,14 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
 
 def template_impact(model: DesignModel, paths: list[str]) -> dict[str, Any]:
     """For a SELECTION of ports: which statements they come from and how many elaborated objects each statement drives."""
-    ctx = _Ctx(model)
-    eps = {e.path: e for e in model.endpoints}
+    ctx = _ctx_for(model)
+    eps = ctx.eps_by_path()
     unknown = [p for p in paths if p not in eps]
     if unknown:
         raise SearchError(f"unknown object(s): {', '.join(unknown[:3])}")
     sel = set(paths)
-    by_key: dict[str, list[str]] = {}
+    by_key = ctx.template_members()   # every elaborated object, so the 'affected' count is complete (built once)
     tpl: dict[str, dict[str, Any]] = {}
-    for ep in model.endpoints:  # every elaborated object, so the 'affected' count is complete
-        t = ctx.template_of(ep)
-        if t:
-            by_key.setdefault(t["key"], []).append(ep.path)
     for p in paths:
         t = ctx.template_of(eps[p])
         if t:

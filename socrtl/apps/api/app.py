@@ -492,15 +492,47 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(503, f"database not found: {p} (run 'compile' first)")
         return p
 
+    # the latest snapshot id of each database, keyed on the file's (mtime, size): while design.db is unchanged a request
+    # does not open SQLite at all (opening runs the schema setup: slow on a network share, and the GUI makes many requests)
+    latest_memo: dict[str, tuple[tuple[int, int], str | None]] = {}
+
+    def latest_sid(path: Path) -> str | None:
+        import time as _time
+
+        try:
+            st = path.stat()
+            stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+            # a file written in the last 2 s is always re-read: network file systems have coarse timestamps
+            if _time.time_ns() - st.st_mtime_ns < 2_000_000_000:
+                stamp = None
+        except OSError:
+            stamp = None
+        hit = latest_memo.get(str(path))
+        if stamp is not None and hit is not None and hit[0] == stamp:
+            return hit[1]
+        store = SnapshotStore(path)
+        try:
+            sid = store.latest_snapshot_id()
+        finally:
+            store.close()
+        if stamp is not None:
+            latest_memo[str(path)] = (stamp, sid)
+        else:
+            latest_memo.pop(str(path), None)
+        return sid
+
     def svc(snapshot: str | None = None) -> QueryService:
         path = db()
         with lock:
+            sid = snapshot or latest_sid(path)
+            if sid is None:
+                raise HTTPException(404, "no snapshots in the database")
+            key = (str(path), sid)
+            if key in cache:
+                cache[key] = cache.pop(key)   # most recently used last: no database access at all
+                return cache[key]
             store = SnapshotStore(path)
             try:
-                sid = snapshot or store.latest_snapshot_id()
-                if sid is None:
-                    raise HTTPException(404, "no snapshots in the database")
-                key = (str(path), sid)
                 if key not in cache:
                     # a design's model takes GBs: keep the two last used (latest + one being compared / viewed)
                     while len(cache) >= 2:
@@ -513,6 +545,22 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, str(exc)) from exc
             finally:
                 store.close()
+
+    def seed(model) -> None:
+        """After a compile (caller holds ``lock``, the cache was just cleared): the model the compile built in memory becomes
+        the cache entry of its snapshot, so the next request does not load it again from design.db (a minute on a big
+        design, on a network share). Same steps as QueryService.from_store. Best effort: on any error the next request
+        loads it as before."""
+        from socrtl.model.gc_pause import collect_before_load, freeze, paused
+
+        try:
+            collect_before_load()
+            with paused():
+                q = QueryService(model)
+            freeze()
+            cache[(str(db()), model.snapshot_id)] = q
+        except Exception:  # noqa: BLE001 - only an optimisation
+            cache.pop((str(db()), getattr(model, "snapshot_id", "")), None)
 
     # ---- waivers: applied when findings are viewed (snapshots stay immutable); re-read when the file changes
     wcache: dict[tuple, Any] = {}
@@ -2341,6 +2389,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 out = CompilationManager(store).compile_project(project)
                 SS.after_compile(store, prev, out.model.snapshot_id, recipe=name)
                 cache.clear()
+                seed(out.model)
                 return list(written), out.model.snapshot_id
 
         try:
@@ -2381,6 +2430,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             m = out.model
             pol = SS.after_compile(store, latest, m.snapshot_id, checkpoint=bool(b is not None and b.checkpoint))
             cache.clear()
+            seed(m)
             log_activity(project.root_dir, f"{'build & check' if b is not None and b.checkpoint else 'recompile'}: "
                          f"snapshot {m.snapshot_id} ({m.compilation.status.value}, {m.error_count} error(s), "
                          f"{len(m.check_findings)} finding(s)" + (", no input changed: compile skipped" if not out.created else "") + ")")
