@@ -3,6 +3,30 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.27
+
+**Faster and smoother on big designs** (measured on a generated 24,601-instance design, a fifth of a 125k-instance GPU):
+
+* **No more pauses of seconds while working.** Python's garbage collector scanned the whole loaded design (millions of
+  objects) at random moments: 1.5 s per pass at 25k instances, several times that at 125k. A loaded design is now set
+  aside (frozen) for the collector, and the collector is paused while a design is loaded or compiled.
+* **Opening is faster:** 11.5 s -> 8.9 s (building the lookup tables 2.3 s -> 0.45 s). **Compiling is about 30% faster**
+  (25k instances: 92-106 s -> 67-72 s, the same peak memory).
+* **Opening a project no longer reads the design three times.** After a build, looking for undefined modules / VHDL
+  case statements read the whole snapshot twice; it now reads only the diagnostics.
+* **Explorer, IP catalog, recompile, recipes, edit plans** no longer read the whole design from disk to learn the
+  project folder (a minute each on 125k instances) or the design already in memory.
+* **At most two designs are kept in memory** (the latest and one being viewed / compared): each takes GBs on a big
+  design, and every snapshot viewed stayed loaded.
+* **Problems** shows 500 rows at a time (*Show more*): ~100k findings were 100k rows, re-sorted at every click.
+* **Hierarchy search** shows the matches and the path to them, at most 2000, instead of the whole subtree of every
+  match (all 125k instances when the top matched), and filters while you type without blocking.
+
+**Trace on from the trace schematic, like Verdi.** Hover a pin for ◂ drivers / ▸ loads; right-click a pin to trace to
+the end (no depth limit) or start a new trace there; right-click an instance box to trace any of its other ports (not
+only the traced one). What is traced is added to the trace on screen. A truncated trace marks the pins where it stopped
+with **+**: click it to continue that path to its end (`GET /api/trace` gives them as `frontier`).
+
 ## 2026.12.26
 
 **A database about 20x smaller, saved about 25x faster.** The full GPU build (125,215 instances) wrote a 176 GB database

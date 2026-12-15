@@ -171,8 +171,8 @@ export const api = {
   graph: (scope: string, expand: string[] = [], detail = false) =>
     get<SchGraph>("graph", { scope, expand: expand.join(","), max_nodes: 500, detail }),
   endpoint: (path: string) => get<EndpointInfo>("endpoint", { path }),
-  trace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean, depth = 10) =>
-    get<TraceResult>("trace", { endpoint, direction, collapse, resolved, depth, max_nodes: 500 }),
+  trace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean, depth = 10, max_nodes = 500) =>
+    get<TraceResult>("trace", { endpoint, direction, collapse, resolved, depth, max_nodes }),
   source: (object: string) => get<SourceRef>("source", { object }),
   file: (rel_path: string) => get<FileText>("file", { rel_path }),
   files: () => get<{ rel_path: string; language: string; origin: string; writable: boolean; size_bytes: number }[]>("files"),

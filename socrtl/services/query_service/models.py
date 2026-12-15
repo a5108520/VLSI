@@ -107,6 +107,13 @@ class Group(_M):
     members: tuple[str, ...]
 
 
+class TraceFrontier(_M):
+    """A pin where the trace stopped (depth or node limit) with more behind it in ``direction``: the GUI offers to
+    continue from there."""
+    path: str
+    direction: str  # loads | drivers
+
+
 class TraceResult(_M):
     root: str
     direction: str
@@ -119,6 +126,7 @@ class TraceResult(_M):
     edges: tuple[TraceEdge, ...]
     groups: tuple[Group, ...] = Field(default=())
     notes: tuple[str, ...] = ()
+    frontier: tuple[TraceFrontier, ...] = ()
 
 
 class HierarchyNode(_M):

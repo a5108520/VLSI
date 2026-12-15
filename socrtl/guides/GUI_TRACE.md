@@ -26,6 +26,14 @@ Two options in Properties (port / net) change the next trace:
 The header names the traced point, the direction, the mode and the node / edge counts (*truncated* when the trace hit its bound). Pick a view: **Schematic + table**, **Schematic** or **Table**.
 
 - **Trace schematic**: a temporary schematic with only the endpoints the trace reached and the connections between them. Each endpoint sits inside the box of its instance, boxes nest like the hierarchy, the traced port is highlighted, and a partial connection is labelled with its bits (`[3:0]→[15:12]`). Click an endpoint for its properties; double-click an endpoint (or a box) to show that instance in the main schematic.
+- **Trace on from the trace schematic** (like Verdi), added to the trace on screen:
+  - hover a pin: **◂** traces its drivers, **▸** its loads;
+  - right-click a pin: trace its drivers / loads, **to the end** (no depth limit, up to 2000 pins), or start a **new
+    trace** from it;
+  - right-click an instance box: **all its ports**, also the ones the trace did not reach (filter them), each with
+    ◂ / ▸: "sdm drives pin sdm of this instance; now trace its other pins";
+  - a truncated trace marks the pins where it stopped with an orange **+** (on the side it stopped): click it to
+    continue that path to its end. The header counts the stops and the pins traced on from.
 - **Table**: one row per connection: *Source*, *Target*, *Kind* (and mapping), *Hops*, *Skipped (pass-through)*. Click a source or target to select that endpoint. Groups of endpoints and notes follow the table.
 
 A **hop** is one connection step: a port binding, an assign, or a pass through logic.

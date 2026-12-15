@@ -1,5 +1,5 @@
 // Pure, testable GUI logic: no React, no network.
-import type { Finding, HierarchyRow, SchEdge, SchGraph, TraceResult } from "./types";
+import type { Finding, HierarchyRow, SchEdge, SchGraph, TraceFrontier, TraceResult } from "./types";
 import { anyMatcher } from "./pattern";
 
 export const BOUNDARY = "<boundary>";
@@ -97,17 +97,28 @@ export function rowToTree(r: HierarchyRow): TreeNode {
 }
 
 /** Case-insensitive filter that keeps ancestors of every match. Unloaded subtrees are kept. */
-export function filterTree(node: TreeNode, q: string): TreeNode | null {
-  if (!q.trim()) return node;
+/** The tree cut down to the nodes matching ``q`` and the path to them. A matching node keeps only its matching
+ * descendants (its whole subtree, opened, was 125k rows on a big design and froze the app); at most ``limit`` matches
+ * (``truncated`` tells). */
+export function filterTree(node: TreeNode, q: string, limit = 2000): TreeNode | null {
+  return filterTreeInfo(node, q, limit).tree;
+}
+
+export function filterTreeInfo(node: TreeNode, q: string, limit = 2000): { tree: TreeNode | null; matches: number; truncated: boolean } {
+  if (!q.trim()) return { tree: node, matches: 0, truncated: false };
   const m = anyMatcher(q);   // plain text (substring), glob (* ** ?) or regex (re:... / /.../) on path, name or module
+  let matches = 0;
+  let truncated = false;
   const walk = (n: TreeNode): TreeNode | null => {
+    if (matches >= limit) { truncated = true; return null; }
     const self = m([n.path, n.name, n.definition]);
-    if (n.children === null) return self ? n : null;
-    const kids = n.children.map(walk).filter((c): c is TreeNode => c !== null);
-    if (self || kids.length) return { ...n, children: self ? n.children : kids };
+    if (self) matches++;
+    if (n.children === null) return self ? n : null;   // not loaded yet: kept as it is (lazy browsing)
+    const kids = (n.children ?? []).map(walk).filter((c): c is TreeNode => c !== null);
+    if (self || kids.length) return { ...n, children: kids };
     return null;
   };
-  return walk(node);
+  return { tree: walk(node), matches, truncated };
 }
 
 export function edgeIssueColor(e: SchEdge): string {
@@ -132,4 +143,29 @@ export function sortFindings(findings: Finding[]): Finding[] {
   return [...findings].sort((a, b) =>
     SEV_RANK[b.severity] - SEV_RANK[a.severity] || a.check_id.localeCompare(b.check_id)
     || (a.instance_path ?? "").localeCompare(b.instance_path ?? ""));
+}
+
+
+/** Add a trace made from one of its pins (``from``, traced ``direction``) to a trace on screen, Verdi-like: nodes and
+ * edges once each. Stop marks ("+") the new trace went past are dropped; where it stopped itself is added. */
+export function mergeTrace(cur: TraceResult, add: TraceResult, from: string, direction: string): TraceResult {
+  const nodes = new Map(cur.nodes.map((n) => [n.path, n]));
+  for (const n of add.nodes) if (!nodes.has(n.path)) nodes.set(n.path, n);
+  const ek = (e: TraceResult["edges"][number]) => `${e.source}>${e.target}|${e.kind}|${e.via.join(",")}|${e.target_lsb ?? ""}`;
+  const edges = new Map(cur.edges.map((e) => [ek(e), e]));
+  for (const e of add.edges) if (!edges.has(ek(e))) edges.set(ek(e), e);
+  const fk = (f: TraceFrontier) => `${f.path}|${f.direction}`;
+  const stillCut = new Set((add.frontier ?? []).map(fk));
+  const reached = new Set(add.nodes.map((n) => n.path));
+  const went = (f: TraceFrontier) => (direction === "both" || f.direction === direction)   // the new trace went on from f
+    && (f.path === from || reached.has(f.path)) && !stillCut.has(fk(f));
+  const frontier = new Map<string, TraceFrontier>();
+  for (const f of cur.frontier ?? []) if (!went(f)) frontier.set(fk(f), f);
+  for (const f of add.frontier ?? []) frontier.set(fk(f), f);
+  const fr = [...frontier.values()];
+  return {
+    ...cur, nodes: [...nodes.values()], edges: [...edges.values()], frontier: fr, truncated: fr.length > 0,
+    notes: [...new Set([...cur.notes, ...add.notes])],
+    expanded: [...(cur.expanded ?? []), { path: from, direction }],
+  };
 }

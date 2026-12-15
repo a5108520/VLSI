@@ -358,3 +358,29 @@ def test_older_snapshots_are_stored_compressed_and_read_back_identical(legacy_en
     with SnapshotStore(db) as st:
         assert st.discard([base]) == [base]
         assert not st.exists(base) and base not in st.archived_bytes()
+
+
+def test_the_server_keeps_at_most_two_designs_in_memory(env, monkeypatch):
+    """A big design's model takes GBs: viewing old snapshots one after another must not keep them all loaded."""
+    from socrtl.services.query_service import QueryService
+
+    db, c = env
+    base = kinds(c)[0][0]
+    pid = _apply(c)
+    s2 = c.post("/api/recompile", json={"checkpoint": True}).json()["snapshot_id"]
+    _revert(c, pid)
+    from pathlib import Path
+
+    with SnapshotStore(db) as st:                                     # a third design: a comment in one file
+        rtl = sorted(Path(st.load_head(base).project.root_dir).rglob("*.sv"))[0]
+    rtl.write_text(rtl.read_text("utf-8") + "\n// another build\n", "utf-8")
+    s3 = c.post("/api/recompile", json={"checkpoint": True}).json()["snapshot_id"]
+    ids = [base, s2, s3]
+    assert len(set(ids)) == 3, ids
+    loads: list[str] = []
+    real = QueryService.from_store.__func__
+    monkeypatch.setattr(QueryService, "from_store", classmethod(lambda cls, st, sid=None: (loads.append(sid), real(cls, st, sid))[1]))
+    for sid in (base, s2, s2, base, s3, base, s2):
+        assert c.get("/api/summary", params={"snapshot": sid}).json()["snapshot_id"] == sid
+    # base, s2 loaded; s2 and base cached; s3 evicts s2 (least recently used); base cached; s2 again
+    assert loads == [base, s2, s3, s2]

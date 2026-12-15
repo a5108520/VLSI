@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 import urllib.request
 import webbrowser
@@ -412,7 +413,7 @@ def compat_candidates(db: Path) -> dict[str, Any] | None:
         sid = st.latest_snapshot_id()
         if sid is None:
             return None
-        m = st.load(sid)
+        m = SimpleNamespace(**st.load_tables(sid, ("diagnostics", "regions", "files")))   # not the whole design
     hints = [d for d in m.diagnostics if d.code == "ghdl-rewrite-hint"]
     if not hints:
         return None
@@ -613,7 +614,7 @@ def blackbox_candidates(db: Path) -> dict[str, Any] | None:
         sid = st.latest_snapshot_id()
         if sid is None:
             return None
-        m = st.load(sid)
+        m = SimpleNamespace(**st.load_tables(sid, ("diagnostics", "regions", "files")))   # not the whole design
     errors = [d for d in m.diagnostics if d.severity in (Severity.ERROR, Severity.FATAL)]
     others = [d for d in errors if "UnknownModule" not in d.code]
     errors = [d for d in errors if "UnknownModule" in d.code]

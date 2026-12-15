@@ -28,7 +28,7 @@ import { resetCompletions } from "./editorIntel";
 import { Schematic } from "./components/Schematic";
 import { ContextMenu, EditPanel, SelectionBar, edgeMenu, fanOutSpec, findPin, groupSpec, moveIntoSpec, moveOutSpec, multiPinMenu, nodeMenu,
          paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState } from "./components/SchematicEdit";
-import { breadcrumbs, findingsFor, parentPath, scopeFor, totalIssues } from "./model";
+import { breadcrumbs, findingsFor, mergeTrace, parentPath, scopeFor, totalIssues } from "./model";
 import type { DrawnWire, Finding, SchEdge, SchGraph, Selection, SourceRef, Summary, TraceResult } from "./types";
 import logoUrl from "./assets/logo.svg";
 
@@ -332,6 +332,25 @@ export default function App() {
       .catch((e) => { setTrace(null); setTraceError(e.message); openTrace(); logOut(`Trace failed: ${e.message}`); });
   }, [openTrace, logOut]);
 
+  // trace on from a pin of the trace schematic (Verdi-like): added to the trace on screen, same mode
+  const [traceBusy, setTraceBusy] = useState<string | null>(null);
+  const traceActions = useMemo(() => ({
+    expand: (pin: string, direction: "loads" | "drivers", full: boolean) => {
+      if (!trace) return;
+      setTraceBusy(pin);
+      api.trace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved", full ? 64 : 10, full ? 2000 : 500)
+        .then((t) => {
+          setTrace((cur) => (cur ? mergeTrace(cur, t, pin, direction) : t));
+          logOut(`Trace ${direction} of ${pin}${full ? " to the end" : ""}: +${t.nodes.length - 1} pins${t.truncated ? " (stopped at the limit: + marks where)" : ""}.`);
+        })
+        .catch((e) => logOut(`Trace failed: ${e.message}`))
+        .finally(() => setTraceBusy(null));
+    },
+    fresh: (pin: string, direction: "loads" | "drivers") => {
+      if (trace) onTrace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved");
+    },
+  }), [trace, onTrace, logOut]);
+
   // RTL opened while the schematic is showing goes BESIDE it (second editor group): both stay visible
   const openRtlBeside = useCallback((s: SourceRef) => {
     const id = `rtl:${s.rel_path}`;
@@ -605,7 +624,7 @@ export default function App() {
                     actions={{ onTrace: (ep, dir) => onTrace(ep, dir, false, false), onShowInSchematic: showInSchematic, onInspect: inspect,
                                onConnect: viewingOld ? undefined : (p) => onConnect(p) }} />
       </Suspense>);
-    if (t.kind === "trace") return <div className="tab-body"><Trace trace={trace} error={traceError} onSelectEndpoint={onSelectEndpoint}
+    if (t.kind === "trace") return <div className="tab-body"><Trace trace={trace} error={traceError} onSelectEndpoint={onSelectEndpoint} actions={traceActions} busy={traceBusy}
       onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setFocus({ path: p, n: Date.now() }); setA1("schematic"); }} /></div>;
     if (t.kind === "overview") return <div className="tab-body"><OverviewView summary={summary} findings={allFindings}
         onSelectInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); }}

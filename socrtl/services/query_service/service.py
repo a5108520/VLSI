@@ -51,6 +51,7 @@ from .models import (
     PortInfo,
     QueryError,
     TraceEdge,
+    TraceFrontier,
     TraceNode,
     TraceResult,
 )
@@ -77,6 +78,12 @@ class _Step:
 
 class QueryService:
     def __init__(self, model: DesignModel) -> None:
+        from socrtl.model.gc_pause import paused
+
+        with paused():   # the indexes are millions of entries on a big design: 5x faster without the collector
+            self._index(model)
+
+    def _index(self, model: DesignModel) -> None:
         self.model = model
         m = model
         self._inst = {i.path: i for i in m.instances}
@@ -110,10 +117,16 @@ class QueryService:
         sid = snapshot_id or store.latest_snapshot_id()
         if sid is None:
             raise QueryError("the database contains no snapshots: run 'compile' first")
+        from socrtl.model.gc_pause import collect_before_load, freeze, paused
+
+        collect_before_load()
         try:
-            return cls(store.load(sid))
+            with paused():
+                q = cls(store.load(sid))
         except StoreError as exc:
             raise QueryError(str(exc)) from exc
+        freeze()   # later collections skip the loaded design (a full one scanned it all: seconds, at random moments)
+        return q
 
     @property
     def graph(self) -> Graph:
@@ -371,6 +384,7 @@ class QueryService:
         edges: dict[tuple, TraceEdge] = {}
         notes: list[str] = []
         truncated = False
+        cut: dict[tuple[str, str], None] = {}   # (endpoint id, direction) the trace stopped at, in order
 
         dirs = ("loads", "drivers") if direction == "both" else (direction,)
         for d in dirs:
@@ -378,7 +392,7 @@ class QueryService:
                 truncated |= self._trace_resolved(root, rng, d, max_nodes, nodes, edges)
             else:
                 truncated |= self._trace_bfs(root, rng, d, max_depth, max_nodes,
-                                             mode == "collapsed", nodes, edges)
+                                             mode == "collapsed", nodes, edges, cut)
         if any(e.mapping == MappingKind.UNKNOWN.value for e in edges.values()):
             notes.append("some edges have no bit mapping (operators/dynamic selects): "
                          "traced as dependencies, ranges below them are not narrowed")
@@ -387,7 +401,8 @@ class QueryService:
             root=root.path, direction=direction, mode=mode, bits=bits, max_depth=max_depth,
             max_nodes=max_nodes, truncated=truncated, nodes=tuple(nodes.values()),
             edges=tuple(edges.values()),
-            groups=group_paths(paths) if group_replicated else (), notes=tuple(notes))
+            groups=group_paths(paths) if group_replicated else (), notes=tuple(notes),
+            frontier=tuple(TraceFrontier(path=self._ep_by_id[i].path, direction=d) for i, d in cut))
 
     def _node(self, ep: Endpoint, depth: int, direction: str | None) -> TraceNode:
         return TraceNode(endpoint_id=ep.id, path=ep.path, kind=ep.kind.value,
@@ -395,8 +410,11 @@ class QueryService:
                          depth=depth, direction=direction)
 
     def _trace_bfs(self, root: Endpoint, rng, direction: str, max_depth: int, max_nodes: int,
-                   collapse: bool, nodes: dict, edges: dict) -> bool:
+                   collapse: bool, nodes: dict, edges: dict,
+                   cut: dict[tuple[str, str], None] | None = None) -> bool:
+        """Breadth-first; ``cut`` gets each node whose neighbours the depth / node limit left out."""
         truncated = False
+        cut = {} if cut is None else cut
         q: deque[tuple[str, tuple[int, int] | None, int]] = deque([(root.id, rng, 0)])
         visited: set[tuple] = {(root.id, rng)}
         while q:
@@ -406,11 +424,13 @@ class QueryService:
                 if any(s.neighbour not in nodes
                        for s in self._steps(cur, crng, direction, collapse, root=root.id)):
                     truncated = True
+                    cut[(cur, direction)] = None
                 continue
             for st in self._steps(cur, crng, direction, collapse, root=root.id):
                 if st.neighbour not in nodes:
                     if len(nodes) >= max_nodes:
                         truncated = True
+                        cut[(cur, direction)] = None
                         continue
                     nodes[st.neighbour] = self._node(self._ep_by_id[st.neighbour], depth + 1,
                                                      direction)

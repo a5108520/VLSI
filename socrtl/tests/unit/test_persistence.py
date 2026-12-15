@@ -278,3 +278,37 @@ def test_a_v6_database_without_the_compile_log_is_upgraded_in_place(tmp_path):
         assert s.connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert s.latest_snapshot_id() is None
     assert sqlite3.connect(p).execute("SELECT COUNT(*) FROM compile_log").fetchone()[0] == 0
+
+
+def test_load_head_and_load_tables_read_only_what_is_asked(compile_design, store, monkeypatch):
+    """Knowing the project folder / the build errors must not read the whole design (a minute on 125k instances)."""
+    _, out = compile_design("soc_v1")
+    sid = out.model.snapshot_id
+    head = store.load_head(sid)
+    assert head.project == out.model.project and head.compilation == out.model.compilation
+    seen: list[str] = []
+    real = store_mod._adapter
+    monkeypatch.setattr(store_mod, "_adapter", lambda cls: (seen.append(cls.__name__), real(cls))[1])
+    got = store.load_tables(sid, ("diagnostics", "files"))
+    assert got["diagnostics"] == out.model.diagnostics and got["files"] == out.model.files
+    assert set(seen) == {"Diagnostic", "SourceFile"}
+    with pytest.raises(StoreError, match="unknown snapshot"):
+        store.load_head("snap-nope")
+
+
+def test_the_collector_is_paused_while_a_design_loads_and_back_on_after(compile_design, store, monkeypatch):
+    import gc
+
+    from socrtl.model import gc_pause
+
+    _, out = compile_design("first_usecase")
+    states: list[bool] = []
+    real = store.__class__._load
+    monkeypatch.setattr(store.__class__, "_load", lambda self, sid: (states.append(gc.isenabled()), real(self, sid))[1])
+    assert gc.isenabled()
+    with gc_pause.paused():
+        with gc_pause.paused():
+            pass
+        assert not gc.isenabled()          # nested: still paused
+        store.load(out.model.snapshot_id)
+    assert states == [False] and gc.isenabled()

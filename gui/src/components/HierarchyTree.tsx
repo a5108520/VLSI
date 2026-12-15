@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { PATTERN_HELP } from "../pattern";
-import { filterTree, rowToTree, worstSeverity, type TreeNode } from "../model";
+import { filterTreeInfo, rowToTree, worstSeverity, type TreeNode } from "../model";
 import type { HierarchyRow } from "../types";
 
 interface Props {
@@ -81,7 +81,9 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
     }).catch((e) => setErr(e.message));
   }, [query, fullyLoaded]);
 
-  const shown = useMemo(() => (root ? filterTree(root, query) : null), [root, query]);
+  const q = useDeferredValue(query);   // typing stays responsive on a 125k-instance tree
+  const found = useMemo(() => (root ? filterTreeInfo(root, q) : null), [root, q]);
+  const shown = found?.tree ?? null;
 
   const row = (n: TreeNode, depth: number): React.ReactNode => {
     const isOpen = query ? true : open.has(n.path);
@@ -110,6 +112,7 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
              data-testid="tree-search" onChange={(e) => setQuery(e.target.value)} />
       <div className="tree-body">
         {err && <div className="err">{err}</div>}
+        {q && found?.truncated && <div className="muted small tree-note" data-testid="tree-truncated">first {found.matches} matches shown: type more to narrow it</div>}
         {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{query ? "no match" : loaded
           ? "No design: the last build elaborated nothing (the compile failed). See the errors in Problems / the compile log." : "loading..."}</div>}
       </div>

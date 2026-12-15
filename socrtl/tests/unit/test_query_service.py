@@ -370,3 +370,15 @@ def test_compose_mapping():
     assert compose_mapping((D, D)) == (D, None)
     assert compose_mapping((D, T)) == (T, None)
     assert compose_mapping((T, C)) == (T, "TRUNCATED+CONCATENATED")
+
+
+def test_a_truncated_trace_says_where_it_stopped_and_continuing_there_reaches_the_rest(q):
+    """The GUI marks these pins with "+": tracing on from them (to the end) gives what the limit left out."""
+    t = q.trace_connectivity(f"{SOC}.dft_en", direction="loads", max_depth=1)
+    assert [(f.path, f.direction) for f in t.frontier] == [(f"{SOC}.u_cluster.test_mode", "loads")]
+    full = q.trace_connectivity(f"{SOC}.dft_en", direction="loads", max_depth=30, max_nodes=10_000)
+    assert full.frontier == ()
+    on = q.trace_connectivity(t.frontier[0].path, direction="loads", max_depth=64, max_nodes=2000)
+    assert {n.path for n in t.nodes} | {n.path for n in on.nodes} == {n.path for n in full.nodes}
+    cut = q.trace_connectivity(f"{SOC}.dft_en", direction="loads", max_nodes=5)
+    assert cut.frontier and all(f.direction == "loads" and f.path in {n.path for n in cut.nodes} for f in cut.frontier)

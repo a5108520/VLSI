@@ -180,7 +180,13 @@ export interface TraceResult {
   edges: TraceEdge[];
   groups: { key: string; label: string; count: number; members: string[] }[];
   notes: string[];
+  /** pins where the trace stopped (depth / node limit) with more behind them: "+" on the pin continues there */
+  frontier?: TraceFrontier[];
+  /** client side: the pins traced further from the trace schematic (Verdi-like), in order */
+  expanded?: TraceFrontier[];
 }
+
+export interface TraceFrontier { path: string; direction: string }
 
 export interface Finding {
   id: string;

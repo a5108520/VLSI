@@ -65,6 +65,16 @@ class CompilationManager:
     def compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
                         force: bool = False,
                         notice: Callable[[str, dict[str, Any]], None] | None = None) -> CompilationOutcome:
+        """See :meth:`_compile_project`. The garbage collector is paused meanwhile: a compile makes millions of objects
+        and no garbage cycles worth collecting; the collector rescanning them made it about 30% slower (same peak memory)."""
+        from socrtl.model.gc_pause import paused
+
+        with paused():
+            return self._compile_project(project, progress, force, notice)
+
+    def _compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
+                         force: bool = False,
+                         notice: Callable[[str, dict[str, Any]], None] | None = None) -> CompilationOutcome:
         """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save).
         ``notice`` (optional) gets ``(kind, data)`` as soon as something needs the designer, while the compile goes on:
         ``("compat", {case_statements, suggestions})`` when the VHDL step reports case statements GHDL rejects.

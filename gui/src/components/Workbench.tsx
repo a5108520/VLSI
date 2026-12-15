@@ -1,5 +1,5 @@
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, localTime, reportUrl, type EcrRecord, type PathsResult } from "../api";
 import { refLabel } from "./Ecr";
 import { ChangeReports } from "./ReviewReport";
@@ -375,6 +375,7 @@ export function SnapshotDiffView({ snaps, current }: { snaps: { snapshot_id: str
 }
 
 // ------------------------------------------------------------------------------------------------ problems
+const PAGE = 500;
 let CHECK_HELP: Promise<Record<string, CheckHelp>> | null = null;
 function checkHelp(): Promise<Record<string, CheckHelp>> {
   CHECK_HELP ??= api.checks().then((cs) => Object.fromEntries(cs.map((c) => [c.check, c]))).catch(() => { CHECK_HELP = null; return {}; });
@@ -399,6 +400,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const [waiveNow, setWaiveNow] = useState(0);            // bumped by a row's Waive… (opens the form in the details pane)
   const [menu, setMenu] = useState<{ x: number; y: number; f: Finding } | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [limit, setLimit] = useState(PAGE);              // rows drawn: a big design has ~100k findings (one DOM row each froze the app)
   useEffect(() => { if (!menu) return; const off = () => setMenu(null); window.addEventListener("click", off); return () => window.removeEventListener("click", off); }, [menu]);
   useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(null), 6000); return () => clearTimeout(t); }, [done]);
   // why waiving is not possible right now (shown on the disabled buttons instead of hiding them)
@@ -419,15 +421,20 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
     for (const f of active) c[f.severity === "fatal" ? "error" : f.severity]++;
     return c;
   }, [active]);
-  if (!findings.length) return <div className="empty" data-testid="no-issues">No findings.</div>;
-  const fm = anyMatcher(q);
-  const rows = sortFindings(showWaived ? findings : active).filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
-    && fm([f.check_id, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
-  const groups: [string, Finding[]][] = group === "none" ? [["", rows]] : Object.entries(rows.reduce((m: Record<string, Finding[]>, f) => {
+  const sorted = useMemo(() => sortFindings(showWaived ? findings : active), [findings, active, showWaived]);
+  const qDeferred = useDeferredValue(q);                 // typing stays responsive; the list follows
+  const rows = useMemo(() => {
+    const fm = anyMatcher(qDeferred);
+    return sorted.filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
+      && fm([f.check_id, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
+  }, [sorted, sev, qDeferred]);
+  const groups = useMemo<[string, Finding[]][]>(() => group === "none" ? [["", rows]] : Object.entries(rows.reduce((m: Record<string, Finding[]>, f) => {
     const k = group === "check" ? `${f.check_id} · ${f.title}` : (f.instance_path ?? "(design)");
     (m[k] ??= []).push(f); return m;
-  }, {}));
-  const current = findings.find((f) => f.id === sel) ?? null;
+  }, {})), [rows, group]);
+  useEffect(() => setLimit(PAGE), [rows, group]);
+  const current = useMemo(() => findings.find((f) => f.id === sel) ?? null, [findings, sel]);
+  if (!findings.length) return <div className="empty" data-testid="no-issues">No findings.</div>;
   const stale = winfo?.stale.length ?? 0;
   const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
   let idx = 0;
@@ -458,7 +465,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
           {groups.map(([g, fs]) => (
             <div key={g || "all"}>
               {g && <div className="pb-group" onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>{closed[g] ? "▸" : "▾"} {g} <span className="muted">({fs.length})</span></div>}
-              {!closed[g] && fs.map((f) => {
+              {!closed[g] && fs.slice(0, Math.max(0, limit - idx)).map((f) => {
                 const i = idx++;
                 return (
                   <div key={f.id} className={`issue ${f.severity}${f.waived ? " waived" : ""}${f.id === sel ? " sel" : ""}`} data-testid={`finding-${f.check_id}-${i}`}
@@ -475,6 +482,10 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
                   </div>);
               })}
             </div>))}
+          {idx < rows.length && idx >= limit && <div className="pb-more" data-testid="pb-more">
+            {limit} of {rows.length} shown <button onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, rows.length - limit)} more</button>
+            <button onClick={() => setLimit(limit + 10 * PAGE)}>+{10 * PAGE}</button>
+            <span className="muted"> · narrow it with the filter, group by check, or use CSV / Report for all</span></div>}
           {!rows.length && <div className="empty">No finding matches the filter.</div>}
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}

@@ -108,6 +108,7 @@ table.grid td { padding: 3px 10px; border-bottom:1px solid var(--surf3); }
 table.grid tr:hover td { background:var(--surf3); cursor: pointer; }
 .issue { display: grid; grid-template-columns: 70px 70px 190px 1fr auto; gap: 10px; padding: 5px 12px; border-bottom:1px solid var(--surf3); cursor: pointer; align-items: baseline; }
 .issue:hover { background:var(--surf3); }
+.pb-more { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sev { font-weight: 700; font-size: 11px; } .sev.error { color:var(--err); } .sev.warning { color:var(--warn); } .sev.note { color:var(--note); }
 .cid { font-family: Consolas, monospace; } .ititle { font-weight: 600; } .iloc { color:var(--muted); font-family: Consolas, monospace; }
 .trace-head { padding: 8px 12px; } .groups-list { padding: 6px 12px; }

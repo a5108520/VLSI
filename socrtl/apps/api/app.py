@@ -502,7 +502,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     raise HTTPException(404, "no snapshots in the database")
                 key = (str(path), sid)
                 if key not in cache:
+                    # a design's model takes GBs: keep the two last used (latest + one being compared / viewed)
+                    while len(cache) >= 2:
+                        cache.pop(next(iter(cache)))
                     cache[key] = QueryService.from_store(store, sid)
+                else:
+                    cache[key] = cache.pop(key)   # most recently used last
                 return cache[key]
             except QueryError as exc:
                 raise HTTPException(404, str(exc)) from exc
@@ -1178,7 +1183,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 sid = store.latest_snapshot_id()
                 if sid is not None:
                     try:
-                        roots = list(project_for(store.load(sid)).ip_catalogs)
+                        roots = list(project_for(store.load_head(sid)).ip_catalogs)
                     except HTTPException:
                         roots = []
         return IPCatalog.scan(roots)
@@ -1203,14 +1208,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             sid = store.latest_snapshot_id()
             if sid is None:
                 raise HTTPException(503, "no design compiled yet")
-            return Path(project_for(store.load(sid)).root_dir)
+            return Path(project_for(store.load_head(sid)).root_dir)
 
     def ip_catalog_dirs() -> list[Path]:
         if explicit_catalogs:
             return list(explicit_catalogs)
         with SnapshotStore(db()) as store:
             sid = store.latest_snapshot_id()
-            return list(project_for(store.load(sid)).ip_catalogs) if sid is not None else []
+            return list(project_for(store.load_head(sid)).ip_catalogs) if sid is not None else []
 
     def ip_rel(root: Path, p: Path) -> str:
         try:
@@ -1416,7 +1421,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, "no snapshots in the database")
             if not store.exists(sid):
                 raise HTTPException(404, f"unknown snapshot {sid}")
-            base = store.load(sid)
+            base = svc(sid).model   # the design in memory (loading it again took a minute on a 125k-instance design)
             project = project_for(base)
             plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan(list(req.operations))
             if plan.status == "PLANNED" and req.validate_plan:
@@ -1447,7 +1452,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         with lock, SnapshotStore(db()) as store:
             if not store.exists(plan.base_snapshot):
                 raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
-            project = project_for(store.load(plan.base_snapshot))
+            project = project_for(store.load_head(plan.base_snapshot))
             try:
                 trace = TR.check(TR.settings(project), req.refs, req.reason or req.override_reason)
             except TR.TraceError as exc:
@@ -2158,7 +2163,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             sid = store.latest_snapshot_id()
             if sid is None:
                 raise HTTPException(404, "no snapshots in the database")
-            return Path(project_for(store.load(sid)).manifest_path)
+            return Path(project_for(store.load_head(sid)).manifest_path)
 
     @app.get("/api/recipes", tags=["recipes"])
     def recipes_list() -> dict[str, Any]:
@@ -2316,7 +2321,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         def plan_step(ops: list[dict[str, Any]]):
             with lock, SnapshotStore(db()) as store:
-                base = store.load(store.latest_snapshot_id())
+                base = svc(store.latest_snapshot_id()).model
                 project = project_for(base)
                 plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan([ta.validate_python(o) for o in ops])
                 if plan.status == "PLANNED":
@@ -2329,7 +2334,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             from socrtl.services import snapshot_service as SS
 
             with lock, SnapshotStore(db()) as store:
-                project = project_for(store.load(plan.base_snapshot))
+                project = project_for(store.load_head(plan.base_snapshot))
                 written = apply_change_set(plan, project.root_dir, plan_dir(plan.plan_id),
                                            trace=TR.check(TR.settings(project), *st))
                 prev = store.latest_snapshot_id()
@@ -2371,7 +2376,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             latest = store.latest_snapshot_id()
             if latest is None:
                 raise HTTPException(404, "no snapshots in the database")
-            project = project_for(store.load(latest))
+            project = project_for(store.load_head(latest))
             out = CompilationManager(store).compile_project(project)
             m = out.model
             pol = SS.after_compile(store, latest, m.snapshot_id, checkpoint=bool(b is not None and b.checkpoint))

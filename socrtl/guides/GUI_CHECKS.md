@@ -26,6 +26,8 @@ Bottom dock > **Problems (N)**, View > *Problems*, or click **Issues: N**.
 - **Grouping**: group by check, group by instance, or no grouping.
 - **show waived (N)**: lists waived findings struck through, with their reason.
 - **Report** downloads a self-contained HTML report; **CSV** one row per finding.
+- A long list (a big design can have ~100k findings) shows **500 rows at a time**: *Show 500 more* / *+5000* at the
+  end, or narrow it with the filter / grouping. Report and CSV always contain every finding.
 - A banner names stale waivers or a malformed waivers file.
 - **A build that failed** has no design checks (they need an elaborated design). Problems then lists its **compile
   errors** as `COMPILE` rows with their file and line, and clicking one opens the RTL there. **Show the errors** on the

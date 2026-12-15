@@ -362,10 +362,26 @@ class SnapshotStore:
         return self._conn.execute("SELECT 1 FROM snapshot_chunks WHERE snapshot_id = ? LIMIT 1",
                                   (snapshot_id,)).fetchone() is not None
 
-    def _load_packed(self, snapshot_id: str) -> dict[str, Any]:
+    def load_tables(self, snapshot_id: str, attrs: tuple[str, ...]) -> dict[str, tuple[Any, ...]]:
+        """Only some tables of a snapshot (``DesignModel`` field names, e.g. ``("diagnostics", "regions", "files")``):
+        what reading the build's errors needs, without the whole design (a minute and GBs on 125k instances). A snapshot
+        stored in an older form is read whole."""
+        from socrtl.model.gc_pause import paused
+
+        if not self.exists(snapshot_id):
+            raise StoreError(f"unknown snapshot: {snapshot_id}")
+        if not self.is_packed(snapshot_id):
+            m = self.load(snapshot_id)
+            return {a: getattr(m, a) for a in attrs}
+        with paused():
+            return self._load_packed(snapshot_id, set(attrs))
+
+    def _load_packed(self, snapshot_id: str, only: set[str] | None = None) -> dict[str, Any]:
         out: dict[str, Any] = {}
         with ThreadPoolExecutor(max_workers=_workers()) as pool:
             for t in TABLES:
+                if only is not None and t.attr not in only:
+                    continue
                 blobs = [r[0] for r in self._conn.execute(
                     "SELECT data FROM snapshot_chunks WHERE snapshot_id = ? AND tbl = ? ORDER BY seq", (snapshot_id, t.attr))]
                 ta = _adapter(t.cls)
@@ -552,6 +568,21 @@ class SnapshotStore:
         return [dict(zip(keys, r, strict=True)) for r in cur.fetchall()]
 
     def load(self, snapshot_id: str) -> DesignModel:
+        from socrtl.model.gc_pause import paused
+
+        with paused():   # millions of objects: the collector would rescan them while they are made (a third slower)
+            return self._load(snapshot_id)
+
+    def load_head(self, snapshot_id: str) -> SnapshotHead:
+        """Only the project and compilation records of a snapshot (what knowing the project folder needs): reading the
+        whole design for that took a minute and GBs on a 125k-instance design."""
+        row = self._conn.execute("SELECT data FROM snapshots WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+        if row is None:
+            raise StoreError(f"unknown snapshot: {snapshot_id}")
+        head = json.loads(row[0])
+        return SnapshotHead(Project.model_validate(head["project"]), Compilation.model_validate(head["compilation"]))
+
+    def _load(self, snapshot_id: str) -> DesignModel:
         row = self._conn.execute(
             "SELECT data FROM snapshots WHERE snapshot_id = ? AND sealed = 1", (snapshot_id,)
         ).fetchone()
@@ -576,6 +607,12 @@ class SnapshotStore:
             ).fetchall()
             fields[t.attr] = tuple(t.cls.model_validate_json(r[0]) for r in rows)
         return DesignModel(**fields)
+
+
+@dataclass(frozen=True)
+class SnapshotHead:
+    project: Project
+    compilation: Compilation
 
 
 _ADAPTERS: dict[type, Any] = {}

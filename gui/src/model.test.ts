@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BOUNDARY, breadcrumbs, filterTree, findingsFor, highlightFromTrace, ownerNode, parentPath,
+  BOUNDARY, breadcrumbs, filterTree, filterTreeInfo, findingsFor, mergeTrace, highlightFromTrace, ownerNode, parentPath,
   scopeFor, sortFindings, totalIssues, worstSeverity, type TreeNode,
 } from "./model";
 import type { Finding, SchGraph, TraceResult } from "./types";
@@ -119,6 +119,19 @@ describe("tree filtering", () => {
   it("matches on definition names too", () => {
     expect(filterTree(root, "def_u_noc")!.children!.map((c) => c.path)).toEqual(["soc.u_noc"]);
   });
+  it("a match does not bring its whole subtree (125k rows on a big design)", () => {
+    const f = filterTree(root, "u_gpu")!;
+    expect(f.children!.map((c) => c.path)).toEqual(["soc.u_gpu"]);
+    expect(f.children![0].children!.map((c) => c.path)).toEqual(["soc.u_gpu.u_gpc"]);   // matches too ("u_gpu" in its path)
+    expect(filterTree(root, "def_u_gpu")!.children![0].children).toEqual([]);
+  });
+  it("stops at the match limit", () => {
+    const wide = t("soc", Array.from({ length: 50 }, (_, i) => t(`soc.u_x${i}`, [])));
+    const r = filterTreeInfo(wide, "u_x", 10);
+    expect(r.matches).toBe(10);
+    expect(r.truncated).toBe(true);
+    expect(r.tree!.children!.length).toBe(10);
+  });
   it("unloaded subtrees are not dropped", () => {
     const lazy = t("soc", null);
     expect(filterTree(lazy, "soc")).toBe(lazy);
@@ -145,5 +158,33 @@ describe("issues", () => {
   it("sortFindings is severity-first and stable", () => {
     const s = sortFindings([f("B", "note", "x"), f("A", "error", "x"), f("C", "warning", "x")]);
     expect(s.map((x) => x.severity)).toEqual(["error", "warning", "note"]);
+  });
+});
+
+
+describe("tracing on from a pin (Verdi-like)", () => {
+  const node = (path: string) => ({ endpoint_id: "ep:" + path, path, kind: "port", instance_path: path.split(".").slice(0, -1).join("."), width: 1, depth: 0, direction: null });
+  const edge = (source: string, target: string) => ({ source, target, kind: "PORT_BINDING", layer: "HIERARCHICAL", mapping: "DIRECT",
+    source_lsb: 0, target_lsb: 0, width: 1, target_width: 1, hops: 1, via: [], detail: null });
+  const tr = (root: string, nodes: string[], edges: [string, string][], frontier: { path: string; direction: string }[], direction = "loads") => ({
+    root, direction, mode: "hierarchical", max_depth: 10, max_nodes: 500, truncated: frontier.length > 0,
+    nodes: nodes.map(node), edges: edges.map(([a, b]) => edge(a, b)), groups: [], notes: [], frontier });
+  it("adds the new pins and edges once and moves the stop marks", () => {
+    const cur = tr("t.a", ["t.a", "t.u.b", "t.u.c"], [["t.a", "t.u.b"], ["t.u.b", "t.u.c"]], [{ path: "t.u.c", direction: "loads" }]);
+    const add = tr("t.u.c", ["t.u.c", "t.u.v.d", "t.u.v.e"], [["t.u.c", "t.u.v.d"], ["t.u.v.d", "t.u.v.e"]], []);
+    const m = mergeTrace(cur, add, "t.u.c", "loads");
+    expect(m.root).toBe("t.a");
+    expect(m.nodes.map((n) => n.path)).toEqual(["t.a", "t.u.b", "t.u.c", "t.u.v.d", "t.u.v.e"]);
+    expect(m.edges.length).toBe(4);
+    expect(m.frontier).toEqual([]);
+    expect(m.truncated).toBe(false);
+    expect(m.expanded).toEqual([{ path: "t.u.c", direction: "loads" }]);
+  });
+  it("drivers of another pin keep the loads stop mark; new stops are added", () => {
+    const cur = tr("t.a", ["t.a", "t.u.b"], [["t.a", "t.u.b"]], [{ path: "t.u.b", direction: "loads" }]);
+    const add = tr("t.u.b", ["t.u.b", "t.x"], [["t.x", "t.u.b"]], [{ path: "t.x", direction: "drivers" }], "drivers");
+    const m = mergeTrace(cur, add, "t.u.b", "drivers");
+    expect(m.frontier).toEqual([{ path: "t.u.b", direction: "loads" }, { path: "t.x", direction: "drivers" }]);
+    expect(m.truncated).toBe(true);
   });
 });

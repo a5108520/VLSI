@@ -6,7 +6,8 @@ Everything shown comes from the compiled model, not from text matching.
 ## Hierarchy
 
 1. Click **Hierarchy** in the activity bar.
-2. Expand the elaborated instance tree, or type in its search box (plain text, glob `*` / `**`, or `re:`).
+2. Expand the elaborated instance tree, or type in its search box (plain text, glob `*` / `**`, or `re:`): it shows the
+   matches and the path to them (not their whole subtree), at most 2000 matches (type more to narrow it).
 3. Red / amber badges show instances with findings.
 4. Click an instance to select it (Properties shows it); the schematic follows.
 

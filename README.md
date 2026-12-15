@@ -642,6 +642,9 @@ module, instance or port is refused with the reason. Navigation is disabled whil
   *Table*): only the endpoints the trace reached and the connections between them, each endpoint inside the box of its instance,
   boxes nested like the hierarchy; the traced port is highlighted and the view opens on it; a partial connection is labelled with
   its bits (`[3:0]→[15:12]`). Click an endpoint for its properties; double-click it (or a box) to show that instance in the schematic.
+  **Trace on from it** (Verdi-like, added to the same trace): hover a pin for ◂ drivers / ▸ loads; right-click a pin to trace to
+  the end (no depth limit) or start a new trace there; right-click an instance box to trace any of its other ports. A truncated
+  trace marks where it stopped with **+** (`frontier` in `GET /api/trace`): click it to continue that path to its end.
 * **Pins view net names**: the net bound to a pin is written ON its wire, right next to the pin (at the driver pin, or at the load pin
   when the driver is a scope port terminal), not inside the instance box; a pin whose net has no wire in the view gets a short
   labelled stub outside the box.

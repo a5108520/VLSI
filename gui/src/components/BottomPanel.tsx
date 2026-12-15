@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { sortFindings } from "../model";
-import { TraceSchematic } from "./TraceSchematic";
+import { TraceSchematic, type TraceActions } from "./TraceSchematic";
 import type { Finding, SchEdge, TraceResult } from "../types";
 
 export function Connections({ edge, onSelectEndpoint }: { edge: SchEdge | null; onSelectEndpoint: (p: string) => void }) {
@@ -38,8 +38,9 @@ export function Issues({ findings, onOpenFinding }: { findings: Finding[]; onOpe
   );
 }
 
-export function Trace({ trace, error, onSelectEndpoint, onOpenInstance }: {
+export function Trace({ trace, error, onSelectEndpoint, onOpenInstance, actions, busy }: {
   trace: TraceResult | null; error: string | null; onSelectEndpoint: (p: string) => void; onOpenInstance?: (p: string) => void;
+  actions?: TraceActions; busy?: string | null;
 }) {
   const [view, setView] = useState<"both" | "schematic" | "table">("both");
   if (error) return <div className="err" data-testid="trace-error">{error}</div>;
@@ -48,14 +49,19 @@ export function Trace({ trace, error, onSelectEndpoint, onOpenInstance }: {
     <div data-testid="trace-result" className={`trace-result v-${view}`}>
       <div className="trace-head" data-testid="trace-head">
         <b>{trace.root}</b> · {trace.direction} · mode <b>{trace.mode}</b> · {trace.nodes.length} nodes, {trace.edges.length} edges
-        {trace.truncated && <span className="badge warning" data-testid="trace-truncated">truncated</span>}
+        {trace.truncated && <span className="badge warning" data-testid="trace-truncated"
+          title={actions ? "The depth / node limit stopped the trace: click + on a pin to continue that path to its end" : undefined}>
+          truncated{trace.frontier?.length ? ` · ${trace.frontier.length} stop(s): click + to continue` : ""}</span>}
+        {!!trace.expanded?.length && <span className="muted small" data-testid="trace-expanded"
+          title={trace.expanded.map((x) => `${x.direction} of ${x.path}`).join("\n")}> · +{trace.expanded.length} traced from pins</span>}
+        {actions && <span className="muted small"> · hover a pin: ◂ drivers ▸ loads · right-click a pin: more, an instance: trace its other pins</span>}
         <span className="seg trace-views">
           {(["both", "schematic", "table"] as const).map((v) => (
             <button key={v} data-testid={`trace-view-${v}`} className={view === v ? "on" : ""} onClick={() => setView(v)}>
               {v === "both" ? "Schematic + table" : v === "schematic" ? "Schematic" : "Table"}</button>))}
         </span>
       </div>
-      {view !== "table" && <TraceSchematic trace={trace} onSelectEndpoint={onSelectEndpoint} onOpenInstance={onOpenInstance} />}
+      {view !== "table" && <TraceSchematic trace={trace} onSelectEndpoint={onSelectEndpoint} onOpenInstance={onOpenInstance} actions={actions} busy={busy} />}
       {view !== "schematic" && <div className="trace-table">
       <table className="grid">
         <thead><tr><th>Source</th><th></th><th>Target</th><th>Kind</th><th title="Connection steps from the traced point (port bindings, assigns, logic); pass-through hierarchy levels hidden in the collapsed view are counted here">Hops</th><th>Skipped (pass-through)</th></tr></thead>

@@ -456,6 +456,23 @@ button.danger { background: #a1260d; color: #fff; border-color: #a1260d; align-s
 .tr-pin.root { background: #1769e0; color: #fff; border-color: #1769e0; font-weight: 600; box-shadow: 0 0 0 3px rgba(23,105,224,.25); }
 .react-flow__node.selected .tr-pin { outline: 2px solid var(--accent, #0e639c); outline-offset: 1px; }
 .tr-h { opacity: 0; width: 4px; height: 4px; min-width: 0; min-height: 0; border: 0; }
+/* trace on from a pin: arrows on hover, "+" where the trace stopped (always shown) */
+.tr-pin { position: relative; }
+.tr-x, .tr-more { position: absolute; top: 50%; transform: translateY(-50%); height: 16px; min-width: 16px; padding: 0 3px; font-size: 10px; line-height: 14px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--surf2, #2b2f3a); color: var(--fg, #ddd); cursor: pointer; z-index: 2; }
+.tr-x { display: none; }
+.react-flow__node:hover .tr-x { display: block; }
+.tr-x.l { left: -20px; } .tr-x.r { right: -20px; }
+.tr-more { background: #d9a43a; color: #1b1b1b; border-color: #d9a43a; font-weight: 700; }
+.tr-more.l { left: -38px; } .tr-more.r { right: -38px; }
+.react-flow__node:not(:hover) .tr-more.l { left: -20px; } .react-flow__node:not(:hover) .tr-more.r { right: -20px; }
+.tr-x:hover, .tr-more:hover { filter: brightness(1.25); }
+.tr-ports { min-width: 280px; max-width: 420px; padding: 4px; }
+.tr-ports input { width: 100%; box-sizing: border-box; margin: 2px 0 4px; }
+.tr-ports-list { max-height: 320px; overflow: auto; }
+.tr-port { display: grid; grid-template-columns: 22px 1fr auto 22px; gap: 6px; align-items: center; padding: 1px 2px; font-size: 12px; }
+.tr-port button { padding: 0 4px; font-size: 11px; }
+.tr-port-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Explorer (workspace): the project folder with each file's role in the build */
 .ws-bar { display: flex; align-items: center; padding: 4px 8px 4px 10px; gap: 6px; }
