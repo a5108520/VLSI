@@ -39,9 +39,22 @@ IDLE_S = 1800  # handed-over window: stop when no page has asked anything for th
                # seconds; a minimized window may be put to sleep by the browser, so this is generous)
 
 
+def _install_home() -> Path:
+    """A per-install application folder next to the package (``<install>/.appdata/SoCBuilder``).
+    desktop.py lives at ``<install>/socrtl/apps/desktop.py`` so ``parents[2]`` is the install root."""
+    return Path(__file__).resolve().parents[2] / ".appdata" / "SoCBuilder"
+
+
 def app_home() -> Path:
+    # Explicit override always wins.
     if os.environ.get("SOCBUILDER_APP_HOME"):
         return Path(os.environ["SOCBUILDER_APP_HOME"])
+    # Prefer a folder inside the installation (keeps last.json / recent.json / server.json /
+    # window profiles off $HOME, which may be over quota). Fall back to the per-user locations
+    # when the install folder cannot be written (shared / read-only install).
+    install_home = _install_home()
+    if _writable(install_home):
+        return install_home
     if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
         return Path(os.environ["LOCALAPPDATA"]) / "SoCBuilder"
     return Path.home() / ".cache" / "socbuilder"
