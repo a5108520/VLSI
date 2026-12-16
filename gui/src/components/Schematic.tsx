@@ -4,7 +4,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { api } from "../api";
-import { layoutDetail, layoutGraph, type Laid, type NodeData, type PinFilter } from "../layout";
+import { layoutDetail, layoutGraph, nodePasses, visiblePins, type Laid, type NodeData, type PinFilter } from "../layout";
+import { matcher, parsePinQuery } from "../pattern";
 import { highlightFromTrace, signalKey } from "../model";
 import type { DrawnWire, SchEdge, SchGraph, SchNode, TraceResult } from "../types";
 import { edgeTypes } from "./ElkEdge";
@@ -131,6 +132,36 @@ function Canvas(p: Props) {
   const hl = useMemo(() => highlightFromTrace(graph ?? { scope: "", nodes: [], edges: [], truncated: false, max_nodes: 0, notes: [] }, p.trace),
     [graph, p.trace]);
 
+  // the pin filter box as a FIND: instances that match (name / path / module, or one of their pins) are lit, the rest
+  // dimmed, and the view zooms to them; the find bar steps through them one by one
+  const q = p.pinFilter.q.trim();
+  const matches: string[] = useMemo(() => {
+    if (!laid || !q) return [];
+    const pq = parsePinQuery(q);
+    const byName = pq.structured ? null : matcher(q);
+    const instOnly = pq.structured && !!(pq.def || pq.inst) && !pq.name && !pq.words.length && !pq.dir && !pq.state && pq.width === undefined;
+    const out: string[] = [];
+    for (const n of laid.nodes) {
+      const node = (n.data as NodeData).node;
+      if (!node || node.kind !== "instance" || n.type === "portterm" || n.type === "boundary") continue;
+      const named = byName ? [node.label, node.definition, ...(node.members ?? [])].some((s) => s != null && byName(String(s)))
+        : instOnly && nodePasses(node, q);
+      if (named || (node.pins?.length ? visiblePins(node, p.pinFilter).length > 0 : false)) out.push(n.id);
+    }
+    return out;
+  }, [laid, q, p.pinFilter.unconnectedOnly]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const matchSet = useMemo(() => new Set(matches), [matches]);
+  const hlNodes = useMemo(() => (matches.length ? new Set<string>([...hl.nodes, ...matches]) : hl.nodes), [hl, matches]);
+  const [findAt, setFindAt] = useState(-1);
+  useEffect(() => setFindAt(-1), [matches]);
+  const at = findAt >= 0 && findAt < matches.length ? findAt : -1;
+  useEffect(() => {
+    if (!laid || !matches.length) return;
+    const ids = at >= 0 ? [matches[at]] : matches;
+    const t = setTimeout(() => rf.fitView({ nodes: ids.map((id) => ({ id })), padding: at >= 0 ? 0.6 : 0.15, maxZoom: 1.1, duration: 300 }), 260);
+    return () => clearTimeout(t);
+  }, [laid, matches, at, rf]);
+
   const selNodes = p.selNodes ?? NO_NODES;
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -146,7 +177,8 @@ function Canvas(p: Props) {
       const sel = p.selectedPath === n.id || selNodes.includes(n.id);
       const pos = dragPos[n.id];
       const drag = isInst(n) && !!p.onDropOnNode;
-      const cls = dropTarget === n.id ? "drop-target" : undefined;
+      const find = !matchSet.size || (n.data as NodeData).node?.kind !== "instance" ? "" : matchSet.has(n.id) ? "sch-match" : "sch-dim";
+      const cls = [dropTarget === n.id ? "drop-target" : "", find].filter(Boolean).join(" ") || undefined;
       const key = `${sel}|${pos ? `${pos.x},${pos.y}` : ""}|${drag}|${cls ?? ""}`;
       const prev = nodeCache.current.get(n.id);
       const o = prev && prev.src === n && prev.key === key ? prev.out
@@ -156,7 +188,7 @@ function Canvas(p: Props) {
     }
     nodeCache.current = next;
     return out;
-  }, [laid, p.selectedPath, selNodes, dragPos, dropTarget]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [laid, p.selectedPath, selNodes, dragPos, dropTarget, matchSet]);  // eslint-disable-line react-hooks/exhaustive-deps
   const crumbAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[data-testid^="crumb-"]') ?? null;
 
   const edges: Edge[] = useMemo(() => (laid?.edges ?? []).map((e) => {
@@ -171,14 +203,14 @@ function Canvas(p: Props) {
 
   const selPins = useMemo(() => new Set(p.selPins ?? []), [p.selPins]);
   const ctx = useMemo(() => ({
-    selectedNode: p.selectedPath, highlighted: hl.nodes, hlPins: hl.pins, onToggle: p.onToggle, onDrill: p.onDrill,
+    selectedNode: p.selectedPath, highlighted: hlNodes, hlPins: hl.pins, onToggle: p.onToggle, onDrill: p.onDrill,
     onSelectEdge: p.onSelectEdge, onSelectPin: p.onSelectPin, selectedPin: p.selectedPin, selPins,
     onPinClick: (path: string, add: boolean) => (p.onPinClick ? p.onPinClick(path, add) : p.onSelectPin(path)),
     onPinContext: (path: string, x: number, y: number) => p.onContext?.({ kind: "pin", path }, x, y),
     onEdgeContext: (edge: SchEdge, x: number, y: number) => p.onContext?.({ kind: "edge", edge }, x, y),
     onIssues: p.onIssues, onShowRtl: p.onShowRtl,
     big: (laid?.nodes.length ?? 0) > 80,
-  }), [laid, p.selectedPath, hl, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }), [laid, p.selectedPath, hl, hlNodes, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (err) return <div className="empty err" data-testid="schematic-error">{err}</div>;
   return (
@@ -230,6 +262,15 @@ function Canvas(p: Props) {
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={(n) => (n.type === "instance" || n.type === "pininstance" ? "#3b7dd8" : n.type === "portterm" || n.type === "boundary" ? "#b0894a" : "#6b7280")} nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
       </ReactFlow>
+      {q && laid && (
+        <div className="sch-findbar" data-testid="sch-findbar">
+          {matches.length ? <>
+            <b data-testid="find-count">{at >= 0 ? `${at + 1} / ${matches.length}` : matches.length}</b> matching instance{matches.length === 1 ? "" : "s"}
+            <button data-testid="find-prev" title="Previous match" onClick={() => setFindAt((i) => (i <= 0 ? matches.length - 1 : i - 1))}>◀</button>
+            <button data-testid="find-next" title="Next match" onClick={() => setFindAt((i) => (i + 1) % matches.length)}>▶</button>
+            <button data-testid="find-all" title="Zoom to all matches" onClick={() => setFindAt(-1)}>All</button>
+          </> : <span data-testid="find-none">no instance matches {q}</span>}
+        </div>)}
       {graph?.truncated && <div className="banner" data-testid="truncated-banner">{graph.notes.join(" ")}</div>}
       {p.detail && graph && graph.nodes.length > 150 && !p.pinFilter.q && !busy && (
         <div className="banner" data-testid="pins-heavy">{graph.nodes.length} instances in the pins view: use the Grouped view, a pin filter (glob / re:), or drill into one instance for a lighter canvas.</div>)}

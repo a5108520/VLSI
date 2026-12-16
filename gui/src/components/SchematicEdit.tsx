@@ -20,8 +20,10 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   useEffect(() => {
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("mousedown", down); window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+    // capture phase: the schematic canvas (React Flow / d3-zoom) stops mouse presses from bubbling, so a bubbling
+    // listener never saw a left click on the canvas and the menu stayed open; pointerdown too (cancelling it suppresses mousedown)
+    window.addEventListener("pointerdown", down, true); window.addEventListener("mousedown", down, true); window.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("mousedown", down, true); window.removeEventListener("keydown", key, true); };
   }, [onClose]);
   useEffect(() => {   // keep the menu inside the window
     const r = ref.current?.getBoundingClientRect();

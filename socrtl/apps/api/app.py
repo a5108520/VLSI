@@ -495,6 +495,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     # the latest snapshot id of each database, keyed on the file's (mtime, size): while design.db is unchanged a request
     # does not open SQLite at all (opening runs the schema setup: slow on a network share, and the GUI makes many requests)
     latest_memo: dict[str, tuple[tuple[int, int], str | None]] = {}
+    # what a running Preview & validate is doing: read by GET /api/edit/progress WITHOUT the lock
+    vprogress: dict[str, Any] = {"running": False, "started": None, "stage": "", "lines": []}
 
     def latest_sid(path: Path) -> str | None:
         import time as _time
@@ -538,6 +540,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     while len(cache) >= 2:
                         cache.pop(next(iter(cache)))
                     cache[key] = QueryService.from_store(store, sid)
+                    prune_search()
                 else:
                     cache[key] = cache.pop(key)   # most recently used last
                 return cache[key]
@@ -545,6 +548,18 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(404, str(exc)) from exc
             finally:
                 store.close()
+
+    def prune_search() -> None:
+        """Search lookup contexts only for the designs the model cache still holds: a context keeps its design alive (GBs)."""
+        try:
+            from socrtl.services import search_service as _SS
+
+            keep = {k[1] for k in cache}
+            with _SS._CTX_LOCK:
+                for s in [s for s in _SS._CTX_CACHE if s not in keep]:
+                    _SS._CTX_CACHE.pop(s, None)
+        except Exception:  # noqa: BLE001 - only memory housekeeping
+            pass
 
     def seed(model) -> None:
         """After a compile (caller holds ``lock``, the cache was just cleared): the model the compile built in memory becomes
@@ -559,6 +574,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 q = QueryService(model)
             freeze()
             cache[(str(db()), model.snapshot_id)] = q
+            prune_search()
         except Exception:  # noqa: BLE001 - only an optimisation
             cache.pop((str(db()), getattr(model, "snapshot_id", "")), None)
 
@@ -1470,15 +1486,57 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             if not store.exists(sid):
                 raise HTTPException(404, f"unknown snapshot {sid}")
             base = svc(sid).model   # the design in memory (loading it again took a minute on a 125k-instance design)
-            project = project_for(base)
-            plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan(list(req.operations))
-            if plan.status == "PLANNED" and req.validate_plan:
-                plan.validation = validate_plan(plan, base, project, accept_new_findings=req.accept_new_findings)
-                plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
-                if plan.validation.accepted_findings:
-                    plan.report["accepted_findings"] = plan.validation.accepted_findings
+            from socrtl.services.compilation_service import CompilationError, UnsupportedProjectError
+            from socrtl.services.project_service import ProjectError
+
+            # project / filelist / compile errors (e.g. an unset $VAR in a filelist of the validation copy) are the
+            # engineer's to fix: say what they are instead of a bare "Internal Server Error"
+            try:
+                project = project_for(base)
+                plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan(list(req.operations))
+                if plan.status == "PLANNED" and req.validate_plan:
+                    # validation builds a second full design: only the base one stays cached (frees GBs first)
+                    for k in [k for k in cache if k != (str(db()), sid)]:
+                        cache.pop(k, None)
+                    prune_search()
+                    from socrtl.model.gc_pause import collect_before_load
+                    collect_before_load()
+                    import time as _vt
+
+                    def _vsay(line: str) -> None:
+                        vprogress["stage"] = line
+                        vprogress["lines"] = [*vprogress["lines"][-199:], line]
+
+                    vprogress.update(running=True, started=_vt.time(), stage="starting", lines=[])
+                    try:
+                        plan.validation = validate_plan(plan, base, project, accept_new_findings=req.accept_new_findings,
+                                                        progress=_vsay)
+                    finally:
+                        vprogress.update(running=False)
+                    plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+                    if plan.validation.accepted_findings:
+                        plan.report["accepted_findings"] = plan.validation.accepted_findings
+            except HTTPException:
+                raise
+            except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
+                raise HTTPException(422, f"cannot plan / validate: {exc}") from exc
+            except Exception as exc:  # noqa: BLE001 - a bug: the message to the GUI, the traceback to the server log
+                import traceback
+
+                traceback.print_exc()
+                raise HTTPException(500, f"{type(exc).__name__}: {exc} (full traceback in the server output)") from exc
             write_change_set(plan, plan_dir(plan.plan_id))
             return plan.model_dump(mode="json")
+
+    @app.get("/api/edit/progress", tags=["edit"])
+    def edit_progress() -> dict[str, Any]:
+        """What a running Preview & validate is doing (no lock: it answers while the validation runs)."""
+        import time as _t
+
+        p = dict(vprogress)
+        p["elapsed"] = round(_t.time() - p["started"], 1) if p["started"] else None
+        p["lines"] = list(p["lines"])[-20:]
+        return p
 
     @app.get("/api/edit/plans/{plan_id}", tags=["edit"])
     def edit_plan_get(plan_id: str) -> dict[str, Any]:

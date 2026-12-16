@@ -29,7 +29,7 @@ def load_context(db: Path, snapshot: str | None, project_file: Path | None) -> t
         project = load_project(cand)
     except ProjectError as exc:
         raise ExportError(str(exc)) from exc
-    return model, build_graph(project, model, dict(os.environ))
+    return model, build_graph(project, model, _project_env(project))
 
 
 def load_baseline(db: Path, snapshot_id: str) -> DesignModel:
@@ -74,3 +74,10 @@ def find_source(graph: BuildGraph, text: str):
         if s.path.resolved.endswith(text) or s.path.logical.endswith(text) or p.stem == text:
             return s
     return None
+
+def _project_env(project) -> dict[str, str]:
+    """Environment + project.yaml env: defaults (as load_project), for re-reading the filelists."""
+    from socrtl.services.project_service.loader import manifest_env
+
+    return manifest_env(project)
+

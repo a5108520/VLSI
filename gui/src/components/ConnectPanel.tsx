@@ -90,9 +90,25 @@ export function usePlan(onApplied: () => void) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // while a preview runs: the validation stage and elapsed time (the compile of a big design takes many minutes)
+  const [validating, setValidating] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
+  useEffect(() => {
+    if (!validating) { setProgressText(null); return; }
+    let stop = false;
+    const tick = () => api.editProgress().then((p) => {
+      if (stop || !p.running) return;
+      const e = p.elapsed ?? 0;
+      const t = e >= 60 ? `${Math.floor(e / 60)} min ${Math.round(e % 60)} s` : `${Math.round(e)} s`;
+      setProgressText(`${p.stage || "validating"}  ·  ${t}`);
+    }).catch(() => { /* older server: keep the plain text */ });
+    tick();
+    const id = setInterval(tick, 2000);
+    return () => { stop = true; clearInterval(id); };
+  }, [validating]);
   const preview = (ops: Record<string, unknown>[], accept = false) => {
-    setBusy(true); setPlan(null); setErr(null); setDone(null);
-    api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    setBusy(true); setValidating(true); setPlan(null); setErr(null); setDone(null);
+    api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => { setBusy(false); setValidating(false); });
   };
   const apply = (overrideReason?: string, trace?: EcrInput) => {
     if (!plan) return;
@@ -103,7 +119,7 @@ export function usePlan(onApplied: () => void) {
       .catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const reset = () => { setPlan(null); setErr(null); setDone(null); };
-  return { plan, busy, err, done, preview, apply, reset };
+  return { plan, busy, err, done, preview, apply, reset, progressText };
 }
 
 // =====================================================================================================

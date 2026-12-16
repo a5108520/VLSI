@@ -199,6 +199,8 @@ export const api = {
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
   planOps: (operations: Record<string, unknown>[], accept_new_findings = false) =>
     post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
+  /** What a running Preview & validate is doing (answers while it runs). */
+  editProgress: () => get<{ running: boolean; started: number | null; stage: string; lines: string[]; elapsed: number | null }>("edit/progress"),
   propose: (b: { from_pin: string; to_pin: string; scope: string; net_name?: string | null; bits?: string | null;
                  new_pin?: { name?: string; width?: number } | null }) => post<DrawProposal>("connect/propose", b),
   apply: (plan_id: string, override_reason?: string, trace?: EcrInput) =>

@@ -177,3 +177,21 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         trace=dict(data.get("trace") or {}),
         compat=dict(data.get("compat") or {}),
     )
+
+def manifest_env(project) -> dict[str, str]:
+    """The variables ``load_project`` used for ``project``: the environment plus the ``env:`` defaults of its project.yaml
+    (the environment wins). For code that re-reads the filelists (the build graph): with only ``os.environ`` a ``$VAR``
+    defined under ``env:`` was reported as not set."""
+    import yaml as _yaml
+    from pathlib import Path as _Path
+
+    mp = getattr(project, "manifest_path", None)
+    declared: dict = {}
+    if mp is not None:
+        try:
+            data = _yaml.safe_load(_Path(mp).read_bytes()) or {}
+            declared = data.get("env") or {} if isinstance(data, dict) else {}
+        except (OSError, _yaml.YAMLError):
+            declared = {}
+    return project_env(declared if isinstance(declared, dict) else {}, None, str(mp))
+

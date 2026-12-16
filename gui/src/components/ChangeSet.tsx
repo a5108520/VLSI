@@ -129,7 +129,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
                     onClick={() => saveQueueAsRecipe(queue, (m) => { setErr(null); setSaved(m); }, (m) => setErr(m))}>Save as recipe…</button>
             <button className="primary" data-testid="cs-preview" disabled={!queue.length || P.busy || readOnly} onClick={() => P.preview(queue)}>Preview &amp; validate…</button>
           </div>
-          {P.busy && !P.plan && <div className="muted">planning and validating in a temporary copy…</div>}
+          {P.busy && !P.plan && <div className="muted" data-testid="cs-progress">{P.progressText ?? "planning and validating in a temporary copy…"}</div>}
           {P.err && <div className="err">{P.err}</div>}
           {P.done && <div className="xnote ok" data-testid="cs-done">{P.done}</div>}
           {saved && <div className="xnote ok" data-testid="cs-recipe-saved">{saved}</div>}

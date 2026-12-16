@@ -26,11 +26,13 @@ from .workspace import create_workspace
 
 def validate_plan(plan: TransformationPlan, base: DesignModel, project: ResolvedProject,
                   store: SnapshotStore | None = None, work_parent: Path | None = None,
-                  keep_workspace: bool = False, accept_new_findings: bool = False) -> ValidationResult:
+                  keep_workspace: bool = False, accept_new_findings: bool = False,
+                  progress=None) -> ValidationResult:
     """``accept_new_findings``: the engineer explicitly accepts new error findings (e.g. a net left floating on purpose);
     they are reported in ``accepted_findings`` instead of failing the diagnostics stage. Every other stage still applies."""
     res = ValidationResult(passed=False)
     stages = res.stages
+    say = progress or (lambda _m: None)   # one line per stage (the Change set panel shows it while this runs)
 
     def stage(name: str, ok: bool, detail: str = "") -> bool:
         stages.append(Stage(name=name, status="PASS" if ok else "FAIL", detail=detail))
@@ -72,6 +74,7 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
 
     # 2. temporary workspace ---------------------------------------------------------------------
     added = tuple(f for e in plan.expectations if e["kind"] == "sources_changed" for f in e.get("added", []))
+    say("preparing the temporary copy (unchanged files are hard-linked) ...")
     try:
         ws = create_workspace(project, base, new, work_parent, also_copy=added)
     except Exception as exc:  # noqa: BLE001 - e.g. the edited project.yaml names a missing file: a FAILED stage, not a crash
@@ -85,7 +88,8 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
         # a throwaway store: the workspace's paths must never leak into the user's database
         # (the id is path independent, so recompiling the real tree later yields the same id)
         scratch = store if store is not None else SnapshotStore(":memory:")
-        outcome = CompilationManager(scratch).compile_project(ws.project)
+        say("compiling the edited copy ...")
+        outcome = CompilationManager(scratch).compile_project(ws.project, progress=say)
         b = outcome.model
         res.result_snapshot = b.snapshot_id
         by_stage = {"parse": [], "elaborate": []}
@@ -109,6 +113,7 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
         stage("semantic", not res.semantic_failures, "; ".join(res.semantic_failures[:3]))
 
         # 5. nothing else changed ---------------------------------------------------------
+        say("comparing with the current design ...")
         diff = diff_snapshots(base, b)
         res.unexpected_changes = unexpected_changes(plan.expectations, base, b, diff, plan.files_affected)
         stage("unexpected_changes", not res.unexpected_changes, "; ".join(res.unexpected_changes[:3]))

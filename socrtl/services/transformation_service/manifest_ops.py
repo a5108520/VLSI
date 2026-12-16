@@ -35,7 +35,7 @@ def plan_extract_filelist(ctx: PlanContext, op: ExtractFilelist) -> None:
     project = ctx.project
     ctx.check("project-known", "the project is known (its filelists are needed)", project is not None,
               "pass the project (--project): the filelists are not part of the snapshot")
-    graph: BuildGraph = build_graph(project, ctx.model, dict(os.environ))  # type: ignore[arg-type]
+    graph: BuildGraph = build_graph(project, ctx.model, _project_env(project))  # type: ignore[arg-type]
     root = Path(graph.root_dir)
     ctx.check("has-sources", "at least one source is named", bool(op.sources), "nothing to move")
 
@@ -158,7 +158,7 @@ def register_source(ctx: PlanContext, rel_new: str, near_rel: str, reason: str) 
     project = ctx.project
     ctx.check("project-known", "the project is known (the new file must be registered)", project is not None,
               "pass the project (--project): the new file must be registered in the build")
-    graph = build_graph(project, ctx.model, dict(os.environ))  # type: ignore[arg-type]
+    graph = build_graph(project, ctx.model, _project_env(project))  # type: ignore[arg-type]
     root = Path(graph.root_dir)
     near_abs = (root / near_rel).resolve().as_posix()
     for m in graph.manifests:
@@ -206,3 +206,10 @@ def register_source(ctx: PlanContext, rel_new: str, near_rel: str, reason: str) 
         raise Reject(f"{near_rel} is not listed in a project .f and project.yaml cannot take the new file ({exc})") from None
     ctx.add_edit(mrel, a, b, t, reason)
     return mrel
+
+def _project_env(project) -> dict[str, str]:
+    """Environment + project.yaml env: defaults (as load_project), for re-reading the filelists."""
+    from socrtl.services.project_service.loader import manifest_env
+
+    return manifest_env(project)
+
