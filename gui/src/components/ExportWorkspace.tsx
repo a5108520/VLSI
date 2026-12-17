@@ -42,8 +42,8 @@ function Tree({ paths }: { paths: string[] }) {
   return <div className="xtree" data-testid="xw-tree">{draw(root, 0)}</div>;
 }
 
-export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }: {
-  onClose: () => void; initialRoot: string | null; defaultSnapshot: string; focus?: number;
+export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, scope, schematic }: {
+  onClose: () => void; initialRoot: string | null; defaultSnapshot: string; scope?: string | null; schematic?: import("./Schematic").DossierSchematic | null; focus?: number;
 }) {
   // ---------------------------------------------------------------- shared
   const [snaps, setSnaps] = useState<Snap[]>([]);
@@ -331,7 +331,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus }
             {fl?.plan.blockers?.length ? <span className="err"> {fl.plan.blockers[0]}</span> : null}</div>
           <div className="xfoot"><span className="muted">ⓘ Defines, include folders and compile order are kept as in the project.</span>
             <button data-testid="x2-explain" disabled={flPending} onClick={explain} title="Click a file in the table, then this">Why is this file needed?…</button>
-            <button className="primary" data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist", text: fl?.text ?? "" })}>Show filelist…</button></div>
+                    <button data-testid="x2-dossier" title="One self-contained HTML with the structure (schematic), hierarchy, parameters, interfaces, errors/findings, filelist and the change record" onClick={() => { setBusy("dossier"); api.dossier({ snapshot: common.snapshot, scope: (roots[0] ?? scope ?? undefined), scope_kind: "real", schematic: (schematic && (!scope || schematic.scope === (roots[0] ?? scope)) ? schematic : undefined), include_filelist: true, include_changes: true }).then((r) => { const blob = new Blob([r.html], { type: "text/html" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "design-dossier.html"; document.body.appendChild(a); a.click(); a.remove(); setBusy(null); }).catch((e) => { setE2(errText(e)); setBusy(null); }); }}>Design dossier (HTML)…</button>
+        <button className="primary" data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist", text: fl?.text ?? "" })}>Show filelist…</button></div>
         </section>
 
         {/* ============================================================ 3 */}

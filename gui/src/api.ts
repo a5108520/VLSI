@@ -197,6 +197,7 @@ export const api = {
   ipNew: (body: IpNewBody) => post<IpNewInfo & { dest: string; catalog: string; registered: boolean }>("ip/new", body),
   candidates: (port: string, q?: string) => get<CandidateList>("candidates", { port, limit: 15, q }),
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
+  dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number }>("export/dossier", body),
   planOps: (operations: Record<string, unknown>[], accept_new_findings = false) =>
     post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
   /** What a running Preview & validate is doing (answers while it runs). */

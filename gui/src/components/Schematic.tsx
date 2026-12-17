@@ -22,6 +22,7 @@ interface Props {
   onToggle: (id: string) => void;
   onDrill: (id: string) => void;
   onGraph: (g: SchGraph) => void;
+  onLaid?: (d: DossierSchematic) => void;   // the laid-out schematic, for the design dossier export
   detail: boolean;
   pinFilter: PinFilter;
   selectedPin: string | null;
@@ -66,6 +67,28 @@ async function loadScope(scope: string, expanded: string[], inner: Record<string
   return { ...g, nodes };
 }
 
+export interface DossierSchematic {
+  scope: string;
+  nodes: { id: string; label: string; kind: string; definition: string | null; x: number; y: number; w: number; h: number }[];
+  edges: { points: { x: number; y: number }[]; label: string }[];
+  width: number;
+  height: number;
+}
+
+/** Map a completed layout to the small, stable payload the dossier endpoint renders as SVG. */
+function toDossier(l: Laid, scope: string): DossierSchematic {
+  const nodes = l.nodes.map((n) => {
+    const nd = (n.data as NodeData).node;
+    return { id: n.id, label: nd?.label ?? n.id, kind: nd?.kind ?? "instance", definition: nd?.definition ?? null,
+             x: n.position?.x ?? 0, y: n.position?.y ?? 0, w: Number(n.width ?? 120), h: Number(n.height ?? 44) };
+  });
+  const edges = l.edges.map((e) => {
+    const pts = ((e.data as { points?: { x: number; y: number }[] })?.points ?? []).map((q) => ({ x: q.x, y: q.y }));
+    return { points: pts, label: typeof e.label === "string" ? e.label : "" };
+  });
+  return { scope, nodes, edges, width: l.width, height: l.height };
+}
+
 function Canvas(p: Props) {
   const [laid, setLaid] = useState<Laid | null>(null);
   const [graph, setGraph] = useState<SchGraph | null>(null);
@@ -86,6 +109,7 @@ function Canvas(p: Props) {
         const l = await cachedLayout(lkey, () => (p.detail ? layoutDetail(g, p.pinFilter) : layoutGraph(g, inner)));
         if (cancel) return;
         setGraph(g); setLaid(l); setRev((r) => r + 1); setErr(null); p.onGraph(g);
+        try { p.onLaid?.(toDossier(l, p.scope)); } catch { /* best effort */ }
       } catch (e) {
         if (!cancel) setErr((e as Error).message);
       } finally {

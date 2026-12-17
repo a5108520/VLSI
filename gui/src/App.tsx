@@ -102,6 +102,7 @@ export default function App() {
   const [traceError, setTraceError] = useState<string | null>(null);
   const [edge, setEdge] = useState<SchEdge | null>(null);
   const [graph, setGraph] = useState<SchGraph | null>(null);
+  const dossierSch = useRef<import("./components/Schematic").DossierSchematic | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [connectPort, setConnectPort] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
@@ -827,7 +828,7 @@ export default function App() {
                              selPins={selPins} selNodes={selNodes} onPinClick={onPinClick} onNodeSelect={onNodeSelect} onContext={onContext}
                              onDropOnNode={viewingOld ? undefined : onDropOnNode} onDropOnCrumb={onDropOnCrumb}
                              selectedEdgeId={edge?.id ?? null} onSelectInstance={(p) => setSelection({ type: "instance", path: p })}
-                             onSelectEdge={onSelectEdge} onToggle={onToggle} onDrill={onDrill} onGraph={setGraph}
+                             onSelectEdge={onSelectEdge} onToggle={onToggle} onDrill={onDrill} onGraph={setGraph} onLaid={(d) => { dossierSch.current = d; }}
                              detail={detail} pinFilter={{ q: pinQLive, unconnectedOnly }} selectedPin={selectedPin}
                              onSelectPin={onSelectPin} onDraw={onDraw} onIssues={onIssues} focus={focus}
                              onShowRtl={(p) => { setSelection({ type: "endpoint", path: p }); onOpenSource(p); }} />
@@ -911,7 +912,7 @@ export default function App() {
       {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
-      {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} />}
+      {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current} />}
     </div>
   );
 }

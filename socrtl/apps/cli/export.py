@@ -321,3 +321,47 @@ def build_graph_cmd(as_json: Annotated[bool, typer.Option("--json")] = False,
         typer.echo(f"  define {k}" + (f"={v}" if v is not None else ""))
     for d in graph.unresolved:
         typer.echo(f"  UNRESOLVED {d}")
+
+@export_app.command("dossier")
+def dossier(
+    out: Annotated[Path, typer.Argument(help="Write the self-contained HTML dossier here.")],
+    select: SelOpt = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+    filelist: Annotated[bool, typer.Option("--filelist/--no-filelist", help="Include the scope's filelist.")] = True,
+    changes: Annotated[bool, typer.Option("--changes/--no-changes", help="Include the change / review record.")] = True,
+) -> None:
+    """A nicely styled, self-contained HTML with the (scoped) design: hierarchy, parameters, interfaces, errors and
+    findings, the filelist and the change record. Headless, so it has no schematic - open the scope in the GUI and use
+    Export there for the diagram."""
+    import socrtl
+    from socrtl.services.export_service.dossier import render_dossier
+
+    model, graph = _ctx(db, snapshot, project)
+    scope = (select or [None])[0]
+    fl = None
+    if filelist and scope:
+        try:
+            sel = selection_from(model, [scope])
+            req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id,
+                                  closure_mode=ClosureMode("REACHABLE"), output_format="flat", path_style="relative",
+                                  top_strategy="EXISTING_COMMON_PARENT")
+            _p, fl, _c = filelist_text(model, graph, sel, req, return_closure=True)
+        except Exception as exc:  # noqa: BLE001
+            fl = f"(filelist not available for this scope: {exc})"
+    review = None
+    if changes:
+        try:
+            from socrtl.services import review_service as RV
+
+            rv = RV.collect(Path(model.project.root_dir), _db(db), None, structure=False)
+            review = RV.as_dict(rv, None)
+        except Exception:  # noqa: BLE001
+            review = None
+    html = render_dossier(model, scope=scope, schematic=None, filelist_text=fl, review=review,
+                          tool_version=socrtl.__version__)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    typer.echo(f"wrote {len(html)} bytes to {out}" + (" (no schematic: export from the GUI for the diagram)" if not scope else ""))
+

@@ -66,6 +66,17 @@ class ExportBody(BaseModel):
     overwrite_policy: str = "FAIL"
     snapshot: str | None = None
 
+class DossierBody(BaseModel):
+    snapshot: str | None = None
+    scope: str | None = None               # None = the whole design; else the selected instance / wrapper path
+    scope_kind: str = "real"               # real | virtual (a wrapper / virtual-system structure)
+    schematic: dict[str, Any] | None = None  # the laid-out schematic the GUI is showing (nodes/edges/size)
+    include_filelist: bool = True
+    include_changes: bool = True
+    since: str | None = None               # change record since this snapshot (default: the baseline)
+    output_path: str | None = None         # when given, the HTML is also written there
+
+
 class FilelistBody(BaseModel):
     top_strategy: str | None = None
     include_binds: bool = False
@@ -2615,6 +2626,46 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     for c in [*closure.sources, *closure.headers] if c.source_id in by]
             return {"plan": plan.model_dump(mode="json"), "text": text, "rows": rows, "unresolved": [u.model_dump(mode="json") for u in closure.unresolved],
                     "notes": closure.notes, "unit_paths": unit_path}
+
+    @app.post("/api/export/dossier", tags=["export"])
+    def export_dossier(b: DossierBody) -> dict[str, Any]:
+        """One self-contained HTML with as much of the (scoped) design as is available: structure (the schematic the GUI
+        supplies), hierarchy, parameters, interfaces, errors/findings, the filelist and the change/review record."""
+        from socrtl.services.export_service.dossier import render_dossier
+
+        with lock:
+            model, graph = export_ctx(b.snapshot)
+            filelist = None
+            if b.include_filelist and b.scope:
+                try:
+                    sel = selection_from(model, [b.scope])
+                    req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id,
+                                          closure_mode=ClosureMode("REACHABLE"), output_format="flat", path_style="relative",
+                                          top_strategy="EXISTING_COMMON_PARENT")
+                    _p, filelist, _c = filelist_text(model, graph, sel, req, return_closure=True)
+                except Exception as exc:  # noqa: BLE001 - a scope without a clean filelist still gets the rest
+                    filelist = f"(filelist not available for this scope: {exc})"
+            review = None
+            if b.include_changes:
+                try:
+                    from socrtl.services import review_service as RV
+
+                    rv = RV.collect(Path(model.project.root_dir), db(), changes_root(), since=b.since, structure=False)
+                    review = RV.as_dict(rv, None)
+                except Exception:  # noqa: BLE001 - the dossier still renders without the change record
+                    review = None
+            html = render_dossier(model, scope=b.scope, scope_kind=b.scope_kind, schematic=b.schematic,
+                                  filelist_text=filelist, review=review, tool_version=socrtl.__version__)
+            written = None
+            if b.output_path:
+                try:
+                    outp = Path(b.output_path)
+                    outp.parent.mkdir(parents=True, exist_ok=True)
+                    outp.write_text(html, encoding="utf-8")
+                    written = str(outp)
+                except OSError as exc:
+                    raise HTTPException(422, f"cannot write {b.output_path}: {exc}") from exc
+            return {"html": html, "written": written, "scope": b.scope or model.project.top, "bytes": len(html)}
 
     @app.get("/api/selection_sets", tags=["export"])
     def selection_sets() -> list[dict[str, Any]]:
