@@ -983,6 +983,20 @@ class SlangFrontend(HdlFrontend):
             return RawExpr(kind=ExprKind.CONSTANT, width=width, signed=signed, const=str(c))
         K = ExprKind
         if k in ("NamedValueExpression", "HierarchicalValueExpression"):
+            # a reference to a PARAMETER / localparam / genvar / enum value / specparam is a
+            # compile-time constant, not a signal: fold it to CONSTANT so `assign net = PARAM`
+            # drives the net (otherwise it looked undriven -> false CONN003). Nets, variables and
+            # ports stay ENDPOINT_REFERENCE. (Same signal classification as _named_values, l.773.)
+            sym = getattr(e, "symbol", None)
+            if (sym is not None and self._ctx is not None
+                    and getattr(sym, "kind", None) not in (ast.SymbolKind.Net, ast.SymbolKind.Variable,
+                                                           ast.SymbolKind.Port, ast.SymbolKind.InterfacePort)):
+                try:
+                    v = e.eval(self._ctx)
+                    if v and str(v) != "<unset>":
+                        return RawExpr(kind=K.CONSTANT, width=width, signed=signed, const=str(v))
+                except Exception:  # noqa: BLE001 - not foldable: keep it as a reference
+                    pass
             return RawExpr(kind=K.ENDPOINT_REFERENCE, width=width, signed=signed,
                            endpoint=e.symbol.hierarchicalPath)
         if k == "ConversionExpression":
