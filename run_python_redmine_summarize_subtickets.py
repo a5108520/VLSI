@@ -8041,6 +8041,7 @@ DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket:
 DS3_NOTE_MAX = 200                           # rows of the table of one journal note (the rest: "N more" + the link to the change page)
 DS3_POSTED_MAX = 5000                        # keys kept per ticket in "posted"
 DS3_SPEC_STATS = {}      # object id -> the numbers of a specification for its line in the Summary (filled by ds3_write_changes_page)
+DS3_PAGE_OF = {}      # object id -> its change page 3DS_Changes_<html file name>.html (one page per specification), filled by process_3ds_sheets
 DS3_GROUP = {}      # 3DS sheet -> [(entry, object id, heading, html file, ticket)] (filled by process_3ds_sheets)
 DS3_SPEC_TK = {}                             # specification heading -> its ticket (column Ticket of the 3DS sheet), shown on the change page and the content page
 
@@ -8097,7 +8098,7 @@ def _ds3_spec_notes(spec_tk):
         parts = []
         for oid, heading, es in specs_:
             cnt = {k: sum(1 for e in es if e.get('k') == k) for k in ('Added', 'Updated', 'Moved', 'Removed')}
-            url = f'{dash}/{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}' if dash else ''
+            url = f'{dash}/{outdir}/{DS3_PAGE_OF.get(oid, DS3_PAGE)}' if dash else ''
             head = (f'h3. 3DS changes of {heading} ({stamp})\n\n*{len(es)} change{"s" if len(es) != 1 else ""}*: '
                     + ', '.join(f'{v} {k.lower()}' for k, v in cnt.items() if v)
                     + (f' - "see them on the change page":{url} ' if url else '') + f' (3DS object {oid})')
@@ -8247,7 +8248,7 @@ def ds3_write_changes_page(entries, specs, stats):
             ds3_hist = json.load(fh) or {}
     except (OSError, ValueError):
         pass
-    ds3_hist[today.isoformat()] = {s: [p[0], p[1], p[2], len(p[3]), p[4]] for s, p in day.items()}
+    ds3_hist.setdefault(today.isoformat(), {}).update({s: [p[0], p[1], p[2], len(p[3]), p[4]] for s, p in day.items()})
     for d0 in sorted(ds3_hist)[:-400]:
         del ds3_hist[d0]
     try:
@@ -8256,7 +8257,8 @@ def ds3_write_changes_page(entries, specs, stats):
         os.replace(DS3_HIST_FILE + '.tmp', DS3_HIST_FILE)
     except OSError as e:
         print(f'--> WARNING: cannot save {DS3_HIST_FILE} ({e}): the trend of the 3DS page is not kept')
-    hist_js = [{'d': d0, 's': ds3_hist[d0]} for d0 in sorted(ds3_hist)]
+    _hs = {v[0] for v in specs.values()}
+    hist_js = [{'d': d0, 's': {k_: v_ for k_, v_ in ds3_hist[d0].items() if k_ in _hs}} for d0 in sorted(ds3_hist)]
     n_chap = sum(1 for it in ITEMS if it['ik'] == 'chap')
     n_pend = sum(p[2] for p in day.values())                    # changes of requirements in no ticket note (= the orange dots, the "not noted" of the navy card)
     cards = ('<div class="cards"><div title="requirements, comments and chapters with at least one change">Items changed<b>%d</b><small>%s</small></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
@@ -8275,7 +8277,7 @@ def ds3_write_changes_page(entries, specs, stats):
                           '<div>Comments<b>%d</b></div><div>Chapters<b>%d</b></div><div title="items with no recorded change">Unchanged<b class="good">%d</b></div>' % (
                               len(n_live), ty_n['req'], ty_n['cmt'], ty_n['chap'], sum(1 for it in ITEMS if not it['ch'])), 1)
     # the numbers of each specification for its line in the Summary (progress = requirements / comments whose tickets are all closed)
-    DS3_SPEC_STATS.clear()
+    # (DS3_SPEC_STATS is cleared by the caller: the page writer runs once per specification)
     for n, it in enumerate(ITEMS):
         s = DS3_SPEC_STATS.setdefault(it['oid'], {'items': 0, 'req': 0, 'cmt': 0, 'chap': 0, 'chg_items': 0, 'chg': 0, 'chg7': 0, 'with_tk': 0, 'done': 0, 'no_tk': 0, 'pend': 0, 'tk': {}})
         gone = bool(it['ch']) and it['ch'][0]['k'] == 'Removed'
@@ -8809,7 +8811,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
       .replace('__ST__', json.dumps(st_of, ensure_ascii=False).replace('</', '<\\/')) \
       .replace('__HIST__', json.dumps(hist_js, ensure_ascii=False).replace('</', '<\\/')) \
       .replace('__ITEMS__', json.dumps(ITEMS, ensure_ascii=False).replace('</', '<\\/'))      # last: the 3DS texts in it are not searched for the other place holders
-    page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>3DS changes</title>'
+    page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>3DS changes - ' + html_escape(', '.join(v[0] for v in specs.values())) + '</title>'
             '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
             '<link rel="stylesheet" href="https://cdn.datatables.net/1.11.5/css/jquery.dataTables.min.css">'
             '<link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.2.2/css/buttons.dataTables.min.css">'
@@ -8822,7 +8824,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<style>' + css + '</style></head><body><div class="wrap"><div class="top-nav"><a id="backButton" href="../Summary.html">&larr; Back to dashboard</a>'
             '<span><input id="f" placeholder="Search all columns (title, name, who, what ...)" style="padding:9px 14px;width:340px;border:1.5px solid #e2e8f0;border-radius:10px"> '
             '<button type="button" id="fclr">Clear all filters</button></span></div>'
-            '<div class="header-card"><h1>3DS requirement changes</h1><div class="meta">Generated ' + datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) +
+            '<div class="header-card"><h1>3DS requirement changes - ' + html_escape(', '.join(v[0] for v in specs.values())) + '</h1><div class="meta">Generated ' + datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) +
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
             'Revision / Maturity / Who come from the 3DS answer when it gives them). ONE row per 3DS item of the specifications (its last change; UNCHANGED = no change recorded since the first run); click a row for its full change history and its Redmine tickets '
             '(one ticket per ECR#: create / link one more, add the changes as a note). An item whose id changed but whose name or title stayed keeps its history and tickets; '
@@ -8850,10 +8852,11 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<script>' + js + '</script>' + ds3_panel(st_of) + '</body></html>')
     os.makedirs(STAGE, exist_ok=True)
     page = with_theme(page)
-    with open(os.path.join(STAGE, DS3_PAGE + '.tmp'), 'w', encoding='utf-8') as fh:
+    PG = DS3_PAGE_OF.get(next(iter(specs), None), DS3_PAGE)
+    with open(os.path.join(STAGE, PG + '.tmp'), 'w', encoding='utf-8') as fh:
         fh.write(page)
-    os.replace(os.path.join(STAGE, DS3_PAGE + '.tmp'), os.path.join(STAGE, DS3_PAGE))
-    print(f'### {outdir}/{DS3_PAGE} written ({len(entries)} changes) ###')
+    os.replace(os.path.join(STAGE, PG + '.tmp'), os.path.join(STAGE, PG))
+    print(f'### {outdir}/{PG} written ({len(entries)} changes) ###')
 
 DS3_HREF = {}      # Summary entry -> the link of its counters (the 3DS page filtered to the specification)
 DS3_AVG = {}       # 3DS sheet -> {'pct', 'n'}: the progress of the group = the average of the progress of its sub-groups (Name)
@@ -8870,7 +8873,7 @@ def ds3_fill_summary(sheet):
             continue
         s = DS3_SPEC_STATS.get(oid) or zero
         tks = list(s['tk'].values())
-        href = f'{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}'
+        href = f'{outdir}/{DS3_PAGE_OF.get(oid, DS3_PAGE)}'
         DS3_HREF[entry] = href
         need = s['req']
         pct = round(100.0 * s['done'] / need) if need else 0
@@ -9112,6 +9115,7 @@ def process_3ds_sheets():
             else:
                 parts.append(f'<div class="it" id="item_{html_escape(cid)}"><p class="nm">{nm_} {badge}</p><p class="tt">{title}</p><div class="rq">{m.get("ContentData", "") or ""}</div></div>')
         specs[oid] = (heading, fname)
+        DS3_PAGE_OF[oid] = '3DS_Changes_' + re.sub(r'\.html$', '', fname, flags=re.I) + '.html'
         page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>' + html_escape(heading) + '</title><style>'
                 'body{margin:0;display:flex;font-family:Arial,Helvetica,sans-serif;color:#1e293b}'
                 '#nav{width:320px;height:100vh;overflow-y:auto;background:#f5f7fb;border-right:1px solid #cbd5e1;position:fixed;padding:10px 0}'
@@ -9123,7 +9127,7 @@ def process_3ds_sheets():
                 '.bn-Added{background:#dcfce7;color:#166534}.bn-Updated{background:#fef3c7;color:#92400e}.bn-Moved{background:#e2e8f0;color:#475569}'
                 '.it:target{background:#fffbe6;outline:2px solid #fcd34d}</style></head><body><div id="nav"><div style="padding:0 14px 6px"><a href="../Summary.html" style="padding:0">&larr; Back to dashboard</a></div>'
                 '<h3>Contents</h3><ul id="toc"></ul></div><div id="content"><div class="meta">3DS requirement specification ' + html_escape(oid) + ' &mdash; generated ' +
-                datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) + ' &mdash; <a href="' + DS3_PAGE + '#spec=' + __import__('urllib.parse', fromlist=['quote']).quote(heading, safe='') +
+                datetime.now().strftime('%Y-%m-%d %H:%M') + ' by ' + html_escape(username) + ' &mdash; <a href="' + DS3_PAGE_OF[oid] +
                 '">changes of this specification</a>' + (f' &mdash; ticket <a href="{base_redmine_url.rstrip("/")}/issues/{tkt}" target="_blank">#{tkt}</a> (the changes are added to its journal)' if tkt else '') + '</div>' + '\n'.join(parts) + '</div>'
                 '<script>var toc=document.getElementById("toc");document.querySelectorAll("#content h1,#content h2,#content h3,#content h4,#content h5,#content h6").forEach(function(h,i){'
                 'var id="section_"+i;h.id=id;var li=document.createElement("li");li.className=h.tagName.toLowerCase();var a=document.createElement("a");a.href="#"+id;a.textContent=h.innerText;li.appendChild(a);toc.appendChild(li)});</script>'
@@ -9139,7 +9143,7 @@ def process_3ds_sheets():
         n_all = len(chg[oid])
         n_7 = sum(1 for e in chg[oid] if e['d'] >= since7)
         chg_txt = f'{n_all} changes recorded, {n_7} in the last 7 days' if old_items is not None else 'baseline saved, changes are tracked from the next run'
-        issue_sum_dict[entry] = {'ID': oid, 'Subject': f'<a href="{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}" class="ticket-link">{html_escape(heading)} ({chg_txt})</a>' + (f' &middot; <a href="{base_redmine_url}/issues/{tkt}" target="_blank" class="ticket-link" title="the changes are added to the journal of this ticket">#{tkt}</a>' if tkt else ''),
+        issue_sum_dict[entry] = {'ID': oid, 'Subject': f'<a href="{outdir}/{DS3_PAGE_OF[oid]}" class="ticket-link">{html_escape(heading)} ({chg_txt})</a>' + (f' &middot; <a href="{base_redmine_url}/issues/{tkt}" target="_blank" class="ticket-link" title="the changes are added to the journal of this ticket">#{tkt}</a>' if tkt else ''),
                                  'Assignee': '-', 'Open': 0, 'Close': 0, 'OverDueDate': 0}      # ONE link: the change table; the link to the full content is on that page
         issue_group_dict.setdefault(sheet, []).append(entry)
         issue_name_dict[entry] = name or heading
@@ -9161,11 +9165,13 @@ def process_3ds_sheets():
     except Exception as e:
         print(f'--> WARNING: 3DS: the journal notes of the specification tickets failed ({e})')
     if specs:
-        entries = sorted([e for o in specs for e in (chg.get(o) or [])], key=lambda e: e['d'], reverse=True)
-        try:
-            ds3_write_changes_page(entries, specs, {'snap': snap})
-        except Exception as e:
-            print(f'--> WARNING: 3DS changes page failed ({e})')
+        DS3_SPEC_STATS.clear()
+        for o_, sp_ in specs.items():      # ONE page per specification: its own cards, charts, lists, trend and table
+            ents_ = sorted(chg.get(o_) or [], key=lambda e: e['d'], reverse=True)
+            try:
+                ds3_write_changes_page(ents_, {o_: sp_}, {'snap': snap})
+            except Exception as e:
+                print(f'--> WARNING: 3DS changes page of {sp_[0]} failed ({e})')
         try:
             ds3_fill_summary(sheet)
         except Exception as e:
