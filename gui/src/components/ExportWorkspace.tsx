@@ -152,6 +152,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const projBase = projDir.replace(/[\\/]+$/, "");
   // one output run per window: <project>/out/out_<what>_<date_time>/, created on the first export / dossier
   const [runPath, setRunPath] = useState<string | null>(null);
+  const [withDossier, setWithDossier] = useState(true);
   const outBase = runPath ?? `${projBase || "."}/out/(next run)`;
   const dirFor = (sub: string) => `${outBase}/export/${sub}`;
   const ensureRun = async () => {
@@ -163,13 +164,18 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   };
   const withRun = async (b: Record<string, unknown>, sub: string) => {
     const p = await ensureRun();
-    return api.exportRun({ ...b, output_directory: `${p}/export/${sub}`, run: p });
+    const r = await api.exportRun({ ...b, output_directory: `${p}/export/${sub}`, run: p });
+    if (withDossier) {   // the same run: dossier/ next to export/ (a failed dossier does not fail the export)
+      try { await api.dossier({ snapshot: source || undefined, scope: roots[0] || undefined, scope_kind: "real", include_filelist: true, include_changes: true, run: p }); } catch { /* the export itself succeeded */ }
+    }
+    return r;
   };
   const sub1 = mode1 === "CHANGED" ? "changed" : "selected";
   const outLine = (tid: string, sub: string) => (
     <div className="muted small" data-testid={tid} title="One folder for everything you make in this window">
       Outputs go to → <code>{dirFor(sub)}</code>
       {runPath && <button className="link" data-testid="xw-newrun" onClick={() => setRunPath(null)}> New run</button>}
+      <label className="chk"><input type="checkbox" data-testid="xw-with-dossier" checked={withDossier} onChange={(e) => setWithDossier(e.target.checked)} /> Also write the design dossier into this run</label>
     </div>);
   
 
