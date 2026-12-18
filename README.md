@@ -774,23 +774,20 @@ atomically only after validation passed (exported tree recompiled and elaborated
 no unresolved dependency, hashes match); a failed export is kept as `OUT.failed` with `validation.json`.
 Bind files (`bind m chk u(...)`) that target a selected module are reported but NOT included unless `--include-binds` (then the bind file and its checker come along, reason BIND_REQUIRED). `SYMLINK`/`HYBRID` outputs warn that they are not portable. Nothing in the project is modified.
 GUI: **File ▾ → Export Design… / Generate Filelist…** opens **Export & filelists** (plain words; design versions are shown by
-build date / time, the id in the tooltip):
-(1) *Export files* - what to export: *Only changed files* (CHANGED: since a chosen earlier version, optional folder with the
-original files for a .patch; a banner says they need the original design: "Not standalone"), *Selected blocks* (SELECTION),
-*Selected blocks + new top* (STANDALONE), *Whole design* (FULL); *Add a patch file*, *Add a record of how it was made*
-(provenance); the files that will be written,
-(2) *Filelist for selected blocks* - blocks (instance paths) with Add / Remove, saved selections, format (.f / project.yaml),
-*Include* (only the blocks' own files / + everything instantiated below / everything needed to compile them (recommended) /
-strictly self-contained), the files with what needs them, *Why is this file needed?…*, *Show filelist…*,
-(3) *Take blocks out as a separate design* (e.g. hand one subsystem to another team, or simulate it alone): copies the
-blocks picked in (2) and every file they need into a new folder with a **new top module** instantiating them, so the folder
-compiles without the rest of the SoC (the design itself is not changed) - a new top (or their existing parent), its name, the
-**signals at the edge** (inputs the blocks get from outside them in the SoC) grouped by
-Clock / Reset / Bus / IRQ with *Make it a port / Tie to a constant / Leave out*, folder contents, **Review signals…** → **Check it
-builds** → **Export…** (Export stays disabled until the signals are reviewed and the check passed),
-(4) *Whole design* - *Copy every file* / *Copy some, point to the rest* (not portable), the first lines of the filelist, the
-**build check** (files copied unchanged, compiles, top elaborates, same hierarchy, nothing missing; behaviour is not
-checked: that needs simulation), *Build settings…* (export.yaml), *How it was made…* (export.lock.json), *Copy folder path*.
+build date / time, the id in the tooltip). It is a short wizard: each step appears only when the choices above it need it.
+1. **What do you want to make?** *Files in a folder* / *A filelist* / *Design dossier (HTML)*.
+2. **How much?** (files only) *Only changed files* (CHANGED: since a chosen earlier version, optional folder with the
+   original files for a .patch; "Not standalone"), *Selected blocks* (SELECTION), *Selected blocks + new top*
+   (STANDALONE), *Whole design* (FULL).
+3. **Which blocks?** (selected blocks, new top, filelist) instance paths with Add / Remove and saved selections; one list,
+   kept when you change the choices above.
+4. **Options** for exactly that choice: *Only changed files* / *Selected blocks* (patch file, provenance, preview, Export);
+   *Selected blocks + new top* (new top, signals at the edge, Review signals, Check it builds, Export); *Whole design*
+   (copy mode, build check, Build settings, How it was made); *A filelist* (format, include, why is this file needed);
+   *Design dossier* (scope, filelist, change record, Download: one self-contained, print-friendly HTML with KPI cards,
+   charts, the scope's own boundary I/O, interfaces, findings, the change report, hierarchy, parameters, filelist).
+
+Every output of one session goes into ONE run folder next to `project.yaml`: `out/out_<what>_<YYYY-MM-DD_HHMM>/` (`_2`, `_3` if the name exists; nothing is overwritten), with `export/`, `filelist/` and `dossier/` inside, a `README.txt` and a `run.yaml` listing what was written; `out/index.html` lists every run. The first export or dossier in the Export & filelists window creates the run; every later output of that window goes into it; *New run* starts another. `output_dir:` in project.yaml or the environment variable `SOCBUILDER_OUTPUT_DIR` changes the root (e.g. for a read-only project). `GET /api/outputs` lists the runs.
 The checks build in a temporary folder and publish nothing. Not in the GUI (CLI/REST only): stored plans, `--include-binds` (extract filelist: in the Change set).
 
 ## IP catalog

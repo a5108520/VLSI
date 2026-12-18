@@ -24,7 +24,7 @@ It is a short wizard. Each step appears only when the choices above it need it:
 
 For a folder that builds on its own, choose *Selected blocks + new top* or *Whole design*.
 
-**Where the files go.** By default into the project folder (next to `project.yaml`): `out/change_0001`, `out/subsystem_0001` or `out/candidate_0001`. A relative folder you type is also inside the project folder; an absolute one (`C:\...`, `/...`, `~/...`) is used as given. The full path is shown under every *Save to folder* field.
+**Where the files go.** Every output of one session goes into ONE run folder next to `project.yaml`: `out/out_<what>_<YYYY-MM-DD_HHMM>/` (`_2`, `_3` if the name exists; nothing is overwritten), with `export/`, `filelist/` and `dossier/` inside, a `README.txt` and a `run.yaml` listing what was written; `out/index.html` lists every run. The first export or dossier in the Export & filelists window creates the run; every later output of that window goes into it; *New run* starts another. `output_dir:` in project.yaml or the environment variable `SOCBUILDER_OUTPUT_DIR` changes the root (e.g. for a read-only project). `GET /api/outputs` lists the runs.
 
 ## Which blocks?
 

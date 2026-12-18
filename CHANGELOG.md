@@ -14,10 +14,7 @@ The **Design dossier** is now its own choice with a scope and *Add the filelist*
 button in the filelist panel that always used the first block). The design version is picked only in the title bar (panel 1
 had a second copy). A failed *Save…* of a selection is now shown in *Which blocks?* for every choice.
 
-**Export folders live next to project.yaml.** The default folders are `<project folder>/out/change_0001`,
-`out/subsystem_0001` and `out/candidate_0001` (they were `./out/...`, i.e. wherever the server was started); a relative
-folder you type is also inside the project folder, an absolute one is used as given. The full path is shown under every
-*Save to folder* field. `GET /api/summary` gives `project_dir`.
+**One output folder per session.** Every output of one session goes into ONE run folder next to `project.yaml`: `out/out_<what>_<YYYY-MM-DD_HHMM>/` (`_2`, `_3` if the name exists; nothing is overwritten), with `export/`, `filelist/` and `dossier/` inside, a `README.txt` and a `run.yaml` listing what was written; `out/index.html` lists every run. The first export or dossier in the Export & filelists window creates the run; every later output of that window goes into it; *New run* starts another. `output_dir:` in project.yaml or the environment variable `SOCBUILDER_OUTPUT_DIR` changes the root (e.g. for a read-only project). `GET /api/outputs` lists the runs.
 
 **A new look for the design dossier.** Light and print-friendly, styled like an EDA report: a header with the scope, top,
 snapshot, build time and compile status, and KPI cards (instances, boundary I/O, compile errors, check errors, changed
