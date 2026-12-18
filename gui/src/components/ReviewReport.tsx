@@ -4,7 +4,7 @@
    before/ + after/ (vimdiff), change-log.csv, report.yaml, README.txt. */
 import { useEffect, useState } from "react";
 import { ChangeRecord, refLabel } from "./Ecr";
-import { api, reviewPageUrl, snapTime, type EquivModule, type EquivResult, type ReviewResult, type ReviewRow, type SnapRow } from "../api";
+import { api, outputRun, reviewPageUrl, snapTime, type EquivModule, type EquivResult, type ReviewResult, type ReviewRow, type SnapRow } from "../api";
 
 export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecord, bare }: {
   defaultTitle?: string; onClose?: () => void; initialRef?: string; onRecord?: (ref: string) => void; bare?: boolean }) {
@@ -14,6 +14,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
   const [structure, setStructure] = useState(true);
   const [equiv, setEquiv] = useState(false);
   const [ref, setRef] = useState(initialRef);
+  const [useRun, setUseRun] = useState(false);
   useEffect(() => setRef(initialRef), [initialRef]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -24,7 +25,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
   const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint");
   const create = () => {
     setBusy(true); setErr(null); setRes(null);
-    api.reviewCreate({ since: since || undefined, title: title.trim() || undefined, structure, equiv, ref: ref.trim() || undefined })
+    api.reviewCreate({ since: since || undefined, title: title.trim() || undefined, structure, equiv, ref: ref.trim() || undefined, run: useRun ? outputRun.get() ?? undefined : undefined })
       .then((r) => { setRes(r); loadEarlier(); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
@@ -41,6 +42,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
         </select></label>
       <label className="cs-f" title="Only the changes applied by SoC Builder for these ECRs (e.g. what DV needs for one or a few requests); (no ECR) = the changes applied without one"><span>Only ECR(s)</span>
         <input data-testid="review-ref" value={ref} placeholder="optional, e.g. ECR0001, ECR0002 (default: every change)" onChange={(e) => setRef(e.target.value)} /></label>
+      <label className="chk" data-testid="review-run">{outputRun.get() && <><input type="checkbox" checked={useRun} onChange={(e) => setUseRun(e.target.checked)} /> Put it in the current output run</>}</label>
       <label className="cs-f"><span>Title</span>
         <input data-testid="review-title" value={title} placeholder="optional, also names the folder" onChange={(e) => setTitle(e.target.value)} /></label>
       <label className="small"><input type="checkbox" checked={structure} onChange={(e) => setStructure(e.target.checked)} /> include the design structure
@@ -108,6 +110,7 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
   const [snaps, setSnaps] = useState<SnapRow[]>([]);
   const [since, setSince] = useState("");
   const [scope, setScope] = useState(initialScope);
+  const [useRun, setUseRun] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<EquivResult | null>(null);
@@ -116,7 +119,7 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
   const prev = snaps.length > 1 ? snaps[snaps.length - 2] : snaps[0];   // the default: the build before the latest
   const run = () => {
     setBusy(true); setErr(null); setRes(null);
-    api.equivCheck({ scope: scope.trim() || undefined, since: since || undefined }).then(setRes).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.equivCheck({ scope: scope.trim() || undefined, since: since || undefined, run: useRun ? outputRun.get() ?? undefined : undefined }).then(setRes).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
     <div className="review-box" data-testid="equiv-box">
@@ -132,6 +135,7 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
             {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>
+      <label className="chk" data-testid="equiv-run-in">{outputRun.get() && <><input type="checkbox" checked={useRun} onChange={(e) => setUseRun(e.target.checked)} /> Put it in the current output run</>}</label>
       <div className="xrow"><button className="primary" data-testid="equiv-run" disabled={busy} onClick={run}>{busy ? "Checking…" : "Check equivalence"}</button></div>
       {busy && <div className="muted small">each changed module: reading both versions, proving (a few seconds per module)…</div>}
       {err && <div className="err" data-testid="equiv-error">{err}</div>}

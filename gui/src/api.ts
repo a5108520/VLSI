@@ -163,6 +163,10 @@ export interface IpNewInfo { text: string; key: string; name: string; version: s
   ports: number; parameters: number; interfaces: string[]; required: number;
   issues: { severity: string; code: string; message: string }[]; ok: boolean }
 
+/** The output run of the Export window (out/out_<what>_<date>/), shared with the Change report / Equivalence panels. */
+let currentRun: string | null = null;
+export const outputRun = { get: () => currentRun, set: (p: string | null) => { currentRun = p; } };
+
 export const api = {
   summary: () => get<Summary>("summary"),
   hierarchy: (root: string | undefined, depth: number) =>
@@ -247,8 +251,8 @@ export const api = {
   path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
   paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
   history: () => get<any[]>("edit/history"),
-  reviewCreate: (b: { since?: string; title?: string; structure?: boolean; equiv?: boolean; ref?: string }) => post<ReviewResult>("review", b),
-  equivCheck: (b: { scope?: string; since?: string; depth?: number }) => post<EquivResult>("equiv", b),
+  reviewCreate: (b: { since?: string; title?: string; structure?: boolean; equiv?: boolean; ref?: string; run?: string }) => post<ReviewResult>("review", b),
+  equivCheck: (b: { scope?: string; since?: string; depth?: number; run?: string }) => post<EquivResult>("equiv", b),
   reviewReports: () => get<{ folder: string; reports: ReviewRow[] }>("review/reports"),
   recipes: () => get<{ dir: string; root: string; recipes: import("./components/Recipes").RecipeRow[]; io_dir: string;
     io: import("./components/Recipes").IoRecipeRow[] }>("recipes"),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type ExportOut, type FilelistOut } from "../api";
+import { api, outputRun, type ExportOut, type FilelistOut } from "../api";
 
 /* "Export & filelists" as a short wizard: the first choice decides which steps are shown below it.
    1 What to make:   files in a folder | a filelist | an HTML design dossier
@@ -151,7 +151,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   // export folders: relative ones live in the project folder (next to project.yaml); the full path is always shown
   const projBase = projDir.replace(/[\\/]+$/, "");
   // one output run per window: <project>/out/out_<what>_<date_time>/, created on the first export / dossier
-  const [runPath, setRunPath] = useState<string | null>(null);
+  const [runPath, setRunPathState] = useState<string | null>(null);
+  const setRunPath = (p: string | null) => { outputRun.set(p); setRunPathState(p); };   // shared with the Change report / Equivalence panels
   const [withDossier, setWithDossier] = useState(true);
   const outBase = runPath ?? `${projBase || "."}/out/(next run)`;
   const dirFor = (sub: string) => `${outBase}/export/${sub}`;
