@@ -8041,7 +8041,8 @@ DS3_SPEC_TK_FILE = 'ds3_spec_tickets.json'   # data folder: {"pending": {ticket:
 DS3_NOTE_MAX = 200                           # rows of the table of one journal note (the rest: "N more" + the link to the change page)
 DS3_POSTED_MAX = 5000                        # keys kept per ticket in "posted"
 DS3_SPEC_STATS = {}      # object id -> the numbers of a specification for its line in the Summary (filled by ds3_write_changes_page)
-DS3_PAGE_OF = {}      # object id -> its change page 3DS_Changes_<html file name>.html (one page per specification), filled by process_3ds_sheets
+DS3_PAGE_OF = {}      # object id -> its change page; rows of the 3DS sheet with the same Name share ONE page (no Name: the row has its own), filled by process_3ds_sheets
+DS3_NAME_PAGE = {}    # Name (lower case, stripped) -> page file name 3DS_Changes_<Name>.html
 DS3_GROUP = {}      # 3DS sheet -> [(entry, object id, heading, html file, ticket)] (filled by process_3ds_sheets)
 DS3_SPEC_TK = {}                             # specification heading -> its ticket (column Ticket of the 3DS sheet), shown on the change page and the content page
 
@@ -9115,7 +9116,17 @@ def process_3ds_sheets():
             else:
                 parts.append(f'<div class="it" id="item_{html_escape(cid)}"><p class="nm">{nm_} {badge}</p><p class="tt">{title}</p><div class="rq">{m.get("ContentData", "") or ""}</div></div>')
         specs[oid] = (heading, fname)
-        DS3_PAGE_OF[oid] = '3DS_Changes_' + re.sub(r'\.html$', '', fname, flags=re.I) + '.html'
+        _nk = name.strip().lower()
+        if _nk:      # same Name = same sub-group = same page
+            if _nk not in DS3_NAME_PAGE:
+                _base = '3DS_Changes_' + (re.sub(r'[^A-Za-z0-9_.-]+', '_', name.strip()).strip('_') or 'Name')
+                _cand, _k = _base + '.html', 2
+                while _cand in DS3_NAME_PAGE.values():
+                    _cand, _k = '%s_%d.html' % (_base, _k), _k + 1
+                DS3_NAME_PAGE[_nk] = _cand
+            DS3_PAGE_OF[oid] = DS3_NAME_PAGE[_nk]
+        else:
+            DS3_PAGE_OF[oid] = '3DS_Changes_' + re.sub(r'\.html$', '', fname, flags=re.I) + '.html'
         page = ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>' + html_escape(heading) + '</title><style>'
                 'body{margin:0;display:flex;font-family:Arial,Helvetica,sans-serif;color:#1e293b}'
                 '#nav{width:320px;height:100vh;overflow-y:auto;background:#f5f7fb;border-right:1px solid #cbd5e1;position:fixed;padding:10px 0}'
@@ -9166,12 +9177,15 @@ def process_3ds_sheets():
         print(f'--> WARNING: 3DS: the journal notes of the specification tickets failed ({e})')
     if specs:
         DS3_SPEC_STATS.clear()
-        for o_, sp_ in specs.items():      # ONE page per specification: its own cards, charts, lists, trend and table
-            ents_ = sorted(chg.get(o_) or [], key=lambda e: e['d'], reverse=True)
+        by_page = {}
+        for o_, sp_ in specs.items():      # ONE page per sub-group (Name): the specifications of the same Name share it
+            by_page.setdefault(DS3_PAGE_OF.get(o_, DS3_PAGE), {})[o_] = sp_
+        for pg_, sps_ in by_page.items():
+            ents_ = sorted([e for o_ in sps_ for e in (chg.get(o_) or [])], key=lambda e: e['d'], reverse=True)
             try:
-                ds3_write_changes_page(ents_, {o_: sp_}, {'snap': snap})
+                ds3_write_changes_page(ents_, sps_, {'snap': snap})
             except Exception as e:
-                print(f'--> WARNING: 3DS changes page of {sp_[0]} failed ({e})')
+                print(f'--> WARNING: 3DS changes page {pg_} failed ({e})')
         try:
             ds3_fill_summary(sheet)
         except Exception as e:
