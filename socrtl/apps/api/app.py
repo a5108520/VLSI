@@ -215,12 +215,14 @@ class ReviewIn(BaseModel):
     structure: bool = True                  # include the design structure comparison
     equiv: bool = False                     # also check the equivalence of the changed modules and include it
     ref: str | None = None                  # only the changes of this ECR (e.g. ECR0001)
+    run: str | None = None                 # an output run (folder name or path): the report goes to <run>/changes/
 
 
 class EquivIn(BaseModel):
     scope: str | None = None                # instance path (default: the whole design)
     since: str | None = None                # snapshot to compare with: default the previous build; "baseline"; an id
     depth: int = 8                          # clock cycles the proof looks at
+    run: str | None = None                 # an output run (folder name or path): the check goes to <run>/equiv/
 
 
 class RecipeFileRunIn(RecipeRunIn):
@@ -1693,6 +1695,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         root, default = review_root()
         out = Path(b.out) if b.out else default
+        run_used = None
+        if b.run and not b.out:
+            from socrtl.services import outputs as OUT
+        
+            run_used = OUT.run_dir(root, b.run, b.title or b.ref or "changes")
+            out = OUT.part(run_used, "changes")
         if b.out and not inside(out if out.is_absolute() else root / out, root):
             local_only(request)
         out = out if out.is_absolute() else root / out
@@ -1704,6 +1712,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         except RV.ReviewError as exc:
             raise HTTPException(422, str(exc)) from exc
         s = r["summary"]
+        if run_used is not None:
+            OUT.record(run_used, "changes", r["folder"], b.title or "")
         log_activity(root, f"change report written: {r['folder']} ({s['files']} file(s): {s['by_socbuilder']} by SoC "
                            f"Builder, {s['outside_socbuilder']} outside SoC Builder)")
         return r
@@ -1714,10 +1724,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         proj = project_for(svc(None).model)
         try:
             with lock:
-                r = EQ.check(proj, db(), changes_root(), scope=b.scope, since=b.since, depth=max(1, min(b.depth, 64)))
+                from socrtl.services import outputs as OUT
+                
+                run_used = OUT.run_dir(proj.root_dir, b.run, b.scope or "design") if b.run else None
+                r = EQ.check(proj, db(), changes_root(), scope=b.scope, since=b.since, depth=max(1, min(b.depth, 64)),
+                             out_root=OUT.part(run_used, "equiv") if run_used is not None else None)
         except EQ.EquivError as exc:
             raise HTTPException(422, str(exc)) from exc
         s = r["summary"]
+        if run_used is not None:
+            OUT.record(run_used, "equiv", r["folder"], r["scope"] or "")
         log_activity(Path(proj.root_dir), f"equivalence check of {r['scope']}: {s['EQUIVALENT']} equivalent, "
                                           f"{s['NOT PROVEN']} not proven, {s['INTERFACE CHANGED']} interface changed, "
                                           f"{s['NOT CHECKED']} not checked ({r['folder']})")
