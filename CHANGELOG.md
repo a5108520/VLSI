@@ -5,6 +5,34 @@ Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`)
 
 ## 2026.12.27
 
+**Export & filelists is a short wizard instead of four overlapping panels.** The first choice, *What do you want to make?*
+(*Files in a folder* / *A filelist* / *Design dossier (HTML)*), decides which steps appear below it: *How much?* (only changed
+files / selected blocks / selected blocks + new top / whole design), *Which blocks?* (only when blocks are needed; one list,
+kept across choices) and the options with Preview / Check / Export for exactly that choice. Before, *Selected blocks + new top*
+and *Whole design* were both a choice in panel 1 and a panel of their own, and the block list lived in the filelist panel.
+The **Design dossier** is now its own choice with a scope and *Add the filelist* / *Add the change / review record* (it was a
+button in the filelist panel that always used the first block). The design version is picked only in the title bar (panel 1
+had a second copy). A failed *Save…* of a selection is now shown in *Which blocks?* for every choice.
+
+**Export folders live next to project.yaml.** The default folders are `<project folder>/out/change_0001`,
+`out/subsystem_0001` and `out/candidate_0001` (they were `./out/...`, i.e. wherever the server was started); a relative
+folder you type is also inside the project folder, an absolute one is used as given. The full path is shown under every
+*Save to folder* field. `GET /api/summary` gives `project_dir`.
+
+**A new look for the design dossier.** Light and print-friendly, styled like an EDA report: a header with the scope, top,
+snapshot, build time and compile status, and KPI cards (instances, boundary I/O, compile errors, check errors, changed
+files); clean fonts (Segoe UI / Inter for text, JetBrains Mono / Cascadia / Consolas for signals and paths, tabular
+numbers); numbered collapsible sections with sticky table headers, filter chips and a search box. **Boundary I/O** lists
+only the ports of the chosen scope (no submodule pins), I/O-spec style: grouped as clock / reset / DFT / interrupt / bus /
+data, with direction, width, range, type, interface and what each port connects to inside the scope (`open` when
+nothing). Also: the interfaces on the boundary, the block diagram with zoom, findings by severity, the hierarchy with
+repeated copies collapsed (`g_gpc[*]` ×4), parameter cards and the filelist with *Copy*.
+
+**`socbuilder export dossier`: filelist and change report fixed.** The filelist section asked for a closure mode that does
+not exist (`REACHABLE`), so it always said *not a valid closure mode*; it now uses the compile closure (`.f`), also for the
+whole design. The change section is the change report itself (summary, by ECR, change log, files and diffs) instead of a
+bare list of files.
+
 **Faster and smoother on big designs** (measured on a generated 24,601-instance design, a fifth of a 125k-instance GPU):
 
 * **No more pauses of seconds while working.** Python's garbage collector scanned the whole loaded design (millions of

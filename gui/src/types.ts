@@ -11,6 +11,7 @@ export interface Summary {
   issues: Record<string, number>;
   waived?: number;
   version: string;
+  project_dir?: string;       // the folder of project.yaml: export folders default to <project_dir>/out/...
   built_by_older?: boolean;   // built by an older SoC Builder: Build & Check refreshes the results
 }
 

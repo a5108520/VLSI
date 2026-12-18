@@ -341,26 +341,30 @@ def dossier(
     model, graph = _ctx(db, snapshot, project)
     scope = (select or [None])[0]
     fl = None
-    if filelist and scope:
+    if filelist:
         try:
-            sel = selection_from(model, [scope])
+            sel = selection_from(model, [scope or model.project.top])
             req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id,
-                                  closure_mode=ClosureMode("REACHABLE"), output_format="flat", path_style="relative",
+                                  closure_mode=ClosureMode("COMPILATION"), output_format="F_FILELIST",
                                   top_strategy="EXISTING_COMMON_PARENT")
             _p, fl, _c = filelist_text(model, graph, sel, req, return_closure=True)
         except Exception as exc:  # noqa: BLE001
             fl = f"(filelist not available for this scope: {exc})"
     review = None
+    report_html = None
     if changes:
         try:
             from socrtl.services import review_service as RV
 
-            rv = RV.collect(Path(model.project.root_dir), _db(db), None, structure=False)
-            review = RV.as_dict(rv, None)
-        except Exception:  # noqa: BLE001
-            review = None
+            # exactly the change report (summary, by ECR, change log, diffs), built in memory; change sets in the
+            # changes/ folder next to the database, as `socbuilder review` uses
+            dbp = _db(db)
+            report_html, review = RV.page(Path(model.project.root_dir), dbp, Path(dbp).resolve().parent / "changes",
+                                          structure=True)
+        except Exception as exc:  # noqa: BLE001 - the dossier still renders; it says why the report is missing
+            review, report_html = {"error": str(exc)}, None
     html = render_dossier(model, scope=scope, schematic=None, filelist_text=fl, review=review,
-                          tool_version=socrtl.__version__)
+                          change_report_html=report_html, tool_version=socrtl.__version__)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     typer.echo(f"wrote {len(html)} bytes to {out}" + (" (no schematic: export from the GUI for the diagram)" if not scope else ""))

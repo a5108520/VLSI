@@ -4,44 +4,57 @@ Copy RTL out of the project into a new folder, or write the filelist of some blo
 
 ## Open it
 
-**File > Export Design…**, **File > Generate Filelist…**, the **Export & filelist** icon at the bottom of the activity bar, or *Export…* in the Selection sets panel. All open **Export & filelists**, a workspace with four parts. Design versions are shown by build date / time (the id in the tooltip).
+**File > Export Design…**, **File > Generate Filelist…**, the **Export & filelist** icon at the bottom of the activity bar, or *Export…* in the Selection sets panel. All open **Export & filelists**. **Design version** in the title bar chooses which build to use; versions are shown by build date / time (the id in the tooltip).
 
-## 1. Export files
+It is a short wizard. Each step appears only when the choices above it need it:
 
-Copy design files into a folder.
+1. **What do you want to make?** *Files in a folder*, *A filelist* or *Design dossier (HTML)*.
+2. **How much?** (files only) *Only changed files*, *Selected blocks*, *Selected blocks + new top* or *Whole design*.
+3. **Which blocks?** (only for selected blocks, a new top, or a filelist).
+4. **Options** for exactly that choice, with its Preview / Check / Export buttons.
 
-| What to export | Meaning |
+## How much? (files in a folder)
+
+| Choice | Meaning |
 |---|---|
-| *Only changed files* | Files that differ since an earlier version (**Changed since**). Optional **Original files**: a folder with the original RTL, to also write a `.patch`. A banner warns that these files need the original design to build ("Not standalone") |
-| *Selected blocks* | The blocks chosen in part 2 and the files they need |
-| *Selected blocks + new top* | The same with a generated top (set it up in part 3) |
-| *Whole design* | Everything |
-
-1. Choose **What to export** (table above).
-2. **Version**: which build to export.
-3. **Save to folder**.
-4. Options: *Add a patch file (the diff of the changes)*, *Add a record of how it was made (version, tool, commands)*.
-5. **Preview** lists the files that will be written; **Export…** writes them.
+| *Only changed files* | Files that differ since an earlier version. Needs the original design to build ("Not standalone") |
+| *Selected blocks* | The chosen blocks and every file they need |
+| *Selected blocks + new top* | A separate design with a new top module: it builds without the rest of the SoC |
+| *Whole design* | Every file of the design |
 
 For a folder that builds on its own, choose *Selected blocks + new top* or *Whole design*.
 
-## 2. Filelist for selected blocks
+**Where the files go.** By default into the project folder (next to `project.yaml`): `out/change_0001`, `out/subsystem_0001` or `out/candidate_0001`. A relative folder you type is also inside the project folder; an absolute one (`C:\...`, `/...`, `~/...`) is used as given. The full path is shown under every *Save to folder* field.
 
-A `.f` (VCS / Xcelium / Slang) with only what the chosen blocks need.
+## Which blocks?
 
-1. Type an instance path (for example `soc_top.u_gpu`) and **Add**; select one and **Remove**. One block is the top of the filelist; several have no single top.
+1. Type an instance path (for example `soc_top.u_gpu`) and **Add**; select one and **Remove**.
 2. **Saved selection**: *load…* a saved set, or **Save…** the current blocks as a named selection set.
-3. **Format**: *.f for VCS / Xcelium / Slang* or *SoC Builder project.yaml*.
-4. **Include**: *Only the blocks' own files*, *Their files + everything instantiated below*, *Everything needed to compile them (recommended)* or *Everything, strictly self-contained*.
-5. The table lists each file and what needs it; the summary gives source files, the top and include files (found through `+incdir`, not compiled on their own), and any missing file or module.
-6. Click a file, then **Why is this file needed?…** to see why it is part of the filelist.
-7. **Show filelist…** shows the text.
+
+There is one list: it is kept when you change the choices above, so you can pick the blocks once and then make a filelist, an export or a new top from them.
+
+## Only changed files / Selected blocks
+
+1. *Only changed files*: **Changed since** (an earlier version) and, optionally, **Original files**: a folder with the original RTL, to also write a `.patch`.
+2. **Save to folder**.
+3. Options: *Add a patch file (the diff of the changes)*, *Add a record of how it was made (version, tool, commands)*.
+4. **Preview** lists the files that will be written; **Export…** writes them.
+
+## A filelist
+
+A `.f` (VCS / Xcelium / Slang) or `project.yaml` with only what the chosen blocks need. Nothing is copied: it points at the project's own files. One block is the top of the filelist; several have no single top (for one, choose *Files in a folder → Selected blocks + new top*).
+
+1. **Format**: *.f for VCS / Xcelium / Slang* or *SoC Builder project.yaml*.
+2. **Include**: *Only the blocks' own files*, *Their files + everything instantiated below*, *Everything needed to compile them (recommended)* or *Everything, strictly self-contained*.
+3. The table lists each file and what needs it; the summary gives source files, the top and include files (found through `+incdir`, not compiled on their own), and any missing file or module.
+4. Click a file, then **Why is this file needed?…** to see why it is part of the filelist.
+5. **Show filelist…** shows the text.
 
 Defines, include folders and compile order are kept as in the project.
 
-## 3. Take blocks out as a separate design
+## Selected blocks + new top
 
-For example to give one subsystem to another team, or to simulate it alone. It copies the blocks picked in part 2 (with every file they need) into a new folder and writes a **new top module** that instantiates them, so the folder compiles without the rest of the SoC.
+For example to give one subsystem to another team, or to simulate it alone. It copies the chosen blocks (with every file they need) into a new folder and writes a **new top module** that instantiates them, so the folder compiles without the rest of the SoC.
 
 1. **Top module**: *Generate a new top* or *Use their existing parent*; **New top name**; **Save to folder**.
 2. **Signals at the edge**: inputs the blocks get from outside them in the SoC, grouped by kind (clock, reset, bus, IRQ, ...). For each group choose *Make it a port* (usual for clocks / resets / buses), *Tie to a constant* (inputs only; give the value) or *Leave out*. Nothing is tied or connected for you.
@@ -51,7 +64,7 @@ For example to give one subsystem to another team, or to simulate it alone. It c
 
 *Folder contents (preview)* shows the tree that will be written.
 
-## 4. Whole design
+## Whole design
 
 Copy the complete design into a folder and check that the copy builds.
 
@@ -59,6 +72,27 @@ Copy the complete design into a folder and check that the copy builds.
 2. **Save to folder**, then **Preview** (the first lines of the filelist).
 3. **Export…** runs the **build check**: files copied unchanged, compiles, top elaborates, same hierarchy, nothing missing.
 4. **Build settings…** shows `export.yaml`, **How it was made…** shows `export.lock.json` (design version, tool version, file checksums), **Copy folder path** copies the output path.
+
+## Design dossier
+
+One self-contained HTML page (works offline, prints well) to mail or archive. The header shows the scope, top, snapshot, build time and compile status, with KPI cards: instances, boundary I/O, compile errors, check errors, changed files. Then numbered sections, each with filters and a search box where useful:
+
+| Section | What it shows |
+|---|---|
+| Boundary I/O | Only the ports of the chosen scope (no submodule pins), grouped as clock / reset / DFT / interrupt / bus / data: direction, width, range, type, interface, and what each port connects to inside the scope (`open` when nothing) |
+| Interfaces on the boundary | Protocol, role, parameters, missing required members |
+| Block diagram | The schematic picture, with zoom |
+| Errors & findings | Compile diagnostics (whole design) and check findings, by severity |
+| Change & review report | The changed files and change sets |
+| Elaborated hierarchy | Repeated copies collapsed (`g_gpc[*]` ×4), with a toggle to show every instance |
+| Module parameters | One card per module |
+| Filelist | The compile closure as a `.f`, with *Copy* |
+
+1. **Scope**: an instance path, or empty for the whole design.
+2. *Add the filelist*, *Add the change / review record*.
+3. **Download dossier…** downloads `design-dossier.html`.
+
+The schematic picture is included only when that scope is the one open in the schematic view; otherwise the result line says *no schematic picture*.
 
 ## What the validation proves
 
@@ -68,7 +102,7 @@ The output contains the files, a generated `project.yaml`, `filelists/export.f`,
 
 ## Selection sets
 
-Named sets of instance paths (globs `*`, `**`, `[*]` allowed), re-resolved on each snapshot. Save them in part 2 (**Save…**); see them in the activity bar **Selection sets** panel, together with the saved Pattern Search selections. A snapshot that a selection set refers to is never removed by a cleanup.
+Named sets of instance paths (globs `*`, `**`, `[*]` allowed), re-resolved on each snapshot. Save them in **Which blocks?** (**Save…**); see them in the activity bar **Selection sets** panel, together with the saved Pattern Search selections. A snapshot that a selection set refers to is never removed by a cleanup.
 
 ## CLI only
 

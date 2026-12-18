@@ -58,6 +58,7 @@ class ExportBody(BaseModel):
     mode: str = "SELECTION"
     materialization: str = "COPY"
     output_directory: str = ""
+    run: str | None = None                 # the output run this export belongs to (recorded in run.yaml)
     wrapper_name: str | None = None
     boundary_actions: dict[str, dict[str, str]] = {}
     boundary_reviewed: bool = False
@@ -75,6 +76,13 @@ class DossierBody(BaseModel):
     include_changes: bool = True
     since: str | None = None               # change record since this snapshot (default: the baseline)
     output_path: str | None = None         # when given, the HTML is also written there
+    run: str | None = None                 # add to this output run (folder name or path); None = a new run
+    save: bool = True                      # also write it into the run: out/out_<scope>_<date>/dossier/
+
+
+class RunIn(BaseModel):
+    what: str = ""
+    scope: str | None = None
 
 
 class FilelistBody(BaseModel):
@@ -266,6 +274,8 @@ class Summary(BaseModel):
     version: str
     waived: int = 0
     built_by_older: bool = False   # this snapshot was built by an older SoC Builder: Build & Check refreshes the results
+    project_dir: str = ""        # the folder of project.yaml: export folders default to <project_dir>/out/...
+    outputs_dir: str = ""        # <project>/out: every output run (out_<what>_<date_time>/) goes there
 
 
 class OpenProjectIn(BaseModel):
@@ -717,6 +727,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         wv = waiver_view(q)
         for f in wv["applied"].active:
             issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
+        from socrtl.services import outputs as OUT
         return Summary(
             snapshot_id=m.snapshot_id, project=m.project.name, top=m.project.top,
             status=m.compilation.status.value, compile_pass=m.compilation.status.value == "ok",
@@ -724,6 +735,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             counts={"instances": len(m.instances), "endpoints": len(m.endpoints),
                     "edges": len(m.edges), "findings": len(m.check_findings),
                     "errors": m.error_count, "warnings": m.warning_count},
+            project_dir=str(m.project.root_dir),
+            outputs_dir=str(OUT.root(m.project.root_dir)),
             issues=issues, version=socrtl.__version__, waived=len(wv["applied"].waived), built_by_older=older(m.snapshot_id))
 
     def older(sid: str) -> bool:
@@ -2581,6 +2594,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         raise HTTPException(422, "output_directory is required")
                     plan, v = run_export(model, graph, req, sel, base)
                     files = read_artifacts(Path(req.output_directory), Path(req.output_directory + ".failed"))
+                    if b.run and (Path(b.run) / "run.yaml").is_file():
+                        from socrtl.services import outputs as OUT
+                        OUT.record(b.run, "export", req.output_directory, req.mode.value, passed=bool(v and v.passed))
                 else:
                     planned = plan_export(model, graph, req, sel, base)
                     plan, v, files = planned.plan, None, dict(planned.contents)
@@ -2627,6 +2643,25 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             return {"plan": plan.model_dump(mode="json"), "text": text, "rows": rows, "unresolved": [u.model_dump(mode="json") for u in closure.unresolved],
                     "notes": closure.notes, "unit_paths": unit_path}
 
+    @app.post("/api/outputs/run", tags=["export"])
+    def outputs_run(b: RunIn) -> dict[str, Any]:
+        """Start an output run: <project>/out/out_<what>_<date_time>/ (export/, filelist/, dossier/ inside)."""
+        from socrtl.services import outputs as OUT
+
+        m = svc(None).model
+        run = OUT.new_run(m.project.root_dir, b.what or b.scope or m.project.top, snapshot=m.snapshot_id,
+                          scope=b.scope)
+        return {"run": run.name, "path": run.as_posix(), "index": (run.parent / "index.html").as_posix()}
+
+    @app.get("/api/outputs", tags=["export"])
+    def outputs_list() -> dict[str, Any]:
+        """The output runs in <project>/out, newest first."""
+        from socrtl.services import outputs as OUT
+
+        r = OUT.root(svc(None).model.project.root_dir)
+        return {"root": r.as_posix(),
+                "runs": [{**OUT.load(p), "run": p.name, "path": p.as_posix()} for p in OUT.runs(r)[:200]]}
+
     @app.post("/api/export/dossier", tags=["export"])
     def export_dossier(b: DossierBody) -> dict[str, Any]:
         """One self-contained HTML with as much of the (scoped) design as is available: structure (the schematic the GUI
@@ -2636,36 +2671,47 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         with lock:
             model, graph = export_ctx(b.snapshot)
             filelist = None
-            if b.include_filelist and b.scope:
+            if b.include_filelist:
                 try:
-                    sel = selection_from(model, [b.scope])
+                    sel = selection_from(model, [b.scope or model.project.top])
                     req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id,
-                                          closure_mode=ClosureMode("REACHABLE"), output_format="flat", path_style="relative",
+                                          closure_mode=ClosureMode("COMPILATION"), output_format="F_FILELIST",
                                           top_strategy="EXISTING_COMMON_PARENT")
                     _p, filelist, _c = filelist_text(model, graph, sel, req, return_closure=True)
-                except Exception as exc:  # noqa: BLE001 - a scope without a clean filelist still gets the rest
+                except Exception as exc:  # noqa: BLE001
                     filelist = f"(filelist not available for this scope: {exc})"
             review = None
+            report_html = None
             if b.include_changes:
                 try:
                     from socrtl.services import review_service as RV
 
-                    rv = RV.collect(Path(model.project.root_dir), db(), changes_root(), since=b.since, structure=False)
-                    review = RV.as_dict(rv, None)
-                except Exception:  # noqa: BLE001 - the dossier still renders without the change record
-                    review = None
+                    report_html, review = RV.page(Path(model.project.root_dir), db(), changes_root(), since=b.since,
+                                                  structure=True, trace=trace_settings())
+                except Exception as exc:  # noqa: BLE001 - the dossier still renders and says why
+                    review, report_html = {"error": str(exc)}, None
             html = render_dossier(model, scope=b.scope, scope_kind=b.scope_kind, schematic=b.schematic,
-                                  filelist_text=filelist, review=review, tool_version=socrtl.__version__)
+                                  filelist_text=filelist, review=review, change_report_html=report_html,
+                                  tool_version=socrtl.__version__)
             written = None
-            if b.output_path:
+            run_used = None
+            if b.output_path or b.save:
                 try:
-                    outp = Path(b.output_path)
+                    from socrtl.services import outputs as OUT
+                    if b.output_path:
+                        outp = Path(b.output_path)
+                    else:
+                        run_used = OUT.run_dir(model.project.root_dir, b.run, b.scope or model.project.top,
+                                               snapshot=model.snapshot_id, scope=b.scope)
+                        outp = OUT.part(run_used, "dossier") / f"dossier_{OUT.slug(b.scope or model.project.top)}.html"
                     outp.parent.mkdir(parents=True, exist_ok=True)
                     outp.write_text(html, encoding="utf-8")
                     written = str(outp)
+                    if run_used is not None:
+                        OUT.record(run_used, "dossier", outp, b.scope or model.project.top)
                 except OSError as exc:
                     raise HTTPException(422, f"cannot write {b.output_path}: {exc}") from exc
-            return {"html": html, "written": written, "scope": b.scope or model.project.top, "bytes": len(html)}
+            return {"html": html, "written": written, "scope": b.scope or model.project.top, "bytes": len(html), "run": run_used.name if run_used is not None else None, "run_path": run_used.as_posix() if run_used is not None else None}
 
     @app.get("/api/selection_sets", tags=["export"])
     def selection_sets() -> list[dict[str, Any]]:

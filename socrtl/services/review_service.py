@@ -1104,6 +1104,22 @@ def report(project_root: Path, db: Path, changes_root: Path | None, out_root: Pa
     return {**as_dict(r, title, folder), "html": (folder / "report.html").as_posix()}
 
 
+def page(project_root: Path, db: Path, changes_root: Path | None, since: str | None = None,
+         title: str | None = None, structure: bool = True, ref: str | None = None, trace: Any = None) -> tuple[str, dict[str, Any]]:
+    """The change report page (the same report.html that ``report`` writes: summary, by ECR, change log, files and
+    diffs, structure) built in memory: nothing is written. Returns (html, the report.yaml content). Used by the design
+    dossier, so its change section is exactly the change report."""
+    from socrtl.services import trace_service as TR
+
+    r = collect(project_root, db, changes_root, since, structure and not ref)
+    r.trace = trace
+    r.record = TR.change_record(changes_root, trace or TR.TraceSettings(), ref)
+    if ref:
+        only_ref(r, ref)
+    d = as_dict(r, title, None)
+    return _html(r, title, d), d
+
+
 def default_out(project_root: Path, reports_dir: Path | None = None) -> Path:
     return Path(reports_dir) if reports_dir else Path(project_root) / "reports" / "changes"
 

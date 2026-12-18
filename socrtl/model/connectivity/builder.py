@@ -250,6 +250,52 @@ def _deps(e: RawExpr, eps: EndpointSet, acc: dict[str, None] | None = None) -> d
     return acc
 
 
+def _local_refs(e: RawExpr, eps: EndpointSet, acc: set[str] | None = None) -> set[str]:
+    """Names of the block-local variables (declared inside a process: no endpoint) read in ``e``."""
+    acc = set() if acc is None else acc
+    if e.kind == ExprKind.ENDPOINT_REFERENCE and e.endpoint and eps.by_path(e.endpoint) is None:
+        acc.add(e.endpoint)
+    for o in e.operands:
+        _local_refs(o, eps, acc)
+    return acc
+
+
+def _local_deps(ri: RawInstance, eps: EndpointSet) -> dict[tuple[int, str], set[str]]:
+    """(process, block-local variable) -> the endpoints its value comes from, followed through other block-local
+    variables of the same process. Without this, ``net = local[...]`` had no driver at all (a false CONN003)."""
+    direct: dict[tuple[int, str], tuple[set[str], set[str]]] = {}
+    for ra in ri.assignments:
+        if ra.kind == "continuous":
+            continue
+        tgt = resolve(ra.target, eps)
+        if not isinstance(tgt, Unresolved) or tgt.deps:
+            continue                                  # a real endpoint is assigned: handled by _assignment
+        names = _local_refs(ra.target, eps)
+        if not names:
+            continue
+        src_eps = set(_deps(ra.source, eps))
+        src_loc = _local_refs(ra.source, eps)
+        if ra.compound:
+            src_loc |= names
+        p = getattr(ra, "process", 0)
+        for n in names:
+            e_, l_ = direct.setdefault((p, n), (set(), set()))
+            e_ |= src_eps
+            l_ |= src_loc
+    out = {k: set(v[0]) for k, v in direct.items()}
+    for _ in range(64):                               # transitive closure through chains of locals
+        changed = False
+        for (p, n), (_e, locs) in direct.items():
+            cur = out[(p, n)]
+            before = len(cur)
+            for m in locs:
+                cur |= out.get((p, m), set())
+            changed = changed or len(cur) != before
+        if not changed:
+            break
+    return out
+
+
 def resolve(e: RawExpr, eps: EndpointSet) -> Resolved:
     """Resolve a *non-compound* expression to an exact slice, a constant, or Unresolved."""
     K = ExprKind
@@ -520,8 +566,9 @@ def build_edges(exports: list[FrontendExport], eps: EndpointSet,
             iid = ids.instance_id(ri.path)
             for rc in ri.connections:
                 _binding(sink, ri, iid, rc, region_of)
+            locs = _local_deps(ri, sink.eps)
             for aid, ra in zip(assignment_ids(ri), ri.assignments, strict=True):
-                _assignment(sink, ri, aid, ra, region_of)
+                _assignment(sink, ri, aid, ra, region_of, locs)
     edges = sorted(sink.edges.values(), key=lambda e: e.id)
     return edges, sink.new_endpoints, sink.notes
 
@@ -572,7 +619,7 @@ def _binding(sink: _EdgeSink, ri: RawInstance, iid: str, rc: RawConnection,
 
 
 def _assignment(sink: _EdgeSink, ri: RawInstance, aid: str, ra: RawAssignment,
-                region_of: Callable) -> None:
+                region_of: Callable, local_deps: dict[tuple[int, str], set[str]] | None = None) -> None:
     region = region_of(ra.location)
     kind = (EdgeKind.CONTINUOUS_ASSIGNMENT if ra.kind == "continuous"
             else EdgeKind.PROCEDURAL_ASSIGNMENT)
@@ -591,6 +638,22 @@ def _assignment(sink: _EdgeSink, ri: RawInstance, aid: str, ra: RawAssignment,
     else:
         sink.flow_expr(kind, src_inner, signed, dst, ri.path, aid, region, detail)
     sink.force_cast = False
+    # a value that reaches dst through block-local variables of this process: drivers with an unknown bit mapping
+    if local_deps and ra.kind != "continuous":
+        refs = _local_refs(ra.source, sink.eps)
+        if ra.compound:
+            refs |= _local_refs(ra.target, sink.eps)
+        p = getattr(ra, "process", 0)
+        via_locals: set[str] = set()
+        for n in refs:
+            via_locals |= local_deps.get((p, n), set())
+        targets = ([dst.endpoint_id] if isinstance(dst, Slice)
+                   else list(dst.deps) if isinstance(dst, Unresolved) else [])
+        why = "through block-local " + ", ".join(sorted(refs))
+        for t in targets:
+            for d in sorted(via_locals):
+                if d != t:
+                    sink.add(kind, d, None, t, None, None, MappingKind.UNKNOWN, aid, region, why)
 
 
 # ----------------------------------------------------------------- summaries

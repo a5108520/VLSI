@@ -25,7 +25,7 @@ const server = (p: number, db: string | undefined, project?: string, catalog?: s
   url: `http://127.0.0.1:${p}/api/health`,
   reuseExistingServer: false,
   timeout: 60_000,
-  env: { PYTHONPATH: process.env.E2E_PYTHONPATH ?? "", PATH: process.env.PATH ?? "" },
+  env: { PYTHONPATH: process.env.E2E_PYTHONPATH ?? "", PATH: process.env.PATH ?? "", SOCBUILDER_OUTPUT_DIR: process.env.E2E_OUTDIR ?? "" },
 });
 export default defineConfig({
   testDir: "./e2e",

@@ -197,7 +197,11 @@ export const api = {
   ipNew: (body: IpNewBody) => post<IpNewInfo & { dest: string; catalog: string; registered: boolean }>("ip/new", body),
   candidates: (port: string, q?: string) => get<CandidateList>("candidates", { port, limit: 15, q }),
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
-  dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number }>("export/dossier", body),
+  dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number; run: string | null; run_path: string | null }>("export/dossier", body),
+    /** Start an output run: <project>/out/out_<what>_<date_time>/ (export/, filelist/, dossier/ inside). */
+    outputsRun: (what: string, scope?: string) => post<{ run: string; path: string; index: string }>("outputs/run", { what, scope }),
+    /** The output runs in <project>/out, newest first. */
+    outputs: () => get<{ root: string; runs: Record<string, unknown>[] }>("outputs"),
   planOps: (operations: Record<string, unknown>[], accept_new_findings = false) =>
     post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
   /** What a running Preview & validate is doing (answers while it runs). */
