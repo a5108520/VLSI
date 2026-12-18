@@ -29,7 +29,8 @@ const server = (p: number, db: string | undefined, project?: string, catalog?: s
 });
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 120_000,
+  expect: { timeout: 30_000 },   // the first filelist / plan request is slow on a network share
   retries: 0,
   workers: 1,
   use: {

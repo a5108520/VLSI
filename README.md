@@ -790,6 +790,38 @@ build date / time, the id in the tooltip). It is a short wizard: each step appea
 Every output of one session goes into ONE run folder next to `project.yaml`: `out/out_<what>_<YYYY-MM-DD_HHMM>/` (`_2`, `_3` if the name exists; nothing is overwritten), with `export/`, `filelist/` and `dossier/` inside, a `README.txt` and a `run.yaml` listing what was written; `out/index.html` lists every run. The first export or dossier in the Export & filelists window creates the run; every later output of that window goes into it; *New run* starts another. `output_dir:` in project.yaml or the environment variable `SOCBUILDER_OUTPUT_DIR` changes the root (e.g. for a read-only project). `GET /api/outputs` lists the runs.
 The checks build in a temporary folder and publish nothing. Not in the GUI (CLI/REST only): stored plans, `--include-binds` (extract filelist: in the Change set).
 
+## Project folder: inputs, state, outputs
+
+Everything lives next to `project.yaml`. Relative paths in project.yaml are relative to that folder.
+
+```text
+<project folder>/
+  project.yaml            INPUT   the design: top, sources / filelists, include dirs, defines, ip catalogs, review / output settings
+  rtl/ ...                INPUT   your RTL (any layout; listed by project.yaml or its filelists)
+  recipes/rtl/            INPUT   design recipes (saved changes to replay on a new delivery), versionable
+  recipes/io/             INPUT   IO Studio recipes
+  waivers.yaml            INPUT   reviewed waivers of check findings
+  io/                     INPUT / OUTPUT  IO Studio .io files
+  db/                     STATE   design.db (snapshots), applied change sets (changes/), kept source copies
+  logs/socbuilder.log     STATE   activity log (opened, compiled, applied, exported)
+  out/                    OUTPUT  everything a designer produces, one folder per session (below)
+    index.html            every run, newest first, with links
+    out_<what>_<YYYY-MM-DD_HHMM>/
+      README.txt  run.yaml   what is in the run; snapshot, tool version, scope, every output written
+      export/<mode>/         copied RTL at its original relative paths, generated top / wrapper, filelists/export.f, export.yaml, export.lock.json
+      filelist/              .f / project.yaml of the chosen blocks
+      dossier/               dossier_<scope>.html
+  reports/changes/        OUTPUT  change reports (not yet moved into the run folder)
+  reports/equiv/          OUTPUT  equivalence checks (not yet moved into the run folder)
+```
+
+* **Inputs** are yours: SoC Builder reads them and never rewrites your RTL, except through a reviewed change set you apply.
+* **State** is SoC Builder's own bookkeeping: keep `db/` and `logs/` out of version control.
+* **Outputs** are always new: one run folder per Export & filelists window, `_2`, `_3` added when a name exists, nothing overwritten.
+  Generated RTL (a new top, wrappers) exists only inside an export run folder, never in `rtl/`.
+  Change the root with `output_dir:` in project.yaml or `SOCBUILDER_OUTPUT_DIR` (a read-only project, a shared disk); add `out/` to the ignore list.
+* The REST API lists the runs: `GET /api/outputs`; `GET /api/summary` gives `project_dir` and `outputs_dir`.
+
 ## IP catalog
 
 `ip.yaml` manifests (schema: `socrtl/schemas/ip-manifest.schema.json`) describe name, version, files,

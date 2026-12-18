@@ -17,6 +17,8 @@ from typing import Any
 from socrtl.model.schema import DesignModel
 
 from .schematic_svg import from_payload, render_svg
+from .dossier_charts import CHART_CSS, KICON
+from .dossier_charts import dash as _dash
 
 
 def _esc(s: Any) -> str:
@@ -302,8 +304,10 @@ def _sec(sid: str, no: int, title: str, body: str, sub: str = "", open_: bool = 
 
 
 def _kpi(label: str, value: Any, sub: str = "", tone: str = "") -> str:
-    return (f'<div class="kpi {tone}"><div class="kl">{_esc(label)}</div><div class="kv2">{_esc(value)}</div>'
-            f'<div class="ks">{_esc(sub)}</div></div>')
+    ic = KICON.get((label, tone), "")
+    chip = f'<div class="ki">{ic}</div>' if ic else ""
+    return (f'<div class="kpi {tone}"><div><div class="kl">{_esc(label)}</div><div class="kv2">{_esc(value)}</div>'
+            f'<div class="ks">{_esc(sub)}</div></div>{chip}</div>')
 
 
 def _top_io(model: DesignModel, root: Any) -> tuple[dict[str, int], str]:
@@ -675,75 +679,6 @@ def _donut(parts: list[tuple[str, int, str]], center: str, sub: str) -> str:
             f'<div class="lgs">{leg}</div></div>')
 
 
-def _charts(model: DesignModel, insts: list[Any], root: Any, fs: list[Any], review: dict[str, Any] | None) -> str:
-    """The analytics row of the dossier: severity donut, rule-clean ring, size per block, findings per check,
-    boundary I/O by kind, change rank."""
-    sev = {"error": 0, "warning": 0, "note": 0}
-    by_chk: dict[str, list[int]] = {}
-    bad: set[str] = set()
-    for f in fs:
-        s = _v(f.severity)
-        s = "error" if s == "fatal" else s if s in sev else "note"
-        sev[s] += 1
-        by_chk.setdefault(f.check_id, [0, 0, 0])[("error", "warning", "note").index(s)] += 1
-        if s == "error" and f.instance_path:
-            bad.add(f.instance_path)
-    n = len(insts)
-    n_bad = sum(1 for i in insts if i.path in bad)
-    clean = round(100 * (n - n_bad) / n) if n else 100
-
-    sizes: dict[str, int] = {}
-    if root is not None:
-        pre = root.path + "."
-        for i in insts:
-            if i.path.startswith(pre):
-                h = i.path[len(pre):].split(".", 1)[0]
-                sizes[h] = sizes.get(h, 0) + 1
-    srt = sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))
-    size_rows = [(k, v, _BAR, "") for k, v in srt[:8]]
-    if len(srt) > 8:
-        size_rows.append((f"{len(srt) - 8} other block(s)", sum(v for _, v in srt[8:]), "#94a3b8", ""))
-
-    chk = sorted(by_chk.items(), key=lambda kv: (-sum(kv[1]), kv[0]))[:8]
-    chk_rows = [(k, sum(c), _SEV_COL["error" if c[0] else "warning" if c[1] else "note"],
-                 f"{c[0]} err · {c[1]} warn · {c[2]} note") for k, c in chk]
-
-    kinds: dict[str, int] = {}
-    if root is not None:
-        names = dict(_KINDS)
-        km = {m.endpoint_id: (g.kind if g.kind in names else "bus")
-              for g in model.interface_groups if g.instance_id == root.id for m in g.members}
-        for e in model.endpoints:
-            if e.instance_id == root.id and _v(e.kind) == "port":
-                k = km.get(e.id) or _guess_kind(e.name)
-                kinds[k] = kinds.get(k, 0) + 1
-    kcol = {"clock": "#2156d9", "reset": "#13235b", "dft": "#8b5cf6", "interrupt": "#e39a2b", "bus": "#14b8a6",
-            "signal": "#5b8def"}
-    io_rows = [(lbl, kinds[k], kcol.get(k, _BAR), "") for k, lbl in _KINDS if kinds.get(k)]
-
-    files = [f for f in ((review or {}).get("files") or []) if isinstance(f, dict)]
-    files.sort(key=lambda f: -((f.get("added") or 0) + (f.get("removed") or 0)))
-    chg_rows = [(f.get("path", ""), (f.get("added") or 0) + (f.get("removed") or 0), _BAR,
-                 f"+{f.get('added') or 0} −{f.get('removed') or 0}") for f in files[:8]]
-
-    def card(title: str, sub: str, body: str) -> str:
-        return f'<div class="ch"><div class="ch-h"><h3>{_esc(title)}</h3><span>{_esc(sub)}</span></div>{body}</div>'
-
-    cards = [
-        card("Findings by severity", f"{len(fs)} total",
-             _donut([("Error", sev["error"], _SEV_COL["error"]), ("Warning", sev["warning"], _SEV_COL["warning"]),
-                     ("Note", sev["note"], _SEV_COL["note"])], str(len(fs)), "findings")),
-        card("Rule-clean", "instances without an error finding",
-             _donut([("Clean", n - n_bad, "#3aa76d"), ("With errors", n_bad, "#d64545")], f"{clean}%", "rule-clean")),
-        card("Design size by block", f"{n} instance(s) in the scope", _hbars(size_rows)),
-        card("Findings by check", "top checks, coloured by worst severity", _hbars(chk_rows)),
-        card("Boundary I/O profile", f"{sum(kinds.values())} port(s) by kind", _hbars(io_rows)),
-    ]
-    if review and not review.get("error"):
-        cards.append(card("Change rank", f"{len(files)} changed file(s) by lines", _hbars(chg_rows)))
-    return f'<div class="charts">{"".join(cards)}</div>'
-
-
 def render_dossier(
         model: DesignModel, scope: str | None = None, *, scope_kind: str = "real",
         schematic: dict[str, Any] | None = None, filelist_text: str | None = None,
@@ -813,7 +748,7 @@ def render_dossier(
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{_esc(model.project.name)} · {_esc(label)} · design dossier</title>'
-            f'<style>{_PRO_CSS}</style><script>{_PRO_JS}</script></head>'
-            f'<body><div class="wrap">{head}{_charts(model, insts, root, fs, review)}{body}<footer>Generated by SoC Builder {_esc(comp.tool_version or tool_version)} · '
+            f'<style>{_PRO_CSS}{CHART_CSS}</style><script>{_PRO_JS}</script></head>'
+            f'<body><div class="wrap">{head}{_dash(model, insts, root, fs, review)}{body}<footer>Generated by SoC Builder {_esc(comp.tool_version or tool_version)} · '
             f'{datetime.now():%Y-%m-%d %H:%M} · self-contained, works offline · snapshot {_esc(model.snapshot_id)}</footer>'
             '</div></body></html>')
