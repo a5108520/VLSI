@@ -7919,7 +7919,7 @@ def _ds3_reopen(new_entries):
     links = _ds3_tk_links()
     by_item = {}                                                  # (spec, item id) -> (its tickets, its new content changes)
     for e in new_entries:
-        if not e.get('cc') or (e.get('ik') or ('chap' if e.get('type') in DS3_CHAP else '')) == 'chap':
+        if not e.get('cc') or (e.get('ik') or ('chap' if e.get('type') in DS3_CHAP else 'cmt' if e.get('type') in DS3_CMT else 'req')) != 'req':
             continue
         tks = _ds3_tk_find(links, e['oid'], [e['id']] + ([e['prev']] if e.get('prev') else []), e.get('name'), e.get('title'))
         if tks:
@@ -8183,16 +8183,16 @@ def ds3_write_changes_page(entries, specs, stats):
                 continue
             ITEMS.append({'oid': oid_, 'id': iid, 'ids': [iid], 'name': cur.get('n', ''), 'title': cur.get('ti', ''), 'spec': head_, 'type': cur.get('t', ''), 'ik': cur.get('k') or 'req',
                           'sec': cur.get('sec', ''), 'fn': fn_, 'rev': cur.get('rev', ''), 'mat': cur.get('mat', ''), 'who': cur.get('who', ''), 'ch': []})
-    tl_of = [[] if it['ik'] == 'chap' else _ds3_tk_find(tk_links, it['oid'], it['ids'], it['name'], it['title']) for it in ITEMS]      # chapters need no ticket; one ticket per ECR#
+    tl_of = [[] if it['ik'] != 'req' else _ds3_tk_find(tk_links, it['oid'], it['ids'], it['name'], it['title']) for it in ITEMS]      # only a requirement needs a ticket (comments and chapters: n/a); one ticket per ECR#
     st_of = _ds3_statuses([t['tid'] for tl in tl_of for t in tl])
-    na = '<span class="na" title="a chapter needs no ticket">n/a</span>'
+    na = '<span class="na" title="only a requirement needs a ticket">n/a</span>'
     for n, it in enumerate(ITEMS):
         e0, tl = (it['ch'][0] if it['ch'] else {'d': '-', 'k': '', 'what': '', 'who': it.get('who', '')}), tl_of[n]
         kinds_of = {}
         for x in it['ch']:
             kinds_of[x['k']] = kinds_of.get(x['k'], 0) + 1
         link = lk('%s#item_%s' % (it['fn'], it['id']), 'open') if it['fn'] else '-'
-        if it['ik'] == 'chap':
+        if it['ik'] != 'req':
             tcell = ecell = scell = na
         else:
             tcell = ' '.join('<a class="tk" href="%s/issues/%s" target="_blank">#%s</a>' % (html_escape(base_redmine_url, quote=True), html_escape(str(t['tid'])), html_escape(str(t['tid']))) for t in tl)
@@ -8226,14 +8226,14 @@ def ds3_write_changes_page(entries, specs, stats):
           'cats': [[k, colors[k]] for k in kinds], 'wks': [[k, weeks[k]['w']] for k in wk_keys]}      # wks: [monday, 'W12'] of the last 12 weeks (charts of the page)
     n_tk = sum(1 for tl in tl_of if tl)
     n_od = len({str(t['tid']) for tl in tl_of for t in tl if (st_of.get(str(t['tid'])) or {}).get('overdue')})
-    n_need = sum(1 for n, it in enumerate(ITEMS) if it['ik'] != 'chap' and not tl_of[n] and not (it['ch'] and it['ch'][0]['k'] == 'Removed'))
+    n_need = sum(1 for n, it in enumerate(ITEMS) if it['ik'] == 'req' and not tl_of[n] and not (it['ch'] and it['ch'][0]['k'] == 'Removed'))
     # ---- trend of the navy hero card: one point per day and specification [requirements, with a ticket, changes in no ticket, overdue tickets, changes]
     #      (the same counting as chData() of the page); ds3_history.json in the data folder, 400 days at most ----
     day = {}
     for n, it in enumerate(ITEMS):
         p = day.setdefault(it['spec'], [0, 0, 0, set(), 0])
         p[4] += len(it['ch'])
-        if it['ik'] == 'chap':
+        if it['ik'] != 'req':
             continue
         tl = tl_of[n]
         if tl or not (it['ch'] and it['ch'][0]['k'] == 'Removed'):
@@ -8261,11 +8261,11 @@ def ds3_write_changes_page(entries, specs, stats):
     n_pend = sum(p[2] for p in day.values())                    # changes of requirements in no ticket note (= the orange dots, the "not noted" of the navy card)
     cards = ('<div class="cards"><div title="requirements, comments and chapters with at least one change">Items changed<b>%d</b><small>%s</small></div><div>Changes recorded<b>%d</b></div><div>In the last 7 days<b class="warn">%d</b></div><div>Added<b class="good">%d</b></div><div>Updated<b class="warn">%d</b></div>'
              '<div>Moved<b>%d</b></div><div>Removed<b class="bad">%d</b></div>'
-             '<div title="requirements (and comments) with at least one linked ticket">Requirements with a ticket<b class="good">%d</b></div>'
-             '<div title="requirements (and comments) still in the specification with no linked ticket (chapters and removed items need none)">Requirements without ticket<b class="warn">%d</b></div>'
+             '<div title="requirements with at least one linked ticket">Requirements with a ticket<b class="good">%d</b></div>'
+             '<div title="requirements still in the specification with no linked ticket (comments, chapters and removed items need none)">Requirements without ticket<b class="warn">%d</b></div>'
              '<div title="changes of requirements not added to a ticket as a note yet (orange dots), also when the requirement has a ticket">Changes not noted in a ticket<b class="warn">%d</b></div>'
              '<div>Overdue tickets<b class="bad">%d</b></div></div>'
-             '<div class="meta" style="margin-top:8px"><b>Requirements</b> = requirements and comments; <b>chapters need no ticket</b> and are not counted. '
+             '<div class="meta" style="margin-top:8px"><b>Only a requirement needs a ticket</b>; comments and chapters show n/a and are not counted. '
              'A requirement <b>has a ticket</b> when a ticket is linked to it (with + without = the requirements of the navy card). '
              'A <b>change is noted</b> when it was added to its ticket as a note (by the script or with "Add ... as a note"); a requirement can have a ticket and still have changes not noted (orange dots).</div>') % (
         sum(1 for it in ITEMS if it['ch']), '', len(entries), n7, cnt['Added'], cnt['Updated'], cnt['Moved'], cnt['Removed'], n_tk, n_need, n_pend, n_od)
@@ -8291,7 +8291,7 @@ def ds3_write_changes_page(entries, specs, stats):
             continue
         s['items'] += 1
         s[it['ik'] if it['ik'] in ('req', 'cmt', 'chap') else 'req'] += 1
-        if it['ik'] != 'chap':
+        if it['ik'] == 'req':
             s['pend'] += sum(1 for c in it['ch'] if not any(c.get('key') in (l.get('noted') or []) for l in tl))
             if tl:
                 s['with_tk'] += 1
@@ -8465,7 +8465,7 @@ function tkNorm(s){return String(s||'').replace(/\\s+/g,' ').trim().toLowerCase(
 function tkIds(it){return it.ids&&it.ids.length?it.ids:[it.id]}
 function tkHasId(x,ids){return ids.some(function(id){return String(x.id)===String(id)||(x.ids||[]).map(String).indexOf(String(id))>=0})}
 function tkTks(it){      /* the tickets of the item, oldest first (same rule as the server and the summary script) */
-  if(!it||it.ik==='chap')return [];
+  if(!it||it.ik!=='req')return [];
   var same=TK.filter(function(x){return String(x.oid)===String(it.oid)}),ids=tkIds(it),k;
   var marks=same.filter(function(x){return x.src==='none'&&tkHasId(x,ids)}),exAll=marks.some(function(x){return !x.tid}),ex={};
   marks.forEach(function(x){if(x.tid)ex[String(x.tid)]=1});
@@ -8480,20 +8480,20 @@ function tkIt(tr){return ITEMS[+tr.dataset.ik]}
 function tkRows(){return DT?DT.rows().nodes().toArray():[].slice.call(document.querySelectorAll('#chg tbody tr'))}
 function tkIn(c,l){return (l.noted||[]).indexOf(c.key)>=0}
 function tkPending(it,tks){return it.ch.filter(function(c){return !tks.some(function(l){return tkIn(c,l)})})}      /* the changes that are in NO ticket of the item */
-var NA='<span class="na" title="a chapter needs no ticket">n/a</span>';
-function tkCell(it){if(it.ik==='chap')return NA;var tks=tkTks(it);if(!tks.length)return '<span class="tkadd"></span>';var n=tkPending(it,tks).length;
+var NA='<span class="na" title="only a requirement needs a ticket">n/a</span>';
+function tkCell(it){if(it.ik!=='req')return NA;var tks=tkTks(it);if(!tks.length)return '<span class="tkadd"></span>';var n=tkPending(it,tks).length;
   return tks.map(function(l){return '<a class="tk" href="'+esc(RMB+'/issues/'+l.tid)+'" target="_blank" title="'+esc((tkEcrOf(l)||'')+' '+(l.subject||''))+'">#'+esc(l.tid)+'</a>'}).join(' ')+
     (LIVE&&n?'<span class="tkdot" title="'+n+' change(s) in no ticket yet: click the row"></span>':'')}
-function tkTkTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return '#'+l.tid}).join(' ')}
-function tkEcrTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return tkEcrOf(l)||'?'}).join(', ')}
+function tkTkTxt(it){return it.ik!=='req'?'n/a':tkTks(it).map(function(l){return '#'+l.tid}).join(' ')}
+function tkEcrTxt(it){return it.ik!=='req'?'n/a':tkTks(it).map(function(l){return tkEcrOf(l)||'?'}).join(', ')}
 function tkSI(tid){return ST[String(tid)]||null}      /* {status, state: open|closed|ended, overdue, due ...} of a ticket */
 function tkStat1(tid){var i=tkSI(tid);return i?(i.status||'?')+(i.overdue?' (overdue)':''):'?'}
-function tkStatTxt(it){return it.ik==='chap'?'n/a':tkTks(it).map(function(l){return tkStat1(l.tid)}).join(', ')}
+function tkStatTxt(it){return it.ik!=='req'?'n/a':tkTks(it).map(function(l){return tkStat1(l.tid)}).join(', ')}
 function tkStatHtml1(tid){var i=tkSI(tid);if(!i)return '<span class="sb">?</span>';      /* same as _ds3_stat_html of the script: open tickets past their due date are overdue; aborted / stopped / suspended = ended (not closed) */
   return '<span class="sb sb-'+esc(i.state||'open')+(i.overdue?' sb-od':'')+'" title="'+esc(i.state||'')+'">'+esc(i.status||'?')+(i.overdue?' &middot; overdue ('+esc(i.due||'')+')':'')+'</span>'}
-function tkStatHtml(it){return it.ik==='chap'?NA:tkTks(it).map(function(l){return tkStatHtml1(l.tid)}).join(' ')}
+function tkStatHtml(it){return it.ik!=='req'?NA:tkTks(it).map(function(l){return tkStatHtml1(l.tid)}).join(' ')}
 function tkAll(){if(!DT||TKC<0)return;
-  tkRows().forEach(function(tr){var ix=DT.row(tr).index(),it=tkIt(tr),ch=it.ik==='chap';
+  tkRows().forEach(function(tr){var ix=DT.row(tr).index(),it=tkIt(tr),ch=it.ik!=='req';
     DT.cell(ix,TKC).data(tkCell(it));
     if(ECC>=0)DT.cell(ix,ECC).data(ch?NA:esc(tkEcrTxt(it)));
     if(STC>=0)DT.cell(ix,STC).data(tkStatHtml(it));
@@ -8628,9 +8628,9 @@ function tkOpen(tr,focus){if(!tr)return;TKR=tr;
     '<div class="meta">Revision: <b>'+esc(it.rev||'-')+'</b> &middot; Maturity: <b>'+esc(it.mat||'-')+'</b></div>'+(u?'<a href="'+esc(u)+'" target="_blank">open the item in the full content</a>':'<span class="meta">removed from 3DS</span>')+'</div>';
   var srv='<div class="meta">Open this page from the dashboard server (redmine_dashboard_server.py) to see the tickets here and to create / link tickets.</div>';
   lk.style.display='none';
-  if(it.ik==='chap'){
-    document.getElementById('tkpt').textContent='Chapter '+(it.sec||'')+' '+(it.title||'');
-    b.innerHTML=info+'<div class="meta">A chapter needs no ticket.</div>'+tkHist(it,[]);
+  if(it.ik!=='req'){
+    document.getElementById('tkpt').textContent=(it.ik==='chap'?'Chapter ':'Comment ')+(it.sec||'')+' '+(it.title||'');
+    b.innerHTML=info+'<div class="meta">Only a requirement needs a ticket (comments and chapters: n/a).</div>'+tkHist(it,[]);
   }else{
     var pend=tkPending(it,tks);
     document.getElementById('tkpt').textContent=tks.length?(it.name||it.title||'')+'  '+tks.map(function(l){return '#'+l.tid}).join(' '):'No ticket for this 3DS item yet';
@@ -8694,7 +8694,7 @@ function tkInit(){
 var KCOL=[['Added','#16256b'],['Updated','#2f6fdc'],['Moved','#26b5cf'],['Removed','#8b5cf6']];
 var TKCAT=[['Open','#7cc4f5'],['Overdue','#ef5b6b'],['Closed','#22b07d'],['Ended','#94a3b8'],['Status unknown','#cbd5e1'],['No ticket','#f5a524']],TKF='',TKON=false,RTS=[];
 function tkCat1(tid){var i=tkSI(tid);return !i?'Status unknown':i.overdue?'Overdue':i.state==='closed'?'Closed':i.state==='ended'?'Ended':'Open'}
-function tkCats(it){if(it.ik==='chap')return [];var tks=tkTks(it);      /* chapters: none; a removed requirement without ticket needs none */
+function tkCats(it){if(it.ik!=='req')return [];var tks=tkTks(it);      /* chapters: none; a removed requirement without ticket needs none */
   if(!tks.length)return (it.ch.length&&it.ch[0].k==='Removed')?[]:['No ticket'];
   return tks.map(function(l){return tkCat1(l.tid)})}
 function amRoot(id){var r=am5.Root.new(id);if(r._logo)r._logo.dispose();var t=am5.Theme.new(r);
@@ -8736,7 +8736,7 @@ function chData(only){      /* every number of the charts, from the items / thei
   its.forEach(function(it){var sp=S[it.spec]||(S[it.spec]={h:it.spec,req:0,tk:0}),tks=tkTks(it),cats=tkCats(it);if(!(it.ch.length&&it.ch[0].k==='Removed')){TY[it.ik]=(TY[it.ik]||0)+1;if(!it.ch.length)TY.same++}
     it.ch.forEach(function(c){nCh++;K[c.k]=(K[c.k]||0)+1;sp['c_'+c.k]=(sp['c_'+c.k]||0)+1;var w=wkOf(c.d);if(w>=0)W[w]['c_'+c.k]=(W[w]['c_'+c.k]||0)+1});
     cats.forEach(function(c){sp['t_'+c]=(sp['t_'+c]||0)+1;T[c]=(T[c]||0)+1});
-    if(it.ik!=='chap'){if(tks.length||!(it.ch.length&&it.ch[0].k==='Removed')){req++;sp.req++;if(tks.length){withTk++;sp.tk++}}pend+=tkPending(it,tks).length}
+    if(it.ik==='req'){if(tks.length||!(it.ch.length&&it.ch[0].k==='Removed')){req++;sp.req++;if(tks.length){withTk++;sp.tk++}}pend+=tkPending(it,tks).length}
     tks.forEach(function(l){var k=String(l.tid);if(tkCat1(k)==='Overdue')od[k]=1;var d=String(l.at||'').slice(0,10);if(d&&(!seen[k]||d<seen[k]))seen[k]=d})});
   Object.keys(seen).forEach(function(k){var w=wkOf(seen[k]);if(w>=0){var c='t_'+tkCat1(k);W[w][c]=(W[w][c]||0)+1}});      /* a ticket counts in the week it was linked / created, in its state now */
   var specs=Object.keys(S).sort().map(function(k){return S[k]});
@@ -8762,7 +8762,7 @@ function heroTrend(d,sel){      /* like the hero of the main page: a trend line 
 function heroHtml(d,sel){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;sel=sel||[];
   document.getElementById('h3Lbl').textContent='Requirements'+(sel.length?' - '+(sel.length===1?sel[0]:sel.length+' specifications'):'');
   document.getElementById('h3Req').textContent=d.req.toLocaleString('en-US');
-  document.getElementById('h3Sub').textContent='requirements and comments, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items'+(d.nChap?'; '+d.nChap+' chapter'+(d.nChap===1?'':'s')+': no ticket needed':'')+')';
+  document.getElementById('h3Sub').textContent='requirements, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items'+(d.nChap?'; '+d.nChap+' chapter'+(d.nChap===1?'':'s')+': no ticket needed':'')+')';
   heroTrend(d,sel);
   var gc=p>=80?'#34d399':p>=50?'#fbbf24':'#f87171';      /* green / amber / red, bright enough on the navy card */
   document.getElementById('h3Pct').innerHTML='<span style="color:'+gc+'">'+p+'%</span>';
@@ -8785,7 +8785,7 @@ function chClick(gi,k,row){var h=row.h!==undefined?row.h:null;      /* per speci
 function tkChart(){if(!window.am5||!window.am5percent||!window.am5xy)return;TKON=true;
   RTS.forEach(function(r){r.dispose()});RTS=[];
   var sel=selSpecs(),dAll=chData(null),d=sel.length?chData(sel):dAll;TKSEL=sel.join('|');      /* hero / week / donuts = the filtered specifications; per specification = all */
-  heroHtml(d,sel);specList(dAll);
+  heroHtml(d,sel);specList(d);
   var g1=used(d.W,'c_',KCOL),g2=used(d.W,'t_',TKCAT.filter(function(c){return c[0]!=='No ticket'}));
   if(g1.length||g2.length)dual('wk',d.W,'w',g1,g2,0,chClick);else noCh('wk','No change and no ticket in the last 12 weeks.');
   donut('pie',KCOL.map(function(c){return [c[0],d.K[c[0]]||0,c[1]]}),d.nCh,'changes',function(c){TKF='';tkFl();setKind(c)});
@@ -8826,7 +8826,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
             'Revision / Maturity / Who come from the 3DS answer when it gives them). ONE row per 3DS item of the specifications (its last change; UNCHANGED = no change recorded since the first run); click a row for its full change history and its Redmine tickets '
             '(one ticket per ECR#: create / link one more, add the changes as a note). An item whose id changed but whose name or title stayed keeps its history and tickets; '
-            'an orange dot = a change that is in no ticket yet. Chapters need no ticket. A change of the CONTENT of a requirement adds a note to its open and closed tickets and sets the closed ones to Feedback (at the run of the script; ended tickets are not touched). '
+            'an orange dot = a change that is in no ticket yet. Only a requirement needs a ticket (comments and chapters: n/a). A change of the CONTENT of a requirement adds a note to its open and closed tickets and sets the closed ones to Feedback (at the run of the script; ended tickets are not touched). '
             'Status: blue = open (red = open and past its due date: overdue), green = closed, grey = ended (Aborted / Stopped / Suspended: never overdue, never reopened); '
             'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
@@ -8870,15 +8870,16 @@ def ds3_fill_summary(sheet):
         tks = list(s['tk'].values())
         href = f'{outdir}/{DS3_PAGE}#spec={_q(heading, safe="")}'
         DS3_HREF[entry] = href
-        need = s['req'] + s['cmt']
+        need = s['req']
         pct = round(100.0 * s['done'] / need) if need else 0
         row['Open'] = sum(1 for x in tks if x.get('state') == 'open')
         row['Close'] = sum(1 for x in tks if x.get('state') == 'closed')
         row['OverDueDate'] = sum(1 for x in tks if x.get('overdue'))
-        row['Progress'] = (f'<div class="bug-pbar" title="requirements and comments whose tickets are all closed: {s["done"]} of {need}"><div class="bug-pbar-fill" style="width:{pct}%;"></div>'
+        row['Progress'] = (f'<div class="bug-pbar" title="requirements whose tickets are all closed: {s["done"]} of {need}"><div class="bug-pbar-fill" style="width:{pct}%;"></div>'
                            f'<span>{pct}% closed</span></div>')
         row['Total'] = f'<a href="{href}">{s["items"]}</a>'
-        row['Requirements'] = str(s['req'] + s['cmt'])
+        row['Requirements'] = str(s['req'])
+        row['Comments'] = str(s['cmt'])
         row['Chapters'] = str(s['chap'])
         row['Changes'] = f'<a href="{href}">{s["chg"]}</a>' + (f' <span class="rv-badge rv-upd">{s["chg7"]} in 7 days</span>' if s['chg7'] else '')
         row['Status'] = (f'{s["with_tk"]} with ticket' + (f', <span class="rv-badge rv-new">{s["no_tk"]} without</span>' if s['no_tk'] else '') +
