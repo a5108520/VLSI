@@ -588,7 +588,7 @@ padding:0 6px;margin:1px 4px 1px 0}
 .pc{border:1px solid var(--line);border-radius:10px;background:var(--sub);padding:10px 12px}
 .pc h4{margin:0 0 6px;padding-bottom:5px;border-bottom:1px solid var(--line);color:var(--acc);font-size:12.5px}
 .pr{display:grid;grid-template-columns:1fr auto auto;gap:8px;font-size:12px;padding:1px 0}
-.sch{border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:640px;background:#161c2b;padding:8px}
+.sch{border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:640px;background:#ffffff;padding:8px}
 pre.code{margin:0;background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px 14px;overflow:auto;max-height:460px;
 font-size:11.5px;line-height:1.6}
 iframe.report{width:100%;min-height:640px;border:1px solid var(--line);border-radius:10px;background:#f4f6f9}

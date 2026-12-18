@@ -2,7 +2,7 @@
 
 The GUI computes the ELK layout (gui/src/layout.ts) and sends a small, stable payload - boxes with a label and kind,
 wires as polylines, the canvas size - so this never depends on React Flow internals. The SVG is self-contained
-(inline styles, no fonts or scripts), vector (prints well) and matches the app's dark look.
+(inline styles, no fonts or scripts), vector (prints well) and uses the dossier's bright theme.
 """
 
 from __future__ import annotations
@@ -11,17 +11,18 @@ import html
 from dataclasses import dataclass, field
 from typing import Any
 
-# the dossier's dark palette (kept in step with gui/src/theme.css "midnight")
-_BG = "#161c2b"
-_NODE = "#1e273b"
-_NODE_BD = "#3a4867"
-_HEAD = "#26314a"
-_INK = "#dbe3f0"
-_MUTED = "#7e8ca6"
-_WIRE = "#7f90ad"
-_PORT_IN = "#74b4ff"
-_PORT_OUT = "#4fd1a5"
-_ACCENT = "#74b4ff"
+# the dossier's bright palette (white boxes, navy header strip with white text, light-blue port boxes, slate wires)
+_BG = "#ffffff"
+_NODE = "#ffffff"
+_BOUND = "#eff6ff"
+_NODE_BD = "#cbd5e1"
+_HEAD = "#13235b"
+_INK = "#ffffff"          # text on the navy header strip
+_MUTED = "#64748b"
+_WIRE = "#64748b"
+_PORT_IN = "#2563eb"
+_PORT_OUT = "#14b8a6"
+_ACCENT = "#2563eb"
 
 
 @dataclass
@@ -135,7 +136,7 @@ def render_svg(s: SvgSchematic, max_width: int = 1100) -> str:
             continue
         bd = _PORT_IN if n.kind == "boundary" else _NODE_BD
         out.append(f'<rect x="{n.x:.1f}" y="{n.y:.1f}" width="{n.w:.1f}" height="{n.h:.1f}" rx="7" '
-                   f'fill="{_NODE}" stroke="{bd}" stroke-width="1.2"/>')
+                   f'fill="{_BOUND if n.kind == "boundary" else _NODE}" stroke="{bd}" stroke-width="1.2"/>')
     # the header strip of an instance box
     for n in s.nodes:
         if n.kind != "instance":
