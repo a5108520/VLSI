@@ -1035,7 +1035,7 @@
             <div class="collapse" id="collapse{{group}}">
                 {% if extras and extras.get(group) %}{{ extras[group].html }}{% endif %}
                 <div class="table-responsive">
-                    <table class="ticketSummaryTable" id="table{{group}}" data-rej="{{ rejs.get(group, 0) if rejs else 0 }}" style="width:100%"{% if extras and extras.get(group) %} data-total="{{ extras[group].total }}" data-open="{{ extras[group].open }}" data-closed="{{ extras[group].closed }}" data-overdue="{{ extras[group].overdue }}" data-rejected="{{ extras[group].rejected|default(0) }}"{% endif %}{% if ipdev_groups and ipdev_groups.get(group) %} data-ipdev="1"{% for k, v in ipdev_groups[group].items() %} data-ip-{{ k }}="{{ v }}"{% endfor %}{% endif %}>
+                    <table class="ticketSummaryTable" id="table{{group}}" data-rej="{{ rejs.get(group, 0) if rejs else 0 }}" style="width:100%"{% if extras and extras.get(group) %} data-total="{{ extras[group].total }}" data-open="{{ extras[group].open }}" data-closed="{{ extras[group].closed }}" data-overdue="{{ extras[group].overdue }}" data-rejected="{{ extras[group].rejected|default(0) }}"{% endif %}{% if ipdev_groups and ipdev_groups.get(group) %} data-ipdev="1"{% for k, v in ipdev_groups[group].items() %} data-ip-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if avg_groups and avg_groups.get(group) %} data-avg="{{ avg_groups[group].pct }}" data-avg-n="{{ avg_groups[group].n }}"{% endif %}>
                         {{table}}
                     </table>
                 </div>
@@ -1339,6 +1339,22 @@
             card.setAttribute('data-group-tickets', groupTicketCount);
             card.setAttribute('data-group-open', groupOpenCount);
             card.setAttribute('data-group-overdue', groupOverdueCount);
+
+            // 3DS group: the progress of the header = the average progress of its sub-groups (specifications), not the ticket counts
+            if (table.hasAttribute('data-avg')) {
+                const hdr = card.querySelector('.group-card-header');
+                if (hdr && !hdr.querySelector('.gp')) {
+                    const avg = parseInt(table.getAttribute('data-avg'), 10) || 0, nsub = parseInt(table.getAttribute('data-avg-n'), 10) || 0;
+                    const col = avg >= 100 ? '#22b07d' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#f5a524' : '#ef5b6b';
+                    const g3 = document.createElement('div');
+                    g3.className = 'gp';
+                    g3.title = `average progress of its ${nsub} sub-group${nsub === 1 ? '' : 's'} (requirements whose tickets are all closed)`;
+                    g3.innerHTML = `<div class="gp-bar"><div class="gp-seg" style="width:${Math.max(0, Math.min(100, avg))}%;background:${col}"></div><span class="gp-txt">${avg}% avg progress</span></div>`;
+                    hdr.insertBefore(g3, hdr.querySelector('.group-badges-wrap'));
+                    hdr.classList.add(avg >= 100 ? 'gh-done' : avg >= 80 ? 'gh-good' : avg >= 50 ? 'gh-wip' : 'gh-late');
+                    card.setAttribute('data-group-pct', avg);
+                }
+            }
 
             // Pure CSS stacked progress bar in the header
             const header = card.querySelector('.group-card-header');

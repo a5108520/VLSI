@@ -8856,12 +8856,14 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
     print(f'### {outdir}/{DS3_PAGE} written ({len(entries)} changes) ###')
 
 DS3_HREF = {}      # Summary entry -> the link of its counters (the 3DS page filtered to the specification)
+DS3_AVG = {}       # 3DS sheet -> {'pct', 'n'}: the progress of the group = the average of the progress of its sub-groups (Name)
 
 def ds3_fill_summary(sheet):
     """Summary line of every 3DS specification: progress (requirements / comments whose tickets are all closed), Open / Close / OverDueDate = its tickets, items, requirements,
     chapters, changes and the ticket status, like the lines of an IP release group. The numbers come from ds3_write_changes_page (DS3_SPEC_STATS)."""
     from urllib.parse import quote as _q
     zero = {'items': 0, 'req': 0, 'cmt': 0, 'chap': 0, 'chg_items': 0, 'chg': 0, 'chg7': 0, 'with_tk': 0, 'done': 0, 'no_tk': 0, 'pend': 0, 'tk': {}}
+    by_name = {}
     for entry, oid, heading, fname, tkt in DS3_GROUP.get(sheet, []):
         row = issue_sum_dict.get(entry)
         if row is None:
@@ -8872,6 +8874,7 @@ def ds3_fill_summary(sheet):
         DS3_HREF[entry] = href
         need = s['req']
         pct = round(100.0 * s['done'] / need) if need else 0
+        by_name.setdefault(issue_name_dict.get(entry) or heading, []).append(pct)
         row['Open'] = sum(1 for x in tks if x.get('state') == 'open')
         row['Close'] = sum(1 for x in tks if x.get('state') == 'closed')
         row['OverDueDate'] = sum(1 for x in tks if x.get('overdue'))
@@ -8884,6 +8887,10 @@ def ds3_fill_summary(sheet):
         row['Changes'] = f'<a href="{href}">{s["chg"]}</a>' + (f' <span class="rv-badge rv-upd">{s["chg7"]} in 7 days</span>' if s['chg7'] else '')
         row['Status'] = (f'{s["with_tk"]} with ticket' + (f', <span class="rv-badge rv-new">{s["no_tk"]} without</span>' if s['no_tk'] else '') +
                          (f', <span class="rv-badge rv-upd">{s["pend"]} change{"" if s["pend"] == 1 else "s"} not noted</span>' if s['pend'] else ''))
+
+    if by_name:
+        avgs = [sum(v) / len(v) for v in by_name.values()]
+        DS3_AVG[sheet] = {'pct': round(sum(avgs) / len(avgs)), 'n': len(avgs)}
 
 def ds3_panel(st_of):
     """The edit panel shared with the other pages (templates/partials/ticket_panel.html: status, priority, assignee, due date, custom fields, notes, journals,
@@ -11521,6 +11528,7 @@ summary_data = {
     'groups':issue_group_dict,
     'extras':bug_extras,
     'ipdev_groups':{g: {k: v for k, v in s.items() if k != 'mat'} for g, s in IPDEV_GROUPS.items()},
+    'avg_groups': DS3_AVG,
     'ipdev_live_json': json.dumps(IPDEV_LIVE, ensure_ascii=False).replace('</', '<\\/'),
     'rejs': build_rejected_by_group(),
     'date': current_time,
