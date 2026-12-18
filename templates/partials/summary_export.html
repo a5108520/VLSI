@@ -99,7 +99,7 @@
             if (rows.length < 2) { say('no rows to export'); return; }
             var sheet = (box.id || 'Summary').replace(/^collapse/, '');
             var act = toggle.querySelector('.vt-btn.active');
-            var view = act ? clean(act.textContent).replace(/\s*\(\d+\)\s*$/, '') : 'view';
+            var view = act ? clean(act.textContent).replace(/\s*\(\d+\)\s*$/, '') : 'Summary';
             var day = new Date().toISOString().slice(0, 10);
             var fn = (sheet + '_' + view + '_' + day).replace(/[^A-Za-z0-9_.-]+/g, '_');
             var title = sheet + ' - ' + view + ' - ' + day;
@@ -132,5 +132,13 @@
     }
 
     [].forEach.call(document.querySelectorAll('.view-toggle'), addBar);
+    /* groups without a view switch (3DS, tickets of a parent, ...): an own row with the same Export bar above their table */
+    [].forEach.call(document.querySelectorAll('.collapse'), function (box) {
+        if (box.querySelector('.view-toggle') || !box.querySelector('.table-responsive')) return;
+        var bar = document.createElement('div');
+        bar.className = 'view-toggle';
+        box.insertBefore(bar, box.firstChild);
+        addBar(bar);
+    });
 })();
 </script>
