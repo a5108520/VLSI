@@ -1,0 +1,136 @@
+<!-- Summary page: Export bar in the "View:" row of every sheet (By hierarchy / By function team / By assignee / Flat list).
+     It exports the view that is shown right now (rows hidden by a filter are left out; sub-group names become a "Group" column):
+     Copy (TSV for Excel / Teams), CSV, Excel (.xls), PDF / Print (the browser's print dialog: choose "Save as PDF").
+     No library and no CDN needed. Keep this file free of the Jinja delimiters (open-brace followed by brace, percent or hash): it is included by the template. -->
+<style>
+.sx-tools { display: inline-flex; gap: 6px; align-items: center; margin-left: 14px; }
+.sx-tools .sx-lbl { color: var(--slate-500); font-weight: 600; }
+.sx-tools button { border: 1px solid var(--slate-200); background: #fff; color: var(--slate-700); border-radius: 8px; padding: 4px 12px; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.sx-tools button:hover { border-color: var(--primary); color: var(--primary); }
+.sx-tools .sx-msg { font-size: 0.78rem; color: var(--slate-500); margin-left: 4px; }
+@media print { .sx-tools { display: none; } }
+</style>
+<script>
+(function () {
+    var NBSP = String.fromCharCode(160), NL = String.fromCharCode(10), CRLF = String.fromCharCode(13, 10), TAB = String.fromCharCode(9), BOM = String.fromCharCode(0xFEFF);
+
+    function clean(s) { return String(s).split(NBSP).join(' ').replace(/\s+/g, ' ').trim(); }
+    function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+    /* the text of one cell: the review column lists its badges ("3 new; 1 updated"), elsewhere the badges are dropped (the status already says it) */
+    function cellText(td, head) {
+        var badges = td.querySelectorAll('.rv-badge');
+        if (badges.length && /review/i.test(head || '')) {
+            return [].map.call(badges, function (b) { return clean(b.textContent); }).join('; ');
+        }
+        if (badges.length) {
+            var c = td.cloneNode(true);
+            [].forEach.call(c.querySelectorAll('.rv-badge'), function (b) { b.parentNode.removeChild(b); });
+            return clean(c.textContent);
+        }
+        return clean(td.textContent);
+    }
+
+    /* the table that is shown in a sheet box: by hierarchy, flat list, function team or assignee */
+    function shownTable(box) {
+        var sels = ['.table-responsive', '.flat-view', '.team-view', '.asg-view'];
+        for (var i = 0; i < sels.length; i++) {
+            var el = box.querySelector(sels[i]);
+            if (el && el.style.display !== 'none') {
+                var t = el.querySelector('table');
+                if (t) return t;
+            }
+        }
+        return null;
+    }
+
+    /* header + the visible rows; with sub-groups a first column "Group" is added */
+    function grab(t) {
+        var head = null, body = [], group = '', hasGroup = false;
+        [].forEach.call(t.rows, function (r) {
+            if (!r.cells.length || window.getComputedStyle(r).display === 'none') return;
+            if (r.classList.contains('subgroup-row')) {
+                var n = r.cells[0].childNodes[0];
+                group = clean(n ? n.textContent : r.cells[0].textContent);
+                hasGroup = true;
+                return;
+            }
+            if (r.cells[0].tagName === 'TH') {
+                if (!head) head = [].map.call(r.cells, function (c) { return clean(c.textContent); });
+                return;
+            }
+            body.push({ g: group, c: [].map.call(r.cells, function (td, i) { return cellText(td, head && head[i]); }) });
+        });
+        var rows = [];
+        if (head) rows.push(hasGroup ? ['Group'].concat(head) : head);
+        body.forEach(function (b) { rows.push(hasGroup ? [b.g].concat(b.c) : b.c); });
+        return rows;
+    }
+
+    function save(name, mime, text) {
+        var u = URL.createObjectURL(new Blob([text], { type: mime })), l = document.createElement('a');
+        l.href = u; l.download = name; document.body.appendChild(l); l.click(); l.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 2000);
+    }
+    function htmlTable(rows) {
+        return '<table><thead><tr>' + rows[0].map(function (v) { return '<th>' + esc(v) + '</th>'; }).join('') + '</tr></thead><tbody>'
+            + rows.slice(1).map(function (r) { return '<tr>' + r.map(function (v) { return '<td>' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+    }
+
+    function addBar(toggle) {
+        if (toggle.querySelector('.sx-tools')) return;
+        var box = toggle.closest('.collapse');
+        if (!box) return;
+        var d = document.createElement('span');
+        d.className = 'sx-tools';
+        d.innerHTML = '<span class="sx-lbl">Export:</span><button type="button" data-a="copy" title="copy the table (paste into Excel / Teams / mail)">Copy</button>'
+            + '<button type="button" data-a="csv">CSV</button><button type="button" data-a="xls">Excel</button>'
+            + '<button type="button" data-a="pdf" title="opens the print dialog: choose Save as PDF">PDF / Print</button><span class="sx-msg"></span>';
+        var link = toggle.querySelector('a');
+        if (link) toggle.insertBefore(d, link); else toggle.appendChild(d);
+        d.onclick = function (e) {
+            var b = e.target.closest('button');
+            if (!b) return;
+            var a = b.getAttribute('data-a'), msg = d.querySelector('.sx-msg');
+            var say = function (s) { msg.textContent = s; setTimeout(function () { msg.textContent = ''; }, 4000); };
+            var t = shownTable(box);
+            if (!t) { say('no table to export'); return; }
+            var rows = grab(t);
+            if (rows.length < 2) { say('no rows to export'); return; }
+            var sheet = (box.id || 'Summary').replace(/^collapse/, '');
+            var act = toggle.querySelector('.vt-btn.active');
+            var view = act ? clean(act.textContent).replace(/\s*\(\d+\)\s*$/, '') : 'view';
+            var day = new Date().toISOString().slice(0, 10);
+            var fn = (sheet + '_' + view + '_' + day).replace(/[^A-Za-z0-9_.-]+/g, '_');
+            var title = sheet + ' - ' + view + ' - ' + day;
+            if (a === 'copy') {
+                var tsv = rows.map(function (r) { return r.join(TAB); }).join(NL);
+                var fb = function () {
+                    var x = document.createElement('textarea');
+                    x.value = tsv; document.body.appendChild(x); x.select();
+                    try { document.execCommand('copy'); say('copied ' + (rows.length - 1) + ' rows'); } catch (er) { say('copy not allowed by the browser'); }
+                    x.remove();
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tsv).then(function () { say('copied ' + (rows.length - 1) + ' rows'); }, fb); else fb();
+            } else if (a === 'csv') {
+                save(fn + '.csv', 'text/csv;charset=utf-8', BOM + rows.map(function (r) {
+                    return r.map(function (v) { return '"' + String(v).split('"').join('""') + '"'; }).join(',');
+                }).join(CRLF));
+                say('saved ' + fn + '.csv');
+            } else if (a === 'xls') {
+                save(fn + '.xls', 'application/vnd.ms-excel', BOM + '<html><head><meta charset="utf-8"></head><body><h3>' + esc(title) + '</h3>' + htmlTable(rows) + '</body></html>');
+                say('saved ' + fn + '.xls');
+            } else if (a === 'pdf') {
+                var w = window.open('', '_blank');
+                if (!w) { say('the browser blocked the print window'); return; }
+                w.document.write('<html><head><title>' + esc(fn) + '</title><style>@page{size:landscape;margin:12mm}body{font:12px Arial,sans-serif}h3{margin:0 0 8px}'
+                    + 'table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px 6px;vertical-align:top;text-align:left}th{background:#e5e7eb}</style></head><body><h3>'
+                    + esc(title) + '</h3>' + htmlTable(rows) + '</body></html>');
+                w.document.close(); w.focus(); w.print();
+            }
+        };
+    }
+
+    [].forEach.call(document.querySelectorAll('.view-toggle'), addBar);
+})();
+</script>
