@@ -37,6 +37,7 @@ box-shadow:0 8px 24px rgba(20,34,87,.22);display:flex;flex-direction:column;just
 .rk{width:26px;height:26px;border-radius:7px;color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center;flex:none}
 .rkb{flex:1;min-width:0}.rkt{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:3px}
 .rkt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rkt span:last-child{color:var(--mut);white-space:nowrap}
+.io-prop{border-bottom:1px dotted #2156d9;cursor:help}
 """
 
 
