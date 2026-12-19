@@ -867,6 +867,30 @@ The DFT spec summary ticket belongs to the BOM sheet now, so several projects ca
 - **Summary lines of the 3DS sheet:** one line per sheet row, in the sub-group named by its `Name` column (no extra "Other" sub-group any more; an empty Name uses the specification title). The main link opens the CHANGE TABLE of that specification (`output/3DS_Changes.html#spec=<name>`: the page filters itself to it; "Clear all filters" shows all specifications), and a second link on the same line opens the full content page. The content page has a link back to the changes of its specification.
 - **One link per specification in the Summary** (correction): the line of a sheet row has ONLY the link to its change table (`3DS_Changes.html#spec=<name>`). The link to the full content page is on the change page: a button "Open the full content of <specification>" at the top, which follows the Specification filter (all full-content links are listed when no single specification is selected). The content page keeps a link back to the changes of its specification.
 
+## 3DS: tickets, progress and Summary line (latest; replaces the older progress / cards / chart notes above)
+
+**Two kinds of ticket, two behaviours**
+
+| | Per-spec ticket (`Ticket` column of the 3DS sheet) | Per-item ticket (created / linked on the change page) |
+|---|---|---|
+| Journal note | Every change of the specification found in the run: Added, Updated, Moved, Removed; requirements, comments and chapters. One note per run: summary line + table + link to the change page | Only when the CONTENT of its linked requirement changed in the run, listing the content changes of that item |
+| Status | Never changed (journal only) | Open: note only. Closed: note + status set to **Feedback** in the same update. Ended (Aborted, Stopped, Suspended, Rejected, Duplicated, Cancelled): not touched at all |
+| Not a trigger | | Title, name, type, revision, maturity, place, id change, added / removed item: history only |
+| Items covered | All item kinds | Requirements only (comments and chapters have no ticket) |
+| Switch | `--3ds_ticket_write yes / dry` | `--3ds_reopen yes / no` |
+
+A change is never posted twice to the same ticket. Reopening needs a Redmine status named "Feedback" and a workflow that allows the move for the script's account; otherwise the ticket stays closed and the log warns.
+
+**Progress of a specification** = (requirements with a ticket + requirements whose tickets are all closed) / (2 x requirements). Example: 2 of 98 requirements have a ticket and 1 of them is closed: (2 + 1) / 196 = 2%. As in the other groups, Aborted / Stopped (ended) tickets count as closed, and they are also counted in the **Rejected** column. The group header shows the average of its sub-groups. The 3DS change page uses the same formula in the Progress card and the gauge of the navy card.
+
+**Summary line of a specification**: ID, Subject, Progress, Total, Requirements, Comments, Chapters, Changes, Status, Open, Close, OverDueDate, Rejected (no Assignee). The counters are pills like Open / Close / Overdue in the other groups, grey when zero. The Summary script finds the Open / Close / OverDueDate cells by their header name, not by position.
+
+**3DS change page**: six aligned cards (Progress, Requirements, With a ticket, Without a ticket, Changes in the last 7 days, Overdue tickets). The charts "Progress by specification" and "Requirements by ticket state, per specification" were removed as redundant; the "ticket filter" label (with its clear link) is now on the "Tickets by state" card.
+
+**Summary page**: the welcome chip (initials avatar and "Welcome, <Redmine login>") is at the top right of the header; it shows **Guest** when nobody is logged in or the page is opened from disk. The group headers use one navy / blue / teal palette (closed navy, open light blue, overdue teal, rejected grey-blue dashed); the IP_Development group uses the same bar and sizes as the others.
+
+Not run: no working Python on the PC that made these changes, so generate once and check the pages.
+
 ## IP development progress: IP Central Shelf (--ip_dev_sum)
 
 After `IP_Central_Shelf_Proposal.pptx`: the IP team writes ONE `ip_manifest.yaml` per exact release; the dashboard reads it, judges progress / quality / maturity automatically, and a leader approves the exact version to PUBLIC.
@@ -1133,7 +1157,7 @@ New column right after "BOM Revision" on the IP release ticket tables: the revis
 
 ## Charts (BOM, DFT spec and 3DS pages)
 
-- The amCharts logo is hidden (`root._logo.dispose()` plus a CSS rule)
+- The amCharts logo is hidden on every page: `root._logo.dispose()` plus the CSS rule in `templates/partials/theme.css` (pages written through `with_theme`)
 - Donut: labels of slices under 5% are hidden (they overlapped, e.g. "Revision mismatch" / "Older than IP BOM"); a legend under the donut lists every status, hover a slice for its number
 - BOM page: the summary cards (Hierarchies ... Common files) are on ONE row (equal width, scrolls sideways on a narrow window)
 - Not run (no Python on this PC)

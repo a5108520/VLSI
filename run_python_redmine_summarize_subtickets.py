@@ -8826,9 +8826,7 @@ function tkChart(){if(!window.am5||!window.am5percent||!window.am5xy)return;TKON
   if(g1.length||g2.length)dual('wk',d.W,'w',g1,g2,0,chClick);else noCh('wk','No change and no ticket in the last 12 weeks.');
   donut('pie',KCOL.map(function(c){return [c[0],d.K[c[0]]||0,c[1]]}),d.nCh,'changes',function(c){TKF='';tkFl();setKind(c)});
   donut('ty',[['Requirements',d.TY.req,'#2f6fdc'],['Comments',d.TY.cmt,'#26b5cf'],['Chapters',d.TY.chap,'#8b5cf6']],d.nIt,'items',null);
-  donut('tkd',TKCAT.map(function(c){return [c[0],d.T[c[0]]||0,c[1]]}),d.req,'requirements',function(c){tkFilt(null,c)});
-  var s1=used(dAll.S,'c_',KCOL),s2=used(dAll.S,'t_',TKCAT);
-  if(dAll.S.length){var hs=dAll.S.slice().sort(function(a,b){return b.req-a.req||String(a.h).localeCompare(String(b.h))});hs.forEach(function(x){var c=0;KCOL.forEach(function(k){c+=x['c_'+k[0]]||0});x.lbl=x.h+' ('+c+' chg)'});hbar('sp',hs,'lbl',s2,chClick)}else noCh('sp','No specification yet.')}
+  donut('tkd',TKCAT.map(function(c){return [c[0],d.T[c[0]]||0,c[1]]}),d.req,'requirements',function(c){tkFilt(null,c)});}
 var TKSEL=null;
 function initCharts(){
   if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkd','ty'].forEach(function(p){noCh(p,'amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.')});return}
@@ -8874,11 +8872,8 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<div class="foot"><span><b id="h3Tk"></b></span><span><span id="h3Pend" style="color:#ffd48a"></span> &nbsp; <span class="neg" id="h3Od"></span></span></div></div>'
             '<div class="ov-card w8"><h3>Changes and tickets per week <small>last 12 weeks &middot; left bar = changes by kind, right bar = tickets linked / created that week, by their state now</small></h3><div id="wk" style="height:270px"></div></div>'
             '<div class="ov-card"><h3>Kind of change <small>click = filter</small></h3><div id="pie" style="height:220px"></div></div>'
-            '<div class="ov-card"><h3>Tickets by state <small>click = filter</small></h3><div id="tkd" style="height:220px"></div></div>'
+            '<div class="ov-card"><h3>Tickets by state <small><span id="tkfl"></span> click = filter</small></h3><div id="tkd" style="height:220px"></div></div>'
             '<div class="ov-card"><h3>Items by type <small>requirements, comments, chapters</small></h3><div id="ty" style="height:220px"></div></div>'
-            '<div class="ov-card"><h3>Progress by specification <small id="spSum"></small></h3><div id="spList" class="ov-scroll" style="max-height:230px"></div></div>'
-            '<div class="ov-card w8"><h3>Requirements by ticket state, per specification <small><span id="tkfl"></span> one bar per specification = its requirements by ticket state (the number of changes is in the label); click = filter the table</small></h3>'
-            '<div id="sp" style="height:330px"></div></div>'
             '</div></section>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
             '<div id="msg"><input class="mss" placeholder="Search values..."><div class="msa"><a href="#" class="msall">Select all</a><a href="#" class="msnone">Clear</a></div><div class="msl"></div><div class="msfoot" style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button type="button" class="mscn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 12px;font-weight:700;cursor:pointer">Cancel</button><button type="button" class="msok" style="border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;padding:4px 14px;font-weight:700;cursor:pointer">OK</button></div></div>'

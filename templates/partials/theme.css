@@ -120,3 +120,6 @@ html body table.t thead tr.flt th.hlc { background:#99f6e4 !important; box-shado
 
 /* label of the group header bars: white with a dark navy outline, readable on navy, blue and teal segments and on the empty track */
 .gp-txt{color:#fff !important;text-shadow:0 0 2px #0d1a52,0 0 3px #0d1a52,0 1px 3px #0d1a52 !important}
+
+/* amCharts logo: hidden on every page */
+a[title*="amCharts"],a[href*="amcharts.com"],[aria-label*="amCharts"]{display:none !important}
