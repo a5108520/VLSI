@@ -512,6 +512,76 @@
       "title": "ChangeIPVersion",
       "type": "object"
     },
+    "CloneInstance": {
+      "additionalProperties": false,
+      "description": "A copy of an instance (same module) placed in a module of the design. Parameters are copied from the original unless\n``inherit_parameters`` is false; ``parameters`` overrides. Connections are never guessed: ``connections`` (port -> net /\nselect / constant of the parent) and, with ``inherit_inputs``, the original's input bindings. Anything else is left open.",
+      "properties": {
+        "connections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Connections",
+          "type": "object"
+        },
+        "inherit_inputs": {
+          "default": false,
+          "title": "Inherit Inputs",
+          "type": "boolean"
+        },
+        "inherit_parameters": {
+          "default": true,
+          "title": "Inherit Parameters",
+          "type": "boolean"
+        },
+        "instance": {
+          "title": "Instance",
+          "type": "string"
+        },
+        "instance_name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Instance Name",
+          "type": "string"
+        },
+        "operation": {
+          "const": "clone_instance",
+          "default": "clone_instance",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent"
+        }
+      },
+      "required": [
+        "instance",
+        "instance_name"
+      ],
+      "title": "CloneInstance",
+      "type": "object"
+    },
     "Connect": {
       "additionalProperties": false,
       "description": "Bind ``destination`` (an instance port, e.g. ``soc_top.u_gpu.scan_mode``) to ``source``\n(an endpoint path, optionally with ``bits`` 'msb:lsb', or a constant like ``1'b0``).",
@@ -639,6 +709,57 @@
         "file"
       ],
       "title": "CreateFile",
+      "type": "object"
+    },
+    "CreateModule": {
+      "additionalProperties": false,
+      "description": "A new module in a new file (listed in project.yaml unless ``add_to_project`` is false). ``body`` is put inside it as given.",
+      "properties": {
+        "add_to_project": {
+          "default": true,
+          "title": "Add To Project",
+          "type": "boolean"
+        },
+        "body": {
+          "default": "",
+          "title": "Body",
+          "type": "string"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "module": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Module",
+          "type": "string"
+        },
+        "operation": {
+          "const": "create_module",
+          "default": "create_module",
+          "title": "Operation",
+          "type": "string"
+        },
+        "ports": {
+          "items": {
+            "$ref": "#/$defs/ModulePort"
+          },
+          "title": "Ports",
+          "type": "array"
+        }
+      },
+      "required": [
+        "module"
+      ],
+      "title": "CreateModule",
       "type": "object"
     },
     "Disconnect": {
@@ -808,6 +929,36 @@
         "instance"
       ],
       "title": "FlattenInstance",
+      "type": "object"
+    },
+    "ModulePort": {
+      "properties": {
+        "direction": {
+          "enum": [
+            "input",
+            "output",
+            "inout"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "width": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "direction"
+      ],
+      "title": "ModulePort",
       "type": "object"
     },
     "MoveInstance": {
@@ -1354,9 +1505,11 @@
             "bulk_disconnect": "#/$defs/BulkDisconnect",
             "bulk_set_parameter": "#/$defs/BulkSetParameter",
             "change_ip_version": "#/$defs/ChangeIPVersion",
+            "clone_instance": "#/$defs/CloneInstance",
             "connect": "#/$defs/Connect",
             "convert_named": "#/$defs/ConvertNamed",
             "create_file": "#/$defs/CreateFile",
+            "create_module": "#/$defs/CreateModule",
             "disconnect": "#/$defs/Disconnect",
             "edit_file": "#/$defs/EditFile",
             "extract_filelist": "#/$defs/ExtractFilelist",
@@ -1456,6 +1609,12 @@
           },
           {
             "$ref": "#/$defs/AddCatalog"
+          },
+          {
+            "$ref": "#/$defs/CloneInstance"
+          },
+          {
+            "$ref": "#/$defs/CreateModule"
           }
         ]
       },
@@ -1516,9 +1675,11 @@
                 "bulk_disconnect": "#/$defs/BulkDisconnect",
                 "bulk_set_parameter": "#/$defs/BulkSetParameter",
                 "change_ip_version": "#/$defs/ChangeIPVersion",
+                "clone_instance": "#/$defs/CloneInstance",
                 "connect": "#/$defs/Connect",
                 "convert_named": "#/$defs/ConvertNamed",
                 "create_file": "#/$defs/CreateFile",
+                "create_module": "#/$defs/CreateModule",
                 "disconnect": "#/$defs/Disconnect",
                 "edit_file": "#/$defs/EditFile",
                 "extract_filelist": "#/$defs/ExtractFilelist",
@@ -1618,6 +1779,12 @@
               },
               {
                 "$ref": "#/$defs/AddCatalog"
+              },
+              {
+                "$ref": "#/$defs/CloneInstance"
+              },
+              {
+                "$ref": "#/$defs/CreateModule"
               }
             ]
           },

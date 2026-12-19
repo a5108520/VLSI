@@ -482,7 +482,15 @@ def verify_build(expectations: list[dict[str, Any]], before, after) -> list[str]
     return out
 
 
+def _instance_added(exp, a, b) -> list[str]:
+    got = next((i for i in b.instances if i.path == exp["instance"]), None)
+    if got is None:
+        return [f"{exp['instance']} does not exist after the change"]
+    return [] if got.definition_name == exp["module"] else [f"{exp['instance']} is {got.definition_name}, expected {exp['module']}"]
+
+
 _VERIFIERS = {
+    "instance_added": _instance_added,
     "build_unchanged": lambda exp, a, b: [],
     "hierarchy_extracted": lambda exp, a, b: _hierarchy_extracted(exp, a, b),
     "hierarchy_flattened": lambda exp, a, b: _hierarchy_flattened(exp, a, b),
@@ -561,7 +569,7 @@ def unexpected_changes(expectations: list[dict[str, Any]], a: DesignModel, b: De
         elif k == "ip_added":
             new_inst.append(e["instance"])
             new_defs.update(e["definitions"])
-    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed") for e in expectations):
+    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed", "instance_added") for e in expectations):
         return []  # reported in the delta, not judged
     out: list[str] = []
 

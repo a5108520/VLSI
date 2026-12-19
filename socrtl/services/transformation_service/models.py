@@ -297,8 +297,40 @@ class AddCatalog(_Op):
     path: str
 
 
+class CloneInstance(_Op):
+    """A copy of an instance (same module) placed in a module of the design. Parameters are copied from the original unless
+    ``inherit_parameters`` is false; ``parameters`` overrides. Connections are never guessed: ``connections`` (port -> net /
+    select / constant of the parent) and, with ``inherit_inputs``, the original's input bindings. Anything else is left open."""
+
+    operation: Literal["clone_instance"] = "clone_instance"
+    instance: str
+    instance_name: str = Field(pattern=IDENT)
+    parent: str | None = None  # instance path of the module that gets the copy (default: the original's parent)
+    inherit_parameters: bool = True
+    parameters: dict[str, int | str] = Field(default_factory=dict)
+    inherit_inputs: bool = False
+    connections: dict[str, str] = Field(default_factory=dict)
+
+
+class ModulePort(BaseModel):
+    name: str = Field(pattern=IDENT)
+    direction: Literal["input", "output", "inout"]
+    width: int = Field(default=1, ge=1)
+
+
+class CreateModule(_Op):
+    """A new module in a new file (listed in project.yaml unless ``add_to_project`` is false). ``body`` is put inside it as given."""
+
+    operation: Literal["create_module"] = "create_module"
+    module: str = Field(pattern=IDENT)
+    file: str | None = None  # default rtl/<module>.sv
+    ports: list[ModulePort] = Field(default_factory=list)
+    body: str = ""
+    add_to_project: bool = True
+
+
 Operation = Annotated[
-    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed | CreateFile | AddSources | RemoveSources | AddCatalog,
+    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed | CreateFile | AddSources | RemoveSources | AddCatalog | CloneInstance | CreateModule,
     Field(discriminator="operation"),
 ]
 

@@ -120,7 +120,7 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
 
         # 6. diagnostics / findings: new errors must be the expected consequence --------------
         allowed = allowed_new_findings(plan.expectations, b)
-        free = any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed") for e in plan.expectations)  # text edit: new findings are reported, not blocking
+        free = any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed", "instance_added") for e in plan.expectations)  # text edit: new findings are reported, not blocking
         bad = [] if free else [f"{v[0]} {v[1]}" for v in diff.findings_added.values()
                                if v[2] in ("error", "fatal") and (v[0], v[1]) not in allowed]
         if bad and accept_new_findings:
