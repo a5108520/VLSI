@@ -737,6 +737,19 @@
           "default": null,
           "title": "File"
         },
+        "instance_name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Name"
+        },
         "module": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
           "title": "Module",
@@ -747,6 +760,18 @@
           "default": "create_module",
           "title": "Operation",
           "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent"
         },
         "ports": {
           "items": {

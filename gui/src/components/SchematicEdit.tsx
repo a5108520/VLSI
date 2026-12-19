@@ -384,6 +384,24 @@ export function moveOutSpec(c: Ctx, nodes: SchNode[]): EditSpec | string {
            build: () => paths.map((p) => ({ operation: "move_instance_out", instance: p })) };
 }
 
+export function cloneSpec(c: Ctx, nodes: SchNode[]): EditSpec | string {
+  if (nodes.some((n) => n.group_size > 1)) return "generate copies cannot be cloned";
+  const paths = nodes.flatMap(pathsOf);
+  if (!paths.length) return "select the instances to clone";
+  const one = paths.length === 1;
+  return {
+    title: `Clone ${one ? leaf(paths[0]) : `${paths.length} instances`} in ${leaf(c.scope)}`,
+    lines: [...paths.slice(0, 8), "same module; parameters copied (override later with Set parameter); outputs stay open"],
+    fields: [{ key: "name", label: one ? "new instance name" : "name suffix", value: one ? "" : "_copy", placeholder: one ? "e.g. u_gpu2" : "_copy" },
+             { key: "inh", label: "inputs", value: "no", options: ["no", "yes"] }],
+    build: (v) => {
+      const nm = v.name.trim();
+      if (!nm || !IDENT.test(one ? nm : `x${nm}`)) return one ? "enter a valid instance name" : "enter a suffix of letters, digits and _";
+      return paths.map((p) => ({ operation: "clone_instance", instance: p, instance_name: one ? nm : `${leaf(p)}${nm}`, inherit_inputs: v.inh === "yes" }));
+    },
+  };
+}
+
 const runOr = (c: Ctx, s: EditSpec | string) => (typeof s === "string" ? c.fail(s) : c.run(s));
 
 // ------------------------------------------------------------------------------------------------ instances
@@ -412,6 +430,7 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
       { id: "nodes-remove", label: `Remove ${sel.length} instances`, danger: true, run: () => c.run({
         title: `Remove ${sel.length} instances`, lines: selPaths, accept: false,
         build: () => selPaths.map((p) => ({ operation: "remove_ip", instance: p })) }) },
+      { id: "nodes-clone", label: `Clone ${sel.length} instances…`, run: () => runOr(c, cloneSpec(c, sel)) },
       { id: "nodes-clear", label: "Clear selection", run: () => c.onSelectNodes([]) }, "-");
   }
   items.push(
@@ -443,6 +462,7 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
         disabled: !c.scopeParent ? "this is the top level" : generated ? "generate copies" : undefined, run: () => runOr(c, moveOutSpec(c, [node])) },
       { id: "node-wrap", label: "Wrap in a new module…", disabled: generated ? "generate copies: select the group in its parent" : undefined,
         run: () => runOr(c, groupSpec(c, [node])) },
+      { id: "node-clone", label: "Clone…", disabled: generated ? "generate copies cannot be cloned" : undefined, run: () => runOr(c, cloneSpec(c, [node])) },
     ] },
     { id: "node-move", label: "Move into ▸", disabled: siblings.length && !generated ? undefined : "no sibling instance", sub: siblings.map((s) => ({
       id: `node-move-${s.label}`, label: `${s.label} (${s.definition})`, run: () => runOr(c, moveIntoSpec(c, [node], s)) })) },
@@ -463,6 +483,20 @@ export function paneMenu(c: Ctx): MenuState["items"] {
       fields: [{ key: "name", label: "name", value: "" }, { key: "dir", label: "direction", value: "input", options: ["input", "output", "inout"] }, { key: "w", label: "width", value: "1" }],
       build: (v) => (!IDENT.test(v.name.trim()) ? "enter a name" : [{ operation: "add_port", module: c.scopeDef, name: v.name.trim(), direction: v.dir, width: Math.max(1, Number(v.w) || 1) }]) }) },
     { id: "pane-addip", label: "Add IP…", run: c.onAddIp },
+    { id: "pane-newmod", label: `New module in ${c.scopeDef}…`, run: () => c.run({
+      title: `A new module, instantiated in ${c.scopeDef}`, lines: ["a new file in the project (listed in project.yaml); the instance has every port open"],
+      fields: [{ key: "module", label: "module name", value: "" }, { key: "inst", label: "instance name", value: "" },
+               { key: "ports", label: "ports", value: "", placeholder: "clk:input, d:output:8  (name:direction[:width])" }],
+      build: (v) => {
+        if (!IDENT.test(v.module.trim()) || !IDENT.test(v.inst.trim())) return "enter the module and instance names";
+        const ports: { name: string; direction: string; width: number }[] = [];
+        for (const t of v.ports.split(/[,\s]+/).filter(Boolean)) {
+          const m = /^([A-Za-z_]\w*):(input|output|inout)(?::(\d+))?$/.exec(t);
+          if (!m) return `bad port '${t}' (name:direction[:width])`;
+          ports.push({ name: m[1], direction: m[2], width: Number(m[3] || 1) });
+        }
+        return [{ operation: "create_module", module: v.module.trim(), ports, parent: c.scope, instance_name: v.inst.trim() }];
+      } }) },
     { id: "pane-ungroup", label: `Ungroup this level (flatten ${leaf(c.scope)} into ${c.scopeParent ? leaf(c.scopeParent) : "—"})`,
       disabled: c.scopeParent ? undefined : "the top cannot be ungrouped",
       run: () => c.run({ title: `Ungroup ${leaf(c.scope)} (flatten it into ${c.scopeParent ? leaf(c.scopeParent) : ""})`,

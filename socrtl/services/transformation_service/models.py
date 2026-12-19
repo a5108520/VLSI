@@ -327,6 +327,8 @@ class CreateModule(_Op):
     ports: list[ModulePort] = Field(default_factory=list)
     body: str = ""
     add_to_project: bool = True
+    parent: str | None = None  # instance path of a module that also gets one instance of the new module (all ports open)
+    instance_name: str | None = Field(default=None, pattern=IDENT)
 
 
 Operation = Annotated[

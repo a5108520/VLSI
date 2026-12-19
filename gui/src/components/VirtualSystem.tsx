@@ -236,8 +236,8 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
       </section>
       <section className="xp vsys-create" data-testid="vsys-create"><h3>Create <small>IO, RTL wrappers and, optionally, a new project (your design is not changed)</small></h3>
         <div className="dlg-actions"><button data-testid="vsys-auto" disabled={autoBusy || !!chkErr || !hasAny} onClick={runAuto}
-          title="Proposes decisions (a clock / reset / DFT / IRQ domain, output-to-input pairs, inputs for the new top) for the IPs and clones; nothing changes until you accept">Auto-connect IPs / clones?</button></div>
-        {autoBusy && <div className="small muted">working?</div>}
+          title="Proposes decisions (a clock / reset / DFT / IRQ domain, output-to-input pairs, inputs for the new top) for the IPs and clones; nothing changes until you accept">Auto-connect IPs / clones…</button></div>
+        {autoBusy && <div className="small muted">working…</div>}
         {auto && <div className="small" data-testid="vsys-auto-result">
           <div>{auto.summary.decisions} decision(s): {auto.summary.high_confidence} high confidence (ticked), {auto.summary.needs_review} to review, {auto.summary.ambiguous} ambiguous (never automatic); {auto.summary.unresolved_outputs} output(s) stay open</div>
           <table className="xtable small"><thead><tr><th></th><th>kind</th><th>net</th><th>members</th><th>conf.</th><th>why</th></tr></thead>
@@ -258,7 +258,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
             <option value="inherit">inherit everything: the whole current design (as it is now, with its applied changes) + the new wrappers</option></select></div></>}
         <div className="dlg-actions"><button className="primary" data-testid="vsys-create-go" disabled={crBusy || busy || wrBusy || !!chkErr || !hasAny || (!mkIo && !mkRtl && !newProj) || rtlBlocked || (newProj && !projFolder.trim())} onClick={create}>Create</button>
           {rtlBlocked && <span className="muted small" data-testid="vsys-rtl-why"> RTL: review the IO first (or untick IO states)</span>}</div>
-        {crBusy && <div className="small muted">working?</div>}
+        {crBusy && <div className="small muted">working…</div>}
         {crMsg && <div className="xnote ok small" data-testid="vsys-create-msg">{crMsg}</div>}
         {projRes && <div className="small" data-testid="vsys-proj-result"><div>New project <code>{projRes.project}</code>: top <code>{projRes.top}</code>, {projRes.files.length} source file(s), filelist <code>{projRes.filelist}</code></div>
           <div className={projRes.validation?.status === "ok" ? "ok" : "bad"}>It builds: {projRes.validation?.status ?? "not checked"}{(projRes.validation?.errors ?? []).map((x: string, i: number) => <div key={i} className="bad">{x}</div>)}</div>
@@ -392,7 +392,7 @@ function Extras({ n, at, edit, cat }: { n: Node; at: (s: Spec) => Node; edit: (f
       <option value="later">connect: later (open)</option><option value="now">connect: now</option></select>
     <KV value={x.params ?? {}} placeholder="param=value, ..." title="parameter overrides" onChange={(v) => upd(kind, i, (y) => { y.params = v; })} />
     {x.connect === "now" && <KV value={x.connections ?? {}} placeholder="port=net, ..." title="port = net name or constant (Auto-connect fills this)" onChange={(v) => upd(kind, i, (y) => { y.connections = v; })} />}
-    <button className="small" title="Remove" onClick={() => del(kind, i)}>?</button>
+    <button className="small" title="Remove" onClick={() => del(kind, i)}>✕</button>
   </div>;
   return <div className="vsys-extras">
     {(n.ips ?? []).map((x, i) => row("ips", x, i))}{(n.clones ?? []).map((x, i) => row("clones", x, i))}

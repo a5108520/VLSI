@@ -16,6 +16,7 @@ const KINDS: [string, string][] = [
   ["rename_local_signal", "Rename signal"], ["connect", "Connect port"], ["reconnect", "Reconnect port"], ["disconnect", "Disconnect port"],
   ["set_parameter", "Set parameter"], ["convert_named", "Convert to named connections"],
   ["flatten_instance", "Flatten instance (dissolve a level)"], ["move_instance", "Move instance into a sibling"], ["move_instance_out", "Move instance out (one level up)"], ["extract_filelist", "Extract filelist"],
+  ["clone_instance", "Clone instance"], ["create_module", "New module (file + optional instance)"],
 ];
 
 export function describe(op: Op): string {
@@ -40,6 +41,8 @@ export function describe(op: Op): string {
     case "extract_hierarchy": return `group ${op.instances.length} instance(s) into new module ${op.module} (${op.instance_name})`;
     case "remove_ip": return `remove instance ${op.instance}`;
     case "create_file": return `create ${op.file}`;
+    case "clone_instance": return `clone ${op.instance} as ${op.instance_name}${op.parent ? ` in ${op.parent}` : ""}${op.inherit_inputs ? " (inputs as the original)" : ""}`;
+    case "create_module": return `new module ${op.module} (${op.ports?.length ?? 0} port(s))${op.instance_name ? `, instance ${op.instance_name} in ${op.parent}` : ""}`;
     case "add_sources": return `add ${op.files.join(", ")} to the project`;
     case "remove_sources": return `remove ${op.files.join(", ")} from the project (files kept)`;
     case "add_catalog": return `register IP catalog ${op.path}`;
@@ -81,6 +84,20 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
       case "convert_named": return need("instance") ? "the instance is required" : { operation: kind, instance: v("instance").trim() };
       case "move_instance_out": return need("instance") ? "the instance is required" : { operation: kind, instance: v("instance").trim() };
       case "flatten_instance": return need("instance") ? "the instance is required" : { operation: kind, instance: v("instance").trim() };
+      case "clone_instance": return need("instance", "iname") ? "the instance and the new name are required"
+        : { operation: kind, instance: v("instance").trim(), instance_name: v("iname").trim(), parent: v("cparent").trim() || null, inherit_inputs: v("inh") === "yes" };
+      case "create_module": {
+        if (need("mname")) return "the module name is required";
+        const ports: any[] = [];
+        for (const t of v("mports").split(/[,\s]+/).filter(Boolean)) {
+          const m = /^([A-Za-z_]\w*):(input|output|inout)(?::(\d+))?$/.exec(t);
+          if (!m) return `bad port '${t}' (name:direction[:width])`;
+          ports.push({ name: m[1], direction: m[2], width: Number(m[3] || 1) });
+        }
+        const inst = v("minst").trim(), par = v("mparent").trim();
+        if (!!inst !== !!par) return "give BOTH the parent and the instance name, or neither";
+        return { operation: kind, module: v("mname").trim(), ports, ...(inst ? { parent: par, instance_name: inst } : {}) };
+      }
       case "move_instance": return need("instance", "into") ? "instance and target are required" : { operation: kind, instance: v("instance").trim(), into: v("into").trim() };
       case "extract_filelist": return need("sources", "filelist") ? "sources and the new filelist are required" : { operation: kind, sources: v("sources").split(/[\s,]+/).filter(Boolean), filelist: v("filelist").trim() };
       default: return "unknown operation";
@@ -108,8 +125,11 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {kind === "connect" && <label className="cs-f"><span>Route</span><select data-testid="cs-promote" value={v("promote") || "no"} onChange={set("promote")}>
             <option value="no">source visible in the parent</option><option value="yes">through new ports (other hierarchy)</option></select></label>}
           {kind === "disconnect" && field("port", "Instance port", "soc_top.u_x.port")}
-          {["set_parameter", "convert_named", "flatten_instance", "move_instance", "move_instance_out"].includes(kind) && field("instance", "Instance", "soc_top.u_x")}
+          {["set_parameter", "convert_named", "flatten_instance", "move_instance", "move_instance_out", "clone_instance"].includes(kind) && field("instance", "Instance", "soc_top.u_x")}
           {kind === "move_instance" && field("into", "Into (sibling)", "soc_top.u_q")}
+          {kind === "clone_instance" && <>{field("iname", "New instance name", "u_x2")}{field("cparent", "Place in (optional)", "instance path; default: the original's parent")}
+            <label className="cs-f"><span>Inputs</span><select data-testid="cs-inh" value={v("inh") || "no"} onChange={set("inh")}><option value="no">left open</option><option value="yes">as the original's</option></select></label></>}
+          {kind === "create_module" && <>{field("mname", "Module name")}{field("mports", "Ports", "clk:input, d:output:8")}{field("mparent", "Instantiate in (optional)", "instance path")}{field("minst", "Instance name", "u_new")}</>}
           {kind === "set_parameter" && <>{field("name", "Parameter")}{field("value", "Value", "constant expression")}</>}
           {kind === "extract_filelist" && <>{field("sources", "Sources", "rtl/a.sv rtl/b.sv")}{field("filelist", "New filelist", "filelists/sub.f")}</>}
           <div className="dlg-actions"><button className="primary" data-testid="cs-add" disabled={readOnly} onClick={add}>Add to change set</button></div>

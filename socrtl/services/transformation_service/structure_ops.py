@@ -121,4 +121,38 @@ def plan_create_module(ctx: PlanContext, op: CreateModule) -> None:
     plan_create_file(ctx, CreateFile(file=rel, text="\n".join(lines) + "\n"))
     if op.add_to_project:
         plan_add_sources(ctx, AddSources(files=[rel], language="systemverilog"))
+    if op.parent or op.instance_name:
+        ctx.check("module-instance-both", "parent and instance_name are given together", bool(op.parent and op.instance_name),
+                  "to also instantiate the new module give BOTH parent (an instance path) and instance_name")
+        ppath = op.parent or ""
+        pinst = ctx.inst_by_path.get(ppath)
+        ctx.check("parent-exists", f"parent instance '{ppath}' exists", pinst is not None,
+                  f"unknown instance '{ppath}'.{ctx.suggest(ppath, sorted(ctx.inst_by_path))}")
+        assert pinst is not None
+        ctx.check("parent-plain", f"{ppath} is not inside a generate/array scope", "[" not in ppath, "instances cannot be added inside generate scopes")
+        pdef = ctx.definition(ctx.def_by_id[pinst.definition_id].name)
+        ctx.check("parent-language", f"module '{pdef.name}' is not VHDL", not ctx.is_vhdl(pdef), "adding to a VHDL module is NOT IMPLEMENTED here")
+        n = len(ctx.instances_of(pdef))
+        ctx.check("parent-single-instance", f"module '{pdef.name}' of {ppath} has one instance", n == 1,
+                  f"module '{pdef.name}' is instantiated {n} times: the new instance would appear in all of them")
+        ctx.editable(pdef.id, f"module '{pdef.name}'")
+        pds = ctx.def_syntax(pdef)
+        ctx.valid_new_name(op.instance_name or "", _taken_names(ctx, pdef), "instance")
+        ctx.pending_names.setdefault(pdef.id, set()).add(op.instance_name or "")
+        ctx.editable(pds.endmodule_region_id, f"the end of module '{pdef.name}'")
+        rel2, s, _ = ctx.span(pds.endmodule_region_id, "the parent's endmodule")
+        data = ctx.read(rel2)
+        unit = unit_indent(data).decode()
+        head = f"{op.module} {op.instance_name}"
+        if only_ws_before(data, s):
+            at = line_start(data, s)
+            body = ",\n".join(f"{unit}{unit}.{p.name}()" for p in op.ports)
+            text_i = f"\n{unit}{head} (\n{body}\n{unit});\n" if op.ports else f"\n{unit}{head} ();\n"
+        else:
+            at = s
+            text_i = f"{head} (" + ", ".join(f".{p.name}()" for p in op.ports) + "); "
+        ctx.add_edit(rel2, at, at, text_i, f"instantiate the new module {op.module} as {op.instance_name}")
+        ctx.expectations.append({"kind": "instance_added", "instance": f"{ppath}.{op.instance_name}", "module": op.module, "parent": ppath})
+        ctx.affected += [pinst.id, pdef.id]
+        ctx.notes.append(f"instance {ppath}.{op.instance_name} of the new module (all ports open)")
     ctx.notes.append(f"new module {op.module} in {rel} ({len(op.ports)} port(s))" + ("" if op.add_to_project else "; not listed in project.yaml"))

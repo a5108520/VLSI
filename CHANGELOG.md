@@ -10,6 +10,14 @@ port binds to the net. Refused only when an operand is open, selected but mapped
 parameter of the module. Validation compares only the side of such a port that must not change. `extract_hierarchy` already kept
 expressions verbatim (now tested).
 
+**Build structure from the schematic and the Virtual Design Studio.** New edit operations `clone_instance` (same module, parameters
+copied, inputs inherited only on request, outputs open) and `create_module` (a new module file listed in project.yaml, optionally
+instantiated with all ports open), planned and validated like every edit. Schematic: *Clone…* on one or several instances,
+*New module in <module>…* on the canvas; both are also in the Change set form. The studio (formerly *IO Virtual System*) takes
+catalog IPs and clones as members with connect / parameter modes, an Auto-connect review (clock / reset / DFT / IRQ domains,
+output-to-input pairs, inputs for the new top), a Create step (IO states, RTL wrappers gated on an IO review, and a NEW project
+folder that starts from scratch or inherits the whole current design; it never overwrites a project.yaml).
+
 **Virtual system: Generate SV wrappers.** Real SystemVerilog from a virtual system, one module per level, as one validated change
 set (`create_file` + `add_sources`). GUI button, `POST /api/io/vsys/{name}/wrappers`, `socbuilder io vsys NAME --wrappers`. The generated `.sv` files and `rtl.f` go to `out/out_<system>_rtl_<time>/rtl/`; the project changes only when the change set is applied. The README and the Export guide (Help) now show the folder layout: inputs, state, outputs.
 

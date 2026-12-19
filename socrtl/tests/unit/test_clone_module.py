@@ -42,3 +42,14 @@ def test_create_module_writes_the_file_and_lists_it(design, tmp_path):
     assert "new_blk.sv" in (root / "project.yaml").read_text()
     p = plan(c, {"operation": "create_module", "module": "gpu_top"})
     assert p["status"] == "REJECTED" and "already exists" in reasons(p)
+
+
+def test_create_module_can_place_an_instance_with_open_ports(design, tmp_path):
+    root, c = make(design, tmp_path)
+    op = {"operation": "create_module", "module": "new_blk", "ports": [{"name": "clk", "direction": "input"}, {"name": "d", "direction": "output", "width": 8}],
+          "parent": AC, "instance_name": "u_new"}
+    run(c, [op])
+    assert exists(c, f"{AC}.u_new")
+    assert "new_blk u_new" in (root / "rtl/accel_top.sv").read_text()
+    p = plan(c, {"operation": "create_module", "module": "other_blk", "parent": AC})
+    assert p["status"] == "REJECTED" and "BOTH" in reasons(p)
