@@ -46,7 +46,7 @@ The red / amber issue badges on schematic nodes and in Properties are clickable:
 
 ## Waive a finding
 
-A waiver records that a finding was reviewed and accepted. Waivers are written to `waivers.yaml` next to `project.yaml`, applied at once, and need no recompile.
+A waiver records that a finding was reviewed and accepted. Waivers are written to `waivers/waivers.yaml` next to `project.yaml`, applied at once, and need no recompile.
 
 1. Open the waive form: hover a row and press its **Waive…** button, right-click a row > *Waive…*, or select it and use *Waive…* in the details pane.
 2. Choose the scope: **this finding only**, every finding of this check in the instance and below, or every finding of this check in the design.
@@ -59,9 +59,9 @@ A waived finding:
 - no longer fails `socbuilder check` in CI;
 - stays listable with *show waived*.
 
-Waiving is refused (the buttons are disabled and say why) when you view an older snapshot, when there is no project file, or when `waivers.yaml` is malformed. A waiver that covers nothing new is refused ("already waived").
+Waiving is refused (the buttons are disabled and say why) when you view an older snapshot, when there is no project file, or when `waivers/waivers.yaml` is malformed. A waiver that covers nothing new is refused ("already waived").
 
-## waivers.yaml
+## waivers/waivers.yaml
 
 You can also edit the file by hand:
 

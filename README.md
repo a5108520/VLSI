@@ -302,7 +302,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `check [--severity --instance --check]` | CONN001-012 and IF001-007 findings (stored with the snapshot; exit 1 if errors that are not [waived](#findings-explanations-waivers-and-reports)) |
 | `check --summary \| --explain \| --show-waived \| --format text\|json\|csv\|html [--out F] [--waivers F]` | one line per check / what, why and how to fix / waived findings too / a report file (`--format html --out report.html`) |
 | `check --list [--explain]` | every check with what it detects, why it matters and how to fix it |
-| `waive CHECK --reason TEXT [--where SCOPE] [--fingerprint ID] [--by --until --dry-run]` | records reviewed findings in `waivers.yaml` (refused without a reason or if it covers nothing) |
+| `waive CHECK --reason TEXT [--where SCOPE] [--fingerprint ID] [--by --until --dry-run]` | records reviewed findings in `waivers/waivers.yaml` (refused without a reason or if it covers nothing) |
 | `interfaces [--links]` | logical interfaces (AXI/APB/AHB/CHI/clock/reset/irq/DFT) and how they connect |
 | `edit add-port`, `remove-port`, `add-signal`, `remove-signal`, `rename-signal` | declarations of one module |
 | `edit connect`, `connect-port`, `reconnect`, `disconnect` | instance port bindings; `connect --promote` routes across hierarchy |
@@ -414,7 +414,7 @@ showcase SoC and the demo IP catalog (uart, timer) there and compiles it (VHDL i
 Every check explains itself: **what** it detects, **why** it matters and **how to fix** it (`socbuilder check --explain`,
 `check --list --explain`, `GET /api/checks`, the GUI finding details, the HTML report).
 
-**Waivers** record findings that were reviewed and accepted, with the reason, in `waivers.yaml` next to `project.yaml`
+**Waivers** record findings that were reviewed and accepted, with the reason, in `waivers/waivers.yaml` next to `project.yaml` (an older `waivers.yaml` beside it is still read until the new file exists)
 (or `--waivers FILE` / `$SOCBUILDER_WAIVERS`). They are applied whenever findings are shown and never stored in a snapshot, so
 snapshots stay immutable and a new waiver needs no recompile. A waived finding no longer fails `socbuilder check` (CI) and no
 longer colours the hierarchy / schematic, but it stays listable (`--show-waived`, the *show waived* toggle in Problems) with its reason.
@@ -734,7 +734,7 @@ module, instance or port is refused with the reason. Navigation is disabled whil
 * **Problems** triage: severity toggles with counts, text filter (check, message, instance, file; glob / regex), grouping by check or instance.
   Clicking a finding shows its **details** next to the list: message, instance / endpoint / RTL location, what the check detects, why it
   matters and how to fix it, suggested actions, evidence, and buttons *Show in schematic & RTL*, *Trace*, *Copy* and **Waive…** (this
-  finding only / this check under the instance / this check everywhere; a reason is required; written to `waivers.yaml`, applied at once,
+  finding only / this check under the instance / this check everywhere; a reason is required; written to `waivers/waivers.yaml`, applied at once,
   no recompile). The *waived* toggle lists reviewed findings (struck through, with the reason); counts, tree badges and schematic colours
   ignore them. *Report* / *CSV* download the findings report; a banner names stale waivers or a malformed waivers file.
   **Going to an error**: clicking a finding moves the schematic to it (the parent scope of the instance, the node selected and
@@ -800,7 +800,7 @@ Everything lives next to `project.yaml`. Relative paths in project.yaml are rela
   rtl/ ...                INPUT   your RTL (any layout; listed by project.yaml or its filelists)
   recipes/rtl/            INPUT   design recipes (saved changes to replay on a new delivery), versionable
   recipes/io/             INPUT   IO Studio recipes
-  waivers.yaml            INPUT   reviewed waivers of check findings
+  waivers/                INPUT   waivers.yaml: reviewed waivers of check findings (re-applied; never in out/)
   io/                     INPUT / OUTPUT  IO Studio .io files
   db/                     STATE   design.db (snapshots), applied change sets (changes/), kept source copies
   logs/socbuilder.log     STATE   activity log (opened, compiled, applied, exported)
@@ -1427,7 +1427,7 @@ Edge/Chrome; the environment variables are listed in `gui/playwright.config.ts`)
 | `workers/compile_worker` | worker entry point (subprocess / container / other host: `SOCRTL_GHDL_WORKER_CMD`, `SOCRTL_WORKER_TMP`) | done |
 | `services/doctor.py` | `socbuilder doctor`: installation checks with a real VHDL test compile and the fix | done |
 | `services/{query,check,interface,connection,ip,transformation,validation}_service`, `apps/{cli,api}`, `gui/` | queries, checks, interfaces, candidates, IP catalog, edits, validation, CLI, REST, React GUI | done |
-| `services/{waiver,report}_service`, `check_service/explain.py` | waivers (`waivers.yaml`), findings reports (HTML / CSV / JSON), per-check what / why / how to fix | done |
+| `services/{waiver,report}_service`, `check_service/explain.py` | waivers (`waivers/waivers.yaml`), findings reports (HTML / CSV / JSON), per-check what / why / how to fix | done |
 | `guides/` | user guides shipped in the package (`PROJECT_YAML.md`; registry of all guides for Help / `GET /api/help`) | done |
 | `iostudio/` | IO Studio engine, project-independent: `iofile.py` (.io read / write, byte-exact round trip), `rules.py` (rulesets, priority, checks), `studio.py` (generate, compare, connectivity, TOP handoff, validation, export), `vsystem.py` (virtual systems: instances in a virtual hierarchy -> one .io state per module), `rulesets/`, `docs/`, `examples/`; `services/io_service.py` = files in a project (state, export, IO recipes, virtual systems) | done |
 | `containers/compiler-worker` | Dockerfile | written, **untested** |

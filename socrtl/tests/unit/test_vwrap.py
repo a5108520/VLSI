@@ -90,3 +90,24 @@ def test_rest_wrappers_compile_in_the_validated_change_set(soc, tmp_path):
     assert c.post("/api/edit/apply", json={"plan_id": plan["plan_id"], "confirm": True}).status_code == 200
     assert (root / "rtl" / "vsys_sys1" / "sys1_SYS.sv").is_file()
     assert "sys1_SYS.sv" in (root / "project.yaml").read_text()
+
+def test_cli_wrappers_go_into_the_run_folder_and_the_change_set_is_in_history(soc, tmp_path):
+    from typer.testing import CliRunner
+
+    from socrtl.apps.cli.main import app as cli
+    root, _ = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    c = TestClient(create_app(db, project=pf, changes_dir=tmp_path / "chg"))
+    assert c.post("/api/io/vsys", json={"spec": spec()}).status_code == 200
+    args = ["--db", str(db), "--project", str(pf)]
+    r = CliRunner().invoke(cli, ["io", "vsys", "sys1", "--wrappers", *args])
+    assert r.exit_code == 0, r.output
+    runs = list((root / "out").glob("out_sys1_wrappers_*"))
+    assert len(runs) == 1
+    assert (runs[0] / "wrappers" / "sys1_SYS.sv").is_file() and (runs[0] / "wrappers" / "wrappers.f").is_file()
+    assert list((runs[0] / "changes").rglob("change-plan.json"))                 # the change set, inside the run
+    assert list((tmp_path / "changes").glob("*/change-plan.json"))              # and where History / revert look
+    assert not (root / "rtl" / "vsys_sys1").exists()                            # the project changes only on apply

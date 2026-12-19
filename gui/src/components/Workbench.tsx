@@ -447,7 +447,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         <input data-testid="pb-filter" className={patternError(q) ? "bad" : ""} placeholder="Filter (check, text, instance, file; glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
         <select data-testid="pb-group" value={group} onChange={(e) => setGroup(e.target.value)}>
           <option value="none">no grouping</option><option value="check">group by check</option><option value="instance">group by instance</option></select>
-        <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers.yaml); they do not fail the check">
+        <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers/waivers.yaml); they do not fail the check">
           <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> show waived ({nWaived})</label>
         <span className="muted small">{rows.length} of {findings.length}</span>
         <span className="pb-export">
@@ -477,7 +477,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
                     <span className="imsg">{f.message}</span>
                     <span className="iloc">{f.file ? `${f.file}:${f.line}` : ""}</span>
                     {!f.waived && <button className="pb-row-waive" data-testid={`pb-row-waive-${i}`} disabled={!!noWaive(f)}
-                      title={noWaive(f) ?? "Waive this finding (reviewed and accepted): a reason is recorded in waivers.yaml"}
+                      title={noWaive(f) ?? "Waive this finding (reviewed and accepted): a reason is recorded in waivers/waivers.yaml"}
                       onClick={(e) => { e.stopPropagation(); startWaive(f); }}>Waive…</button>}
                   </div>);
               })}
@@ -520,7 +520,7 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
     if (scope === "one") w.fingerprint = f.fingerprint;
     if (scope === "inst" && f.instance_path) w.where = f.instance_path;
     setBusy(true); setErr(null);
-    api.addWaiver(w).then((r) => { setWaiving(false); onWaived(r.covered ?? 1, r.file ?? "waivers.yaml"); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.addWaiver(w).then((r) => { setWaiving(false); onWaived(r.covered ?? 1, r.file ?? "waivers/waivers.yaml"); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const ev = Object.keys(f.evidence ?? {});
   return (
@@ -550,7 +550,7 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
         {f.endpoint_path && onTrace && <button data-testid="finding-trace" onClick={() => onTrace(f.endpoint_path!)}>Trace</button>}
         <button title="Copy a one-line description" onClick={() => navigator.clipboard?.writeText(`${f.check_id} ${f.severity} ${f.endpoint_path ?? f.instance_path ?? ""}: ${f.message} (${f.file ?? ""}:${f.line ?? ""})`)}>Copy</button>
         {!f.waived && <button data-testid="finding-waive" className={waiving ? "primary" : ""} disabled={!!cannotWaive}
-          title={cannotWaive ?? "Accept this finding with a reason (waivers.yaml next to the project)"} onClick={() => setWaiving(!waiving)}>Waive…</button>}
+          title={cannotWaive ?? "Accept this finding with a reason (waivers/waivers.yaml next to the project)"} onClick={() => setWaiving(!waiving)}>Waive…</button>}
       </div>
       {waiving && (
         <div className="pbd-waive" data-testid="waive-form">
@@ -561,7 +561,7 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
                  onKeyDown={(e) => { if (e.key === "Enter" && reason.trim() && !busy) submit(); }} />
           <input placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
           <div><button data-testid="waive-ok" className="primary" disabled={!reason.trim() || busy} onClick={submit}>Waive</button>
-            <span className="muted small"> recorded in waivers.yaml next to the project; no recompile needed</span></div>
+            <span className="muted small"> recorded in waivers/waivers.yaml next to the project; no recompile needed</span></div>
           {err && <div className="error small" data-testid="waive-error">{err}</div>}
         </div>)}
     </div>
