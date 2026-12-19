@@ -325,9 +325,9 @@ export const api = {
   ioSetRulesets: (module: string, rulesets: any[], reapply = false) => post<IoOut>("io/rulesets", { module, rulesets, reapply }),
   ioConnectivity: (module: string) => post<IoOut>("io/connectivity", { module }),
   ioValidate: (module: string) => get<IoValidation>("io/validate", { module }),
-  ioExport: (b: { module: string; path?: string; overwrite?: boolean; dry_run?: boolean }) =>
-    post<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean }>("io/export", b),
-  ioHandoff: (module: string, format: "csv" | "md", path = "") => post<{ path: string; text: string }>("io/handoff", { module, format, path }),
+  ioExport: (b: { module: string; path?: string; overwrite?: boolean; dry_run?: boolean; run?: string | null }) =>
+    post<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean }>("io/export", { run: outputRun.get(), ...b }),
+  ioHandoff: (module: string, format: "csv" | "md", path = "") => post<{ path: string; text: string }>("io/handoff", { module, format, path, run: outputRun.get() }),
   ioInstances: (q: string) => get<{ path: string; module: string }[]>("io/instances", { q }),
   vsysList: () => get<any[]>("io/vsys"),
   vsysGet: (name: string) => get<any>(`io/vsys/${encodeURIComponent(name)}`),
@@ -339,6 +339,8 @@ export const api = {
     return r.json();
   },
   vsysDerive: (name: string, spec: any, b: { overwrite?: boolean; dry_run?: boolean; modules?: string[] }) => post<any>(`io/vsys/${encodeURIComponent(name || "_")}/derive`, { spec, ...b }),
+  vsysWrappers: (name: string, spec: any, b: { plan?: boolean; prefix?: string | null; directory?: string | null; expose_outputs?: boolean }) =>
+    post<any>(`io/vsys/${encodeURIComponent(name || "_")}/wrappers`, { spec, run: outputRun.get(), ...b }),
   ioRecipes: () => get<{ dir: string; recipes: any[] }>("io/recipes"),
   ioRecipe: (name: string) => get<import("./components/Recipes").IoRecipeDetail>(`io/recipes/${encodeURIComponent(name)}`),
   ioDeleteRecipe: async (name: string) => {

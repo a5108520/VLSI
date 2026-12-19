@@ -608,6 +608,11 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
              dry_run: Annotated[bool, typer.Option("--dry-run", help="With --derive: only show what it would give.")] = False,
              overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace existing files / working states.")] = False,
              module: Annotated[list[str] | None, typer.Option("--module", help="With --derive: only this module (repeatable).")] = None,
+             wrappers: Annotated[bool, typer.Option("--wrappers", help="Generate real .sv wrapper modules (one per virtual level) as a validated change set; with --dry-run only print them.")] = False,
+             prefix: Annotated[str | None, typer.Option("--prefix", help="With --wrappers: module name prefix (default <system>_).")] = None,
+             directory: Annotated[str | None, typer.Option("--directory", help="With --wrappers: folder of the new files (default rtl/vsys_<system>).")] = None,
+             out: Annotated[Path | None, typer.Option("--out", help="With --wrappers: change set folder (default changes/vsys_<system>_wrappers next to project.yaml).")] = None,
+
              project: ProjectOpt = None, db: DbOpt = None) -> None:
     """Virtual systems: several instances in a virtual hierarchy of your own; --derive builds the .io state of each
     module (structure = its virtual levels; reach / UPTO / HI* / NET from the connections between the instances)."""
@@ -628,6 +633,24 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
                        f"{r.get('error') or r.get('description', '')}")
         return
     spec = _errors(lambda: IO.load_vsys(pf, name))
+    if wrappers:
+        from socrtl.iostudio import vwrap as W
+        from socrtl.apps.cli.edit import run_operations
+
+        try:
+            res = W.generate(model, spec, prefix, directory)
+        except (W.WrapError, V.VsysError) as exc:
+            raise _fail(str(exc)) from exc
+        for w in res["warnings"]:
+            typer.echo(f"warning: {w}")
+        if dry_run:
+            for f in res["files"]:
+                typer.echo(f"// ---- {f['path']}\n{f['text']}")
+            return
+        typer.echo(f"{len(res['files'])} wrapper module(s), top {res['root']}, in {res['directory']}/")
+        run_operations(W.operations(res), db, None, project, out or (pf.parent / "changes" / f"vsys_{res['name']}_wrappers"), False, False)
+        typer.echo("apply it with: socbuilder apply <that change set> --yes")
+        return
     if not derive:
         try:
             sm = V.summary(model, spec)

@@ -313,7 +313,8 @@ def _reachable(exp, a, b) -> list[str]:
     return out
 
 
-def _remapped(a, b, mapped, extra_before: dict[str, str] | None = None, gone: set[str] | None = None) -> list[str]:
+def _remapped(a, b, mapped, extra_before: dict[str, str] | None = None, gone: set[str] | None = None,
+              expr_ports: dict[str, str] | None = None) -> list[str]:
     """Shared structure + connectivity check for hierarchy moves: every instance of ``a`` exists in ``b`` at mapped(path) with
     the same definition (minus ``gone``), plus ``extra_before`` new instances; each moved port endpoint keeps its driver / load
     counts. NOT functional equivalence."""
@@ -346,7 +347,14 @@ def _remapped(a, b, mapped, extra_before: dict[str, str] | None = None, gone: se
             bad.append(f"{e.path} has no counterpart {mp}")
             continue
         x, y = sa.get(e.id), sb.get(q.id)
-        if x and y and (x.in_edges, x.out_edges) != (y.in_edges, y.out_edges):
+        side = (expr_ports or {}).get(e.path)   # bound to an expression that was materialised as one net: the drivers (input) /
+        if x and y and side == "input":          # loads (output) of that port legitimately become one; the other side must be kept
+            if x.out_edges != y.out_edges:
+                bad.append(f"{e.path}: loads {x.out_edges} -> {y.out_edges}")
+        elif x and y and side == "output":
+            if x.in_edges != y.in_edges:
+                bad.append(f"{e.path}: drivers {x.in_edges} -> {y.in_edges}")
+        elif x and y and (x.in_edges, x.out_edges) != (y.in_edges, y.out_edges):
             bad.append(f"{e.path}: drivers/loads {x.in_edges}/{x.out_edges} -> {y.in_edges}/{y.out_edges}")
     del ib
     return out + bad[:6]
@@ -385,9 +393,9 @@ def _hierarchy_moved(exp, a, b) -> list[str]:
 
     def mapped(p: str) -> str:
         if p == X or p.startswith(X + "."):
-            return f"{Q}.{name}" + p[len(X):]
+                        return f"{Q}.{name}" + p[len(X):]
         return p
-    return _remapped(a, b, mapped)
+    return _remapped(a, b, mapped, expr_ports=exp.get("expression_ports"))
 
 
 def _hierarchy_moved_all(moves, a, b) -> list[str]:
@@ -396,9 +404,9 @@ def _hierarchy_moved_all(moves, a, b) -> list[str]:
     def mapped(p: str) -> str:
         for X, Q in pairs:
             if p == X or p.startswith(X + "."):
-                return f"{Q}.{X.rsplit('.', 1)[-1]}" + p[len(X):]
+                                return f"{Q}.{X.rsplit('.', 1)[-1]}" + p[len(X):]
         return p
-    return _remapped(a, b, mapped)
+    return _remapped(a, b, mapped, expr_ports={k: v for m in moves for k, v in (m.get("expression_ports") or {}).items()})
 
 
 def _hierarchy_extracted(exp, a, b) -> list[str]:

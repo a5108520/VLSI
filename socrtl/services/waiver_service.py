@@ -29,6 +29,7 @@ import yaml
 from socrtl.services.pattern import PatternError, compile_pattern, scope_matcher
 
 FILE_NAME = "waivers.yaml"
+DIR_NAME = "waivers"   # <project>/waivers/waivers.yaml: an INPUT (re-applied on every delivery), never in out/
 
 
 class WaiverError(ValueError):
@@ -69,11 +70,15 @@ class Waiver:
 
 
 def default_path(root_dir: str | os.PathLike | None) -> Path | None:
-    """``$SOCBUILDER_WAIVERS``, else ``<project root>/waivers.yaml``."""
+    """``$SOCBUILDER_WAIVERS``, else ``<project root>/waivers/waivers.yaml``. A project that still has the older
+    ``<project root>/waivers.yaml`` keeps using it until the new file exists."""
     env = os.environ.get("SOCBUILDER_WAIVERS")
     if env:
         return Path(env)
-    return Path(root_dir) / FILE_NAME if root_dir else None
+    if not root_dir:
+        return None
+    new, old = Path(root_dir) / DIR_NAME / FILE_NAME, Path(root_dir) / FILE_NAME
+    return old if old.is_file() and not new.is_file() else new
 
 
 def _make(i: int, raw: Any) -> Waiver:
@@ -155,6 +160,7 @@ def add(path: Path, entry: dict[str, Any]) -> Waiver:
     block = yaml.safe_dump([w.as_dict()], sort_keys=False, allow_unicode=True, default_flow_style=False)
     block = "\n".join("  " + ln if ln else ln for ln in block.rstrip("\n").split("\n")) + "\n"
     p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
     text = p.read_text("utf-8") if p.is_file() else ""
     if not text.strip():
         text = "# Reviewed findings (socbuilder check / GUI Problems). Format: see README 'Waivers'.\nwaivers:\n"

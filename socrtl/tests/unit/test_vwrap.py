@@ -1,0 +1,92 @@
+"""Virtual system -> real .sv wrapper modules: one module per virtual level, connections from the real design;
+the change set (create_file + add_sources) is validated by a recompile."""
+
+from __future__ import annotations
+
+import re
+import warnings
+
+import pytest
+from fastapi.testclient import TestClient
+
+from socrtl.apps.api import create_app
+from socrtl.iostudio import vwrap as W
+from socrtl.model.persistence import SnapshotStore
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+GPC = [f"soc_top.u_cluster.u_accel.u_gpu.g_gpc[{i}].u_gpc" for i in range(4)]
+
+
+def spec(**over):
+    s = {"name": "sys1", "root": {"name": "SYS", "kind": "ordinary", "children": [
+        {"name": "LEFT", "kind": "ordinary", "members": [GPC[0]]},
+        {"name": "RIGHT", "kind": "ordinary", "members": [GPC[1]]}]}}
+    s.update(over)
+    return s
+
+
+@pytest.fixture
+def soc(compile_design):
+    root, out = compile_design("soc_v1")
+    return root, out.model
+
+
+def test_one_module_per_level_with_members_and_children(soc):
+    _, m = soc
+    r = W.generate(m, spec())
+    assert r["root"] == "sys1_SYS" and r["directory"] == "rtl/vsys_sys1"
+    mods = {f["level"]: f for f in r["files"]}
+    assert set(mods) == {"SYS", "LEFT", "RIGHT"}
+    assert [f["level"] for f in r["files"]][-1] == "SYS"                         # children before the root
+    assert re.search(r"gpc_top\s+\S+\s*\(", mods["LEFT"]["text"]) and "gpc_top" in mods["RIGHT"]["text"]
+    assert "sys1_LEFT" in mods["SYS"]["text"] and "sys1_RIGHT" in mods["SYS"]["text"]
+    assert "gpc_top" not in mods["SYS"]["text"]                                  # the root only instantiates levels
+    ops = W.operations(r)
+    assert [o["operation"] for o in ops] == ["create_file"] * 3 + ["add_sources"]
+
+
+def test_a_member_containing_another_is_refused_and_names_clash(soc):
+    _, m = soc
+    bad = spec()
+    bad["root"]["children"][1]["members"] = ["soc_top.u_cluster.u_accel"]
+    with pytest.raises(W.WrapError, match="contains"):
+        W.generate(m, bad)
+    assert W.generate(m, spec(), prefix="gpc_")["root"] == "gpc_SYS"            # no clash: gpc_SYS / gpc_LEFT / gpc_RIGHT are new
+    clash = {**spec(), "root": {**spec()["root"], "name": "top"}}                # gpc_ + top = gpc_top, a module of the design
+    with pytest.raises(W.WrapError, match="already exists"):
+        W.generate(m, clash, prefix="gpc_")
+
+
+def test_rest_wrappers_compile_in_the_validated_change_set(soc, tmp_path):
+    root, _ = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    c = TestClient(create_app(db, project=pf, changes_dir=tmp_path / "chg"))
+    pre = c.post("/api/io/vsys/sys1/wrappers", json={"spec": spec()})
+    assert pre.status_code == 200 and pre.json()["plan"] is None and len(pre.json()["files"]) == 3
+    assert not (root / "rtl" / "vsys_sys1").exists()                              # nothing written without a plan
+    assert c.post("/api/io/vsys/sys1/wrappers", json={"spec": {"name": "x"}}).status_code == 422
+    r = c.post("/api/io/vsys/sys1/wrappers", json={"spec": spec(), "plan": True})
+    assert r.status_code == 200, r.text
+    plan = r.json()["plan"]
+    assert plan["status"] == "VALIDATED", (plan["status"], plan.get("validation"), [p for p in plan["preconditions"] if not p["ok"]])
+    # the wrappers are an OUTPUT: out/out_<system>_wrappers_<time>/wrappers/ (+ wrappers.f); rtl/ is untouched until the apply
+    run = root / "out" / r.json()["run"]
+    assert r.json()["run"].startswith("out_sys1_wrappers_") and (run / "run.yaml").is_file()
+    assert (run / "wrappers" / "sys1_SYS.sv").is_file() and "sys1_SYS.sv" in (run / "wrappers" / "wrappers.f").read_text()
+    assert not (root / "rtl" / "vsys_sys1").exists()
+    assert (root / "out" / run.name / "changes").is_dir() and r.json()["changes"].startswith((run / "changes").as_posix())   # the change set too
+    # one session = one out_* folder: an IO handoff written with this run goes to <run>/io/, not to io/
+    assert c.post("/api/io/generate", json={"instances": GPC[:1]}).status_code == 200      # a module state to hand off
+    hr = c.post("/api/io/handoff", json={"module": "gpc_top", "format": "csv", "run": run.name})
+    assert hr.status_code == 200, hr.text
+    h = hr.json()
+    assert h["path"].startswith(run.as_posix()) and (run / "io").is_dir() and not (root / "io" / "gpc_top_top_handoff.csv").exists()
+    assert c.post("/api/edit/apply", json={"plan_id": plan["plan_id"], "confirm": True}).status_code == 200
+    assert (root / "rtl" / "vsys_sys1" / "sys1_SYS.sv").is_file()
+    assert "sys1_SYS.sv" in (root / "project.yaml").read_text()

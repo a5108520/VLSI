@@ -55,6 +55,9 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wr, setWr] = useState<any>(null);          // the generated SV wrappers (+ their validated change set)
+  const [wrBusy, setWrBusy] = useState(false);
+
   const [hl, setHl] = useState<string | null>(null);
   const [mods, setMods] = useState<Record<string, string>>({});
   const timer = useRef<number | undefined>(undefined);
@@ -94,6 +97,17 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
       const kept = r.modules.filter((m: any) => m.status === "kept");
       if (!dry && kept.length && window.confirm(`${kept.map((m: any) => m.module).join(", ")} already ha${kept.length === 1 ? "s" : "ve"} a working state in IO Studio. Replace ${kept.length === 1 ? "it" : "them"}?`)) derive(false, true);
     }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  // real SystemVerilog wrappers, one module per virtual level: planned as a change set and validated by a recompile
+  const wrap = () => {
+    setWrBusy(true); setErr(null); setMsg(null);
+    api.vsysWrappers(spec.name, spec, { plan: true }).then((r) => setWr(r)).catch((e) => { setWr(null); setErr(e.message); }).finally(() => setWrBusy(false));
+  };
+  const applyWrap = () => {
+    if (!wr?.plan?.plan_id) return;
+    setWrBusy(true); setErr(null);
+    api.apply(wr.plan.plan_id).then(() => { setMsg(`wrappers written to ${wr.directory}/ and listed in project.yaml: rebuild (Build & Check) to see them in the design`); setWr(null); })
+      .catch((e) => setErr(e.message)).finally(() => setWrBusy(false));
   };
   const modOf = (p: string) => mods[p] ?? chk?.modules?.find((g: any) => g.instances.includes(p))?.module ?? "";
   const conns: any[] = chk?.connections ?? [];
@@ -150,6 +164,20 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
           <button className="primary" data-testid="vsys-derive" disabled={busy || !chosen.length} title="Save this virtual system, then write the IO Studio working state of each ticked module (review it there)"
             onClick={() => derive(false)}>Build IO ({chosen.length} module{chosen.length === 1 ? "" : "s"})</button></div>
         {busy && <div className="small muted">tracing the connections, building the .io states…</div>}
+        <div className="dlg-actions">
+          <button data-testid="vsys-wrappers" disabled={wrBusy || !!chkErr || !members.length}
+            title="Write one real .sv module per virtual level (each instantiates its instances and child levels, connections from the real design) as a validated change set"
+            onClick={wrap}>Generate SV wrappers…</button></div>
+        {wrBusy && <div className="small muted">generating the wrappers and validating them with a recompile…</div>}
+        {wr && <div data-testid="vsys-wrap-result" className="small">
+          <div>{wr.files.length} module(s) in <code>{wr.directory}/</code>, top <code>{wr.root}</code> - change set <b data-testid="vsys-wrap-status">{wr.plan?.status}</b></div>
+          {wr.warnings?.map((w: string) => <div key={w} className="muted">warning: {w}</div>)}
+          <table className="xtable small"><tbody>{wr.files.map((f: any) => <tr key={f.path}><td><code>{f.module}</code></td><td>level {f.level}</td><td>{f.ports.length} port(s)</td></tr>)}</tbody></table>
+          {wr.plan && wr.plan.status !== "VALIDATED" && <div className="xnote bad">{[...(wr.plan.preconditions ?? []).filter((p: any) => !p.ok).map((p: any) => p.detail || p.description), ...(wr.plan.validation?.semantic_failures ?? []), ...(wr.plan.validation?.new_errors ?? [])].join("; ") || "the change set did not validate"}</div>}
+          <div className="dlg-actions"><button className="primary" data-testid="vsys-wrap-apply" disabled={wrBusy || wr.plan?.status !== "VALIDATED"} onClick={applyWrap}>Add to the project</button>
+            <button onClick={() => setWr(null)}>Discard</button></div>
+        </div>}
+
         {res && <table className="xtable small" data-testid="vsys-result"><thead><tr><th>module</th><th>status</th><th>result</th><th></th></tr></thead>
           <tbody>{res.modules.map((m: any) => <tr key={m.module} data-testid={`vsys-res-${m.module}`}><td><code>{m.module}</code><div className="muted">{(m.instance_names ?? m.instances ?? []).join(", ")}</div></td>
             <td><span className={`io-pill ${m.status === "written" ? "ok" : m.status === "refused" ? "conflict" : "unresolved"}`}>{m.status}</span></td>

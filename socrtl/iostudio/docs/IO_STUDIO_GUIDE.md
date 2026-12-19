@@ -210,6 +210,11 @@ virtual hierarchy you build (the RTL is not changed):
    for each signal meeting another instance, the lowest level holding both gives the **reach** (UPTO / HIUPTO, `-` for the
    HI* columns of boundaries it does not reach, TOP records beyond HIHINET) and **NET / HINET / HIHINET** = the RTL net name.
    Everything is *proposed*: review it in IO Studio (*Open in IO Studio*), then validate and export as usual.
+5. **Generate SV wrappers…** (optional): writes real SystemVerilog from the same tree, one module per level
+   (`<system>_<level>` in `rtl/vsys_<system>/`), each instantiating its instances and child levels. Directly connected signals
+   share one wire; unmatched inputs, outputs and signals that meet instances outside the system become ports of every level up
+   to the root. The files and their listing in project.yaml are one change set validated by a recompile; *Add to the project*
+   applies it (History / revert as usual). CLI `socbuilder io vsys NAME --wrappers`.
 
 Signals that meet only instances outside the system keep the current approach (the RTL net is proposed; set the reach
 yourself, e.g. in the Hierarchy tab). Instances of one module must sit in identically shaped chains - one .io has one

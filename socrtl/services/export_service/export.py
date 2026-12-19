@@ -130,8 +130,9 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
         if not Path(src.path.resolved).is_file():
             blockers.append(f"{src.path.logical} does not exist on disk")
             return
-        changed = baseline is not None and base_files.get(Path(src.path.resolved).relative_to(root.resolve()).as_posix()
-                                                        if _inside(Path(src.path.resolved), root) else src.path.resolved) != src.content_hash
+        _k = Path(src.path.resolved).relative_to(root.resolve()).as_posix() if _inside(Path(src.path.resolved), root) else src.path.resolved
+        changed = baseline is not None and base_files.get(_k) != src.content_hash
+        tag = None if baseline is None else ("A" if _k not in base_files else ("M" if changed else "O"))   # O original / M modified / A new
         action = ExportAction.COPY
         if req.materialization == Materialization.SYMLINK:
             action = ExportAction.SYMLINK
@@ -139,7 +140,7 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
             action = ExportAction.COPY if (changed or baseline is None and False) else ExportAction.SYMLINK
         items.append(ExportItem(export_item_id=f"item:{rel}", kind=kind, source_path=src.path.resolved, output_path=rel,
                                 action=action, source_hash=src.content_hash, expected_output_hash=src.content_hash,
-                                source_id=src.source_id, reason=reason, ownership=src.ownership.value,
+                                source_id=src.source_id, reason=reason, ownership=src.ownership.value, status=tag,
                                 provenance=prov(src, sel) if req.include_provenance else None))
 
     effective_top: str | None = None

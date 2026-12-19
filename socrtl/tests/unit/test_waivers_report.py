@@ -92,11 +92,12 @@ def test_cli_waive_check_summary_and_exports(design, tmp_path):
     nor = r.invoke(cli, ["waive", "CONN007", "--reason", "", "--db", str(db)])
     assert nor.exit_code == 2 and "reason" in nor.output
     dry = r.invoke(cli, ["waive", "CONN007", "--reason", "tie-offs", "--db", str(db), "--dry-run"])
-    assert dry.exit_code == 0 and "would waive 2" in dry.output and not (root / "waivers.yaml").exists()
+    assert dry.exit_code == 0 and "would waive 2" in dry.output and not (root / "waivers" / "waivers.yaml").exists()
     ok = r.invoke(cli, ["waive", "CONN007", "--where", "soc_top.**", "--reason", "tie-offs by design", "--by", "rev",
                         "--db", str(db)])
     assert ok.exit_code == 0 and "waived 2 finding(s)" in ok.output
-    assert W.load(root / "waivers.yaml")[0].reason == "tie-offs by design"
+    assert W.load(root / "waivers" / "waivers.yaml")[0].reason == "tie-offs by design"   # new waivers: <project>/waivers/
+    assert not (root / "waivers.yaml").exists()
     s = r.invoke(cli, ["check", "--db", str(db), "--summary"])
     assert "3 finding(s): 3 error; 2 waived" in s.output and "CONN007  note          0      2" in s.output
     # waive the errors too: check passes (exit 0) - waived findings do not fail CI
@@ -166,6 +167,6 @@ def test_api_waivers_findings_summary_report(design):
     nxt = c.post("/api/waivers", json={"check": "CONN001", "reason": "known open input"})  # a second waiver right after the first
     assert nxt.status_code == 200 and c.get("/api/summary").json()["waived"] == 2 + nxt.json()["covered"]
     assert c.post("/api/waivers", json={"check": "CONN001", "reason": "x"}).status_code == 422
-    (root / "waivers.yaml").write_text("waivers: 3\n")
+    (root / "waivers" / "waivers.yaml").write_text("waivers: 3\n")   # the API created waivers/waivers.yaml: it wins over a legacy root file
     w = c.get("/api/waivers").json()
     assert "must be a list" in w["error"] and c.get("/api/summary").json()["issues"]["note"] == 2

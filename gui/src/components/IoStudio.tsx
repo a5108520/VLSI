@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, outputRun } from "../api";
 import type { IoDiff, IoLevel, IoLink, IoModule, IoOut, IoReach, IoRow, IoState, IoStructure, IoValidation } from "../api";
 import { RecipeText, type IoRecipeDetail } from "./Recipes";
 
@@ -791,13 +791,14 @@ function ValidateTab({ st }: { st: IoState }) {
 
 /* ------------------------------------------------------------------ export */
 function ExportTab({ st, run, busy }: { st: IoState; run: Run; busy: boolean }) {
-  const [path, setPath] = useState(st.baseline?.path && !st.baseline.path.includes("/") && !st.baseline.path.includes("\\") ? `io/${st.baseline.path}` : st.baseline?.path || `io/${st.module}.io`);
+    // a loaded .io is written back to its own path; otherwise empty = the current output run (out/out_.../io/), else io/<module>.io
+  const [path, setPath] = useState(st.baseline?.path && !st.baseline.path.includes("/") && !st.baseline.path.includes("\\") ? `io/${st.baseline.path}` : st.baseline?.path || "");
   const [pv, setPv] = useState<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const preview = () => { setErr(null); api.ioExport({ module: st.module, path, dry_run: true }).then(setPv).catch((e) => { setPv(null); setErr(e.message); }); };
   useEffect(preview, [st]);  // eslint-disable-line react-hooks/exhaustive-deps
   return <div data-testid="io-export">
-    <div className="xrow"><label>File</label><input data-testid="io-export-path" value={path} onChange={(e) => setPath(e.target.value)} />
+    <div className="xrow"><label>File</label><input data-testid="io-export-path" value={path} placeholder={outputRun.get() ? "empty = the current output run (out/…/io/)" : `empty = io/${st.module}.io`} onChange={(e) => setPath(e.target.value)} />
       <button data-testid="io-export-preview" onClick={preview}>Preview</button></div>
     {err && <div className="xnote bad" data-testid="io-export-error">{err}</div>}
     {pv && <>

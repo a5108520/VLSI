@@ -119,7 +119,11 @@ plain lines of one writable filelist, adjacent in compile order, default library
 * `move_instance_out`: the inverse, one level up (X inside single-instance Q, Q inside G). Q's output ports only X drove are
   removed, nets X still shares with Q's other content become `<net>_i`/`<net>_o` ports on Q, Q's parameters in X's statement
   are replaced by Q's values (localparams refused). Generate copies and children of the top are refused. Expectation
-  `hierarchy_moved` with `into` = G.
+      `hierarchy_moved` with `into` = G. Expression bindings (`{a, b}`, `a[3:2] & b[1:0]`) are materialised: a new net `<inst>_<port>` in G
+      driven by `assign` (operands renamed like any other binding), and the port binds to that net; the report lists them under
+      `expression_nets`, and validation compares only the unchanged side of such a port (loads of an input, drivers of an output).
+      Refused only when an operand is open, is selected but maps to a select / constant, or is not a net, port or parameter of Q's
+      module (a function, localparam, hierarchical name), or the port is inout.
 * `convert_named`: strict validation (no connectivity change allowed) plus `connections_named`.
 * `bulk_connect per_copy`: the template uses the given genvar; each copy's expectation carries its own source bits, so a wrong loop
   variable or mapping FAILS validation.

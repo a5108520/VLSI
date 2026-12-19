@@ -169,6 +169,68 @@ def test_changed_export_a_m(tmp_path, monkeypatch):
     assert not plan.standalone
 
 
+def test_full_export_tags_o_m(tmp_path, monkeypatch):
+    """With a baseline every exported source is tagged: M = differs from the baseline, O = original; generated files carry no tag."""
+    root = tmp_path / "soc"
+    monkeypatch.setenv("SOC_ROOT", str(root.resolve()))
+    _, base, _ = setup(root)
+    (root / "rtl/dma_top.sv").write_bytes(b"module dma_top (input logic clk, output logic q);\n    assign q = ~clk;\nendmodule\n")
+    proj, m, g = setup(root)
+    planned = plan_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, output_directory=str(tmp_path / "full")),
+                          baseline=base)
+    rtl = {Path(i.output_path).name: i.status for i in planned.plan.items if i.kind.value == "RTL"}
+    assert rtl["dma_top.sv"] == "M"
+    assert len(rtl) > 1 and {s for n, s in rtl.items() if n != "dma_top.sv"} == {"O"}, rtl
+    assert all(i.status is None for i in planned.plan.items if i.action.value == "GENERATE")
+    nobase = plan_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, output_directory=str(tmp_path / "f2")))
+    assert all(i.status is None for i in nobase.plan.items)   # no baseline: no tags, as before
+
+
+def test_baseline_tags_new_file_a_and_hybrid_copies_only_changes(tmp_path, monkeypatch):
+    """A = not in the baseline, M = differs, O = original; HYBRID copies A and M and links the originals."""
+    root = tmp_path / "soc"
+    monkeypatch.setenv("SOC_ROOT", str(root.resolve()))
+    _, base, _ = setup(root)
+    (root / "rtl/dma_top.sv").write_bytes(b"module dma_top (input logic clk, output logic q);\n    assign q = ~clk;\nendmodule\n")
+    _, m, g = setup(root)
+    # a baseline without gpu_top.sv: that file is new relative to it
+    old = base.model_copy(update={"files": [f for f in base.files if not f.rel_path.endswith("gpu_top.sv")]})
+    assert len(old.files) < len(base.files)
+    planned = plan_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, materialization=Materialization.HYBRID,
+                                              output_directory=str(tmp_path / "hy")), baseline=old)
+    rtl = {Path(i.output_path).name: (i.status, i.action.value) for i in planned.plan.items if i.kind.value == "RTL"}
+    assert rtl["dma_top.sv"] == ("M", "COPY")
+    assert rtl["gpu_top.sv"] == ("A", "COPY")
+    assert {v for n, v in rtl.items() if n not in ("dma_top.sv", "gpu_top.sv")} == {("O", "SYMLINK")}, rtl
+    # without a baseline HYBRID still links everything
+    nobase = plan_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, materialization=Materialization.HYBRID,
+                                             output_directory=str(tmp_path / "hy2")))
+    assert {i.action.value for i in nobase.plan.items if i.kind.value == "RTL"} == {"SYMLINK"}
+
+
+def test_rest_unknown_baseline_is_422_in_any_mode(design, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml"))
+    for mode in ("FULL", "CHANGED"):
+        r = c.post("/api/export/plan", json={"mode": mode, "baseline_snapshot_id": "snap-nope", "output_directory": str(tmp_path / "o")})
+        assert r.status_code == 422 and "unknown snapshot" in r.json()["detail"], (mode, r.status_code, r.text)
+    assert c.post("/api/export/plan", json={"mode": "CHANGED", "output_directory": str(tmp_path / "o")}).status_code == 422
+    # a real baseline in a non-CHANGED mode tags the sources
+    with SnapshotStore(db) as st:
+        sid = st.latest_snapshot_id()
+    r = c.post("/api/export/plan", json={"mode": "FULL", "baseline_snapshot_id": sid, "output_directory": str(tmp_path / "o")})
+    assert r.status_code == 200, r.text
+    tags = {i["status"] for i in r.json()["plan"]["items"] if i["kind"] == "RTL"}
+    assert tags == {"O"}, tags
+
+
 def test_reproducibility_hash_stable(soc, tmp_path):
     _, _, m, g = soc
     r = ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, output_directory=str(tmp_path / "r"))

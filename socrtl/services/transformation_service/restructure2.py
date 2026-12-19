@@ -23,7 +23,10 @@ move_instance_out soc_top.u_q.u_x  ->  soc_top.u_x                              
       * a net shared with u_q's others  -> u_q gets port <net>_i (it drove it) or <net>_o (it read it) + one assign, and the
                                            grandparent a net <q>_<net> between the two
     Parameters of u_q in the statement are replaced by the values u_q elaborated with. Refused: generate / array scopes,
-    modules with several instances, ordered / .name / .* or expression bindings, inout nets, hierarchical references.
+    modules with several instances, ordered / .name / .* bindings, inout nets, hierarchical references.
+      A binding that is an expression ({a, b}, a & b, ...) becomes a NEW net of the grandparent driven by `assign` (its operands
+      renamed like any other binding) and the port binds to that net; refused only when an operand is open, is selected but maps to
+      a select / constant, or is not a net, port or parameter of u_q's module (a function, localparam, hierarchical name).
 
 Validation proves the new structure and per-port driver / load counts (NOT functional equivalence).
 """
@@ -426,6 +429,50 @@ def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
 
     rel, s, e = ctx.span(sx.statement_region_id, "the instance statement")
     data = ctx.read(rel)
+    ident = re.compile(r"(?<![.\w$`'])([A-Za-z_][\w$]*)(\s*\[)?")
+    assigns: list[str] = []
+    expr_nets: dict[str, str] = {}
+    expr_ports: dict[str, str] = {}   # old endpoint path -> "input" / "output": its driver / load count legitimately changes
+
+
+    def expr_net(port: str, text: str) -> str | None:
+        """An expression binding (concatenation, operator, ...): a new net of G driven by `assign`, the port binds to the net."""
+        xe = ep_by_path.get(f"{X.path}.{port}")
+        pdir = xe.direction if xe is not None else None
+        ctx.check("expression-port-direction", f"{X.path}.{port} is an input or output port",
+                  pdir in (PortDirection.INPUT, PortDirection.OUTPUT),
+                  f"{X.path}.{port} is bound to '{text}' and is not a plain input / output: NOT IMPLEMENTED")
+        bad: list[str] = []
+
+        def swap(mo: re.Match[str]) -> str:
+            nm, sel = mo.group(1), mo.group(2) or ""
+            if nm in rename:
+                r = rename[nm]
+                rm = _NAME.match(r) if r else None
+                if r == "":
+                    bad.append(f"'{nm}' is an open port of {Q.name}: there is nothing to carry")
+                elif sel and (rm is None or rm.group(2)):
+                    bad.append(f"'{nm}' is selected but maps to '{r}' (a select or a constant)")
+                return r + sel
+            if nm in pvals:
+                if sel:
+                    bad.append(f"parameter '{nm}' is selected")
+                return f"({pvals[nm]})" + sel
+            bad.append(f"'{nm}' is not a net, port or parameter of {qdef.name} (a function, localparam or hierarchical name?)")
+            return mo.group(0)
+
+        new = ident.sub(swap, text)
+        ctx.check("expression-operands", f"the operands of '{text[:40]}' at {X.path}.{port} can be carried to {gdef.name}",
+                  not bad, "; ".join(bad[:3]))
+        if bad or pdir not in (PortDirection.INPUT, PortDirection.OUTPUT):
+            return None
+        net = g_net(f"{X.name}_{port}", xe.width if xe is not None and xe.width else 1)
+        assigns.append(f"assign {net} = {new};" if pdir == PortDirection.INPUT else f"assign {new} = {net};")
+        expr_nets[f"{X.name}.{port}"] = net
+        expr_ports[f"{X.path}.{port}"] = "input" if pdir == PortDirection.INPUT else "output"
+
+        return net
+
     edits: list[tuple[int, int, str]] = []
     for it in sx.items:
         if it.open_region_id is None or it.close_region_id is None:
@@ -436,9 +483,10 @@ def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
         if not inner.strip() or _CONST.match(inner):
             continue
         m = _NAME.match(inner)
-        ctx.check("binding-simple", f"{X.path}.{it.name} is bound to a name, select or constant", m is not None,
-                  f"bound to '{inner.strip()}': expression bindings cannot be carried out of the module")
-        if m is None:
+        if m is None:   # an expression: materialised as a net + assign in G, the port binds to the net
+            enet = expr_net(it.name, inner.strip())
+            if enet is not None:
+                edits.append((a + 1 - s, bb - s, enet))
             continue
         nm, sel = m.group(1), m.group(2) or ""
         if nm not in rename:
@@ -464,15 +512,16 @@ def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
     grel, gs, _ = ctx.span(gds.endmodule_region_id, "endmodule")
     gdata = ctx.read(grel)
     at = line_start(gdata, gs) if only_ws_before(gdata, gs) else gs
-    ctx.add_edit(grel, at, at, f"{unit_indent(gdata).decode()}{text.strip()}\n", f"{X.name} moved here from {Q.path}")
+    ctx.add_edit(grel, at, at, "".join(f"{unit_indent(gdata).decode()}{x_}\n" for x_ in assigns) + f"{unit_indent(gdata).decode()}{text.strip()}\n", f"{X.name} moved here from {Q.path}")
     removed, _ = _remove_moved_nets(ctx, qdef, moved, [sx.statement_region_id])
-    ctx.expectations.append({"kind": "hierarchy_moved", "parent": Q.path, "instance": X.path, "into": G.path})
+    ctx.expectations.append({"kind": "hierarchy_moved", "parent": Q.path, "instance": X.path, "into": G.path,
+                             "expression_ports": expr_ports})
     ctx.affected += [G.id, Q.id, X.id]
     ctx.notes.append(f"move {X.path} out of {Q.path} into {G.path}: {len(new_ports)} new port(s) on {qdef.name}, "
                      f"{len(removed_ports)} port(s) removed, {len(new_nets)} new net(s) in {gdef.name}")
     ctx.report_extra.setdefault("hierarchy_moved", []).append({
         "instance": X.path, "into": G.path, "new_path": f"{G.path}.{X.name}", "ports_added": new_ports,
-        "ports_removed": removed_ports, "nets_added": new_nets, "nets_moved": moved, "nets_removed_from_parent": removed})
+        "ports_removed": removed_ports, "nets_added": new_nets, "expression_nets": expr_nets, "nets_moved": moved, "nets_removed_from_parent": removed})
 
 
 

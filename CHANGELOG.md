@@ -4,6 +4,17 @@ Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI tit
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
 ## 2026.12.27
+**Move out and group with expression bindings.** `move_instance_out` no longer refuses a port bound to an expression
+(`{a, b}`, `a[3:2] & b[1:0]`): the expression becomes a new net `<inst>_<port>` in the grandparent driven by an `assign`, and the
+port binds to the net. Refused only when an operand is open, selected but mapped to a select / constant, or not a net, port or
+parameter of the module. Validation compares only the side of such a port that must not change. `extract_hierarchy` already kept
+expressions verbatim (now tested).
+
+**Virtual system: Generate SV wrappers.** Real SystemVerilog from a virtual system, one module per level, as one validated change
+set (`create_file` + `add_sources`). GUI button, `POST /api/io/vsys/{name}/wrappers`, `socbuilder io vsys NAME --wrappers`.
+
+**Export tags every source O / M / A against a baseline** in any mode (not only CHANGED); HYBRID copies modified / new files and
+links the originals. An unknown baseline id is a 422, not a 500.
 
 **Export & filelists is a short wizard instead of four overlapping panels.** The first choice, *What do you want to make?*
 (*Files in a folder* / *A filelist* / *Design dossier (HTML)*), decides which steps appear below it: *How much?* (only changed

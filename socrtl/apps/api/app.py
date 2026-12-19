@@ -423,6 +423,15 @@ class VsysIn(BaseModel):
     rename_from: str | None = None
 
 
+class VsysWrapIn(BaseModel):
+    spec: dict[str, Any] | None = None
+    prefix: str | None = None
+    directory: str | None = None
+    expose_outputs: bool = True
+    plan: bool = False   # True: also plan + validate (recompile) the change set; it is applied with /api/edit/apply
+    run: str | None = None   # an existing output run folder to add to (else a new out/out_<system>_wrappers_<time>/)
+
+
 class VsysDeriveIn(BaseModel):
     spec: dict[str, Any] | None = None
     overwrite: bool = False
@@ -465,12 +474,14 @@ class IoRulesetsIn(IoModuleIn):
 
 
 class IoExportIn(IoModuleIn):
+    run: str | None = None   # an output run (out/out_..../) to write the .io into: <run>/io/<module>.io
     path: str = ""
     overwrite: bool = False
     dry_run: bool = False
 
 
 class IoHandoffIn(IoModuleIn):
+    run: str | None = None   # an output run to write the handoff into: <run>/io/
     format: str = "csv"
     path: str = ""
 
@@ -609,7 +620,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         if os.environ.get("SOCBUILDER_WAIVERS") or not explicit_project:
             return default_path(q.model.project.root_dir)
-        return explicit_project.parent / "waivers.yaml"
+        return default_path(explicit_project.parent)
 
     def waiver_view(q: QueryService) -> dict[str, Any]:
         """{file, waivers, applied, error, model}: ``model`` is the snapshot with only ACTIVE (not waived) findings."""
@@ -2108,7 +2119,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         m, pf = io_ctx()
         io_file_ok(request, pf, b.path)
         st = io_state(pf, b.module)
-        return io_guard(lambda: IO.write_io(pf, st, b.path, b.overwrite, b.dry_run))
+        path, run_used = b.path, None
+        if b.run and not path:   # one session = one out_* folder: the .io goes to <run>/io/
+            from socrtl.services import outputs as OUT
+
+            run_used = OUT.run_dir(m.project.root_dir, b.run, b.module)
+            path = (OUT.part(run_used, "io") / f"{b.module}.io").as_posix()
+        res = io_guard(lambda: IO.write_io(pf, st, path, b.overwrite, b.dry_run))
+        if run_used is not None and res.get("written"):
+            OUT.record(run_used, "io", path, b.module)
+        return res
 
     @app.get("/api/io/text", tags=["io"])
     def io_text(module: str) -> Response:
@@ -2128,7 +2148,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         _, pf = io_ctx()
         io_file_ok(request, pf, b.path)
         st = io_state(pf, b.module)
-        p = io_guard(lambda: IO.write_handoff(pf, st, b.format, b.path))
+        path, run_used = b.path, None
+        if b.run and not path:
+            from socrtl.services import outputs as OUT
+
+            run_used = OUT.run_dir(io_ctx()[0].project.root_dir, b.run, b.module)
+            path = (OUT.part(run_used, "io") / f"{b.module}_top_handoff.{b.format}").as_posix()
+        p = io_guard(lambda: IO.write_handoff(pf, st, b.format, path))
+        if run_used is not None:
+            OUT.record(run_used, "io", path, f"{b.module} handoff")
         return {"path": p.as_posix(), "text": S.handoff_csv(st) if b.format == "csv" else S.handoff_markdown(st)}
 
     # virtual systems: several instances in a virtual hierarchy of your own -> one .io state per module
@@ -2198,6 +2226,53 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         m, pf = io_ctx()
         spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
         return io_guard(lambda: IO.derive_vsys(m, pf, spec, b.overwrite, b.dry_run, b.modules))
+
+    @app.post("/api/io/vsys/{name}/wrappers", tags=["io"])
+    def io_vsys_wrappers(name: str, b: VsysWrapIn) -> dict[str, Any]:
+        """Real SystemVerilog wrapper modules from the virtual system (the saved one, or ``spec``): one module per level that
+        instantiates its members and child levels, connections from the real design. Without ``plan`` only the generated text
+        and the operations are returned; with ``plan`` the change set (create_file + add_sources) is planned and validated by a
+        recompile like any edit and applied with POST /api/edit/apply."""
+        from pydantic import TypeAdapter as _TA
+
+        from socrtl.iostudio import vsystem as V
+        from socrtl.iostudio import vwrap as W
+        from socrtl.services import io_service as IO
+        from socrtl.services.transformation_service import Operation as _Op
+
+        m, pf = io_ctx()
+        spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
+        try:
+            res = W.generate(m, spec, b.prefix, b.directory, b.expose_outputs)
+        except (W.WrapError, V.VsysError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        ops = W.operations(res)
+        run_info: dict[str, Any] = {}
+        if b.plan:   # the wrappers are an OUTPUT: <project>/out/out_<system>_wrappers_<time>/wrappers/; the project changes only when applied
+            from socrtl.services import outputs as OUT
+
+            run = OUT.run_dir(m.project.root_dir, b.run, f"{name}_wrappers", snapshot=m.snapshot_id)
+            folder = W.write_run(res, OUT.part(run, "wrappers"))
+            OUT.record(run, "wrappers", folder, name)
+            run_info = {"run": run.name, "folder": folder}
+        if not b.plan:
+            return {**res, "operations": ops, "plan": None}
+        ta = _TA(_Op)
+        with lock, SnapshotStore(db()) as store:
+            base = svc(store.latest_snapshot_id()).model
+            project = project_for(base)
+            plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan([ta.validate_python(o) for o in ops])
+            if plan.status == "PLANNED":
+                plan.validation = validate_plan(plan, base, project)
+                plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+            write_change_set(plan, plan_dir(plan.plan_id))
+        from socrtl.services import outputs as OUT
+
+        cdir = OUT.part(run, "changes", f"{name}_wrappers")   # the validated change set also lives in the same out_* folder
+        write_change_set(plan, cdir)
+        OUT.record(run, "changes", cdir, f"{name} wrappers")
+        run_info["changes"] = cdir.as_posix()
+        return {**res, **run_info, "operations": ops, "plan": plan.model_dump(mode="json")}
 
     @app.get("/api/io/recipes", tags=["io"])
     def io_recipes() -> dict[str, Any]:
@@ -2588,11 +2663,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(422, f"mode {req.mode.value} needs a selection")
             sel = resolve_sel(model, b.selection, b.selection_set, whole=req.mode in (ExportMode.FULL, ExportMode.CHANGED))
             base = None
-            if req.mode == ExportMode.CHANGED:
-                if not b.baseline_snapshot_id:
-                    raise HTTPException(422, "CHANGED needs baseline_snapshot_id")
+            if req.mode == ExportMode.CHANGED and not b.baseline_snapshot_id:
+                raise HTTPException(422, "CHANGED needs baseline_snapshot_id")
+            if b.baseline_snapshot_id:   # any mode: with a baseline every source file is tagged O (original) / M (modified) / A (new)
                 with SnapshotStore(db()) as st:
-                    base = st.load(b.baseline_snapshot_id)
+                    from socrtl.model.persistence import StoreError
+                    try:
+                        base = st.load(b.baseline_snapshot_id)
+                    except StoreError as exc:   # an unknown / stale id is a bad request, not a server error
+                        raise HTTPException(422, f"baseline snapshot: {exc}") from exc
             files: dict[str, str] = {}
             try:
                 if scratch:  # validate: build + validate in a throw-away directory, publish nothing

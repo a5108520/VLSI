@@ -22,7 +22,7 @@ DESIGNS = {
 
 
 # files an applied edit leaves in a design folder: the checked-in regression designs must never contain them
-_EDIT_LEFTOVERS = ("ip", ".socrtl", "waivers.yaml", "changes")
+_EDIT_LEFTOVERS = ("ip", ".socrtl", "waivers.yaml", "waivers", "changes")
 
 
 def _check_pristine(name: str, src: Path) -> None:

@@ -1,0 +1,251 @@
+"""Virtual system -> real SystemVerilog wrapper modules (one .sv per virtual level).
+
+Each live level (one that holds at least one instance, directly or below) becomes a module that instantiates the members it
+holds and the modules of its child levels::
+
+    SYS                    module <prefix>SYS  : instantiates u_LEFT (<prefix>LEFT) and u_RIGHT (<prefix>RIGHT)
+      LEFT   [u_a]         module <prefix>LEFT : instantiates a u_a
+      RIGHT  [u_b]         module <prefix>RIGHT: instantiates b u_b
+
+The connections are those of the real design (``vsystem.connections``): ports of members that are DIRECTLY connected share one
+signal, declared in the lowest level holding all of them and passed through a port of every level below it. Everything else
+is exposed as a port of every level up to the root (named ``<instance>_<port>``): inputs nobody inside drives, outputs (all of
+them by default: ``expose_outputs``), ports with other peers outside the system. Tied inputs keep their constant, open
+ports stay open. Level kinds repeated / multi / layout only matter for IO; here every level is one module.
+
+Refused, with the reason: a member that contains another member, interface / unknown-width ports, a module name that already
+exists in the design. Connections through logic are not merged (both ports are exposed), and a group whose widths differ
+(a slice of a bus) is split the same way - with a warning. The text is plain SystemVerilog (``logic`` vectors); the
+validation of the change set (a recompile) is what proves it.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from socrtl.iostudio import vsystem as V
+
+
+class WrapError(ValueError):
+    pass
+
+
+def _ident(s: str) -> str:
+    n = re.sub(r"\W+", "_", s).strip("_") or "x"
+    return n if not n[0].isdigit() else f"i{n}"
+
+
+def _decl(width: int) -> str:
+    return f"logic [{width - 1}:0]" if width > 1 else "logic"
+
+
+def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | None = None,
+             expose_outputs: bool = True) -> dict[str, Any]:
+    """The wrapper files of a virtual system: {name, root, directory, files: [{path, module, level, ports, text}], warnings}."""
+    s = V.check(model, spec)
+    name = s["name"]
+    prefix = f"{_ident(name)}_" if prefix is None else prefix
+    if prefix and not re.fullmatch(r"[A-Za-z_]\w*", prefix):
+        raise WrapError(f"prefix '{prefix}' is not a valid identifier start")
+    directory = (directory if directory is not None else f"rtl/vsys_{_ident(name)}").strip().strip("/\\")
+    ch = V.chains(s)
+    members = sorted(ch)
+    for a in members:
+        for b in members:
+            if a != b and b.startswith(a + "."):
+                raise WrapError(f"{a} contains {b}: place only one of them (a wrapper cannot instantiate both)")
+    by_path = {i.path: i for i in model.instances}
+    ep = {e.path: e for e in model.endpoints}
+    ports_of: dict[str, list[str]] = {}
+    for p in sorted(model.ports, key=lambda p: (p.definition_id, p.index)):
+        ports_of.setdefault(p.definition_id, []).append(p.name)
+    warnings: list[str] = []
+
+    # ---- the levels
+    nodes: dict[str, dict[str, Any]] = {}
+    for n, _up in V._walk(s["root"], []):
+        nodes[n["name"]] = n
+    sub: dict[str, set[str]] = {}
+    for m, c in ch.items():
+        for n in c:
+            sub.setdefault(n["name"], set()).add(m)
+    live = [n for n in nodes if n in sub]
+    defs = {d.name for d in model.definitions}
+    used: set[str] = set(defs)
+    modname: dict[str, str] = {}
+    for n in live:
+        mn = prefix + _ident(n)
+        if mn in used:
+            raise WrapError(f"module name '{mn}' (level {n}) already exists in the design or twice in the system: use another prefix")
+        used.add(mn)
+        modname[n] = mn
+
+    # ---- instance names (module scope names are shared with nets: everything unique)
+    inst_name: dict[str, str] = {}
+    for m in members:
+        segs = [x for x in re.split(r"\.", m)]
+        cand = [_ident(segs[-1])] + [_ident("_".join(segs[-k:])) for k in range(2, len(segs) + 1)]
+        nm = next((c for c in cand if c not in used), None)
+        k = 2
+        while nm is None:
+            nm = f"{cand[0]}_{k}" if f"{cand[0]}_{k}" not in used else None
+            k += 1
+        used.add(nm)
+        inst_name[m] = nm
+    child_inst: dict[str, str] = {}
+    for n in live:
+        nm = f"u_{_ident(n)}"
+        k = 2
+        while nm in used:
+            nm = f"u_{_ident(n)}_{k}"
+            k += 1
+        used.add(nm)
+        child_inst[n] = nm
+
+    # ---- the ports of every member and their groups
+    lk = V.links(model, s)
+    cons = V.connections(model, s, lk)
+    info: dict[tuple[str, str], tuple[str, int]] = {}
+    uf: dict[tuple[str, str], tuple[str, str]] = {}
+    for m in members:
+        inst = by_path[m]
+        for pn in ports_of.get(inst.definition_id, []):
+            e = ep.get(f"{m}.{pn}")
+            if e is None or e.width is None:
+                raise WrapError(f"{m}.{pn}: the width is unknown")
+            d = e.direction.value if e.direction is not None else "inout"
+            if d not in ("input", "output", "inout"):
+                raise WrapError(f"{m}.{pn} is a {d} port: NOT IMPLEMENTED in wrappers")
+            info[(m, pn)] = (d, e.width)
+            uf[(m, pn)] = (m, pn)
+
+    def find(x: tuple[str, str]) -> tuple[str, str]:
+        while uf[x] != x:
+            uf[x] = uf[uf[x]]
+            x = uf[x]
+        return x
+    for c in cons:
+        a, b = (c["a"], c["a_port"]), (c["b"], c["b_port"])
+        if c["direct"] and a in uf and b in uf:
+            uf[find(a)] = find(b)
+        elif not c["direct"] and a in uf and b in uf:
+            warnings.append(f"{a[0]}.{a[1]} - {b[0]}.{b[1]}: connected through logic, not merged (both ports are exposed)")
+    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for k in info:
+        groups.setdefault(find(k), []).append(k)
+
+    const: dict[tuple[str, str], str] = {}
+    opened: set[tuple[str, str]] = set()
+    sigs: list[dict[str, Any]] = []
+    for g in sorted(groups.values()):
+        g = sorted(g)
+        parts = [g]
+        if len(g) > 1 and len({info[k][1] for k in g}) > 1:
+            warnings.append("ports of different widths are connected (a slice of a bus): not merged, each is exposed: "
+                            + ", ".join(f"{k[0]}.{k[1]}" for k in g[:4]))
+            parts = [[k] for k in g]
+        for part in parts:
+            outside = False
+            if len(part) == 1:
+                k = part[0]
+                r = lk.get(k[0], {}).get(k[1]) or {}
+                if info[k][0] == "input" and r.get("tied"):
+                    const[k] = str(r["tied"])
+                    continue
+                if "open" in (r.get("status") or []) and not r.get("peers"):
+                    opened.add(k)
+                    continue
+            for k in part:
+                if (lk.get(k[0], {}).get(k[1]) or {}).get("outside"):
+                    outside = True
+            has_out = any(info[k][0] == "output" for k in part)
+            drv = next((k for k in part if info[k][0] == "output"), part[0])
+            exposed = len(part) == 1 or not has_out or outside or expose_outputs
+            base = f"{inst_name[drv[0]]}_{drv[1]}"
+            nm, i = base, 2
+            while nm in used:
+                nm = f"{base}_{i}"
+                i += 1
+            used.add(nm)
+            mem_s = sorted({k[0] for k in part})
+            cs = [[n["name"] for n in ch[m]] for m in mem_s]
+            top = next(n for n in cs[0] if all(n in c for c in cs))
+            lv: dict[str, str] = {}
+            for c in cs:
+                for n in c[:len(c) if exposed else c.index(top) + 1]:
+                    ds = [info[k][0] for k in part if n in {x["name"] for x in ch[k[0]]}]
+                    lv[n] = "inout" if "inout" in ds else "output" if "output" in ds else "input"
+            sigs.append({"name": nm, "width": info[part[0]][1], "keys": part, "exposed": exposed, "decl": top, "levels": lv})
+    sig_of = {k: sg for sg in sigs for k in sg["keys"]}
+
+    # ---- the text of every live level
+    def order(n: str) -> list[str]:
+        out: list[str] = []
+        for k in nodes[n]["children"]:
+            if k["name"] in sub:
+                out += order(k["name"])
+        return out + [n]
+    files: list[dict[str, Any]] = []
+    for n in order(s["root"]["name"]):
+        node = nodes[n]
+        pl = [(sg, sg["levels"][n]) for sg in sigs if n in sg["levels"] and (sg["exposed"] or sg["decl"] != n)]
+        decls = [sg for sg in sigs if not sg["exposed"] and sg["decl"] == n]
+        lines = [f"// Generated by SoC Builder from virtual system '{name}' (level {n}). Connections follow the real design.",
+                 "module " + modname[n] + (" (" if pl else " ();")]
+        for i, (sg, d) in enumerate(pl):
+            lines.append(f"    {d:<6} {_decl(sg['width'])} {sg['name']}" + ("," if i < len(pl) - 1 else ""))
+        if pl:
+            lines.append(");")
+        for sg in decls:
+            lines.append(f"    {_decl(sg['width'])} {sg['name']};")
+        for m in node["members"]:
+            inst = by_path[m]
+            pv = [f".{p.name}({inst.parameter_values[p.name]})" for p in model.parameters
+                  if p.definition_id == inst.definition_id and not p.is_local and p.name in inst.parameter_values]
+            conns = []
+            for pn in ports_of.get(inst.definition_id, []):
+                k = (m, pn)
+                conns.append(f".{pn}({const[k] if k in const else '' if k in opened else sig_of[k]['name']})")
+            lines.append(f"    {inst.definition_name}" + (f" #({', '.join(pv)})" if pv else "") + f" {inst_name[m]} (")
+            lines += [f"        {c}" + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
+            lines.append("    );")
+        for k in node["children"]:
+            c = k["name"]
+            if c not in sub:
+                continue
+            cp = [sg for sg in sigs if c in sg["levels"] and (sg["exposed"] or sg["decl"] != c)]
+            lines.append(f"    {modname[c]} {child_inst[c]} (")
+            lines += [f"        .{sg['name']}({sg['name']})" + ("," if i < len(cp) - 1 else "") for i, sg in enumerate(cp)]
+            lines.append("    );")
+        lines.append("endmodule")
+        files.append({"path": f"{directory}/{modname[n]}.sv" if directory else f"{modname[n]}.sv", "module": modname[n], "level": n,
+                      "ports": [{"name": sg["name"], "direction": d, "width": sg["width"]} for sg, d in pl],
+                      "text": "\n".join(lines) + "\n"})
+    return {"name": name, "root": modname[s["root"]["name"]], "directory": directory, "files": files, "warnings": warnings,
+            "signals": [{"name": sg["name"], "width": sg["width"], "exposed": sg["exposed"], "level": sg["decl"],
+                         "ports": [f"{k[0]}.{k[1]}" for k in sg["keys"]]} for sg in sigs]}
+
+
+def write_run(res: dict[str, Any], folder: Any) -> str:
+    """Write the wrappers into an output run folder (<project>/out/out_<what>_<date_time>/wrappers/): the .sv files and
+    wrappers.f (compile order: children before the root). Nothing of the project is touched."""
+    from pathlib import Path
+
+    d = Path(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    names = []
+    for f in res["files"]:
+        n = Path(f["path"]).name
+        (d / n).write_text(f["text"], encoding="utf-8")
+        names.append(n)
+    (d / "wrappers.f").write_text("// wrapper modules of virtual system '" + res["name"] + "' (top: " + res["root"] + ")\n"
+                                 + "".join(f"{n}\n" for n in names), encoding="utf-8")
+    return d.as_posix()
+
+
+def operations(res: dict[str, Any]) -> list[dict[str, Any]]:
+    """The change-set operations that put the wrappers into the project: new files + their listing in project.yaml."""
+    ops: list[dict[str, Any]] = [{"operation": "create_file", "file": f["path"], "text": f["text"]} for f in res["files"]]
+    ops.append({"operation": "add_sources", "files": [f["path"] for f in res["files"]], "language": "systemverilog"})
+    return ops

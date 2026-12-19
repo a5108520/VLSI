@@ -259,7 +259,7 @@ class ExportItem(_M):
     reason: str = ""
     ownership: str | None = None
     provenance: ExportProvenance | None = None
-    status: str | None = None  # CHANGED mode: M / A / D
+    status: str | None = None  # vs the baseline: O original / M modified / A new (None: no baseline, or a generated file)
 
 
 class ExportRequest(_M):

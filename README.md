@@ -1316,6 +1316,16 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
   validate and export - **← Virtual system** there goes back to it as you left it (the work in progress is also kept in
   the browser until you start a new one). Stored in
   `io/<name>.vsys.yaml`; CLI `socbuilder io vsys`.
+  **Generate SV wrappers…** writes REAL SystemVerilog from the same structure: one module per virtual level (`<system>_<level>`,
+  in `rtl/vsys_<system>/`) that instantiates its instances and its child levels. Signals directly connected in the real design
+  share one wire, declared in the lowest level holding both ends and passed through the ports of the levels below it; inputs
+  nobody inside drives, outputs and signals that also meet instances outside the system become ports (`<instance>_<port>`) of every
+  level up to the root; tied inputs keep their constant, open ports stay open. The files and their listing in project.yaml are ONE
+  change set (`create_file` + `add_sources`) validated by a recompile, then applied like any edit (*Add to the project*, History,
+  revert). REST `POST /api/io/vsys/{name}/wrappers` (`plan`, `prefix`, `directory`, `expose_outputs`; without `plan` it only returns
+  the text); CLI `socbuilder io vsys NAME --wrappers [--dry-run] [--prefix P] [--directory D] [--out DIR]`. Refused with the reason:
+  an instance that contains another one of the system, interface ports, a module name that already exists. Connections through
+  logic and slices of a bus are not merged (both ports are exposed, with a warning). Tested on SystemVerilog only.
 * **Clocks**: a clock port (name with `clk` / `clock` as a word, not `clk_en` / `clk_sel` / ...) gets `ATTR` `INCLK` /
   `OUTCLK` (baseline ruleset; a project rule outranks it).
 * **Table tools**: header filters (▾: tick several values of a column), **connected to** (a regex on the instances a port
