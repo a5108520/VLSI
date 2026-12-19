@@ -280,6 +280,38 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
             sigs.append({"name": nm, "width": info[part[0]][1], "keys": part, "exposed": exposed, "decl": top, "levels": lv})
     sig_of = {k: sg for sg in sigs for k in sg["keys"]}
 
+    anc = {nd_["name"]: [nd_["name"]] + [u_["name"] for u_ in up_] for nd_, up_ in V._walk(s["root"], [])}
+    sig_names = {sg["name"] for sg in sigs}
+    xuse: dict[str, dict[str, Any]] = {}
+    for nd_ in nodes.values():
+        for x_ in [*nd_["ips"], *nd_["clones"]]:
+            if x_["connect"] != "now":
+                continue
+            for pn_, d_, w_ in ex[x_["name"]]["ports"]:
+                v_ = x_["connections"].get(pn_, "").strip()
+                if not v_ or _CONST.match(v_) or not re.fullmatch(r"[A-Za-z_]\w*", v_) or v_ in sig_names:
+                    continue
+                if v_ in used:
+                    raise WrapError(f"{x_['name']}.{pn_}: '{v_}' is already an instance / module name")
+                u_ = xuse.setdefault(v_, {"width": w_, "levels": set(), "drv": set()})
+                u_["levels"].add(nd_["name"])
+                if d_ != "input":
+                    u_["drv"].add(nd_["name"])
+    xin: dict[str, dict[str, Any]] = {}      # nets only IP / clone inputs use: input ports of their level and every level above
+    for v_, u_ in xuse.items():
+        if u_["drv"]:
+            if len(u_["levels"]) > 1:
+                raise WrapError(f"net '{v_}' is driven in level {sorted(u_['drv'])[0]} and used in {sorted(u_['levels'] - u_['drv'])[:2]}: "
+                                "routing a driven net across levels is not supported yet (connect it inside one level)")
+            continue
+        lv_: set[str] = set()
+        for l_ in u_["levels"]:
+            lv_ |= set(anc[l_])
+        xin[v_] = {"width": u_["width"], "levels": lv_}
+
+    def xports(n_: str) -> list[dict[str, Any]]:
+        return [{"name": v_, "width": e_["width"]} for v_, e_ in xin.items() if n_ in e_["levels"]]
+
     # ---- the text of every live level
     def order(n: str) -> list[str]:
         out: list[str] = []
@@ -290,7 +322,7 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
     files: list[dict[str, Any]] = []
     for n in order(s["root"]["name"]):
         node = nodes[n]
-        pl = [(sg, sg["levels"][n]) for sg in sigs if n in sg["levels"] and (sg["exposed"] or sg["decl"] != n)]
+        pl = [(sg, sg["levels"][n]) for sg in sigs if n in sg["levels"] and (sg["exposed"] or sg["decl"] != n)] + [(x_, "input") for x_ in xports(n)]
         decls = [sg for sg in sigs if not sg["exposed"] and sg["decl"] == n]
         sigw = {sg["name"]: sg["width"] for sg, _d in pl} | {sg["name"]: sg["width"] for sg in decls}
         instn = ({inst_name[m] for m in node["members"]} | {child_inst[k["name"]] for k in node["children"] if k["name"] in sub}
@@ -349,7 +381,7 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
             c = k["name"]
             if c not in sub:
                 continue
-            cp = [sg for sg in sigs if c in sg["levels"] and (sg["exposed"] or sg["decl"] != c)]
+            cp = [sg for sg in sigs if c in sg["levels"] and (sg["exposed"] or sg["decl"] != c)] + xports(c)
             lines.append(f"    {modname[c]} {child_inst[c]} (")
             lines += [f"        .{sg['name']}({sg['name']})" + ("," if i < len(cp) - 1 else "") for i, sg in enumerate(cp)]
             lines.append("    );")

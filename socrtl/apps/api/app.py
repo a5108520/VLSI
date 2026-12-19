@@ -440,6 +440,12 @@ class VsysProjectIn(BaseModel):
     validate: bool = True
 
 
+class VsysAutoIn(BaseModel):
+    spec: dict[str, Any] | None = None
+    accept: list[str] | None = None       # decision ids to write into the draft
+    min_confidence: float | None = None   # or: every proposal at / above this (0.8 = the high-confidence ones)
+
+
 class VsysDeriveIn(BaseModel):
     spec: dict[str, Any] | None = None
     overwrite: bool = False
@@ -2298,6 +2304,26 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         try:
             res = W.generate(model, spec, b.prefix, None, True, catalog=ip_catalog())
             return {**P.write_project(model, graph, spec, res, b.folder, b.validate)}
+        except (W.WrapError, V.VsysError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/io/vsys/{name}/autoconnect", tags=["io"])
+    def io_vsys_autoconnect(name: str, b: VsysAutoIn) -> dict[str, Any]:
+        """Smart connectivity for the catalog IPs / clones of the draft: DECISIONS (a clock / reset / DFT / IRQ domain, an
+        output-to-input pair, an input for the new top, an ambiguous case), each with a confidence and the reason. With ``accept``
+        (ids) or ``min_confidence`` the draft comes back with those decisions written into it (``spec``). Nothing is saved."""
+        from socrtl.iostudio import vconnect as C
+        from socrtl.iostudio import vsystem as V
+        from socrtl.iostudio import vwrap as W
+        from socrtl.services import io_service as IO
+
+        m, pf = io_ctx()
+        spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
+        try:
+            r = C.propose(m, spec, ip_catalog())
+            if b.accept is not None or b.min_confidence is not None:
+                r["spec"] = C.accept(m, spec, r["decisions"], b.accept, b.min_confidence)
+            return r
         except (W.WrapError, V.VsysError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

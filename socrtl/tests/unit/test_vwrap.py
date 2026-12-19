@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from socrtl.apps.api import create_app
+from socrtl.iostudio import vsystem as V
 from socrtl.iostudio import vwrap as W
 from socrtl.model.persistence import SnapshotStore
 from socrtl.services.compilation_service import CompilationManager
@@ -129,7 +130,8 @@ def test_ip_clone_and_connect_modes_in_the_generator(soc):
     r = W.generate(m, _extras_spec(), catalog=cat)
     mods = {f["level"]: f["text"] for f in r["files"]}
     assert "uart_top" in mods["SYS"] and "u_uart" in mods["SYS"]                      # the catalog IP, its module name from the manifest
-    assert ".clk(clk_x)" in mods["LEFT"] and "logic clk_x;" in mods["LEFT"] and "gpc_copy" in mods["LEFT"]   # clone, connected now
+    assert ".clk(clk_x)" in mods["LEFT"] and "gpc_copy" in mods["LEFT"]                # clone, connected now
+    assert re.search(r"input\s+logic\s+clk_x", mods["LEFT"]) and re.search(r"input\s+logic\s+clk_x", mods["SYS"])   # nobody drives it: a port of the level and the new top
     assert r["ip_files"] and r["ip_files"][0]["path"].startswith("ip/uart/")        # the IP files travel with the wrappers
     assert any("connect later" in w for w in r["warnings"])                          # the real member left open is reported
     ops = W.operations(r)
@@ -183,3 +185,51 @@ def test_new_project_is_self_contained_and_never_overwrites(soc, tmp_path):
     r = c.post("/api/io/vsys/sys1/project", json={"spec": spec(), "folder": str(tmp_path / "viaapi")})
     assert r.status_code == 200 and r.json()["validation"]["status"] == "ok", r.text
     assert c.post("/api/io/vsys/sys1/project", json={"spec": spec(), "folder": str(new)}).status_code == 422
+
+
+def _auto_spec():
+    s = spec()
+    s["root"]["ips"] = [{"ip": "uart", "name": "u_uart"}]
+    s["root"]["children"][0]["clones"] = [{"of": GPC[0], "name": "gpc_a"}, {"of": GPC[1], "name": "gpc_b"}]
+    return s
+
+
+def _uart_cat():
+    from pathlib import Path
+
+    from socrtl.services.ip_service import IPCatalog
+    return IPCatalog.scan([Path(__file__).parents[1] / "ip_catalog" / "uart"])
+
+
+def test_autoconnect_proposes_domains_and_routes_them_to_the_new_top(soc):
+    from socrtl.iostudio import vconnect as C
+    _, m = soc
+    cat = _uart_cat()
+    r = C.propose(m, _auto_spec(), cat)
+    clk = next(d for d in r["decisions"] if d["kind"] == "domain" and d["net"] == "clk")
+    assert {x["member"] for x in clk["members"]} == {"u_uart", "gpc_a", "gpc_b"} and clk["confidence"] >= 0.8
+    assert r["summary"]["unresolved_outputs"] > 0 and r["summary"]["decisions"] == len(r["decisions"])
+    assert all(d["net"] is None for d in r["decisions"] if d["status"] == "ambiguous")
+    new = C.accept(m, _auto_spec(), r["decisions"])                       # the high-confidence ones only
+    assert any(x["connections"].get("clk") == "clk" for n, _ in V._walk(new["root"], []) for x in n["clones"])
+    assert not any(x["connections"].get("data_i") for n, _ in V._walk(new["root"], []) for x in n["clones"])   # review-level ones stay open
+    txt = {f["level"]: f["text"] for f in W.generate(m, new, catalog=cat)["files"]}
+    assert re.search(r"input\s+logic\s+clk\b", txt["SYS"]) and re.search(r"input\s+logic\s+clk\b", txt["LEFT"]) and ".clk(clk)" in txt["LEFT"]
+    assert C.accept(m, _auto_spec(), r["decisions"], ids=[])["root"]["ips"][0]["connect"] == "later"          # accept none = unchanged
+
+
+def test_rest_autoconnect_then_wrappers_validate(soc, tmp_path):
+    from pathlib import Path
+    root, _ = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    c = TestClient(create_app(db, project=pf, changes_dir=tmp_path / "chg", ip_catalogs=[Path(__file__).parents[1] / "ip_catalog" / "uart"]))
+    a = c.post("/api/io/vsys/sys1/autoconnect", json={"spec": _auto_spec(), "min_confidence": 0.8})
+    assert a.status_code == 200, a.text
+    assert a.json()["spec"]["root"]["ips"][0]["connect"] == "now" and a.json()["summary"]["high_confidence"] >= 1
+    r = c.post("/api/io/vsys/sys1/wrappers", json={"spec": a.json()["spec"], "plan": True})
+    assert r.status_code == 200, r.text
+    plan = r.json()["plan"]
+    assert plan["status"] == "VALIDATED", (plan["status"], plan.get("validation"), [p for p in plan["preconditions"] if not p["ok"]])
