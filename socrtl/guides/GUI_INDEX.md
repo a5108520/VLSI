@@ -64,7 +64,7 @@ Menu items that cannot be used right now are disabled and say why in their toolt
 | Connect… | Open the Connection composer | [Editing the design](help:gui-edit) |
 | Change set (ports, signals, connections, parameters)… | Queue edits, then one preview and apply | [Editing the design](help:gui-edit) |
 | IO Studio (.io of the selected instance's module)… | Build or check the `.io` file of a module | [IO Studio guide](help:io-studio) |
-| IO Virtual System (several instances in a virtual hierarchy → .io)… | Place instances in a virtual hierarchy and build their IO | [IO Studio guide](help:io-studio) |
+| Virtual Design Studio (several instances in a virtual hierarchy → .io)… | Place instances in a virtual hierarchy and build their IO | [IO Studio guide](help:io-studio) |
 | Replace IP / Compare Versions… | Move an IP instance to another version | [Editing the design](help:gui-edit) |
 | Remove IP / Dependency Review… | Remove an instance after reviewing what depends on it | [Editing the design](help:gui-edit) |
 | Change Parameter… | Change one parameter of an instance | [Editing the design](help:gui-edit) |

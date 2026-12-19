@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 
-/* IO Virtual System: several instances (any modules, anywhere in the design) placed in a virtual hierarchy of your own.
+/* Virtual Design Studio: several instances (any modules, anywhere in the design) placed in a virtual hierarchy of your own.
    The RTL is not changed. The connections between the instances are those of the real design; "Build IO" makes one IO
    Studio state per module: its structure = its chain of virtual levels, reach / UPTO / HIUPTO / HI* from the lowest level
    that holds both ends of each connection, NET = the RTL net name - all proposed for review in IO Studio. */
@@ -122,8 +122,8 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
   const peersOf = (p: string) => new Set(pairs.filter((x) => x.a === p || x.b === p).map((x) => (x.a === p ? x.b : x.a)));
   const hlPeers = hl ? peersOf(hl) : new Set<string>();
 
-  return <div className="xw io vsys" data-testid="vsys" role="dialog" aria-label="IO Virtual System" style={hidden ? { display: "none" } : undefined}>
-    <div className="xw-title"><b>IO Virtual System</b>
+  return <div className="xw io vsys" data-testid="vsys" role="dialog" aria-label="Virtual Design Studio" style={hidden ? { display: "none" } : undefined}>
+    <div className="xw-title"><b>Virtual Design Studio</b>
       <span className="muted small">several instances in a virtual hierarchy of your own → one .io per module (the RTL is not changed)</span>
       <span className="right">{onHelp && <button onClick={() => onHelp("io-studio")}>Guide</button>} <button data-testid="vsys-close" onClick={onClose}>Close ✕</button></span></div>
     <div className="xrow io-tools">

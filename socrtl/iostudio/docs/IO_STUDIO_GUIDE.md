@@ -193,7 +193,7 @@ reach*.
 
 ## 5b. Virtual system: several instances in a hierarchy of your own
 
-*Design → IO Virtual System…* places several instances - of **different modules**, from anywhere in the design - in a
+*Design → Virtual Design Studio…* places several instances - of **different modules**, from anywhere in the design - in a
 virtual hierarchy you build (the RTL is not changed):
 
 1. **Instances**: search by a regex on the path or the module, `+` adds one to the chosen level (click a level to choose it).

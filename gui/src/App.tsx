@@ -556,7 +556,7 @@ export default function App() {
       { id: "menu-d-changeset", label: "Change set (ports, signals, connections, parameters)…", disabled: RO, run: () => openChangeSet() },
       { id: "menu-d-io", label: "IO Studio (.io of the selected instance's module)…", disabled: selectedInstance ? undefined : "select an instance first",
         run: () => setIoOpen(selectedInstance ?? null) },
-      { id: "menu-d-vsys", label: "IO Virtual System (several instances in a virtual hierarchy → .io)…", run: () => setVsysOpen(true) }, "-",
+      { id: "menu-d-vsys", label: "Virtual Design Studio (several instances in a virtual hierarchy → .io)…", run: () => setVsysOpen(true) }, "-",
       { id: "menu-d-replace", label: "Replace IP / Compare Versions…", disabled: RO, run: () => openDesign("replace") },
       { id: "menu-d-remove", label: "Remove IP / Dependency Review…", disabled: RO, run: () => openDesign("remove") },
       { id: "menu-d-param", label: "Change Parameter…", disabled: RO, run: () => openDesign("param") },

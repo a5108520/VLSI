@@ -1302,7 +1302,7 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
   with *Apply structure*); the signal list has the Table's filters plus a reach filter; the schematic numbers the boundaries,
   counts the signals inside each, draws the selected signals' reach and picks a level on click. A schematic shows the nested boundaries, the copies and which columns
   describe each one (NET / HINET / HIHINET / TOP list).
-* **Virtual system** (*Design → IO Virtual System…*): several instances - **of any modules, anywhere in the design** - placed
+* **Virtual system** (*Design → Virtual Design Studio…*): several instances - **of any modules, anywhere in the design** - placed
   in a virtual hierarchy of your own (`+ level`, `+ outer level`, move an instance to another level; a repeated level's
   copies typed as `g0 g1 g2` or `4:g`; a *multi* level - several instances, not repeated - its instance names as
   `grp0 grp1` or `2:grp`, as in IO Studio). **IO boundaries** there: the level that directly holds an instance (its first
