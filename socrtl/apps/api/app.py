@@ -86,6 +86,7 @@ class RunIn(BaseModel):
 
 
 class FilelistBody(BaseModel):
+    run: str | None = None   # an output run (out/out_..../): the filelist is also written to <run>/filelist/
     top_strategy: str | None = None
     include_binds: bool = False
     selection: list[str] = []
@@ -2730,13 +2731,23 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 plan, text, closure = filelist_text(model, graph, sel, req, return_closure=True)
             except (ValueError, ExportError) as exc:
                 raise HTTPException(422, str(exc)) from exc
+            written: dict[str, Any] = {}
+            if b.run:   # one session = one out_* folder: <run>/filelist/export.f (or project.yaml)
+                from socrtl.services import outputs as OUT
+
+                run = OUT.run_dir(model.project.root_dir, b.run, "filelist", snapshot=model.snapshot_id)
+                fl_file = OUT.part(run, "filelist") / ("project.yaml" if b.output_format == "YAML" else "export.f")
+                fl_file.parent.mkdir(parents=True, exist_ok=True)
+                fl_file.write_text(text, encoding="utf-8")
+                OUT.record(run, "filelist", fl_file, ", ".join(b.selection) or "design")
+                written = {"written": fl_file.as_posix(), "run": run.name}
             by = {s.source_id: s for s in graph.sources}
             unit_path = {u.source_id: u.path for u in plan.compilation_units}
             rows = [{"path": by[c.source_id].path.logical, "kind": "header" if by[c.source_id].role == "header" else "source",
                      "reason": c.reason.value, "chain": c.chain}
                     for c in [*closure.sources, *closure.headers] if c.source_id in by]
             return {"plan": plan.model_dump(mode="json"), "text": text, "rows": rows, "unresolved": [u.model_dump(mode="json") for u in closure.unresolved],
-                    "notes": closure.notes, "unit_paths": unit_path}
+                    "notes": closure.notes, "unit_paths": unit_path, **written}
 
     @app.post("/api/outputs/run", tags=["export"])
     def outputs_run(b: RunIn) -> dict[str, Any]:

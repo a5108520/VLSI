@@ -403,3 +403,22 @@ def test_rest_validate_and_filelist_rows(design, tmp_path):
     assert not out.exists()                                                                   # validate publishes nothing
     r = c.post("/api/export/run", json={**body, "boundary_reviewed": True}).json()
     assert r["plan"]["status"] == "COMPLETE" and (out / "export.lock.json").is_file()
+
+
+def test_filelist_is_written_into_the_output_run(design, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    root = design("soc_v1")
+    db = tmp_path / "w" / "design.db"
+    db.parent.mkdir()
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml"))
+    run = c.post("/api/outputs/run", json={"what": "all"}).json()
+    r = c.post("/api/filelist", json={"selection": ["soc_top.u_cluster.u_accel.u_gpu"], "run": run["path"]})
+    assert r.status_code == 200, r.text
+    f = Path(run["path"]) / "filelist" / "export.f"
+    assert f.is_file() and f.read_text(encoding="utf-8") == r.json()["text"] and r.json()["run"] == run["run"]
+    assert "filelist/export.f" in (Path(run["path"]) / "run.yaml").read_text(encoding="utf-8")
+    assert "written" not in c.post("/api/filelist", json={"selection": ["soc_top.u_cluster.u_accel.u_gpu"]}).json()   # no run: nothing written

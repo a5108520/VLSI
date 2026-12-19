@@ -113,7 +113,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   }, [snaps, source]);
 
   // ---------------------------------------------------------------- what to make, how much; files: changed / selected blocks
-  const [target, setTarget] = useState<Target>("FILES");
+  const [want, setWant] = useState<Record<Target, boolean>>({ FILES: true, FILELIST: true, DOSSIER: true });   // what to make: all by default
   const [mode1, setMode1] = useState<Mode>("CHANGED");
   const [baseline, setBaseline] = useState("");
   const [baselineDir, setBaselineDir] = useState("");
@@ -153,7 +153,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   // one output run per window: <project>/out/out_<what>_<date_time>/, created on the first export / dossier
   const [runPath, setRunPathState] = useState<string | null>(null);
   const setRunPath = (p: string | null) => { outputRun.set(p); setRunPathState(p); };   // shared with the Change report / Equivalence panels
-  const [withDossier, setWithDossier] = useState(true);
+  const withDossier = want.DOSSIER;
   const outBase = runPath ?? `${projBase || "."}/out/(next run)`;
   const dirFor = (sub: string) => `${outBase}/export/${sub}`;
   const ensureRun = async () => {
@@ -163,10 +163,10 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     setRunPath(r.path);
     return r.path;
   };
-  const withRun = async (b: Record<string, unknown>, sub: string) => {
+  const withRun = async (b: Record<string, unknown>, sub: string, doss: boolean = withDossier) => {
     const p = await ensureRun();
     const r = await api.exportRun({ ...b, output_directory: `${p}/export/${sub}`, run: p });
-    if (withDossier) {   // the same run: dossier/ next to export/ (a failed dossier does not fail the export)
+    if (doss) {   // the same run: dossier/ next to export/ (a failed dossier does not fail the export)
       try { await api.dossier({ snapshot: source || undefined, scope: roots[0] || undefined, scope_kind: "real", include_filelist: true, include_changes: true, run: p }); } catch { /* the export itself succeeded */ }
     }
     return r;
@@ -176,7 +176,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     <div className="muted small" data-testid={tid} title="One folder for everything you make in this window">
       Outputs go to → <code>{dirFor(sub)}</code>
       {runPath && <button className="link" data-testid="xw-newrun" onClick={() => setRunPath(null)}> New run</button>}
-      <label className="chk"><input type="checkbox" data-testid="xw-with-dossier" checked={withDossier} onChange={(e) => setWithDossier(e.target.checked)} /> Also write the design dossier into this run</label>
+      
     </div>);
   
 
@@ -188,9 +188,13 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const [eD, setED] = useState<string | null>(null);
 
   // which steps are shown, and their numbers
-  const needsBlocks = target === "FILELIST" || (target === "FILES" && (mode1 === "SELECTION" || mode1 === "STANDALONE"));
-  const nBlocks = target === "FILES" ? 3 : 2;
-  const nOpts = (target === "FILES" ? 3 : 2) + (needsBlocks ? 1 : 0);
+  const needsBlocks = want.FILELIST || (want.FILES && (mode1 === "SELECTION" || mode1 === "STANDALONE"));
+  const nStart = 1 + (want.FILES ? 1 : 0) + (needsBlocks ? 1 : 0);
+  const nFiles = nStart + 1;
+  const nFl = nStart + (want.FILES ? 1 : 0) + 1;
+  const nDos = nStart + (want.FILES ? 1 : 0) + (want.FILELIST ? 1 : 0) + 1;
+  const nBlocks = want.FILES ? 3 : 2;
+  
 
   const pickMode = (m: Mode) => { setMode1(m); setR1(null); setE1(null); };
 
@@ -227,10 +231,10 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   useEffect(() => { setR1(null); }, [rootsKey]);
 
   // the filelist refreshes on every change of its inputs (only while it is the chosen target)
-  const flKey = JSON.stringify([target, source, roots, fmt, closure]);
+  const flKey = JSON.stringify([want.FILELIST, source, roots, fmt, closure]);
   const flSeq = useRef(0);
   useEffect(() => {
-    if (target !== "FILELIST" || !roots.length) { setFl(null); setFlPending(false); return; }
+    if (!want.FILELIST || !roots.length) { setFl(null); setFlPending(false); return; }
     const n = ++flSeq.current;
     setFlPending(true);
     const t = setTimeout(() => {
@@ -244,10 +248,10 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   }, [flKey]);
 
     // the new-top plan refreshes when its inputs change (so the boundary table is always current)
-  const p3Key = JSON.stringify([target, mode1, source, roots, strategy, topName, acts, reviewed]);
+  const p3Key = JSON.stringify([want.FILES, mode1, source, roots, strategy, topName, acts, reviewed]);
   const p3Seq = useRef(0);
   useEffect(() => {
-    if (target !== "FILES" || mode1 !== "STANDALONE" || !roots.length) { setR3(null); return; }
+    if (!want.FILES || mode1 !== "STANDALONE" || !roots.length) { setR3(null); return; }
     const n = ++p3Seq.current;
     const t = setTimeout(() => {
       api.exportPlan({ ...body3(), output_directory: dirFor("standalone") })
@@ -330,7 +334,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   };
 
   const blockHint = !roots.length ? "Add one or more blocks: type an instance path and click Add."
-    : target === "FILELIST"
+    : (want.FILELIST && !want.FILES)
       ? (roots.length > 1 ? "Several blocks: the filelist has no single top. To get one, choose Files in a folder → Selected blocks + new top."
                           : "One block: it is the top of the filelist.")
       : mode1 === "STANDALONE"
@@ -342,6 +346,43 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const filelistExcerpt = (r: ExportOut | null) => (r?.files?.["filelists/export.f"] ?? "").split("\n").filter((l) => l && !l.startsWith("//")).slice(0, 8);
 
   const planWarn = (p: Plan | null) => (p?.warnings ?? []) as string[];
+
+  // ---- make everything that is ticked, into ONE run folder: export/ + filelist/ + dossier/
+  const [mkMsg, setMkMsg] = useState<string | null>(null);
+  const [mkErr, setMkErr] = useState<string | null>(null);
+  const makeBlocked = (): string | null => {
+    if (!want.FILES && !want.FILELIST && !want.DOSSIER) return "Tick at least one output.";
+    if (needsBlocks && !roots.length) return "Add at least one block.";
+    if (want.FILES && mode1 === "CHANGED" && !baseline) return "Only changed files needs an earlier version.";
+    if (want.FILES && mode1 === "STANDALONE" && !validated3) return "New top: review the signals and press Check it builds first.";
+    return null;
+  };
+  const makeAll = async () => {
+    setBusy("mk"); setMkErr(null); setMkMsg(null);
+    const done: string[] = [];
+    try {
+      const p = await ensureRun();
+      if (want.FILES) {
+        const [b, sub] = mode1 === "STANDALONE" ? [body3(), "standalone"] : mode1 === "FULL" ? [body4(), "full"] : [body1(), sub1];
+        const r = await withRun(b, sub as string, false);
+        if (!r.validation?.passed) throw new Error(`The exported files did not validate (${r.plan.status.toLowerCase()}); nothing else was made`);
+        done.push(`files in export/${sub}`);
+      }
+      if (want.FILELIST) {
+        await api.filelist({ ...common, selection: roots, output_format: fmt, closure_mode: closure, top_strategy: roots.length > 1 ? "NO_TOP" : undefined, boundary_reviewed: true, run: p });
+        done.push("filelist");
+      }
+      if (want.DOSSIER) {
+        const sc = dScope.trim() || undefined;
+        const sch = schematic && (sc ? schematic.scope === sc : !scope) ? schematic : undefined;
+        await api.dossier({ snapshot: common.snapshot, scope: sc, scope_kind: "real", schematic: sch, run: p, include_filelist: dFilelist, include_changes: dChanges });
+        done.push("dossier");
+      }
+      setMkMsg(`Made ${done.join(", ")} in ${p}`);
+    } catch (e) {
+      setMkErr(`${errText(e)}${done.length ? ` (already made: ${done.join(", ")})` : ""}`);
+    } finally { setBusy(null); }
+  };
 
   return (
     <div className="xw" data-testid="export-workspace" role="dialog" aria-label="Export and filelists">
@@ -358,12 +399,18 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
 
       <div className="xw-wiz">
         {/* ============================================================ what to make */}
-        <Step n={1} id="xp-target" title="What do you want to make?">
-          <Choices name="xwtarget" items={TARGETS} value={target} onPick={setTarget} testid="xw-target" idPrefix="xw-target-" />
+        <Step n={1} id="xp-target" title="What do you want to make?" hint="Tick what you need (all by default): everything ticked is made into ONE run folder">
+          <div className="xchoices" data-testid="xw-target">
+            {TARGETS.map(([v, t, h]) => (
+              <label key={v} className={`xchoice${want[v] ? " sel" : ""}`}>
+                <input type="checkbox" checked={want[v]} onChange={(e) => setWant({ ...want, [v]: e.target.checked })} data-testid={`xw-target-${v}`} />
+                <span><b>{t}</b><small>{h}</small></span>
+              </label>))}
+          </div>
         </Step>
 
         {/* ============================================================ how much (files only) */}
-        {target === "FILES" && (
+        {want.FILES && (
           <Step n={2} id="xp-how" title="How much?">
             <Choices name="x1mode" items={MODES} value={mode1} onPick={pickMode} testid="x1-mode" idPrefix="x1-mode-" />
           </Step>
@@ -399,8 +446,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
         )}
 
         {/* ============================================================ files: only changed / selected blocks */}
-        {target === "FILES" && (mode1 === "CHANGED" || mode1 === "SELECTION") && (
-          <Step n={nOpts} id="xp-1" title={mode1 === "CHANGED" ? "Export the changed files" : "Export the selected blocks"}
+        {want.FILES && (mode1 === "CHANGED" || mode1 === "SELECTION") && (
+          <Step n={nFiles} id="xp-1" title={mode1 === "CHANGED" ? "Export the changed files" : "Export the selected blocks"}
                 hint="Preview first: nothing is written until Export.">
 
           {mode1 === "CHANGED" && <>
@@ -444,8 +491,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                     )}
 
                     {/* ============================================================ filelist */}
-                    {target === "FILELIST" && (
-                      <Step n={nOpts} id="xp-2" title="Filelist options" hint="Nothing is copied: the filelist points at the project's own files.">
+                    {want.FILELIST && (
+                      <Step n={nFl} id="xp-2" title="Filelist options" hint="Nothing is copied: the filelist points at the project's own files.">
 
               <div className="xrow"><label>Format:</label>
                 <select data-testid="x2-format" value={fmt} onChange={(e) => setFmt(e.target.value)}>
@@ -476,8 +523,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                 )}
 
                 {/* ============================================================ files: selected blocks + new top */}
-                {target === "FILES" && mode1 === "STANDALONE" && (
-                  <Step n={nOpts} id="xp-3" title="New top and the signals at its edge" hint="e.g. give one subsystem to another team, or simulate it alone">
+                {want.FILES && mode1 === "STANDALONE" && (
+                  <Step n={nFiles} id="xp-3" title="New top and the signals at its edge" hint="e.g. give one subsystem to another team, or simulate it alone">
           <div className="muted small" data-testid="x3-help" style={{ margin: "0 0 6px" }}>
             Copies the blocks above (with every file they need) into a new folder and writes a <b>new top module</b> that
             instantiates them, so that folder compiles <b>without the rest of the SoC</b>. Inside the SoC these blocks get some inputs
@@ -533,8 +580,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
         )}
 
         {/* ============================================================ files: whole design */}
-        {target === "FILES" && mode1 === "FULL" && (
-          <Step n={nOpts} id="xp-4" title="Copy the whole design" hint="Preview, then Export: the copy is checked to build.">
+        {want.FILES && mode1 === "FULL" && (
+          <Step n={nFiles} id="xp-4" title="Copy the whole design" hint="Preview, then Export: the copy is checked to build.">
           <div className="xsplit">
             <div>
               <div className="xrow"><label>How:</label></div>
@@ -574,8 +621,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                     )}
 
                     {/* ============================================================ design dossier */}
-                    {target === "DOSSIER" && (
-                      <Step n={nOpts} id="xp-dossier" title="Design dossier" hint="One self-contained HTML page to mail or archive; it works offline.">
+                    {want.DOSSIER && (
+                      <Step n={nDos} id="xp-dossier" title="Design dossier" hint="One self-contained HTML page to mail or archive; it works offline.">
                         <div className="xrow"><label>Scope:</label>
                           <input data-testid="xd-scope" list="xw-paths" value={dScope} placeholder="empty = the whole design" onChange={(e) => { setDScope(e.target.value); setRD(null); }} /></div>
                         <div className="muted small">Always in it: structure (the schematic picture, when that scope is open in the schematic view), hierarchy, parameters, interfaces, errors / findings.</div>
@@ -590,6 +637,15 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                   </div>
 
 
+      <section className="xp xstep" data-testid="xp-make">
+        <div className="xfoot">
+          <span className="muted">Everything ticked goes into one run folder: <code>{outBase}</code></span>
+          {makeBlocked() && <span className="muted small" data-testid="xw-make-why">{makeBlocked()}</span>}
+          <button className="primary" data-testid="xw-make-all" disabled={!!busy || !!makeBlocked()} onClick={makeAll}>Make everything ticked</button>
+        </div>
+        {mkErr && <div className="err" data-testid="xw-make-error">{mkErr}</div>}
+        {mkMsg && <div className="xnote ok" data-testid="xw-make-result">{mkMsg}</div>}
+      </section>
       <div className="xw-status"><span title={source}>Version: {when(snaps.find((s) => s.snapshot_id === source)?.created_at ?? source)}</span><span className="muted">Export &amp; filelists</span>
         <span className="right muted">Designs with VHDL: the export lists the build steps per tool (one .f cannot hold VHDL libraries)</span></div>
 
