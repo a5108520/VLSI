@@ -801,7 +801,7 @@ Everything lives next to `project.yaml`. Relative paths in project.yaml are rela
   recipes/rtl/            INPUT   design recipes (saved changes to replay on a new delivery), versionable
   recipes/io/             INPUT   IO Studio recipes
   waivers/                INPUT   waivers.yaml: reviewed waivers of check findings (re-applied; never in out/)
-  io/                     INPUT / OUTPUT  IO Studio .io files
+  io/                     INPUT / STATE  IO Studio working states (*.iostate.json) and virtual systems (*.vsys.yaml); a .io is written here only when no run is active
   db/                     STATE   design.db (snapshots), applied change sets (changes/), kept source copies
   logs/socbuilder.log     STATE   activity log (opened, compiled, applied, exported)
   out/                    OUTPUT  everything a designer produces, one folder per session (below)
@@ -811,6 +811,10 @@ Everything lives next to `project.yaml`. Relative paths in project.yaml are rela
       export/<mode>/         copied RTL at its original relative paths, generated top / wrapper, filelists/export.f, export.yaml, export.lock.json
       filelist/              .f / project.yaml of the chosen blocks
       dossier/               dossier_<scope>.html
+      changes/               change reports and change sets written with this run (incl. the validated set of generated RTL)
+      equiv/  checks/        equivalence checks and check reports written with this run
+      io/                    .io files and TOP handoff lists written with this run
+      rtl/                   generated SystemVerilog (virtual-system wrappers): <module>.sv + rtl.f, in compile order; it reaches the project's rtl/ only through an applied change set
   reports/changes/        OUTPUT  change reports (not yet moved into the run folder)
   reports/equiv/          OUTPUT  equivalence checks (not yet moved into the run folder)
 ```
@@ -818,7 +822,7 @@ Everything lives next to `project.yaml`. Relative paths in project.yaml are rela
 * **Inputs** are yours: SoC Builder reads them and never rewrites your RTL, except through a reviewed change set you apply.
 * **State** is SoC Builder's own bookkeeping: keep `db/` and `logs/` out of version control.
 * **Outputs** are always new: one run folder per Export & filelists window, `_2`, `_3` added when a name exists, nothing overwritten.
-  Generated RTL (a new top, wrappers) exists only inside an export run folder, never in `rtl/`.
+  Generated RTL (a new top, virtual-system wrappers) is written into the run folder (`export/`, `rtl/`), never straight into your `rtl/`: it joins the project only through a reviewed change set (*Add to the project*, `socbuilder apply`). Outputs land in the run only where a run is given (the GUI windows pass the current one); a CLI command given an explicit path writes there.
   Change the root with `output_dir:` in project.yaml or `SOCBUILDER_OUTPUT_DIR` (a read-only project, a shared disk); add `out/` to the ignore list.
 * The REST API lists the runs: `GET /api/outputs`; `GET /api/summary` gives `project_dir` and `outputs_dir`.
 
@@ -1317,7 +1321,7 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
   the browser until you start a new one). Stored in
   `io/<name>.vsys.yaml`; CLI `socbuilder io vsys`.
   **Generate SV wrappers…** writes REAL SystemVerilog from the same structure: one module per virtual level (`<system>_<level>`,
-  in `rtl/vsys_<system>/`) that instantiates its instances and its child levels. Signals directly connected in the real design
+  files in `out/out_<system>_rtl_<time>/rtl/` with `rtl.f`) that instantiates its instances and its child levels. *Add to the project* copies them to `rtl/vsys_<system>/`. Signals directly connected in the real design
   share one wire, declared in the lowest level holding both ends and passed through the ports of the levels below it; inputs
   nobody inside drives, outputs and signals that also meet instances outside the system become ports (`<instance>_<port>`) of every
   level up to the root; tied inputs keep their constant, open ports stay open. The files and their listing in project.yaml are ONE

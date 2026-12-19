@@ -75,10 +75,10 @@ def test_rest_wrappers_compile_in_the_validated_change_set(soc, tmp_path):
     assert r.status_code == 200, r.text
     plan = r.json()["plan"]
     assert plan["status"] == "VALIDATED", (plan["status"], plan.get("validation"), [p for p in plan["preconditions"] if not p["ok"]])
-    # the wrappers are an OUTPUT: out/out_<system>_wrappers_<time>/wrappers/ (+ wrappers.f); rtl/ is untouched until the apply
+    # the wrappers are an OUTPUT: out/out_<system>_rtl_<time>/rtl/ (+ rtl.f); rtl/ is untouched until the apply
     run = root / "out" / r.json()["run"]
-    assert r.json()["run"].startswith("out_sys1_wrappers_") and (run / "run.yaml").is_file()
-    assert (run / "wrappers" / "sys1_SYS.sv").is_file() and "sys1_SYS.sv" in (run / "wrappers" / "wrappers.f").read_text()
+    assert r.json()["run"].startswith("out_sys1_rtl_") and (run / "run.yaml").is_file()
+    assert (run / "rtl" / "sys1_SYS.sv").is_file() and "sys1_SYS.sv" in (run / "rtl" / "rtl.f").read_text()
     assert not (root / "rtl" / "vsys_sys1").exists()
     assert (root / "out" / run.name / "changes").is_dir() and r.json()["changes"].startswith((run / "changes").as_posix())   # the change set too
     # one session = one out_* folder: an IO handoff written with this run goes to <run>/io/, not to io/
@@ -105,9 +105,9 @@ def test_cli_wrappers_go_into_the_run_folder_and_the_change_set_is_in_history(so
     args = ["--db", str(db), "--project", str(pf)]
     r = CliRunner().invoke(cli, ["io", "vsys", "sys1", "--wrappers", *args])
     assert r.exit_code == 0, r.output
-    runs = list((root / "out").glob("out_sys1_wrappers_*"))
+    runs = list((root / "out").glob("out_sys1_rtl_*"))
     assert len(runs) == 1
-    assert (runs[0] / "wrappers" / "sys1_SYS.sv").is_file() and (runs[0] / "wrappers" / "wrappers.f").is_file()
+    assert (runs[0] / "rtl" / "sys1_SYS.sv").is_file() and (runs[0] / "rtl" / "rtl.f").is_file()
     assert list((runs[0] / "changes").rglob("change-plan.json"))                 # the change set, inside the run
     assert list((tmp_path / "changes").glob("*/change-plan.json"))              # and where History / revert look
     assert not (root / "rtl" / "vsys_sys1").exists()                            # the project changes only on apply

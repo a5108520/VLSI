@@ -228,8 +228,8 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
 
 
 def write_run(res: dict[str, Any], folder: Any) -> str:
-    """Write the wrappers into an output run folder (<project>/out/out_<what>_<date_time>/wrappers/): the .sv files and
-    wrappers.f (compile order: children before the root). Nothing of the project is touched."""
+    """Write the wrappers into an output run folder (<project>/out/out_<what>_<date_time>/rtl/): the .sv files and
+    rtl.f (compile order: children before the root). Nothing of the project is touched."""
     from pathlib import Path
 
     d = Path(folder)
@@ -239,7 +239,7 @@ def write_run(res: dict[str, Any], folder: Any) -> str:
         n = Path(f["path"]).name
         (d / n).write_text(f["text"], encoding="utf-8")
         names.append(n)
-    (d / "wrappers.f").write_text("// wrapper modules of virtual system '" + res["name"] + "' (top: " + res["root"] + ")\n"
+    (d / "rtl.f").write_text("// wrapper modules of virtual system '" + res["name"] + "' (top: " + res["root"] + ")\n"
                                  + "".join(f"{n}\n" for n in names), encoding="utf-8")
     return d.as_posix()
 

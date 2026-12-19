@@ -211,7 +211,7 @@ virtual hierarchy you build (the RTL is not changed):
    HI* columns of boundaries it does not reach, TOP records beyond HIHINET) and **NET / HINET / HIHINET** = the RTL net name.
    Everything is *proposed*: review it in IO Studio (*Open in IO Studio*), then validate and export as usual.
 5. **Generate SV wrappers…** (optional): writes real SystemVerilog from the same tree, one module per level
-   (`<system>_<level>` in `rtl/vsys_<system>/`), each instantiating its instances and child levels. Directly connected signals
+   (`<system>_<level>`), written to `out/out_<system>_rtl_<time>/rtl/` with an `rtl.f` (the change set is in `changes/` of the same run), each instantiating its instances and child levels. Directly connected signals
    share one wire; unmatched inputs, outputs and signals that meet instances outside the system become ports of every level up
    to the root. The files and their listing in project.yaml are one change set validated by a recompile; *Add to the project*
    applies it (History / revert as usual). CLI `socbuilder io vsys NAME --wrappers`.

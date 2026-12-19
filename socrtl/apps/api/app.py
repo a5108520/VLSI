@@ -429,7 +429,7 @@ class VsysWrapIn(BaseModel):
     directory: str | None = None
     expose_outputs: bool = True
     plan: bool = False   # True: also plan + validate (recompile) the change set; it is applied with /api/edit/apply
-    run: str | None = None   # an existing output run folder to add to (else a new out/out_<system>_wrappers_<time>/)
+    run: str | None = None   # an existing output run folder to add to (else a new out/out_<system>_rtl_<time>/)
 
 
 class VsysDeriveIn(BaseModel):
@@ -2248,12 +2248,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(422, str(exc)) from exc
         ops = W.operations(res)
         run_info: dict[str, Any] = {}
-        if b.plan:   # the wrappers are an OUTPUT: <project>/out/out_<system>_wrappers_<time>/wrappers/; the project changes only when applied
+        if b.plan:   # the wrappers are an OUTPUT: <project>/out/out_<system>_rtl_<time>/rtl/; the project changes only when applied
             from socrtl.services import outputs as OUT
 
-            run = OUT.run_dir(m.project.root_dir, b.run, f"{name}_wrappers", snapshot=m.snapshot_id)
-            folder = W.write_run(res, OUT.part(run, "wrappers"))
-            OUT.record(run, "wrappers", folder, name)
+            run = OUT.run_dir(m.project.root_dir, b.run, f"{name}_rtl", snapshot=m.snapshot_id)
+            folder = W.write_run(res, OUT.part(run, "rtl"))
+            OUT.record(run, "rtl", folder, name)
             run_info = {"run": run.name, "folder": folder}
         if not b.plan:
             return {**res, "operations": ops, "plan": None}
@@ -2268,7 +2268,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             write_change_set(plan, plan_dir(plan.plan_id))
         from socrtl.services import outputs as OUT
 
-        cdir = OUT.part(run, "changes", f"{name}_wrappers")   # the validated change set also lives in the same out_* folder
+        cdir = OUT.part(run, "changes", f"{name}_rtl")   # the validated change set also lives in the same out_* folder
         write_change_set(plan, cdir)
         OUT.record(run, "changes", cdir, f"{name} wrappers")
         run_info["changes"] = cdir.as_posix()

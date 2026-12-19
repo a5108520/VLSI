@@ -611,7 +611,7 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
              wrappers: Annotated[bool, typer.Option("--wrappers", help="Generate real .sv wrapper modules (one per virtual level) as a validated change set; with --dry-run only print them.")] = False,
              prefix: Annotated[str | None, typer.Option("--prefix", help="With --wrappers: module name prefix (default <system>_).")] = None,
              directory: Annotated[str | None, typer.Option("--directory", help="With --wrappers: folder of the new files (default rtl/vsys_<system>).")] = None,
-             out: Annotated[Path | None, typer.Option("--out", help="With --wrappers: change set folder (default: inside the output run, out/out_<system>_wrappers_<time>/changes/).")] = None,
+             out: Annotated[Path | None, typer.Option("--out", help="With --wrappers: change set folder (default: inside the output run, out/out_<system>_rtl_<time>/changes/).")] = None,
 
              project: ProjectOpt = None, db: DbOpt = None) -> None:
     """Virtual systems: several instances in a virtual hierarchy of your own; --derive builds the .io state of each
@@ -649,11 +649,11 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
             return
         from socrtl.services import outputs as OUT
 
-        run = OUT.run_dir(pf.parent, None, f"{res['name']}_wrappers", snapshot=model.snapshot_id)
-        folder = W.write_run(res, OUT.part(run, "wrappers"))
-        OUT.record(run, "wrappers", folder, res["name"])
-        typer.echo(f"{len(res['files'])} wrapper module(s), top {res['root']}, written to {folder}/ (filelist: wrappers.f)")
-        cdir = out or OUT.part(run, "changes", f"{res['name']}_wrappers")
+        run = OUT.run_dir(pf.parent, None, f"{res['name']}_rtl", snapshot=model.snapshot_id)
+        folder = W.write_run(res, OUT.part(run, "rtl"))
+        OUT.record(run, "rtl", folder, res["name"])
+        typer.echo(f"{len(res['files'])} wrapper module(s), top {res['root']}, written to {folder}/ (filelist: rtl.f)")
+        cdir = out or OUT.part(run, "changes", f"{res['name']}_rtl")
         from pydantic import TypeAdapter
 
         from socrtl.services.transformation_service import Operation

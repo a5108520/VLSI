@@ -11,7 +11,7 @@ parameter of the module. Validation compares only the side of such a port that m
 expressions verbatim (now tested).
 
 **Virtual system: Generate SV wrappers.** Real SystemVerilog from a virtual system, one module per level, as one validated change
-set (`create_file` + `add_sources`). GUI button, `POST /api/io/vsys/{name}/wrappers`, `socbuilder io vsys NAME --wrappers`.
+set (`create_file` + `add_sources`). GUI button, `POST /api/io/vsys/{name}/wrappers`, `socbuilder io vsys NAME --wrappers`. The generated `.sv` files and `rtl.f` go to `out/out_<system>_rtl_<time>/rtl/`; the project changes only when the change set is applied. The README and the Export guide (Help) now show the folder layout: inputs, state, outputs.
 
 **Export tags every source O / M / A against a baseline** in any mode (not only CHANGED); HYBRID copies modified / new files and
 links the originals. An unknown baseline id is a 422, not a 500.

@@ -22,7 +22,7 @@ import yaml
 
 import socrtl
 
-KINDS = ("export", "filelist", "dossier", "changes", "equiv", "checks", "io", "wrappers")
+KINDS = ("export", "filelist", "dossier", "changes", "equiv", "checks", "io", "rtl")
 PREFIX = "out_"
 
 

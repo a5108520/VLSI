@@ -26,6 +26,21 @@ For a folder that builds on its own, choose *Selected blocks + new top* or *Whol
 
 **Where the files go.** Every output of one session goes into ONE run folder next to `project.yaml`: `out/out_<what>_<YYYY-MM-DD_HHMM>/` (`_2`, `_3` if the name exists; nothing is overwritten), with `export/`, `filelist/` and `dossier/` inside, a `README.txt` and a `run.yaml` listing what was written; `out/index.html` lists every run. The first export or dossier in the Export & filelists window creates the run; every later output of that window goes into it; *New run* starts another. `output_dir:` in project.yaml or the environment variable `SOCBUILDER_OUTPUT_DIR` changes the root (e.g. for a read-only project). `GET /api/outputs` lists the runs.
 
+## Folders: inputs, state and outputs
+
+Next to `project.yaml`:
+
+| Folder | Kind | What |
+|---|---|---|
+| `rtl/`, `project.yaml` | input | your design; only a change set you apply modifies it |
+| `recipes/rtl/`, `recipes/io/` | input | recipes to replay on a new delivery |
+| `waivers/waivers.yaml` | input | reviewed waivers (an older `waivers.yaml` beside project.yaml is still read) |
+| `io/` | input / state | IO Studio working states and virtual systems |
+| `db/`, `logs/` | state | snapshots, applied change sets, activity log |
+| `out/out_<what>_<date_time>/` | output | one folder per session, with `export/`, `filelist/`, `dossier/`, `changes/`, `equiv/`, `checks/`, `io/` and `rtl/` (generated SystemVerilog + `rtl.f`) |
+
+Generated RTL stays in the run folder until you add it to the project with a reviewed change set.
+
 ## Which blocks?
 
 1. Type an instance path (for example `soc_top.u_gpu`) and **Add**; select one and **Remove**.
