@@ -8895,6 +8895,14 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
 DS3_HREF = {}      # Summary entry -> the link of its counters (the 3DS page filtered to the specification)
 DS3_AVG = {}       # 3DS sheet -> {'pct', 'n'}: the progress of the group = the average of the progress of its sub-groups (Name)
 
+def _ds3_pill(n, kind='info', href='', tip='', text=None):
+    """A counter of the 3DS lines of the Summary, in the look of the Open / Close / OverDueDate pills of the other groups: rounded pill, grey when zero."""
+    sty = {'info': 'background:#e8ecfa;color:#16256b;border:1px solid #b8c3ec', 'blue': 'background:#dbeafe;color:#1d4ed8;border:1px solid #bfdbfe',
+           'warn': 'background:#fef3c7;color:#92400e;border:1px solid #fde68a', 'rej': 'background:#fff1f2;color:#9f1239;border:1px dashed #fb7185'}[kind]
+    tag = 'a' if href else 'span'
+    return '<%s class="badge-pill-counter%s"%s%s%s>%s</%s>' % (tag, '' if n else ' badge-zero', ' href="%s"' % href if href else '', ' style="%s;white-space:nowrap"' % sty if n else '',
+                                                                 ' title="%s"' % html_escape(tip, quote=True) if tip else '', text if text is not None else n, tag)
+
 def ds3_fill_summary(sheet):
     """Summary line of every 3DS specification: progress (requirements / comments whose tickets are all closed), Open / Close / OverDueDate = its tickets, items, requirements,
     chapters, changes and the ticket status, like the lines of an IP release group. The numbers come from ds3_write_changes_page (DS3_SPEC_STATS)."""
@@ -8917,15 +8925,16 @@ def ds3_fill_summary(sheet):
         row['OverDueDate'] = sum(1 for x in tks if x.get('overdue'))
         row['Progress'] = (f'<div class="bug-pbar" title="progress = (requirements with a ticket + requirements whose tickets are closed) / (2 x requirements): {s["with_tk"]} of {need} with a ticket, {s["done"]} closed"><div class="bug-pbar-fill" style="width:{pct}%;"></div>'
                            f'<span>{pct}% progress</span></div>')
-        row['Total'] = f'<a href="{href}">{s["items"]}</a>'
-        row['Requirements'] = str(s['req'])
-        row['Comments'] = str(s['cmt'])
-        row['Chapters'] = str(s['chap'])
-        row['Changes'] = f'<a href="{href}">{s["chg"]}</a>' + (f' <span class="rv-badge rv-upd">{s["chg7"]} in 7 days</span>' if s['chg7'] else '')
-        row['Status'] = (f'{s["with_tk"]} with ticket' + (f', <span class="rv-badge rv-new">{s["no_tk"]} without</span>' if s['no_tk'] else '') +
-                         (f', <span class="rv-badge rv-upd">{s["pend"]} change{"" if s["pend"] == 1 else "s"} not noted</span>' if s['pend'] else ''))
+        row['Total'] = _ds3_pill(s['items'], 'info', href, 'requirements, comments and chapters of the specification')
+        row['Requirements'] = _ds3_pill(s['req'], 'info', tip='only a requirement needs a ticket')
+        row['Comments'] = _ds3_pill(s['cmt'], 'info')
+        row['Chapters'] = _ds3_pill(s['chap'], 'info')
+        row['Changes'] = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + _ds3_pill(s['chg'], 'info', href, 'changes recorded') + (_ds3_pill(s['chg7'], 'blue', href, 'changes found in the last 7 days', text='+%d in 7 days' % s['chg7']) if s['chg7'] else '') + '</div>'
+        row['Status'] = ('<div style="display:flex;gap:6px;flex-wrap:wrap">' + _ds3_pill(s['with_tk'], 'info', tip='requirements with at least one ticket', text='%d with ticket' % s['with_tk']) +
+                     (_ds3_pill(s['no_tk'], 'warn', tip='requirements still without a ticket', text='%d without' % s['no_tk']) if s['no_tk'] else '') +
+                     (_ds3_pill(s['pend'], 'blue', tip='changes of requirements not yet added to a ticket as a note', text='%d change%s not noted' % (s['pend'], '' if s['pend'] == 1 else 's')) if s['pend'] else '') + '</div>')
         # column order like the IP development group: Subject, then Progress, then the numbers; no Assignee (a specification has none)
-        row['Rejected'] = str(sum(1 for x in tks if x.get('state') == 'ended'))      # aborted / stopped / suspended ... (also counted as closed in the progress, like the other groups)
+        row['Rejected'] = _ds3_pill(sum(1 for x in tks if x.get('state') == 'ended'), 'rej', tip='aborted / stopped / suspended tickets')      # aborted / stopped / suspended ... (also counted as closed in the progress, like the other groups)
         _vals = dict(row)
         row.clear()
         for _k in ('ID', 'Subject', 'Progress', 'Total', 'Requirements', 'Comments', 'Chapters', 'Changes', 'Status', 'Open', 'Close', 'OverDueDate', 'Rejected'):
@@ -9495,8 +9504,7 @@ def _ipdev_stats(tops, vers, schema):
 
 def _ipdev_bar(p):
     c = 'linear-gradient(90deg,#16256b,#2f6fdc)' if p >= 100 else 'linear-gradient(90deg,#3d7bea,#26b5cf)'   # navy / blue tone of the overview cards
-    return ('<div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:9px;border-radius:99px;background:#dfe6f3;box-shadow:inset 2px 2px 5px rgba(150,166,196,.35);overflow:hidden">'
-            '<i style="display:block;height:100%%;width:%d%%;background:%s;border-radius:99px"></i></div><b>%d%%</b></div>') % (max(2, min(100, p)), c, p)
+    return ('<div class="bug-pbar" title="average progress of the newest version of each IP"><div class="bug-pbar-fill" style="width:%d%%;"></div><span>%d%% avg progress</span></div>') % (min(100, p), p)      # same bar as the other groups
 
 
 def _ipdev_pills(items):

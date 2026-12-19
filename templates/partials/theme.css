@@ -117,3 +117,6 @@ html body table.t thead tr.flt th.hlc { background:#99f6e4 !important; box-shado
 .group-card-header.gh-wip{border-left-color:#7cc4f5}
 .group-card-header.gh-late{border-left-color:#26b5cf}
 .group-card[data-ipdev] .group-card-header{border-left-color:var(--th-blue)}
+
+/* label of the group header bars: white with a dark navy outline, readable on navy, blue and teal segments and on the empty track */
+.gp-txt{color:#fff !important;text-shadow:0 0 2px #0d1a52,0 0 3px #0d1a52,0 1px 3px #0d1a52 !important}

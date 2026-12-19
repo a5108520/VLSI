@@ -825,14 +825,6 @@
 <div class="dashboard-container">
     <!-- Main Dashboard Header -->
     <header class="dashboard-header">
-<div id="hubWelcome" class="hub-welcome" title="Signed in as Guest"><span class="hub-av" id="hubAv">G</span><span class="hub-wt">Welcome, <b id="hubName">Guest</b></span></div>
-<style>.hub-welcome{display:inline-flex;align-items:center;gap:10px;margin:0 0 10px;padding:4px 14px 4px 4px;background:#fff;border:1px solid #dbe3f1;border-radius:999px;box-shadow:0 2px 8px rgba(22,37,107,.08);font-size:.85rem;color:#2c3860}.hub-av{width:34px;height:34px;border-radius:50%;background:#94a3b8;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.8rem;letter-spacing:.02em}.hub-wt b{color:#16256b}</style>
-<script>(function(){
-var av=document.getElementById('hubAv'),nm=document.getElementById('hubName'),box=document.getElementById('hubWelcome');
-function show(u){var n=String(u||'').trim();if(!n)return;var h=0;for(var i=0;i<n.length;i++)h=(h*31+n.charCodeAt(i))%360;nm.textContent=n;av.textContent=n.replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?';av.style.background='hsl('+h+',55%,42%)';box.title='Signed in as '+n}
-if(location.protocol==='file:')return;
-fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.user)show(j.user)}).catch(function(){});
-})();</script>
         <div class="header-top">
             <div class="header-brand">
                 <div class="header-logo-icon">
@@ -850,6 +842,14 @@ fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-
             </div>
 
             <div class="header-actions">
+<div id="hubWelcome" class="hub-welcome" title="Signed in as Guest"><span class="hub-av" id="hubAv">G</span><span class="hub-wt">Welcome, <b id="hubName">Guest</b></span></div>
+<style>.hub-welcome{display:inline-flex;align-items:center;gap:10px;margin:0 8px 0 0;padding:4px 14px 4px 4px;background:#fff;border:1px solid #dbe3f1;border-radius:999px;box-shadow:0 2px 8px rgba(22,37,107,.08);font-size:.85rem;color:#2c3860}.hub-av{width:34px;height:34px;border-radius:50%;background:#94a3b8;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.8rem;letter-spacing:.02em}.hub-wt b{color:#16256b}</style>
+<script>(function(){
+var av=document.getElementById('hubAv'),nm=document.getElementById('hubName'),box=document.getElementById('hubWelcome');
+function show(u){var n=String(u||'').trim();if(!n)return;var h=0;for(var i=0;i<n.length;i++)h=(h*31+n.charCodeAt(i))%360;nm.textContent=n;av.textContent=n.replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?';av.style.background='hsl('+h+',55%,42%)';box.title='Signed in as '+n}
+if(location.protocol==='file:')return;
+fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.user)show(j.user)}).catch(function(){});
+})();</script>
                 <span id="ntcBellHost" style="display:inline-flex"></span>   <!-- notification bell: added by /__ntc.js (templates/partials/notify_bell.js) when the page is served by the dashboard server -->
                 <a class="btn-action" href="My_Work.html" style="text-decoration:none" title="Your own overview, tasks and release plan: needs the dashboard server">
                     <span>My Work</span>
@@ -1226,6 +1226,9 @@ fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-
             let groupClosedCount = 0;
             let groupOverdueCount = 0;
 
+            const hdrTxt = Array.from((table.querySelector('tr') || document.createElement('tr')).querySelectorAll('th')).map(h => h.textContent.trim().toLowerCase());
+            const ci = (n, d) => { const i = hdrTxt.findIndex(x => x.startsWith(n)); return i >= 0 ? i : d; };
+            const COL = { asg: hdrTxt.findIndex(x => x.startsWith('assignee')), open: ci('open', 3), close: ci('close', 4), over: ci('overduedate', 5) };   // columns by header name (the 3DS group has other columns)
             const rows = table.querySelectorAll('tr');
             rows.forEach((row, index) => {
                 // Skip header row
@@ -1239,10 +1242,10 @@ fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-
                 // Format ID cell if empty or missing text
                 const idCell = cells[0];
                 const subjectCell = cells[1];
-                const assigneeCell = cells[2];
-                const openCell = cells[3];
-                const closeCell = cells[4];
-                const overdueCell = cells[5];
+                const assigneeCell = COL.asg >= 0 ? cells[COL.asg] : document.createElement('td');
+                const openCell = cells[COL.open];
+                const closeCell = cells[COL.close];
+                const overdueCell = cells[COL.over];
 
                 // If ID is blank, try extracting ticket ID from links inside row
                 if (!idCell.textContent.trim()) {
