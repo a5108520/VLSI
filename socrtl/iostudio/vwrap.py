@@ -21,6 +21,7 @@ validation of the change set (a recompile) is what proves it.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 from typing import Any
@@ -59,12 +60,27 @@ def _width(w: Any, params: dict[str, str], where: str) -> int:
         raise WrapError(f"{where}: the width '{t}' cannot be evaluated") from None
 
 
+def _read(p: Path, where: str) -> str:
+    try:
+        return p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise WrapError(f"{where}: {p.name} is not UTF-8 text") from None
+
+
+def _rtlf_extras(res: dict[str, Any]) -> str:
+    b = res.get("ip_build") or {}
+    out = [f"+incdir+{d}\n" for d in b.get("include_dirs", [])]
+    out += [f"+define+{k}" + (f"={v}" if v else "") + "\n" for k, v in b.get("defines", {}).items()]
+    return "".join(out)
+
+
 def _resolve_extras(model: Any, nodes: dict[str, Any], by_path: dict[str, Any], ep: dict[str, Any],
                     ports_of: dict[str, list[str]], catalog: Any, defs: set[str], warnings: list[str]):
     """Ports and parameters of every IP / clone member, and the IP files to add to the project (once per IP)."""
     ex: dict[str, dict[str, Any]] = {}
     files: list[dict[str, Any]] = []
     seen_ip: set[tuple[str, str]] = set()
+    build: dict[str, Any] = {"include_dirs": [], "defines": {}}
     for nd in nodes.values():
         for x in nd.get("ips") or []:
             if catalog is None:
@@ -91,16 +107,29 @@ def _resolve_extras(model: Any, nodes: dict[str, Any], by_path: dict[str, Any], 
             if m.module in defs:
                 warnings.append(f"{where}: module {m.module} is already in the design: its files are not added again")
                 continue
-            if m.include_dirs or m.defines:
+            if m.include_dirs or m.defines:     # a new project gets them in project.yaml; a change set has no operation for them yet
                 warnings.append(f"{where}: its include dirs / defines are NOT added to project.yaml: check them")
+            base = f"ip/{m.ip.name}/{m.ip.version}"
             for rel in m.files:
                 if rel.lower().endswith((".vhd", ".vhdl")):
                     raise WrapError(f"{where}: VHDL files cannot be added by wrappers")
                 src = Path(lm.root) / rel
                 if not src.is_file():
                     raise WrapError(f"{where}: file {rel} not found in the catalog")
-                files.append({"path": f"ip/{m.ip.name}/{m.ip.version}/{rel}", "text": src.read_text(encoding="utf-8"),
-                              "source": rel.lower().endswith((".sv", ".v"))})
+                files.append({"path": f"{base}/{rel}", "text": _read(src, where), "source": rel.lower().endswith((".sv", ".v"))})
+            for d in m.include_dirs:        # the files of an include dir travel with the IP; project.yaml gets the new place
+                dd = Path(lm.root) / d
+                if not dd.is_dir():
+                    raise WrapError(f"{where}: include dir {d} not found in the catalog")
+                for f_ in sorted(p_ for p_ in dd.rglob("*") if p_.is_file()):
+                    rp = f"{base}/{f_.relative_to(Path(lm.root)).as_posix()}"
+                    if rp not in {x_["path"] for x_ in files}:
+                        files.append({"path": rp, "text": _read(f_, where), "source": False})
+                build["include_dirs"].append(posixpath.normpath(f"{base}/{d}"))
+            for k_, v_ in m.defines.items():
+                if build["defines"].get(k_, v_) != v_:
+                    raise WrapError(f"{where}: define {k_}={v_} conflicts with another IP's {k_}={build['defines'][k_]}")
+                build["defines"][k_] = v_
         for x in nd.get("clones") or []:
             inst = by_path[x["of"]]
             names = [p.name for p in model.parameters if p.definition_id == inst.definition_id and not p.is_local]
@@ -121,7 +150,7 @@ def _resolve_extras(model: Any, nodes: dict[str, Any], by_path: dict[str, Any], 
                     raise WrapError(f"clone {x['name']}: {x['of']}.{pn} is a {d} port: NOT IMPLEMENTED in wrappers")
                 ports.append((pn, d, e.width))
             ex[x["name"]] = {"module": inst.definition_name, "params": vals, "ports": ports}
-    return ex, files
+    return ex, files, build
 
 
 def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | None = None,
@@ -199,7 +228,7 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
             if x["name"] in used:
                 raise WrapError(f"instance name '{x['name']}' (level {nd['name']}) is already used in the design or the system")
             used.add(x["name"])
-    ex, ip_files = _resolve_extras(model, nodes, by_path, ep, ports_of, catalog, defs, warnings)
+    ex, ip_files, ip_build = _resolve_extras(model, nodes, by_path, ep, ports_of, catalog, defs, warnings)
 
     # ---- the ports of every member and their groups
     lk = V.links(model, s)
@@ -389,7 +418,7 @@ def generate(model: Any, spec: Any, prefix: str | None = None, directory: str | 
         files.append({"path": f"{directory}/{modname[n]}.sv" if directory else f"{modname[n]}.sv", "module": modname[n], "level": n,
                       "ports": [{"name": sg["name"], "direction": d, "width": sg["width"]} for sg, d in pl],
                       "text": "\n".join(lines) + "\n"})
-    return {"name": name, "root": modname[s["root"]["name"]], "directory": directory, "files": files, "ip_files": ip_files, "warnings": warnings,
+    return {"name": name, "root": modname[s["root"]["name"]], "directory": directory, "files": files, "ip_files": ip_files, "ip_build": ip_build, "warnings": warnings,
             "signals": [{"name": sg["name"], "width": sg["width"], "exposed": sg["exposed"], "level": sg["decl"],
                          "ports": [f"{k[0]}.{k[1]}" for k in sg["keys"]]} for sg in sigs]}
 
@@ -413,7 +442,7 @@ def write_run(res: dict[str, Any], folder: Any) -> str:
         (d / n).write_text(f["text"], encoding="utf-8")
         names.append(n)
     (d / "rtl.f").write_text("// wrapper modules of virtual system '" + res["name"] + "' (top: " + res["root"] + ")\n"
-                                 + "".join(f"{n}\n" for n in names), encoding="utf-8")
+                                 + _rtlf_extras(res) + "".join(f"{n}\n" for n in names), encoding="utf-8")
     return d.as_posix()
 
 

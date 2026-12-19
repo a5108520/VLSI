@@ -39,7 +39,7 @@ def member_ports(model: Any, s: dict[str, Any], catalog: Any) -> dict[str, dict[
     ports_of: dict[str, list[str]] = {}
     for p in sorted(model.ports, key=lambda p: (p.definition_id, p.index)):
         ports_of.setdefault(p.definition_id, []).append(p.name)
-    ex, _files = W._resolve_extras(model, nodes, {i.path: i for i in model.instances}, {e.path: e for e in model.endpoints},
+    ex, _files, _build = W._resolve_extras(model, nodes, {i.path: i for i in model.instances}, {e.path: e for e in model.endpoints},
                                    ports_of, catalog, {d.name for d in model.definitions}, [])
     return ex
 

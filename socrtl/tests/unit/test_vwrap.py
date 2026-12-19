@@ -173,7 +173,7 @@ def test_new_project_is_self_contained_and_never_overwrites(soc, tmp_path):
     out = P.write_project(model, graph, spec(), res, new)
     assert out["validation"]["status"] == "ok", out["validation"]
     assert (new / "project.yaml").is_file() and (new / "filelists" / "new.f").is_file() and (new / "rtl" / "sys1_SYS.sv").is_file()
-    assert out["top"] == "sys1_SYS" and any(f.startswith("src/") for f in out["files"])     # real modules travel along
+    assert out["top"] == "sys1_SYS" and out["design_files"] and out["materialization"] == "COPY"     # real modules travel along, at their original relative paths
     assert "sys1_SYS" in (new / "project.yaml").read_text()
     before = (root / "project.yaml").read_bytes()
     with pytest.raises(W.WrapError, match="never overwrites"):
@@ -249,6 +249,6 @@ def test_new_project_inherit_everything_vs_scratch(soc, tmp_path):
     inh = P.write_project(model, graph, spec(), res, tmp_path / "inherit", inherit=True)
     assert inh["validation"]["status"] == "ok", inh["validation"]
     n_design = len([s for s in graph.sources if s.role != "header"])
-    assert len([f for f in inh["files"] if f.startswith("src/")]) == n_design      # the whole current design
+    assert len(inh["design_files"]) == n_design      # the whole current design, original layout
     assert len(inh["files"]) > len(scratch["files"])                                 # scratch: only what the draft uses
     assert inh["top"] == scratch["top"] == "sys1_SYS"
