@@ -8298,11 +8298,32 @@ def ds3_write_changes_page(entries, specs, stats):
             s['pend'] += sum(1 for c in it['ch'] if not any(c.get('key') in (l.get('noted') or []) for l in tl))
             if tl:
                 s['with_tk'] += 1
-                live_ = [x for x in sts if x and x.get('state') != 'ended']
-                if live_ and all(x.get('state') == 'closed' for x in live_):
+                live_ = [x for x in sts if x]
+                if live_ and all(x.get('state') in ('closed', 'ended') for x in live_):
                     s['done'] += 1
             elif not gone:
                 s['no_tk'] += 1
+    # ---- compact cards: six aligned numbers (progress, requirements, with / without ticket, changes of the week, overdue tickets); the counts come from DS3_SPEC_STATS, like the Summary lines ----
+    _st = [DS3_SPEC_STATS.get(o_) or {} for o_ in specs]
+    _sp_req = sum(x.get('req', 0) for x in _st)
+    _sp_tk = sum(x.get('with_tk', 0) for x in _st)
+    _sp_done = sum(x.get('done', 0) for x in _st)
+    _sp_no = sum(x.get('no_tk', 0) for x in _st)
+    _pct = round(100.0 * (_sp_tk + _sp_done) / (2 * _sp_req)) if _sp_req else 0
+
+    def _card(lbl, val, sub='', cls='', tip=''):
+        return ('<div' + (' title="' + html_escape(tip, quote=True) + '"' if tip else '') + '>' + lbl + '<b' + (' class="' + cls + '"' if cls else '') + '>' + str(val) + '</b>' +
+                ('<small>' + sub + '</small>' if sub else '') + '</div>')
+    cards = ('<style>.cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}.cards div{min-height:78px}@media(max-width:1100px){.cards{grid-template-columns:repeat(3,minmax(0,1fr))}}</style><div class="cards">' +
+             _card('Progress', str(_pct) + '%', str(_sp_tk) + ' with a ticket, ' + str(_sp_done) + ' closed', 'good' if _pct >= 80 else 'warn' if _pct >= 50 else 'bad',
+                   'progress = (requirements with a ticket + requirements whose tickets are closed or ended) / (2 x requirements)') +
+             _card('Requirements', _sp_req, 'of ' + str(len(n_live)) + ' items (' + str(ty_n['cmt']) + ' comments, ' + str(ty_n['chap']) + ' chapters)', '', 'only a requirement needs a ticket') +
+             _card('With a ticket', _sp_tk, 'of ' + str(_sp_req) + ' requirements', 'good', 'requirements with at least one linked ticket') +
+             _card('Without a ticket', _sp_no, 'still need one', 'warn' if _sp_no else 'good', 'requirements still in the specification with no linked ticket') +
+             _card('Changes, last 7 days', n7, str(len(entries)) + ' recorded, ' + str(n_pend) + ' not noted', 'warn' if n7 else '', 'not noted = changes of requirements not yet added to a ticket as a note (orange dots)') +
+             _card('Overdue tickets', n_od, '', 'bad' if n_od else 'good', 'open tickets past their due date') + '</div>' +
+             '<div class="meta" style="margin-top:8px"><b>Only a requirement needs a ticket</b>; comments and chapters show n/a. Progress counts 50% for a requirement with a ticket and 100% when its ticket is closed '
+             '(Aborted / Stopped count as closed). A change is noted when it was added to its ticket as a note; an orange dot = not noted yet.</div>')
     css = """
 :root{--primary:#2563eb;--primary-light:#eff6ff;--s900:#0f172a;--s800:#1e293b;--s700:#334155;--s500:#64748b;--s200:#e2e8f0;--s100:#f1f5f9;--s50:#f8fafc;--r:14px}
 *{box-sizing:border-box}
@@ -8732,19 +8753,31 @@ function donut(id,rows,center,sub,click){rows=rows.filter(function(x){return x[1
   var lg=pie.children.push(am5.Legend.new(r,{centerY:am5.p50,y:am5.p50,layout:r.verticalLayout,marginLeft:10}));lg.markers.template.setAll({width:11,height:11});
   lg.markerRectangles.template.setAll({cornerRadiusTL:6,cornerRadiusTR:6,cornerRadiusBL:6,cornerRadiusBR:6});
   lg.labels.template.setAll({fontSize:12,fontWeight:'600',fill:am5.color(0x2c3860)});lg.valueLabels.template.setAll({fontSize:12,fill:am5.color(0x6b7794)});lg.data.setAll(ps.dataItems)}
+/* horizontal stacked bars, one per category (specification): g = [[field, name, colour], ...]; the height follows the number of bars */
+function hbar(id,data,cat,g,click){var el=document.getElementById(id);if(el)el.style.height=Math.max(220,data.length*44+90)+'px';
+  var r=amRoot(id),ch=r.container.children.push(am5xy.XYChart.new(r,{layout:r.verticalLayout,panX:false,panY:false,wheelX:'none',wheelY:'none',paddingLeft:0}));
+  var yr=am5xy.AxisRendererY.new(r,{inversed:true,minGridDistance:18,cellStartLocation:0.15,cellEndLocation:0.85});
+  var ya=ch.yAxes.push(am5xy.CategoryAxis.new(r,{categoryField:cat,renderer:yr}));yr.grid.template.set('visible',false);ya.data.setAll(data);
+  var xa=ch.xAxes.push(am5xy.ValueAxis.new(r,{renderer:am5xy.AxisRendererX.new(r,{}),min:0,maxPrecision:0}));
+  g.forEach(function(k){var s=ch.series.push(am5xy.ColumnSeries.new(r,{name:k[1],xAxis:xa,yAxis:ya,valueXField:k[0],categoryYField:cat,stacked:true,fill:am5.color(k[2]),stroke:am5.color(k[2])}));
+    s.columns.template.setAll({tooltipText:'{name} - {categoryY}: {valueX}',height:am5.percent(100),strokeOpacity:0});
+    if(click){s.columns.template.set('cursorOverStyle','pointer');s.columns.template.events.on('click',function(e){click(1,k,e.target.dataItem.dataContext)})}
+    s.data.setAll(data)});
+  var lg=ch.children.push(am5.Legend.new(r,{centerX:am5.p50,x:am5.p50,marginTop:8}));lg.markers.template.setAll({width:11,height:11});
+  lg.labels.template.setAll({fontSize:11,fontWeight:'600',fill:am5.color(0x2c3860)});lg.data.setAll(ch.series.values);return ch}
 function wkOf(d){d=String(d||'').slice(0,10);if(!d)return -1;for(var i=CH.wks.length-1;i>=0;i--)if(d>=CH.wks[i][0])return i;return -1}
 function chData(only){      /* every number of the charts, from the items / their changes / their tickets; only = [specifications] (the Specification filter) or null = all */
-  var TY={req:0,cmt:0,chap:0,same:0},W=CH.wks.map(function(w){return {w:w[1]}}),S={},K={},T={},seen={},req=0,withTk=0,pend=0,od={},nCh=0;
+  var TY={req:0,cmt:0,chap:0,same:0},W=CH.wks.map(function(w){return {w:w[1]}}),S={},K={},T={},seen={},req=0,withTk=0,done=0,pend=0,od={},nCh=0;
   var its=only?ITEMS.filter(function(it){return only.indexOf(it.spec)>=0}):ITEMS;
   its.forEach(function(it){var sp=S[it.spec]||(S[it.spec]={h:it.spec,req:0,tk:0}),tks=tkTks(it),cats=tkCats(it);if(!(it.ch.length&&it.ch[0].k==='Removed')){TY[it.ik]=(TY[it.ik]||0)+1;if(!it.ch.length)TY.same++}
     it.ch.forEach(function(c){nCh++;K[c.k]=(K[c.k]||0)+1;sp['c_'+c.k]=(sp['c_'+c.k]||0)+1;var w=wkOf(c.d);if(w>=0)W[w]['c_'+c.k]=(W[w]['c_'+c.k]||0)+1});
     cats.forEach(function(c){sp['t_'+c]=(sp['t_'+c]||0)+1;T[c]=(T[c]||0)+1});
-    if(it.ik==='req'){if(tks.length||!(it.ch.length&&it.ch[0].k==='Removed')){req++;sp.req++;if(tks.length){withTk++;sp.tk++}}pend+=tkPending(it,tks).length}
+    if(it.ik==='req'){if(tks.length||!(it.ch.length&&it.ch[0].k==='Removed')){req++;sp.req++;if(tks.length){withTk++;sp.tk++;if(tks.every(function(l){var c=tkCat1(l.tid);return c==='Closed'||c==='Ended'})){done++;sp.dn=(sp.dn||0)+1}}}pend+=tkPending(it,tks).length}
     tks.forEach(function(l){var k=String(l.tid);if(tkCat1(k)==='Overdue')od[k]=1;var d=String(l.at||'').slice(0,10);if(d&&(!seen[k]||d<seen[k]))seen[k]=d})});
   Object.keys(seen).forEach(function(k){var w=wkOf(seen[k]);if(w>=0){var c='t_'+tkCat1(k);W[w][c]=(W[w][c]||0)+1}});      /* a ticket counts in the week it was linked / created, in its state now */
   var specs=Object.keys(S).sort().map(function(k){return S[k]});
   [W,specs].forEach(function(a){a.forEach(function(h){KCOL.forEach(function(c){h['c_'+c[0]]=h['c_'+c[0]]||0});TKCAT.forEach(function(c){h['t_'+c[0]]=h['t_'+c[0]]||0})})});
-  return {TY:TY,W:W,S:specs,K:K,T:T,req:req,withTk:withTk,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:its.length,nChap:its.filter(function(it){return it.ik==='chap'}).length}}
+  return {TY:TY,W:W,S:specs,K:K,T:T,req:req,withTk:withTk,done:done,pend:pend,od:Object.keys(od).length,nCh:nCh,nIt:its.length,nChap:its.filter(function(it){return it.ik==='chap'}).length}}
 function used(rows,pfx,cats){return cats.filter(function(c){return rows.some(function(h){return h[pfx+c[0]]})}).map(function(c){return [pfx+c[0],c[0],c[1]]})}
 function selSpecs(){return HS>=0&&SEL[HS]?Object.keys(SEL[HS].v).sort():[]}      /* the specifications of the Specification filter ([] = all) */
 function heroTrend(d,sel){      /* like the hero of the main page: a trend line of "% with a ticket" (one point per run day, ds3_history.json) and the points vs one week ago */
@@ -8762,7 +8795,7 @@ function heroTrend(d,sel){      /* like the hero of the main page: a trend line 
   sp.innerHTML='<polyline fill="none" stroke="#7cc4f5" stroke-width="2.5" stroke-linejoin="round" points="'+xy.map(function(a){return a.join(',')}).join(' ')+'"/>'+
     '<circle cx="'+L[0]+'" cy="'+L[1]+'" r="5" fill="#7cc4f5"><title>'+esc(q[q.length-1].d)+': '+q[q.length-1].p+'% with a ticket</title></circle>';
   sp.style.display=''}
-function heroHtml(d,sel){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*Math.PI*R;sel=sel||[];
+function heroHtml(d,sel){var p=d.req?Math.round(100*(d.withTk+d.done)/(2*d.req)):0,R=34,C=2*Math.PI*R;sel=sel||[];
   document.getElementById('h3Lbl').textContent='Requirements'+(sel.length?' - '+(sel.length===1?sel[0]:sel.length+' specifications'):'');
   document.getElementById('h3Req').textContent=d.req.toLocaleString('en-US');
   document.getElementById('h3Sub').textContent='requirements, in '+d.S.length+' specification'+(d.S.length===1?'':'s')+' ('+d.nCh+' changes of '+d.nIt+' items'+(d.nChap?'; '+d.nChap+' chapter'+(d.nChap===1?'':'s')+': no ticket needed':'')+')';
@@ -8770,15 +8803,15 @@ function heroHtml(d,sel){var p=d.req?Math.round(100*d.withTk/d.req):0,R=34,C=2*M
   var gc=p>=80?'#34d399':p>=50?'#fbbf24':'#f87171';      /* green / amber / red, bright enough on the navy card */
   document.getElementById('h3Pct').innerHTML='<span style="color:'+gc+'">'+p+'%</span>';
   document.getElementById('h3Gauge').innerHTML='<circle cx="43" cy="43" r="'+R+'" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="9"/><circle cx="43" cy="43" r="'+R+'" fill="none" stroke="'+gc+'" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(C*p/100)+' '+C+'" transform="rotate(-90 43 43)"/>';
-  document.getElementById('h3Tk').textContent=d.withTk+' of '+d.req+' requirements with a ticket';
+  document.getElementById('h3Tk').textContent=d.withTk+' of '+d.req+' with a ticket, '+d.done+' closed';
   var pe=document.getElementById('h3Pend');pe.textContent=d.pend+' change'+(d.pend===1?'':'s')+' not noted in a ticket';
   pe.title='changes of requirements (with or without a ticket) that were not added to a ticket as a note yet = the orange dots of the table';
   document.getElementById('h3Od').textContent=d.od+' overdue'}
 function specList(d){var gc=['#3d7bea','#26b5cf','#8b5cf6','#f59e0b','#22b07d','#ef5b6b'],e=document.getElementById('spList');if(!e)return;
-  var tc=0,tt=0;e.innerHTML=d.S.length?d.S.map(function(s,i){tc+=s.tk;tt+=s.req;var p=s.req?Math.round(100*s.tk/s.req):0;
-    return '<div class="ov-goal" data-h="'+esc(s.h)+'" style="cursor:pointer" title="Click: show this specification in the table"><div class="ic" style="background:'+gc[i%gc.length]+'">'+esc(String(s.h).charAt(0))+'</div><div class="nm">'+esc(s.h)+'<span>'+s.tk+' / '+s.req+'</span></div><div class="pc">'+p+'%</div><div class="track"><i style="width:'+p+'%"></i></div></div>'}).join('')
+  var tc=0,tt=0;e.innerHTML=d.S.length?d.S.map(function(s,i){tc+=s.tk+(s.dn||0);tt+=2*s.req;var p=s.req?Math.round(100*(s.tk+(s.dn||0))/(2*s.req)):0;
+    return '<div class="ov-goal" data-h="'+esc(s.h)+'" style="cursor:pointer" title="Click: show this specification in the table"><div class="ic" style="background:'+gc[i%gc.length]+'">'+esc(String(s.h).charAt(0))+'</div><div class="nm">'+esc(s.h)+'<span>'+s.tk+' ticket, '+(s.dn||0)+' closed of '+s.req+'</span></div><div class="pc">'+p+'%</div><div class="track"><i style="width:'+p+'%"></i></div></div>'}).join('')
     :'<div style="color:#6b7794;font-size:.85rem">No specification yet.</div>';
-  document.getElementById('spSum').textContent=tt?tc+' / '+tt+'  '+Math.round(100*tc/tt)+'%':''}
+  document.getElementById('spSum').textContent=tt?Math.round(100*tc/tt)+'% overall':''}
 function fSpec(h){if(HS<0)return;SEL[HS]={v:{},n:0};if(h)SEL[HS].v[h]=1;msApply(HS)}
 function tkFl(){var l=document.getElementById('tkfl');if(l)l.innerHTML=TKF?'ticket filter: <b>'+esc(TKF)+'</b> <a href="#" id="tkfx">&times; clear</a>':''}
 function tkFilt(h,c){TKF=c||'';tkFl();if(HS>=0&&h!==null)fSpec(h);else DT.draw();
@@ -8795,7 +8828,7 @@ function tkChart(){if(!window.am5||!window.am5percent||!window.am5xy)return;TKON
   donut('ty',[['Requirements',d.TY.req,'#2f6fdc'],['Comments',d.TY.cmt,'#26b5cf'],['Chapters',d.TY.chap,'#8b5cf6']],d.nIt,'items',null);
   donut('tkd',TKCAT.map(function(c){return [c[0],d.T[c[0]]||0,c[1]]}),d.req,'requirements',function(c){tkFilt(null,c)});
   var s1=used(dAll.S,'c_',KCOL),s2=used(dAll.S,'t_',TKCAT);
-  if(dAll.S.length)dual('sp',dAll.S,'h',s1,s2,dAll.S.length>4?-30:0,chClick);else noCh('sp','No specification yet.')}
+  if(dAll.S.length){var hs=dAll.S.slice().sort(function(a,b){return b.req-a.req||String(a.h).localeCompare(String(b.h))});hs.forEach(function(x){var c=0;KCOL.forEach(function(k){c+=x['c_'+k[0]]||0});x.lbl=x.h+' ('+c+' chg)'});hbar('sp',hs,'lbl',s2,chClick)}else noCh('sp','No specification yet.')}
 var TKSEL=null;
 function initCharts(){
   if(!window.am5||!window.am5percent||!window.am5xy){['pie','wk','sp','tkd','ty'].forEach(function(p){noCh(p,'amCharts could not be loaded (the page needs access to cdn.amcharts.com). The table still works.')});return}
@@ -8835,7 +8868,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
             '<section class="ov"><div class="ov-grid">'
             '<div class="ov-hero"><div><div class="lbl" id="h3Lbl">Requirements</div><div class="big" id="h3Req">-</div><div class="lbl" id="h3Sub"></div></div>'
-            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">of the requirements have a ticket</div>'
+            '<div class="mid"><svg id="h3Gauge" width="86" height="86" viewBox="0 0 86 86"></svg><div><div class="n" id="h3Pct">-</div><div class="s">progress (ticket + closed)</div>'
             '<div class="s" id="h3Delta" style="margin-top:6px;font-weight:600"></div></div></div>'
             '<svg id="h3Spark" width="100%" height="46" viewBox="0 0 300 46" preserveAspectRatio="none" style="display:none"></svg>'
             '<div class="foot"><span><b id="h3Tk"></b></span><span><span id="h3Pend" style="color:#ffd48a"></span> &nbsp; <span class="neg" id="h3Od"></span></span></div></div>'
@@ -8843,8 +8876,8 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             '<div class="ov-card"><h3>Kind of change <small>click = filter</small></h3><div id="pie" style="height:220px"></div></div>'
             '<div class="ov-card"><h3>Tickets by state <small>click = filter</small></h3><div id="tkd" style="height:220px"></div></div>'
             '<div class="ov-card"><h3>Items by type <small>requirements, comments, chapters</small></h3><div id="ty" style="height:220px"></div></div>'
-            '<div class="ov-card"><h3>Requirements with a ticket <small id="spSum"></small></h3><div id="spList" class="ov-scroll" style="max-height:230px"></div></div>'
-            '<div class="ov-card w8"><h3>Changes and tickets per specification <small><span id="tkfl"></span> left bar = changes by kind, right bar = the tickets of the requirements by state + the requirements with no ticket; click = filter the table</small></h3>'
+            '<div class="ov-card"><h3>Progress by specification <small id="spSum"></small></h3><div id="spList" class="ov-scroll" style="max-height:230px"></div></div>'
+            '<div class="ov-card w8"><h3>Requirements by ticket state, per specification <small><span id="tkfl"></span> one bar per specification = its requirements by ticket state (the number of changes is in the label); click = filter the table</small></h3>'
             '<div id="sp" style="height:330px"></div></div>'
             '</div></section>'
             '<div class="table-card"><table id="chg" class="t"><thead><tr>' + ''.join('<th>%s</th>' % html_escape(h) for h in heads) + '</tr></thead><tbody>' + body + '</tbody></table></div></div>'
@@ -8877,13 +8910,13 @@ def ds3_fill_summary(sheet):
         href = f'{outdir}/{DS3_PAGE_OF.get(oid, DS3_PAGE)}'
         DS3_HREF[entry] = href
         need = s['req']
-        pct = round(100.0 * s['done'] / need) if need else 0
+        pct = round(100.0 * (s['with_tk'] + s['done']) / (2 * need)) if need else 0
         by_name.setdefault(issue_name_dict.get(entry) or heading, []).append(pct)
         row['Open'] = sum(1 for x in tks if x.get('state') == 'open')
         row['Close'] = sum(1 for x in tks if x.get('state') == 'closed')
         row['OverDueDate'] = sum(1 for x in tks if x.get('overdue'))
-        row['Progress'] = (f'<div class="bug-pbar" title="requirements whose tickets are all closed: {s["done"]} of {need}"><div class="bug-pbar-fill" style="width:{pct}%;"></div>'
-                           f'<span>{pct}% closed</span></div>')
+        row['Progress'] = (f'<div class="bug-pbar" title="progress = (requirements with a ticket + requirements whose tickets are closed) / (2 x requirements): {s["with_tk"]} of {need} with a ticket, {s["done"]} closed"><div class="bug-pbar-fill" style="width:{pct}%;"></div>'
+                           f'<span>{pct}% progress</span></div>')
         row['Total'] = f'<a href="{href}">{s["items"]}</a>'
         row['Requirements'] = str(s['req'])
         row['Comments'] = str(s['cmt'])
@@ -8891,6 +8924,13 @@ def ds3_fill_summary(sheet):
         row['Changes'] = f'<a href="{href}">{s["chg"]}</a>' + (f' <span class="rv-badge rv-upd">{s["chg7"]} in 7 days</span>' if s['chg7'] else '')
         row['Status'] = (f'{s["with_tk"]} with ticket' + (f', <span class="rv-badge rv-new">{s["no_tk"]} without</span>' if s['no_tk'] else '') +
                          (f', <span class="rv-badge rv-upd">{s["pend"]} change{"" if s["pend"] == 1 else "s"} not noted</span>' if s['pend'] else ''))
+        # column order like the IP development group: Subject, then Progress, then the numbers; no Assignee (a specification has none)
+        row['Rejected'] = str(sum(1 for x in tks if x.get('state') == 'ended'))      # aborted / stopped / suspended ... (also counted as closed in the progress, like the other groups)
+        _vals = dict(row)
+        row.clear()
+        for _k in ('ID', 'Subject', 'Progress', 'Total', 'Requirements', 'Comments', 'Chapters', 'Changes', 'Status', 'Open', 'Close', 'OverDueDate', 'Rejected'):
+            if _k in _vals:
+                row[_k] = _vals[_k]
 
     if by_name:
         avgs = [sum(v) / len(v) for v in by_name.values()]
