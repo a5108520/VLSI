@@ -215,6 +215,7 @@ class Materialization(StrEnum):
     COPY = "COPY"
     SYMLINK = "SYMLINK"
     HYBRID = "HYBRID"
+    LINK = "LINK"  # copy only what differs from the baseline (M / A); the filelist points to the ORIGINAL path of the rest
 
 
 class ExportItemKind(StrEnum):

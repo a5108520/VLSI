@@ -107,6 +107,9 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
     closure: CompilationClosure | None = None
     fplan: FilelistPlan | None = None
     notes: list[str] = []
+    link = req.materialization == Materialization.LINK
+    if link and baseline is None:
+        blockers.append("LINK needs a baseline (it copies only what differs from it): choose the design version to compare with")
 
     def prov(src: BuildSource | None, sel: DesignSelection | None, plan_id: str | None = None) -> ExportProvenance:
         return ExportProvenance(
@@ -138,6 +141,8 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
             action = ExportAction.SYMLINK
         elif req.materialization == Materialization.HYBRID:
             action = ExportAction.COPY if (changed or baseline is None and False) else ExportAction.SYMLINK
+        elif link:
+            action = ExportAction.COPY if changed else ExportAction.SKIP     # unchanged: written nowhere, listed by its original path
         items.append(ExportItem(export_item_id=f"item:{rel}", kind=kind, source_path=src.path.resolved, output_path=rel,
                                 action=action, source_hash=src.content_hash, expected_output_hash=src.content_hash,
                                 source_id=src.source_id, reason=reason, ownership=src.ownership.value, status=tag,
@@ -147,6 +152,7 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
     if mode == ExportMode.CHANGED:
         if baseline is None:
             raise ExportError("CHANGED export needs a baseline snapshot to compare with")
+        gen_build = req.generate_filelist
         for s in sorted(all_sources, key=lambda x: (x.role, x.order_index)):
             rel_key = Path(s.path.resolved).relative_to(root.resolve()).as_posix() if _inside(Path(s.path.resolved), root) else s.path.resolved
             old = base_files.get(rel_key)
@@ -169,6 +175,9 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
             if not _inside(mp, root):
                 continue
             rel = mp.relative_to(root.resolve()).as_posix()
+            if gen_build and rel in ("project.yaml", "filelists/export.f"):
+                notes.append(f"{rel}: not copied, the export writes its own build description")
+                continue
             old_text = None
             if req.baseline_directory and (Path(req.baseline_directory) / rel).is_file():
                 old_text = (Path(req.baseline_directory) / rel).read_bytes()
@@ -183,6 +192,21 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
         if not items:
             warnings.append("nothing changed against the baseline")
         warnings.append(f"a CHANGED export depends on baseline {baseline.snapshot_id} and is NOT standalone")
+        if gen_build:   # project.yaml + filelists/export.f over the WHOLE design: changed files at their new path, the rest at the original
+            sel_all = select_design(model)
+            flreq = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel_all.selection_id, closure_mode=ClosureMode.COMPILATION,
+                                    top_strategy=TopStrategy.EXISTING_COMMON_PARENT, include_headers=req.include_headers, path_style=PathStyle.RELATIVE)
+            fplan, closure = plan_filelist(model, graph, sel_all, flreq)
+            blockers += fplan.blockers
+            warnings += fplan.warnings
+            fplan = fplan.model_copy(update={
+                "compilation_units": [CompilationUnit(unit_id=f"cu:{s.source_id}", order=i, source_id=s.source_id, language=s.language,
+                                                      library=s.library, inclusion_reason=_reason("SELECTED"), path=s.path.logical)
+                                      for i, s in enumerate(sorted((x for x in all_sources if x.role == "source"), key=lambda x: x.order_index))],
+                "include_dirs": [p.logical for p in graph.include_dirs], "defines": dict(graph.defines), "effective_top": graph.top})
+            effective_top = graph.top
+            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=True)
+            warnings.append("files that did not change are listed with their ORIGINAL path: the result needs the original tree")
         if req.include_patch:
             if req.baseline_directory:
                 patch = _patch(items, Path(req.baseline_directory), root)
@@ -238,7 +262,7 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
                                     provenance=prov(None, sel, None) if req.include_provenance else None))
         # the generated build description: project.yaml (explicit sources) + a .f
         if req.generate_filelist or mode in (ExportMode.STANDALONE, ExportMode.FULL, ExportMode.SELECTION):
-            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken)
+            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=link)
         if mode == ExportMode.SELECTION and closure.unresolved:
             warnings.append(f"{len(closure.unresolved)} dependenc(y/ies) are unresolved")
         if mode in (ExportMode.STANDALONE,) and closure is not None and closure.unresolved:
@@ -250,7 +274,9 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
                       generated_sources=[fplan.generated_wrapper] if fplan and fplan.generated_wrapper else [],
                       generated_filelists=[i.output_path for i in items if i.kind == ExportItemKind.FILELIST],
                       boundary=fplan.boundary if fplan else [], effective_top=effective_top, warnings=warnings, blockers=blockers)
-    if req.materialization != Materialization.COPY:
+    if req.materialization == Materialization.LINK:
+        plan.warnings.append("LINK output needs the original tree: unchanged files are not copied, the filelist points to their original path")
+    elif req.materialization != Materialization.COPY:
         plan.warnings.append(f"{req.materialization.value} output is not portable: files that stay symlinks point into the original tree")
     out = Path(req.output_directory) if req.output_directory else None
     if out is not None and out.exists() and any(out.iterdir()) and req.overwrite_policy == "FAIL":
@@ -303,29 +329,43 @@ def _patch(items: list[ExportItem], base_dir: Path, root: Path) -> str:
 
 def emit_build_files(model: DesignModel, graph: BuildGraph, fplan: FilelistPlan, items: list[ExportItem],
                      contents: dict[str, str], req: ExportRequest, src_by_id: dict[str, BuildSource], root: Path,
-                     taken: dict[str, str]) -> None:
+                     taken: dict[str, str], keep_original: bool = False) -> None:
     """filelists/export.f and project.yaml for the export tree (paths relative to where each is written)."""
-    placed = {i.source_id: i.output_path for i in items if i.source_id}
-    res_to_out = {Path(i.source_path).resolve().as_posix(): i.output_path for i in items if i.source_path}
+    placed = {i.source_id: i.output_path for i in items if i.source_id and i.action != ExportAction.SKIP}
+    res_to_out = {Path(i.source_path).resolve().as_posix(): i.output_path for i in items if i.source_path and i.action != ExportAction.SKIP}
+    orig_inc = {p.logical: Path(p.resolved).resolve().as_posix() for p in graph.include_dirs}
 
     def unit_path(base: str):
         def f(u: CompilationUnit) -> str:
+            if keep_original and not u.generated and u.source_id not in placed and u.source_id in src_by_id:
+                return Path(src_by_id[u.source_id].path.resolved).as_posix()      # not written to the output: where it is now
             outp = u.path if u.generated else placed.get(u.source_id) or u.path
             return Path(os.path.relpath(outp, base)).as_posix() if base else outp
         return f
 
     def inc_path(base: str):
-        logical_to_res = {p.logical: Path(p.resolved).resolve().as_posix() for p in graph.include_dirs}
+        logical_to_res = orig_inc
 
         def f(d: str) -> str:
+            if d.startswith("@orig:"):      # the original directory, kept after the output one for the files that were not copied
+                return logical_to_res.get(d[6:], d[6:])
             res = logical_to_res.get(d, d)
             for rp, outp in res_to_out.items():
                 if rp.startswith(res.rstrip("/") + "/"):  # the directory is where some copied header lives
                     sub = rp[len(res.rstrip("/")) + 1:]
                     outd = outp[: -len(sub) - 1] if outp.endswith(sub) else str(Path(outp).parent)
                     return Path(os.path.relpath(outd, base)).as_posix() if base else outd
-            return d
+            return res if keep_original else d
         return f
+
+    if keep_original:   # a directory where a header was copied also stays on the path in its original place (the unchanged headers)
+        f0 = inc_path("")
+        dirs: list[str] = []
+        for d in fplan.include_dirs:
+            dirs.append(d)
+            if f0(d) != orig_inc.get(d, d):
+                dirs.append("@orig:" + d)
+        fplan = fplan.model_copy(update={"include_dirs": dirs})
 
     ser_f = SERIALIZERS["F_FILELIST"]
     flist = ser_f(fplan, unit_path("filelists"), inc_path("filelists"))
@@ -345,6 +385,8 @@ def materialize(planned: Planned, model: DesignModel, graph: BuildGraph, tmp: Pa
     plan = planned.plan
     tmp.mkdir(parents=True)
     for it in plan.items:
+        if it.action == ExportAction.SKIP:     # LINK: not written, the filelist points to the original
+            continue
         dest = tmp / it.output_path
         dest.parent.mkdir(parents=True, exist_ok=True)
         if it.action == ExportAction.COPY:
@@ -423,6 +465,8 @@ def validate_export(planned: Planned, model: DesignModel, tmp: Path, graph: Buil
     v = ExportValidation(export_id=plan.export_id, configuration_hash=graph.configuration_hash)
     missing, bad = [], []
     for it in plan.items:
+        if it.action == ExportAction.SKIP:
+            continue
         p = tmp / it.output_path
         if not (p.exists() or p.is_symlink()):
             missing.append(it.output_path)
@@ -440,7 +484,7 @@ def validate_export(planned: Planned, model: DesignModel, tmp: Path, graph: Buil
     if bad:
         v.diagnostics.append(f"hash mismatch: {', '.join(bad[:5])}")
     v.unresolved_dependencies = 0
-    if plan.request.mode == ExportMode.CHANGED:
+    if plan.request.mode == ExportMode.CHANGED and not (tmp / "project.yaml").is_file():
         v.compile_status = v.elaborate_status = "NOT_APPLICABLE"
         v.passed = v.all_files_present and v.hashes_match
         v.detail["note"] = "a CHANGED export is validated for files and hashes only: it needs its baseline to compile"
@@ -464,7 +508,7 @@ def validate_export(planned: Planned, model: DesignModel, tmp: Path, graph: Buil
     if m2.compilation.status.value != "ok":
         return v
     top = plan.effective_top
-    if plan.request.mode == ExportMode.FULL:
+    if plan.request.mode in (ExportMode.FULL, ExportMode.CHANGED):
         orig = {i.path: i.definition_name for i in model.instances}
         new = {i.path: i.definition_name for i in m2.instances}
         v.selected_hierarchy_preserved = orig == new
@@ -514,7 +558,7 @@ def run_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, se
         raise
     plan.status = "VALIDATING"
     v = validate_export(planned, model, tmp, graph)
-    if v.passed and request.mode in (ExportMode.STANDALONE, ExportMode.FULL, ExportMode.SELECTION):
+    if v.passed and request.mode in (ExportMode.STANDALONE, ExportMode.FULL, ExportMode.SELECTION) and request.materialization != Materialization.LINK:
         plan.standalone = True
     if request.generate_manifest:
         (tmp / "export.yaml").write_bytes(yaml.safe_dump(manifest(plan, model, graph, v), sort_keys=False).encode())

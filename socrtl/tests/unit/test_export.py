@@ -422,3 +422,48 @@ def test_filelist_is_written_into_the_output_run(design, tmp_path):
     assert f.is_file() and f.read_text(encoding="utf-8") == r.json()["text"] and r.json()["run"] == run["run"]
     assert "filelist/export.f" in (Path(run["path"]) / "run.yaml").read_text(encoding="utf-8")
     assert "written" not in c.post("/api/filelist", json={"selection": ["soc_top.u_cluster.u_accel.u_gpu"]}).json()   # no run: nothing written
+
+def _changed_setup(tmp_path, monkeypatch):
+    root = tmp_path / "soc"
+    monkeypatch.setenv("SOC_ROOT", str(root.resolve()))
+    _, base, _ = setup(root)
+    (root / "rtl/dma_top.sv").write_bytes(b"module dma_top (input logic clk, output logic q);\n    assign q = ~clk;\nendmodule\n")
+    _, m, g = setup(root)
+    return root, base, m, g
+
+
+def test_changed_export_writes_a_filelist_that_compiles_the_whole_top(tmp_path, monkeypatch):
+    """Changed / new files are written to the output; the filelist lists them there and every unchanged file at its original path."""
+    root, base, m, g = _changed_setup(tmp_path, monkeypatch)
+    out = tmp_path / "chg"
+    plan, v = run_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.CHANGED, baseline_snapshot_id=base.snapshot_id,
+                                             output_directory=str(out)), baseline=base)
+    assert plan.status == "COMPLETE", (plan.blockers, v and v.diagnostics)
+    assert (out / "rtl/dma_top.sv").is_file() and not (out / "rtl/gpu_top.sv").exists()      # only the changed file is written
+    fl = (out / "filelists/export.f").read_text()
+    assert "../rtl/dma_top.sv" in fl                                                         # changed: the copy in the output
+    assert (root.resolve() / "rtl/gpu_top.sv").as_posix() in fl                              # unchanged: where it is now
+    assert v.compile_status == "OK" and v.elaborate_status == "OK", v.diagnostics            # compiled from that filelist
+    assert not plan.standalone and any("ORIGINAL path" in w for w in plan.warnings)
+    # the generated project.yaml compiles on its own too
+    with SnapshotStore(":memory:") as st:
+        assert CompilationManager(st).compile_project(load_project(out / "project.yaml")).model.compilation.status.value == "ok"
+
+
+def test_link_copies_only_what_differs_and_lists_the_original_path_of_the_rest(tmp_path, monkeypatch):
+    root, base, m, g = _changed_setup(tmp_path, monkeypatch)
+    # LINK without a baseline is refused
+    nb = plan_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, materialization=Materialization.LINK,
+                                         output_directory=str(tmp_path / "l0")))
+    assert nb.plan.status == "BLOCKED" and any("LINK needs a baseline" in b for b in nb.plan.blockers)
+    out = tmp_path / "lnk"
+    plan, v = run_export(m, g, ExportRequest(snapshot_id=m.snapshot_id, mode=ExportMode.FULL, materialization=Materialization.LINK,
+                                             output_directory=str(out)), baseline=base)
+    assert plan.status == "COMPLETE", (plan.blockers, v and v.diagnostics)
+    rtl = {Path(i.output_path).name: i.action.value for i in plan.items if i.kind.value == "RTL"}
+    assert rtl["dma_top.sv"] == "COPY" and {a for n, a in rtl.items() if n != "dma_top.sv"} == {"SKIP"}, rtl
+    assert (out / "rtl/dma_top.sv").is_file() and not (out / "rtl/gpu_top.sv").exists() and not any(out.rglob("*.lnk"))
+    fl = (out / "filelists/export.f").read_text()
+    assert "../rtl/dma_top.sv" in fl and (root.resolve() / "rtl/gpu_top.sv").as_posix() in fl
+    assert v.passed and not plan.standalone                                                  # it needs the original tree
+    assert any("needs the original tree" in w for w in plan.warnings)

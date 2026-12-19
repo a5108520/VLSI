@@ -27,7 +27,8 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
                   materialization: str = "COPY", baseline: Any = None) -> dict[str, Any]:
     """Write the new project into ``folder``; ``res`` is the result of vwrap.generate for the same spec.
 
-    ``materialization``: COPY (default), SYMLINK, or HYBRID (copy what differs from ``baseline``, link the rest)."""
+    ``materialization``: COPY (default), SYMLINK, HYBRID (copy what differs from ``baseline``, symlink the rest) or LINK (copy what
+    differs, the filelist points to the original path of the rest; needs ``baseline``)."""
     from socrtl.services.export_service.export import ExportError, emit_build_files, plan_export
     from socrtl.services.export_service.models import (
         ClosureMode, CompilationUnit, ExportAction, ExportItemKind, ExportMode, ExportRequest, FilelistPlan, FilelistRequest,
@@ -87,7 +88,8 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
                                 "include_dirs": list(dict.fromkeys([*fl.include_dirs, *build.get("include_dirs", [])]))})
     out_items = list(items)
     contents: dict[str, str] = {}
-    emit_build_files(model, graph, fl2, out_items, contents, req, {x.source_id: x for x in graph.sources}, Path(graph.root_dir), {})
+    emit_build_files(model, graph, fl2, out_items, contents, req, {x.source_id: x for x in graph.sources}, Path(graph.root_dir), {},
+                     keep_original=mat == Materialization.LINK)
     doc = yaml.safe_load(contents["project.yaml"])
     doc["project"]["name"] = s["name"]
     ytext = ("# New project made by SoC Builder (Virtual Design Studio '" + s["name"] + "'); the source design is unchanged.\n"
@@ -98,7 +100,7 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
 
 
     # nothing is written before every target is known to be free
-    targets = [i.output_path for i in items] + [f["path"] for f in res.get("ip_files", [])] + wrap_paths + ["project.yaml", "filelists/new.f"]
+    targets = [i.output_path for i in items if i.action != ExportAction.SKIP] + [f["path"] for f in res.get("ip_files", [])] + wrap_paths + ["project.yaml", "filelists/new.f"]
     dup = sorted(t for t, n in Counter(targets).items() if n > 1)
     if dup:
         raise WrapError(f"two files would land on the same path: {', '.join(dup[:3])}")
@@ -107,6 +109,8 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
         raise WrapError(f"{dest / busy[0]} exists: a new project never overwrites a file (choose another folder)")
 
     for it in items:
+        if it.action == ExportAction.SKIP:      # LINK: the filelist points to the original
+            continue
         tgt = dest / it.output_path
         tgt.parent.mkdir(parents=True, exist_ok=True)
         if it.action == ExportAction.SYMLINK:
