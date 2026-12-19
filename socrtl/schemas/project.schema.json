@@ -200,6 +200,21 @@
         }
       }
     },
+    "waivers": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "default": [],
+      "description": "Waiver files (YAML, same format as waivers/waivers.yaml), merged in order with the default waivers/waivers.yaml; ${VAR} and relative paths (from this file) allowed. Applied whenever findings are viewed, never stored in a snapshot."
+    },
+    "recipes": {
+      "type": "array",
+      "default": [],
+      "description": "Recipe files replayed on the design (in this order) when it is opened or rebuilt. apply: ask (default: planned and validated, then shown), auto (applied when every step validates) or never.",
+      "items": {"oneOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "object", "additionalProperties": false, "required": ["file"], "properties": {"file": {"type": "string", "minLength": 1}, "apply": {"enum": ["ask", "auto", "never"]}}}
+      ]}
+    },
     "review": {
       "description": "Review reports (socbuilder review, History > Review report): keep_sources keeps a compressed copy of each compiled file version next to the database (<database>.sources/; only new contents are added; a snapshot cleanup removes unused ones) so edits made outside SoC Builder can be shown as a diff; reports_dir: where reports are written (default reports/review next to project.yaml; ${VAR} allowed).",
       "type": "object",

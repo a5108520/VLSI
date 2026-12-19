@@ -643,21 +643,33 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             return default_path(q.model.project.root_dir)
         return default_path(explicit_project.parent)
 
+    def waiver_paths(q: QueryService) -> list[Path]:
+        """Every waivers file in effect: those of project.yaml ``waivers:`` plus the default one."""
+        from socrtl.services.waiver_service import sources
+
+        if os.environ.get("SOCBUILDER_WAIVERS") or not explicit_project:
+            return sources(q.model.project.root_dir)
+        return sources(explicit_project.parent, explicit_project)
+
     def waiver_view(q: QueryService) -> dict[str, Any]:
         """{file, waivers, applied, error, model}: ``model`` is the snapshot with only ACTIVE (not waived) findings."""
-        from socrtl.services.waiver_service import WaiverError, apply, load
+        from socrtl.services.waiver_service import WaiverError, apply, load_all
 
         wf = waivers_file(q)
         try:
-            stamp = wf.stat().st_mtime_ns if wf and wf.is_file() else None
+            paths = waiver_paths(q)
+        except WaiverError:
+            paths = []
+        try:
+            stamp = tuple(p.stat().st_mtime_ns if p.is_file() else None for p in [*paths, *([wf] if wf else [])])
         except OSError:
             stamp = None
-        key = (id(q.model), str(wf), stamp)
+        key = (id(q.model), str(wf), tuple(map(str, paths)), stamp)
         hit = wcache.get(key)
         if hit is None:
             err = None
             try:
-                ws = load(wf)
+                ws = load_all(waiver_paths(q))
             except WaiverError as exc:
                 ws, err = [], str(exc)
             ap = apply(q.model.check_findings, ws)
@@ -1193,7 +1205,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         counts: dict[int, int] = {}
         for _, w in ap.waived:
             counts[w.index] = counts.get(w.index, 0) + 1
-        return {"file": str(wv["file"]) if wv["file"] else None, "error": wv["error"],
+        return {"file": str(wv["file"]) if wv["file"] else None, "files": [str(x) for x in waiver_paths(q)], "error": wv["error"],
                 "waivers": [{**w.as_dict(), "index": w.index, "covers": counts.get(w.index, 0), "expired": w.expired}
                             for w in wv["waivers"]],
                 "waived": len(ap.waived), "stale": [w.index for w in ap.stale], "expired": [w.index for w in ap.expired]}

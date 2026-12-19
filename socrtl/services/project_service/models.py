@@ -87,6 +87,9 @@ class ResolvedProject(BaseModel):
     # project.yaml trace: (ECR / RFQ traceability of applied changes: required, pattern, links; services/trace_service)
     trace: dict[str, Any] = Field(default_factory=dict)
     compat: dict[str, Any] = Field(default_factory=dict)   # compat rewrites the designer agreed to
+    # project.yaml waivers: / recipes: (inputs re-applied on every delivery; never part of the model or the snapshot id)
+    waiver_files: tuple[Path, ...] = ()
+    recipe_files: tuple[dict[str, str], ...] = ()          # {file, apply: ask | auto | never}, in the order written
 
     def rel(self, p: Path) -> str:
         try:

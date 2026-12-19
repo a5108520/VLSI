@@ -81,6 +81,47 @@ def default_path(root_dir: str | os.PathLike | None) -> Path | None:
     return old if old.is_file() and not new.is_file() else new
 
 
+def listed(root_dir: str | os.PathLike | None, manifest: str | os.PathLike | None = None) -> list[Path]:
+    """The files project.yaml names under ``waivers:`` (``${VAR}`` expanded, relative = from the project folder)."""
+    mp = Path(manifest) if manifest else (Path(root_dir) / "project.yaml" if root_dir else None)
+    if mp is None or not mp.is_file():
+        return []
+    try:
+        data = yaml.safe_load(mp.read_text("utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    items = data.get("waivers") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    from types import SimpleNamespace
+
+    from socrtl.services.project_service.filelist import _expand
+    from socrtl.services.project_service.loader import manifest_env
+
+    try:
+        env = manifest_env(SimpleNamespace(manifest_path=mp))
+        out = []
+        for it in items:
+            p = Path(_expand(str(it), str(mp), env))
+            out.append(p if p.is_absolute() else mp.parent / p)
+        return out
+    except Exception as exc:  # noqa: BLE001 - an undefined ${VAR}: reported with the waivers, never silent
+        raise WaiverError(f"{mp}: waivers: {exc}") from None
+
+
+def sources(root_dir: str | os.PathLike | None, manifest: str | os.PathLike | None = None) -> list[Path]:
+    """Every waivers file in effect, in order: ``$SOCBUILDER_WAIVERS`` alone if set; else the files of project.yaml
+    ``waivers:`` followed by the default file (``waivers/waivers.yaml``) when it exists."""
+    env = os.environ.get("SOCBUILDER_WAIVERS")
+    if env:
+        return [Path(env)] if Path(env).is_file() else []
+    out = listed(root_dir, manifest)
+    d = default_path(root_dir)
+    if d is not None and d.is_file() and d not in out:
+        out.append(d)
+    return out
+
+
 def _make(i: int, raw: Any) -> Waiver:
     if not isinstance(raw, dict):
         raise WaiverError(f"waiver #{i + 1}: expected a mapping with check / reason, got {raw!r}")
@@ -123,6 +164,23 @@ def load(path: Path | None) -> list[Waiver]:
     if not isinstance(items, list):
         raise WaiverError(f"{path}: 'waivers' must be a list")
     return [_make(i, raw) for i, raw in enumerate(items)]
+
+
+def load_all(paths: Iterable[Path]) -> list[Waiver]:
+    """The waivers of several files, in order (numbered across them). A listed file that is missing or malformed is an
+    error that names the file."""
+    out: list[Waiver] = []
+    for p in paths:
+        if not Path(p).is_file():
+            raise WaiverError(f"{p}: waivers file not found (listed in project.yaml)")
+        try:
+            ws = load(p)
+        except WaiverError as exc:
+            raise WaiverError(str(exc) if str(p) in str(exc) else f"{p}: {exc}") from None
+        for w in ws:
+            w.index = len(out)
+            out.append(w)
+    return out
 
 
 @dataclass

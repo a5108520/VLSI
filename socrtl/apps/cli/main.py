@@ -389,11 +389,11 @@ WaiversOpt = Annotated[Path | None, typer.Option(
 
 
 def _waivers(model: DesignModel, path: Path | None):
-    from socrtl.services.waiver_service import WaiverError, default_path, load
+    from socrtl.services.waiver_service import WaiverError, default_path, load, load_all, sources
 
     wf = path or default_path(model.project.root_dir)
     try:
-        return wf, load(wf)
+        return wf, (load(wf) if (path or os.environ.get("SOCBUILDER_WAIVERS")) else load_all(sources(model.project.root_dir)))
     except WaiverError as exc:
         raise fail(f"waivers: {exc}") from None
 

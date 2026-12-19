@@ -176,6 +176,9 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         reports_dir=rpath(data["review"]["reports_dir"]) if (data.get("review") or {}).get("reports_dir") else None,
         trace=dict(data.get("trace") or {}),
         compat=dict(data.get("compat") or {}),
+        waiver_files=tuple(rpath(w) for w in data.get("waivers", [])),
+        recipe_files=tuple({"file": rpath(r if isinstance(r, str) else r["file"]).as_posix(),
+                            "apply": "ask" if isinstance(r, str) else r.get("apply", "ask")} for r in data.get("recipes", [])),
     )
 
 def manifest_env(project) -> dict[str, str]:

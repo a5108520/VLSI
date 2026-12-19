@@ -170,3 +170,24 @@ def test_api_waivers_findings_summary_report(design):
     (root / "waivers" / "waivers.yaml").write_text("waivers: 3\n")   # the API created waivers/waivers.yaml: it wins over a legacy root file
     w = c.get("/api/waivers").json()
     assert "must be a list" in w["error"] and c.get("/api/summary").json()["issues"]["note"] == 2
+
+
+def test_project_yaml_lists_waiver_files(design):
+    """project.yaml `waivers:` names more files (any folder, merged in order with waivers/waivers.yaml); a bad one is reported."""
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    root, db = design
+    (root / "team").mkdir()
+    (root / "team" / "w.yaml").write_text("waivers:\n  - check: CONN007\n    reason: from the team file\n", encoding="utf-8")
+    pf = root / "project.yaml"
+    pf.write_text(pf.read_text(encoding="utf-8") + "\nwaivers:\n  - team/w.yaml\n", encoding="utf-8")
+    c = TestClient(create_app(db, project=pf))
+    w = c.get("/api/waivers").json()
+    assert w["error"] is None and [Path(f).name for f in w["files"]] == ["w.yaml"], w
+    assert w["waivers"][0]["reason"] == "from the team file" and w["waivers"][0]["covers"] == 2
+    assert c.get("/api/summary").json()["waived"] == 2
+    # a listed file that is missing is an error naming it, never silently ignored
+    pf.write_text(pf.read_text(encoding="utf-8").replace("team/w.yaml", "team/gone.yaml"), encoding="utf-8")
+    w = c.get("/api/waivers").json()
+    assert w["error"] and "gone.yaml" in w["error"]
