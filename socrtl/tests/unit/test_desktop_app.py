@@ -292,3 +292,24 @@ def test_the_launcher_starts_also_when_another_one_holds_the_log(tmp_path, monke
     finally:
         sys.stdout.close() if sys.stdout not in (None, sys.__stdout__) else None
         held.close()
+
+
+def test_new_empty_project_from_nothing(tmp_path, monkeypatch):
+    """The app starts with no project; File > New empty project builds the layout, compiles it and opens it."""
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    monkeypatch.setenv("SOCBUILDER_APP_HOME", str(tmp_path / "home"))
+    c = TestClient(create_app(None, None, None, None, app_mode=True))
+    assert c.get("/api/app/state").json()["current"] is None
+    folder = tmp_path / "fresh"
+    assert c.post("/api/app/new-empty", json={"folder": str(folder), "top": "bad name"}).status_code == 422
+    r = c.post("/api/app/new-empty", json={"folder": str(folder), "name": "scratch", "top": "chip"})
+    assert r.status_code == 200 and r.json()["compiled"], r.text
+    for rel in ("project.yaml", "filelists/rtl.f", "rtl/chip.sv", "catalog", "ip"):
+        assert (folder / rel).exists(), rel
+    assert c.get("/api/summary").json()["project"] == "scratch"
+    assert c.post("/api/app/new-empty", json={"folder": str(folder)}).status_code == 409      # never overwrites
+    (tmp_path / "busy").mkdir()
+    (tmp_path / "busy" / "x.txt").write_text("x")
+    assert c.post("/api/app/new-empty", json={"folder": str(tmp_path / "busy")}).status_code == 409

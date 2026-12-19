@@ -190,6 +190,7 @@ export const api = {
   appCompat: (project: string) => post<{ project: string; agreed_by: string; agreed_at: string }>("app/compat", { project }),
   appBlackbox: (b: { project: string; modules: string[]; missing_files: string[] }) => post<{ project: string; modules: string[]; missing_files: string[] }>("app/blackbox", b),
   appNew: (b: { filelist: string; top: string; name?: string; folder?: string }) => post<AppOpened & { created: string }>("app/new", b),
+  appNewEmpty: (b: { folder: string; top?: string; name?: string }) => post<AppOpened & { created: string }>("app/new-empty", b),
   waivers: () => get<WaiversInfo>("waivers"),
   addWaiver: (w: Waiver) => post<WaiversInfo>("waivers", w),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),

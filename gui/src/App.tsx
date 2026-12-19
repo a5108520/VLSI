@@ -156,7 +156,7 @@ export default function App() {
     const p = q.get("open");
     return p ? { project: p, rebuild: q.get("rebuild") === "1" } : undefined;
   });
-  const [projectDlg, setProjectDlg] = useState<"open" | "new" | null>(launch ? "open" : null);
+  const [projectDlg, setProjectDlg] = useState<"open" | "new" | "empty" | null>(launch ? "open" : null);
   const [remoteDlg, setRemoteDlg] = useState(false);
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
   useEffect(() => {
@@ -520,7 +520,8 @@ export default function App() {
     { name: "File", items: [
       ...(appState ? [
         { id: "menu-open-project", label: "Open Project…", run: () => setProjectDlg("open") },
-        { id: "menu-new-project", label: "New Project from Filelist…", run: () => setProjectDlg("new") },
+        { id: "menu-new-empty", label: "New Empty Project…", run: () => setProjectDlg("empty") },
+      { id: "menu-new-project", label: "New Project from Filelist…", run: () => setProjectDlg("new") },
         ...appState.recent.filter((r) => r.project !== appState.current).slice(0, 5).map((r, i) => ({
           id: `menu-recent-${i}`, label: `Recent: ${r.name}`,
           run: () => { api.appOpen(r.project).then(() => window.location.reload()).catch((e) => setToast(e.message)); } })),

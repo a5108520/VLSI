@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AppBrowse, type AppOpened, type AppProgress, type AppState, type InputStale, type NeedsBlackbox, type NeedsCompat } from "../api";
 
-type Mode = "open" | "new";
+type Mode = "open" | "new" | "empty";
 
 /** After a project is opened: load it, dropping a launcher's ?open=... from the URL (a reload would open it again). */
 export const reloadOnProject = () => window.location.replace(window.location.pathname);
@@ -20,6 +20,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   const [picked, setPicked] = useState("");          // project.yaml (open) or filelist (new)
   const [top, setTop] = useState("");
   const [name, setName] = useState("");
+  const [folderName, setFolderName] = useState("");   // "empty": the new project folder, created inside the browsed folder
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -109,22 +110,27 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   };
   const create = () => {
     setBusy(true); setErr(null);
-    api.appNew({ filelist: picked, top: top.trim(), name: name.trim() || undefined })
-      .then((r) => opened(r, r.project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    const call = mode === "empty"
+      ? api.appNewEmpty({ folder: join(dir?.path ?? "", folderName.trim()), name: name.trim() || undefined, top: top.trim() || undefined })
+      : api.appNew({ filelist: picked, top: top.trim(), name: name.trim() || undefined });
+    call.then((r) => opened(r, r.project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
-  const wanted = mode === "open" ? ["project", "yaml"] : ["filelist"];
+  const wanted = mode === "open" ? ["project", "yaml"] : mode === "empty" ? [] : ["filelist"];
 
   return (
     <div className="xmodal-bg" onClick={busy ? undefined : onClose}>
       <div className="xmodal dlg pdlg" data-testid="project-dialog" role="dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="dlg-head"><h4>{mode === "open" ? "Open project" : "New project from a filelist"}</h4>
+        <div className="dlg-head"><h4>{mode === "open" ? "Open project" : mode === "empty" ? "New empty project" : "New project from a filelist"}</h4>
           <button data-testid="pd-close" disabled={busy} onClick={onClose}>✕</button></div>
         <div className="pd-tabs">
           <button className={mode === "open" ? "on" : ""} data-testid="pd-tab-open" onClick={() => { setMode("open"); setPicked(""); }}>Open project.yaml</button>
           <button className={mode === "new" ? "on" : ""} data-testid="pd-tab-new" onClick={() => { setMode("new"); setPicked(""); }}>New from filelist (.f)</button>
+          <button className={mode === "empty" ? "on" : ""} data-testid="pd-tab-empty" onClick={() => { setMode("empty"); setPicked(""); }}>New empty project</button>
         </div>
         <div className="muted dlg-sub">{mode === "open"
           ? "A project.yaml describes a design: top module, sources (files or a simulator filelist), defines, IP catalogs."
+          : mode === "empty"
+          ? "Start from nothing: browse to the parent folder, name the new project folder. SoC Builder creates project.yaml, rtl/ with a starter top, filelists/, catalog/ (your IPs) and ip/, then opens it: create modules, add IPs, build wrappers and export from there."
           : "Have a VCS / xrun filelist? Pick it and give the top module: a project.yaml is written next to it (the filelist is referenced, not copied)."}</div>
 
         {mode === "open" && state.demo && (
@@ -162,6 +168,12 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
           {dir && !dir.dirs.length && !dir.files.some((f) => wanted.includes(f.kind)) && <div className="muted small pd-row">(nothing to open here)</div>}
         </div>
 
+        {mode === "empty" && (
+          <div className="pd-new">
+            <label>New folder <input data-testid="pd-folder" value={folderName} onChange={(e) => setFolderName(e.target.value)} placeholder="e.g. my_chip (created inside the folder above)" /></label>
+            <label>Top module <input data-testid="pd-top" value={top} onChange={(e) => setTop(e.target.value)} placeholder="(default: top)" /></label>
+            <label>Project name <input value={name} onChange={(e) => setName(e.target.value)} placeholder="(default: the folder name)" /></label>
+          </div>)}
         {mode === "new" && (
           <div className="pd-new">
             <label>Top module <input data-testid="pd-top" value={top} onChange={(e) => setTop(e.target.value)} placeholder="e.g. soc_top" /></label>
@@ -228,10 +240,10 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
             </div>
           </div>)}
         <div className="dlg-actions">
-          <span className="muted small pd-picked">{picked || (mode === "open" ? "pick a project.yaml" : "pick a filelist")}</span>
+          <span className="muted small pd-picked">{mode === "empty" ? (folderName.trim() ? join(dir?.path ?? "", folderName.trim()) : "type the new folder name") : picked || (mode === "open" ? "pick a project.yaml" : "pick a filelist")}</span>
           {mode === "open"
             ? <button className="primary" data-testid="pd-open" disabled={busy || !picked} onClick={() => open(picked)}>{busy ? "Opening…" : "Open"}</button>
-            : <button className="primary" data-testid="pd-create" disabled={busy || !picked || !top.trim()} onClick={create}>{busy ? "Compiling…" : "Create & open"}</button>}
+            : <button className="primary" data-testid="pd-create" disabled={busy || (mode === "empty" ? !folderName.trim() || !dir : !picked || !top.trim())} onClick={create}>{busy ? "Compiling…" : "Create & open"}</button>}
         </div>
         {busy && <div className="muted small pd-busy">The first open compiles the design (big designs take a while); later opens are instant.
           <button className="small" data-testid="pd-cancel" disabled={cancelling} style={{ marginLeft: 8 }}

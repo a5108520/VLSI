@@ -9,7 +9,7 @@ import { RemoteDialog } from "./RemoteDialog";
 export function Welcome({ state }: { state: AppState }) {
   const q = new URLSearchParams(window.location.search);
   const launch = q.get("open");
-  const [dlg, setDlg] = useState<"open" | "new" | null>(launch ? "open" : null);
+  const [dlg, setDlg] = useState<"open" | "new" | "empty" | null>(launch ? "open" : null);
   // the launched project is opened once: closing the dialog forgets it, so File > Open later starts empty
   const [auto, setAuto] = useState(launch ? { project: launch, rebuild: q.get("rebuild") === "1" } : undefined);
   const [remote, setRemote] = useState(false);
@@ -21,6 +21,7 @@ export function Welcome({ state }: { state: AppState }) {
         <div className="muted">No project is open.</div>
         <div className="welcome-actions">
           <button className="primary" data-testid="wl-open" onClick={() => setDlg("open")}>Open Project…</button>
+          <button data-testid="wl-empty" onClick={() => setDlg("empty")}>New Empty Project…</button>
           <button data-testid="wl-new" onClick={() => setDlg("new")}>New Project from Filelist…</button>
           <button data-testid="wl-connect" onClick={() => setRemote(true)}>Connect to Server…</button>
         </div>

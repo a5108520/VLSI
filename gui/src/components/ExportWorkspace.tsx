@@ -143,7 +143,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const [validatedKey, setValidatedKey] = useState<string | null>(null);
 
   // ---------------------------------------------------------------- files: whole design
-  const [mat4, setMat4] = useState<"COPY" | "HYBRID">("COPY");
+  const [mat4, setMat4] = useState<"COPY" | "HYBRID" | "LINK">("COPY");
   
   const [r4, setR4] = useState<ExportOut | null>(null);
   const [e4, setE4] = useState<string | null>(null);
@@ -218,7 +218,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     ...common, mode: "STANDALONE", selection: roots, output_directory: dirFor("standalone"), wrapper_name: topName || undefined,
     top_strategy: strategy, boundary_reviewed: reviewed, boundary_actions: netActions(r3?.plan ?? null),
   });
-  const body4 = (): Record<string, unknown> => ({ ...common, mode: "FULL", selection: [], output_directory: dirFor("full"), materialization: mat4 });
+  const body4 = (): Record<string, unknown> => ({ ...common, mode: "FULL", selection: [], output_directory: dirFor("full"), materialization: mat4,
+    baseline_snapshot_id: mat4 !== "COPY" && baseline ? baseline : undefined });
   const key3 = () => JSON.stringify(body3());
 
   const run = async <T,>(tag: string, fn: () => Promise<T>, ok: (x: T) => void, bad: (m: string | null) => void) => {
@@ -464,7 +465,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
           {outLine("x1-fullpath", sub1)}
           <label className="chk"><input type="checkbox" checked={patch} onChange={(e) => setPatch(e.target.checked)} /> Add a patch file (the diff of the changes)</label>
           <label className="chk"><input type="checkbox" checked={prov} onChange={(e) => setProv(e.target.checked)} /> Add a record of how it was made (version, tool, commands)</label>
-          {mode1 === "CHANGED" && <div className="xnote warn" data-testid="x1-banner"><b>Only the changed files: they need the original design ({baseline ? when(snaps.find((s) => s.snapshot_id === baseline)?.created_at ?? baseline) : "…"}) to build. Not standalone.</b><br />
+          {mode1 === "CHANGED" && <div className="xnote warn" data-testid="x1-banner"><b>Only the changed files: they need the original design ({baseline ? when(snaps.find((s) => s.snapshot_id === baseline)?.created_at ?? baseline) : "…"}) to build. Not standalone.</b><br />The folder also has a project.yaml and a filelist for the whole design: changed files are listed in the folder, unchanged files by their original path.<br />
             For a folder that builds on its own, choose <i>Selected blocks + new top</i> or <i>Whole design</i> above.</div>}
           {mode1 === "SELECTION" && !roots.length && <div className="xnote warn">Add at least one block above.</div>}
           {e1 && <div className="err" data-testid="x1-error">{e1}</div>}
@@ -588,7 +589,14 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
               <div className="radios col" data-testid="x4-mode">
                 <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "COPY"} onChange={() => setMat4("COPY")} data-testid="x4-copy" /> Copy every file</label>
                 <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "HYBRID"} onChange={() => setMat4("HYBRID")} data-testid="x4-hybrid" /> Copy some, point to the rest (smaller)</label>
+                <label className="radio"><input type="radio" name="x4mat" checked={mat4 === "LINK"} onChange={() => setMat4("LINK")} data-testid="x4-link" /> Copy only what changed; the filelist uses the original path of the rest</label>
               </div>
+              {mat4 !== "COPY" && <div className="xrow"><label>Changed since:</label>
+                <select data-testid="x4-baseline" value={baseline} onChange={(e) => setBaseline(e.target.value)}>
+                  {snaps.filter((s) => s.snapshot_id !== source).length === 0 && <option value="">(no earlier version)</option>}
+                  {snaps.filter((s) => s.snapshot_id !== source).map((s) => <option key={s.snapshot_id} value={s.snapshot_id} title={s.snapshot_id}>{when(s.created_at)}</option>)}
+                </select></div>}
+              {mat4 === "LINK" && <div className="xnote warn" data-testid="x4-link-warning">Unchanged files are not copied: the filelist points to their original path, so the original tree must stay where it is. A file you edit and overwrite in the original keeps its original path.</div>}
               {mat4 === "HYBRID" && <div className="xnote warn" data-testid="x4-hybrid-warning">⚠ Points to files outside the folder: not portable to another machine.</div>}
               
               {outLine("x4-fullpath", "full")}

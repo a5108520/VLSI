@@ -296,6 +296,12 @@ class BlackboxIn(BaseModel):
     missing_files: list[str] = []
 
 
+class NewEmptyIn(BaseModel):
+    folder: str            # an empty (or new) folder: the project layout is created in it
+    name: str | None = None
+    top: str | None = None  # default: top
+
+
 class NewProjectIn(BaseModel):
     filelist: str
     top: str
@@ -3114,6 +3120,22 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 target = init_project(folder, (req.name or folder.resolve().name).strip(), req.top.strip(), fl)
             except ProjectError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            return {**switch_to(target), "created": str(target)}
+
+        @app.post("/api/app/new-empty", tags=["app"])
+        def app_new_empty(req: NewEmptyIn) -> dict[str, Any]:
+            """Desktop app only: a NEW project from nothing - the standard layout (project.yaml, filelists/rtl.f, rtl/ with a
+            starter top, catalog/, ip/) in an empty folder, compiled and opened. Never overwrites: a folder that holds anything is refused."""
+            from socrtl.services.project_service import ProjectError
+            from socrtl.services.project_service.scaffold import new_project
+
+            folder = Path(req.folder).expanduser()
+            if (folder / "project.yaml").exists():
+                raise HTTPException(409, f"{folder / 'project.yaml'} already exists: open it instead, or choose another folder")
+            try:
+                target = new_project(folder, (req.name or folder.resolve().name).strip(), (req.top or "top").strip(), example=True)
+            except ProjectError as exc:
+                raise HTTPException(409 if "not empty" in str(exc) else 422, str(exc)) from exc
             return {**switch_to(target), "created": str(target)}
 
     if STATIC_DIR.is_dir() and (STATIC_DIR / "index.html").exists():
