@@ -38,11 +38,73 @@ from socrtl.iostudio import studio as S
 
 _NAME = re.compile(r"^[A-Za-z_][\w$\[\].]*$")
 KNOWN = {"name", "kind", "description", "rulesets", "root", "created", "saved"}
-NODE_KEYS = {"name", "kind", "copies", "members", "children"}
+NODE_KEYS = {"name", "kind", "copies", "members", "children", "ips", "clones", "opts"}
 
 
 class VsysError(ValueError):
     pass
+
+
+_IDENT = re.compile(r"^[A-Za-z_]\w*$")
+_EXTRA_KEYS = {"ip", "version", "of", "name", "params", "params_mode", "connect", "connections"}
+
+
+def _extra(where: str, x: Any, kind: str, paths: dict[str, Any], taken: set[str]) -> dict[str, Any]:
+    """A catalog IP (``ips``) or a clone of a design instance (``clones``) placed in a level of the system.
+    connect: ``now`` (``connections``: port -> net name or constant) | ``later`` (every port left open).
+    params: overrides; a clone starts from the original's parameter values (params_mode inherit) or the module's defaults."""
+    if not isinstance(x, dict):
+        raise VsysError(f"{where}: a mapping is expected")
+    bad = set(x) - _EXTRA_KEYS
+    if bad:
+        raise VsysError(f"{where}: unknown key(s) {sorted(bad)}")
+    nm = str(x.get("name") or "").strip()
+    if not _IDENT.match(nm):
+        raise VsysError(f"{where}: 'name' is the instance name (a plain identifier)")
+    if nm in taken:
+        raise VsysError(f"{where}: instance name {nm} is used twice")
+    taken.add(nm)
+    out: dict[str, Any] = {"name": nm}
+    if kind == "ip":
+        ip = str(x.get("ip") or "").strip()
+        if not ip:
+            raise VsysError(f"{where}: 'ip' is the catalog IP name")
+        out.update(ip=ip, version=(str(x["version"]) if x.get("version") else None))
+    else:
+        of = str(x.get("of") or "").strip()
+        if of not in paths:
+            raise VsysError(f"{where}: 'of' {of!r} is not an instance of this design")
+        pm = x.get("params_mode", "inherit")
+        if pm not in ("inherit", "default"):
+            raise VsysError(f"{where}: params_mode is inherit or default")
+        out.update(of=of, params_mode=pm)
+    conn = x.get("connect", "later")
+    if conn not in ("now", "later"):
+        raise VsysError(f"{where}: connect is now or later")
+    for key in ("params", "connections"):
+        if x.get(key) is not None and not isinstance(x[key], dict):
+            raise VsysError(f"{where}: '{key}' is a mapping")
+    out.update(connect=conn, params={str(k): str(v) for k, v in (x.get("params") or {}).items()},
+               connections={str(k): str(v) for k, v in (x.get("connections") or {}).items()})
+    return out
+
+
+def _member_opts(nm: str, raw: Any, members: list[str]) -> dict[str, Any]:
+    """Per real member of a level: connect inherit (as in the design) | later (ports left open); params inherit (the
+    instance's values) | default (the module's), ``set`` overrides."""
+    if not isinstance(raw, dict):
+        raise VsysError(f"level {nm}: 'opts' is a mapping (instance path -> options)")
+    out: dict[str, Any] = {}
+    for m, o in raw.items():
+        if m not in members:
+            raise VsysError(f"level {nm}: options for {m}, which is not an instance placed in this level")
+        if not isinstance(o, dict) or set(o) - {"connect", "params", "set"}:
+            raise VsysError(f"level {nm}: options of {m}: connect / params / set")
+        c, p, st = o.get("connect", "inherit"), o.get("params", "inherit"), o.get("set") or {}
+        if c not in ("inherit", "later") or p not in ("inherit", "default") or not isinstance(st, dict):
+            raise VsysError(f"level {nm}: options of {m}: connect inherit|later, params inherit|default, set a mapping")
+        out[m] = {"connect": c, "params": p, "set": {str(k): str(v) for k, v in st.items()}}
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the tree
@@ -64,6 +126,8 @@ def check(model: Any, spec: Any) -> dict[str, Any]:
     paths = {i.path: i for i in model.instances}
     seen_names: set[str] = set()
     seen_members: dict[str, str] = {}
+    taken: set[str] = set()      # instance names of IP / clone members: unique in the system
+    n_extra = [0]
 
     def node(n: Any, where: str) -> dict[str, Any]:
         if not isinstance(n, dict):
@@ -102,11 +166,15 @@ def check(model: Any, spec: Any) -> dict[str, Any]:
         kids = n.get("children") or []
         if not isinstance(kids, list):
             raise VsysError(f"level {nm}: 'children' is a list")
-        return {"name": nm, "kind": kind, "copies": copies, "members": members,
+        ips = [_extra(f"level {nm} > ip {i + 1}", x, "ip", paths, taken) for i, x in enumerate(n.get("ips") or [])]
+        clones = [_extra(f"level {nm} > clone {i + 1}", x, "clone", paths, taken) for i, x in enumerate(n.get("clones") or [])]
+        opts = _member_opts(nm, n.get("opts") or {}, members)
+        n_extra[0] += len(ips) + len(clones)
+        return {"name": nm, "kind": kind, "copies": copies, "members": members, "ips": ips, "clones": clones, "opts": opts,
                 "children": [node(k, f"level {nm} > child {i + 1}") for i, k in enumerate(kids)]}
 
     root = node(spec["root"], "root")
-    if not seen_members:
+    if not seen_members and not n_extra[0]:
         raise VsysError("place at least one instance (members) in the virtual system")
     rs = spec.get("rulesets")
     if rs is not None and not isinstance(rs, list):

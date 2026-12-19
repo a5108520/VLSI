@@ -433,6 +433,13 @@ class VsysWrapIn(BaseModel):
     run: str | None = None   # an existing output run folder to add to (else a new out/out_<system>_rtl_<time>/)
 
 
+class VsysProjectIn(BaseModel):
+    spec: dict[str, Any] | None = None
+    folder: str
+    prefix: str | None = None
+    validate: bool = True
+
+
 class VsysDeriveIn(BaseModel):
     spec: dict[str, Any] | None = None
     overwrite: bool = False
@@ -2244,7 +2251,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         m, pf = io_ctx()
         spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
         try:
-            res = W.generate(m, spec, b.prefix, b.directory, b.expose_outputs)
+            res = W.generate(m, spec, b.prefix, b.directory, b.expose_outputs, catalog=ip_catalog())
         except (W.WrapError, V.VsysError) as exc:
             raise HTTPException(422, str(exc)) from exc
         ops = W.operations(res)
@@ -2274,6 +2281,25 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         OUT.record(run, "changes", cdir, f"{name} wrappers")
         run_info["changes"] = cdir.as_posix()
         return {**res, **run_info, "operations": ops, "plan": plan.model_dump(mode="json")}
+
+    @app.post("/api/io/vsys/{name}/project", tags=["io"])
+    def io_vsys_project(name: str, b: VsysProjectIn, request: Request) -> dict[str, Any]:
+        """A NEW project folder from the virtual system (wrappers + the real modules they use + catalog IP files + filelist +
+        project.yaml with the new top). Never overwrites a project.yaml; the folder is on this machine only."""
+        from socrtl.iostudio import vproject as P
+        from socrtl.iostudio import vsystem as V
+        from socrtl.iostudio import vwrap as W
+        from socrtl.services import io_service as IO
+
+        local_only(request)
+        m, pf = io_ctx()
+        spec = b.spec or io_guard(lambda: IO.load_vsys(pf, name))
+        model, graph = export_ctx(None)
+        try:
+            res = W.generate(model, spec, b.prefix, None, True, catalog=ip_catalog())
+            return {**P.write_project(model, graph, spec, res, b.folder, b.validate)}
+        except (W.WrapError, V.VsysError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/io/recipes", tags=["io"])
     def io_recipes() -> dict[str, Any]:

@@ -608,6 +608,7 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
              dry_run: Annotated[bool, typer.Option("--dry-run", help="With --derive: only show what it would give.")] = False,
              overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace existing files / working states.")] = False,
              module: Annotated[list[str] | None, typer.Option("--module", help="With --derive: only this module (repeatable).")] = None,
+             new_project: Annotated[Path | None, typer.Option("--new-project", help="With --wrappers: ALSO write a NEW project (wrappers + the real modules + IP files + filelist + project.yaml) into this folder; never overwrites a project.yaml.")] = None,
              wrappers: Annotated[bool, typer.Option("--wrappers", help="Generate real .sv wrapper modules (one per virtual level) as a validated change set; with --dry-run only print them.")] = False,
              prefix: Annotated[str | None, typer.Option("--prefix", help="With --wrappers: module name prefix (default <system>_).")] = None,
              directory: Annotated[str | None, typer.Option("--directory", help="With --wrappers: folder of the new files (default rtl/vsys_<system>).")] = None,
@@ -638,11 +639,29 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
         from socrtl.apps.cli.edit import run_operations
 
         try:
-            res = W.generate(model, spec, prefix, directory)
+            from socrtl.services.ip_service import IPCatalog
+            from socrtl.services.project_service import load_project
+
+            res = W.generate(model, spec, prefix, directory, catalog=IPCatalog.scan(list(load_project(pf).ip_catalogs)))
         except (W.WrapError, V.VsysError) as exc:
             raise _fail(str(exc)) from exc
         for w in res["warnings"]:
             typer.echo(f"warning: {w}")
+        if new_project is not None:
+            from socrtl.apps.cli.dbpath import resolve_db
+            from socrtl.iostudio import vproject as P
+            from socrtl.services.export_service import load_context
+
+            m2, g2 = load_context(resolve_db(db), None, pf)
+            try:
+                r2 = P.write_project(m2, g2, spec, res, new_project, validate=not dry_run)
+            except W.WrapError as exc:
+                raise _fail(str(exc)) from exc
+            typer.echo(f"new project: {r2['project']} (top {r2['top']}, {len(r2['files'])} source file(s)); "
+                       f"builds: {(r2.get('validation') or {}).get('status', 'not checked')}")
+            for e in (r2.get("validation") or {}).get("errors", []):
+                typer.echo(f"  error: {e}")
+            return
         if dry_run:
             for f in res["files"]:
                 typer.echo(f"// ---- {f['path']}\n{f['text']}")

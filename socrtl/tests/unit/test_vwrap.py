@@ -111,3 +111,75 @@ def test_cli_wrappers_go_into_the_run_folder_and_the_change_set_is_in_history(so
     assert list((runs[0] / "changes").rglob("change-plan.json"))                 # the change set, inside the run
     assert list((tmp_path / "changes").glob("*/change-plan.json"))              # and where History / revert look
     assert not (root / "rtl" / "vsys_sys1").exists()                            # the project changes only on apply
+
+def _extras_spec():
+    s = spec()
+    s["root"]["ips"] = [{"ip": "uart", "name": "u_uart", "connect": "later"}]
+    s["root"]["children"][0]["clones"] = [{"of": GPC[0], "name": "gpc_copy", "connect": "now", "connections": {"clk": "clk_x"}}]
+    s["root"]["children"][1]["opts"] = {GPC[1]: {"connect": "later", "params": "default"}}
+    return s
+
+
+def test_ip_clone_and_connect_modes_in_the_generator(soc):
+    from pathlib import Path
+
+    from socrtl.services.ip_service import IPCatalog
+    _, m = soc
+    cat = IPCatalog.scan([Path(__file__).parents[1] / "ip_catalog" / "uart"])
+    r = W.generate(m, _extras_spec(), catalog=cat)
+    mods = {f["level"]: f["text"] for f in r["files"]}
+    assert "uart_top" in mods["SYS"] and "u_uart" in mods["SYS"]                      # the catalog IP, its module name from the manifest
+    assert ".clk(clk_x)" in mods["LEFT"] and "logic clk_x;" in mods["LEFT"] and "gpc_copy" in mods["LEFT"]   # clone, connected now
+    assert r["ip_files"] and r["ip_files"][0]["path"].startswith("ip/uart/")        # the IP files travel with the wrappers
+    assert any("connect later" in w for w in r["warnings"])                          # the real member left open is reported
+    ops = W.operations(r)
+    assert ops[-1]["operation"] == "add_sources" and ops[0]["file"].startswith("ip/uart/")   # IP files first: compile order
+    with pytest.raises(W.WrapError, match="no IP catalog"):
+        W.generate(m, _extras_spec())
+    bad = _extras_spec()
+    bad["root"]["ips"][0]["ip"] = "nope"
+    with pytest.raises(W.WrapError, match="unknown IP"):
+        W.generate(m, bad, catalog=cat)
+
+
+def test_rest_ip_and_clone_wrappers_validate_by_recompile(soc, tmp_path):
+    from pathlib import Path
+    root, _ = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    c = TestClient(create_app(db, project=pf, changes_dir=tmp_path / "chg", ip_catalogs=[Path(__file__).parents[1] / "ip_catalog" / "uart"]))
+    r = c.post("/api/io/vsys/sys1/wrappers", json={"spec": _extras_spec(), "plan": True})
+    assert r.status_code == 200, r.text
+    plan = r.json()["plan"]
+    assert plan["status"] == "VALIDATED", (plan["status"], plan.get("validation"), [p for p in plan["preconditions"] if not p["ok"]])
+    assert c.post("/api/io/vsys/check", json={"spec": _extras_spec()}).status_code == 200
+
+
+def test_new_project_is_self_contained_and_never_overwrites(soc, tmp_path):
+    from socrtl.iostudio import vproject as P
+    from socrtl.services.export_service import load_context
+    root, m = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    model, graph = load_context(db, None, pf)
+    res = W.generate(model, spec())
+    new = tmp_path / "newproj"
+    out = P.write_project(model, graph, spec(), res, new)
+    assert out["validation"]["status"] == "ok", out["validation"]
+    assert (new / "project.yaml").is_file() and (new / "filelists" / "new.f").is_file() and (new / "rtl" / "sys1_SYS.sv").is_file()
+    assert out["top"] == "sys1_SYS" and any(f.startswith("src/") for f in out["files"])     # real modules travel along
+    assert "sys1_SYS" in (new / "project.yaml").read_text()
+    before = (root / "project.yaml").read_bytes()
+    with pytest.raises(W.WrapError, match="never overwrites"):
+        P.write_project(model, graph, spec(), res, new)
+    with pytest.raises(W.WrapError, match="current project"):
+        P.write_project(model, graph, spec(), res, root)
+    assert (root / "project.yaml").read_bytes() == before
+    c = TestClient(create_app(db, project=pf, changes_dir=tmp_path / "chg"))
+    r = c.post("/api/io/vsys/sys1/project", json={"spec": spec(), "folder": str(tmp_path / "viaapi")})
+    assert r.status_code == 200 and r.json()["validation"]["status"] == "ok", r.text
+    assert c.post("/api/io/vsys/sys1/project", json={"spec": spec(), "folder": str(new)}).status_code == 422
