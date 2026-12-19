@@ -9454,8 +9454,8 @@ def _ipdev_stats(tops, vers, schema):
 
 
 def _ipdev_bar(p):
-    c = '#22b07d' if p >= 100 else '#2f6fdc' if p >= 80 else '#f5a524' if p >= 50 else '#ef5b6b'
-    return ('<div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:9px;border-radius:99px;background:#e2e8f0;overflow:hidden">'
+    c = 'linear-gradient(90deg,#16256b,#2f6fdc)' if p >= 100 else 'linear-gradient(90deg,#3d7bea,#26b5cf)'   # navy / blue tone of the overview cards
+    return ('<div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:9px;border-radius:99px;background:#dfe6f3;box-shadow:inset 2px 2px 5px rgba(150,166,196,.35);overflow:hidden">'
             '<i style="display:block;height:100%%;width:%d%%;background:%s;border-radius:99px"></i></div><b>%d%%</b></div>') % (max(2, min(100, p)), c, p)
 
 
@@ -9603,9 +9603,9 @@ def process_ipdev_sheets():
                 'IPs': '%d IP%s &middot; %d version%s<span style="display:block;color:#64748b;font-size:.75rem">%s</span>' % (
                     st['ips'], '' if st['ips'] == 1 else 's', st['vers'], '' if st['vers'] == 1 else 's', html_escape(', '.join(sorted(r['name'] for r in tops))[:160])),
                 'Avg progress': _ipdev_bar(st['avg']),
-                'Quality': _ipdev_pills([(st['qok'], 'QUALIFIED', '#d1fae5', '#047857'), (st['rev'], 'IN REVIEW', '#fef3c7', '#b45309'), (st['dev'], 'DEVELOPING', '#ffe4e6', '#be123c')]),
+                'Quality': _ipdev_pills([(st['qok'], 'QUALIFIED', '#16256b', '#fff'), (st['rev'], 'IN REVIEW', '#dbeafe', '#1d4ed8'), (st['dev'], 'DEVELOPING', '#e8eef9', '#6b7794')]),
                 # the Status cell is recounted in the page with the LIVE approval states (summary_ticket_template.html, ipdevLive)
-                'Status': '<span class="ipdev-st" data-sheet="%s" data-row="%s">%s</span>' % (html_escape(sheet), html_escape(rn), _ipdev_pills([(st['pub'], 'PUBLIC', '#dcfce7', '#166534'), (st['pen'], 'PENDING', '#fff7ed', '#c2410c'), (st['draft_all'], 'DRAFT', '#f1f5f9', '#475569')])),
+                'Status': '<span class="ipdev-st" data-sheet="%s" data-row="%s">%s</span>' % (html_escape(sheet), html_escape(rn), _ipdev_pills([(st['pub'], 'PUBLIC', '#2f6fdc', '#fff'), (st['pen'], 'PENDING', '#dbeafe', '#1d4ed8'), (st['draft_all'], 'DRAFT', '#e8eef9', '#6b7794')])),
                 'Maturity': _ipdev_pills([(st['mat'].get(lv, 0), lv.upper(), c, '#fff') for lv, c in zip(reversed(list(schema['maturity'])), ('#16256b', '#2f6fdc', '#26b5cf', '#8b5cf6', '#8b5cf6'))]
                                          + [(st['mat'].get('', 0), 'NONE', '#e2e8f0', '#64748b')]),
                 'Issues': ('<b style="color:#be123c">%d open</b>' % st['iss']) if st['iss'] else '<span style="color:#94a3b8">none</span>'}

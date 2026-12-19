@@ -97,3 +97,13 @@ tr:hover td.hlc { background:#d1fae5 !important; }
 /* more specific than the navy header rule above (table.t th ...), so the green header shows in every table, like the one of the IP release tickets */
 html body table thead th.hlc { background:#0f766e !important; color:#fff !important; border:0 !important; box-shadow: inset 0 -3px 0 #f59e0b; }
 html body table.t thead tr.flt th.hlc { background:#99f6e4 !important; box-shadow:none; }
+
+/* ---- IP development groups (--ip_dev_sum) of Summary.html: navy / blue tone of the overview cards ---- */
+.group-card[data-ipdev] .group-card-header{border-left-color:var(--th-blue) !important}
+.group-card[data-ipdev] .gp-bar{height:14px !important}
+.group-card[data-ipdev] .gp-seg{background:linear-gradient(90deg,#3d7bea,#26b5cf) !important}
+.group-card[data-ipdev] .gp-txt{color:var(--th-ink);text-shadow:none;line-height:14px;font-size:.68rem}
+.group-card[data-ipdev] .group-pill{font-weight:700;box-shadow:none}
+.group-card[data-ipdev] .group-pill.is-zero{background:#e8eef9 !important;color:var(--th-mut) !important}
+.group-card[data-ipdev] .ticketSummaryTable td b{color:var(--th-navy)}
+.group-card[data-ipdev] .ticketSummaryTable td [style*="#be123c"]{color:var(--th-blue) !important}
