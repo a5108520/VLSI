@@ -1164,7 +1164,7 @@ fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-
             }
             const header = card.querySelector('.group-card-header');
             if (header && !header.querySelector('.gp')) {
-                const c = avg >= 100 ? '#22b07d' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#f5a524' : '#ef5b6b';
+                const c = avg >= 100 ? '#16256b' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#7cc4f5' : '#26b5cf';
                 const gp = document.createElement('div');
                 gp.className = 'gp';
                 gp.title = `average progress of the newest version of the ${ips} IPs (average of their check scores); ${n('qok')} qualified, ${n('rev')} in review, ${n('dev')} developing; ${n('iss')} open issue(s) in ${n('iss_ips')} IP(s)`;
@@ -1353,7 +1353,7 @@ fetch('/api/bom/meta',{headers:{'X-Requested-By':'dashboard'},credentials:'same-
                 const hdr = card.querySelector('.group-card-header');
                 if (hdr && !hdr.querySelector('.gp')) {
                     const avg = parseInt(table.getAttribute('data-avg'), 10) || 0, nsub = parseInt(table.getAttribute('data-avg-n'), 10) || 0;
-                    const col = avg >= 100 ? '#22b07d' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#f5a524' : '#ef5b6b';
+                    const col = avg >= 100 ? '#16256b' : avg >= 80 ? '#2f6fdc' : avg >= 50 ? '#7cc4f5' : '#26b5cf';
                     const g3 = document.createElement('div');
                     g3.className = 'gp';
                     g3.title = `average progress of its ${nsub} sub-group${nsub === 1 ? '' : 's'} (requirements whose tickets are all closed)`;

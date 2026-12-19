@@ -99,11 +99,21 @@ html body table thead th.hlc { background:#0f766e !important; color:#fff !import
 html body table.t thead tr.flt th.hlc { background:#99f6e4 !important; box-shadow:none; }
 
 /* ---- IP development groups (--ip_dev_sum) of Summary.html: navy / blue tone of the overview cards ---- */
-.group-card[data-ipdev] .group-card-header{border-left-color:var(--th-blue) !important}
-.group-card[data-ipdev] .gp-bar{height:14px !important}
-.group-card[data-ipdev] .gp-seg{background:linear-gradient(90deg,#3d7bea,#26b5cf) !important}
-.group-card[data-ipdev] .gp-txt{color:var(--th-ink);text-shadow:none;line-height:14px;font-size:.68rem}
-.group-card[data-ipdev] .group-pill{font-weight:700;box-shadow:none}
-.group-card[data-ipdev] .group-pill.is-zero{background:#e8eef9 !important;color:var(--th-mut) !important}
 .group-card[data-ipdev] .ticketSummaryTable td b{color:var(--th-navy)}
 .group-card[data-ipdev] .ticketSummaryTable td [style*="#be123c"]{color:var(--th-blue) !important}
+
+/* ---- group headers of Summary.html: one navy / blue / teal palette for every group, same sizes as before ----
+   closed = navy, open = light blue, overdue = teal, rejected = grey-blue dashed; the status stays readable by colour AND by the label of the pill */
+.gp-closed{background:#16256b !important}
+.gp-open{background:#7cc4f5 !important}
+.gp-overdue{background:#26b5cf !important}
+.group-pill.pill-open{background:#e6f4fd !important;color:#1d6fa5 !important;border-color:#b9defa !important}
+.group-pill.pill-closed{background:#e8ecfa !important;color:#16256b !important;border-color:#b8c3ec !important}
+.group-pill.pill-overdue{background:#dff7fb !important;color:#0e7490 !important;border-color:#8fdcea !important}
+.group-pill.pill-rejected{background:#eef0f6 !important;color:#475577 !important;border-color:#94a3c4 !important}
+.group-pill.pill-open.is-zero,.group-pill.pill-closed.is-zero,.group-pill.pill-overdue.is-zero,.group-pill.pill-rejected.is-zero{background:#f1f5f9 !important;color:#64748b !important;border-color:#e2e8f0 !important}
+.group-card-header.gh-done{border-left-color:#16256b}
+.group-card-header.gh-good{border-left-color:#2f6fdc}
+.group-card-header.gh-wip{border-left-color:#7cc4f5}
+.group-card-header.gh-late{border-left-color:#26b5cf}
+.group-card[data-ipdev] .group-card-header{border-left-color:var(--th-blue)}
