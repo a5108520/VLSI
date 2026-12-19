@@ -233,3 +233,22 @@ def test_rest_autoconnect_then_wrappers_validate(soc, tmp_path):
     assert r.status_code == 200, r.text
     plan = r.json()["plan"]
     assert plan["status"] == "VALIDATED", (plan["status"], plan.get("validation"), [p for p in plan["preconditions"] if not p["ok"]])
+
+
+def test_new_project_inherit_everything_vs_scratch(soc, tmp_path):
+    from socrtl.iostudio import vproject as P
+    from socrtl.services.export_service import load_context
+    root, _ = soc
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    model, graph = load_context(db, None, pf)
+    res = W.generate(model, spec())
+    scratch = P.write_project(model, graph, spec(), res, tmp_path / "scratch")
+    inh = P.write_project(model, graph, spec(), res, tmp_path / "inherit", inherit=True)
+    assert inh["validation"]["status"] == "ok", inh["validation"]
+    n_design = len([s for s in graph.sources if s.role != "header"])
+    assert len([f for f in inh["files"] if f.startswith("src/")]) == n_design      # the whole current design
+    assert len(inh["files"]) > len(scratch["files"])                                 # scratch: only what the draft uses
+    assert inh["top"] == scratch["top"] == "sys1_SYS"

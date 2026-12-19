@@ -436,6 +436,7 @@ class VsysWrapIn(BaseModel):
 class VsysProjectIn(BaseModel):
     spec: dict[str, Any] | None = None
     folder: str
+    inherit: bool = False   # False: start from scratch (only what the draft uses); True: the whole current design + the wrappers
     prefix: str | None = None
     validate: bool = True
 
@@ -2303,7 +2304,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         model, graph = export_ctx(None)
         try:
             res = W.generate(model, spec, b.prefix, None, True, catalog=ip_catalog())
-            return {**P.write_project(model, graph, spec, res, b.folder, b.validate)}
+            return {**P.write_project(model, graph, spec, res, b.folder, b.validate, b.inherit)}
         except (W.WrapError, V.VsysError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

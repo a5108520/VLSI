@@ -7,7 +7,7 @@ import { api } from "../api";
    that holds both ends of each connection, NET = the RTL net name - all proposed for review in IO Studio. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-type Node = { name: string; kind: string; copies: string[]; members: string[]; children: Node[] };
+type Node = { name: string; kind: string; copies: string[]; members: string[]; children: Node[]; ips?: any[]; clones?: any[]; opts?: Record<string, any> };
 type Spec = { name: string; description?: string; root: Node; rulesets?: any[] };
 const KINDS = ["none", "ordinary", "repeated", "multi", "layout", "custom"];   // as in IO Studio
 /* IO boundaries of a virtual system: the level holding an instance (its first hierarchy level), and layout / repeated /
@@ -27,7 +27,7 @@ const COLORS: Record<string, string> = { none: "#8a8f98", ordinary: "#2f7de1", r
 
 const blank = (name: string, members: string[]): Spec => ({ name, root: { name: "SYS", kind: "ordinary", copies: [], members, children: [] } });
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
-const norm = (n: any): Node => ({ name: n.name ?? "", kind: n.kind ?? "none", copies: n.copies ?? [], members: n.members ?? [], children: (n.children ?? []).map(norm) });
+const norm = (n: any): Node => ({ name: n.name ?? "", kind: n.kind ?? "none", copies: n.copies ?? [], members: n.members ?? [], children: (n.children ?? []).map(norm), ips: n.ips ?? [], clones: n.clones ?? [], opts: n.opts ?? {} });
 function all(n: Node, out: Node[] = []): Node[] { out.push(n); n.children.forEach((c) => all(c, out)); return out; }
 function find(n: Node, name: string): Node | null { if (n.name === name) return n; for (const c of n.children) { const f = find(c, name); if (f) return f; } return null; }
 /* levels are addressed by their position in the tree ("" = the root, "0.1" = 2nd child of the 1st child), never by name:
@@ -69,12 +69,12 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
     window.clearTimeout(timer.current);
     setResStale(true);
     timer.current = window.setTimeout(() => {
-      if (!all(spec.root).some((n) => n.members.length)) { setChk(null); setChkErr("place at least one instance"); return; }
+      if (!all(spec.root).some((n) => n.members.length || n.ips?.length || n.clones?.length)) { setChk(null); setChkErr("place at least one instance"); return; }
       api.vsysCheck(spec).then((x) => { setChk(x); setChkErr(null); }).catch((e) => { setChk(null); setChkErr(e.message); });
     }, 400);
     return () => window.clearTimeout(timer.current);
   }, [spec]);
-  const edit = (f: (s: Spec) => void) => setSpec((s) => { const n = clone(s); f(n); return n; });
+  const edit = (f: (s: Spec) => void) => setSpec((s) => { const n = clone(s); f(n); all(n.root).forEach((x) => { if (x.opts) for (const k of Object.keys(x.opts)) if (!x.members.includes(k)) delete x.opts[k]; }); return n; });
   const members = all(spec.root).flatMap((n) => n.members);
   const open = (name: string) => api.vsysGet(name).then((d) => { setSpec({ ...d, root: norm(d.root) }); setSavedAs(name); setTarget(""); setMsg(null); setErr(null); })
     .catch((e) => setErr(e.message));
@@ -91,7 +91,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
   const derive = async (dry: boolean, overwrite = false) => {
     if (!dry && !overwrite && !(await save())) return;            // Build IO keeps the virtual system: it is saved first
     setBusy(true); setErr(null);
-    api.vsysDerive(spec.name, spec, { dry_run: dry, overwrite, modules: chosen }).then((r) => {
+    return api.vsysDerive(spec.name, spec, { dry_run: dry, overwrite, modules: chosen }).then((r) => {
       setRes((old: any) => ({ ...r, dry, modules: [...r.modules, ...(old?.modules ?? []).filter((m: any) => !r.modules.some((x: any) => x.module === m.module))] }));
       setResStale(false);
       const kept = r.modules.filter((m: any) => m.status === "kept");
@@ -101,13 +101,58 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
   // real SystemVerilog wrappers, one module per virtual level: planned as a change set and validated by a recompile
   const wrap = () => {
     setWrBusy(true); setErr(null); setMsg(null);
-    api.vsysWrappers(spec.name, spec, { plan: true }).then((r) => setWr(r)).catch((e) => { setWr(null); setErr(e.message); }).finally(() => setWrBusy(false));
+    return api.vsysWrappers(spec.name, spec, { plan: true }).then((r) => setWr(r)).catch((e) => { setWr(null); setErr(e.message); }).finally(() => setWrBusy(false));
   };
   const applyWrap = () => {
     if (!wr?.plan?.plan_id) return;
     setWrBusy(true); setErr(null);
     api.apply(wr.plan.plan_id).then(() => { setMsg(`wrappers written to ${wr.directory}/ and listed in project.yaml: rebuild (Build & Check) to see them in the design`); setWr(null); })
       .catch((e) => setErr(e.message)).finally(() => setWrBusy(false));
+  };
+  // ---- IP / clone members, auto-connect, create
+  const [cat, setCat] = useState<any[]>([]);
+  const [instPaths, setInstPaths] = useState<string[]>([]);
+  useEffect(() => {
+    api.ipList().then((r) => setCat(r.ips)).catch(() => setCat([]));
+    api.ioInstances("").then((r) => setInstPaths(r.map((x) => x.path))).catch(() => setInstPaths([]));
+  }, []);
+  const hasAny = all(spec.root).some((x) => x.members.length || x.ips?.length || x.clones?.length);
+  const [auto, setAuto] = useState<any>(null);
+  const [autoPick, setAutoPick] = useState<Set<string>>(new Set());
+  const [autoBusy, setAutoBusy] = useState(false);
+  const runAuto = () => {
+    setAutoBusy(true); setErr(null);
+    api.vsysAutoconnect(spec.name, spec, {}).then((r) => {
+      setAuto(r); setAutoPick(new Set(r.decisions.filter((d: any) => d.status === "proposed" && d.confidence >= 0.8).map((d: any) => d.id)));
+    }).catch((e) => { setAuto(null); setErr(e.message); }).finally(() => setAutoBusy(false));
+  };
+  const acceptAuto = () => {
+    setAutoBusy(true); setErr(null);
+    api.vsysAutoconnect(spec.name, spec, { accept: [...autoPick] }).then((r) => {
+      setSpec({ ...r.spec, root: norm(r.spec.root) }); setAuto(null);
+      setMsg(`${autoPick.size} decision(s) written into the draft (their members are now "connect now")`);
+    }).catch((e) => setErr(e.message)).finally(() => setAutoBusy(false));
+  };
+  const [mkIo, setMkIo] = useState(true);
+  const [mkRtl, setMkRtl] = useState(true);
+  const [ioOk, setIoOk] = useState(false);
+  const [newProj, setNewProj] = useState(false);
+  const [projFolder, setProjFolder] = useState("");
+  const [projStart, setProjStart] = useState<"scratch" | "inherit">("scratch");
+  const [projRes, setProjRes] = useState<any>(null);
+  const [crMsg, setCrMsg] = useState<string | null>(null);
+  const [crBusy, setCrBusy] = useState(false);
+  const rtlBlocked = mkRtl && mkIo && chosen.length > 0 && !ioOk;
+  const create = async () => {
+    setErr(null); setCrMsg(null); setProjRes(null); setCrBusy(true);
+    const ran: string[] = [];
+    try {
+      if (!(await save())) return;
+      if (mkIo && chosen.length) { await derive(false); ran.push("IO states"); }
+      if (mkRtl) { await wrap(); ran.push("RTL wrappers (a validated change set: check it above, then Add to the project)"); }
+      if (newProj) { const r = await api.vsysProject(spec.name, spec, { folder: projFolder.trim(), inherit: projStart === "inherit" }); setProjRes(r); ran.push(`new project ${r.folder}`); }
+      setCrMsg(ran.length ? `Ran: ${ran.join("; ")}. Errors, if any, are shown at the top.` : "Nothing to make: tick something.");
+    } catch (e: any) { setErr(e.message); } finally { setCrBusy(false); }
   };
   const modOf = (p: string) => mods[p] ?? chk?.modules?.find((g: any) => g.instances.includes(p))?.module ?? "";
   const conns: any[] = chk?.connections ?? [];
@@ -136,6 +181,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
       {savedAs && <button className="danger small" onClick={() => { if (window.confirm(`Delete virtual system ${savedAs}?`)) api.vsysDelete(savedAs).then(() => { setSavedAs(null); loadList(); }); }}>Delete</button>}
       {msg && <span className="small ok" data-testid="vsys-msg">{msg}</span>}
     </div>
+    <datalist id="vs-inst-paths">{instPaths.map((p) => <option key={p} value={p} />)}</datalist>
     {err && <div className="xnote bad" data-testid="vsys-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
     <div className="vsys-body">
       <section className="xp vsys-pick"><h3>Instances <small>add to the level <b>{(nodeAt(spec.root, pathOf(target)) ?? spec.root).name}</b> (click a level to choose)</small></h3>
@@ -143,7 +189,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
       </section>
       <section className="xp vsys-tree"><h3>Virtual hierarchy <small>levels and the instances inside. <b>IO boundary</b> (solid): the level holding an instance,
         and every layout / repeated level; the others are hierarchy only (dashed)</small></h3>
-        <NodeEd n={spec.root} path={[]} target={target} setTarget={setTarget} edit={edit} root={spec.root} modOf={modOf} hl={hl} setHl={setHl} hlPeers={hlPeers} chains={chk?.chains} />
+        <NodeEd n={spec.root} path={[]} target={target} setTarget={setTarget} edit={edit} root={spec.root} modOf={modOf} hl={hl} setHl={setHl} hlPeers={hlPeers} chains={chk?.chains} cat={cat} />
       </section>
       <section className="xp vsys-check"><h3>Check <small>chains, modules, connections kept (from the real design)</small></h3>
         {chkErr && <div className="xnote warn small" data-testid="vsys-check-error">{chkErr}</div>}
@@ -165,7 +211,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
             onClick={() => derive(false)}>Build IO ({chosen.length} module{chosen.length === 1 ? "" : "s"})</button></div>
         {busy && <div className="small muted">tracing the connections, building the .io states…</div>}
         <div className="dlg-actions">
-          <button data-testid="vsys-wrappers" disabled={wrBusy || !!chkErr || !members.length}
+          <button data-testid="vsys-wrappers" disabled={wrBusy || !!chkErr || !hasAny}
             title="Write one real .sv module per virtual level (each instantiates its instances and child levels, connections from the real design) as a validated change set"
             onClick={wrap}>Generate SV wrappers…</button></div>
         {wrBusy && <div className="small muted">generating the wrappers and validating them with a recompile…</div>}
@@ -188,11 +234,41 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
         {res && resStale && <div className="small muted" data-testid="vsys-res-stale">The tree changed since this build: build again to update.</div>}
         {res?.dry && <div className="small muted">Preview: nothing written. <b>Build IO</b> writes the working states; review and export them in IO Studio.</div>}
       </section>
+      <section className="xp vsys-create" data-testid="vsys-create"><h3>Create <small>IO, RTL wrappers and, optionally, a new project (your design is not changed)</small></h3>
+        <div className="dlg-actions"><button data-testid="vsys-auto" disabled={autoBusy || !!chkErr || !hasAny} onClick={runAuto}
+          title="Proposes decisions (a clock / reset / DFT / IRQ domain, output-to-input pairs, inputs for the new top) for the IPs and clones; nothing changes until you accept">Auto-connect IPs / clones?</button></div>
+        {autoBusy && <div className="small muted">working?</div>}
+        {auto && <div className="small" data-testid="vsys-auto-result">
+          <div>{auto.summary.decisions} decision(s): {auto.summary.high_confidence} high confidence (ticked), {auto.summary.needs_review} to review, {auto.summary.ambiguous} ambiguous (never automatic); {auto.summary.unresolved_outputs} output(s) stay open</div>
+          <table className="xtable small"><thead><tr><th></th><th>kind</th><th>net</th><th>members</th><th>conf.</th><th>why</th></tr></thead>
+            <tbody>{auto.decisions.map((d: any) => <tr key={d.id} className={d.status === "ambiguous" ? "bad" : ""}>
+              <td><input type="checkbox" data-testid={`vsys-auto-${d.id}`} disabled={d.status !== "proposed"} checked={autoPick.has(d.id)}
+                onChange={(e) => setAutoPick((p) => { const q = new Set(p); if (e.target.checked) q.add(d.id); else q.delete(d.id); return q; })} /></td>
+              <td>{d.kind}</td><td><code>{d.net ?? "-"}</code></td><td>{d.members.map((x: any) => `${x.member}.${x.port}`).join(", ")}</td><td>{Math.round(d.confidence * 100)}%</td><td>{d.reason}</td></tr>)}</tbody></table>
+          <div className="dlg-actions"><button className="primary" data-testid="vsys-auto-accept" disabled={autoBusy || !autoPick.size} onClick={acceptAuto}>Write {autoPick.size} ticked decision(s) into the draft</button>
+            <button onClick={() => setAuto(null)}>Discard</button></div></div>}
+        <label className="chk"><input type="checkbox" data-testid="vsys-mk-io" checked={mkIo} onChange={(e) => setMkIo(e.target.checked)} /> IO states (one IO Studio working state per module)</label>
+        <label className="chk"><input type="checkbox" data-testid="vsys-mk-rtl" checked={mkRtl} onChange={(e) => setMkRtl(e.target.checked)} /> RTL wrappers (a validated change set: your project changes only when you apply it)</label>
+        {mkRtl && mkIo && chosen.length > 0 && <label className="chk" style={{ marginLeft: 22 }}><input type="checkbox" data-testid="vsys-io-ok" checked={ioOk} onChange={(e) => setIoOk(e.target.checked)} /> I reviewed the IO in IO Studio: the RTL wrappers may be made</label>}
+        <label className="chk"><input type="checkbox" data-testid="vsys-mk-proj" checked={newProj} onChange={(e) => setNewProj(e.target.checked)} /> Also write a NEW project (project.yaml, RTL, IP files, filelist; never overwrites a project.yaml)</label>
+        {newProj && <>
+          <div className="xrow"><label>Folder</label><input data-testid="vsys-proj-folder" style={{ flex: 1 }} value={projFolder} placeholder="a new folder on this machine, e.g. /proj/new_top" onChange={(e) => setProjFolder(e.target.value)} /></div>
+          <div className="xrow"><label>Start from</label><select data-testid="vsys-proj-start" value={projStart} onChange={(e) => setProjStart(e.target.value as "scratch" | "inherit")}>
+            <option value="scratch">scratch: only the wrappers, the IPs and the design files they use</option>
+            <option value="inherit">inherit everything: the whole current design (as it is now, with its applied changes) + the new wrappers</option></select></div></>}
+        <div className="dlg-actions"><button className="primary" data-testid="vsys-create-go" disabled={crBusy || busy || wrBusy || !!chkErr || !hasAny || (!mkIo && !mkRtl && !newProj) || rtlBlocked || (newProj && !projFolder.trim())} onClick={create}>Create</button>
+          {rtlBlocked && <span className="muted small" data-testid="vsys-rtl-why"> RTL: review the IO first (or untick IO states)</span>}</div>
+        {crBusy && <div className="small muted">working?</div>}
+        {crMsg && <div className="xnote ok small" data-testid="vsys-create-msg">{crMsg}</div>}
+        {projRes && <div className="small" data-testid="vsys-proj-result"><div>New project <code>{projRes.project}</code>: top <code>{projRes.top}</code>, {projRes.files.length} source file(s), filelist <code>{projRes.filelist}</code></div>
+          <div className={projRes.validation?.status === "ok" ? "ok" : "bad"}>It builds: {projRes.validation?.status ?? "not checked"}{(projRes.validation?.errors ?? []).map((x: string, i: number) => <div key={i} className="bad">{x}</div>)}</div>
+          {(projRes.warnings ?? []).map((w: string, i: number) => <div key={i} className="muted">warning: {w}</div>)}</div>}
+      </section>
     </div>
   </div>;
 }
 
-function NodeEd({ n, path, target, setTarget, edit, root, modOf, hl, setHl, hlPeers, chains }: { n: Node; path: number[]; target: string; setTarget: (s: string) => void;
+function NodeEd({ n, path, target, setTarget, edit, root, modOf, hl, setHl, hlPeers, chains, cat }: { cat?: any[]; n: Node; path: number[]; target: string; setTarget: (s: string) => void;
   edit: (f: (s: Spec) => void) => void; root: Node; modOf: (p: string) => string; hl: string | null; setHl: (p: string | null) => void; hlPeers: Set<string>; chains?: Record<string, string[]> }) {
   const depth = path.length, me = keyOf(path);
   const levels = allPaths(root);
@@ -221,10 +297,12 @@ function NodeEd({ n, path, target, setTarget, edit, root, modOf, hl, setHl, hlPe
       <select value={me} title="Move to another level" data-testid={`vsys-move-${m}`} onChange={(e) => { const to = pathOf(e.target.value);
         edit((s) => { at(s).members = at(s).members.filter((x) => x !== m); nodeAt(s.root, to)!.members.push(m); }); }}>
         {levels.map((x) => <option key={x.key} value={x.key}>{x.key === me ? `in ${x.node.name}` : `→ ${x.node.name}`}</option>)}</select>
+      <MemberOpts m={m} n={n} at={at} edit={edit} />
       <button className="small" title="Remove from the system" onClick={() => edit((s) => { at(s).members = at(s).members.filter((x) => x !== m); })}>✕</button>
     </div>)}
+    <Extras n={n} at={at} edit={edit} cat={cat ?? []} />
     <div className="vsys-children">{n.children.map((c, i) => <NodeEd key={i} n={c} path={[...path, i]} target={target} setTarget={setTarget} edit={edit} root={root}
-      modOf={modOf} hl={hl} setHl={setHl} hlPeers={hlPeers} chains={chains} />)}</div>
+      modOf={modOf} hl={hl} setHl={setHl} hlPeers={hlPeers} chains={chains} cat={cat} />)}</div>
   </div>;
 }
 
@@ -260,4 +338,65 @@ function Picker({ taken, onAdd }: { taken: string[]; onAdd: (p: string, module: 
       <button className="small" data-testid={`vsys-add-${r.path}`} disabled={taken.includes(r.path)} onClick={() => onAdd(r.path, r.module)}>+</button>
       <code title={r.path}>{r.path}</code> <span className="muted">{r.module}</span></div>)}</div>
   </>;
+}
+
+
+function KV({ value, onChange, placeholder, testid, title }: { value: Record<string, string>; onChange: (v: Record<string, string>) => void; placeholder: string; testid?: string; title?: string }) {
+  const ser = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `${k}=${v}`).join(", ");
+  const parse = (t: string) => { const o: Record<string, string> = {}; t.split(/[,;\n]+/).forEach((p) => { const i = p.indexOf("="); if (i > 0 && p.slice(i + 1).trim()) o[p.slice(0, i).trim()] = p.slice(i + 1).trim(); }); return o; };
+  const [text, setText] = useState(ser(value));
+  useEffect(() => { if (ser(parse(text)) !== ser(value)) setText(ser(value)); }, [ser(value)]);   // changed elsewhere
+  return <input data-testid={testid} title={title} placeholder={placeholder} style={{ width: 190 }} value={text}
+    onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)); }} />;
+}
+
+/* how a real member of a level is taken over: its connections as in the design, or left open (connect later);
+   its parameters as in the design or the module's defaults */
+function MemberOpts({ m, n, at, edit }: { m: string; n: Node; at: (s: Spec) => Node; edit: (f: (s: Spec) => void) => void }) {
+  const o = n.opts?.[m] ?? {};
+  const set = (k: "connect" | "params", v: string) => edit((s) => { const nd = at(s); nd.opts = nd.opts ?? {}; const cur = (nd.opts[m] ??= { connect: "inherit", params: "inherit", set: {} }); cur[k] = v; });
+  return <>
+    <select data-testid={`vsys-conn-${m}`} value={o.connect ?? "inherit"} title="its connections in the wrapper" onChange={(e) => set("connect", e.target.value)}>
+      <option value="inherit">connect: as in the design</option><option value="later">connect: later (left open)</option></select>
+    <select data-testid={`vsys-par-${m}`} value={o.params ?? "inherit"} title="its parameters in the wrapper" onChange={(e) => set("params", e.target.value)}>
+      <option value="inherit">params: as in the design</option><option value="default">params: module defaults</option></select>
+  </>;
+}
+
+/* catalog IPs and clones of design instances placed in a level; connections and parameters now or later */
+function Extras({ n, at, edit, cat }: { n: Node; at: (s: Spec) => Node; edit: (f: (s: Spec) => void) => void; cat: any[] }) {
+  const names = Array.from(new Set(cat.map((c: any) => c.name as string)));
+  const vers = (nm: string) => cat.filter((c: any) => c.name === nm).map((c: any) => c.version as string);
+  const add = (kind: "ips" | "clones") => edit((s) => {
+    const taken = new Set(all(s.root).flatMap((x) => [...(x.ips ?? []), ...(x.clones ?? [])].map((y: any) => y.name)));
+    const base = kind === "ips" ? "u_ip" : "u_clone";
+    let i = 1; while (taken.has(`${base}${i}`)) i++;
+    const nd = at(s); const nm = `${base}${i}`;
+    (nd[kind] ??= []).push(kind === "ips" ? { name: nm, ip: names[0] ?? "", version: "", connect: "later", params: {}, connections: {} }
+      : { name: nm, of: "", params_mode: "inherit", connect: "later", params: {}, connections: {} });
+  });
+  const upd = (kind: "ips" | "clones", i: number, f: (x: any) => void) => edit((s) => { f(at(s)[kind]![i]); });
+  const del = (kind: "ips" | "clones", i: number) => edit((s) => { at(s)[kind]!.splice(i, 1); });
+  const row = (kind: "ips" | "clones", x: any, i: number) => <div key={`${kind}${i}`} className="vsys-member small" data-testid={`vsys-${kind}-${x.name}`}>
+    <b>{kind === "ips" ? "IP" : "clone of"}</b>
+    {kind === "ips" ? <>
+      <select data-testid={`vsys-ip-${x.name}`} value={x.ip} onChange={(e) => upd(kind, i, (y) => { y.ip = e.target.value; y.version = ""; })}>
+        {!names.includes(x.ip) && <option value={x.ip}>{x.ip || "(pick an IP)"}</option>}{names.map((nm) => <option key={nm}>{nm}</option>)}</select>
+      <select value={x.version ?? ""} title="version (empty = the newest)" onChange={(e) => upd(kind, i, (y) => { y.version = e.target.value; })}>
+        <option value="">latest</option>{vers(x.ip).map((v) => <option key={v}>{v}</option>)}</select></> : <>
+      <input data-testid={`vsys-of-${x.name}`} list="vs-inst-paths" style={{ width: 230 }} value={x.of} placeholder="instance path in the design" onChange={(e) => upd(kind, i, (y) => { y.of = e.target.value; })} />
+      <select value={x.params_mode ?? "inherit"} title="parameters of the clone" onChange={(e) => upd(kind, i, (y) => { y.params_mode = e.target.value; })}>
+        <option value="inherit">params: copy the original's</option><option value="default">params: module defaults</option></select></>}
+    <input data-testid={`vsys-xname-${x.name}`} style={{ width: 110 }} value={x.name} title="instance name in the wrapper" onChange={(e) => upd(kind, i, (y) => { y.name = e.target.value; })} />
+    <select data-testid={`vsys-xconn-${x.name}`} value={x.connect} title="connections: set now, or later (left open)" onChange={(e) => upd(kind, i, (y) => { y.connect = e.target.value; })}>
+      <option value="later">connect: later (open)</option><option value="now">connect: now</option></select>
+    <KV value={x.params ?? {}} placeholder="param=value, ..." title="parameter overrides" onChange={(v) => upd(kind, i, (y) => { y.params = v; })} />
+    {x.connect === "now" && <KV value={x.connections ?? {}} placeholder="port=net, ..." title="port = net name or constant (Auto-connect fills this)" onChange={(v) => upd(kind, i, (y) => { y.connections = v; })} />}
+    <button className="small" title="Remove" onClick={() => del(kind, i)}>?</button>
+  </div>;
+  return <div className="vsys-extras">
+    {(n.ips ?? []).map((x, i) => row("ips", x, i))}{(n.clones ?? []).map((x, i) => row("clones", x, i))}
+    <div className="xrow small"><button className="small" data-testid={`vsys-addip-${n.name}`} disabled={!cat.length} title={cat.length ? "Add an IP of the catalog to this level" : "no IP catalog (ip.catalogs in project.yaml)"} onClick={() => add("ips")}>+ IP</button>
+      <button className="small" data-testid={`vsys-addclone-${n.name}`} title="Add a copy of a design instance (its module and parameters)" onClick={() => add("clones")}>+ clone</button></div>
+  </div>;
 }

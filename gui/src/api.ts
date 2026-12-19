@@ -341,6 +341,10 @@ export const api = {
   vsysDerive: (name: string, spec: any, b: { overwrite?: boolean; dry_run?: boolean; modules?: string[] }) => post<any>(`io/vsys/${encodeURIComponent(name || "_")}/derive`, { spec, ...b }),
   vsysWrappers: (name: string, spec: any, b: { plan?: boolean; prefix?: string | null; directory?: string | null; expose_outputs?: boolean }) =>
     post<any>(`io/vsys/${encodeURIComponent(name || "_")}/wrappers`, { spec, run: outputRun.get(), ...b }),
+  vsysAutoconnect: (name: string, spec: any, b: { accept?: string[]; min_confidence?: number }) =>
+    post<any>(`io/vsys/${encodeURIComponent(name || "_")}/autoconnect`, { spec, ...b }),
+  vsysProject: (name: string, spec: any, b: { folder: string; prefix?: string | null; validate?: boolean; inherit?: boolean }) =>
+    post<any>(`io/vsys/${encodeURIComponent(name || "_")}/project`, { spec, ...b }),
   ioRecipes: () => get<{ dir: string; recipes: any[] }>("io/recipes"),
   ioRecipe: (name: string) => get<import("./components/Recipes").IoRecipeDetail>(`io/recipes/${encodeURIComponent(name)}`),
   ioDeleteRecipe: async (name: string) => {

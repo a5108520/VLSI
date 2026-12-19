@@ -24,7 +24,7 @@ def _rel(p: Path, root: Path) -> str:
         return "ext/" + p.name
 
 
-def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder: Any, validate: bool = True) -> dict[str, Any]:
+def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder: Any, validate: bool = True, inherit: bool = False) -> dict[str, Any]:
     """Write the new project into ``folder``; ``res`` is the result of vwrap.generate for the same spec."""
     from socrtl.services.export_service import ClosureMode, resolve_closure, select_instances
 
@@ -40,13 +40,19 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
     warnings: list[str] = list(res.get("warnings", []))
     copied: list[tuple[str, str, str]] = []                 # (relative path in the new project, language, role)
     incdirs: list[str] = []
-    if real:
-        sel = select_instances(model, "vsys", paths=real)
-        clo = resolve_closure(model, graph, sel, ClosureMode.COMPILATION)
-        for u in clo.unresolved:
-            warnings.append(f"not found, not copied: {getattr(u, 'name', u)}")
-        srcs = sorted({c.source_id: by[c.source_id] for c in clo.sources if c.source_id in by}.values(), key=lambda x: x.order_index)
-        hdrs = sorted({c.source_id: by[c.source_id] for c in clo.headers if c.source_id in by}.values(), key=lambda x: x.order_index)
+    if real or inherit:
+        if inherit:     # start from the whole current design (its files as they are now, applied changes included)
+            srcs = sorted((x for x in graph.sources if x.role != "header"), key=lambda x: x.order_index)
+            hdrs = sorted((x for x in graph.sources if x.role == "header"), key=lambda x: x.order_index)
+            if any(getattr(x, "library", "work") not in ("work", None) for x in srcs):
+                warnings.append("some sources use a library other than work: the new project.yaml lists them in work")
+        else:
+            sel = select_instances(model, "vsys", paths=real)
+            clo = resolve_closure(model, graph, sel, ClosureMode.COMPILATION)
+            for u in clo.unresolved:
+                warnings.append(f"not found, not copied: {getattr(u, 'name', u)}")
+            srcs = sorted({c.source_id: by[c.source_id] for c in clo.sources if c.source_id in by}.values(), key=lambda x: x.order_index)
+            hdrs = sorted({c.source_id: by[c.source_id] for c in clo.headers if c.source_id in by}.values(), key=lambda x: x.order_index)
         for b_ in [*srcs, *hdrs]:
             rel = "src/" + _rel(Path(b_.path.resolved), root)
             tgt = dest / rel

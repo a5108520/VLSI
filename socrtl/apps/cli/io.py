@@ -608,6 +608,7 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
              dry_run: Annotated[bool, typer.Option("--dry-run", help="With --derive: only show what it would give.")] = False,
              overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace existing files / working states.")] = False,
              module: Annotated[list[str] | None, typer.Option("--module", help="With --derive: only this module (repeatable).")] = None,
+             inherit_all: Annotated[bool, typer.Option("--inherit-all", help="With --new-project: start from the WHOLE current design (default: from scratch, only what the draft uses).")] = False,
              new_project: Annotated[Path | None, typer.Option("--new-project", help="With --wrappers: ALSO write a NEW project (wrappers + the real modules + IP files + filelist + project.yaml) into this folder; never overwrites a project.yaml.")] = None,
              wrappers: Annotated[bool, typer.Option("--wrappers", help="Generate real .sv wrapper modules (one per virtual level) as a validated change set; with --dry-run only print them.")] = False,
              prefix: Annotated[str | None, typer.Option("--prefix", help="With --wrappers: module name prefix (default <system>_).")] = None,
@@ -654,7 +655,7 @@ def vsys_cmd(name: Annotated[str | None, typer.Argument(help="A virtual system (
 
             m2, g2 = load_context(resolve_db(db), None, pf)
             try:
-                r2 = P.write_project(m2, g2, spec, res, new_project, validate=not dry_run)
+                r2 = P.write_project(m2, g2, spec, res, new_project, validate=not dry_run, inherit=inherit_all)
             except W.WrapError as exc:
                 raise _fail(str(exc)) from exc
             typer.echo(f"new project: {r2['project']} (top {r2['top']}, {len(r2['files'])} source file(s)); "
