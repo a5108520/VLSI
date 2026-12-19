@@ -215,6 +215,25 @@
           "default": null,
           "title": "Language"
         },
+        "languages": {
+          "additionalProperties": {
+            "enum": [
+              "systemverilog",
+              "verilog",
+              "vhdl"
+            ],
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "object"
+        },
+        "libraries": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Libraries",
+          "type": "object"
+        },
         "library": {
           "anyOf": [
             {

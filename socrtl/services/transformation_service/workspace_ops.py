@@ -84,15 +84,19 @@ def plan_add_sources(ctx: PlanContext, op: AddSources) -> None:
     for r in rels:
         ctx.check("source-exists", f"{r} exists (or is created by this plan)", ctx.exists(r), f"{r} not found in the project tree")
         ctx.check("source-new", f"{r} is not a source yet", r not in compiled and r not in listed, f"{r} is already part of the build")
-    by_lang: dict[str, list[str]] = {}
+    lang_map = {norm_rel(k): v for k, v in op.languages.items()}
+    lib_map = {norm_rel(k): v for k, v in op.libraries.items()}
+    extra = sorted((set(lang_map) | set(lib_map)) - set(rels))
+    ctx.check("map-files", "languages / libraries name only files of this operation", not extra, f"not in files: {', '.join(extra)}")
+    by_lang: dict[tuple[str, str | None], list[str]] = {}
     for r in rels:
-        by_lang.setdefault(language_of(r, op.language), []).append(r)
+        by_lang.setdefault((lang_map.get(r) or language_of(r, op.language), lib_map.get(r, op.library)), []).append(r)
     root, mrel = _manifest(ctx)
     old = ctx.read(mrel).decode("utf-8")
     new = old
     try:
-        for lang, files in by_lang.items():
-            a, b, t = add_files_edit(new, files, lang, op.library)
+        for (lang, lib), files in by_lang.items():
+            a, b, t = add_files_edit(new, files, lang, lib)
             new = new[:a] + t + new[b:]
     except ProjectFileError as exc:
         raise Reject(f"project.yaml cannot take the new source(s) safely: {exc}") from None

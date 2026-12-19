@@ -281,6 +281,8 @@ class AddSources(_Op):
     files: list[str]
     language: Literal["systemverilog", "verilog", "vhdl"] | None = None
     library: str | None = Field(default=None, pattern=IDENT)
+    languages: dict[str, Literal["systemverilog", "verilog", "vhdl"]] = Field(default_factory=dict)  # file -> language, where it differs
+    libraries: dict[str, str] = Field(default_factory=dict)  # file -> library, where it differs from ``library``
 
 
 class RemoveSources(_Op):

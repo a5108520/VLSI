@@ -71,7 +71,7 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
     units = list(fl.compilation_units)
     for f in res.get("ip_files", []):
         if f["source"]:
-            units.append(CompilationUnit(unit_id=f"cu:gen:{f['path']}", order=len(units), source_id=f"gen:{f['path']}", language="systemverilog",
+            units.append(CompilationUnit(unit_id=f"cu:gen:{f['path']}", order=len(units), source_id=f"gen:{f['path']}", language=f.get("language", "systemverilog"), library=f.get("library", "work"),
                                          inclusion_reason=InclusionReason.GENERATED_WRAPPER, path=f["path"], generated=True))
     wrap_paths = ["rtl/" + Path(f["path"]).name for f in res["files"]]
     for p in wrap_paths:
@@ -93,6 +93,9 @@ def write_project(model: Any, graph: Any, spec: Any, res: dict[str, Any], folder
     ytext = ("# New project made by SoC Builder (Virtual Design Studio '" + s["name"] + "'); the source design is unchanged.\n"
              + yaml.safe_dump(doc, sort_keys=False, width=120))
     ftext = contents["filelists/export.f"]
+    for d_ in build.get("include_dirs", []):      # the IP's dirs are project-relative: the filelist sits one level down
+        ftext = ftext.replace(f"+incdir+{d_}\n", f"+incdir+../{d_}\n")
+
 
     # nothing is written before every target is known to be free
     targets = [i.output_path for i in items] + [f["path"] for f in res.get("ip_files", [])] + wrap_paths + ["project.yaml", "filelists/new.f"]

@@ -60,6 +60,9 @@ def _width(w: Any, params: dict[str, str], where: str) -> int:
         raise WrapError(f"{where}: the width '{t}' cannot be evaluated") from None
 
 
+_LANG = {".sv": "systemverilog", ".v": "systemverilog", ".vhd": "vhdl", ".vhdl": "vhdl"}   # file extension -> language of an IP file
+
+
 def _read(p: Path, where: str) -> str:
     try:
         return p.read_text(encoding="utf-8")
@@ -111,12 +114,12 @@ def _resolve_extras(model: Any, nodes: dict[str, Any], by_path: dict[str, Any], 
                 warnings.append(f"{where}: its include dirs / defines are NOT added to project.yaml: check them")
             base = f"ip/{m.ip.name}/{m.ip.version}"
             for rel in m.files:
-                if rel.lower().endswith((".vhd", ".vhdl")):
-                    raise WrapError(f"{where}: VHDL files cannot be added by wrappers")
                 src = Path(lm.root) / rel
                 if not src.is_file():
                     raise WrapError(f"{where}: file {rel} not found in the catalog")
-                files.append({"path": f"{base}/{rel}", "text": _read(src, where), "source": rel.lower().endswith((".sv", ".v"))})
+                lang = _LANG.get(Path(rel).suffix.lower())       # None: not a source (a header listed with the files)
+                files.append({"path": f"{base}/{rel}", "text": _read(src, where), "source": lang is not None,
+                              "language": lang or "systemverilog", "library": (m.ip.library or "work") if lang == "vhdl" else "work"})
             for d in m.include_dirs:        # the files of an include dir travel with the IP; project.yaml gets the new place
                 dd = Path(lm.root) / d
                 if not dd.is_dir():
@@ -451,5 +454,12 @@ def operations(res: dict[str, Any]) -> list[dict[str, Any]]:
     allf = [*res.get("ip_files", []), *res["files"]]      # IP files first: compile order
     ops: list[dict[str, Any]] = [{"operation": "create_file", "file": f["path"], "text": f["text"]} for f in allf]
     srcs = [f["path"] for f in allf if f.get("source", True)]
-    ops.append({"operation": "add_sources", "files": srcs, "language": "systemverilog"})
+    op: dict[str, Any] = {"operation": "add_sources", "files": srcs, "language": "systemverilog"}
+    langs = {f["path"]: f["language"] for f in allf if f.get("source", True) and f.get("language", "systemverilog") != "systemverilog"}
+    libs = {f["path"]: f["library"] for f in allf if f.get("source", True) and f.get("library", "work") != "work"}
+    if langs:
+        op["languages"] = langs        # VHDL IP files: listed as VHDL, in the library of their IP
+    if libs:
+        op["libraries"] = libs
+    ops.append(op)
     return ops

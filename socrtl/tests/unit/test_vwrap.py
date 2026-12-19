@@ -252,3 +252,82 @@ def test_new_project_inherit_everything_vs_scratch(soc, tmp_path):
     assert len(inh["design_files"]) == n_design      # the whole current design, original layout
     assert len(inh["files"]) > len(scratch["files"])                                 # scratch: only what the draft uses
     assert inh["top"] == scratch["top"] == "sys1_SYS"
+
+
+def _mk_ip(cat, name, files, ip_extra="", library="work"):
+    """A catalog IP `name` (module <name>_top, ports clk / q) with the given {relative path: text} files."""
+    d = cat / name / "1.0.0"
+    for rel, txt in files.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(txt, encoding="utf-8")
+    fl = [r for r in files if r.endswith((".sv", ".v", ".vhd", ".vhdl"))]
+    (d / "ip.yaml").write_text(
+        f'schema_version: "1.0"\nip: {{name: {name}, version: 1.0.0, library: {library}}}\nmodule: {name}_top\nfiles: {fl}\n'
+        "ports:\n  - {name: clk, direction: input}\n  - {name: q, direction: output}\n" + ip_extra, encoding="utf-8")
+
+
+def _ip_spec(*names):
+    s = spec()
+    s["root"]["ips"] = [{"ip": n, "name": f"u_{n}"} for n in names]
+    return s
+
+
+def test_ip_include_dirs_and_defines_reach_the_new_project(soc, tmp_path):
+    from socrtl.iostudio import vproject as P
+    from socrtl.services.export_service import load_context
+    from socrtl.services.ip_service import IPCatalog
+    root, _ = soc
+    cat = tmp_path / "cat"
+    # without the include dir the header is not found; without the define the #else branch uses an undefined macro
+    _mk_ip(cat, "myip", {
+        "rtl/myip_top.sv": '`include "myip_defs.svh"\nmodule myip_top (input logic clk, output logic q);\n`ifdef MYIP_FAST\n'
+                           "  assign q = clk & `MYIP_VAL;\n`else\n  assign q = `MYIP_NOT_DEFINED;\n`endif\nendmodule\n",
+        "inc/myip_defs.svh": "`define MYIP_VAL 1'b1\n"},
+        ip_extra="include_dirs: [inc]\ndefines: {MYIP_FAST: '1'}\n")
+    pf = root / "project.yaml"
+    db = tmp_path / "d.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(pf))
+    model, graph = load_context(db, None, pf)
+    res = W.generate(model, _ip_spec("myip"), catalog=IPCatalog.scan([cat]))
+    assert res["ip_build"] == {"include_dirs": ["ip/myip/1.0.0/inc"], "defines": {"MYIP_FAST": "1"}}
+    assert any(f["path"] == "ip/myip/1.0.0/inc/myip_defs.svh" and not f["source"] for f in res["ip_files"])   # the header travels, unlisted
+    new = tmp_path / "np"
+    out = P.write_project(model, graph, _ip_spec("myip"), res, new)
+    assert out["validation"]["status"] == "ok", out["validation"]
+    assert out["include_dirs"] == ["ip/myip/1.0.0/inc"] and out["defines"] == {"MYIP_FAST": "1"}
+    assert (new / "ip/myip/1.0.0/inc/myip_defs.svh").is_file()
+    assert "+incdir+../ip/myip/1.0.0/inc" in (new / "filelists" / "new.f").read_text() and "+define+MYIP_FAST=1" in (new / "filelists" / "new.f").read_text()
+    # the run folder's rtl.f carries them too
+    run = W.write_run(res, tmp_path / "run")
+    rtlf = (tmp_path / "run" / "rtl.f").read_text()
+    assert run and "+incdir+ip/myip/1.0.0/inc" in rtlf and "+define+MYIP_FAST=1" in rtlf
+
+
+def test_two_ips_with_the_same_define_and_another_value_are_refused(soc, tmp_path):
+    from socrtl.services.ip_service import IPCatalog
+    _, m = soc
+    cat = tmp_path / "cat"
+    for n, v in (("ipa", "1"), ("ipb", "2")):
+        _mk_ip(cat, n, {f"rtl/{n}_top.sv": f"module {n}_top (input logic clk, output logic q);\n assign q = clk;\nendmodule\n"},
+               ip_extra=f"defines: {{SHARED_MODE: '{v}'}}\n")
+    with pytest.raises(W.WrapError, match="SHARED_MODE.*conflicts"):
+        W.generate(m, _ip_spec("ipa", "ipb"), catalog=IPCatalog.scan([cat]))
+
+
+def test_a_vhdl_ip_file_is_listed_as_vhdl_in_its_library(soc, tmp_path):
+    from pydantic import TypeAdapter
+
+    from socrtl.services.ip_service import IPCatalog
+    from socrtl.services.transformation_service.models import Operation
+    _, m = soc
+    cat = tmp_path / "cat"
+    _mk_ip(cat, "vip", {"rtl/vip.vhd": "entity vip_top is port (clk : in bit; q : out bit); end entity;\n"
+                                      "architecture a of vip_top is begin q <= clk; end architecture;\n"}, library="vlib")
+    r = W.generate(m, _ip_spec("vip"), catalog=IPCatalog.scan([cat]))
+    f = r["ip_files"][0]
+    assert f["source"] and f["language"] == "vhdl" and f["library"] == "vlib"
+    op = next(o for o in W.operations(r) if o["operation"] == "add_sources")
+    assert op["languages"] == {f["path"]: "vhdl"} and op["libraries"] == {f["path"]: "vlib"}
+    assert op["language"] == "systemverilog"                                    # the wrappers stay SystemVerilog in work
+    TypeAdapter(Operation).validate_python(op)
