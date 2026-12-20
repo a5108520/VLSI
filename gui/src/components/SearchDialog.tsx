@@ -52,6 +52,8 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [impact, setImpact] = useState<Impact | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [ranQuery, setRanQuery] = useState<string | null>(null);   // the query the shown results came from
+  const [keepPattern, setKeepPattern] = useState(true);
   const [busy, setBusy] = useState(false);
   const [expMenu, setExpMenu] = useState(false);
   const [help, setHelp] = useState(false);
@@ -93,7 +95,7 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
     const n = ++searchSeq.current;
     setBusy(true); setErr(null); setSaved(null);
     lastQuery = query;   // the dialog reopens on the last query
-    api.search(query).then((r) => { if (n !== searchSeq.current) return; setRes(r); setSel(new Set()); setImpact(null); setOpen({}); })
+    api.search(query).then((r) => { if (n !== searchSeq.current) return; setRes(r); setRanQuery(query); setSel(new Set()); setImpact(null); setOpen({}); })
       .catch((e) => { if (n !== searchSeq.current) return; setRes(null); setErr(e.message); })
       .finally(() => { if (n === searchSeq.current) setBusy(false); });
   };
@@ -164,6 +166,11 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
   const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf(".")));
   const sameParent = tops.length > 0 && tops.every((p) => parentOf(p) === parentOf(tops[0]));
   const IDENT_RX = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+  // keep the SEARCH (not the ticked paths) in the operation: it is re-run on every replay of a recipe. Only offered when every
+  // match is ticked (the pattern and the selection are then the same set); never widens a partial selection.
+  const canKeep = !!res && ranQuery !== null && !res.truncated && res.hits.length > 0 && sel.size === res.hits.length && res.hits.every((h: any) => sel.has(h.path));
+  const pat = keepPattern && canKeep ? { select: ranQuery } : null;
+  const pick = (key: string, list: string[]): Record<string, unknown> => (pat ?? { [key]: list });
   const previewEach = (list: string[], mk: (p: string) => any) => P.preview(list.map(mk));
 
   return (
@@ -258,6 +265,9 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
         {bulk && (
           <div className="bulkbox" data-testid="sr-bulk">
             <div className="xtable-title">Apply to {sel.size} selected object(s)</div>
+            <label className="chk small" data-testid="sr-keep-pattern" title={canKeep ? "The change set stores the search; a recipe re-runs it on every new delivery (new matches included)" : "Tick every match to keep the search as a pattern"}>
+              <input type="checkbox" data-testid="sr-keep-pattern-box" checked={keepPattern && canKeep} disabled={!canKeep} onChange={(e) => { setKeepPattern(e.target.checked); P.reset(); }} />
+              {" "}Keep the search as a pattern (a recipe re-runs <code>{ranQuery ?? q}</code> on the new design){!canKeep && res && res.hits.length > 0 && <span className="muted"> - {res.truncated ? "the list is truncated" : `you ticked ${sel.size} of ${res.hits.length}: the pattern would match all ${res.hits.length}, so the ticked paths are stored`}</span>}</label>
             <div className="xrow"><label>Operation:</label>
               <select data-testid="sr-bulk-op" value={bOp} onChange={(e) => { setBOp(e.target.value); P.reset(); }}>
                 <optgroup label="Ports">
@@ -282,7 +292,7 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
               <select data-testid="sr-bulk-tiemode" value={bMode} onChange={(e) => setBMode(e.target.value)}>
                 <option value="connect">only unconnected ports</option><option value="reconnect">replace what is there</option></select>
               <button className="primary" data-testid="sr-bulk-preview-tie" disabled={P.busy || !sel.size || (bTieVal === "custom" && !bTieCustom.trim())}
-                onClick={() => P.preview([{ operation: "bulk_connect", destinations: selList, source: bTieVal === "custom" ? bTieCustom.trim() : bTieVal,
+                onClick={() => P.preview([{ operation: "bulk_connect", ...pick("destinations", selList), source: bTieVal === "custom" ? bTieCustom.trim() : bTieVal,
                   mode: bMode, strategy: "SAME_SCOPE", per_copy: "none" }])}>Preview RTL…</button></div>}
             {["remove", "flatten", "move_out", "convert_named"].includes(bOp) && <div className="xrow">
               {bOp === "remove" && <label className="chk"><input type="checkbox" data-testid="sr-bulk-rmsrc" checked={bRemoveSrc} onChange={(e) => setBRemoveSrc(e.target.checked)} /> also unlist source files that become unused (files stay on disk)</label>}
@@ -307,10 +317,10 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
               <input data-testid="sr-bulk-param" value={bParam} placeholder="NAME" onChange={(e) => setBParam(e.target.value)} />
               <label>Value:</label><input data-testid="sr-bulk-value" value={bValue} placeholder="constant expression" onChange={(e) => setBValue(e.target.value)} />
               <button className="primary" data-testid="sr-bulk-preview-param" disabled={P.busy || !bParam.trim() || !bValue.trim()}
-                onClick={() => P.preview([{ operation: "bulk_set_parameter", instances: [...sel], name: bParam.trim(), value: /^-?\d+$/.test(bValue.trim()) ? Number(bValue.trim()) : bValue.trim() }])}>Preview RTL…</button></div>}
+                onClick={() => P.preview([{ operation: "bulk_set_parameter", ...pick("instances", [...sel]), name: bParam.trim(), value: /^-?\d+$/.test(bValue.trim()) ? Number(bValue.trim()) : bValue.trim() }])}>Preview RTL…</button></div>}
             {bOp === "disconnect" && <div className="xrow">
               <button className="primary" data-testid="sr-bulk-preview-disc" disabled={P.busy}
-                onClick={() => P.preview([{ operation: "bulk_disconnect", ports: [...sel] }])}>Preview RTL…</button></div>}
+                onClick={() => P.preview([{ operation: "bulk_disconnect", ...pick("ports", [...sel]) }])}>Preview RTL…</button></div>}
             {bOp === "connect" && <><div className="xrow"><label>Source:</label>
               <input data-testid="sr-bulk-source" value={bSource} placeholder="signal name in the destinations' scope, or soc_top.scan_mode, or 1'b0" onChange={(e) => setBSource(e.target.value)} />
               <label>Bits:</label><input style={{ width: 70 }} data-testid="sr-bulk-bits" value={bBits} placeholder="7:0" onChange={(e) => setBBits(e.target.value)} /></div>
@@ -322,7 +332,7 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
                 <option value="AUTO">auto: route through new ports when needed</option>
                 <option value="SAME_SCOPE">source visible in each parent</option><option value="PROMOTE_THROUGH_PORTS">promote through ports (shared routes built once)</option></select>
               <button className="primary" data-testid="sr-bulk-preview" disabled={P.busy || !bSource.trim()}
-                onClick={() => P.preview([{ operation: "bulk_connect", destinations: [...sel], source: bSource.trim(), bits: bPer === "none" ? (bBits.trim() || null) : null,
+                onClick={() => P.preview([{ operation: "bulk_connect", ...pick("destinations", [...sel]), source: bSource.trim(), bits: bPer === "none" ? (bBits.trim() || null) : null,
                   mode: bMode, strategy, per_copy: bPer, genvar: bPer === "none" ? null : (bGenvar.trim() || null),
                   slice_width: bPer === "slice" && bSlice.trim() ? Number(bSlice) : null, shared_tie: bTie.trim() || null }])}>Preview RTL…</button></div>
             <div className="xrow"><label>Generate copies:</label>
