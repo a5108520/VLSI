@@ -544,5 +544,15 @@ export function buildMenu(c: Ctx): MenuState["items"] {
       disabled: need("select instances first (Ctrl+click)"), hint: "Ctrl+G", run: () => runOr(c, groupSpec(c, sel)) },
     "-",
     ...(newMod && newMod !== "-" ? [{ ...newMod, id: "bm-newmod" }] : []),
+    "-",
+    { id: "bm-wraptop", label: "Wrap the whole design in a new top module...",
+      run: () => c.run({ title: "Wrap the whole design in a new top module", lines: ["a new module with the same ports as the current top, one instance of it, and it becomes the project's top"],
+        fields: [{ key: "module", label: "New top module", value: "", placeholder: "chip_top" }, { key: "name", label: "Instance name", value: "u_core" }],
+        build: (v) => (/^[A-Za-z_][A-Za-z0-9_$]*$/.test((v.module ?? "").trim()) && /^[A-Za-z_][A-Za-z0-9_$]*$/.test((v.name ?? "").trim())
+          ? [{ operation: "wrap_top", module: v.module.trim(), instance_name: v.name.trim() }] : "enter valid module and instance names") }) },
+    { id: "bm-settop", label: "Set an existing module as the top...",
+      run: () => c.run({ title: "Set the project's top", lines: ["the design is rebuilt from this module"],
+        fields: [{ key: "top", label: "Top module", value: "", placeholder: "module name" }],
+        build: (v) => (/^[A-Za-z_][A-Za-z0-9_$]*$/.test((v.top ?? "").trim()) ? [{ operation: "set_top", top: v.top.trim() }] : "enter a module name") }) },
   ];
 }

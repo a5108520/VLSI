@@ -36,6 +36,8 @@ export function describe(op: Op): string {
     case "move_instance": return `move ${op.instance} into ${op.into}`;
     case "move_instance_out": return `move ${op.instance} out, one level up`;
     case "bulk_connect": return `connect ${op.select ? `the ports matching “${op.select}”` : `${(op.destinations ?? []).length} port(s)`} ← ${op.source}${op.mode === "reconnect" ? " (replace)" : ""}${op.strategy === "PROMOTE_THROUGH_PORTS" ? " (routed through new ports where needed)" : ""}`;
+    case "set_top": return `make ${op.top} the project's top`;
+    case "wrap_top": return `wrap the whole design in a new top module ${op.module} (instance ${op.instance_name ?? "u_core"})`;
     case "bulk_disconnect": return op.select ? `disconnect the ports matching “${op.select}”` : `disconnect ${(op.ports ?? []).length} port(s)${(op.ports ?? []).length <= 3 ? ": " + (op.ports ?? []).join(", ") : ""}`;
     case "bulk_set_parameter": return `set ${op.name} = ${op.value} on ${op.select ? `the instances matching “${op.select}”` : `${(op.instances ?? []).length} instance(s)`}`;
     case "extract_hierarchy": return `group ${op.instances.length} instance(s) into new module ${op.module} (${op.instance_name})`;
