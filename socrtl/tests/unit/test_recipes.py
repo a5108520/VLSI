@@ -52,7 +52,7 @@ def test_record_from_a_change_set_and_replay_on_a_new_delivery(design, tmp_path)
     bad = c.put("/api/recipes/hook_scan", json={"text": before.replace("operations:", "operationz:")})
     assert bad.status_code == 422 and "operations" in bad.json()["detail"] and f.read_text() == before
     assert c.put("/api/recipes/hook_scan", json={"text": "steps: ["}).status_code == 422
-    ed = c.put("/api/recipes/hook_scan", json={"text": "# my note\n" + before.replace("scan_mode to the gpu", "edited")}).json()
+    ed = c.put("/api/recipes/hook_scan", json={"text": "# my note\r\n" + before.replace("scan_mode to the gpu", "edited")}).json()
     assert ed["description"] == "edited" and f.read_text().startswith("# my note")
     rn = c.put("/api/recipes/hook_scan", json={"text": f.read_text().replace("name: hook_scan", "name: hook2")}).json()
     assert rn["name"] == "hook2" and not f.exists() and (root / "recipes" / "rtl" / "hook2.yaml").is_file()
@@ -79,7 +79,7 @@ def test_record_from_a_change_set_and_replay_on_a_new_delivery(design, tmp_path)
     assert again["applied"] == 0 and again["steps"][0]["status"] in ("ALREADY_DONE", "REJECTED"), again
     # migrate: older recipes/*.yaml move into recipes/rtl/ (IO recipes in recipes/io/ are not touched)
     (root2 / "recipes" / "io").mkdir()
-    (root2 / "recipes" / "io" / "x.yaml").write_text("kind: io\n")
+    (root2 / "recipes" / "io" / "x.yaml").write_text("kind: io\r\n")
     mv = c2.post("/api/recipes/migrate").json()["moved"]
     assert mv == [{"name": "hook_scan", "status": "moved", "file": (root2 / "recipes" / "rtl" / "hook_scan.yaml").as_posix()}]
     assert not (root2 / "recipes" / "hook_scan.yaml").exists() and (root2 / "recipes" / "io" / "x.yaml").exists()
@@ -125,9 +125,9 @@ def test_auto_apply_setting_and_recipe_files_anywhere(design, tmp_path):
     team = tmp_path / "team"
     team.mkdir()
     ext = team / "hook.yaml"
-    ext.write_text("# team recipe\nname: hook\ndescription: scan to gpu\nsteps:\n"
-                   "  - title: scan\n    operations:\n      - " + yaml.safe_dump(CONNECT, default_flow_style=True).strip() + "\n")
-    (team / "notes.yaml").write_text("just: data\n")
+    ext.write_text("# team recipe\r\nname: hook\r\ndescription: scan to gpu\r\nsteps:\r\n"
+                   "  - title: scan\r\n    operations:\r\n      - " + yaml.safe_dump(CONNECT, default_flow_style=True).strip() + "\r\n")
+    (team / "notes.yaml").write_text("just: data\r\n")
     (team / "sub").mkdir()
 
     # GUI: browse a folder, open a recipe file from there, dry run it, copy it into the project
@@ -180,3 +180,35 @@ def test_auto_apply_setting_and_recipe_files_anywhere(design, tmp_path):
     assert "nothing to move" in run.invoke(cli, ["recipe", "migrate", *args]).output
     with pytest.raises(RS.RecipeError, match="auto_apply"):
         RS.validate({"name": "a", "auto_apply": "yes", "steps": [{"operations": [CONNECT]}]})
+
+
+def test_project_yaml_recipes_are_replayed_by_their_apply_mode(design, tmp_path):
+    """project.yaml `recipes:` - ask: planned + validated only; auto: applied; never: skipped; a second run skips what is done."""
+    from typer.testing import CliRunner
+
+    from socrtl.apps.cli.main import app as cli
+
+    root, c = env(design, tmp_path, "l")
+    db = tmp_path / "l" / "design.db"
+    (root / "team").mkdir()
+    hook = root / "team" / "hook.yaml"
+    hook.write_text("name: hook\r\nsteps:\r\n  - title: scan\r\n    operations:\r\n      - "
+                    + yaml.safe_dump(CONNECT, default_flow_style=True).strip() + "\r\n", encoding="utf-8")
+    pf = root / "project.yaml"
+    base = pf.read_text(encoding="utf-8")
+    run = CliRunner()
+    args = ["--db", str(db), "--project", str(pf)]
+    pf.write_text(base + "\r\nrecipes:\r\n  - team/hook.yaml\r\n", encoding="utf-8")                # short form = ask
+    r = run.invoke(cli, ["recipe", "listed", *args])
+    assert r.exit_code == 0 and "VALIDATED" in r.output and "APPLIED" not in r.output, r.output
+    assert CONNECT["destination"] in open_inputs(c)                                             # nothing was applied
+    pf.write_text(base + "\r\nrecipes:\r\n  - {file: team/hook.yaml, apply: never}\r\n", encoding="utf-8")
+    r = run.invoke(cli, ["recipe", "listed", *args])
+    assert r.exit_code == 0 and "skipped" in r.output and CONNECT["destination"] in open_inputs(c)
+    pf.write_text(base + "\r\nrecipes:\r\n  - {file: team/hook.yaml, apply: auto}\r\n", encoding="utf-8")
+    assert "VALIDATED" in run.invoke(cli, ["recipe", "listed", "--dry-run", *args]).output       # --dry-run beats auto
+    r = run.invoke(cli, ["recipe", "listed", *args])
+    assert r.exit_code == 0 and "APPLIED" in r.output, r.output
+    assert CONNECT["destination"] not in open_inputs(c)
+    again = run.invoke(cli, ["recipe", "listed", *args])                                        # next run: already done, skipped
+    assert again.exit_code == 0 and "ALREADY_DONE" in again.output and "APPLIED" not in again.output, again.output

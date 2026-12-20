@@ -249,6 +249,36 @@ def run_cmd(name: Annotated[str, typer.Argument(help="Recipe name, or the path o
         raise typer.Exit(1)
 
 
+@recipe_app.command("listed")
+def listed_cmd(dry_run: Annotated[bool, typer.Option("--dry-run", help="Only plan + validate every listed recipe, apply none (even apply: auto).")] = False,
+               project: ProjectOpt = None, db: DbOpt = None) -> None:
+    """Replay the recipes listed under `recipes:` in project.yaml, in that order, on the current design.
+    apply: auto = planned, validated and applied; ask (default) = planned and validated only; never = skipped.
+    A step that is already done is skipped, so running it again after a new delivery only applies what is missing."""
+    _, proj = _ctx(project, db)
+    entries = list(getattr(proj, "recipe_files", ()) or ())
+    if not entries:
+        typer.echo("project.yaml lists no recipes (add a `recipes:` list)")
+        return
+    failed = 0
+    for e in entries:
+        mode = "ask" if dry_run and e["apply"] == "auto" else e["apply"]
+        typer.echo(f"== {e['file']}  (apply: {e['apply']}{', dry run' if mode != e['apply'] else ''})")
+        if mode == "never":
+            typer.echo("   skipped (apply: never)")
+            continue
+        try:
+            run_cmd(name=e["file"], yes=(mode == "auto"), dry_run=(mode != "auto"), var=None, from_step=1, to_step=None,
+                    continue_on_error=False, stop_if_done=False, ref=None, reason=None, project=project, db=db, json_out=False)
+        except typer.Exit as ex:
+            if ex.exit_code:
+                failed += 1
+                typer.echo(f"   {e['file']}: a step failed or was refused; the next recipes are not run")
+                break
+    if failed:
+        raise typer.Exit(1)
+
+
 @recipe_app.command("delete")
 def delete_cmd(name: str, project: ProjectOpt = None, db: DbOpt = None) -> None:
     _, proj = _ctx(project, db)

@@ -27,6 +27,8 @@ and validated like any connection.
 
 from __future__ import annotations
 
+from typing import Any
+
 from socrtl.model.schema import Endpoint, Instance, PortDirection
 
 from .context import PlanContext
@@ -118,10 +120,24 @@ def plan_promote(ctx: PlanContext, op: Connect, copies: list[Instance] | None = 
     ctx.check("promote-direction", f"'{dest.path}' is an input port", dest.direction == PortDirection.INPUT,
               f"{dest.path} is {dest.direction.value if dest.direction else '?'}: PROMOTE_THROUGH_PORTS "
               "only routes a signal TO an input port (output/inout destinations are not supported)")
+    driven_by: dict[str, list[Any]] = {}
+    for e_ in ctx.model.resolved_edges:
+        driven_by.setdefault(e_.target_id, []).append(e_)
+
+    def _already_from_source(c) -> bool:
+        """The port of ``c`` is already driven by the requested source (same endpoint, same bits): a replay finds it done."""
+        cep = ctx.ep_by_path.get(f"{c.path}.{port}")
+        if cep is None:
+            return False
+        return any(e_.source_id == ep.id and (src.bits is None or e_.source_lsb == src.bits[0]) for e_ in driven_by.get(cep.id, ()))
+
     for c in copies:
         conn = ctx.conn.get(f"{c.id}/conn:{port}")
+        busy = bool(conn and conn.expression_id)
+        same = busy and not op.replace_existing and _already_from_source(c)
         ctx.check("port-unconnected", f"port '{port}' of {c.path} is not connected (or replace_existing is set)",
-                  op.replace_existing or not (conn and conn.expression_id),
+                  op.replace_existing or not busy,
+                  "already connected to the requested source: nothing to change" if same else
                   "already connected: set replace_existing (bulk_connect mode=reconnect) to re-bind it across the hierarchy")
         ctx.check("copies-one-parent", f"{c.path} has the same parent as {D.path}", c.parent_id == D.parent_id,
                   "the copies of a shared statement must sit in one parent instance")
