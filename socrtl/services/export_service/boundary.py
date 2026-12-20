@@ -128,6 +128,8 @@ def extract_boundary(model: DesignModel, roots: list[Instance],
         else:
             direction = "OUTBOUND" if outs else "INBOUND"
         a = actions.get(name, {})
+        if direction == "INTERNAL" and a.get("expose"):
+            direction = "OUTBOUND"      # a net only the group uses, promoted to an output port of the new module
         action = BoundaryAction(a["action"]) if a.get("action") else BoundaryAction.EXPOSE_AS_PORT
         item = BoundaryItem(net=name, direction=direction, width=d["width"], pins=sorted(d["pins"]), external_users=users,
                             port_name=a.get("port") or (None if direction == "INTERNAL" else name), action=action,

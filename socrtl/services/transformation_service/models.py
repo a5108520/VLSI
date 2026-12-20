@@ -231,6 +231,7 @@ class ExtractHierarchy(_Op):
     module: str = Field(pattern=IDENT)
     instance_name: str = Field(pattern=IDENT)
     file: str | None = None
+    expose: list[str] = Field(default_factory=list)  # nets only the group uses, promoted to OUTPUT ports of the new module
 
 
 class FlattenInstance(_Op):

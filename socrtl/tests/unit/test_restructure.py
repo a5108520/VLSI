@@ -71,3 +71,21 @@ def test_a_parent_module_used_twice_is_refused(env):
     # gpc_top is instantiated 4 times through one generate loop: its parent scope is a generate, not a plain module
     p = c.post("/api/edit/plan", json=op(["soc_top.u_cluster.u_accel.u_gpu.g_gpc[0].u_gpc", "soc_top.u_cluster.u_accel.u_gpu.g_gpc[1].u_gpc"])).json()
     assert p["status"] == "REJECTED"
+
+
+def test_an_internal_net_can_be_promoted_to_an_output_port(env):
+    """irq_smmu only connects the two grouped instances: by default it stays inside; with `expose` it becomes an output port."""
+    root, c = env
+    ops = ["soc_top.u_cpu", "soc_top.u_smmu"]
+    plain = c.post("/api/edit/plan", json=op(ops)).json()
+    assert plain["status"] == "VALIDATED", reasons(plain)
+    assert "irq_smmu" not in [x["name"] for x in plain["report"]["hierarchy_extracted"][0]["ports"]]
+    p = c.post("/api/edit/plan", json=op(ops, expose=["irq_smmu"])).json()
+    assert p["status"] == "VALIDATED", (reasons(p), p.get("validation"))
+    h = p["report"]["hierarchy_extracted"][0]
+    assert {"name": "irq_smmu", "direction": "OUTBOUND"}.items() <= next(x for x in h["ports"] if x["name"] == "irq_smmu").items()
+    assert "irq_smmu" not in h["internal_nets_removed_from_parent"]
+    bad = c.post("/api/edit/plan", json=op(ops, expose=["no_such_net"])).json()
+    assert bad["status"] == "REJECTED" and "no_such_net" in reasons(bad)
+    assert c.post("/api/edit/apply", json={"plan_id": p["plan_id"], "confirm": True}).status_code == 200
+    assert c.post("/api/recompile").json()["status"] == "ok"

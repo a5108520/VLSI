@@ -77,7 +77,11 @@ def plan_extract_hierarchy(ctx: PlanContext, op: ExtractHierarchy) -> None:
         syns.append(sx)
 
     # ---- the new module from the connectivity cut
-    boundary = extract_boundary(ctx.model, roots, {})
+    boundary = extract_boundary(ctx.model, roots, {n: {"expose": "1"} for n in op.expose})
+    have = {b.net for b in boundary.items}
+    missing = [n for n in op.expose if n not in have]
+    ctx.check("expose-known", "every net to promote is a net of the group", not missing,
+              f"not a net of {parent.path} that the group uses: {', '.join(missing)}")
     gen, problems = build_wrapper(ctx.model, boundary, op.module, rel_new)
     ctx.check("boundary", "the boundary is plain names, selects and constants", gen is not None, "; ".join(problems[:4]))
     assert gen is not None

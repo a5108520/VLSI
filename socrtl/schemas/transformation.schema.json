@@ -916,6 +916,13 @@
       "additionalProperties": false,
       "description": "Group sibling instances (same parent) into a NEW module = a new hierarchy level. The new module's ports come from the\nconnectivity cut; see restructure.py for what is refused. ``file`` defaults to rtl/<module>.sv.",
       "properties": {
+        "expose": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expose",
+          "type": "array"
+        },
         "file": {
           "anyOf": [
             {
