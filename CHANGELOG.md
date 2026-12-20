@@ -4,6 +4,18 @@ Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI tit
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
 ## 2026.12.27
+**New Empty Project.** The app can start a design from nothing: File > New Empty Project (also on the Welcome page) creates project.yaml, rtl/ with a starter top, filelists/, catalog/ and ip/ in a new folder, compiles it and opens it. A folder that holds anything is refused.
+
+**project.yaml `waivers:` and `recipes:`.** `waivers:` lists extra waiver files (any folder, `${VAR}` allowed), merged in order with waivers/waivers.yaml; a missing or malformed file is an error that names it. `recipes:` lists recipes replayed in order; `apply: ask` (default) plans and validates only, `auto` applies when every step validates, `never` skips. `socbuilder recipe listed [--dry-run]`, `GET /api/project-recipes`, `POST /api/project-recipes/run`, and a "Replayed on every delivery" section in the Recipes panel (Check all / Run listed). A step whose port is already connected to the requested source is reported ALREADY_DONE, so a replay can be repeated safely.
+
+**Recipes keep the search.** `bulk_connect`, `bulk_disconnect` and `bulk_set_parameter` take an optional `select` (a Pattern Search query) that is resolved on the current design each time the step is planned, so a recipe replayed on a new delivery finds new matches. Pattern Search has "Keep the search as a pattern", offered only when every match is ticked (a partial selection is never widened).
+
+**History and Recipes in a source-control style.** History is a filterable list grouped by day with an applied / reverted badge, the ECR, and each change's files with M / A and their diff; Revert stays on the row.
+
+**New project from the Virtual Design Studio uses the export engine.** Same closure, copy modes (COPY / SYMLINK / HYBRID), original file layout, include dirs, defines and library names as every export. Catalog IP files travel with their include dirs and defines (two IPs defining one macro differently are refused), VHDL catalog IP files are listed as VHDL in the IP's library (`add_sources` takes per-file `languages` / `libraries`).
+
+**Export LINK mode.** Copies only what differs from a baseline; the filelist points to the original path of the rest. A CHANGED export now also writes project.yaml and filelists/export.f over the whole top and is validated by compiling it (still not standalone).
+
 **Move out and group with expression bindings.** `move_instance_out` no longer refuses a port bound to an expression
 (`{a, b}`, `a[3:2] & b[1:0]`): the expression becomes a new net `<inst>_<port>` in the grandparent driven by an `assign`, and the
 port binds to the net. Refused only when an operand is open, selected but mapped to a select / constant, or not a net, port or
