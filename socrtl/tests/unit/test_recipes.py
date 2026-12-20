@@ -212,3 +212,17 @@ def test_project_yaml_recipes_are_replayed_by_their_apply_mode(design, tmp_path)
     assert CONNECT["destination"] not in open_inputs(c)
     again = run.invoke(cli, ["recipe", "listed", *args])                                        # next run: already done, skipped
     assert again.exit_code == 0 and "ALREADY_DONE" in again.output and "APPLIED" not in again.output, again.output
+
+
+def test_rest_project_recipes_list_and_replay(design, tmp_path):
+    root, c = env(design, tmp_path, "pr")
+    (root / "team").mkdir()
+    (root / "team" / "hook.yaml").write_text("name: hook\nsteps:\n  - title: scan\n    operations:\n      - "
+                                             + yaml.safe_dump(CONNECT, default_flow_style=True).strip() + "\n", encoding="utf-8")
+    pf = root / "project.yaml"
+    pf.write_text(pf.read_text(encoding="utf-8") + "\nrecipes:\n  - {file: team/hook.yaml, apply: ask}\n  - team/missing.yaml\n", encoding="utf-8")
+    rows = c.get("/api/project-recipes").json()["recipes"]
+    assert rows[0]["name"] == "hook" and rows[0]["steps"] == 1 and rows[0]["apply"] == "ask" and "error" in rows[1]
+    r = c.post("/api/project-recipes/run", json={}).json()          # ask: only checked; the second is missing: reported, run stops
+    assert r["results"][0]["steps"][0]["status"] == "VALIDATED" and r["results"][1]["status"] == "ERROR" and not r["ok"]
+    assert CONNECT["destination"] in open_inputs(c)

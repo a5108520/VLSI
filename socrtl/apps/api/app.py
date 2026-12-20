@@ -226,6 +226,10 @@ class EquivIn(BaseModel):
     run: str | None = None                 # an output run (folder name or path): the check goes to <run>/equiv/
 
 
+class ProjectRecipesRunIn(BaseModel):
+    dry_run: bool = False                   # plan + validate only, even for apply: auto
+
+
 class RecipeFileRunIn(RecipeRunIn):
     path: str                               # a recipe .yaml anywhere (on the machine running the server)
 
@@ -2515,6 +2519,54 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         except RS.RecipeError as exc:
             raise HTTPException(404, str(exc)) from exc
         return replay(recipe, b)
+
+    @app.get("/api/project-recipes", tags=["recipes"])
+    def project_recipes() -> dict[str, Any]:
+        """The recipes listed under ``recipes:`` in project.yaml, in order, each with its apply mode (ask / auto / never)."""
+        from socrtl.services import recipe_service as RS
+        from socrtl.services.project_service import load_project
+
+        pf = recipe_project()
+        out = []
+        for e in load_project(pf).recipe_files:
+            row: dict[str, Any] = {"file": e["file"], "apply": e["apply"]}
+            try:
+                r = RS.load_file(e["file"], pf)
+                row.update({"name": r["name"], "steps": len(r["steps"]), "description": r.get("description", "")})
+            except RS.RecipeError as exc:
+                row["error"] = str(exc)
+            out.append(row)
+        return {"recipes": out}
+
+    @app.post("/api/project-recipes/run", tags=["recipes"])
+    def project_recipes_run(b: ProjectRecipesRunIn) -> dict[str, Any]:
+        """Replay the listed recipes in order: auto = planned, validated and applied; ask = planned and validated only;
+        never = skipped. A recipe with a refused / failing step stops the run (the next ones are not tried)."""
+        from socrtl.services import recipe_service as RS
+        from socrtl.services.project_service import load_project
+
+        pf = recipe_project()
+        results: list[dict[str, Any]] = []
+        stopped = False
+        for e in load_project(pf).recipe_files:
+            row: dict[str, Any] = {"file": e["file"], "apply": e["apply"]}
+            results.append(row)
+            if e["apply"] == "never":
+                row["status"] = "SKIPPED"
+                continue
+            if stopped:
+                row["status"] = "NOT RUN"
+                continue
+            try:
+                recipe = RS.load_file(e["file"], pf)
+            except RS.RecipeError as exc:
+                row.update({"status": "ERROR", "error": str(exc)})
+                stopped = True
+                continue
+            res = replay(recipe, RecipeRunIn(apply=(e["apply"] == "auto" and not b.dry_run)))
+            row.update({"status": "OK" if res.get("ok") else "FAILED", "applied": res.get("applied", 0), "steps": res.get("steps", [])})
+            stopped = not res.get("ok")
+        return {"results": results, "ok": not stopped}
 
     @app.post("/api/recipes/migrate", tags=["recipes"])
     def recipes_migrate() -> dict[str, Any]:
