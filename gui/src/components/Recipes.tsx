@@ -99,6 +99,7 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly, onIoStudio }: { o
           onDeleted={() => setExt(null)} onImported={(n) => { setExt(null); load(); setOpen(n); }} />
       </div>}
       {err && <div className="err">{err}</div>}
+      <ProjectRecipes readOnly={readOnly} onApplied={onApplied} />
       {msg && <div className="xnote ok small" data-testid="rc-msg">{msg}</div>}
       <div className="xtable-title rc-group" data-testid="rc-group-rtl">Design recipes <span className="muted small">recipes/rtl/ · {rows.length}</span></div>
       {legacy > 0 && <div className="xnote warn small" data-testid="rc-legacy">{legacy} recipe(s) are still in <code>recipes/</code> (older versions).
@@ -354,4 +355,48 @@ export function saveQueueAsRecipe(queue: Op[], onDone: (msg: string) => void, on
   if (!name) return;
   api.saveRecipe({ name: name.trim(), steps: [{ title: describe(queue[0]) + (queue.length > 1 ? ` (+${queue.length - 1})` : ""), operations: queue }] })
     .then((r) => onDone(`Saved recipe ${r.name} (${r.file})`)).catch((e) => onErr(e.message));
+}
+
+
+/** The recipes listed under `recipes:` in project.yaml: replayed in this order on every delivery (auto applies, ask only checks, never skips). */
+function ProjectRecipes({ readOnly, onApplied }: { readOnly?: boolean; onApplied: () => void }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [res, setRes] = useState<{ ok: boolean; results: any[]; dry: boolean } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.projectRecipes().then((r) => setRows(r.recipes)).catch(() => setRows([])); }, []);
+  if (!rows || !rows.length) return null;
+  const go = (dry: boolean) => {
+    const auto = rows.filter((r) => r.apply === "auto").length;
+    if (!dry && auto && !window.confirm(`Run the ${rows.length} listed recipe(s)? ${auto} with apply: auto write to the project files and rebuild; a refused or failing step stops the run. Every applied step can be reverted from History.`)) return;
+    setBusy(dry ? "dry" : "run"); setErr(null);
+    api.runProjectRecipes(dry).then((r) => { setRes({ ...r, dry }); if (r.results.some((x: any) => x.applied)) onApplied(); })
+      .catch((e) => setErr(e.message)).finally(() => setBusy(null));
+  };
+  const out = (name: string) => res?.results.find((x) => x.file === name);
+  return (
+    <div className="sc rc-listed" data-testid="rc-listed">
+      <div className="sc-group">Replayed on every delivery <span className="muted small">project.yaml recipes: {"\u00b7"} {rows.length}</span></div>
+      {rows.map((r) => {
+        const o = out(r.file);
+        return (
+          <div key={r.file} className="sc-row" data-testid="rc-listed-row">
+            <div className="sc-head">
+              <span className={`sc-badge ${r.apply === "auto" ? "ok" : r.apply === "never" ? "rev" : "ask"}`} title={r.apply === "auto" ? "applied when every step validates" : r.apply === "never" ? "skipped" : "planned and validated only"}>{r.apply}</span>
+              <span className="sc-title">{r.name ?? r.file.split("/").pop()}</span>
+              {r.error ? <span className="err small">{r.error}</span> : <span className="sc-meta muted small">{r.steps} step{r.steps === 1 ? "" : "s"}</span>}
+              {o && <span className={`rc-status ${String(o.status).toLowerCase()}`}>{o.status}</span>}
+            </div>
+            {o?.steps?.map((s: any) => <div key={s.index} className="sc-sub small"><span className={`rc-status ${s.status.toLowerCase()}`}>{s.status}</span> {s.title}{s.reason ? <span className="muted"> - {s.reason}</span> : null}</div>)}
+            {o?.error && <div className="err small">{o.error}</div>}
+          </div>);
+      })}
+      <div className="xrow">
+        <button data-testid="rc-listed-check" disabled={!!busy} onClick={() => go(true)}>{busy === "dry" ? "Checking..." : "Check all (dry run)"}</button>
+        <button className="primary" data-testid="rc-listed-run" disabled={!!busy || readOnly} onClick={() => go(false)}>{busy === "run" ? "Running..." : "Run listed"}</button>
+      </div>
+      {res && <div className={`xnote ${res.ok ? "ok" : "warn"} small`} data-testid="rc-listed-result">{res.ok ? (res.dry ? "Every listed recipe validates." : "The listed recipes completed.") : "A listed recipe stopped the run (see its steps)."}</div>}
+      {err && <div className="err small">{err}</div>}
+    </div>
+  );
 }

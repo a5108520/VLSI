@@ -763,3 +763,25 @@ button.primary:disabled { opacity: 1; background: color-mix(in srgb, var(--btn) 
 /* ------------------------------------------------------------------ remaining light-only colours of styles.css (dark theme) */
 .okline { color: var(--ok); }
 table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var(--input)); border-color: var(--warn); color: var(--ink); }
+
+/* source-control style lists: History and the listed recipes */
+.sc-bar { display: flex; gap: 4px; padding: 6px 10px; align-items: center; }
+.sc-bar input { flex: 1; min-width: 0; }
+.sc-group { padding: 4px 10px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--surf2); border-top: 1px solid var(--line); }
+.sc-count { margin-left: 4px; padding: 0 6px; border-radius: 8px; background: var(--surf3); color: var(--ink2); font-weight: 600; }
+.sc-row { padding: 3px 10px; border-bottom: 1px solid var(--line); }
+.sc-row:hover { background: var(--surf2); }
+.sc-row.reverted .sc-title { text-decoration: line-through; opacity: .65; }
+.sc-head { display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 22px; }
+.sc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-act { visibility: hidden; }
+.sc-row:hover .sc-act, .sc-row.open .sc-act { visibility: visible; }
+.sc-sub { padding-left: 34px; }
+.sc-badge { min-width: 16px; padding: 0 5px; text-align: center; font-size: 10px; font-weight: 700; border-radius: 3px; border: 1px solid var(--line); }
+.sc-badge.ok { color: var(--port-out); } .sc-badge.rev { color: var(--muted); } .sc-badge.ask { color: var(--warn); }
+.sc-files { padding: 2px 0 4px 34px; }
+.sc-ops { margin: 2px 0; padding-left: 16px; }
+.sc-file { display: flex; gap: 6px; align-items: baseline; cursor: pointer; padding: 1px 4px; border-radius: 3px; }
+.sc-file:hover, .sc-file.sel { background: var(--surf3); }
+.sc-letter { width: 14px; text-align: center; font-weight: 700; font-size: 11px; }
+.sc-letter.M { color: var(--warn); } .sc-letter.A { color: var(--ok); }

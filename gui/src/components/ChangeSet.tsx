@@ -170,7 +170,6 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
   const [reports, setReportsState] = useState<ReportTab | null>(histReports);
   const setReports = (t: ReportTab | null) => { histReports = t; setReportsState(t); };
   const toggle = (t: ReportTab) => setReports(reports === t ? null : t);
-  const ecrSet = useEcrSettings();
   const load = () => api.history().then(setH).catch(() => setH([]));
   useEffect(() => { load(); }, []);
   const revert = (id: string) => {
@@ -190,17 +189,99 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
       {reports && <ChangeReports initial={reports} onClose={() => setReports(null)} />}
       {err && <div className="err">{err}</div>}
       {!h.length && <div className="empty">No change applied through the GUI yet.</div>}
-      {h.map((x) => (
-        <div key={x.plan_id + x.state} className="card-row" data-testid={`hist-${x.plan_id}`}>
-          <div><b>{(x.summary?.[0] as string) ?? x.operations?.join(", ")}</b>{x.summary?.length > 1 && <span className="muted"> +{x.summary.length - 1} more</span>}</div>
-          <div className="muted small">{x.state === "reverted" ? `reverted ${x.reverted_at}` : `applied ${x.applied_at}`} · {x.files.length} file(s)
-            {x.trace?.by && <> · by {x.trace.by}</>}</div>
-          <div className="small" data-testid={`ecr-of-${x.plan_id}`}><EcrTags refs={x.trace?.refs} reason={x.trace?.reason} settings={ecrSet} urls={x.trace?.urls} />
-            {x.trace?.refs?.length > 0 && x.trace?.reason && <span className="muted"> {x.trace.reason}</span>}
-            {x.trace?.amended && <span className="muted" title={`amended by ${x.trace.amended.by} ${x.trace.amended.at}`}> (corrected)</span>}
-            {" "}<EcrAmend planId={x.plan_id} refs={x.trace?.refs ?? []} onDone={load} /></div>
-          {x.state === "applied" && <button data-testid={`revert-${x.plan_id}`} disabled={busy !== null} onClick={() => revert(x.plan_id)}>{busy === x.plan_id ? "Reverting…" : "Revert"}</button>}
+      <HistoryBody h={h} busy={busy} onRevert={revert} load={load} />
+    </div>
+  );
+}
+
+
+/* ---- History as a source-control list: filter, grouped by day, a state badge, files with M / A and their diff ---- */
+function splitPatch(patch: string): { file: string; added: boolean; lines: string[] }[] {
+  const out: { file: string; added: boolean; lines: string[] }[] = [];
+  const git = patch.includes("diff --git ");
+  const lines = patch.split("\n");
+  const clean = (s: string) => s.replace(/^[-+]{3} /, "").replace(/\t.*$/, "").replace(/^[ab]\//, "");
+  for (let k = 0; k < lines.length; k++) {
+    const l = lines[k];
+    const m = git ? /^diff --git a\/(.+?) b\/(.+)$/.exec(l) : null;
+    if (m) { out.push({ file: m[2], added: false, lines: [l] }); continue; }
+    if (!git && l.startsWith("--- ") && (lines[k + 1] ?? "").startsWith("+++ ")) { out.push({ file: clean(lines[k + 1]), added: l.includes("/dev/null"), lines: [l] }); continue; }
+    const cur = out[out.length - 1];
+    if (!cur) continue;
+    if (l.startsWith("--- ") && l.includes("/dev/null")) cur.added = true;
+    cur.lines.push(l);
+  }
+  return out;
+}
+
+function HistoryBody({ h, busy, onRevert, load }: { h: any[]; busy: string | null; onRevert: (id: string) => void; load: () => void }) {
+  const ecrSet = useEcrSettings();
+  const [flt, setFlt] = useState("");
+  const [show, setShow] = useState<"all" | "applied" | "reverted">("all");
+  if (!h.length) return null;
+  const words = flt.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (x: any) => [...(x.summary ?? []), ...(x.files ?? []), ...(x.trace?.refs ?? []), x.trace?.by ?? "", x.trace?.reason ?? ""].join(" ").toLowerCase();
+  const rows = h.filter((x) => (show === "all" || x.state === show) && words.every((w) => text(x).includes(w)));
+  const days = new Map<string, any[]>();
+  for (const x of rows) {
+    const d = String((x.state === "reverted" ? x.reverted_at : x.applied_at) ?? "").slice(0, 10) || "(no date)";
+    days.set(d, [...(days.get(d) ?? []), x]);
+  }
+  const nA = h.filter((x) => x.state === "applied").length;
+  return (
+    <div className="sc" data-testid="hist-list">
+      <div className="sc-bar">
+        <input data-testid="hist-filter" placeholder="Filter: text, file, ECR, author..." value={flt} onChange={(e) => setFlt(e.target.value)} />
+        {(["all", "applied", "reverted"] as const).map((k) => (
+          <button key={k} className={`small${show === k ? " primary" : ""}`} data-testid={`hist-show-${k}`} onClick={() => setShow(k)}>
+            {k === "all" ? `All ${h.length}` : k === "applied" ? `Applied ${nA}` : `Reverted ${h.length - nA}`}</button>))}
+      </div>
+      {!rows.length && <div className="empty small">No change matches the filter.</div>}
+      {[...days.entries()].map(([day, xs]) => (
+        <div key={day}>
+          <div className="sc-group">{day} <span className="sc-count">{xs.length}</span></div>
+          {xs.map((x) => <HistoryRow key={x.plan_id + x.state} x={x} busy={busy} onRevert={onRevert} load={load} ecrSet={ecrSet} />)}
         </div>))}
+    </div>
+  );
+}
+
+function HistoryRow({ x, busy, onRevert, load, ecrSet }: { x: any; busy: string | null; onRevert: (id: string) => void; load: () => void; ecrSet: any }) {
+  const [open, setOpen] = useState(false);
+  const [parts, setParts] = useState<{ file: string; added: boolean; lines: string[] }[] | null>(null);
+  const [perr, setPerr] = useState<string | null>(null);
+  const [file, setFile] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && parts === null) api.editPlan(x.plan_id).then((p) => setParts(splitPatch(p.patch ?? ""))).catch((e) => setPerr(e.message));
+  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const applied = x.state === "applied";
+  const letter = (f: string) => (parts?.find((q) => q.file === f)?.added ? "A" : "M");
+  const shown = parts?.find((q) => q.file === file);
+  return (
+    <div className={`sc-row${open ? " open" : ""}${applied ? "" : " reverted"}`} data-testid={`hist-${x.plan_id}`}>
+      <div className="sc-head" onClick={() => setOpen(!open)}>
+        <span className="twisty">{open ? "\u25be" : "\u25b8"}</span>
+        <span className={`sc-badge ${applied ? "ok" : "rev"}`} title={applied ? "applied" : `reverted ${x.reverted_at}`}>{applied ? "A" : "R"}</span>
+        <span className="sc-title">{(x.summary?.[0] as string) ?? x.operations?.join(", ")}{x.summary?.length > 1 && <span className="muted"> +{x.summary.length - 1}</span>}</span>
+        <span className="sc-meta muted small">{x.files.length} file{x.files.length === 1 ? "" : "s"}</span>
+        {applied && <button className="small sc-act" data-testid={`revert-${x.plan_id}`} disabled={busy !== null} title="Restore the files this change wrote and recompile"
+                            onClick={(e) => { e.stopPropagation(); onRevert(x.plan_id); }}>{busy === x.plan_id ? "Reverting..." : "Revert"}</button>}
+      </div>
+      <div className="sc-sub muted small">{applied ? `applied ${x.applied_at}` : `reverted ${x.reverted_at}`}{x.trace?.by && <> {"\u00b7"} {x.trace.by}</>}
+        {" "}<span data-testid={`ecr-of-${x.plan_id}`}><EcrTags refs={x.trace?.refs} reason={x.trace?.reason} settings={ecrSet} urls={x.trace?.urls} />
+          {x.trace?.refs?.length > 0 && x.trace?.reason && <span className="muted"> {x.trace.reason}</span>}
+          {x.trace?.amended && <span className="muted" title={`amended by ${x.trace.amended.by} ${x.trace.amended.at}`}> (corrected)</span>}
+          {" "}<EcrAmend planId={x.plan_id} refs={x.trace?.refs ?? []} onDone={load} /></span></div>
+      {open && <div className="sc-files" data-testid={`hist-files-${x.plan_id}`}>
+        {x.summary?.length > 1 && <ul className="muted small sc-ops">{x.summary.map((s: string, i: number) => <li key={i}>{s}</li>)}</ul>}
+        {x.files.map((f: string) => (
+          <div key={f} className={`sc-file${file === f ? " sel" : ""}`} data-testid="hist-file" title={f} onClick={() => setFile(file === f ? null : f)}>
+            <span className={`sc-letter ${letter(f)}`}>{letter(f)}</span> <span>{f.split("/").pop()}</span> <span className="muted small">{f.split("/").slice(0, -1).join("/")}</span></div>))}
+        {perr && <div className="err small">{perr}</div>}
+        {file && parts !== null && !shown && <div className="muted small">The diff of this file is not stored with the change.</div>}
+        {shown && <pre className="patch" data-testid="hist-diff">{shown.lines.map((l, i) => (
+          <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>))}</pre>}
+      </div>}
     </div>
   );
 }
