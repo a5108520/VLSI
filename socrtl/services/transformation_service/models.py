@@ -94,7 +94,8 @@ class BulkConnect(_Op):
     shares it (a partial selection is refused, never broadened)."""
 
     operation: Literal["bulk_connect"] = "bulk_connect"
-    destinations: list[str]
+    destinations: list[str] = Field(default_factory=list)
+    select: str | None = None  # a Pattern Search query: resolved on the CURRENT design each time it is planned (replaces the list)
     source: str
     bits: str | None = None
     mode: Literal["connect", "reconnect"] = "connect"
@@ -115,7 +116,8 @@ class BulkDisconnect(_Op):
     edit, and only if every copy is listed (a partial selection is refused, never broadened)."""
 
     operation: Literal["bulk_disconnect"] = "bulk_disconnect"
-    ports: list[str]
+    ports: list[str] = Field(default_factory=list)
+    select: str | None = None  # a Pattern Search query: resolved on the CURRENT design each time it is planned (replaces the list)
 
 
 class BulkSetParameter(_Op):
@@ -123,7 +125,8 @@ class BulkSetParameter(_Op):
     one override list: they are changed by ONE edit, and only if every copy is listed."""
 
     operation: Literal["bulk_set_parameter"] = "bulk_set_parameter"
-    instances: list[str]
+    instances: list[str] = Field(default_factory=list)
+    select: str | None = None  # a Pattern Search query: resolved on the CURRENT design each time it is planned (replaces the list)
     name: str = Field(pattern=IDENT)
     value: int | str
 

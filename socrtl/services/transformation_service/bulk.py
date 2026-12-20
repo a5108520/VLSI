@@ -25,8 +25,31 @@ from .promote import plan_promote
 from .setparam import plan_set_parameter
 
 
+def _targets(ctx: PlanContext, select: str | None, given: list[str], kind: str) -> list[str]:
+    """The objects of a bulk operation: the Pattern Search query ``select`` resolved on THIS design (so a recipe replayed on
+    a new delivery finds the new matches), else the explicit list. Never widened: a shared generate statement still needs
+    every copy, which a pattern matching all of them gives."""
+    if not select:
+        return given
+    from socrtl.services.search_service import SearchError, run_search
+
+    try:
+        hits = run_search(ctx.model, select, limit=1_000_000)["hits"]
+    except SearchError as exc:
+        ctx.check("select-valid", f"the selection '{select}' is a valid search", False, str(exc))
+        return []
+    paths = [h["path"] for h in hits if h["kind"] == kind]
+    other = len(hits) - len(paths)
+    ctx.check("select-kind", f"the selection '{select}' matches {kind}s", not other,
+              f"{other} of {len(hits)} match(es) are not {kind}s: add kind:{kind} to the query")
+    ctx.check("select-matches", f"the selection '{select}' matches something now", bool(paths),
+              "nothing matches on this design: check the pattern (Pattern Search shows what it finds)")
+    ctx.notes.append(f"selection '{select}': {len(paths)} {kind}(s) matched now")
+    return paths
+
+
 def plan_bulk_connect(ctx: PlanContext, op: BulkConnect) -> None:
-    dests_in = list(dict.fromkeys(op.destinations))
+    dests_in = list(dict.fromkeys(_targets(ctx, op.select, op.destinations, "port")))
     ctx.check("bulk-nonempty", "at least one destination port is given", bool(dests_in), "no destinations")
     resolved = [_dest(ctx, p) for p in dests_in]
     selected = set(dests_in)
@@ -161,7 +184,7 @@ def _template_members(ctx: PlanContext, inst) -> list:
 
 
 def plan_bulk_disconnect(ctx: PlanContext, op: BulkDisconnect) -> None:
-    ports = list(dict.fromkeys(op.ports))
+    ports = list(dict.fromkeys(_targets(ctx, op.select, op.ports, "port")))
     ctx.check("bulk-nonempty", "at least one port is given", bool(ports), "no ports")
     resolved = [_dest(ctx, p) for p in ports]
     selected = set(ports)
@@ -195,7 +218,7 @@ def plan_bulk_disconnect(ctx: PlanContext, op: BulkDisconnect) -> None:
 
 
 def plan_bulk_set_parameter(ctx: PlanContext, op: BulkSetParameter) -> None:
-    names = list(dict.fromkeys(op.instances))
+    names = list(dict.fromkeys(_targets(ctx, op.select, op.instances, "instance")))
     ctx.check("bulk-nonempty", "at least one instance is given", bool(names), "no instances")
     insts = []
     for n in names:

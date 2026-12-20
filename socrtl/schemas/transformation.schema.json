@@ -339,6 +339,18 @@
           "default": null,
           "title": "Promoted Name"
         },
+        "select": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Select"
+        },
         "shared_tie": {
           "anyOf": [
             {
@@ -379,7 +391,6 @@
         }
       },
       "required": [
-        "destinations",
         "source"
       ],
       "title": "BulkConnect",
@@ -401,11 +412,20 @@
           },
           "title": "Ports",
           "type": "array"
+        },
+        "select": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Select"
         }
       },
-      "required": [
-        "ports"
-      ],
       "title": "BulkDisconnect",
       "type": "object"
     },
@@ -431,6 +451,18 @@
           "title": "Operation",
           "type": "string"
         },
+        "select": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Select"
+        },
         "value": {
           "anyOf": [
             {
@@ -444,7 +476,6 @@
         }
       },
       "required": [
-        "instances",
         "name",
         "value"
       ],

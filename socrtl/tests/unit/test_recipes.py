@@ -226,3 +226,19 @@ def test_rest_project_recipes_list_and_replay(design, tmp_path):
     r = c.post("/api/project-recipes/run", json={}).json()          # ask: only checked; the second is missing: reported, run stops
     assert r["results"][0]["steps"][0]["status"] == "VALIDATED" and r["results"][1]["status"] == "ERROR" and not r["ok"]
     assert CONNECT["destination"] in open_inputs(c)
+
+
+def test_bulk_select_pattern_is_resolved_when_planned(design, tmp_path):
+    """A bulk operation with `select` keeps the search, not the paths: it plans like the explicit list and a bad pattern is refused."""
+    root, c = env(design, tmp_path, "sel")
+    q = "kind:port name:data_i def:gpc_top"
+    hits = [h["path"] for h in c.get("/api/search", params={"q": q}).json()["hits"]]
+    assert len(hits) == 4
+    explicit = c.post("/api/edit/plan", json={"operations": [{"operation": "bulk_disconnect", "ports": hits}]}).json()
+    by_sel = c.post("/api/edit/plan", json={"operations": [{"operation": "bulk_disconnect", "select": q}]}).json()
+    assert by_sel["status"] == explicit["status"] and by_sel["files_affected"] == explicit["files_affected"], (by_sel["status"], explicit["status"])
+    assert any("selection" in n and "4 port(s)" in n for n in by_sel["report"]["summary"])
+    none = c.post("/api/edit/plan", json={"operations": [{"operation": "bulk_disconnect", "select": "kind:port name:nope_*"}]}).json()
+    assert none["status"] == "REJECTED"
+    wrong = c.post("/api/edit/plan", json={"operations": [{"operation": "bulk_disconnect", "select": "kind:instance def:gpc_top"}]}).json()
+    assert wrong["status"] == "REJECTED"
