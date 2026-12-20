@@ -1,3 +1,4 @@
+import { PortTable, parsePorts } from "./PortTable";
 import { useEffect, useMemo, useState } from "react";
 import { ChangeReports, type ReportTab } from "./ReviewReport";
 import { EcrAmend, EcrTags, useEcrSettings } from "./Ecr";
@@ -90,12 +91,8 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
         : { operation: kind, instance: v("instance").trim(), instance_name: v("iname").trim(), parent: v("cparent").trim() || null, inherit_inputs: v("inh") === "yes" };
       case "create_module": {
         if (need("mname")) return "the module name is required";
-        const ports: any[] = [];
-        for (const t of v("mports").split(/[,\s]+/).filter(Boolean)) {
-          const m = /^([A-Za-z_]\w*):(input|output|inout)(?::(\d+))?$/.exec(t);
-          if (!m) return `bad port '${t}' (name:direction[:width])`;
-          ports.push({ name: m[1], direction: m[2], width: Number(m[3] || 1) });
-        }
+        const ports = parsePorts(v("mports"));
+        if (typeof ports === "string") return ports;
         const inst = v("minst").trim(), par = v("mparent").trim();
         if (!!inst !== !!par) return "give BOTH the parent and the instance name, or neither";
         return { operation: kind, module: v("mname").trim(), ports, ...(inst ? { parent: par, instance_name: inst } : {}) };
@@ -131,7 +128,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {kind === "move_instance" && field("into", "Into (sibling)", "soc_top.u_q")}
           {kind === "clone_instance" && <>{field("iname", "New instance name", "u_x2")}{field("cparent", "Place in (optional)", "instance path; default: the original's parent")}
             <label className="cs-f"><span>Inputs</span><select data-testid="cs-inh" value={v("inh") || "no"} onChange={set("inh")}><option value="no">left open</option><option value="yes">as the original's</option></select></label></>}
-          {kind === "create_module" && <>{field("mname", "Module name")}{field("mports", "Ports", "clk:input, d:output:8")}{field("mparent", "Instantiate in (optional)", "instance path")}{field("minst", "Instance name", "u_new")}</>}
+          {kind === "create_module" && <>{field("mname", "Module name")}<div className="cs-f"><span>Ports</span><PortTable value={v("mports") || "[]"} onChange={(s) => setF({ ...f, mports: s })} /></div>{field("mparent", "Instantiate in (optional)", "instance path")}{field("minst", "Instance name", "u_new")}</>}
           {kind === "set_parameter" && <>{field("name", "Parameter")}{field("value", "Value", "constant expression")}</>}
           {kind === "extract_filelist" && <>{field("sources", "Sources", "rtl/a.sv rtl/b.sv")}{field("filelist", "New filelist", "filelists/sub.f")}</>}
           <div className="dlg-actions"><button className="primary" data-testid="cs-add" disabled={readOnly} onClick={add}>Add to change set</button></div>

@@ -785,3 +785,8 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .sc-file:hover, .sc-file.sel { background: var(--surf3); }
 .sc-letter { width: 14px; text-align: center; font-weight: 700; font-size: 11px; }
 .sc-letter.M { color: var(--warn); } .sc-letter.A { color: var(--ok); }
+
+/* port table of the new-module forms */
+.porttable table.grid input, .porttable table.grid select { width: 100%; box-sizing: border-box; }
+.porttable table.grid input.bad { border-color: #f85149; }
+.pt-field { margin: 6px 0; }
