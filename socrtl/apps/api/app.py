@@ -100,6 +100,11 @@ class FilelistBody(BaseModel):
     snapshot: str | None = None
 
 
+class GroupNetsIn(BaseModel):
+    instances: list[str]
+    snapshot: str | None = None
+
+
 class ImpactBody(BaseModel):
     paths: list[str]
     snapshot: str | None = None
@@ -1076,6 +1081,21 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             return template_impact(svc(b.snapshot).model, b.paths)
         except SearchError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/group/nets", tags=["edit"])
+    def group_nets(b: GroupNetsIn) -> dict[str, Any]:
+        """The nets that cross or sit inside a group of sibling instances: INBOUND / OUTBOUND ones become ports of a new module
+        anyway; INTERNAL ones (only the group uses them) can be promoted to output ports (extract_hierarchy ``expose``)."""
+        from socrtl.services.export_service.boundary import extract_boundary
+
+        m = svc(b.snapshot).model
+        by = {i.path: i for i in m.instances}
+        unknown = [p for p in b.instances if p not in by]
+        if unknown or not b.instances:
+            raise HTTPException(422, f"unknown instance(s): {', '.join(unknown) or '(none given)'}")
+        bd = extract_boundary(m, [by[p] for p in b.instances], {})
+        return {"nets": [{"net": i.net, "direction": i.direction, "width": i.width, "pins": i.pins[:6], "kind": i.kind,
+                          "promotable": i.direction == "INTERNAL"} for i in bd.items], "blockers": list(bd.blockers)}
 
     @app.get("/api/bulk_selections", tags=["query"])
     def bulk_selections() -> list[dict[str, Any]]:

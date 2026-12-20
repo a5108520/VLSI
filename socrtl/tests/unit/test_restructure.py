@@ -89,3 +89,12 @@ def test_an_internal_net_can_be_promoted_to_an_output_port(env):
     assert bad["status"] == "REJECTED" and "no_such_net" in reasons(bad)
     assert c.post("/api/edit/apply", json={"plan_id": p["plan_id"], "confirm": True}).status_code == 200
     assert c.post("/api/recompile").json()["status"] == "ok"
+
+
+def test_group_nets_endpoint_lists_boundary_and_internal_nets(env):
+    _, c = env
+    r = c.post("/api/group/nets", json={"instances": ["soc_top.u_cpu", "soc_top.u_smmu"]}).json()
+    by = {n["net"]: n for n in r["nets"]}
+    assert by["irq_smmu"]["promotable"] is True and by["irq_smmu"]["direction"] == "INTERNAL"
+    assert any(not n["promotable"] for n in r["nets"])
+    assert c.post("/api/group/nets", json={"instances": ["soc_top.nope"]}).status_code == 422

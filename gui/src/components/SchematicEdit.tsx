@@ -1,3 +1,4 @@
+import { NetPicker } from "./NetPicker";
 import { PortTable, parsePorts } from "./PortTable";
 import { useEffect, useRef, useState } from "react";
 import type { SchEdge, SchGraph, SchNode, SchPin } from "../types";
@@ -48,7 +49,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
 }
 
 // ------------------------------------------------------------------------------------------------ edit panel
-export interface Field { key: string; label: string; value: string; placeholder?: string; options?: string[]; kind?: "ports" }
+export interface Field { key: string; label: string; value: string; placeholder?: string; options?: string[]; kind?: "ports" | "nets"; instances?: string[] }
 export interface EditSpec {
   title: string;
   lines?: string[];
@@ -85,6 +86,8 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
         <div className="form">
           {(spec.fields ?? []).map((f) => f.kind === "ports" ? (
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><PortTable value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
+          ) : f.kind === "nets" ? (
+            <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><NetPicker instances={f.instances ?? []} value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
           ) : (
             <label key={f.key}>{f.label} {f.options
               ? <select data-testid={`edit-f-${f.key}`} value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })}>
@@ -350,9 +353,14 @@ export function groupSpec(c: Ctx, nodes: SchNode[]): EditSpec | string {
   if (!paths.length) return "select the instances to group (Ctrl+click)";
   return {
     title: `Group ${paths.length} instance(s) into a new module`, lines: [...paths, `→ a new level inside ${leaf(c.scope)}; nets only they use move inside`],
-    fields: [{ key: "module", label: "new module", value: "", placeholder: "e.g. periph_ss" }, { key: "name", label: "instance name", value: "", placeholder: "e.g. u_periph" }],
-    build: (v) => (!IDENT.test(v.module.trim()) || !IDENT.test(v.name.trim()) ? "enter the module and instance names"
-      : [{ operation: "extract_hierarchy", instances: paths, module: v.module.trim(), instance_name: v.name.trim() }]),
+    fields: [{ key: "module", label: "new module", value: "", placeholder: "e.g. periph_ss" }, { key: "name", label: "instance name", value: "", placeholder: "e.g. u_periph" },
+             { key: "expose", label: "Nets of the group: tick the internal ones to promote them to output ports of the new module", value: "[]", kind: "nets", instances: paths }],
+    build: (v) => {
+      if (!IDENT.test(v.module.trim()) || !IDENT.test(v.name.trim())) return "enter the module and instance names";
+      let expose: string[] = [];
+      try { expose = JSON.parse(v.expose || "[]"); } catch { expose = []; }
+      return [{ operation: "extract_hierarchy", instances: paths, module: v.module.trim(), instance_name: v.name.trim(), ...(expose.length ? { expose } : {}) }];
+    },
   };
 }
 

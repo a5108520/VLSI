@@ -252,6 +252,7 @@ export const api = {
   path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
   paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
   history: () => get<any[]>("edit/history"),
+    groupNets: (instances: string[]) => post<{ nets: { net: string; direction: string; width: number; pins: string[]; kind: string; promotable: boolean }[]; blockers: string[] }>("group/nets", { instances }),
     editPlan: (id: string) => get<any>(`edit/plans/${encodeURIComponent(id)}`),
     projectRecipes: () => get<{ recipes: any[] }>("project-recipes"),
     runProjectRecipes: (dry_run: boolean) => post<{ ok: boolean; results: any[] }>("project-recipes/run", { dry_run }),
