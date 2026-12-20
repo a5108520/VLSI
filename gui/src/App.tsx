@@ -27,7 +27,7 @@ import { ExplorerPanel } from "./components/Explorer";
 import { resetCompletions } from "./editorIntel";
 import { Schematic } from "./components/Schematic";
 import { ContextMenu, EditPanel, SelectionBar, edgeMenu, fanOutSpec, findPin, groupSpec, moveIntoSpec, moveOutSpec, multiPinMenu, nodeMenu,
-         paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState } from "./components/SchematicEdit";
+         paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState, buildMenu } from "./components/SchematicEdit";
 import { breadcrumbs, findingsFor, mergeTrace, parentPath, scopeFor, totalIssues } from "./model";
 import type { DrawnWire, Finding, SchEdge, SchGraph, Selection, SourceRef, Summary, TraceResult } from "./types";
 import logoUrl from "./assets/logo.svg";
@@ -791,6 +791,8 @@ export default function App() {
                       </span>
                     ))}
                     <span className="right toolbar-tools">
+                      <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
+                              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>
                       <span className="seg" data-testid="view-mode">
                         <button className={!detail ? "on" : ""} data-testid="view-grouped" onClick={() => setDetail(false)}
                                 title="Ports grouped, wires bundled">Grouped</button>

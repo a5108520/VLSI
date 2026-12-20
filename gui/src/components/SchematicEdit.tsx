@@ -530,3 +530,19 @@ export function SelectionBar({ c, onMenu }: { c: Ctx; onMenu: (m: MenuState) => 
         : "Ctrl+G groups · drag onto a sibling to move into it · drag onto the parent breadcrumb to move out"}</span>
     </div>);
 }
+
+
+/** The structure actions as one visible menu (the same actions as the right-click menus): Build > in the schematic toolbar. */
+export function buildMenu(c: Ctx): MenuState["items"] {
+  const sel = (c.graph?.nodes ?? []).filter((n) => c.selNodes.includes(n.id) && n.kind === "instance");
+  const need = (s: string) => (sel.length ? undefined : s);
+  const newMod = paneMenu(c).find((i) => i !== "-" && i.id === "pane-newmod");
+  return [
+    { id: "bm-clone", label: sel.length ? `Clone ${sel.length} instance${sel.length === 1 ? "" : "s"}` : "Clone selected instances", disabled: need("select instances first (Ctrl+click)"),
+      run: () => runOr(c, cloneSpec(c, sel)) },
+    { id: "bm-wrap", label: sel.length ? `Wrap ${sel.length} instance${sel.length === 1 ? "" : "s"} in a new module (outer wrapper)` : "Wrap selected instances in a new module",
+      disabled: need("select instances first (Ctrl+click)"), hint: "Ctrl+G", run: () => runOr(c, groupSpec(c, sel)) },
+    "-",
+    ...(newMod && newMod !== "-" ? [{ ...newMod, id: "bm-newmod" }] : []),
+  ];
+}
