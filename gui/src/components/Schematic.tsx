@@ -36,6 +36,7 @@ interface Props {
   onShowRtl?: (path: string) => void;
   focus?: { path: string; n: number } | null;                // zoom to this node once it is laid out (error navigation)
   onDropOnNode?: (src: string, target: string) => void;      // regroup by drag & drop: move into a sibling
+  onSelectNodes?: (ids: string[]) => void;                   // Shift+drag a box: the instances inside it
   onDropOnCrumb?: (src: string, crumb: string) => void;      // ... or out, onto a breadcrumb
   onContext?: (t: { kind: "pin"; path: string } | { kind: "node"; node: SchNode } | { kind: "edge"; edge: SchEdge } | { kind: "pane" }, x: number, y: number) => void;
 }
@@ -96,6 +97,7 @@ function Canvas(p: Props) {
   const [rev, setRev] = useState(0); // remount ReactFlow per layout so `fitView` sees the real nodes
   const [busy, setBusy] = useState(false);   // a layout is being computed (in the worker): say so, never look frozen
   const rf = useReactFlow();
+  const lasso = useRef<Record<string, boolean>>({});
   const key = `${p.expanded.join("|")}#${p.detail}#${p.pinFilter.q}#${p.pinFilter.unconnectedOnly}`;
 
   useEffect(() => {
@@ -248,8 +250,15 @@ function Canvas(p: Props) {
         onlyRenderVisibleElements={p.detail && nodes.length + edges.length > 600}
         onMoveStart={() => box.current?.closest(".schematic")?.classList.add("sch-moving")}
         onMoveEnd={() => box.current?.closest(".schematic")?.classList.remove("sch-moving")}
+        onSelectionStart={() => { lasso.current = {}; }}
+        onSelectionEnd={() => {
+          const ids = Object.entries(lasso.current).filter(([, on]) => on).map(([id]) => id).filter((id) => { const n = rf.getNode(id); return !!n && isInst(n); });
+          lasso.current = {};
+          if (ids.length) p.onSelectNodes?.(ids);
+        }}
         onNodesChange={(chs) => {
           const upd: Record<string, { x: number; y: number }> = {};
+          for (const c of chs) if (c.type === "select") lasso.current[c.id] = c.selected;
           for (const c of chs) if (c.type === "position" && c.position) upd[c.id] = c.position;
           if (Object.keys(upd).length) setDragPos((cur) => ({ ...cur, ...upd }));
         }}

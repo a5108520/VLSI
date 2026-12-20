@@ -790,3 +790,6 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .porttable table.grid input, .porttable table.grid select { width: 100%; box-sizing: border-box; }
 .porttable table.grid input.bad { border-color: #f85149; }
 .pt-field { margin: 6px 0; }
+
+.tool-btn { font-weight: 600; padding: 1px 8px; }
+.tool-btn:disabled { opacity: .5; }

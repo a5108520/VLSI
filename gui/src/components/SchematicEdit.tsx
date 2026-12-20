@@ -539,18 +539,35 @@ export function SelectionBar({ c, onMenu }: { c: Ctx; onMenu: (m: MenuState) => 
 }
 
 
-/** The structure actions as one visible menu (the same actions as the right-click menus): Build > in the schematic toolbar. */
-export function buildMenu(c: Ctx): MenuState["items"] {
-  const sel = (c.graph?.nodes ?? []).filter((n) => c.selNodes.includes(n.id) && n.kind === "instance");
-  const need = (s: string) => (sel.length ? undefined : s);
-  const newMod = paneMenu(c).find((i) => i !== "-" && i.id === "pane-newmod");
+/** The structure actions as ONE list: the toolbar buttons and the Build menu both come from here (right-click shows the same items for what you clicked). */
+function selectedInstances(c: Ctx): SchNode[] { return (c.graph?.nodes ?? []).filter((n) => c.selNodes.includes(n.id) && n.kind === "instance"); }
+const PICK = "select instances first (Ctrl+click, or Shift+drag a box on the canvas)";
+
+export function toolActions(c: Ctx): { id: string; label: string; title: string; disabled?: string; run: () => void }[] {
+  const sel = selectedInstances(c);
+  const pick = sel.length ? undefined : PICK;
+  const pane = paneMenu(c);
+  const item = (id: string) => pane.find((i): i is MenuItem => i !== "-" && i.id === id);
   return [
-    { id: "bm-clone", label: sel.length ? `Clone ${sel.length} instance${sel.length === 1 ? "" : "s"}` : "Clone selected instances", disabled: need("select instances first (Ctrl+click)"),
-      run: () => runOr(c, cloneSpec(c, sel)) },
-    { id: "bm-wrap", label: sel.length ? `Wrap ${sel.length} instance${sel.length === 1 ? "" : "s"} in a new module (outer wrapper)` : "Wrap selected instances in a new module",
-      disabled: need("select instances first (Ctrl+click)"), hint: "Ctrl+G", run: () => runOr(c, groupSpec(c, sel)) },
+    { id: "tool-clone", label: "Clone", title: "Copy the selected instances (same module and parameters, outputs open)", disabled: pick, run: () => runOr(c, cloneSpec(c, sel)) },
+    { id: "tool-wrap", label: "Wrap", title: "Put the selected instances into a new module (outer wrapper); internal nets can be promoted to ports", disabled: pick, run: () => runOr(c, groupSpec(c, sel)) },
+    { id: "tool-newmod", label: "New module", title: "A new module with a port table, instantiated in this level", run: () => item("pane-newmod")?.run?.() },
+    { id: "tool-addip", label: "Add IP", title: "Pick an IP from the catalog (or drag it onto the canvas; drop it on an instance to put it inside)", run: c.onAddIp },
+  ];
+}
+
+export function buildMenu(c: Ctx): MenuState["items"] {
+  const sel = selectedInstances(c);
+  const anchor = sel[0];
+  const keep = new Set(["node-wrap", "node-clone", "node-flatten", "node-addport"]);
+  const fromNodes = anchor ? nodeMenu(c, anchor).filter((i): i is MenuItem => i !== "-" && (i.id.startsWith("nodes-") || keep.has(i.id)) && i.id !== "nodes-clear") : [];
+  const pane = paneMenu(c);
+  const pick = (...ids: string[]) => pane.filter((i): i is MenuItem => i !== "-" && ids.includes(i.id));
+  return [
+    ...(fromNodes.length ? [{ id: "bm-sel", label: `${sel.length} instance${sel.length === 1 ? "" : "s"} selected`, disabled: "heading" } as MenuItem, ...fromNodes]
+      : [{ id: "bm-none", label: "Selected instances: " + PICK, disabled: PICK } as MenuItem]),
     "-",
-    ...(newMod && newMod !== "-" ? [{ ...newMod, id: "bm-newmod" }] : []),
+    ...pick("pane-newmod", "pane-addip", "pane-ungroup"),
     "-",
     { id: "bm-wraptop", label: "Wrap the whole design in a new top module...",
       run: () => c.run({ title: "Wrap the whole design in a new top module", lines: ["a new module with the same ports as the current top, one instance of it, and it becomes the project's top"],

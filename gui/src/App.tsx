@@ -27,7 +27,7 @@ import { ExplorerPanel } from "./components/Explorer";
 import { resetCompletions } from "./editorIntel";
 import { Schematic } from "./components/Schematic";
 import { ContextMenu, EditPanel, SelectionBar, edgeMenu, fanOutSpec, findPin, groupSpec, moveIntoSpec, moveOutSpec, multiPinMenu, nodeMenu,
-         paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState, buildMenu } from "./components/SchematicEdit";
+         paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState, buildMenu, toolActions } from "./components/SchematicEdit";
 import { breadcrumbs, findingsFor, mergeTrace, parentPath, scopeFor, totalIssues } from "./model";
 import type { DrawnWire, Finding, SchEdge, SchGraph, Selection, SourceRef, Summary, TraceResult } from "./types";
 import logoUrl from "./assets/logo.svg";
@@ -780,8 +780,9 @@ export default function App() {
                      onDragOver={(e) => { if (viewingOld || !e.dataTransfer.types.includes(IP_DRAG)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setIpOver(true); }}
                      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIpOver(false); }}
                      onDrop={(e) => { setIpOver(false); const raw = e.dataTransfer.getData(IP_DRAG); if (!raw || viewingOld) return; e.preventDefault();
-                       const d = JSON.parse(raw); setIpDrop({ name: d.name, version: d.version, parent: scope, seq: Date.now() }); setLeftPanel("ip"); setLeftOpen(true);
-                       setToast(`${d.name} ${d.version} → ${scope}: fill the parameters / connections (or leave them open) and Preview`); }}>
+                       const d = JSON.parse(raw); const nid = (e.target as HTMLElement).closest(".react-flow__node")?.getAttribute("data-id"); const hit = editCtx.graph?.nodes.find((n) => n.id === nid && n.kind === "instance" && n.group_size === 1); const tgt = hit ? (hit.members[0] ?? hit.id) : scope;
+                       setIpDrop({ name: d.name, version: d.version, parent: tgt, seq: Date.now() }); setLeftPanel("ip"); setLeftOpen(true);
+                       setToast(`${d.name} ${d.version} -> ${tgt} (drop on an instance puts it inside; on the canvas, in this level): fill the parameters / connections (or leave them open) and Preview`); }}>
                   <div className="toolbar" data-testid="breadcrumbs">
                     {breadcrumbs(scope).map((b, i, arr) => (
                       <span key={b.path}>
@@ -791,6 +792,7 @@ export default function App() {
                       </span>
                     ))}
                     <span className="right toolbar-tools">
+                      {toolActions(editCtx).map((a) => <button key={a.id} className="tool-btn" data-testid={`tb-${a.id}`} disabled={viewingOld || !!a.disabled} title={a.disabled ?? a.title} onClick={a.run}>{a.label}</button>)}
                       <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
                               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>
                       <span className="seg" data-testid="view-mode">
@@ -829,7 +831,7 @@ export default function App() {
                   <SelectionBar c={editCtx} onMenu={setMenu} />
                   <Schematic key={`sch-${epoch}`} scope={scope} expanded={expanded} trace={trace} selectedPath={selectedInstance ?? (selection?.type === "endpoint" ? parentPath(selection.path) : null)}
                              selPins={selPins} selNodes={selNodes} onPinClick={onPinClick} onNodeSelect={onNodeSelect} onContext={onContext}
-                             onDropOnNode={viewingOld ? undefined : onDropOnNode} onDropOnCrumb={onDropOnCrumb}
+                             onDropOnNode={viewingOld ? undefined : onDropOnNode} onDropOnCrumb={onDropOnCrumb} onSelectNodes={(ids) => editCtx.onSelectNodes(ids)}
                              selectedEdgeId={edge?.id ?? null} onSelectInstance={(p) => setSelection({ type: "instance", path: p })}
                              onSelectEdge={onSelectEdge} onToggle={onToggle} onDrill={onDrill} onGraph={setGraph} onLaid={(d) => { dossierSch.current = d; }}
                              detail={detail} pinFilter={{ q: pinQLive, unconnectedOnly }} selectedPin={selectedPin}
