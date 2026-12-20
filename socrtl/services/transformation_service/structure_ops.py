@@ -13,7 +13,7 @@ import re
 
 from socrtl.model.schema import PortDirection
 
-from .context import PlanContext
+from .context import PlanContext, Reject
 from .models import AddSources, CloneInstance, CreateFile, CreateModule
 from .operations import _CONST, _taken_names
 from .textutil import line_start, only_ws_before, unit_indent
@@ -156,3 +156,83 @@ def plan_create_module(ctx: PlanContext, op: CreateModule) -> None:
         ctx.affected += [pinst.id, pdef.id]
         ctx.notes.append(f"instance {ppath}.{op.instance_name} of the new module (all ports open)")
     ctx.notes.append(f"new module {op.module} in {rel} ({len(op.ports)} port(s))" + ("" if op.add_to_project else "; not listed in project.yaml"))
+
+
+def _top_instance(ctx: PlanContext):
+    return next(i for i in ctx.model.instances if i.parent_id is None)
+
+
+def _edit_project(ctx: PlanContext, build, why: str) -> None:
+    from .projectfile import ProjectFileError
+    from .workspace_ops import _manifest
+
+    _root, mrel = _manifest(ctx)
+    old = ctx.read(mrel).decode("utf-8")
+    try:
+        new = build(old)
+    except ProjectFileError as exc:
+        raise Reject(f"project.yaml cannot be edited safely: {exc}") from None
+    ctx.replace_file_text(mrel, old, new, why)
+
+
+def plan_set_top(ctx: PlanContext, op) -> None:
+    from .projectfile import top_edit
+
+    cur = ctx.model.project.top
+    ctx.check("top-differs", f"'{op.top}' is not the top already", op.top != cur, f"'{op.top}' is already the top")
+    ctx.check("top-exists", f"module '{op.top}' exists in the design", op.top in ctx.def_by_name,
+              f"unknown module '{op.top}'.{ctx.suggest(op.top, sorted(ctx.def_by_name))}")
+
+    def build(text: str) -> str:
+        a, b, t = top_edit(text, op.top)
+        return text[:a] + t + text[b:]
+    _edit_project(ctx, build, f"set the top to {op.top}")
+    ctx.expectations.append({"kind": "top_changed", "top": op.top})
+    ctx.notes.append(f"the top becomes {op.top} (was {cur})")
+
+
+def plan_wrap_top(ctx: PlanContext, op) -> None:
+    from .models import CreateFile
+    from .projectfile import add_files_edit, top_edit
+    from .workspace_ops import norm_rel, plan_create_file
+
+    top = _top_instance(ctx)
+    d = ctx.def_by_id[top.definition_id]
+    ctx.check("wrap-module-free", f"module '{op.module}' does not exist yet", op.module not in ctx.def_by_name,
+              f"module '{op.module}' already exists in the design")
+    ctx.check("wrap-not-vhdl", f"the top {d.name} is not VHDL", not ctx.is_vhdl(d), "wrapping a VHDL top is NOT IMPLEMENTED")
+    params = dict(getattr(ctx.project, "parameters", {}) or {})
+    ctx.check("wrap-no-top-parameters", "project.yaml sets no top-level parameter overrides", not params,
+              f"project.yaml parameters {sorted(params)} apply to the top by name and would be lost: move them into the wrapper first")
+    ports = sorted((p for p in ctx.model.ports if p.definition_id == d.id), key=lambda p: p.index)
+    decl, conns = [], []
+    for p in ports:
+        e = ctx.ep_by_path.get(f"{top.path}.{p.name}")
+        ok = e is not None and e.width is not None and not e.unpacked and e.direction is not None and e.direction.value in ("input", "output", "inout")
+        ctx.check("wrap-port-supported", f"port {p.name} of {d.name} can be wrapped", ok,
+                  f"{p.name}: interface, unpacked or unknown-width ports are NOT IMPLEMENTED in wrap_top")
+        if not ok:
+            continue
+        decl.append(f"    {e.direction.value:<6} logic" + (f" [{e.width - 1}:0]" if e.width > 1 else "") + f" {p.name}")
+        conns.append(f"        .{p.name}({p.name})")
+    rel = norm_rel(op.file or f"rtl/{op.module}.sv")
+    ctx.check("wrap-file-sv", f"{rel} is a SystemVerilog file", rel.lower().endswith((".sv", ".v")), "wrap_top writes SystemVerilog")
+    lines = ["// Created by SoC Builder (wrap_top): the whole design inside a new module", f"module {op.module}" + (" (" if decl else " ();")]
+    lines += [x + ("," if i < len(decl) - 1 else "") for i, x in enumerate(decl)]
+    if decl:
+        lines.append(");")
+    lines += [f"    {d.name} {op.instance_name} (", ",\n".join(conns), "    );", "endmodule"] if conns else [f"    {d.name} {op.instance_name} ();", "endmodule"]
+    plan_create_file(ctx, CreateFile(file=rel, text="\n".join(lines) + "\n"))
+
+    def build(text: str) -> str:
+        a, b, t = add_files_edit(text, [rel], "systemverilog", None)
+        text = text[:a] + t + text[b:]
+        if op.make_top:
+            a, b, t = top_edit(text, op.module)
+            text = text[:a] + t + text[b:]
+        return text
+    _edit_project(ctx, build, "list the new top module" + (" and make it the top" if op.make_top else ""))
+    ctx.expectations.append({"kind": "sources_changed", "added": [rel], "removed": []})
+    if op.make_top:
+        ctx.expectations.append({"kind": "top_changed", "top": op.module})
+    ctx.notes.append(f"new module {op.module} ({len(decl)} port(s)) around {d.name}" + (f"; it becomes the top (was {d.name})" if op.make_top else ""))

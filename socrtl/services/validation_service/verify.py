@@ -497,6 +497,7 @@ _VERIFIERS = {
     "hierarchy_moved": lambda exp, a, b: _hierarchy_moved(exp, a, b),
     "connections_named": lambda exp, a, b: _connections_named(exp, a, b),
     "sources_changed": lambda exp, a, b: _sources_changed(exp, a, b),
+    "top_changed": lambda exp, a, b: [] if b.project.top == exp["top"] else [f"the top is {b.project.top}, expected {exp['top']}"],
     "workspace_changed": lambda exp, a, b: [],  # a new file / catalog: no effect on the design expected
     "free_edit": lambda exp, a, b: [],  # a text edit predicts nothing: the delta is reported, errors block  # checked on the resolved projects by verify_build
     "port_added": _port_added, "port_removed": _port_removed, "signal_added": _signal_added,
@@ -569,7 +570,7 @@ def unexpected_changes(expectations: list[dict[str, Any]], a: DesignModel, b: De
         elif k == "ip_added":
             new_inst.append(e["instance"])
             new_defs.update(e["definitions"])
-    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed", "instance_added") for e in expectations):
+    if any(e["kind"] in ("free_edit", "hierarchy_extracted", "hierarchy_flattened", "hierarchy_moved", "sources_changed", "workspace_changed", "instance_added", "top_changed") for e in expectations):
         return []  # reported in the delta, not judged
     out: list[str] = []
 

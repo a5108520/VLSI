@@ -336,8 +336,26 @@ class CreateModule(_Op):
     instance_name: str | None = Field(default=None, pattern=IDENT)
 
 
+class SetTop(_Op):
+    """Make another module the project's top (project.yaml ``project.top``). The design is rebuilt from it."""
+
+    operation: Literal["set_top"] = "set_top"
+    top: str = Field(pattern=IDENT)
+
+
+class WrapTop(_Op):
+    """A NEW module around the whole design: same ports as the current top, one instance of it, and (default) the new module
+    becomes the project's top. The new file is listed in project.yaml in the same edit."""
+
+    operation: Literal["wrap_top"] = "wrap_top"
+    module: str = Field(pattern=IDENT)
+    instance_name: str = Field(default="u_core", pattern=IDENT)
+    file: str | None = None  # default rtl/<module>.sv
+    make_top: bool = True
+
+
 Operation = Annotated[
-    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed | CreateFile | AddSources | RemoveSources | AddCatalog | CloneInstance | CreateModule,
+    AddPort | RemovePort | AddSignal | RemoveSignal | RenameLocalSignal | Connect | Reconnect | Disconnect | AddIP | RemoveIP | ReplaceIP | ChangeIPVersion | SetParameter | ExtractFilelist | EditFile | ExtractHierarchy | BulkConnect | BulkDisconnect | BulkSetParameter | FlattenInstance | MoveInstance | MoveInstanceOut | ConvertNamed | CreateFile | AddSources | RemoveSources | AddCatalog | CloneInstance | CreateModule | SetTop | WrapTop,
     Field(discriminator="operation"),
 ]
 

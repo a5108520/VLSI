@@ -206,3 +206,14 @@ def remove_manifest_edits(text: str, listed_equal) -> list[tuple[int, int]]:
         key = next(k for k, v in ip.value if v is man)
         return [_line_span(text, key.start_mark.index, _leaf_end(man))]
     return [_line_span(text, n.start_mark.index, n.end_mark.index) for n in gone]
+
+
+def top_edit(text: str, new_top: str) -> tuple[int, int, str]:
+    """Replacement (start, end, text) of ``project.top`` (layout and comments around it are kept)."""
+    proj = _get(_root(text), "project")
+    if not isinstance(proj, MappingNode):
+        raise ProjectFileError("project.yaml has no 'project:' block")
+    top = _get(proj, "top")
+    if not isinstance(top, ScalarNode):
+        raise ProjectFileError("project.top is not a plain value")
+    return top.start_mark.index, top.end_mark.index, new_top

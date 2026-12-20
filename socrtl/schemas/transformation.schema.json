@@ -1426,6 +1426,28 @@
       "title": "SetParameter",
       "type": "object"
     },
+    "SetTop": {
+      "additionalProperties": false,
+      "description": "Make another module the project's top (project.yaml ``project.top``). The design is rebuilt from it.",
+      "properties": {
+        "operation": {
+          "const": "set_top",
+          "default": "set_top",
+          "title": "Operation",
+          "type": "string"
+        },
+        "top": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Top",
+          "type": "string"
+        }
+      },
+      "required": [
+        "top"
+      ],
+      "title": "SetTop",
+      "type": "object"
+    },
     "Stage": {
       "properties": {
         "detail": {
@@ -1561,6 +1583,51 @@
       ],
       "title": "ValidationResult",
       "type": "object"
+    },
+    "WrapTop": {
+      "additionalProperties": false,
+      "description": "A NEW module around the whole design: same ports as the current top, one instance of it, and (default) the new module\nbecomes the project's top. The new file is listed in project.yaml in the same edit.",
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "instance_name": {
+          "default": "u_core",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Instance Name",
+          "type": "string"
+        },
+        "make_top": {
+          "default": true,
+          "title": "Make Top",
+          "type": "boolean"
+        },
+        "module": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$",
+          "title": "Module",
+          "type": "string"
+        },
+        "operation": {
+          "const": "wrap_top",
+          "default": "wrap_top",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module"
+      ],
+      "title": "WrapTop",
+      "type": "object"
     }
   },
   "$id": "https://socrtl.dev/schemas/transformation.schema.json",
@@ -1599,7 +1666,9 @@
             "remove_sources": "#/$defs/RemoveSources",
             "rename_local_signal": "#/$defs/RenameLocalSignal",
             "replace_ip": "#/$defs/ReplaceIP",
-            "set_parameter": "#/$defs/SetParameter"
+            "set_parameter": "#/$defs/SetParameter",
+            "set_top": "#/$defs/SetTop",
+            "wrap_top": "#/$defs/WrapTop"
           },
           "propertyName": "operation"
         },
@@ -1690,6 +1759,12 @@
           },
           {
             "$ref": "#/$defs/CreateModule"
+          },
+          {
+            "$ref": "#/$defs/SetTop"
+          },
+          {
+            "$ref": "#/$defs/WrapTop"
           }
         ]
       },
@@ -1769,7 +1844,9 @@
                 "remove_sources": "#/$defs/RemoveSources",
                 "rename_local_signal": "#/$defs/RenameLocalSignal",
                 "replace_ip": "#/$defs/ReplaceIP",
-                "set_parameter": "#/$defs/SetParameter"
+                "set_parameter": "#/$defs/SetParameter",
+                "set_top": "#/$defs/SetTop",
+                "wrap_top": "#/$defs/WrapTop"
               },
               "propertyName": "operation"
             },
@@ -1860,6 +1937,12 @@
               },
               {
                 "$ref": "#/$defs/CreateModule"
+              },
+              {
+                "$ref": "#/$defs/SetTop"
+              },
+              {
+                "$ref": "#/$defs/WrapTop"
               }
             ]
           },

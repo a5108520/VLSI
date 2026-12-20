@@ -242,3 +242,18 @@ def test_bulk_select_pattern_is_resolved_when_planned(design, tmp_path):
     assert none["status"] == "REJECTED"
     wrong = c.post("/api/edit/plan", json={"operations": [{"operation": "bulk_disconnect", "select": "kind:instance def:gpc_top"}]}).json()
     assert wrong["status"] == "REJECTED"
+
+
+def test_set_top_and_wrap_top_are_validated_edits(design, tmp_path):
+    root, c = env(design, tmp_path, "top")
+    top = c.get("/api/summary").json()["top"]
+    w = c.post("/api/edit/plan", json={"operations": [{"operation": "wrap_top", "module": "chip_top", "instance_name": "u_core"}]}).json()
+    assert w["status"] == "VALIDATED", (w["status"], w.get("validation"), [p for p in w["preconditions"] if not p["ok"]])
+    assert "chip_top" in w["patch"] and "u_core" in w["patch"] and any("top" in n for n in w["report"]["summary"])
+    assert c.post("/api/edit/apply", json={"plan_id": w["plan_id"], "confirm": True}).status_code == 200
+    assert c.post("/api/recompile").json()["status"] == "ok"
+    assert c.get("/api/summary").json()["top"] == "chip_top"
+    assert c.post("/api/edit/plan", json={"operations": [{"operation": "wrap_top", "module": "chip_top"}]}).json()["status"] == "REJECTED"   # exists now
+    back = c.post("/api/edit/plan", json={"operations": [{"operation": "set_top", "top": top}]}).json()
+    assert back["status"] == "VALIDATED", (back["status"], back.get("validation"))
+    assert c.post("/api/edit/plan", json={"operations": [{"operation": "set_top", "top": "nope_mod"}]}).json()["status"] == "REJECTED"
