@@ -793,3 +793,10 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 
 .tool-btn { font-weight: 600; padding: 1px 8px; }
 .tool-btn:disabled { opacity: .5; }
+
+/* schematic toolbar in two rows: breadcrumb, then the edit tools (Undo / Pending / Validate on the right, hint on its own line) */
+.edit-toolbar { padding: 5px 14px; }
+.edit-toolbar .toolbar-tools { margin-left: 0; flex: 1 1 auto; flex-wrap: wrap; gap: 8px; }
+.edit-toolbar .tb-group { order: 20; margin-left: auto; display: inline-flex; gap: 6px; flex: none; }
+.edit-toolbar .sch-hint { order: 30; flex: 1 0 100%; }
+.edit-toolbar .tool-btn { white-space: nowrap; }

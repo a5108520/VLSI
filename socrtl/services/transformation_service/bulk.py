@@ -16,7 +16,7 @@ copy its own bits), a shared template that would make several outputs drive one 
 
 from __future__ import annotations
 
-from socrtl.model.schema import PortDirection
+from socrtl.model.schema import EndpointKind, PortDirection
 
 from .context import PlanContext
 from .models import BulkConnect, BulkDisconnect, BulkSetParameter, Connect, Disconnect, Reconnect, SetParameter
@@ -51,6 +51,24 @@ def _targets(ctx: PlanContext, select: str | None, given: list[str], kind: str) 
 def plan_bulk_connect(ctx: PlanContext, op: BulkConnect) -> None:
     dests_in = list(dict.fromkeys(_targets(ctx, op.select, op.destinations, "port")))
     ctx.check("bulk-nonempty", "at least one destination port is given", bool(dests_in), "no destinations")
+    # an output port of the TOP as destination, a child's output pin as source: the top has no parent to bind it from, so the
+    # child's pin is bound to the top's port instead (what drawing the wire does); the chosen bits apply to the top's port
+    src_ep = ctx.lookup_endpoint(op.source.strip())
+    for p in list(dests_in):
+        ep = ctx.lookup_endpoint(p)
+        top = ctx.inst_by_id.get(ep.instance_id) if ep is not None else None
+        if (ep is None or top is None or top.parent_id is not None or ep.kind != EndpointKind.PORT
+                or ep.direction != PortDirection.OUTPUT or src_ep is None or src_ep.kind != EndpointKind.PORT
+                or src_ep.direction != PortDirection.OUTPUT):
+            continue
+        child = ctx.inst_by_id.get(src_ep.instance_id)
+        if child is None or child.parent_id != top.id:
+            continue
+        plan_connect(ctx, Connect(source=ep.name, destination=src_ep.path, bits=op.bits, strategy="SAME_SCOPE",
+                                  allow_width_mismatch=op.allow_width_mismatch), "reconnect" if op.mode == "reconnect" else "connect")
+        ctx.notes.append(f"{src_ep.path} drives the top's output port {ep.name}"
+                         + (f"[{op.bits}]" if op.bits else ""))
+        dests_in.remove(p)
     resolved = [_dest(ctx, p) for p in dests_in]
     selected = set(dests_in)
     outs = [d.path for d, _, _ in resolved if d.direction == PortDirection.OUTPUT]

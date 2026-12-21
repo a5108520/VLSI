@@ -135,6 +135,15 @@ def test_a_narrow_child_output_can_drive_part_of_a_wider_boundary_output(env):
     with pytest.raises(ValueError, match="narrower source"):          # child -> child stays refused
         propose_draw(m, "top.u_src.q4", "top.u_dst.d")
 
+def test_bulk_connect_to_a_top_output_port_binds_the_child_output(env):
+    root, m, proj = env
+    ops = TypeAdapter(list[Operation]).validate_python(
+        [{"operation": "bulk_connect", "source": "top.u_src.q4", "destinations": ["top.o2"], "bits": "3:0"}])
+    p = TransformationEngine(m, root, proj).plan(ops)
+    assert p.status == "PLANNED", reasons(p)
+    assert ".q4(o2[3:0])" in result(root, p, "top.sv")
+    assert validate_plan(p, m, proj).passed
+
 def test_a_new_pin_on_the_load_side_declares_the_port_and_connects_it(env):
     root, m, proj = env
     pr = propose_draw(m, "top.u_src.q", f"top.u_dst.{NEW_PIN}", new_pin={"name": "extra"})

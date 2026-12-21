@@ -809,7 +809,12 @@ export default function App() {
                         {i < arr.length - 1 && <span className="sep"> › </span>}
                       </span>
                     ))}
-                    <span className="right toolbar-tools">
+                    </div>
+                  <div className="toolbar edit-toolbar" data-testid="edit-toolbar">
+                    <span className="toolbar-tools">
+                      <span className="tb-group"><button className="tool-btn" data-testid="tb-undo" disabled={viewingOld} title="Undo the last applied change (Ctrl+Z): reverts its change set and recompiles" onClick={undoLast}>Undo</button>
+                      <button className="tool-btn" data-testid="tb-pending" disabled={viewingOld} title="Pending changes: edits you added to the Change set and have not applied yet. Click to review, validate and apply them all at once" onClick={() => openChangeSet()}>Pending ({queue.length})</button>
+                      <button className="tool-btn" data-testid="tb-validate" disabled={viewingOld || !queue.length} title={queue.length ? "Open the Change set to preview, validate and apply the pending changes" : "Nothing pending: use Add to Change set on an edit first"} onClick={() => openChangeSet()}>Validate</button></span>
                       {toolActions(editCtx).map((a) => <button key={a.id} className="tool-btn" data-testid={`tb-${a.id}`} disabled={viewingOld || !!a.disabled} title={a.disabled ?? a.title} onClick={a.run}>{a.label}</button>)}
                       <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
                               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>
