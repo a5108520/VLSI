@@ -63,7 +63,7 @@ export function PlanView({ plan, busy, onApply, noQueue }: { plan: PlanResult; b
         <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
       ))}</pre>}
       {!noQueue && plan.status !== "REJECTED" && planOps.get(plan.plan_id) && queueBridge.add && (
-        <div className="apply-row"><button data-testid="btn-add-to-changeset" title="Keep this change in the Change set and apply it together with others, in one go"
+        <div className="apply-row"><button className="cs-btn has-items" data-testid="btn-add-to-changeset" title="Keep this change in the Change set and apply it together with others, in one go"
           onClick={() => { queueBridge.add?.(planOps.get(plan.plan_id)!); }}>Add to Change set (apply later with others)</button></div>
       )}
       {(plan.status === "VALIDATED" || (plan.status === "FAILED" && ovr?.allowed)) && <EcrFields value={ecr} onChange={setEcr} settings={ecrSet} />}

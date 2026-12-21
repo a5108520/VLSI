@@ -95,7 +95,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
         if (typeof ports === "string") return ports;
         const inst = v("minst").trim(), par = v("mparent").trim();
         if (!!inst !== !!par) return "give BOTH the parent and the instance name, or neither";
-        return { operation: kind, module: v("mname").trim(), ports, ...(inst ? { parent: par, instance_name: inst } : {}) };
+        return { operation: kind, module: v("mname").trim(), ports, ...(v("mbody").trim() ? { body: v("mbody") } : {}), ...(inst ? { parent: par, instance_name: inst } : {}) };
       }
       case "move_instance": return need("instance", "into") ? "instance and target are required" : { operation: kind, instance: v("instance").trim(), into: v("into").trim() };
       case "extract_filelist": return need("sources", "filelist") ? "sources and the new filelist are required" : { operation: kind, sources: v("sources").split(/[\s,]+/).filter(Boolean), filelist: v("filelist").trim() };
@@ -128,7 +128,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {kind === "move_instance" && field("into", "Into (sibling)", "soc_top.u_q")}
           {kind === "clone_instance" && <>{field("iname", "New instance name", "u_x2")}{field("cparent", "Place in (optional)", "instance path; default: the original's parent")}
             <label className="cs-f"><span>Inputs</span><select data-testid="cs-inh" value={v("inh") || "no"} onChange={set("inh")}><option value="no">left open</option><option value="yes">as the original's</option></select></label></>}
-          {kind === "create_module" && <>{field("mname", "Module name")}<div className="cs-f"><span>Ports</span><PortTable value={v("mports") || "[]"} onChange={(s) => setF({ ...f, mports: s })} /></div>{field("mparent", "Instantiate in (optional)", "instance path")}{field("minst", "Instance name", "u_new")}</>}
+          {kind === "create_module" && <>{field("mname", "Module name")}<label className="cs-f"><span>RTL (optional)</span><textarea data-testid="cs-mbody" rows={6} spellCheck={false} placeholder="assign dout = din;  (goes below the port list; leave empty to write it later)" value={v("mbody")} onChange={(e) => setF({ ...f, mbody: e.target.value })} style={{ width: "100%", fontFamily: "var(--mono, monospace)" }} /></label><div className="cs-f"><span>Ports</span><PortTable value={v("mports") || "[]"} onChange={(s) => setF({ ...f, mports: s })} /></div>{field("mparent", "Instantiate in (optional)", "instance path")}{field("minst", "Instance name", "u_new")}</>}
           {kind === "set_parameter" && <>{field("name", "Parameter")}{field("value", "Value", "constant expression")}</>}
           {kind === "extract_filelist" && <>{field("sources", "Sources", "rtl/a.sv rtl/b.sv")}{field("filelist", "New filelist", "filelists/sub.f")}</>}
           <div className="dlg-actions"><button className="primary" data-testid="cs-add" disabled={readOnly} onClick={add}>Add to change set</button></div>

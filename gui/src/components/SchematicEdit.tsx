@@ -49,7 +49,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
 }
 
 // ------------------------------------------------------------------------------------------------ edit panel
-export interface Field { key: string; label: string; value: string; placeholder?: string; options?: string[]; kind?: "ports" | "nets"; instances?: string[] }
+export interface Field { key: string; label: string; value: string; placeholder?: string; options?: string[]; kind?: "ports" | "nets" | "text"; instances?: string[] }
 export interface EditSpec {
   title: string;
   lines?: string[];
@@ -86,6 +86,10 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
         <div className="form">
           {(spec.fields ?? []).map((f) => f.kind === "ports" ? (
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><PortTable value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
+          ) : f.kind === "text" ? (
+            <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div>
+              <textarea className="rtl-body" data-testid={`edit-f-${f.key}`} rows={10} spellCheck={false} value={v[f.key] ?? ""} placeholder={f.placeholder}
+                        style={{ width: "100%", fontFamily: "var(--mono, monospace)" }} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} /></div>
           ) : f.kind === "nets" ? (
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><NetPicker instances={f.instances ?? []} value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
           ) : (
@@ -110,7 +114,7 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
         {P.done && <div className="okbox" data-testid="edit-done">{P.done}</div>}
         <div className="xrow">
           <button className="primary" data-testid="edit-preview" disabled={!ops || P.busy || readOnly} onClick={() => go()}>{P.busy ? "Validating…" : "Preview & validate"}</button>
-          <button data-testid="edit-queue" disabled={!ops || readOnly} title="add these operations to the Change set and plan them together with others"
+          <button className="cs-btn has-items" data-testid="edit-queue" disabled={!ops || readOnly} title="add these operations to the Change set and plan them together with others"
                   onClick={() => ops && onQueue(ops)}>Add to Change set</button>
         </div>
         {P.err && <div className="err" data-testid="edit-error">{P.err}</div>}
@@ -497,12 +501,14 @@ export function paneMenu(c: Ctx): MenuState["items"] {
     { id: "pane-newmod", label: `New module in ${c.scopeDef}…`, run: () => c.run({
       title: `A new module, instantiated in ${c.scopeDef}`, lines: ["a new file in the project (listed in project.yaml); the instance has every port open"],
       fields: [{ key: "module", label: "module name", value: "" }, { key: "inst", label: "instance name", value: "" },
-               { key: "ports", label: "Ports of the new module", value: "[]", kind: "ports" }],
+               { key: "ports", label: "Ports of the new module", value: "[]", kind: "ports" },
+               { key: "body", label: "RTL of the module (optional, goes below the port list; leave empty to write it later in the editor)", value: "", kind: "text",
+                 placeholder: "assign dout = din;\n\nalways_ff @(posedge clk) ..." }],
       build: (v) => {
         if (!IDENT.test(v.module.trim()) || !IDENT.test(v.inst.trim())) return "enter the module and instance names";
         const ports = parsePorts(v.ports);
         if (typeof ports === "string") return ports;
-        return [{ operation: "create_module", module: v.module.trim(), ports, parent: c.scope, instance_name: v.inst.trim() }];
+        return [{ operation: "create_module", module: v.module.trim(), ports, body: v.body ?? "", parent: c.scope, instance_name: v.inst.trim() }];
       } }) },
     { id: "pane-ungroup", label: `Ungroup this level (flatten ${leaf(c.scope)} into ${c.scopeParent ? leaf(c.scopeParent) : "—"})`,
       disabled: c.scopeParent ? undefined : "the top cannot be ungrouped",

@@ -425,6 +425,7 @@ class IpNewIn(BaseModel):
     description: str = ""
     manifest_text: str | None = None
     catalog: str | None = None      # POST /api/ip/new: the catalog directory (default: the first one of the project)
+    rtl_text: str | None = None     # RTL typed in the wizard (no files given): written as <module>.sv, the manifest is inferred from it
 
 
 class EditorLintIn(BaseModel):
@@ -1431,16 +1432,36 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         root = ip_project_root()
         return [ip_path(root, f, request) for f in b.files if f.strip()], root
 
+    def ip_rtl_files(b: IpNewIn, files: list[Path]) -> tuple[list[Path], Path | None]:
+        """RTL typed in the wizard (and no files): a temporary <module>.sv the IP is built from (the caller removes the folder)."""
+        import re as _re
+        import tempfile
+
+        if files or not (b.rtl_text or "").strip():
+            return files, None
+        if not _re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", b.module or ""):
+            raise HTTPException(422, f"'{b.module}' is not a valid module name")
+        d = Path(tempfile.mkdtemp(prefix="ip-rtl-"))
+        f = d / f"{b.module}.sv"
+        f.write_text(b.rtl_text or "", encoding="utf-8")
+        return [f], d
+
     @app.post("/api/ip/new/preview", tags=["ip"])
     def ip_new_preview(b: IpNewIn, request: Request) -> dict[str, Any]:
         """The ip.yaml the wizard would write (inferred from the RTL, or ``manifest_text`` as edited) and its
         verification against the RTL. Nothing is written."""
         from socrtl.services.ip_service import preview_import
+        import shutil
+
         files, _ = ip_new_args(b, request)
+        files, tmpd = ip_rtl_files(b, files)
         try:
             return preview_import(files, b.module, b.name, b.version, b.vendor, b.description, b.manifest_text)
         except IPError as exc:
             raise HTTPException(422, str(exc)) from exc
+        finally:
+            if tmpd is not None:
+                shutil.rmtree(tmpd, ignore_errors=True)
 
     @app.post("/api/ip/new", tags=["ip"])
     def ip_new_create(b: IpNewIn, request: Request) -> dict[str, Any]:
@@ -1448,7 +1469,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         does not verify or that version exists). ``registered``: the catalog is one of the project's; if not,
         register it (change set: add_catalog) to use the IP."""
         from socrtl.services.ip_service import create_ip
+        import shutil
+
         files, root = ip_new_args(b, request)
+        files, tmpd = ip_rtl_files(b, files)
         cats = ip_catalog_dirs()
         cat_s = b.catalog or (ip_rel(root, cats[0]) if cats else "catalog")
         cat = ip_path(root, cat_s, request)
@@ -1456,6 +1480,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             dest, info = create_ip(files, b.module, b.name, b.version, cat, b.vendor, b.description, b.manifest_text)
         except IPError as exc:
             raise HTTPException(422, str(exc)) from exc
+        finally:
+            if tmpd is not None:
+                shutil.rmtree(tmpd, ignore_errors=True)
         registered = any(cat.resolve() == c.resolve() for c in cats)
         return {**info, "dest": ip_rel(root, dest), "catalog": ip_rel(root, cat), "registered": registered}
 

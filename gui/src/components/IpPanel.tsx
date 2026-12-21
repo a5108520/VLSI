@@ -203,6 +203,7 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () =>
   const [version, setVersion] = useState("1.0.0");
   const [vendor, setVendor] = useState("");
   const [desc, setDesc] = useState("");
+  const [rtlText, setRtlText] = useState("");
   const [catalog, setCatalog] = useState("");
   const [pv, setPv] = useState<IpNewInfo | null>(null);
   const [text, setText] = useState("");
@@ -236,6 +237,7 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () =>
     files: src === "empty" ? [] : files.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
     module: module.trim(), name: name.trim(), version: version.trim(), vendor: vendor.trim() || null, description: desc.trim(),
     manifest_text: manifest ?? null, catalog: catalog.trim() || null,
+    rtl_text: src === "empty" && rtlText.trim() ? rtlText : null,
   });
   const run = <T,>(p: Promise<T>, then: (r: T) => void) => {
     setBusy(true); setErr(null);
@@ -269,6 +271,10 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () =>
             <textarea data-testid="ipw-files" rows={4} value={files} onChange={(e) => { setFiles(e.target.value); stale(); }} spellCheck={false} />
           </label>
         )}
+        {src === "empty" && <label className="ipw-files">RTL of the IP <small className="muted">(optional: write it now and the ports, clocks, resets and interfaces of ip.yaml are inferred from it; leave empty to get the template below and write it later)</small>
+            <textarea data-testid="ipw-rtl" rows={10} spellCheck={false} value={rtlText} placeholder={"module my_ip (input logic clk, input logic rst_n, output logic done);\n  ...\nendmodule"}
+                      style={{ fontFamily: "var(--mono, monospace)" }} onChange={(e) => { setRtlText(e.target.value); stale(); }} />
+          </label>}
         {src === "empty" && <div className="muted small">A compilable starting point: <code>rtl/&lt;module&gt;.sv</code> with clk / rst_n / done and its manifest - edit both afterwards.</div>}
 
         <h5>2 · Identity and catalog</h5>

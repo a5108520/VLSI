@@ -800,3 +800,12 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .edit-toolbar .tb-group { order: 20; margin-left: auto; display: inline-flex; gap: 6px; flex: none; }
 .edit-toolbar .sch-hint { order: 30; flex: 1 0 100%; }
 .edit-toolbar .tool-btn { white-space: nowrap; }
+
+/* Change set controls: amber outline when empty, solid amber with a count when changes are waiting; validate is green */
+.cs-btn { border: 1px solid #d9a441; color: #e8b85c; background: transparent; font-weight: 600; }
+.cs-btn:hover:not(:disabled) { background: rgba(217,164,65,.18); }
+.cs-btn.has-items { background: #d9a441; color: #1b1405; border-color: #d9a441; box-shadow: 0 0 0 2px rgba(217,164,65,.25); }
+.cs-btn.has-items:hover:not(:disabled) { background: #e8b85c; }
+.cs-btn.cs-validate.has-items { background: #2ea36b; border-color: #2ea36b; color: #fff; box-shadow: 0 0 0 2px rgba(46,163,107,.25); }
+.cs-btn.cs-validate.has-items:hover:not(:disabled) { background: #3bb87c; }
+.cs-btn:disabled { opacity: .5; }

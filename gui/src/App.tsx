@@ -705,7 +705,7 @@ export default function App() {
           <span className="grow" />
           <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level"><Icon name="back" size={15} /></button>
           <button className="tbtn run" data-testid="tb-build" disabled={building} onClick={build} title="Build &amp; Check"><Icon name="play" size={13} /> <span>Build &amp; Check</span></button>
-          <button className="tbtn" data-testid="tb-changeset" onClick={() => openChangeSet()} title="Change set: the changes you queued. Preview and apply them all at once (also Design > Change set)">
+          <button className={`tbtn cs-btn ${queue.length ? "has-items" : ""}`} data-testid="tb-changeset" onClick={() => openChangeSet()} title="Change set: the changes you queued. Preview and apply them all at once (also Design > Change set)">
             <Icon name="layers" size={13} /> <span>Change set ({queue.length})</span></button>
           <button className="tbtn run equiv" data-testid="tb-equiv" disabled={building || viewingOld} onClick={() => setEquivOpen(true)}
                   title="Equivalence check: does each module whose RTL changed since a build still behave the same? (formal, per module; sub-instances as black boxes)">
@@ -813,8 +813,8 @@ export default function App() {
                   <div className="toolbar edit-toolbar" data-testid="edit-toolbar">
                     <span className="toolbar-tools">
                       <span className="tb-group"><button className="tool-btn" data-testid="tb-undo" disabled={viewingOld} title="Undo the last applied change (Ctrl+Z): reverts its change set and recompiles" onClick={undoLast}>Undo</button>
-                      <button className="tool-btn" data-testid="tb-pending" disabled={viewingOld} title="Pending changes: edits you added to the Change set and have not applied yet. Click to review, validate and apply them all at once" onClick={() => openChangeSet()}>Pending ({queue.length})</button>
-                      <button className="tool-btn" data-testid="tb-validate" disabled={viewingOld || !queue.length} title={queue.length ? "Open the Change set to preview, validate and apply the pending changes" : "Nothing pending: use Add to Change set on an edit first"} onClick={() => openChangeSet()}>Validate</button></span>
+                      <button className={`tool-btn cs-btn ${queue.length ? "has-items" : ""}`} data-testid="tb-pending" disabled={viewingOld} title="Pending changes: edits you added to the Change set and have not applied yet. Click to review, validate and apply them all at once" onClick={() => openChangeSet()}>Pending ({queue.length})</button>
+                      <button className={`tool-btn cs-btn cs-validate ${queue.length ? "has-items" : ""}`} data-testid="tb-validate" disabled={viewingOld || !queue.length} title={queue.length ? "Open the Change set to preview, validate and apply the pending changes" : "Nothing pending: use Add to Change set on an edit first"} onClick={() => openChangeSet()}>Validate</button></span>
                       {toolActions(editCtx).map((a) => <button key={a.id} className="tool-btn" data-testid={`tb-${a.id}`} disabled={viewingOld || !!a.disabled} title={a.disabled ?? a.title} onClick={a.run}>{a.label}</button>)}
                       <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
                               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>

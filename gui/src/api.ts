@@ -157,7 +157,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
 }
 
 /** New IP wizard: files (none = an empty template), top module, identity, the edited ip.yaml, the catalog folder */
-export interface IpNewBody { files: string[]; module: string; name: string; version: string; vendor: string | null;
+export interface IpNewBody { rtl_text?: string | null; files: string[]; module: string; name: string; version: string; vendor: string | null;
   description: string; manifest_text: string | null; catalog: string | null }
 export interface IpNewInfo { text: string; key: string; name: string; version: string; module: string; files: string[];
   ports: number; parameters: number; interfaces: string[]; required: number;

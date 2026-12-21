@@ -259,3 +259,11 @@ def test_new_ip_wizard_previews_edits_and_creates_an_ip_from_a_design_module(tmp
     tpl = c.post("/api/ip/new/preview", json={"module": "fresh_top", "name": "fresh"}).json()
     assert tpl["ok"] and tpl["files"] == ["rtl/fresh_top.sv"]
     assert c.post("/api/ip/new", json={"module": "fresh_top", "name": "fresh", "catalog": "cat2"}).json()["dest"] == "cat2/fresh/1.0.0"
+    # RTL typed in the wizard (no files): the manifest is inferred from it, like from any RTL file
+    rtl = "module typed_top (input logic clk, input logic rst_n, input logic [7:0] din, output logic [7:0] dout);\n  always_ff @(posedge clk) dout <= din;\nendmodule\n"
+    tb = {"module": "typed_top", "name": "typed", "rtl_text": rtl}
+    tp = c.post("/api/ip/new/preview", json=tb).json()
+    assert tp["ok"] and tp["ports"] == 4 and tp["files"] == ["rtl/typed_top.sv"] and "role: clock" in tp["text"]
+    assert c.post("/api/ip/new", json={**tb, "catalog": "cat3"}).json()["dest"] == "cat3/typed/1.0.0"
+    assert "dout <= din" in (root / "cat3/typed/1.0.0/rtl/typed_top.sv").read_text()
+    assert c.post("/api/ip/new/preview", json={**tb, "module": "bad name"}).status_code == 422
