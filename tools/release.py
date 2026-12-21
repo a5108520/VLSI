@@ -1,4 +1,6 @@
-"""Build a SoC Builder release: dist/socbuilder-<version>.zip (+ .sha256) and the Python wheel.
+"""Build a SoC Builder release: ONLY the Windows Setup (dist/SoCBuilder-Setup-<version>.exe) and the Linux install
+(dist/SoCBuilder-<version>-linux-x86_64.tar), each with its .sha256. The source zip (--with-zip), the wheel (--with-wheel)
+and the Windows portable zip (build_windows.py --portable) are built only when asked for.
 
     python tools/release.py                 # version from socrtl/__init__.py
     python tools/release.py --set 2027.01.15  # bump the calendar version first (socrtl/__init__.py + pyproject.toml)
@@ -14,7 +16,7 @@ internet; reused by later releases: --rebuild-server-runtime to refresh it) or l
 then builds it on first use, which needs internet on the user's computer).
 
 On Windows it also builds the self-contained app for users (tools/build_windows.py): dist/SoCBuilder-Setup-<version>.exe
-and dist/SoCBuilder-<version>-portable.zip (--no-windows to skip).
+(--no-windows to skip; the portable zip only with build_windows.py --portable).
 
 It also builds the self-contained Linux install (tools/build_linux.py): dist/SoCBuilder-<version>-linux-x86_64.tar
 (+ .sha256): `sh install.sh FOLDER`, no root / internet, the native Qt window and every library it needs
@@ -86,7 +88,8 @@ def files() -> list[Path]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", metavar="YYYY.MM.DD", help="bump the version first")
-    ap.add_argument("--no-wheel", action="store_true", help="only the zip")
+    ap.add_argument("--with-zip", action="store_true", help="also build dist/socbuilder-<version>.zip (not part of a normal release)")
+    ap.add_argument("--with-wheel", action="store_true", help="also build the Python wheel (not part of a normal release)")
     ap.add_argument("--no-server-runtime", action="store_true", help="leave the Linux server runtime out of the zip")
     ap.add_argument("--rebuild-server-runtime", action="store_true", help="download the Linux server runtime again")
     ap.add_argument("--no-windows", action="store_true",
@@ -107,34 +110,36 @@ def main() -> None:
         sys.exit(f"CHANGELOG.md has no '## {v}' entry")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    name = f"socbuilder-{v}"
-    zpath = dist / f"{name}.zip"
-    fs = files()
-    runtime = None
-    if not a.no_server_runtime:
-        sys.path.insert(0, str(ROOT))
-        from socrtl.services import server_deploy as SD
+    # the source zip is NOT part of a normal release (only the Windows Setup and the Linux install are): --with-zip
+    if a.with_zip:
+        name = f"socbuilder-{v}"
+        zpath = dist / f"{name}.zip"
+        fs = files()
+        runtime = None
+        if a.with_zip and not a.no_server_runtime:
+            sys.path.insert(0, str(ROOT))
+            from socrtl.services import server_deploy as SD
 
-        runtime = dist / "server" / SD.PACK_NAME
-        if a.rebuild_server_runtime or not runtime.is_file():
-            SD.build_runtime(runtime, say=lambda m: print(f"  server runtime: {m}"))
-    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for f in fs:
-            z.write(f, f"{name}/{f.relative_to(ROOT).as_posix()}")
-        if runtime:
-            z.write(runtime, f"{name}/server/{runtime.name}", compress_type=zipfile.ZIP_STORED)   # already compressed
-            fs.append(runtime)
-    digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
-    (dist / f"{name}.zip.sha256").write_text(f"{digest}  {zpath.name}\n", encoding="utf-8")
-    print(f"{zpath}  ({len(fs)} files, {zpath.stat().st_size / 1e6:.1f} MB)\nsha256 {digest}")
+            runtime = dist / "server" / SD.PACK_NAME
+            if a.rebuild_server_runtime or not runtime.is_file():
+                SD.build_runtime(runtime, say=lambda m: print(f"  server runtime: {m}"))
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for f in fs:
+                z.write(f, f"{name}/{f.relative_to(ROOT).as_posix()}")
+            if runtime:
+                z.write(runtime, f"{name}/server/{runtime.name}", compress_type=zipfile.ZIP_STORED)   # already compressed
+                fs.append(runtime)
+        digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
+        (dist / f"{name}.zip.sha256").write_text(f"{digest}  {zpath.name}\n", encoding="utf-8")
+        print(f"{zpath}  ({len(fs)} files, {zpath.stat().st_size / 1e6:.1f} MB)\nsha256 {digest}")
     if not a.no_windows and sys.platform == "win32":
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_windows.py")])
         if r.returncode:
-            sys.exit("the Windows Setup was not built (the zip is complete)")
+            sys.exit("the Windows Setup was not built")
     if not a.no_linux:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_linux.py"), "--out", str(dist)])
         if r.returncode:
-            sys.exit("the Linux install was not built (the zip is complete)")
+            sys.exit("the Linux install was not built")
         lin = dist / f"SoCBuilder-{v}-linux-x86_64.tar"
         h = hashlib.sha256()
         with open(lin, "rb") as f:
@@ -142,17 +147,17 @@ def main() -> None:
                 h.update(chunk)
         (dist / f"{lin.name}.sha256").write_text(f"{h.hexdigest()}  {lin.name}\n", encoding="utf-8")
         print(f"sha256 {h.hexdigest()}  {lin.name}")
-    if not a.no_wheel:
+    if a.with_wheel:
         import importlib.util
 
         if importlib.util.find_spec("setuptools") is None:   # --no-build-isolation builds with THIS environment's setuptools
             sys.exit("wheel not built: setuptools is not installed in this Python (pip install setuptools), "
-                     "or pass --no-wheel; the zip is complete")
+                     "")
         r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-w", str(dist), str(ROOT)],
                            capture_output=True, text=True)
         print(next((ln for ln in r.stdout.splitlines() if ".whl" in ln), r.stdout[-300:] or r.stderr[-300:]).strip())
         if r.returncode:
-            sys.exit("wheel build failed (the zip is complete)")
+            sys.exit("wheel build failed")
 
 
 if __name__ == "__main__":

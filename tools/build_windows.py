@@ -1,4 +1,4 @@
-"""Build the self-contained Windows app: dist/SoCBuilder-Setup-<version>.exe and dist/SoCBuilder-<version>-portable.zip.
+"""Build the self-contained Windows app: dist/SoCBuilder-Setup-<version>.exe (the portable zip only with --portable).
 
     python tools/build_windows.py            # (also run by tools/release.py unless --no-windows)
 
@@ -243,7 +243,8 @@ def main() -> None:
     import socrtl
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--no-setup", action="store_true", help="only the portable zip")
+    ap.add_argument("--portable", action="store_true", help="also build the portable zip (not part of a normal release)")
+    ap.add_argument("--no-setup", action="store_true", help="skip the Setup (use with --portable)")
     ap.add_argument("--build-dir", type=Path, default=Path(tempfile.gettempdir()) / "socbuilder-build-windows")
     a = ap.parse_args()
     version = socrtl.__version__
@@ -252,15 +253,16 @@ def main() -> None:
     cache = build / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     app = stage(build, cache, version)
-    # portable zip
-    z = dist / f"SoCBuilder-{version}-portable.zip"
-    say(f"writing {z.name}")
-    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for f in sorted(app.rglob("*")):
-            if f.is_file():
-                zf.write(f, f"SoC Builder/{f.relative_to(app).as_posix()}",
-                         compress_type=zipfile.ZIP_STORED if f.suffix == ".tar" else zipfile.ZIP_DEFLATED)
-    print(f"{z}  ({z.stat().st_size / 1e6:.1f} MB)")
+    # the portable zip is NOT part of a normal release (only the Setup is): --portable
+    if a.portable:
+        z = dist / f"SoCBuilder-{version}-portable.zip"
+        say(f"writing {z.name}")
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for f in sorted(app.rglob("*")):
+                if f.is_file():
+                    zf.write(f, f"SoC Builder/{f.relative_to(app).as_posix()}",
+                             compress_type=zipfile.ZIP_STORED if f.suffix == ".tar" else zipfile.ZIP_DEFLATED)
+        print(f"{z}  ({z.stat().st_size / 1e6:.1f} MB)")
     if a.no_setup:
         return
     iss = build / "socbuilder.iss"
