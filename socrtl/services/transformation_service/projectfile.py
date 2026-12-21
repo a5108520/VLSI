@@ -143,6 +143,24 @@ def ip_catalog_edit(text: str, catalog_rel: str) -> tuple[int, int, str] | None:
     return _ip_list_edit(text, "catalogs", catalog_rel)
 
 
+def waivers_file_edit(text: str, rel: str) -> tuple[int, int, str] | None:
+    """Append a waiver file to the top-level ``waivers:`` list (created when missing). None if already listed."""
+    import re
+
+    item = f'"{rel}"' if re.search(r"[\s:#{}\[\],&*!|>'\"%@`]", rel) else rel
+    root = _root(text)
+    lst = _get(root, "waivers")
+    if lst is None:
+        sep = "" if text.endswith("\n") or not text else "\n"
+        return len(text), len(text), f"{sep}\nwaivers:\n  - {item}\n"
+    seq = _block_seq(lst, "'waivers'")
+    if any(isinstance(n, ScalarNode) and n.value == rel for n in seq.value):
+        return None
+    dash, _ = _dash_layout(text, seq)
+    at = _eol(text, _leaf_end(seq.value[-1]))
+    return at, at, f"\n{' ' * dash}- {item}"
+
+
 # ------------------------------------------------------------------------------ removal
 def _line_span(text: str, start: int, end: int) -> tuple[int, int]:
     """Whole lines covering [start, end): from the line start to just after the line break."""

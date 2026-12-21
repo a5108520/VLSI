@@ -191,3 +191,22 @@ def test_project_yaml_lists_waiver_files(design):
     pf.write_text(pf.read_text(encoding="utf-8").replace("team/w.yaml", "team/gone.yaml"), encoding="utf-8")
     w = c.get("/api/waivers").json()
     assert w["error"] and "gone.yaml" in w["error"]
+
+
+def test_rest_add_waiver_file_lists_it_in_project_yaml(design):
+    root, db = design
+    c = TestClient(create_app(db, project=root / "project.yaml"))
+    before = (root / "project.yaml").read_text(encoding="utf-8")
+    (root / "team").mkdir()
+    (root / "team" / "w.yaml").write_text("waivers:\n  - {check: CONN007, reason: tie-offs are intended}\n", encoding="utf-8")
+    (root / "team" / "bad.yaml").write_text("waivers: 3\n", encoding="utf-8")
+    assert c.post("/api/waivers/files", json={"path": ""}).status_code == 422
+    assert c.post("/api/waivers/files", json={"path": "team/gone.yaml"}).status_code == 422       # missing
+    assert c.post("/api/waivers/files", json={"path": "team/bad.yaml"}).status_code == 422        # malformed: not added
+    assert (root / "project.yaml").read_text(encoding="utf-8") == before
+    r = c.post("/api/waivers/files", json={"path": "team/w.yaml"})
+    assert r.status_code == 200 and r.json()["added"] == "team/w.yaml"
+    after = (root / "project.yaml").read_text(encoding="utf-8")
+    assert after.startswith(before.rstrip("\r\n")) and "waivers:" in after and "team/w.yaml" in after
+    assert any(str(f).replace("\\", "/").endswith("team/w.yaml") for f in r.json()["files"])
+    assert c.post("/api/waivers/files", json={"path": "team/w.yaml"}).status_code == 409           # already listed

@@ -318,6 +318,10 @@ class NewProjectIn(BaseModel):
     folder: str | None = None  # where project.yaml is written (default: the filelist's folder)
 
 
+class WaiverFileIn(BaseModel):
+    path: str
+
+
 class WaiverIn(BaseModel):
     check: str
     reason: str
@@ -1269,6 +1273,47 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 raise HTTPException(422, str(exc)) from None
             wcache.clear()   # never trust the file's time stamp right after writing it (network shares cache it)
         return {**waivers_payload(q), "covered": len(covered)}
+
+    @app.post("/api/waivers/files", tags=["checks"])
+    def add_waiver_file(b: WaiverFileIn) -> dict[str, Any]:
+        """Add a waiver file to project.yaml ``waivers:`` (it must exist and parse). The next view applies it, no recompile."""
+        from socrtl.services.transformation_service.projectfile import ProjectFileError, waivers_file_edit
+        from socrtl.services.waiver_service import WaiverError, load
+
+        if not explicit_project:
+            raise HTTPException(409, "no project.yaml: open the design as a project first")
+        pf = explicit_project
+        raw = b.path.strip()
+        if not raw:
+            raise HTTPException(422, "give the path of a waiver file")
+        if "${" in raw:
+            raise HTTPException(422, "a ${VAR} path cannot be checked here: add it to project.yaml waivers: by hand")
+        p = Path(raw)
+        if not p.is_absolute():
+            p = pf.parent / p
+        if not p.is_file():
+            raise HTTPException(422, f"waiver file not found: {p}")
+        try:
+            load(p)
+        except WaiverError as exc:
+            raise HTTPException(422, f"not added, the file is not a valid waivers file: {exc}") from None
+        try:
+            rel = p.resolve().relative_to(pf.parent.resolve()).as_posix()
+        except ValueError:
+            rel = p.resolve().as_posix()
+        text = pf.read_bytes().decode("utf-8")
+        try:
+            edit = waivers_file_edit(text, rel)
+        except ProjectFileError as exc:
+            raise HTTPException(409, f"project.yaml cannot be edited safely: {exc}") from None
+        if edit is None:
+            raise HTTPException(409, f"{rel} is already listed under waivers:")
+        a, z, ins = edit
+        if "\r\n" in text:
+            ins = ins.replace("\n", "\r\n")
+        pf.write_bytes((text[:a] + ins + text[z:]).encode("utf-8"))
+        log_activity(pf.parent, f"waiver file added to project.yaml waivers: {rel}")
+        return {**waivers_payload(svc(None)), "added": rel}
 
     @app.get("/api/report", tags=["checks"])
     def report(format: str = "html", snapshot: Snap = None) -> Response:  # noqa: A002 - query parameter name
