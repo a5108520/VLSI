@@ -228,6 +228,21 @@ def test_rest_project_recipes_list_and_replay(design, tmp_path):
     assert CONNECT["destination"] in open_inputs(c)
 
 
+def test_rest_project_inputs_reports_problems_at_open(design, tmp_path):
+    """One call loads what project.yaml pulls in (waiver files, IP catalogs, listed recipes) and names whatever is broken."""
+    root, c = env(design, tmp_path, "pi")
+    ok = c.get("/api/project-inputs")
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["problems"] == [] and ok.json()["recipes"] == [] and ok.json()["catalog"] is not None
+    pf = root / "project.yaml"
+    pf.write_text(pf.read_text(encoding="utf-8") + "\nwaivers: [team/gone_waivers.yaml]\nrecipes:\n  - team/missing.yaml\n", encoding="utf-8")
+    bad = c.get("/api/project-inputs").json()
+    kinds = {p["kind"] for p in bad["problems"]}
+    assert {"waivers", "recipe"} <= kinds, bad["problems"]
+    assert any("gone_waivers" in p["message"] for p in bad["problems"] if p["kind"] == "waivers")
+    assert bad["recipes"][0]["file"].endswith("missing.yaml") and "error" in bad["recipes"][0]
+
+
 def test_bulk_select_pattern_is_resolved_when_planned(design, tmp_path):
     """A bulk operation with `select` keeps the search, not the paths: it plans like the explicit list and a bad pattern is refused."""
     root, c = env(design, tmp_path, "sel")

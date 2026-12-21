@@ -203,6 +203,41 @@ def generate(model: Any, instances: list[str], rulesets: list[dict[str, Any]] | 
     return st
 
 
+def _row_names(state: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for r in state["rows"]:
+        try:
+            names.add(F.PortSpec.parse(r["port"]).name)
+        except F.IoFormatError:
+            names.add(r["port"])
+    return names
+
+
+def missing_ports(model: Any, state: dict[str, Any], instance: str | None = None) -> list[dict[str, Any]]:
+    """The ports of the CURRENT design that the state has no record for (a port added after the state was made)."""
+    try:
+        ports, _ = rtl_ports(model, instance or proto(state))
+    except StudioError:
+        return []
+    have = _row_names(state)
+    return [p for p in ports if p["name"] not in have]
+
+
+def sync_new_ports(model: Any, state: dict[str, Any], instance: str | None = None) -> list[str]:
+    """Add a record (flagged ``new_in_rtl`` until you edit it) for every RTL port the state is missing, so an outdated
+    state can never hide a port. Done in memory on every read; saved with the next edit. Returns the ports added."""
+    added: list[str] = []
+    for p in missing_ports(model, state, instance):
+        row = {"port": _spec_of(p).text(), "direction": p["direction"], "width": p["width"], "msb": p["msb"],
+               "lsb": p["lsb"], "form": p["form"], "in_rtl": True, "new_in_rtl": True, "cells": {}}
+        row["cells"]["PORT"] = _cell(row["port"], "rtl", "ok", note="new in the RTL: not reviewed yet")
+        state["rows"].append(row)
+        added.append(row["port"])
+    if added:
+        apply_rules(state)
+    return added
+
+
 def apply_rules(state: dict[str, Any], reapply: bool = False, columns: list[str] | None = None) -> dict[str, int]:
     """Fill cells from the rules. A user edit, a loaded value or a connectivity proposal is never overwritten (a rule
     that disagrees adds a note) unless ``reapply`` (then only rule / unresolved / conflict cells and, with ``reapply``,
@@ -251,6 +286,7 @@ def _instance_of_column(state: dict[str, Any], col: str) -> dict[str, str] | Non
 
 def set_cell(state: dict[str, Any], port: str, column: str, value: str | None, reason: str = "") -> dict[str, Any]:
     row = _row(state, port)
+    row.pop("new_in_rtl", None)                 # edited by you: reviewed
     if column not in state["columns"]:
         raise StudioError(f"no column {column}")
     if column == "PORT":

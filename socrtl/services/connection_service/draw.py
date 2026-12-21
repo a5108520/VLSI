@@ -160,10 +160,19 @@ def propose_draw(model: DesignModel, from_pin: str, to_pin: str, net_name: str |
     width = dw or lw
 
     needs_bits = False
+    bits_side = "source"
     if dw is not None and lw is not None and dw != lw:
         if dw < lw:
-            raise ValueError(f"the source is {dw} bit(s) but the destination is {lw}: a narrower source cannot drive it")
-        if not bits:
+            if Li.id != P.id:
+                raise ValueError(f"the source is {dw} bit(s) but the destination is {lw}: a narrower source can only drive "
+                                 "part of a boundary output port (draw to the output port of this module)")
+            bits_side = "destination"   # a child output drives some bits of a wider boundary output port
+            if not bits:
+                needs_bits = True
+                warnings.append(f"widths differ: {dpath.rsplit('.', 1)[-1]} is {dw} bit(s), "
+                                f"{lpath.rsplit('.', 1)[-1]} is {lw}: choose which bits of the destination it drives "
+                                "(the other bits stay as they are)")
+        elif not bits:
             needs_bits = True
             warnings.append(f"widths differ: {dpath.rsplit('.', 1)[-1]} is {dw} bit(s), "
                             f"{lpath.rsplit('.', 1)[-1]} is {lw}: choose which bits of the source to use")
@@ -196,11 +205,12 @@ def propose_draw(model: DesignModel, from_pin: str, to_pin: str, net_name: str |
                        + (f"[{bits}]" if bits else ""))
     elif Li.id == P.id:  # a child output drives a boundary output port
         port_name = Le.name if Le else lpath.rsplit(".", 1)[-1]
-        connect(port_name, dpath, "reconnect" if old_drv else "connect")
+        connect(port_name, dpath, "reconnect" if old_drv else "connect", bits if bits_side == "destination" else None)
         if old_drv:
             warnings.append(f"{dpath} is bound to '{old_drv}' today: that binding is replaced")
-        summary.append(f"drive {P.path.rsplit('.', 1)[-1]}'s port {port_name} from {dpath}")
-        if bits:
+        summary.append(f"drive {P.path.rsplit('.', 1)[-1]}'s port {port_name}"
+                       + (f"[{bits}]" if bits and bits_side == "destination" else "") + f" from {dpath}")
+        if bits and bits_side == "source":
             warnings.append("bit selection applies to inputs; the output port is driven in full")
     else:  # child output -> child input
         simple = _SIMPLE_NAME.match(old_drv) if old_drv else None
@@ -226,4 +236,4 @@ def propose_draw(model: DesignModel, from_pin: str, to_pin: str, net_name: str |
 
     return {"operations": ops, "summary": summary, "warnings": warnings, "needs_bits": needs_bits,
             "driver": dpath, "load": lpath, "driver_width": dw, "load_width": lw, "scope": P.path,
-            "reconnects": bool(old_load)}
+            "bits_side": bits_side, "reconnects": bool(old_load)}

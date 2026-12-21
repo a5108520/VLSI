@@ -20,6 +20,22 @@ class CatalogProblem:
     message: str
 
 
+_SCAN_CACHE: dict[tuple[str, ...], tuple[tuple, tuple, "IPCatalog"]] = {}
+
+
+def _stamp(p: Path) -> tuple[int, int] | None:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _listed_files(cat: "IPCatalog") -> tuple:
+    """(path, stamp) of every file the catalog's manifests list: a file added / removed / edited invalidates the cache."""
+    return tuple((str(lm.root / f), _stamp(lm.root / f)) for lm in cat.list() for f in lm.manifest.files)
+
+
 @dataclass
 class IPCatalog:
     entries: dict[str, dict[str, LoadedManifest]] = field(default_factory=dict)
@@ -37,6 +53,29 @@ class IPCatalog:
             found = sorted({p for n in MANIFEST_NAMES for p in r.rglob(n)}, key=lambda p: p.as_posix())
             for p in found:
                 cat.add(p)
+        return cat
+
+    @classmethod
+    def scan_cached(cls, roots: list[Path | str]) -> IPCatalog:
+        """``scan`` that reuses the last result while nothing it read has changed: the manifests found (path, mtime, size)
+        and every file they list. The directory walk is still done each time (it is what notices a new / removed IP); the
+        manifest parsing is not. A catalog with problems is never cached (what a broken manifest lists is unknown).
+        The result is shared: read it, do not ``add`` to it (use ``scan``)."""
+        key = tuple(str(Path(r).resolve()) for r in roots)
+        paths: list[Path] = []
+        for r in key:
+            rp = Path(r)
+            if rp.is_dir():
+                paths.extend(sorted({p for n in MANIFEST_NAMES for p in rp.rglob(n)}, key=lambda p: p.as_posix()))
+        manifests = tuple((str(p), _stamp(p)) for p in paths)
+        hit = _SCAN_CACHE.get(key)
+        if hit is not None and hit[0] == manifests and hit[1] == _listed_files(hit[2]):
+            return hit[2]
+        cat = cls.scan(roots)
+        if cat.problems:
+            _SCAN_CACHE.pop(key, None)
+        else:
+            _SCAN_CACHE[key] = (manifests, _listed_files(cat), cat)
         return cat
 
     def add(self, path: Path) -> LoadedManifest | None:

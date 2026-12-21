@@ -38,6 +38,18 @@ def test_dossier_io_section_is_in_the_io_format_and_scope_only(soc):  # noqa: F8
     assert "Connects to" not in h                           # the old plain table is gone when IO Studio answers
 
 
+def test_dossier_shows_a_port_missing_from_a_saved_io_state(soc, monkeypatch):  # noqa: F811
+    from socrtl.iostudio import studio as S
+    from socrtl.services import io_service as IO
+
+    _root, _proj, m, _g = soc
+    gpu = next(i for i in m.instances if i.path.endswith("u_gpu"))
+    st = S.generate(m, [gpu.path])
+    gone = st["rows"].pop(0)["port"]                                   # a port added after the state was saved
+    monkeypatch.setattr(IO, "load_state", lambda pf, module: st)
+    h = render_dossier(m, scope=gpu.path)
+    assert "new in the RTL" in h and gone.split("[")[0] in h
+
 def test_dossier_changes_fall_back_without_a_report(soc):  # noqa: F811
     _root, _proj, m, _g = soc
     h = render_dossier(m, scope=_top(m).path, review=None, change_report_html=None)

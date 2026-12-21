@@ -114,7 +114,7 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
                   onClick={() => ops && onQueue(ops)}>Add to Change set</button>
         </div>
         {P.err && <div className="err" data-testid="edit-error">{P.err}</div>}
-        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} noQueue />}
       </div>
     </div>);
 }

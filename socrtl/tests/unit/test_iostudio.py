@@ -115,6 +115,19 @@ def test_loaded_file_round_trips_and_an_edit_changes_only_its_line(soc):
         S.set_cell(st, "en_i", "WLEN", "a b")
 
 
+def test_sync_new_ports_never_hides_a_port_added_after_the_state(soc):
+    _, m = soc
+    st = _filled(m, GPC[:1])
+    st["rows"].remove(next(r for r in st["rows"] if r["port"] == "en_i"))     # the state predates en_i
+    assert [p["name"] for p in S.missing_ports(m, st)] == ["en_i"]
+    assert S.sync_new_ports(m, st) == ["en_i"]
+    row = next(r for r in st["rows"] if r["port"] == "en_i")
+    assert row["new_in_rtl"] and row["in_rtl"] and row["cells"]["PORT"]["value"] == "en_i"
+    assert S.sync_new_ports(m, st) == [] and S.missing_ports(m, st) == []     # once, never duplicated
+    col = next(c for c in st["columns"] if c not in ("ATTR", "PORT"))
+    S.set_cell(st, "en_i", col, "-")
+    assert "new_in_rtl" not in next(r for r in st["rows"] if r["port"] == "en_i")   # edited: reviewed
+
 def test_compare_reports_added_removed_rename_range_direction(soc):
     _, m = soc
     text = S.export_text(_filled(m, GPC[:1]))
@@ -439,6 +452,33 @@ def test_regex_operations_are_recorded_and_replayed_by_an_io_recipe(soc):
 
 
 # ------------------------------------------------------------------ REST
+def test_rest_state_syncs_new_ports_and_counts_other_differences(design, tmp_path):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import create_app
+    from socrtl.model.persistence import SnapshotStore
+    from socrtl.services.compilation_service import CompilationManager
+    from socrtl.services.project_service import load_project
+
+    root = design("soc_v1")
+    db = tmp_path / "design.db"
+    with SnapshotStore(db) as st:
+        CompilationManager(st).compile_project(load_project(root / "project.yaml"))
+    c = TestClient(create_app(db, project=root / "project.yaml", changes_dir=tmp_path / "chg"))
+    assert c.post("/api/io/generate", json={"instances": GPC[:1]}).status_code == 200
+    clean = c.get("/api/io/state", params={"module": "gpc_top"}).json()
+    assert clean["new_ports"] == [] and clean["rtl_differences"] == {}
+    f = IO.state_path(root / "project.yaml", "gpc_top")                 # an outdated saved state: en_i missing, gone_o extra
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    doc["rows"] = [r for r in doc["rows"] if r["port"] != "en_i"]
+    doc["rows"].append({**doc["rows"][0], "port": "gone_o", "cells": {**doc["rows"][0]["cells"]}})
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    out = c.get("/api/io/state", params={"module": "gpc_top"}).json()
+    assert out["new_ports"] == ["en_i"] and out["rtl_differences"].get("removed") == 1
+    assert any(r["port"] == "en_i" and r["new_in_rtl"] for r in out["state"]["rows"])
+
 def test_rest_flow_generate_edit_compare_validate_export_recipe(design, tmp_path):
     from fastapi.testclient import TestClient
 

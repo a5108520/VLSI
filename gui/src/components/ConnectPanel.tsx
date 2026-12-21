@@ -12,8 +12,13 @@ interface Props {
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
+/** Every previewed plan remembers the operations it came from, so any panel can offer "Add to Change set" (queue now, apply
+ *  many changes once). `queueBridge.add` is wired by App to the Change set queue. */
+const planOps = new Map<string, Record<string, unknown>[]>();
+export const queueBridge: { add?: (ops: Record<string, unknown>[]) => void } = {};
+
 /** The reviewed-apply part shared by both ways in: patch, validation, explicit confirmation. */
-export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: boolean; onApply: (overrideReason?: string, trace?: EcrInput) => void }) {
+export function PlanView({ plan, busy, onApply, noQueue }: { plan: PlanResult; busy: boolean; onApply: (overrideReason?: string, trace?: EcrInput) => void; noQueue?: boolean }) {
   const [reviewed, setReviewed] = useState(false);
   const [why, setWhy] = useState("");
   const [ecr, setEcr] = useEcrInput();
@@ -57,6 +62,10 @@ export function PlanView({ plan, busy, onApply }: { plan: PlanResult; busy: bool
       {plan.patch && <pre className="patch" data-testid="plan-patch">{plan.patch.split("\n").map((l, i) => (
         <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
       ))}</pre>}
+      {!noQueue && plan.status !== "REJECTED" && planOps.get(plan.plan_id) && queueBridge.add && (
+        <div className="apply-row"><button data-testid="btn-add-to-changeset" title="Keep this change in the Change set and apply it together with others, in one go"
+          onClick={() => { queueBridge.add?.(planOps.get(plan.plan_id)!); }}>Add to Change set (apply later with others)</button></div>
+      )}
       {(plan.status === "VALIDATED" || (plan.status === "FAILED" && ovr?.allowed)) && <EcrFields value={ecr} onChange={setEcr} settings={ecrSet} />}
       {plan.status === "VALIDATED" && (
         <div className="apply-row">
@@ -108,7 +117,7 @@ export function usePlan(onApplied: () => void) {
   }, [validating]);
   const preview = (ops: Record<string, unknown>[], accept = false) => {
     setBusy(true); setValidating(true); setPlan(null); setErr(null); setDone(null);
-    api.planOps(ops, accept).then(setPlan).catch((e) => setErr(e.message)).finally(() => { setBusy(false); setValidating(false); });
+    api.planOps(ops, accept).then((p) => { planOps.set(p.plan_id, ops); setPlan(p); }).catch((e) => setErr(e.message)).finally(() => { setBusy(false); setValidating(false); });
   };
   const apply = (overrideReason?: string, trace?: EcrInput) => {
     if (!plan) return;
@@ -266,7 +275,7 @@ function DrawConnect({ wire, onApplied }: { wire: DrawnWire; onApplied: () => vo
             <label>net name <input data-testid="draw-net" value={netName} placeholder="default" onChange={(e) => setNetName(e.target.value)} /></label>
           )}
           {(prop?.needs_bits || bits) && (
-            <label>source bits <input data-testid="draw-bits" value={bits} placeholder={`msb:lsb of ${prop?.driver_width ?? "?"} bits`}
+            <label>{prop?.bits_side === "destination" ? "destination bits" : "source bits"} <input data-testid="draw-bits" value={bits} placeholder={prop?.bits_side === "destination" ? `msb:lsb of ${prop?.load_width ?? "?"} bits` : `msb:lsb of ${prop?.driver_width ?? "?"} bits`}
                                       onChange={(e) => setBits(e.target.value)} /></label>
           )}
           {hasNew && (
@@ -285,7 +294,7 @@ function DrawConnect({ wire, onApplied }: { wire: DrawnWire; onApplied: () => vo
           <button data-testid="btn-preview" className="primary" disabled={P.busy || (prop.needs_bits && !bits.trim())}
                   onClick={() => P.preview(prop.operations)}>Preview &amp; validate</button>
         )}
-        {prop?.needs_bits && !bits.trim() && <span className="muted"> choose the source bits first</span>}
+        {prop?.needs_bits && !bits.trim() && <span className="muted"> choose the {prop.bits_side === "destination" ? "destination" : "source"} bits first</span>}
         {P.err && <div className="err" data-testid="connect-error">{P.err}</div>}
         {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
       </div>

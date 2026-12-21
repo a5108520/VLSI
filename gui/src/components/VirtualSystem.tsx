@@ -40,7 +40,7 @@ function allPaths(n: Node, path: number[] = [], out: { key: string; node: Node }
 const short = (p: string) => p.split(".").slice(-2).join(".");
 function freshName(root: Node, base: string) { let i = 1; while (find(root, `${base}${i}`)) i++; return `${base}${i}`; }
 
-export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { start?: string; onClose: () => void; onIoStudio: (instance: string) => void;
+export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onApplied }: { start?: string; onApplied?: () => void; onClose: () => void; onIoStudio: (instance: string) => void;
   onHelp?: (g: string) => void; hidden?: boolean }) {
   const [list, setList] = useState<any[]>([]);
   // the work in progress is kept: while IO Studio is open (this window stays, hidden) and in the browser between sessions
@@ -106,7 +106,7 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden }: { 
   const applyWrap = () => {
     if (!wr?.plan?.plan_id) return;
     setWrBusy(true); setErr(null);
-    api.apply(wr.plan.plan_id).then(() => { setMsg(`wrappers written to ${wr.directory}/ and listed in project.yaml: rebuild (Build & Check) to see them in the design`); setWr(null); })
+    api.apply(wr.plan.plan_id).then(() => api.recompile()).then(() => { setMsg(`wrappers written to ${wr.directory}/ and listed in project.yaml; the design was recompiled`); setWr(null); onApplied?.(); })
       .catch((e) => setErr(e.message)).finally(() => setWrBusy(false));
   };
   // ---- IP / clone members, auto-connect, create

@@ -1344,7 +1344,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         roots = list(project_for(store.load_head(sid)).ip_catalogs)
                     except HTTPException:
                         roots = []
-        return IPCatalog.scan(roots)
+        return IPCatalog.scan_cached(roots)
 
     def ip_summary(lm) -> dict[str, Any]:
         m = lm.manifest
@@ -1873,11 +1873,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(422, str(exc)) from None
 
     def io_state(pf: Path, module: str) -> dict[str, Any]:
+        from socrtl.iostudio import studio as S
         from socrtl.services import io_service as IO
 
         st = io_guard(lambda: IO.load_state(pf, module))
         if st is None:
             raise HTTPException(404, f"no IO Studio state for {module}: generate or load one")
+        try:   # a port added after the state was made is never hidden: it gets a record (flagged new_in_rtl) on every read
+            S.sync_new_ports(io_ctx()[0], st)
+        except Exception:  # noqa: BLE001 - the state is still shown; Compare lists what differs
+            pass
         return st
 
     def io_out(m: Any, pf: Path, st: dict[str, Any], save: bool = True, **extra: Any) -> dict[str, Any]:
@@ -1887,7 +1892,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         if save:
             IO.save_state(pf, st)
         stale = st.get("snapshot") != m.snapshot_id
-        return {"state": st, "summary": S.summary(st), "stale_snapshot": stale, **extra}
+        new_ports = [r["port"] for r in st.get("rows", []) if r.get("new_in_rtl")]
+        rtl_diffs: dict[str, int] = {}
+        try:   # what else differs from the current RTL (removed / direction / range / rename?): counted, never applied silently
+            for d in S.compare(m, st):
+                if d["kind"] in ("removed", "direction", "range", "rename?"):
+                    rtl_diffs[d["kind"]] = rtl_diffs.get(d["kind"], 0) + 1
+        except Exception:  # noqa: BLE001 - Compare tab still reports it
+            pass
+        return {"state": st, "summary": S.summary(st), "stale_snapshot": stale, "new_ports": new_ports,
+                "rtl_differences": rtl_diffs, **extra}
 
     def io_edit(module: str, fn) -> dict[str, Any]:
         m, pf = io_ctx()
@@ -2588,6 +2602,50 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             stopped = not res.get("ok")
         return {"results": results, "ok": not stopped}
 
+    @app.get("/api/project-inputs", tags=["app"])
+    def project_inputs(snapshot: Snap = None) -> dict[str, Any]:
+        """What project.yaml pulls in, loaded once when the project is opened: waiver files, IP catalogs and listed
+        recipes. Nothing is applied or changed; a missing / malformed one is reported here with its name (``problems``)
+        instead of at first use. Also warms the waiver cache."""
+        from socrtl.services import recipe_service as RS
+        from socrtl.services.project_service import load_project
+
+        problems: list[dict[str, str]] = []
+        out: dict[str, Any] = {"waivers": None, "catalog": None, "recipes": None, "problems": problems}
+        try:
+            wp = waivers_payload(svc(snapshot))
+            stale = sum(1 for w in wp["waivers"] if not w["covers"] and not w["expired"])
+            expired = sum(1 for w in wp["waivers"] if w["expired"])
+            out["waivers"] = {"files": wp["files"], "count": len(wp["waivers"]), "stale": stale, "expired": expired}
+            if wp["error"]:
+                problems.append({"kind": "waivers", "where": wp["file"] or "", "message": str(wp["error"])})
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported, never fatal at open time
+            problems.append({"kind": "waivers", "where": "", "message": str(exc)})
+        try:
+            cat = ip_catalog()
+            out["catalog"] = {"ips": len(cat.list()), "roots": [str(r) for r in cat.roots]}
+            problems.extend({"kind": "ip catalog", "where": str(p.path), "message": p.message} for p in cat.problems)
+        except Exception as exc:  # noqa: BLE001
+            problems.append({"kind": "ip catalog", "where": "", "message": str(exc)})
+        try:
+            pf = recipe_project()
+            rows = []
+            for e in load_project(pf).recipe_files:
+                row: dict[str, Any] = {"file": e["file"], "apply": e["apply"]}
+                try:
+                    r = RS.load_file(e["file"], pf)
+                    row.update({"name": r["name"], "steps": len(r["steps"])})
+                except RS.RecipeError as exc:
+                    row["error"] = str(exc)
+                    problems.append({"kind": "recipe", "where": str(e["file"]), "message": str(exc)})
+                rows.append(row)
+            out["recipes"] = rows
+        except Exception as exc:  # noqa: BLE001
+            problems.append({"kind": "recipe", "where": "", "message": str(exc)})
+        return out
+
     @app.post("/api/recipes/migrate", tags=["recipes"])
     def recipes_migrate() -> dict[str, Any]:
         """Move the design recipes of recipes/*.yaml (older versions) into recipes/rtl/."""
@@ -3117,9 +3175,17 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             desktop.remember(project)
             desktop.activity(project.parent, f"opened {project}" + (" (compiled)" if compiled else "")
                              + (f"; changed since the last build: {stale['reason']}" if stale else ""))
+            inputs = None
+            if not (stale or needs_bb or needs_cp):   # the design opens as is: load its waivers / IP catalogs / listed recipes now
+                try:
+                    inputs = project_inputs()
+                    for pr in inputs["problems"]:
+                        desktop.activity(project.parent, f"project input problem ({pr['kind']} {pr['where']}): {pr['message']}")
+                except Exception:  # noqa: BLE001 - reported by GET /api/project-inputs; never blocks opening
+                    inputs = None
             return {"project": str(project), "database": str(dbf), "compiled": compiled, "stale": stale,
                     "log": progress["log"] if compiled else None, "needs_blackbox": needs_bb,
-                    "needs_compat": needs_cp}
+                    "needs_compat": needs_cp, "inputs": inputs}
 
         @app.get("/api/app/progress", tags=["app"])
         def app_progress() -> dict[str, Any]:

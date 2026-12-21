@@ -33,6 +33,10 @@ def io_section(model: Any, root: Any) -> str | None:
         if st is not None and st.get("rows"):
             source = "saved"
             stale = st.get("snapshot") != model.snapshot_id
+            try:   # a port added after the state was made must not be missing from the report
+                S.sync_new_ports(model, st, root.path)
+            except Exception:  # noqa: BLE001 - the saved records are still shown
+                pass
         else:   # 2. simple IO: ATTR / PORT from the RTL, NET / CONNECT / UPTO from the connectivity
             source, stale = "simple", False
             st = S.generate(model, [root.path])
@@ -84,6 +88,11 @@ def io_section(model: Any, root: Any) -> str | None:
                           *([("open", f"Needs a value {sum(1 for r in text_rows if '?' in r)}")] if open_cells else [])])
     skipped = st.get("skipped") or []
     notes = []
+    new_ports = [r["port"] for r in rows if r.get("new_in_rtl")]
+    if new_ports:
+        notes.append(f"{len(new_ports)} port(s) are <b>new in the RTL</b> and not reviewed in IO Studio yet (their cells show "
+                     f"<b>?</b> unless a rule resolves them): <code>{_esc(', '.join(new_ports[:12]))}"
+                     f"{' ...' if len(new_ports) > 12 else ''}</code>")
     if source == "saved":
         notes.append("These are the <b>saved IO Studio records</b> of this module (<code>io/" + _esc(root.definition_name)
                      + ".iostate.json</code>)" + ("; they were made from an <b>older build</b> and may be out of date." if stale else "."))

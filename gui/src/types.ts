@@ -340,6 +340,7 @@ export interface DrawProposal {
   driver_width: number | null;
   load_width: number | null;
   scope: string;
+  bits_side?: "source" | "destination";   // which end the chosen bits apply to (a narrow child output driving part of a wider boundary output: destination)
   reconnects: boolean;
 }
 

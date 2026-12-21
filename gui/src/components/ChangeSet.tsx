@@ -152,7 +152,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {P.err && <div className="err">{P.err}</div>}
           {P.done && <div className="xnote ok" data-testid="cs-done">{P.done}</div>}
           {saved && <div className="xnote ok" data-testid="cs-recipe-saved">{saved}</div>}
-          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} noQueue />}
         </section>
       </div>
     </div>

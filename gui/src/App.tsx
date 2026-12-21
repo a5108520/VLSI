@@ -4,7 +4,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type SnapRow, api, localTime, setViewSnapshot } from "./api";
 import { Connections, Trace } from "./components/BottomPanel";
 import { CommandPalette, OverviewView, PathFinderView, PortMapView, ProblemsView, SnapshotDiffView, type PaletteCommand } from "./components/Workbench";
-import { ConnectPanel } from "./components/ConnectPanel";
+import { ConnectPanel, queueBridge } from "./components/ConnectPanel";
 import { HierarchyTree } from "./components/HierarchyTree";
 import { DesignDialog, type DialogKind } from "./components/Dialogs";
 import { ProjectDialog, reloadOnProject } from "./components/ProjectDialog";
@@ -163,6 +163,17 @@ export default function App() {
     Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
       setSummary(s); setFindings(f); setScope(s.top);
       logOut(`Loaded ${s.project}: top ${s.top}, snapshot ${s.snapshot_id}, ${s.compile_pass ? "compile PASS" : "compile FAIL"}.`);
+      // what project.yaml pulls in (waiver files, IP catalogs, listed recipes) is loaded now, not at first use
+      api.projectInputs().then((pi) => {
+        const parts = [
+          pi.waivers ? `${pi.waivers.count} waiver(s) from ${pi.waivers.files.length} file(s)` + (pi.waivers.stale || pi.waivers.expired ? ` (${pi.waivers.stale} stale, ${pi.waivers.expired} expired)` : "") : null,
+          pi.catalog ? `${pi.catalog.ips} IP(s) in ${pi.catalog.roots.length} catalog(s)` : null,
+          pi.recipes ? `${pi.recipes.length} listed recipe(s)` : null,
+        ].filter(Boolean);
+        if (parts.length) logOut(`Project inputs: ${parts.join("; ")}.`);
+        for (const p of pi.problems) logOut(`Project input problem (${p.kind}${p.where ? " " + p.where : ""}): ${p.message}`);
+        if (pi.problems.length) setToast(`${pi.problems.length} problem(s) in the waivers / IP catalog / recipes of project.yaml - see the Output log`);
+      }).catch(() => undefined);
     }).catch((e) => setFatal(e.message));
   }, [logOut]);
 
@@ -210,6 +221,11 @@ export default function App() {
     openTab({ id: "changes", kind: "changes", title: "Change set" });
   }, [openTab]);
   const [palette, setPalette] = useState<null | "quick" | "command">(null);
+  // any panel's previewed plan can be kept in the Change set ("Add to Change set") and applied together with others
+  useEffect(() => {
+    queueBridge.add = (ops) => { setQueue((q) => [...q, ...ops as Op[]]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); };
+    return () => { queueBridge.add = undefined; };
+  }, [openChangeSet]);
   const [problemFilter, setProblemFilter] = useState<string | undefined>(undefined);
   const [problemSev, setProblemSev] = useState<{ sev: string; n: number } | undefined>(undefined);   // Overview tile: only this severity
   useEffect(() => {
@@ -689,6 +705,8 @@ export default function App() {
           <span className="grow" />
           <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level"><Icon name="back" size={15} /></button>
           <button className="tbtn run" data-testid="tb-build" disabled={building} onClick={build} title="Build &amp; Check"><Icon name="play" size={13} /> <span>Build &amp; Check</span></button>
+          <button className="tbtn" data-testid="tb-changeset" onClick={() => openChangeSet()} title="Change set: the changes you queued. Preview and apply them all at once (also Design > Change set)">
+            <Icon name="layers" size={13} /> <span>Change set ({queue.length})</span></button>
           <button className="tbtn run equiv" data-testid="tb-equiv" disabled={building || viewingOld} onClick={() => setEquivOpen(true)}
                   title="Equivalence check: does each module whose RTL changed since a build still behave the same? (formal, per module; sub-instances as black boxes)">
             <Icon name="compare" size={13} /> <span>Equivalence</span></button>
@@ -912,7 +930,7 @@ export default function App() {
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}
         onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}
         onOpenFile={onOpenFile} />}
-      {vsysOpen && <VirtualSystem start={selectedInstance ?? undefined} hidden={vsysHidden} onClose={() => { setVsysOpen(false); setVsysHidden(false); }} onHelp={setHelpDoc}
+      {vsysOpen && <VirtualSystem start={selectedInstance ?? undefined} onApplied={onApplied} hidden={vsysHidden} onClose={() => { setVsysOpen(false); setVsysHidden(false); }} onHelp={setHelpDoc}
         onIoStudio={(i) => { setVsysHidden(true); setIoRecipe(undefined); setIoOpen(i); }} />}
       {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}

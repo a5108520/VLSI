@@ -65,6 +65,8 @@ export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instan
         </div>
         {err && <div className="xnote bad" data-testid="io-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
         {note && <div className="xnote info" data-testid="io-note">{note}</div>}
+        {Object.keys(out?.rtl_differences ?? {}).length > 0 && <div className="xnote warn" data-testid="io-rtl-diffs" style={{ cursor: "pointer" }} onClick={() => setTab("compare")}>The saved records differ from the current RTL: {Object.entries(out!.rtl_differences!).map(([k, n]) => `${n} ${k}`).join(", ")}. Nothing is changed for you: open Compare to accept or keep each one (click here).</div>}
+        {(out?.new_ports?.length ?? 0) > 0 && <div className="xnote warn" data-testid="io-new-ports">{out!.new_ports!.length} port(s) are new in the RTL and not reviewed yet (added to the table, cells unresolved until you set them or a rule resolves them): {out!.new_ports!.slice(0, 12).join(", ")}{out!.new_ports!.length > 12 ? " ..." : ""}</div>}
         <div className="io-body">
           {tab === "table" && <TableTab st={st} busy={busy} apply={apply} />}
           {tab === "compare" && <CompareTab st={st} apply={apply} busy={busy} />}

@@ -152,6 +152,32 @@ def test_duplicate_versions_are_reported_and_resolved_deterministically():
     assert cat.get("uart", "1.0.0").path == (CATALOG / "uart" / "1.0.0" / "ip.yaml").resolve()  # first root wins
 
 
+def test_scan_cached_reuses_until_something_it_read_changes(tmp_path):
+    root = tmp_path / "cat"
+    ip = root / "timer" / "1.0.0"
+    shutil.copytree(CATALOG / "timer" / "1.0.0", ip)
+    first = IPCatalog.scan_cached([root])
+    assert not first.problems and IPCatalog.scan_cached([root]) is first          # nothing changed: the same object
+
+    mf = ip / "ip.yaml"                                                           # an edited manifest is read again
+    mf.write_text(mf.read_text().replace("Free-running timer", "Edited timer"))
+    second = IPCatalog.scan_cached([root])
+    assert second is not first and second.get("timer").manifest.ip.description.startswith("Edited timer")
+    assert IPCatalog.scan_cached([root]) is second
+
+    rtl = ip / "rtl" / "timer_top.sv"                                             # a listed file that disappears: reported, never cached
+    keep = rtl.read_bytes()
+    rtl.unlink()
+    broken = IPCatalog.scan_cached([root])
+    assert broken.problems and "do not exist" in broken.problems[0].message
+    assert IPCatalog.scan_cached([root]) is not broken
+    rtl.write_bytes(keep)                                                         # restored: good again
+    healed = IPCatalog.scan_cached([root])
+    assert not healed.problems and healed.names() == ["timer"]
+
+    shutil.copytree(CATALOG / "uart" / "1.0.0", root / "uart" / "1.0.0")        # a new IP is noticed
+    assert IPCatalog.scan_cached([root]).names() == ["timer", "uart"]
+
 # ------------------------------------------------------------------- verification
 @pytest.mark.parametrize("target", ["uart/1.0.0", "uart/1.1.0", "uart/2.0.0", "timer/1.0.0"])
 def test_the_shipped_ips_match_their_rtl(target):

@@ -11,7 +11,7 @@ type FilelistOut = { plan: any; text: string; rows: { path: string; kind: string
 export type { ExportOut, FilelistOut };
 
 export interface IoCell { value: string | null; source: string; status: string; rule: string | null; note: string; candidates: any[] }
-export interface IoRow { port: string; direction: string | null; width: number | null; in_rtl: boolean; reach?: number; cells: Record<string, IoCell> }
+export interface IoRow { port: string; direction: string | null; width: number | null; in_rtl: boolean; new_in_rtl?: boolean; reach?: number; cells: Record<string, IoCell> }
 export interface IoLevel { id?: string; name: string; kind: string; copies: string[]; rtl: string | null; columns?: string; column_names?: string[]; depth?: number | null }
 export interface IoStructure { mode: "rtl" | "virtual"; levels: IoLevel[]; module_names: string[]; module?: string; prototype?: string;
   instances?: IoInstance[]; rtl_parents?: string[]; selected?: string[]; module_instances?: string[] }
@@ -28,7 +28,7 @@ export interface IoHop { level: number; instance: string; port: string; scope: s
 export interface IoState { module: string; instances: IoInstance[]; columns: string[]; rows: IoRow[]; structure?: IoStructure | null;
   baseline: { path: string; problems: string[] } | null; rulesets: any[]; boundaries: Record<string, { kind: string; name: string }>;
   handoff: Record<string, string>[]; skipped: { port: string; reason: string }[]; snapshot: string }
-export interface IoOut { state: IoState; summary: any; stale_snapshot: boolean; result?: any }
+export interface IoOut { state: IoState; summary: any; stale_snapshot: boolean; new_ports?: string[]; rtl_differences?: Record<string, number>; result?: any }
 export interface IoDiff { kind: string; port: string | null; message: string; to?: string; column?: string; rtl?: any }
 export interface IoFinding { layer: number; severity: string; row: string | null; column: string | null; message: string; rule: string | null }
 export interface IoValidation { ok: boolean; counts: Record<string, number>; findings: IoFinding[]; layers: Record<string, Record<string, number>> }
@@ -255,6 +255,7 @@ export const api = {
     groupNets: (instances: string[]) => post<{ nets: { net: string; direction: string; width: number; pins: string[]; kind: string; promotable: boolean }[]; blockers: string[] }>("group/nets", { instances }),
     editPlan: (id: string) => get<any>(`edit/plans/${encodeURIComponent(id)}`),
     projectRecipes: () => get<{ recipes: any[] }>("project-recipes"),
+    projectInputs: () => get<{ waivers: { files: string[]; count: number; stale: number; expired: number } | null; catalog: { ips: number; roots: string[] } | null; recipes: any[] | null; problems: { kind: string; where: string; message: string }[] }>("project-inputs"),
     runProjectRecipes: (dry_run: boolean) => post<{ ok: boolean; results: any[] }>("project-recipes/run", { dry_run }),
   reviewCreate: (b: { since?: string; title?: string; structure?: boolean; equiv?: boolean; ref?: string; run?: string }) => post<ReviewResult>("review", b),
   equivCheck: (b: { scope?: string; since?: string; depth?: number; run?: string }) => post<EquivResult>("equiv", b),

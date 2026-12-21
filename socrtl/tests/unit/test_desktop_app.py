@@ -129,6 +129,28 @@ def test_app_mode_open_and_new_project(home, tmp_path):
     assert plain.get("/api/app/progress").status_code == 404
 
 
+def test_app_open_reports_project_inputs(home, tmp_path):
+    """Opening a design as is loads its waivers / IP catalogs / listed recipes: what is broken is named in `inputs` and the log."""
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.app import create_app
+
+    db = desktop.project_dir(home) / "design.db"
+    desktop.compile_into(home, db, say=lambda *_: None)
+    c = TestClient(create_app(db, home, app_mode=True))
+    clean = c.post("/api/app/open", json={"project": str(home)}).json()
+    assert not clean["compiled"] and clean["inputs"] is not None and clean["inputs"]["problems"] == []
+
+    home.write_text(home.read_text(encoding="utf-8") + "\nwaivers: [team/gone_waivers.yaml]\nrecipes:\n  - team/missing.yaml\n", encoding="utf-8")
+    desktop.compile_into(home, db, say=lambda *_: None)                    # built from this project.yaml: it opens as is
+    r = c.post("/api/app/open", json={"project": str(home)})
+    assert r.status_code == 200, r.text
+    inputs = r.json()["inputs"]
+    assert {p["kind"] for p in inputs["problems"]} >= {"waivers", "recipe"}, inputs
+    assert any("gone_waivers" in p["message"] for p in inputs["problems"] if p["kind"] == "waivers")
+    log = (home.parent / "logs" / "socbuilder.log").read_text(encoding="utf-8")
+    assert "project input problem (waivers" in log and "project input problem (recipe" in log
+
 def test_app_open_shows_compile_progress_and_writes_a_log(home, tmp_path):
     from fastapi.testclient import TestClient
 

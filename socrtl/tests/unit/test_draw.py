@@ -121,6 +121,20 @@ def test_different_widths_need_a_bit_choice_and_a_narrow_source_is_refused(env):
         propose_draw(m, "top.u_src.q4", "top.u_dst.d")
 
 
+def test_a_narrow_child_output_can_drive_part_of_a_wider_boundary_output(env):
+    root, m, proj = env
+    pr = propose_draw(m, "top.u_src.q4", "top.o2")
+    assert pr["needs_bits"] and pr["bits_side"] == "destination" and pr["driver_width"] == 4 and pr["load_width"] == 8
+    chosen = propose_draw(m, "top.u_src.q4", "top.o2", bits="3:0")
+    assert chosen["needs_bits"] is False and chosen["operations"][-1]["bits"] == "3:0"
+    assert "o2[3:0]" in " ".join(chosen["summary"])
+    p = run_plan(env, chosen)
+    assert p.status == "PLANNED", reasons(p)
+    assert ".q4(o2[3:0])" in result(root, p, "top.sv")
+    assert validate_plan(p, m, proj).passed
+    with pytest.raises(ValueError, match="narrower source"):          # child -> child stays refused
+        propose_draw(m, "top.u_src.q4", "top.u_dst.d")
+
 def test_a_new_pin_on_the_load_side_declares_the_port_and_connects_it(env):
     root, m, proj = env
     pr = propose_draw(m, "top.u_src.q", f"top.u_dst.{NEW_PIN}", new_pin={"name": "extra"})
