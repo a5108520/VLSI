@@ -103,6 +103,10 @@ env:
 A variable set nowhere is an error that names it and says how to define it. Inside a YAML flow list (`[ ... ]`), quote
 values that contain `${...}`.
 
+The Export & filelists window (and `socbuilder filelist --path-style VARIABLE`) can write a filelist with these variables: a file inside the
+folder of an `env:` variable is written `${NAME}/rest`. For files no variable contains it suggests a new variable; it is added to `env:` only
+when you ask (*Keep it in project.yaml*, `--apply-vars`), as a text edit that leaves the rest of the file untouched.
+
 ## 6. Library search (-y / -v)
 
 For modules that are instantiated but not listed as sources (typical for cell or model libraries):

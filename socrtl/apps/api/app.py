@@ -94,6 +94,8 @@ class FilelistBody(BaseModel):
     output_format: str = "F_FILELIST"
     closure_mode: str = "COMPILATION"
     path_style: str = "RELATIVE"
+    new_variables: dict[str, str] = {}   # VARIABLE style: new env: variables (name -> folder) proposed for the files no variable contains
+    apply_variables: bool = False        # write new_variables to project.yaml env: (otherwise only previewed)
     wrapper_name: str | None = None
     boundary_actions: dict[str, dict[str, str]] = {}
     boundary_reviewed: bool = False
@@ -3001,7 +3003,15 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                                       output_format=b.output_format, path_style=b.path_style, wrapper_name=b.wrapper_name,
                                       boundary_actions=b.boundary_actions, boundary_reviewed=b.boundary_reviewed, include_verification_binds=b.include_binds,
                                       top_strategy=b.top_strategy or ("GENERATED_WRAPPER" if len(sel.object_paths) > 1 else "EXISTING_COMMON_PARENT"))
+                from socrtl.services.export_service.pathvars import path_report, path_variables
+
+                manifest = None
+                if b.path_style == "VARIABLE":
+                    manifest = Path(project_for(model).manifest_path)
+                    req = req.model_copy(update={"variables": path_variables(manifest, "VARIABLE", b.new_variables)[0]})
                 plan, text, closure = filelist_text(model, graph, sel, req, return_closure=True)
+                path_info = (path_report(manifest, plan, graph, req.path_style, b.new_variables, b.apply_variables)
+                             if manifest is not None else None)
             except (ValueError, ExportError) as exc:
                 raise HTTPException(422, str(exc)) from exc
             written: dict[str, Any] = {}
@@ -3020,7 +3030,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                      "reason": c.reason.value, "chain": c.chain}
                     for c in [*closure.sources, *closure.headers] if c.source_id in by]
             return {"plan": plan.model_dump(mode="json"), "text": text, "rows": rows, "unresolved": [u.model_dump(mode="json") for u in closure.unresolved],
-                    "notes": closure.notes, "unit_paths": unit_path, **written}
+                    "notes": closure.notes, "unit_paths": unit_path, "paths": path_info, **written}
 
     @app.post("/api/outputs/run", tags=["export"])
     def outputs_run(b: RunIn) -> dict[str, Any]:

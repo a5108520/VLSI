@@ -118,6 +118,7 @@ class PathStyle(StrEnum):
     RELATIVE = "RELATIVE"  # relative to the file that is written (portable)
     LOGICAL = "LOGICAL"  # keep ${VARIABLE}/... exactly as the project wrote it
     ABSOLUTE = "ABSOLUTE"
+    VARIABLE = "VARIABLE"  # ${NAME}/rest for the project.yaml env: variable that contains the file (FilelistRequest.variables); relative where none does
 
 
 class BoundaryAction(StrEnum):
@@ -156,6 +157,7 @@ class FilelistRequest(_M):
     include_defines: bool = True
     include_verification_binds: bool = False
     path_style: PathStyle = PathStyle.RELATIVE
+    variables: dict[str, str] = Field(default_factory=dict)  # VARIABLE style: name -> absolute folder (project.yaml env:)
     deduplicate: bool = True
     wrapper_name: str | None = None
     boundary_actions: dict[str, dict[str, str]] = Field(default_factory=dict)  # net -> {action, tie, port}

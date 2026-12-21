@@ -131,6 +131,9 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const [e2, setE2] = useState<string | null>(null);
   const [selRow, setSelRow] = useState<number | null>(null);
   const [flPending, setFlPending] = useState(false);
+  const [pathStyle, setPathStyle] = useState("RELATIVE");                       // how each file is written: RELATIVE | ABSOLUTE | VARIABLE
+  const [newVar, setNewVar] = useState<{ name: string; folder: string } | null>(null);   // a new project.yaml env: variable for the files no variable contains
+  const [varSave, setVarSave] = useState(false);                               // write it to project.yaml (only when the filelist is made, never by the preview)
 
   // ---------------------------------------------------------------- files: selected blocks + new top
   const [strategy, setStrategy] = useState("GENERATED_WRAPPER");
@@ -199,6 +202,12 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const pickMode = (m: Mode) => { setMode1(m); setR1(null); setE1(null); };
 
   const common = { snapshot: source || undefined };
+  const pathBody = (apply: boolean): Record<string, unknown> => ({
+    path_style: pathStyle,
+    ...(pathStyle === "VARIABLE" && newVar && newVar.name.trim()
+      ? { new_variables: { [newVar.name.trim()]: newVar.folder }, apply_variables: apply && varSave } : {}),
+  });
+  const fp = fl?.paths ?? null;
   const netActions = useCallback((plan: Plan | null) => {
     const out: Record<string, Record<string, string>> = {};
     for (const b of plan?.boundary ?? []) {
@@ -232,7 +241,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   useEffect(() => { setR1(null); }, [rootsKey]);
 
   // the filelist refreshes on every change of its inputs (only while it is the chosen target)
-  const flKey = JSON.stringify([want.FILELIST, source, roots, fmt, closure]);
+  const flKey = JSON.stringify([want.FILELIST, source, roots, fmt, closure, pathStyle, newVar]);
   const flSeq = useRef(0);
   useEffect(() => {
     if (!want.FILELIST || !roots.length) { setFl(null); setFlPending(false); return; }
@@ -240,7 +249,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     setFlPending(true);
     const t = setTimeout(() => {
       api.filelist({ ...common, selection: roots, output_format: fmt, closure_mode: closure, top_strategy: roots.length > 1 ? "NO_TOP" : undefined,
-                     boundary_reviewed: true })
+                     boundary_reviewed: true, ...pathBody(false) })
         .then((r) => { if (n === flSeq.current) { setFl(r); setE2(null); setSelRow(null); setFlPending(false); } })
         .catch((e) => { if (n === flSeq.current) { setFl(null); setE2(errText(e)); setFlPending(false); } });
     }, 200);
@@ -370,7 +379,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
         done.push(`files in export/${sub}`);
       }
       if (want.FILELIST) {
-        await api.filelist({ ...common, selection: roots, output_format: fmt, closure_mode: closure, top_strategy: roots.length > 1 ? "NO_TOP" : undefined, boundary_reviewed: true, run: p });
+        await api.filelist({ ...common, selection: roots, output_format: fmt, closure_mode: closure, top_strategy: roots.length > 1 ? "NO_TOP" : undefined, boundary_reviewed: true, run: p, ...pathBody(true) });
         done.push("filelist");
       }
       if (want.DOSSIER) {
@@ -503,6 +512,22 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                         title="How far to follow what the blocks use">
                   <option value="DEFINITION">Only the blocks' own files</option><option value="ELABORATED">Their files + everything instantiated below</option>
                   <option value="COMPILATION">Everything needed to compile them (recommended)</option><option value="STANDALONE">Everything, strictly self-contained</option></select></div>
+                  <div className="xrow"><label>Paths:</label>
+                    <select data-testid="x2-paths" value={pathStyle} title="How each file is written in the filelist"
+                            onChange={(e) => { setPathStyle(e.target.value); setNewVar(null); setVarSave(false); }}>
+                      <option value="RELATIVE">Relative to the filelist (portable)</option>
+                      <option value="ABSOLUTE">Absolute</option>
+                      <option value="VARIABLE">{"With a variable: ${NAME}/... (from project.yaml env:)"}</option></select></div>
+                  {pathStyle === "VARIABLE" && fp && (
+                    <div className="xnote info small" data-testid="x2-vars">
+                      {Object.keys(fp.variables).length ? `Variables in project.yaml env: ${Object.keys(fp.variables).join(", ")}. ` : "project.yaml defines no variables (env:). "}
+                      {fp.unmapped.length > 0 && !newVar && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion &&
+                        <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}?</button>}</>}
+                      {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
+                          onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <code>{newVar.folder}</code>
+                        <label className="chk"><input type="checkbox" data-testid="x2-var-save" checked={varSave} onChange={(e) => setVarSave(e.target.checked)} /> Keep it in project.yaml (env:)</label>
+                        <button data-testid="x2-var-remove" onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
+                    </div>)}
 
           {e2 && <div className="err" data-testid="x2-error">{e2}</div>}
           <div className="xtable-title">Files in the filelist</div>

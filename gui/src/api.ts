@@ -7,7 +7,8 @@ import type {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ExportOut = { plan: any; validation: any; files: Record<string, string> };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type FilelistOut = { plan: any; text: string; rows: { path: string; kind: string; reason: string; chain: string[] }[]; unresolved: unknown[]; notes: string[] };
+type FilelistOut = { plan: any; text: string; rows: { path: string; kind: string; reason: string; chain: string[] }[]; unresolved: unknown[]; notes: string[];
+  paths?: { style: string; variables: Record<string, string>; unmapped: string[]; suggestion: { name: string; folder: string } | null; written_variables: Record<string, string> } | null };
 export type { ExportOut, FilelistOut };
 
 export interface IoCell { value: string | null; source: string; status: string; rule: string | null; note: string; candidates: any[] }

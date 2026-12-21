@@ -148,9 +148,17 @@ def plan_filelist(model: DesignModel, graph: BuildGraph, selection: DesignSelect
 
 
 # ------------------------------------------------------------------------------------ serializers
-def render_path(src: BuildSource | None, logical: str, style: PathStyle, base: Path | None, resolved: str | None = None) -> str:
+def render_path(src: BuildSource | None, logical: str, style: PathStyle, base: Path | None, resolved: str | None = None,
+                variables: dict[str, Path] | None = None) -> str:
     """One path as the output file should write it."""
     res = resolved or (src.path.resolved if src else logical)
+    if style == PathStyle.VARIABLE and variables:
+        from socrtl.services.project_service.models import norm_path
+        from socrtl.services.project_service.pathmap import variable_forms
+
+        forms = variable_forms(norm_path(res), variables)
+        if forms:
+            return forms[0].text  # the deepest variable that contains the file; none: relative, below
     if style == PathStyle.ABSOLUTE:
         return res
     if style == PathStyle.LOGICAL or base is None:

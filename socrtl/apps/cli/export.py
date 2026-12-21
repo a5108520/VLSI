@@ -267,18 +267,30 @@ def explain_cmd(file: Annotated[str, typer.Argument(help="Source file (path or n
         typer.echo(f"  {c}")
 
 
+def _vars(pairs: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for s in pairs:
+        name, sep, folder = s.partition("=")
+        if not sep or not name.strip() or not folder.strip():
+            raise _fail(f"--var expects NAME=FOLDER, got {s!r}")
+        out[name.strip()] = folder.strip()
+    return out
+
+
 def filelist_cmd(out: Annotated[Path | None, typer.Option("-o", "--out", help="Write here (default: stdout).")] = None,
                  select: SelOpt = [],  # noqa: B006
                  set_name: SetOpt = None,
                  include_binds: Annotated[bool, typer.Option("--include-binds", help="Include bind files that target the selected modules.")] = False,
                  fmt: Annotated[str, typer.Option("--format", help="F_FILELIST | YAML")] = "F_FILELIST",
                  closure: Annotated[ClosureMode, typer.Option(help="DEFINITION | ELABORATED | COMPILATION | STANDALONE")] = ClosureMode.COMPILATION,
-                 path_style: Annotated[PathStyle, typer.Option(help="RELATIVE | LOGICAL | ABSOLUTE")] = PathStyle.RELATIVE,
+                 path_style: Annotated[PathStyle, typer.Option(help="RELATIVE | LOGICAL | ABSOLUTE | VARIABLE (${NAME}/... from project.yaml env: and --var)")] = PathStyle.RELATIVE,
                  wrapper: Annotated[str | None, typer.Option(help="Generated wrapper name (several roots).")] = None,
                  boundary: Annotated[list[str], typer.Option("--boundary", help="NET=expose|tie:VALUE|exclude")] = [],  # noqa: B006
                  boundary_reviewed: Annotated[bool, typer.Option("--boundary-reviewed")] = False,
+                 var: Annotated[list[str], typer.Option("--var", help="VARIABLE style: NAME=FOLDER, a new project.yaml env: variable for files no variable contains (repeatable; previewed unless --apply-vars).")] = [],  # noqa: B006
+                 apply_vars: Annotated[bool, typer.Option("--apply-vars", help="VARIABLE style: write the --var variables to project.yaml env: (otherwise only used for this filelist).")] = False,
                  db: DbOpt = None, snapshot: SnapOpt = None, project: ProjOpt = None) -> None:
-    """Generate a VCS/xrun filelist for the selected blocks (a plan first; the project is never modified)."""
+    """Generate a VCS/xrun filelist for the selected blocks (a plan first; project.yaml is modified only by --apply-vars)."""
     model, graph = _ctx(db, snapshot, project)
     sel = _sel(model, db, select, set_name)
     req = FilelistRequest(snapshot_id=model.snapshot_id, selection_id=sel.selection_id, closure_mode=closure, output_format=fmt,
@@ -286,9 +298,27 @@ def filelist_cmd(out: Annotated[Path | None, typer.Option("-o", "--out", help="W
                           boundary_reviewed=boundary_reviewed, include_verification_binds=include_binds,
                           top_strategy=TopStrategy.GENERATED_WRAPPER if len(sel.object_paths) > 1 else TopStrategy.EXISTING_COMMON_PARENT)
     try:
+        from socrtl.services.export_service.pathvars import path_report, path_variables
+
+        new_vars = _vars(var)
+        if (new_vars or apply_vars) and path_style != PathStyle.VARIABLE:
+            raise _fail("--var / --apply-vars only apply with --path-style VARIABLE")
+        manifest = None
+        if path_style == PathStyle.VARIABLE:
+            manifest = Path(project) if project else Path(model.project.root_dir) / "project.yaml"
+            req = req.model_copy(update={"variables": path_variables(manifest, path_style, new_vars)[0]})
         plan, text = filelist_text(model, graph, sel, req, out.resolve().parent if out else Path.cwd())
+        info = path_report(manifest, plan, graph, path_style, new_vars, apply_vars) if manifest is not None else None
     except ExportError as exc:
         raise _fail(str(exc)) from exc
+    if info is not None:
+        for n, v in info["written_variables"].items():
+            typer.echo(f"project.yaml: env: {n}: {v} added", err=True)
+        if info["unmapped"]:
+            typer.echo(f"note: {len(info['unmapped'])} file(s) are in no variable folder and are written relative", err=True)
+            s = info["suggestion"]
+            if s:
+                typer.echo(f"      to give them a variable: --var {s['name']}={s['folder']}  (--apply-vars keeps it in project.yaml env:)", err=True)
     for w in plan.warnings:
         typer.echo(f"warning: {w}", err=True)
     if plan.blockers:

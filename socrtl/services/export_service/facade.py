@@ -54,12 +54,13 @@ def filelist_text(model: DesignModel, graph: BuildGraph, sel: DesignSelection, r
         raise ExportError(f"unknown filelist format {request.output_format!r}: supported {sorted(SERIALIZERS)}")
     by = {s.source_id: s for s in graph.sources}
     root = Path(graph.root_dir)
+    variables = {k: Path(v) for k, v in request.variables.items()}   # PathStyle.VARIABLE only
 
     def up(u):
         if u.generated:
             return u.path
         p = by[u.source_id].path
-        return render_path(by[u.source_id], p.logical, request.path_style, base_dir or root, p.resolved)
+        return render_path(by[u.source_id], p.logical, request.path_style, base_dir or root, p.resolved, variables)
 
     def ip(d):
         return d
