@@ -19,6 +19,7 @@ export interface SchematicCtxValue {
   onEdgeContext?: (e: SchEdge, x: number, y: number) => void;
   onIssues?: (path: string) => void;   // click on a node's issue badges: show that instance's findings
   onShowRtl?: (path: string) => void;  // double-click a pin / wire label: the exact RTL (binding) beside the schematic
+  onLogic?: () => void;   // double-click the glue-logic block: show its operators (Logic Detail: Detailed)
   big?: boolean;   // a big scope: far-zoomed nodes draw only their name (level of detail)
 }
 export const SchematicCtx = createContext<SchematicCtxValue>({
@@ -163,8 +164,9 @@ export const PortTerm = memo(function PortTerm({ id, data }: P) {
 export function LogicNode({ id, data }: P) {
   const ctx = useContext(SchematicCtx);
   return (
-    <div className={`sch-node logic ${ctx.highlighted.has(id) ? "hl" : ""}`} data-testid={`node-${id}`}
-         title="Operators / procedural logic in this scope. Connectivity is shown; the logic itself is not drawn.">
+    <div className={`sch-node logic nopan ${ctx.highlighted.has(id) ? "hl" : ""}`} data-testid={`node-${id}`}
+         onDoubleClick={(e) => { e.stopPropagation(); ctx.onLogic?.(); }}
+         title="Operators / procedural logic in this scope. Double-click: show the operators (Logic Detail: Detailed).">
       {data.node.label}<Handles />
     </div>
   );

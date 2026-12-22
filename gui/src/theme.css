@@ -809,3 +809,20 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .cs-btn.cs-validate.has-items { background: #2ea36b; border-color: #2ea36b; color: #fff; box-shadow: 0 0 0 2px rgba(46,163,107,.25); }
 .cs-btn.cs-validate.has-items:hover:not(:disabled) { background: #3bb87c; }
 .cs-btn:disabled { opacity: .5; }
+
+/* operator-level logic view (Logic Detail: Detailed) */
+.logic-view { position: relative; width: 100%; height: 100%; }
+.lop { position: relative; background: var(--node, #1b2433); border: 1px solid var(--node-bd, #3b4a63); border-radius: 6px; color: var(--ink, #dfe6f2); font-size: 11px; padding: 3px 8px; min-width: 60px; }
+.lop.sel { outline: 2px solid var(--accent, #0e639c); }
+.lop.dim { opacity: .25; } .lop.hot { border-color: #2ee6d6; box-shadow: 0 0 0 1px #2ee6d6; }
+.lop.opaque { border-style: dashed; border-color: #d9a441; }
+.lop-title { font-weight: 600; text-align: center; } .lop-w { margin-left: 6px; color: var(--muted, #8b97ad); font-weight: 400; }
+.lop-pin { color: var(--muted, #8b97ad); font-size: 9px; line-height: 18px; }
+.lop-sub { color: var(--muted, #8b97ad); font-size: 9px; text-align: center; }
+.lop.op-signal, .lop.op-const { border-radius: 14px; text-align: center; }
+.lop.op-signal.in { border-color: var(--port-in, #74b4ff); } .lop.op-signal.out { border-color: var(--port-out, #4fd1a5); }
+.lop.op-const { background: transparent; color: #e8c44a; } .lop.op-expand { border-style: dashed; cursor: pointer; text-align: center; }
+.lop.op-dff { border-color: #2ee6d6; }
+.logic-stat { position: absolute; left: 8px; bottom: 8px; font-size: 10px; }
+.logic-inspect { position: absolute; right: 8px; top: 8px; width: 280px; max-height: 70%; overflow: auto; background: var(--sidebar, #1a2230); border: 1px solid var(--bd, #3b4a63); border-radius: 6px; padding: 8px; font-size: 11px; z-index: 5; }
+.logic-inspect pre { white-space: pre-wrap; margin: 4px 0; }

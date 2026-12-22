@@ -1,0 +1,123 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Background, Controls, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { api } from "../api";
+import { layoutLogic, inHandle, OUT_HANDLE, pinTop, widthText, mergeLogic, type LogicLaid, type LogicNodeData } from "../logicLayout";
+import type { LGraph, LNode, LRegion } from "../logicTypes";
+import { edgeTypes } from "./ElkEdge";
+
+const SYMBOL_OPS = new Set(["SIGNAL", "CONST"]);
+
+function LogicOpNode({ id, data, selected }: NodeProps<Node<LogicNodeData>>) {
+  const n = data.node;
+  const cls = ["lop", `op-${n.op.toLowerCase()}`, selected ? "sel" : "", data.dim ? "dim" : "", data.hot ? "hot" : "",
+               n.reason ? "opaque" : "", n.op === "SIGNAL" && n.is_input ? "in" : "", n.op === "SIGNAL" && n.is_output ? "out" : ""].join(" ");
+  const w = widthText(n.width);
+  const title = [n.expr_text ?? n.label, n.reason ? `not modelled: ${n.reason}` : "", n.width ? `${n.width} bit${n.width === 1 ? "" : "s"}${n.signed ? ", signed" : ""}` : ""]
+    .filter(Boolean).join("\n");
+  return (
+    <div className={cls} data-testid={`lnode-${id}`} data-op={n.op} title={title}>
+      {n.pins.map((p, i) => (
+        <Handle key={p.name} id={inHandle(p.name)} type="target" position={Position.Left} className="pin-h" style={{ top: pinTop(n, i) }} />
+      ))}
+      <div className="lop-title">{n.label}{w && <span className="lop-w">{w}</span>}</div>
+      {!SYMBOL_OPS.has(n.op) && n.op !== "EXPAND" && n.pins.map((p) => <div key={p.name} className="lop-pin">{p.name.replace(/#\d+$/, "")}</div>)}
+      {n.op === "DFF" && <div className="lop-sub">{n.params.edge === "negedge" ? "↓" : "↑"} {n.params.rst_kind ? `rst ${n.params.rst_active}→${n.params.rst_value}` : ""}</div>}
+      <Handle id={OUT_HANDLE} type="source" position={Position.Right} className="pin-h" />
+    </div>
+  );
+}
+const nodeTypes = { lop: memo(LogicOpNode) };
+
+interface Props {
+  instance: string;
+  onOpenRtl: (file: string, line: number) => void;
+  highlight?: Set<string> | null;       // trace: node ids on the traced path (null = no trace)
+  onGraph?: (g: LGraph | null) => void;
+}
+
+function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
+  const [graph, setGraph] = useState<LGraph | null>(null);
+  const [regions, setRegions] = useState<Record<string, LRegion>>({});
+  const [laid, setLaid] = useState<LogicLaid | null>(null);
+  const [rev, setRev] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [info, setInfo] = useState<{ cached: boolean; ms: number } | null>(null);
+  const seq = useRef(0);
+  const rf = useReactFlow();
+
+  const load = useCallback(async (only?: string[]) => {
+    const n = ++seq.current;                       // a slower answer of an older request is dropped
+    setBusy(true);
+    try {
+      const r = await api.logic(instance, { only });
+      if (n !== seq.current) return;
+      setGraph((g) => (only ? mergeLogic(g, r.graph) : r.graph));
+      setRegions((x) => (only ? { ...x, ...r.regions } : r.regions));
+      setInfo({ cached: r.cached, ms: r.ms }); setErr(null);
+    } catch (e) {
+      if (n === seq.current) setErr((e as Error).message);
+    } finally {
+      if (n === seq.current) setBusy(false);
+    }
+  }, [instance]);
+
+  useEffect(() => { setGraph(null); setLaid(null); setSel(null); void load(); return () => { seq.current++; }; }, [load]);
+  useEffect(() => { onGraph?.(graph); }, [graph, onGraph]);
+
+  useEffect(() => {
+    if (!graph) return;
+    let cancel = false;
+    layoutLogic(graph).then((l) => { if (!cancel) { setLaid(l); setRev((r) => r + 1); } }).catch((e) => { if (!cancel) setErr((e as Error).message); });
+    return () => { cancel = true; };
+  }, [graph]);
+  useEffect(() => { if (laid) { const t = setTimeout(() => rf.fitView({ padding: 0.12 }), 100); return () => clearTimeout(t); } }, [laid, rf]);
+
+  // a trace only changes how nodes are DRAWN: positions, expansion and the graph itself stay as they are
+  const nodes = useMemo(() => (laid?.nodes ?? []).map((n) => ({
+    ...n, selected: n.id === sel,
+    data: { ...n.data, dim: !!highlight && !highlight.has(n.id), hot: !!highlight && highlight.has(n.id) },
+  })), [laid, sel, highlight]);
+
+  const selNode: LNode | null = useMemo(() => graph?.nodes.find((n) => n.id === sel) ?? null, [graph, sel]);
+  const where = selNode?.region_id ? regions[selNode.region_id] : undefined;
+  const pending = graph?.boundaries[0]?.pending;
+
+  if (err) return <div className="empty err" data-testid="logic-error">{err}</div>;
+  return (
+    <div className="logic-view" data-testid="logic-view" data-instance={instance} data-partial={graph?.partial ? "1" : "0"}>
+      <ReactFlow key={rev} fitView nodes={nodes} edges={laid?.edges ?? []} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+                 minZoom={0.05} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false} elementsSelectable
+                 onlyRenderVisibleElements={nodes.length > 400}
+                 onNodeClick={(_, n) => { const d = n.data as LogicNodeData; if (d.node.op === "EXPAND" && pending) void load(pending); else setSel(n.id); }}
+                 onNodeDoubleClick={(_, n) => { const d = (n.data as LogicNodeData).node; const r = d.region_id ? regions[d.region_id] : undefined; if (r) onOpenRtl(r.file, r.start_line); }}
+                 onPaneClick={() => setSel(null)}>
+        <Background gap={20} color="rgba(128,142,165,.35)" />
+        <Controls showInteractive={false} />
+        <MiniMap pannable zoomable nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
+      </ReactFlow>
+      {graph?.partial && <div className="banner" data-testid="logic-partial">Partial: {pending?.length ?? 0} more driver(s) are not shown. Click “+ Expand more”.</div>}
+      {graph && graph.notes.length > 0 && <div className="banner muted" data-testid="logic-notes">{graph.notes.join(" · ")}</div>}
+      {busy && <div className="sch-busy" data-testid="logic-busy"><span className="spin" /> extracting logic…</div>}
+      {info && <div className="logic-stat muted" data-testid="logic-stat">{graph?.nodes.filter((n) => !SYMBOL_OPS.has(n.op) && n.op !== "EXPAND").length ?? 0} operators · {info.cached ? "cached" : `${info.ms} ms`}</div>}
+      {selNode && (
+        <div className="logic-inspect" data-testid="logic-inspect">
+          <b>{selNode.op}</b> {selNode.label}
+          <div>{selNode.width ? `${selNode.width} bit${selNode.width === 1 ? "" : "s"}${selNode.signed ? ", signed" : ""}` : "width unknown"}</div>
+          {selNode.expr_text && <pre>{selNode.expr_text}</pre>}
+          {selNode.reason && <div className="err">not modelled: {selNode.reason}</div>}
+          <div className="muted">{selNode.instance_path} · {selNode.language}</div>
+          {Object.keys(selNode.param_context).length > 0 && <div className="muted">{Object.entries(selNode.param_context).map(([k, v]) => `${k}=${v}`).join(", ")}</div>}
+          {where ? <button data-testid="logic-goto" onClick={() => onOpenRtl(where.file, where.start_line)}>{where.file}:{where.start_line}:{where.start_col}</button>
+                 : <div className="muted">no RTL location for this node</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LogicView(p: Props) {
+  return <ReactFlowProvider><Canvas {...p} /></ReactFlowProvider>;
+}

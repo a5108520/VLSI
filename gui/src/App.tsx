@@ -25,6 +25,7 @@ import { SearchDialog } from "./components/SearchDialog";
 import { Properties } from "./components/Properties";
 import { ExplorerPanel } from "./components/Explorer";
 import { resetCompletions } from "./editorIntel";
+import { LogicView } from "./components/LogicView";
 import { Schematic } from "./components/Schematic";
 import { ContextMenu, EditPanel, SelectionBar, edgeMenu, fanOutSpec, findPin, groupSpec, moveIntoSpec, moveOutSpec, multiPinMenu, nodeMenu,
          paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState, buildMenu, toolActions } from "./components/SchematicEdit";
@@ -106,6 +107,7 @@ export default function App() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [connectPort, setConnectPort] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
+  const [logicLevel, setLogicLevel] = useState<"abstract" | "detailed">("abstract");   // Logic Detail (independent of Trace)
   const [detail, setDetail] = useState(false);          // pins view: every port, exact bits, drag to connect
   const [pinQ, setPinQ] = useState("");
   const [pinQLive, setPinQLive] = useState("");
@@ -379,6 +381,7 @@ export default function App() {
     api.source(object).then((s) => (a1 === "schematic" ? openRtlBeside(s) : openRtl(s))).catch(() => logOut(`No source for ${object}.`));
   }, [openRtl, openRtlBeside, logOut, a1]);
 
+  const openLogicRtl = useCallback((file: string, line: number) => openRtlBeside({ object: "", rel_path: file, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false }), [openRtlBeside]);
   const onOpenFile = useCallback((rel: string) => {
     openRtl({ object: "", rel_path: rel, start_line: 1, start_col: 1, end_line: 1, end_col: 1, origin: "direct", text: "", stale: false });
   }, [openRtl]);
@@ -845,6 +848,7 @@ export default function App() {
                         <button className={detail ? "on" : ""} data-testid="view-pins" onClick={() => setDetail(true)}
                                 title="Every port as a pin with exact bits; drag from a pin to another to connect">Pins</button>
                       </span>
+                      <span className="seg" data-testid="logic-detail" title="Logic Detail: how the glue logic of this scope is drawn"><button className={logicLevel === "abstract" ? "on" : ""} data-testid="logic-abstract" onClick={() => setLogicLevel("abstract")} title="Collapsed glue logic (default)">Abstract</button><button disabled data-testid="logic-functional" title="Functional groups: not available yet">Functional</button><button className={logicLevel === "detailed" ? "on" : ""} data-testid="logic-detailed" disabled={!scope} onClick={() => setLogicLevel("detailed")} title="Operator-level schematic of this scope's glue logic">Detailed</button></span>
                       {detail && (
                         <>
                           <input className="pinq" data-testid="pin-filter" style={{ width: 280 }}
@@ -874,7 +878,8 @@ export default function App() {
                     </span>
                   </div>
                   <SelectionBar c={editCtx} onMenu={setMenu} />
-                  <Schematic key={`sch-${epoch}`} scope={scope} expanded={expanded} trace={trace} selectedPath={selectedInstance ?? (selection?.type === "endpoint" ? parentPath(selection.path) : null)}
+                  <div style={{ display: logicLevel === "detailed" ? "none" : "contents" }}>
+                  <Schematic key={`sch-${epoch}`} onLogic={() => setLogicLevel("detailed")} scope={scope} expanded={expanded} trace={trace} selectedPath={selectedInstance ?? (selection?.type === "endpoint" ? parentPath(selection.path) : null)}
                              selPins={selPins} selNodes={selNodes} onPinClick={onPinClick} onNodeSelect={onNodeSelect} onContext={onContext}
                              onDropOnNode={viewingOld ? undefined : onDropOnNode} onDropOnCrumb={onDropOnCrumb} onSelectNodes={(ids) => editCtx.onSelectNodes(ids)}
                              selectedEdgeId={edge?.id ?? null} onSelectInstance={(p) => setSelection({ type: "instance", path: p })}
@@ -882,6 +887,8 @@ export default function App() {
                              detail={detail} pinFilter={{ q: pinQLive, unconnectedOnly }} selectedPin={selectedPin}
                              onSelectPin={onSelectPin} onDraw={onDraw} onIssues={onIssues} focus={focus}
                              onShowRtl={(p) => { setSelection({ type: "endpoint", path: p }); onOpenSource(p); }} />
+                  </div>
+                  {logicLevel === "detailed" && scope && (<div className="schematic" data-testid="logic-pane"><LogicView key={scope} instance={scope} onOpenRtl={openLogicRtl} /></div>)}
                 </div>
                 {active1.kind !== "schematic" && tabContent(active1)}
               </div>

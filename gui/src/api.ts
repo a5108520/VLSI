@@ -1,3 +1,4 @@
+import type { LogicResp } from "./logicTypes";
 import type {
   CandidateList, ConnectOp, DrawProposal, IpDetail, IpSummary, PlanResult,
   EndpointInfo, FileText, Finding, HierarchyRow, InstanceDetail, InterfaceLink, SchGraph, SourceRef,
@@ -175,6 +176,9 @@ export const api = {
   instance: (path: string) => get<InstanceDetail>("instance", { path }),
   graph: (scope: string, expand: string[] = [], detail = false) =>
     get<SchGraph>("graph", { scope, expand: expand.join(","), max_nodes: 500, detail }),
+  /** The operator-level logic graph of one instance (extracted on demand, cached on the server). `only` continues after a boundary. */
+  logic: (instance: string, opts: { maxOps?: number; only?: string[]; skip?: string[] } = {}) =>
+    get<LogicResp>("logic", { instance, max_ops: opts.maxOps, only: opts.only?.join(","), skip: opts.skip?.join(",") }),
   endpoint: (path: string) => get<EndpointInfo>("endpoint", { path }),
   trace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean, depth = 10, max_nodes = 500) =>
     get<TraceResult>("trace", { endpoint, direction, collapse, resolved, depth, max_nodes }),

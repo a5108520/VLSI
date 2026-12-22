@@ -34,6 +34,7 @@ interface Props {
   onNodeSelect?: (id: string, additive: boolean) => void;
   onIssues?: (path: string) => void;
   onShowRtl?: (path: string) => void;
+  onLogic?: () => void;
   focus?: { path: string; n: number } | null;                // zoom to this node once it is laid out (error navigation)
   onDropOnNode?: (src: string, target: string) => void;      // regroup by drag & drop: move into a sibling
   onSelectNodes?: (ids: string[]) => void;                   // Shift+drag a box: the instances inside it
@@ -234,9 +235,9 @@ function Canvas(p: Props) {
     onPinClick: (path: string, add: boolean) => (p.onPinClick ? p.onPinClick(path, add) : p.onSelectPin(path)),
     onPinContext: (path: string, x: number, y: number) => p.onContext?.({ kind: "pin", path }, x, y),
     onEdgeContext: (edge: SchEdge, x: number, y: number) => p.onContext?.({ kind: "edge", edge }, x, y),
-    onIssues: p.onIssues, onShowRtl: p.onShowRtl,
+    onIssues: p.onIssues, onShowRtl: p.onShowRtl, onLogic: p.onLogic,
     big: (laid?.nodes.length ?? 0) > 80,
-  }), [laid, p.selectedPath, hl, hlNodes, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }), [laid, p.selectedPath, hl, hlNodes, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl, p.onLogic]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (err) return <div className="empty err" data-testid="schematic-error">{err}</div>;
   return (
