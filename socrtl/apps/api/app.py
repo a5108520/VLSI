@@ -868,6 +868,26 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         exp = tuple(x for x in expand.split(",") if x)
         return guard(lambda: scope_graph(active_model(q), scope, exp, max_nodes, group, detail))
 
+    @app.get("/api/logic", tags=["logic"])
+    def logic(instance: str, max_ops: Annotated[int, Query(ge=1, le=5000)] = 200, only: str = "", skip: str = "",
+              snapshot: Snap = None) -> dict[str, Any]:
+        """The operator-level logic graph of one instance, extracted on demand and cached. `only` / `skip`: comma separated
+        driver ids (continue after a boundary: pass its `pending` as `only`). `graph.partial` says logic is still behind a
+        boundary node; `cached` / `ms` say what this request cost."""
+        from socrtl.services.logic_service.service import logic_graph
+
+        q = svc(snapshot)
+        only_t = tuple(x for x in only.split(",") if x) or None
+        skip_t = tuple(x for x in skip.split(",") if x)
+        g, info = guard(lambda: logic_graph(active_model(q), instance, max_ops=max_ops, only=only_t, skip=skip_t))
+        return {"graph": g.model_dump(mode="json"), **info}
+
+    @app.get("/api/logic/stats", tags=["logic"])
+    def logic_stats() -> dict[str, Any]:
+        from socrtl.services.logic_service.service import cache_stats
+
+        return cache_stats()
+
     @app.get("/api/trace", tags=["query"])
     def trace(endpoint: str, direction: str = "both", depth: Annotated[int, Query(ge=0, le=64)] = 10,
               max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
