@@ -53,6 +53,7 @@ from socrtl.model.schema.entities import (
     Port,
     PortConnection,
     Process,
+    ProcessTree,
     Project,
     Reference,
     Signal,
@@ -60,7 +61,7 @@ from socrtl.model.schema.entities import (
     SourceRegion,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 CHUNK = 20_000          # objects per packed chunk
 _LEVEL = 3              # zlib level: near level 6's size, about twice as fast on tens of GB of JSON
 
@@ -116,6 +117,8 @@ TABLES: tuple[_Table, ...] = (
     _Table("expression_operands", "expression_operands", ExpressionOperand,
            (("expression_id", "expression_id"), ("ordinal", "ordinal"),
             ("operand_id", "operand_id"))),
+    _Table("process_trees", "process_trees", ProcessTree,
+           (("instance_id", "instance_id"), ("process", "process"), ("kind", "kind"), ("region_id", "region_id"))),
     _Table("port_connections", "port_connections", PortConnection,
            (("instance_id", "instance_id"), ("port_name", "port_name"), ("port_id", "port_id"),
             ("expression_id", "expression_id"), ("region_id", "region_id"))),
@@ -245,7 +248,7 @@ class SnapshotStore:
 
     def _init_schema(self) -> None:
         ver = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if ver not in (0, 1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION):
+        if ver not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION):
             raise StoreError(f"database schema version {ver} unsupported (expected {SCHEMA_VERSION})")
         rebuilt: list[str] = []
         if ver in (1, 2):

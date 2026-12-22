@@ -243,6 +243,51 @@ class RawInstanceSyntax(_Raw):
     items: list[RawSyntaxItem] = Field(default_factory=list)
 
 
+class RawCaseItem(_Raw):
+    labels: list[RawExpr] = Field(default_factory=list)
+    body: RawStmt | None = None
+
+
+class RawStmt(_Raw):
+    """The control structure of a procedural block (what the flat assignment list loses).
+
+    ``seq``    children in order        ``if``     cond / then_ / else_ (an ``else if`` is an ``if`` in else_)
+    ``case``   cond, case_kind, check, items, default_    ``assign``  assignment = index into RawInstance.assignments
+    ``opaque`` a statement that is not modelled (loop, wait, task call, ...): ``reason`` says why; its references stay
+               visible through ``refs`` so no dependency is dropped."""
+
+    kind: Literal["seq", "if", "case", "assign", "opaque"]
+    children: list[RawStmt] = Field(default_factory=list)
+    cond: RawExpr | None = None
+    then_: RawStmt | None = None
+    else_: RawStmt | None = None
+    case_kind: Literal["case", "casez", "casex", "inside"] | None = None
+    check: Literal["unique", "unique0", "priority"] | None = None
+    items: list[RawCaseItem] = Field(default_factory=list)
+    default_: RawStmt | None = None
+    assignment: int | None = None
+    reason: str | None = None
+    refs: list[str] = Field(default_factory=list)
+    location: RawLocation | None = None
+
+
+class RawEvent(_Raw):
+    edge: Literal["posedge", "negedge", "anyedge", "level"]  # level: `@(a or b)` / `@*` entries without an edge
+    expr: RawExpr | None = None
+    iff: RawExpr | None = None
+
+
+class RawProcessTree(_Raw):
+    """One procedural block of one elaborated instance. ``process`` is the same index RawAssignment.process uses."""
+
+    process: int
+    kind: Literal["always", "always_comb", "always_ff", "always_latch", "initial", "final"]
+    events: list[RawEvent] = Field(default_factory=list)  # empty: no event control at the top (always_comb / always_latch)
+    implicit_events: bool = False  # `@*` / always_comb: the sensitivity is implied by the body
+    body: RawStmt | None = None
+    location: RawLocation | None = None
+
+
 class RawInstance(_Raw):
     path: str
     name: str
@@ -256,6 +301,7 @@ class RawInstance(_Raw):
     connections: list[RawConnection] = Field(default_factory=list)
     endpoints: list[RawEndpoint] = Field(default_factory=list)
     assignments: list[RawAssignment] = Field(default_factory=list)
+    process_trees: list[RawProcessTree] = Field(default_factory=list)  # control structure of the procedural blocks (additive)
 
 
 class RawDiagnostic(_Raw):
@@ -294,3 +340,5 @@ class FrontendExport(_Raw):
 
 
 RawExpr.model_rebuild()
+RawCaseItem.model_rebuild()
+RawStmt.model_rebuild()

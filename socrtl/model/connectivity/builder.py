@@ -185,8 +185,11 @@ def driver_group(binding_id: str | None) -> str | None:
 
 
 # --------------------------------------------------------------- expressions
-def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of: Callable
+def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of: Callable,
+                      process_trees: dict | None = None
                       ) -> tuple[dict[str, Expression], dict[str, ExpressionOperand]]:
+    """Expression trees of bindings and assignments. With ``process_trees`` (a dict, filled in place) the control
+    structure of the procedural blocks is built too; its conditions are expression roots with role "condition"."""
     exprs: dict[str, Expression] = {}
     ops: dict[str, ExpressionOperand] = {}
 
@@ -228,7 +231,54 @@ def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of
             for aid, ra in zip(assignment_ids(ri), ri.assignments, strict=True):
                 walk(ra.source, ids.expression_id(aid) + "/src", aid, "source")
                 walk(ra.target, ids.expression_id(aid) + "/tgt", aid, "target")
+            if process_trees is not None and ri.process_trees:
+                _build_trees(ri, iid, assignment_ids(ri), eps, region_of, walk, process_trees)
     return exprs, ops
+
+
+def _build_trees(ri, iid: str, aids: list[str], eps: EndpointSet, region_of: Callable, walk: Callable,
+                 out: dict) -> None:
+    from socrtl.model.schema.entities import ProcessCaseItem, ProcessEvent, ProcessTree, StmtNode
+
+    for rt in ri.process_trees:
+        tid = f"{iid}/proc:{rt.process}/tree"
+        if tid in out:
+            raise ConnectivityError(f"duplicate process tree id {tid}")
+        count = {"s": 0, "c": 0}
+
+        def nid(count=count, tid=tid) -> str:
+            count["s"] += 1
+            return f"{tid}/s{count['s']}"
+
+        def cond(e, count=count, tid=tid) -> str:
+            count["c"] += 1
+            owner = f"{tid}/c{count['c']}"
+            walk(e, ids.expression_id(owner), owner, "condition")
+            return ids.expression_id(owner)
+
+        def refs(paths) -> tuple[str, ...]:
+            found = (eps.by_path(p) for p in paths)   # block-local variables are not endpoints
+            return tuple(dict.fromkeys(e.id for e in found if e is not None))
+
+        def conv(s):
+            if s is None:
+                return None
+            if s.kind == "assign" and not (s.assignment is not None and 0 <= s.assignment < len(aids)):
+                raise ConnectivityError(f"{tid}: assignment index {s.assignment} is not in the instance's assignments")
+            return StmtNode(
+                id=nid(), kind=s.kind, children=tuple(conv(c) for c in s.children),
+                cond_expression_id=cond(s.cond) if s.cond is not None else None,
+                then_=conv(s.then_), else_=conv(s.else_), case_kind=s.case_kind, check=s.check,
+                items=tuple(ProcessCaseItem(label_expression_ids=tuple(cond(x) for x in it.labels), body=conv(it.body))
+                            for it in s.items),
+                default_=conv(s.default_),
+                assignment_id=aids[s.assignment] if s.kind == "assign" else None,
+                reason=s.reason, ref_endpoint_ids=refs(s.refs), region_id=region_of(s.location))
+
+        events = tuple(ProcessEvent(edge=ev.edge, expression_id=cond(ev.expr) if ev.expr is not None else None,
+                                    iff_expression_id=cond(ev.iff) if ev.iff is not None else None) for ev in rt.events)
+        out[tid] = ProcessTree(id=tid, instance_id=iid, process=rt.process, kind=rt.kind, events=events,
+                               implicit_events=rt.implicit_events, body=conv(rt.body), region_id=region_of(rt.location))
 
 
 # --------------------------------------------------------------- resolution

@@ -465,3 +465,59 @@ class Diagnostic(_Entity):
     location_text: str | None = Field(
         default=None, description="file:line:col fallback when no region exists."
     )
+
+
+class ProcessEvent(_Entity):
+    """One entry of a process's event control: ``@(posedge clk or negedge rst_n)`` is two of these."""
+
+    edge: str  # posedge | negedge | anyedge | level
+    expression_id: str | None = None  # the signal expression (an Expression root, role "condition")
+    iff_expression_id: str | None = None
+
+
+class ProcessCaseItem(_Entity):
+    label_expression_ids: tuple[str, ...] = ()
+    body: StmtNode | None = None
+
+
+class StmtNode(_Entity):
+    """Control structure of a procedural block, one node. It REFERENCES expressions and assignments (it copies
+    nothing): ``cond_expression_id`` / labels are Expression roots (role "condition"), ``assignment_id`` is the id
+    the connectivity builder gave that assignment (``<inst>/proc:p/assign:k``).
+
+    kind: seq | if | case | assign | opaque. An ``opaque`` node is a statement that is not modelled; ``reason`` says
+    why and ``ref_endpoint_ids`` keeps every endpoint it touches, so no dependency is hidden."""
+
+    id: str
+    kind: str
+    children: tuple[StmtNode, ...] = ()
+    cond_expression_id: str | None = None
+    then_: StmtNode | None = None
+    else_: StmtNode | None = None
+    case_kind: str | None = None  # case | casez | casex | inside
+    check: str | None = None  # unique | unique0 | priority
+    items: tuple[ProcessCaseItem, ...] = ()
+    default_: StmtNode | None = None
+    assignment_id: str | None = None
+    reason: str | None = None
+    ref_endpoint_ids: tuple[str, ...] = ()
+    region_id: str | None = None
+
+
+class ProcessTree(_Entity):
+    """The control structure of one procedural block of one ELABORATED instance (conditions fold per instance, so
+    this is not per definition). ``process`` is the index RawAssignment.process / the assignment ids use."""
+
+    id: str  # <instance id>/proc:<process>/tree
+    instance_id: str
+    process: int
+    kind: str  # always | always_comb | always_ff | always_latch | initial | final
+    events: tuple[ProcessEvent, ...] = ()
+    implicit_events: bool = False  # `@*` / always_comb / always_latch: the sensitivity is implied by the body
+    body: StmtNode | None = None
+    region_id: str | None = None
+
+
+ProcessCaseItem.model_rebuild()
+StmtNode.model_rebuild()
+ProcessTree.model_rebuild()

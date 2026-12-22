@@ -204,7 +204,8 @@ class ModelNormalizer:
                         region_id=region_of(rc.location)), "port connection")
 
         try:
-            tree_exprs, tree_ops = build_expressions(exports, eps, region_of)
+            ptrees: dict = {}
+            tree_exprs, tree_ops = build_expressions(exports, eps, region_of, ptrees)
         except ConnectivityError as exc:
             raise ModelIntegrityError(str(exc)) from exc
         for k_, v_ in tree_exprs.items():
@@ -313,7 +314,7 @@ class ModelNormalizer:
             definitions=srt(defs), ports=srt(ports), parameters=srt(params),
             instance_syntax=srt(isyntax), definition_syntax=srt(dsyntax), references=srt(refs),
             signals=srt(signals), processes=srt(procs), instances=srt(insts),
-            expressions=srt(exprs), expression_operands=srt(tree_ops),
+            expressions=srt(exprs), expression_operands=srt(tree_ops), process_trees=srt(ptrees),
             port_connections=srt(conns),
             data_types=srt(eps.data_types), instance_parameters=srt(iparams),
             endpoints=srt(all_eps), edges=tuple(edges), resolved_edges=tuple(resolved),

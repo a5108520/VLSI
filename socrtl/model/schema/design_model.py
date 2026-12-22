@@ -25,6 +25,7 @@ from .entities import (
     Port,
     PortConnection,
     Process,
+    ProcessTree,
     Project,
     Signal,
     SourceFile,
@@ -51,6 +52,7 @@ class DesignModel(BaseModel):
     instance_syntax: tuple[InstanceSyntax, ...] = ()
     expressions: tuple[Expression, ...] = ()
     expression_operands: tuple[ExpressionOperand, ...] = ()
+    process_trees: tuple[ProcessTree, ...] = ()  # control structure of procedural blocks (older snapshots: none)
     port_connections: tuple[PortConnection, ...] = ()
     data_types: tuple[DataType, ...] = ()
     instance_parameters: tuple[InstanceParameter, ...] = ()

@@ -413,4 +413,19 @@ CREATE TABLE IF NOT EXISTS snapshot_chunks (
     PRIMARY KEY (snapshot_id, tbl, seq)
 );
 
-PRAGMA user_version = 9;
+-- Control structure of procedural blocks (events, if / case, assignment references), one row per process of an instance.
+CREATE TABLE IF NOT EXISTS process_trees (
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id) DEFERRABLE INITIALLY DEFERRED,
+    id          TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    process     INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    region_id   TEXT,
+    data        TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, id),
+    FOREIGN KEY (snapshot_id, instance_id) REFERENCES instances(snapshot_id, id)
+        DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS ix_ptrees_inst ON process_trees(snapshot_id, instance_id);
+
+PRAGMA user_version = 10;

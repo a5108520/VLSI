@@ -28,7 +28,11 @@ from .entities import (
     Port,
     PortConnection,
     Process,
+    ProcessCaseItem,
+    ProcessEvent,
+    ProcessTree,
     Project,
+    StmtNode,
     Signal,
     SourceFile,
     SourceRegion,
@@ -58,5 +62,5 @@ __all__ = [
     "Diagnostic", "DiagnosticStage", "EdgeKind", "Expression", "Instance", "Language",
     "Parameter", "Port", "PortConnection", "PortDirection", "Process", "ProcessKind",
     "Project", "Severity", "Signal", "SignalKind", "SnapshotStatus", "SourceFile",
-    "SourceOrigin", "SourceRegion",
+    "SourceOrigin", "SourceRegion", "ProcessTree", "ProcessEvent", "ProcessCaseItem", "StmtNode",
 ]

@@ -61,6 +61,7 @@ from socrtl.frontends.base import (
     RawSyntaxItem,
 )
 from socrtl.model.schema.enums import ExprKind, Language
+from socrtl.frontends.base.export import RawCaseItem, RawEvent, RawProcessTree, RawStmt
 
 _LANG_VERSIONS = {
     "1364-2005": ps.LanguageVersion.v1364_2005,
@@ -858,12 +859,137 @@ class SlangFrontend(HdlFrontend):
                 found.append(node)
 
         block.visit(cb)
-        for a in found:
+        first = len(raw_inst.assignments)
+        keymap: dict[tuple[int, int, int], int] = {}
+        for k, a in enumerate(found):
             raw_inst.assignments.append(RawAssignment(
                 kind="nonblocking" if a.isNonBlocking else "blocking",
                 target=self._expr(loc, a.left), source=self._expr(loc, a.right),
                 compound=bool(a.isCompound), process=raw_inst.n_procedures,
                 location=loc.from_range(a.sourceRange)))
+            try:
+                keymap[self._rkey(a.sourceRange)] = first + k
+            except Exception:  # noqa: BLE001 - such an assignment is then an opaque node in the tree, never a guess
+                pass
+        raw_inst.process_trees.append(self._process_tree(block, raw_inst, loc, keymap))
+
+    # ------------------------------------------------------- control structure of a procedural block
+    _EDGE = {"PosEdge": "posedge", "NegEdge": "negedge", "BothEdges": "anyedge", "None_": "level"}
+    _CASE = {"Normal": "case", "WildcardXOrZ": "casex", "WildcardJustZ": "casez", "Inside": "inside"}
+    _CHECK = {"Unique": "unique", "Unique0": "unique0", "Priority": "priority"}
+
+    @staticmethod
+    def _rkey(rng: Any) -> tuple[int, int, int]:
+        return (rng.start.buffer.id, rng.start.offset, rng.end.offset)
+
+    @staticmethod
+    def _enum_name(v: Any) -> str:
+        return str(getattr(v, "name", None) or str(v).rsplit(".", 1)[-1])
+
+    def _refs(self, node: Any) -> list[str]:
+        """Every net / variable / port the node reads or writes (so an opaque node never hides a dependency)."""
+        out: dict[str, None] = {}
+
+        def cb(n: Any) -> None:
+            if type(n).__name__ in ("NamedValueExpression", "HierarchicalValueExpression"):
+                if n.symbol.kind in (ast.SymbolKind.Net, ast.SymbolKind.Variable, ast.SymbolKind.Port):
+                    out[n.symbol.hierarchicalPath] = None
+
+        try:
+            node.visit(cb)
+        except Exception:  # noqa: BLE001
+            pass
+        return list(out)
+
+    def _opaque(self, s: Any, reason: str, loc: _Locator) -> RawStmt:
+        return RawStmt(kind="opaque", reason=reason, refs=self._refs(s),
+                       location=loc.from_range(getattr(s, "sourceRange", None)))
+
+    def _process_tree(self, block: Any, raw_inst: RawInstance, loc: _Locator, keymap: dict[tuple[int, int, int], int]
+                      ) -> RawProcessTree:
+        kind = _PROC[block.procedureKind]
+        tree = RawProcessTree(process=raw_inst.n_procedures, kind=kind,  # type: ignore[arg-type]
+                              location=loc.from_range(_sym_range(block)))
+        try:
+            body = block.body
+            if type(body).__name__ == "TimedStatement":
+                ev = self._events(body.timing, loc)
+                if ev is None:
+                    tree.body = self._opaque(body, f"event control {type(body.timing).__name__} is not modelled", loc)
+                    return tree
+                tree.events, tree.implicit_events = ev
+                body = body.stmt
+            elif kind in ("always_comb", "always_latch"):
+                tree.implicit_events = True
+            tree.body = self._stmt(body, loc, keymap)
+        except Exception as exc:  # noqa: BLE001 - a block that cannot be walked stays visible as one opaque node
+            tree.events, tree.implicit_events = [], False
+            tree.body = RawStmt(kind="opaque", reason=f"not extracted ({type(exc).__name__}: {exc})", refs=self._refs(block))
+        return tree
+
+    def _events(self, t: Any, loc: _Locator) -> tuple[list[RawEvent], bool] | None:
+        if type(t).__name__ == "ImplicitEventControl":
+            return [], True
+        out: list[RawEvent] = []
+
+        def add(c: Any) -> bool:
+            n = type(c).__name__
+            if n == "SignalEventControl":
+                iff = c.iffCondition
+                out.append(RawEvent(edge=self._EDGE[self._enum_name(c.edge)],  # type: ignore[arg-type]
+                                    expr=self._expr(loc, c.expr),
+                                    iff=self._expr(loc, iff) if iff is not None else None))
+                return True
+            if n == "EventListControl":
+                return all(add(x) for x in c.events)
+            return False
+
+        return (out, False) if add(t) else None
+
+    def _stmt(self, s: Any, loc: _Locator, keymap: dict[tuple[int, int, int], int]) -> RawStmt:
+        n = type(s).__name__
+        where = loc.from_range(getattr(s, "sourceRange", None))
+        if n == "BlockStatement":
+            return self._stmt(s.body, loc, keymap)
+        if n == "StatementList":
+            return RawStmt(kind="seq", children=[self._stmt(x, loc, keymap) for x in s.list], location=where)
+        if n == "EmptyStatement":
+            return RawStmt(kind="seq", location=where)
+        if n == "VariableDeclStatement":
+            if getattr(s.symbol, "initializer", None) is None:
+                return RawStmt(kind="seq", location=where)       # a block-local declaration: no logic
+            return self._opaque(s, "block-local variable with an initializer is not modelled", loc)
+        if n == "ConditionalStatement":
+            conds = list(s.conditions)
+            if len(conds) != 1 or conds[0].pattern is not None:
+                return self._opaque(s, "an if with a pattern or several conditions (&&&) is not modelled", loc)
+            return RawStmt(kind="if", cond=self._expr(loc, conds[0].expr),
+                           then_=self._stmt(s.ifTrue, loc, keymap),
+                           else_=self._stmt(s.ifFalse, loc, keymap) if s.ifFalse is not None else None,
+                           check=self._CHECK.get(self._enum_name(s.check)), location=where)  # type: ignore[arg-type]
+        if n == "CaseStatement":
+            items = [RawCaseItem(labels=[self._expr(loc, e) for e in it.expressions],
+                                 body=self._stmt(it.stmt, loc, keymap)) for it in s.items]
+            return RawStmt(kind="case", cond=self._expr(loc, s.expr),
+                           case_kind=self._CASE.get(self._enum_name(s.condition)),  # type: ignore[arg-type]
+                           check=self._CHECK.get(self._enum_name(s.check)),  # type: ignore[arg-type]
+                           items=items,
+                           default_=self._stmt(s.defaultCase, loc, keymap) if s.defaultCase is not None else None,
+                           location=where)
+        if n == "ExpressionStatement":
+            e = s.expr
+            if type(e).__name__ == "AssignmentExpression":
+                if e.timingControl is not None:
+                    return self._opaque(s, "an assignment with an intra-assignment delay / event is not modelled", loc)
+                try:
+                    idx = keymap.get(self._rkey(e.sourceRange))
+                except Exception:  # noqa: BLE001
+                    idx = None
+                if idx is not None:
+                    return RawStmt(kind="assign", assignment=idx, location=where)
+                return self._opaque(s, "assignment not found in the assignment list", loc)
+            return self._opaque(s, f"{type(e).__name__.removesuffix('Expression')} statement is not modelled", loc)
+        return self._opaque(s, f"{n} is not modelled", loc)
 
     def _collect_ports_params(self, body: Any, defn: RawDefinition, path: str,
                               exp: FrontendExport, loc: _Locator) -> None:

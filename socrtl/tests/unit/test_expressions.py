@@ -180,7 +180,7 @@ def test_tree_integrity(soc):
         parents[o.operand_id] = parents.get(o.operand_id, 0) + 1
     assert all(n == 1 for n in parents.values())  # a tree, not a DAG
     roots = [x for x in soc.expressions if x.id not in children]
-    assert roots and all(r.role in ("connection", "source", "target") for r in roots)
+    assert roots and all(r.role in ("connection", "source", "target", "condition") for r in roots)
     assert all(x.role is None for x in soc.expressions if x.id in children)
     for x in soc.expressions:  # ordinals are contiguous per parent
         kids = sorted(o.ordinal for o in soc.expression_operands if o.expression_id == x.id)

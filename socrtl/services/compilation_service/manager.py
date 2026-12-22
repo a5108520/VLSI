@@ -302,6 +302,7 @@ class CompilationManager:
                 if c.port_name not in vports.values() and c.port_name.lower() in vports:
                     c.port_name = vports[c.port_name.lower()]
             inst.assignments = got.assignments
+            inst.process_trees = got.process_trees   # they index into the assignments
             inst.n_procedures = got.n_procedures
             inst.parameter_values = {**inst.parameter_values, **got.parameter_values}
         s_exp.instances.extend(i for i in v.instances
@@ -352,6 +353,7 @@ class CompilationManager:
             if head is None:
                 continue
             inst.endpoints, inst.assignments, inst.n_procedures = head.endpoints, head.assignments, head.n_procedures
+            inst.process_trees = head.process_trees   # they index into the assignments
             inst.parameter_values = {**inst.parameter_values, **head.parameter_values}
             added.extend(i for i in moved if i.path != inst.path)
             roots.add(inst.path)
@@ -458,6 +460,7 @@ class CompilationManager:
 
 
 _PATH_FIELDS = ("path", "parent_path", "endpoint", "endpoint_path", "alias_of", "representative_instance", "iface_instance")
+_PATH_LIST_FIELDS = ("refs",)   # lists of plain path strings (RawStmt.refs)
 
 
 def compat_from_diagnostics(diags: Any, root_dir: str | None = None) -> dict[str, Any] | None:
@@ -496,6 +499,8 @@ def _reroot(obj: Any, old: str, new: str) -> Any:
         v = getattr(obj, name)
         if isinstance(v, str) and name in _PATH_FIELDS and (v == old or v.startswith(old + ".")):
             setattr(obj, name, new + v[len(old):])
+        elif isinstance(v, list) and name in _PATH_LIST_FIELDS:
+            setattr(obj, name, [new + x[len(old):] if isinstance(x, str) and (x == old or x.startswith(old + ".")) else x for x in v])
         elif isinstance(v, (list, BaseModel)):
             _reroot(v, old, new)
     return obj
