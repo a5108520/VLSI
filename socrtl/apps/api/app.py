@@ -874,13 +874,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """The operator-level logic graph of one instance, extracted on demand and cached. `only` / `skip`: comma separated
         driver ids (continue after a boundary: pass its `pending` as `only`). `graph.partial` says logic is still behind a
         boundary node; `cached` / `ms` say what this request cost."""
-        from socrtl.services.logic_service.service import logic_graph
+        from socrtl.services.logic_service.service import logic_graph, region_table
 
         q = svc(snapshot)
         only_t = tuple(x for x in only.split(",") if x) or None
         skip_t = tuple(x for x in skip.split(",") if x)
         g, info = guard(lambda: logic_graph(active_model(q), instance, max_ops=max_ops, only=only_t, skip=skip_t))
-        return {"graph": g.model_dump(mode="json"), **info}
+        return {"graph": g.model_dump(mode="json"), "regions": region_table(active_model(q), g), **info}
 
     @app.get("/api/logic/stats", tags=["logic"])
     def logic_stats() -> dict[str, Any]:

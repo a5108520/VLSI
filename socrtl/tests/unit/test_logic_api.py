@@ -85,3 +85,15 @@ def test_a_changed_design_is_never_answered_from_the_old_cache(tmp_path):
     b = c2.get("/api/logic", params={"instance": "glue"}).json()
     assert b["cached"] is False and b["graph"]["snapshot_id"] != a["snapshot_id"]
     assert "8'h5A" in {n["label"] for n in b["graph"]["nodes"]}
+
+
+def test_nodes_can_be_traced_to_the_rtl_source(tmp_path):
+    c = client_for(tmp_path, "glue", GLUE)
+    r = c.get("/api/logic", params={"instance": "glue"}).json()
+    nodes = {n["label"]: n for n in r["graph"]["nodes"] if n["op"] not in ("SIGNAL",)}
+    eq = r["regions"][nodes["EQ"]["region_id"]]
+    assert eq["file"].endswith("glue.sv") and eq["origin"] in ("DIRECT_SOURCE", "direct")
+    line = GLUE.splitlines()[eq["start_line"] - 1]
+    assert "selected_data == 8'hA5" in line                                  # the line it points at really holds the expression
+    assert nodes["EQ"]["expr_text"] == "selected_data == 8'hA5"
+    assert all(n["region_id"] in r["regions"] for n in r["graph"]["nodes"] if n["region_id"])

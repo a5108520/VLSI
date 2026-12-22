@@ -53,3 +53,29 @@ def clear_cache() -> None:
     with _LOCK:
         _CACHE.clear()
         _STATS.update(hits=0, misses=0)
+
+
+_REGIONS: list[tuple[DesignModel, dict]] = []   # a few recent snapshot models (identity-checked)
+
+
+def region_table(model: DesignModel, graph: LogicGraph) -> dict[str, dict]:
+    """Where each node of ``graph`` came from in the RTL: region id -> file / line / column. Only regions that nodes
+    reference are returned; a node without a region simply has no location (nothing is made up)."""
+    for m, ix in _REGIONS:
+        if m is model:
+            break
+    else:
+        ix = {"files": {f.id: f for f in model.files}, "regions": {r.id: r for r in model.regions}}
+        _REGIONS.insert(0, (model, ix))
+        del _REGIONS[4:]
+    out: dict[str, dict] = {}
+    for n in graph.nodes:
+        rid = n.region_id
+        if not rid or rid in out:
+            continue
+        r = ix["regions"].get(rid)
+        f = ix["files"].get(r.file_id) if r else None
+        if r is not None and f is not None:
+            out[rid] = {"file": f.rel_path, "start_line": r.start_line, "start_col": r.start_col, "end_line": r.end_line,
+                        "end_col": r.end_col, "origin": r.origin.value, "macro": r.macro_name}
+    return out
