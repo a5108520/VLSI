@@ -5,6 +5,7 @@ import { api } from "../api";
 import { layoutLogic, inHandle, OUT_HANDLE, pinTop, widthText, mergeLogic, type LogicLaid, type LogicNodeData } from "../logicLayout";
 import type { LGraph, LNode, LRegion } from "../logicTypes";
 import { edgeTypes } from "./ElkEdge";
+import { traceLogic, type LogicTrace, type TraceDir } from "../logicTrace";
 
 const SYMBOL_OPS = new Set(["SIGNAL", "CONST"]);
 
@@ -45,6 +46,9 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [info, setInfo] = useState<{ cached: boolean; ms: number } | null>(null);
+  const [trace, setTrace] = useState<LogicTrace | null>(null);          // Trace is independent of the level and of the expansion
+  const [onlyTraced, setOnlyTraced] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const seq = useRef(0);
   const rf = useReactFlow();
 
@@ -76,10 +80,19 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
   useEffect(() => { if (laid) { const t = setTimeout(() => rf.fitView({ padding: 0.12 }), 100); return () => clearTimeout(t); } }, [laid, rf]);
 
   // a trace only changes how nodes are DRAWN: positions, expansion and the graph itself stay as they are
-  const nodes = useMemo(() => (laid?.nodes ?? []).map((n) => ({
-    ...n, selected: n.id === sel,
-    data: { ...n.data, dim: !!highlight && !highlight.has(n.id), hot: !!highlight && highlight.has(n.id) },
-  })), [laid, sel, highlight]);
+  const tr = useMemo(() => (trace && graph ? traceLogic(graph, trace.root, trace.dir) : null), [trace, graph]);
+  const nodes = useMemo(() => (laid?.nodes ?? []).map((n) => {
+    const on = tr ? tr.nodes.has(n.id) : highlight ? highlight.has(n.id) : null;
+    return { ...n, selected: n.id === sel, hidden: !!tr && onlyTraced && !on,
+             data: { ...n.data, dim: on === false, hot: on === true } };
+  }), [laid, sel, highlight, tr, onlyTraced]);
+  const edges = useMemo(() => (laid?.edges ?? []).map((e) => {
+    if (!tr) return e;
+    const on = tr.wires.has(e.id);
+    return { ...e, hidden: onlyTraced && !on, style: { ...e.style, opacity: on ? 1 : 0.15, ...(on ? { stroke: "#2ee6d6" } : {}) } };
+  }), [laid, tr, onlyTraced]);
+  const startTrace = (id: string, dir: TraceDir) => { setTrace({ root: id, dir }); setMenu(null); };
+  const traceName = trace ? (graph?.nodes.find((n) => n.id === trace.root)?.label ?? trace.root) : "";
 
   const selNode: LNode | null = useMemo(() => graph?.nodes.find((n) => n.id === sel) ?? null, [graph, sel]);
   const where = selNode?.region_id ? regions[selNode.region_id] : undefined;
@@ -88,18 +101,35 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
   if (err) return <div className="empty err" data-testid="logic-error">{err}</div>;
   return (
     <div className="logic-view" data-testid="logic-view" data-instance={instance} data-partial={graph?.partial ? "1" : "0"}>
-      <ReactFlow key={rev} fitView nodes={nodes} edges={laid?.edges ?? []} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+      <ReactFlow key={rev} fitView nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
                  minZoom={0.05} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false} elementsSelectable
                  onlyRenderVisibleElements={nodes.length > 400}
                  onNodeClick={(_, n) => { const d = n.data as LogicNodeData; if (d.node.op === "EXPAND" && pending) void load(pending); else setSel(n.id); }}
                  onNodeDoubleClick={(_, n) => { const d = (n.data as LogicNodeData).node; const r = d.region_id ? regions[d.region_id] : undefined; if (r) onOpenRtl(r.file, r.start_line); }}
-                 onPaneClick={() => setSel(null)}>
+                 onNodeContextMenu={(e, n) => { e.preventDefault(); setMenu({ x: (e as unknown as MouseEvent).clientX, y: (e as unknown as MouseEvent).clientY, id: n.id }); }}
+                 onPaneClick={() => { setSel(null); setMenu(null); }}>
         <Background gap={20} color="rgba(128,142,165,.35)" />
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
       </ReactFlow>
       {graph?.partial && <div className="banner" data-testid="logic-partial">Partial: {pending?.length ?? 0} more driver(s) are not shown. Click “+ Expand more”.</div>}
       {graph && graph.notes.length > 0 && <div className="banner muted" data-testid="logic-notes">{graph.notes.join(" · ")}</div>}
+      {menu && (
+        <div className="logic-menu" data-testid="logic-menu" style={{ position: "fixed", left: menu.x, top: menu.y }}>
+          <button data-testid="trace-in" onClick={() => startTrace(menu.id, "in")}>Trace Fan-in</button>
+          <button data-testid="trace-out" onClick={() => startTrace(menu.id, "out")}>Trace Fan-out</button>
+          <button data-testid="trace-both" onClick={() => startTrace(menu.id, "both")}>Trace Both Directions</button>
+          {trace && <button data-testid="trace-clear-menu" onClick={() => { setTrace(null); setMenu(null); }}>Clear Trace</button>}
+        </div>
+      )}
+      {trace && tr && (
+        <div className="logic-tracebar" data-testid="logic-tracebar">
+          Trace {trace.dir === "in" ? "fan-in" : trace.dir === "out" ? "fan-out" : "both directions"} of <b>{traceName}</b>: {tr.nodes.size} node(s)
+          {tr.partial && <span className="err" data-testid="trace-partial"> ? the graph is partial: the path may continue behind ?+ Expand more?</span>}
+          <button data-testid="trace-only" onClick={() => setOnlyTraced((v) => !v)}>{onlyTraced ? "Show All Logic" : "Show Only Traced Logic"}</button>
+          <button data-testid="trace-clear" onClick={() => { setTrace(null); setOnlyTraced(false); }}>Clear Trace</button>
+        </div>
+      )}
       {busy && <div className="sch-busy" data-testid="logic-busy"><span className="spin" /> extracting logic…</div>}
       {info && <div className="logic-stat muted" data-testid="logic-stat">{graph?.nodes.filter((n) => !SYMBOL_OPS.has(n.op) && n.op !== "EXPAND").length ?? 0} operators · {info.cached ? "cached" : `${info.ms} ms`}</div>}
       {selNode && (

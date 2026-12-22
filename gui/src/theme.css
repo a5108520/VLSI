@@ -826,3 +826,7 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .logic-stat { position: absolute; left: 8px; bottom: 8px; font-size: 10px; }
 .logic-inspect { position: absolute; right: 8px; top: 8px; width: 280px; max-height: 70%; overflow: auto; background: var(--sidebar, #1a2230); border: 1px solid var(--bd, #3b4a63); border-radius: 6px; padding: 8px; font-size: 11px; z-index: 5; }
 .logic-inspect pre { white-space: pre-wrap; margin: 4px 0; }
+.logic-menu { background: var(--sidebar, #1a2230); border: 1px solid var(--bd, #3b4a63); border-radius: 6px; padding: 4px; z-index: 50; display: flex; flex-direction: column; }
+.logic-menu button { text-align: left; background: transparent; border: none; color: var(--ink, #dfe6f2); padding: 3px 10px; }
+.logic-menu button:hover { background: var(--btn, #0e639c); color: #fff; }
+.logic-tracebar { position: absolute; left: 8px; top: 8px; right: 300px; background: var(--sidebar, #1a2230); border: 1px solid #2ee6d6; border-radius: 6px; padding: 4px 8px; font-size: 11px; z-index: 5; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
