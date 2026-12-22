@@ -1,0 +1,1 @@
+"""Operator-level logic graph of the glue logic of an elaborated instance (built on demand from stored expressions and process trees)."""
