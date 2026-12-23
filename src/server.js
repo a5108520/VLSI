@@ -105,9 +105,12 @@ function skillsOf(year) {
 // Visible engineers for a year, enriched
 function loadRows(year, me) {
   const cy = cycleOf(year);
-  const emps = all(`SELECT e.*, s.status, s.opened, s.updated_after_review, s.updated_at
+  const frozen = !!cy && cy.state === 'Closed';   // a closed year reads only its frozen people data (cycle_employee)
+  const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.opened, s.updated_after_review, s.updated_at
+    FROM cycle_employee c JOIN employee e ON e.id=c.employee_id JOIN assessment_status s ON s.employee_id=c.employee_id AND s.year=c.year
+    WHERE c.year=? AND c.role='Engineer' ORDER BY c.section, e.code`, year) : all(`SELECT e.*, s.status, s.opened, s.updated_after_review, s.updated_at
     FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
-    WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year).filter(e => visible(me, e) || me.role === 'Guest');
+    WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year)).filter(e => visible(me, e) || me.role === 'Guest');
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
@@ -317,9 +320,24 @@ function heatmap(year, me) {
   };
 }
 
+// The person as recorded for a year: a closed year uses the frozen copy (cycle_employee), the open year the live record.
+function empAt(code, year) {
+  const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", code);
+  if (!e) return null;
+  const cy = cycleOf(year);
+  if (cy && cy.state === 'Closed') {
+    const c = one('SELECT * FROM cycle_employee WHERE year=? AND employee_id=?', year, e.id);
+    if (!c) return null;
+    return { ...e, name: c.name, email: c.email, section: c.section, manager_email: c.manager_email, exp_years: c.exp_years, reviewer_id: c.reviewer_id, approver_id: c.approver_id, backup_approver_id: c.backup_approver_id, active: c.active };
+  }
+  return e;
+}
 function engineerDetail(code, year, me) {
-  const e = one("SELECT e.*, s.status FROM employee e LEFT JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.code=? AND e.role='Engineer'", year, code);
-  if (!e || !visible(me, e)) return null;
+  const e0 = empAt(code, year);
+  if (!e0) return null;
+  const st0 = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e0.id, year);
+  const e = { ...e0, status: st0 ? st0.status : null };
+  if (!visible(me, e)) return null;
   const approved = e.status === 'Approved';
   const skills = skillsOf(year);
   const ass = all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year);
@@ -351,7 +369,7 @@ function engineerDetail(code, year, me) {
 }
 
 function history(code, year, me) {
-  const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", code);
+  const e = empAt(code, year);
   if (!e || !visible(me, e)) return null;
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
   const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));

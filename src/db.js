@@ -148,6 +148,24 @@ CREATE TABLE IF NOT EXISTS notif_read (
   PRIMARY KEY (employee_id, nkey)
 );
 
+-- Frozen people data per cycle: who was in the department, in which section, with which manager, reviewer, approver and experience.
+-- Written when a cycle closes; closed years read only from here, so later changes never alter history.
+CREATE TABLE IF NOT EXISTS cycle_employee (
+  year        INTEGER NOT NULL,
+  employee_id INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  email       TEXT NOT NULL,
+  section     TEXT NOT NULL,
+  manager_email TEXT,
+  exp_years   INTEGER,
+  role        TEXT NOT NULL,
+  reviewer_id INTEGER,
+  approver_id INTEGER,
+  backup_approver_id INTEGER,
+  active      INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (year, employee_id)
+);
+
 CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
@@ -161,6 +179,12 @@ const hasCol = (db, t, c) => db.prepare('PRAGMA table_info(' + t + ')').all().so
 const MIGRATIONS = [
   { v: 1, name: 'baseline tables', up: () => {} },
   { v: 2, name: 'skill.retired_from', up: db => { if (!hasCol(db, 'skill', 'retired_from')) db.exec('ALTER TABLE skill ADD COLUMN retired_from INTEGER'); } },
+  { v: 3, name: 'cycle_employee: freeze people data of closed cycles (experience estimated)', up: db => {
+    const last = db.prepare("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'").get().y;
+    for (const c of db.prepare("SELECT year FROM cycle WHERE state='Closed'").all()) {
+      db.prepare('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, CASE WHEN exp_years IS NULL THEN NULL ELSE MAX(0, exp_years - (? - ?)) END, role, reviewer_id, approver_id, backup_approver_id, active FROM employee').run(c.year, last, c.year);
+    }
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

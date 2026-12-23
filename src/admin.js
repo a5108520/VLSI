@@ -229,6 +229,8 @@ function create(db, { HttpError }) {
       const left = one("SELECT COUNT(*) c FROM assessment_status WHERE year=? AND status<>'Approved'", y).c;
       const canc = run("UPDATE change_request SET decision='Cancelled', decided_at=?, decision_comment='Cycle closed' WHERE year=? AND decision='Pending'", stamp(), y).changes;
       run("UPDATE cycle SET state='Closed' WHERE year=?", y);
+      // freeze the people data of this year: closed years read only from cycle_employee
+      run('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
       audit(me.email, 'Closed cycle', 'Cycle ' + y, 'Open', 'Closed (' + left + ' not approved, ' + canc + ' requests cancelled)');
       return { ok: true, notApproved: left, cancelledRequests: Number(canc) };
     });

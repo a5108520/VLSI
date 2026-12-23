@@ -130,6 +130,10 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('2027 form prefilled from 2026 final (RTL set, new DFT empty)', rtl && rtl.self != null && dft && dft.self == null && !r.j.skills.some(k => k.code === 'SCR'), r.j.skills);
   r = await A('GET', '/api/admin/people');
   check('experience +1 on opening', r.j.people.find(p => p.code === 'A01').exp === expNow + 1, r.j.people.find(p => p.code === 'A01'));
+  r = await A('GET', '/api/engineer/A01', undefined, 2026);
+  check('closed 2026 keeps the experience A01 had when it closed', r.s === 200 && r.j.engineer.exp === expNow, r.j && r.j.engineer);
+  r = await A('GET', '/api/engineer/A01', undefined, 2027);
+  check('open 2027 shows the live experience (+1)', r.s === 200 && r.j.engineer.exp === expNow + 1, r.j && r.j.engineer);
   r = await A('GET', '/api/admin/skills'); b = r.j.skills; b.find(k => k.code === 'SCR').retired = false;
   r = await saveSk(b, true);
   check('retired skill cannot be restored once its cycle opened -> 409', r.s === 409, r);
@@ -211,6 +215,8 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('bootstrap admin deactivates all placeholder people', r.s === 200 && r.j.deactivated >= 50 && r.j.orphans >= 1, r);
   r = await call('GET', '/api/home', BOOT, undefined, 2027);
   check('after the bulk deactivation only the new engineer remains', r.s === 200 && r.j.kpi.engineers === 1, r.j && r.j.kpi);
+  r = await call('GET', '/api/home', BOOT, undefined, 2026);
+  check('closed 2026 still shows its 48 engineers after the placeholder people were deactivated', r.s === 200 && r.j.kpi.engineers === 48, r.j && r.j.kpi);
   r = await call('GET', '/api/admin/people', BOOT);
   check('people list shows the inactive placeholders and no placeholders left', r.s === 200 && r.j.inactive.length >= 50 && r.j.placeholderCount === 0, r.j && r.j.inactive && r.j.inactive.length);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
