@@ -13,11 +13,16 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   for (const p of ['/api/engineers', '/api/heatmap', '/api/engineer/A01', '/api/history/A01', '/api/form/A01', '/api/change-requests', '/api/audit', '/api/admin/overview']) { r = await get(p); check('guest blocked from ' + p + ' -> 403', r.s === 403, r); }
   r = await post('/api/change-requests'); check('guest cannot POST -> 403', r.s === 403, r);
   r = await post('/api/form/A18/submit'); check('guest cannot submit a form -> 403', r.s === 403, r);
-  r = await get('/api/meta', 'nobody@example.com'); check('unknown email -> 401', r.s === 401 && /unknown email/.test(r.j.error), r);
-  r = await get('/api/home', 'nobody@example.com'); check('unknown email cannot read data -> 401', r.s === 401, r);
+  r = await get('/api/meta', 'nobody@example.com'); check('unknown email in an allowed domain -> 401', r.s === 401 && /not in the department list/.test(r.j.error), r);
+  r = await get('/api/engineers', 'nobody@example.com'); check('unknown email cannot read data -> 401', r.s === 401, r);
   r = await get('/api/meta', ' Eng.A01@Example.com '); check('email is trimmed and case-insensitive', r.s === 200 && r.j.me.role === 'Engineer', r);
   r = await get('/api/engineers', 'eng.a01@example.com'); check('engineer sees only own row', r.s === 200 && r.j.engineers.length === 1, r.j && r.j.engineers.length);
   r = await get('/api/engineers', 'head.dept@example.com'); check('dept head sees all 48', r.s === 200 && r.j.engineers.length === 48, r.j && r.j.engineers.length);
   r = await get('/api/admin/overview', 'admin.1@example.com'); check('admin api still works for Admin', r.s === 200, r);
+    r = await get('/api/meta', 'someone@gmail.com'); check('non-company email -> 401 with a reason', r.s === 401 && /only @/.test(r.j.error), r);
+  r = await get('/api/engineers', 'someone@gmail.com'); check('non-company email cannot read engineer data -> 401', r.s === 401, r);
+  r = await get('/api/meta', 'eng.a01@gmail.com'); check('right name, wrong domain -> 401', r.s === 401, r);
+  r = await get('/api/meta', 'new.person@example.com'); check('allowed domain but not in the list -> 401', r.s === 401 && /not in the department list/.test(r.j.error), r);
+  r = await get('/api/meta', 'eng.a01@example.com'); check('listed email of an allowed domain signs in', r.j.me.role === 'Engineer', r.j && r.j.me);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

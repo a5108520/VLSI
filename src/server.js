@@ -25,12 +25,14 @@ const notify = require('./notify.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
 const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', section: null };
-// Sign-in by email only (no password): this is NOT authentication. Empty or "guest" = read-only summary.
-// An unknown email returns null (the API answers 401).
+// Sign-in by email only (no password): this is NOT authentication.
+// Only emails of the allowed domains (SKILL_EMAIL_DOMAINS, default renesas.com) that are in the employee list sign in; any other email is rejected (401). A guest exists only when the user chooses guest.
+const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(d => d.toLowerCase().replace(/^@/, ''));
 function getMe(url) {
   const email = (url.searchParams.get('as') || '').trim().toLowerCase();
   if (!email || email === 'guest') return GUEST;
-  return one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email) || null;
+  if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
+  return one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email) || { reject: email + ' is not in the department list; use your company email, or continue as guest' };
 }
 function visible(me, e) {
   switch (me.role) {
@@ -345,7 +347,7 @@ const send = (res, code, body, type = 'application/json') => {
 
 function api(url, res, method = 'GET', body = null) {
   const me = getMe(url);
-  if (!me) return send(res, 401, { error: 'unknown email: use your company email, or continue as guest' });
+  if (!me || me.reject) return send(res, 401, { error: me ? me.reject : 'unknown email' });
   if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(url.pathname)) return send(res, 403, { error: 'sign in with your email to see this' });
   const q = url.searchParams;
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'");

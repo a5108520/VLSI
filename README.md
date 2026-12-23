@@ -29,7 +29,7 @@ On a fresh clone, `start.bat` creates `data/skill.db` with **placeholder example
 - In the tables, heatmap, engineer detail and history, click the arrow next to a skill to expand it into sub-skills. URL shortcuts: `?exp=RTL,AI` expands columns, `?hsubs=1` shows sub-skills on the home bars.
 - The reseeded placeholder data has sub-skill levels for every engineer and year.
 ## Sign-in (email only, until SSO)
-The first screen asks for your **email**, or you can continue as **guest** (summary only: home, section table and skill table; no engineer-level data, forms, requests, audit or admin). An unknown email is rejected.
+The first screen asks for your **email**, or you can continue as **guest** (summary only: home, section table and skill table; no engineer-level data, forms, requests, audit or admin). Only `@renesas.com` emails that are in the department list sign in; any other email is rejected with a message on the sign-in screen; the user can still choose **continue as guest**. The allowed domains are set with `SKILL_EMAIL_DOMAINS` (default `renesas.com`; several domains separated by spaces or commas).
 
 **This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Keep the server on `127.0.0.1` (or a trusted network) until company SSO is connected, which is an open decision in the deck. For tests you can use `?as=<email>` or `?as=guest` in the URL.
 ## Linux

@@ -34,7 +34,7 @@ async function waitUp(base, ms) {
   for (const name of suites) {
     const db = path.join(tmp, name + '.db'); fs.copyFileSync(template, db);
     const port = await freePort(), base = 'http://127.0.0.1:' + port;
-    const srv = spawn(process.execPath, [...flags, 'src/server.js'], { cwd: root, env: { ...process.env, SKILL_DB: db, PORT: String(port), HOST: '127.0.0.1', SKILL_NOW: '2026-12-23T12:00:00' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const srv = spawn(process.execPath, [...flags, 'src/server.js'], { cwd: root, env: { ...process.env, SKILL_DB: db, PORT: String(port), HOST: '127.0.0.1', SKILL_NOW: '2026-12-23T12:00:00', SKILL_EMAIL_DOMAINS: 'renesas.com,example.com' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = ''; srv.stderr.on('data', d => { err += d; });
     let line = name + ': ';
     if (!(await waitUp(base, 15000))) { console.log(line + 'SERVER DID NOT START\n' + err); failed = true; srv.kill(); continue; }

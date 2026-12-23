@@ -11,6 +11,10 @@ set DATA_DIR = "/design03/rcarsoc_common_vf/VMS/RCARX5Hv2/FE/Synthesis_Dashboard
 set PORT = 8766
 
 setenv SKILL_DATA_DIR "$DATA_DIR"
+## Allowed sign-in email domains. The PLACEHOLDER data uses @example.com emails, so example.com is listed for now.
+## Once the real people are loaded, change this to just: renesas.com
+setenv SKILL_EMAIL_DOMAINS "renesas.com example.com"
+
 setenv HOST 0.0.0.0
 setenv PORT "$PORT"
 
