@@ -981,6 +981,8 @@ class SlangFrontend(HdlFrontend):
             if type(e).__name__ == "AssignmentExpression":
                 if e.timingControl is not None:
                     return self._opaque(s, "an assignment with an intra-assignment delay / event is not modelled", loc)
+                if e.isCompound:
+                    return self._opaque(s, "a compound assignment (+=, |=, ...) also reads its target: not modelled", loc)
                 try:
                     idx = keymap.get(self._rkey(e.sourceRange))
                 except Exception:  # noqa: BLE001

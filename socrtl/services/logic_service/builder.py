@@ -252,7 +252,7 @@ class _Builder:
             return
         s = self.snapshot()
         try:
-            self._ff(d)
+            self._comb(d) if t.kind == "always_comb" else self._ff(d)
         except _Fail as f:
             self.restore(s)
             self._opaque(d, str(f))
@@ -370,6 +370,37 @@ class _Builder:
         sel, a, b = self._cond_node(v.cond), self._lower(v.t, T, tag), self._lower(v.e, T, tag)
         return self._mk(f"L:mux:{tag}:{self.uid()}", Op.MUX, label=SYMBOL[Op.MUX], width=self.ix.ep[T].width if T in self.ix.ep else None,
                         pins=(Pin(name="sel", src=sel), Pin(name="true", src=a), Pin(name="false", src=b)))
+
+    def _comb(self, d: Driver) -> None:
+        """An always_comb block as plain logic, only when that is exact: every target a whole signal, assigned on every path
+        (no latch), no signal read after it is assigned in the block, plain `case` only. Else _Fail -> one PROCESS node."""
+        tree, ex = d.tree, self.ix.ex
+        targets: list[str] = []
+        reads: set[str] = set()
+        for s in self._walk(tree.body):
+            if s.kind == "opaque":
+                raise _Fail(s.reason or "an unmodelled statement")
+            if s.kind == "case" and s.case_kind != "case":
+                raise _Fail(f"a {s.case_kind} statement is not modelled (wildcard matching)")
+            for q in (s.cond_expression_id, *[i for it in s.items for i in it.label_expression_ids]):
+                if q:
+                    reads.update(ex[q].dependencies)
+            if s.kind == "assign":
+                t = self._whole_signal(f"{s.assignment_id}/expr/tgt")
+                if t is None:
+                    raise _Fail("an assignment to a part of a signal or to a block-local variable is not decomposed")
+                if t not in targets:
+                    targets.append(t)
+                reads.update(ex[f"{s.assignment_id}/expr/src"].dependencies)
+        if not targets:
+            raise _Fail("no signal is assigned")
+        if reads & set(targets):
+            raise _Fail("a signal is read in the block that also assigns it (the order of the blocking assignments matters)")
+        for T in targets:
+            v = self._next(tree.body, T, None)
+            if self._holds(v):
+                raise _Fail(f"{T.split('.')[-1]} is not assigned on every path (it would be a latch)")
+            self._attach(self.sig(T), Pin(name="d", src=self._lower(v, T, f"{tree.id}:{T}"), width=self.ix.ep[T].width if T in self.ix.ep else None))
 
     def _ff(self, d: Driver) -> None:
         tree = d.tree

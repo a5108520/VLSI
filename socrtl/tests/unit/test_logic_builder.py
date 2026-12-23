@@ -176,9 +176,51 @@ def test_what_is_not_a_plain_register_stays_one_explicit_process(tmp_path):
     _, (blk,) = driven(g, "q_blk")
     assert blk.op == Op.PROCESS and "blocking" in blk.reason
     assert src(g, blk, "in0").label == "d"                                      # its inputs stay connected
-    _, (comb,) = driven(g, "q_comb")
-    assert comb.op == Op.PROCESS and "always_comb" in comb.reason
-    assert {src(g, comb, p.name).label for p in comb.pins} == {"en", "d"}       # reads: condition and data, nothing dropped
+    _, (comb,) = driven(g, "q_comb")                                            # always_comb with a default: plain logic now
+    assert comb.op == Op.MUX and src(g, comb, "sel").label == "en" and src(g, comb, "true").label == "d"
+    assert src(g, comb, "false").label == "8'h0"
+
+
+COMB = """\
+module comb(input logic [1:0] sel, input logic [7:0] a, b, output logic [7:0] y, z, w, lat);
+  always_comb begin
+    y = 8'h0;
+    case (sel)
+      2'd0: y = a;
+      2'd1, 2'd2: y = b;
+      default: y = 8'hFF;
+    endcase
+  end
+  always_comb begin
+    z = a;
+    z = z + b;
+  end
+  always_comb begin
+    w = a;
+    w += b;
+  end
+  always_comb begin
+    if (sel[0]) lat = a;
+  end
+endmodule
+"""
+
+
+def test_always_comb_case_is_decomposed_first_match_wins(tmp_path):
+    _, g = graph_of(tmp_path, "comb", COMB)
+    _, (top,) = driven(g, "y")
+    assert top.op == Op.MUX and src(g, top, "sel").op == Op.CEQ and src(g, top, "true").label == "a"
+    nxt = src(g, top, "false")                                                  # item 0 is tested first
+    assert nxt.op == Op.MUX and src(g, nxt, "sel").op == Op.LOR and src(g, nxt, "true").label == "b"
+    assert len([p for p in src(g, nxt, "sel").pins]) == 2                       # 2'd1, 2'd2 : two labels, one item
+    assert src(g, nxt, "false").label == "8'hFF"
+
+
+def test_always_comb_that_cannot_be_decomposed_exactly_stays_one_process(tmp_path):
+    _, g = graph_of(tmp_path, "comb", COMB)
+    for name, why in (("z", "also assigns"), ("w", "compound"), ("lat", "latch")):
+        _, (n,) = driven(g, name)
+        assert n.op == Op.PROCESS and why in n.reason, (name, n.op, n.reason)
 
 
 def test_the_limit_makes_a_deterministic_boundary_and_expanding_completes_the_graph(tmp_path):
