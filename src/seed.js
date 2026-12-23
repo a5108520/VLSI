@@ -10,7 +10,7 @@ const rnd = () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 db.exec('PRAGMA foreign_keys = OFF;');
-for (const t of ['audit_log','change_request','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
+for (const t of ['audit_log','change_request','sub_assessment','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
   db.exec('DELETE FROM ' + t + ';');
 }
 db.exec('PRAGMA foreign_keys = ON;');
@@ -85,7 +85,19 @@ const planNote = {
   COL: ['Run weekly handoff sync; draft handoff doc template','Sync running since Sep; template drafted'],
 };
 
-const insStatus = db.prepare('INSERT INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,?,?,?,?)');
+// ---- Sub-skill levels: skill level = weighted mean of its sub-skills, rounded half up (slide 26)
+const subsOf = {};
+for (const c of codes) subsOf[c] = db.prepare('SELECT id, share, active_from FROM subskill WHERE skill_id=? ORDER BY id').all(skillIds[c]).map(r => ({ id: Number(r.id), share: r.share, from: r.active_from }));
+const insSubA = db.prepare('INSERT INTO sub_assessment(employee_id,year,subskill_id,self_level,reviewer_level,final_level) VALUES (?,?,?,?,?,?)');
+const wmean = (subs, lv) => { let S = 0, T = 0; subs.forEach((x, i) => { S += x.share * lv[i]; T += x.share; }); return Math.floor((2 * S + T) / (2 * T)); };
+function withSubs(id, year, c, selfV, review, fin, tgt) {
+  const subs = subsOf[c].filter(x => x.from <= year);
+  if (!subs.length) return [selfV, review, fin, tgt];
+  const spread = lv => (lv == null ? null : subs.map(() => clamp(lv + [-1, 0, 0, 1][Math.floor(rnd() * 4)], 1, 5)));
+  const sl = spread(selfV), rl = spread(review), fl = fin == null ? null : rl;   // approved final = reviewer sub-levels
+  subs.forEach((x, i) => insSubA.run(id, year, x.id, sl ? sl[i] : null, rl ? rl[i] : null, fl ? fl[i] : null));
+  return [sl ? wmean(subs, sl) : null, rl ? wmean(subs, rl) : null, fl ? wmean(subs, fl) : null, tgt];
+}const insStatus = db.prepare('INSERT INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,?,?,?,?)');
 const insAss = db.prepare('INSERT INTO assessment(employee_id,year,skill_id,self_level,reviewer_level,final_level,target_level,ld_plan,ld_actual) VALUES (?,?,?,?,?,?,?,?,?)');
 
 for (const sec of ['A','B','C']) {
@@ -112,7 +124,7 @@ for (const sec of ['A','B','C']) {
         const selfV = rank(status) >= 1 ? self : null;
         const tgt = clamp((fin ?? truth) + (rnd() < 0.7 ? 1 : 0), 1, 5);
         const cur = year === 2026;
-        insAss.run(id, year, skillIds[c], selfV, review, fin, tgt,
+        insAss.run(id, year, skillIds[c], ...withSubs(id, year, c, selfV, review, fin, tgt),
           cur ? planNote[c][0] : null, cur && fin ? planNote[c][1] : null);
       }
     }

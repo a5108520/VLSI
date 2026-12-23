@@ -128,6 +128,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
   version   TEXT
 );
 
+-- Levels per sub-skill. The skill level in the assessment table is derived: weighted mean of sub-skills, rounded half up.
+CREATE TABLE IF NOT EXISTS sub_assessment (
+  employee_id    INTEGER NOT NULL REFERENCES employee(id),
+  year           INTEGER NOT NULL REFERENCES cycle(year),
+  subskill_id    INTEGER NOT NULL REFERENCES subskill(id),
+  self_level     INTEGER CHECK (self_level     BETWEEN 1 AND 5),
+  reviewer_level INTEGER CHECK (reviewer_level BETWEEN 1 AND 5),
+  final_level    INTEGER CHECK (final_level    BETWEEN 1 AND 5),
+  self_note      TEXT,
+  reviewer_note  TEXT,
+  final_note     TEXT,
+  PRIMARY KEY (employee_id, year, subskill_id)
+);
+CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
 CREATE INDEX IF NOT EXISTS ix_emp_section  ON employee(section);
