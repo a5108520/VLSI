@@ -32,7 +32,7 @@ export const pinTop = (n: LNode, i: number): number =>
 export const widthText = (w: number | null | undefined): string => (w && w > 1 ? `[${w - 1}:0]` : "");
 
 /** Lay out ``g`` (the merged graph of the requests so far). Deterministic for the same graph. */
-export async function layoutLogic(g: LGraph): Promise<LogicLaid> {
+export async function layoutLogic(g: LGraph, extra: Record<string, string> = {}): Promise<LogicLaid> {
   const nodes = g.nodes;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const size = new Map(nodes.map((n) => [n.id, logicNodeSize(n)]));
@@ -48,6 +48,9 @@ export async function layoutLogic(g: LGraph): Promise<LogicLaid> {
       "elk.layered.spacing.nodeNodeBetweenLayers": "70", "elk.layered.spacing.edgeNodeBetweenLayers": "18",
       "elk.layered.spacing.edgeEdgeBetweenLayers": "10", "elk.edgeRouting": "ORTHOGONAL", "elk.layered.mergeEdges": "false",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+      // measured on 200 / 500 / 1000 operators: these two options are the cheapest that keep the picture readable
+      "elk.layered.thoroughness": "1", "elk.layered.nodePlacement.strategy": "SIMPLE",
+      ...extra,
     },
     children: nodes.map((n) => {
       const sz = size.get(n.id)!;

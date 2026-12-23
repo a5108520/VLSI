@@ -52,6 +52,7 @@ function Canvas({ instance, level, onOpenRtl, highlight, onGraph }: Props) {
   const [trace, setTrace] = useState<LogicTrace | null>(null);          // Trace is independent of the level and of the expansion
   const [onlyTraced, setOnlyTraced] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());          // functional groups shown as their operators
   const seq = useRef(0);
   const rf = useReactFlow();
@@ -109,13 +110,20 @@ function Canvas({ instance, level, onOpenRtl, highlight, onGraph }: Props) {
   const where = selNode?.region_id ? regions[selNode.region_id] : undefined;
   const pending = graph?.boundaries[0]?.pending;
 
+  const expandMore = () => {
+    const shown = graph?.nodes.length ?? 0, more = graph?.boundaries[0]?.pending;
+    if (!more) return;
+    if (shown >= 1000) { setNotice("1000 nodes are shown: the limit of one view. Select a smaller scope, or use Trace and Show Only Traced Logic to reduce what is drawn."); return; }
+    setNotice(shown >= 500 ? "More than 500 nodes: laying out the larger view can take several seconds." : null);
+    void load(more);
+  };
   if (err) return <div className="empty err" data-testid="logic-error">{err}</div>;
   return (
     <div className="logic-view" data-testid="logic-view" data-instance={instance} data-partial={graph?.partial ? "1" : "0"}>
       <ReactFlow key={rev} fitView nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
                  minZoom={0.05} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false} elementsSelectable
                  onlyRenderVisibleElements={nodes.length > 400}
-                 onNodeClick={(_, n) => { const d = n.data as LogicNodeData; if (d.node.op === "EXPAND" && pending) void load(pending); else setSel(n.id); }}
+                 onNodeClick={(_, n) => { const d = n.data as LogicNodeData; if (d.node.op === "EXPAND" && pending) expandMore(); else setSel(n.id); }}
                  onNodeDoubleClick={(_, n) => { const d = (n.data as LogicNodeData).node; if (d.op === "GROUP") { toggleGroup(d.id.slice(2)); return; } const r = d.region_id ? regions[d.region_id] : undefined; if (r) onOpenRtl(r.file, r.start_line); }}
                  onNodeContextMenu={(e, n) => { e.preventDefault(); setMenu({ x: (e as unknown as MouseEvent).clientX, y: (e as unknown as MouseEvent).clientY, id: n.id }); }}
                  onPaneClick={() => { setSel(null); setMenu(null); }}>
@@ -124,6 +132,7 @@ function Canvas({ instance, level, onOpenRtl, highlight, onGraph }: Props) {
         <MiniMap pannable zoomable nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
       </ReactFlow>
       {graph?.partial && <div className="banner" data-testid="logic-partial">Partial: {pending?.length ?? 0} more driver(s) are not shown. Click “+ Expand more”.</div>}
+      {notice && <div className="banner" data-testid="logic-notice">{notice}</div>}
       {graph && graph.notes.length > 0 && <div className="banner muted" data-testid="logic-notes">{graph.notes.join(" · ")}</div>}
       {level === "functional" && groups.length > 0 && (
         <div className="logic-groupbar" data-testid="logic-groupbar">
