@@ -222,3 +222,17 @@ a.btn { display:inline-block; text-decoration:none; }
 a.tab[href^="#history/"] { background:#fff; border-color:#2f6fde; color:#2f6fde; }
 .sumbar { background:#fff; border:1px solid #e3e8f2; border-radius:14px; padding:12px 18px; margin:0 0 12px; color:#334155; box-shadow:0 3px 14px rgba(15,23,42,.05); }
 .sumbar b { color:#14215c; }
+/* ---- Excel-style column filters ---- */
+th .fl { margin-left:6px; opacity:.6; font-size:.72rem; padding:1px 4px; border-radius:4px; cursor:pointer; }
+th .fl:hover { opacity:1; background:rgba(255,255,255,.2); }
+th .fl.on { color:#fbbf24; opacity:1; }
+.fpop { position:fixed; z-index:400; width:250px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; box-shadow:0 12px 34px rgba(15,23,42,.28); padding:10px; color:#1e293b; }
+.fpop input[type=search] { width:100%; padding:6px 9px; border:1px solid #e2e8f0; border-radius:8px; font:inherit; font-size:.82rem; margin-bottom:6px; }
+.fpop .fall { display:flex; gap:6px; align-items:center; font-size:.82rem; font-weight:700; padding:3px 2px 5px; border-bottom:1px solid #f1f5f9; }
+.fpop .flist { max-height:240px; overflow:auto; margin:4px 0; }
+.fpop .flist label { display:flex; gap:6px; align-items:center; font-size:.82rem; padding:2px 2px; cursor:pointer; border-radius:5px; }
+.fpop .flist label:hover { background:#f1f5f9; } .fpop .flist label span { margin-left:auto; color:#94a3b8; font-size:.72rem; }
+.fpop .fb { display:flex; gap:6px; justify-content:flex-end; margin-top:8px; }
+.fpop .btn.sm { padding:4px 12px; font-size:.76rem; } .fpop .btn.pri { background:#2563eb; border-color:#2563eb; color:#fff; }
+.fcnt { margin-top:8px; }
+@media print { .fl, .fcnt { display:none !important; } }

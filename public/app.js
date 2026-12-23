@@ -87,7 +87,7 @@ const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { co
 const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="print">PDF / Print</button>';
 function tableRows() {
   const t = $('#view .tblw table'); if (!t) return [];
-  return [...t.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.innerText.replace(/\s+/g, ' ').trim()));
+  return [...t.querySelectorAll('tr')].filter(tr => tr.style.display !== 'none').map(tr => [...tr.children].map(c => { let s = c.innerText.replace(/\s+/g, ' ').trim(); if (c.querySelector && c.querySelector('.fl')) s = s.replace(/\s*\u25BE$/, ''); return s; }));
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-exp]');
