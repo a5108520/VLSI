@@ -123,8 +123,8 @@ function heroTrend(h) {
     s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', '#7dd3fc', false) + '</svg>' +
       '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
   }
-  const main = py != null ? '<span class="pts ' + (py > 0 ? 'up' : py < 0 ? 'down' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
-  const wk = pw == null ? '' : '<span class="pts2">' + fmtP(pw) + ' pts vs 7 days ago</span>';
+  const main = py != null ? '<span class="pts ' + (py > 0 ? 'pu' : py < 0 ? 'pd' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
+  const wk = pw == null ? '' : '<span class="pts2 ' + (pw > 0 ? 'pu' : pw < 0 ? 'pd' : '') + '">' + fmtP(pw) + ' pts vs 7 days ago</span>';
   return '<div class="herot">' + main + wk + s + '</div>';
 }
 
@@ -316,10 +316,10 @@ async function pageHeatmap(focus) {
   draw();
 }
 
-// ---------- engineer detail panel (side drawer; replaces the engineer page) ----------
-let drCode = null, drData = null;
+// ---------- engineer panel (side drawer): Detail and History tabs; replaces the engineer and history pages ----------
+let drCode = null, drData = null, drHist = null, drView = 'detail';
 S.dExp = new Set();
-function drawerHtml(d) {
+function drDetailBody(d) {
   const e = d.engineer;
   const yrs = vs => vs.map((v, i) => '<span class="yc ' + lvCls(v) + '" data-tip="' + d.years[i] + '|' + (v == null ? 'not approved' : 'Final ' + v) + '">' + (v == null ? '-' : v) + '</span>').join('');
   const gapc = g => '<td class="' + (g != null && Math.abs(g) >= 1 ? 'gapc' : '') + '">' + (g == null ? '-' : (g > 0 ? '+' : '') + g) + '</td>';
@@ -333,48 +333,63 @@ function drawerHtml(d) {
     });
     ld += '<div class="dr-ld"><b>' + esc(s.name) + '</b><div><span>Plan</span> ' + esc(s.ldPlan || '-') + '</div><div><span>Actual</span> ' + esc(s.ldActual || '-') + '</div></div>';
   });
+  return '<p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Click the arrow on a skill for its sub-skills.</p>' +
+    '<div class="tblw dr-t2"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Rev.</th><th>Final</th><th>Gap</th><th>Target</th><th>Final ' + d.years[0] + '-' + d.years[d.years.length - 1] + '</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() +
+    '<h3 class="dr-h3">Learning &amp; development</h3>' + ld;
+}
+function drHistBody(h) {
+  let body = '';
+  h.skills.forEach(s => {
+    const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
+    body += '<tr class="hr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + s.values.map(v => cell(v)).join('') + '<td>' + delta(s.change) + '</td></tr>';
+    if (open) subs.forEach(b => { body += '<tr class="sub"><td class="l">' + esc(b.name) + '</td>' + b.values.map(v => cell(v)).join('') + '<td>' + delta(b.change) + '</td></tr>'; });
+  });
+  return '<p class="lead">Approved final levels for all years up to ' + esc(S.year) + '. Click the arrow on a skill to expand it into sub-skills; scroll sideways for more years.</p>' +
+    '<div class="tblw dr-t2 dr-hist"><table><thead><tr><th class="l">Skill</th>' + h.years.map(y => '<th>' + y + '</th>').join('') + '<th>&Delta; last</th></tr></thead><tbody>' + body +
+    '<tr class="tot"><td class="l">AVG</td>' + h.avg.map(v => acell(v)).join('') + '<td>' + delta(h.avgChange) + '</td></tr></tbody></table></div>' + levelLegend();
+}
+function drawerHtml() {
+  const d = drData, e = d.engineer;
+  const body = drView === 'history' ? (drHist ? drHistBody(drHist) : '<p class="lead">Loading...</p>') : drDetailBody(d);
   return '<div class="dr-h"><div><b class="dr-t">' + esc(e.name) + '</b> ' + pill(e.status) + '<div class="dr-s">' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' yrs &middot; Section ' + esc(e.section) + '</div></div><button class="btn" data-dclose="1">&times; Close</button></div>' +
     '<div class="dr-b"><div class="sumbar"><b>Avg final ' + fmt(d.avg) + '</b> &middot; ' + esc(STAT[e.status]) + ' &middot; target = next-cycle target per skill, set by Admin</div>' +
-    '<div class="tabs"><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a><a class="tab" href="#history/' + esc(e.code) + '">Engineer history &rsaquo;</a></div>' +
-    '<p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Click the arrow on a skill for its sub-skills.</p>' +
-    '<div class="tblw dr-t2"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Rev.</th><th>Final</th><th>Gap</th><th>Target</th><th>Final ' + d.years[0] + '-' + d.years[d.years.length - 1] + '</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() +
-    '<h3 class="dr-h3">Learning &amp; development</h3>' + ld + '</div>';
+    '<div class="tabs"><button class="tab' + (drView === 'detail' ? ' on' : '') + '" data-dview="detail">Detail</button><button class="tab' + (drView === 'history' ? ' on' : '') + '" data-dview="history">History</button><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a></div>' +
+    body + '</div>';
 }
-async function openDrawer(code, pre) {
-  const el = $('#drawer'); drCode = code; el.hidden = false;
-  try { drData = pre || await api('/api/engineer/' + encodeURIComponent(code)); }
-  catch (err) { el.innerHTML = '<div class="dr-h"><b>Cannot open</b><button class="btn" data-dclose="1">Close</button></div><p class="lead" style="padding:14px">' + esc(err.message) + '</p>'; return; }
-  el.innerHTML = drawerHtml(drData);
+async function openDrawer(code, pre, view) {
+  const el = $('#drawer'); drCode = code; drView = view || 'detail'; drHist = null; el.hidden = false;
+  try {
+    drData = pre || await api('/api/engineer/' + encodeURIComponent(code));
+    if (drView === 'history') drHist = await api('/api/history/' + encodeURIComponent(code));
+  } catch (err) { el.innerHTML = '<div class="dr-h"><b>Cannot open</b><button class="btn" data-dclose="1">Close</button></div><p class="lead" style="padding:14px">' + esc(err.message) + '</p>'; return; }
+  el.innerHTML = drawerHtml();
 }
-function closeDrawer() { drCode = null; drData = null; const el = $('#drawer'); if (el) { el.hidden = true; el.innerHTML = ''; } }
+async function setDView(v) {
+  drView = v;
+  if (v === 'history' && !drHist && drCode) { try { drHist = await api('/api/history/' + encodeURIComponent(drCode)); } catch (err) { drView = 'detail'; } }
+  if (drData) $('#drawer').innerHTML = drawerHtml();
+}
+function closeDrawer() { drCode = null; drData = null; drHist = null; const el = $('#drawer'); if (el) { el.hidden = true; el.innerHTML = ''; } }
 document.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest) return;
-  if (t.closest('[data-dclose]')) { closeDrawer(); return; }
+  if (t.closest('[data-dclose]')) { closeDrawer(); if (/^#(engineer|history)\//.test(location.hash)) location.hash = '#heatmap'; return; }
+  const v = t.closest('[data-dview]'); if (v) { setDView(v.dataset.dview); return; }
   const x = t.closest('[data-dx]');
-  if (x) { const c = x.dataset.dx; S.dExp.has(c) ? S.dExp.delete(c) : S.dExp.add(c); if (drData) $('#drawer').innerHTML = drawerHtml(drData); return; }
+  if (x) { const c = x.dataset.dx; S.dExp.has(c) ? S.dExp.delete(c) : S.dExp.add(c); if (drData) $('#drawer').innerHTML = drawerHtml(); return; }
   const rw = t.closest('[data-eng]'); if (rw) openDrawer(rw.dataset.eng);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drCode && !document.querySelector('.fpop')) closeDrawer(); });
-window.addEventListener('hashchange', () => { if (!/^#engineer\//.test(location.hash)) closeDrawer(); });
-window.addEventListener('sd:changed', () => { if (drCode) openDrawer(drCode); });
+window.addEventListener('hashchange', () => { if (!/^#(engineer|history)\//.test(location.hash)) closeDrawer(); });
+window.addEventListener('sd:changed', () => { if (drCode) openDrawer(drCode, null, drView); });
 async function pageEngineer(code) {
   const d = await api('/api/engineer/' + encodeURIComponent(code));
   await pageHeatmap(d.engineer.section);
-  await openDrawer(code, d);
+  await openDrawer(code, d, 'detail');
 }
 async function pageHistory(code) {
-  const d = await api('/api/history/' + encodeURIComponent(code)), e = d.engineer;
-  let body = '';
-  d.skills.forEach(s => {
-    const subs = s.subs || [], open = S.colExp.has(s.code) && subs.length > 0;
-    body += '<tr class="' + (open ? 'sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-colx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + s.values.map(cell).join('') + '<td>' + delta(s.change) + '</td></tr>';
-    if (open) subs.forEach(b => { body += '<tr class="sub"><td class="l">' + esc(b.name) + '</td>' + b.values.map(cell).join('') + '<td>' + delta(b.change) + '</td></tr>'; });
-  });
-  $('#view').innerHTML = '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#heatmap/' + esc(e.section) + '">Section ' + esc(e.section) + '</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Final by year</div>' +
-    '<h2 class="pg">Engineer history - ' + esc(e.name) + '</h2><p class="lead">Approved final levels for all years up to ' + S.year + '. Click the arrow on a skill to expand it into sub-skills. Scroll sideways when there are more years.</p>' +
-    '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' + exportBar() + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill</th>' + d.years.map(y => '<th>' + y + '</th>').join('') + '<th>&Delta; last</th></tr></thead><tbody>' + body +
-    '<tr class="tot"><td class="l">AVG</td>' + d.avg.map(acell).join('') + '<td>' + delta(d.avgChange) + '</td></tr></tbody></table></div>' + levelLegend();
+  const d = await api('/api/engineer/' + encodeURIComponent(code));
+  await pageHeatmap(d.engineer.section);
+  await openDrawer(code, d, 'history');
 }
 
 // ---------- shell ----------

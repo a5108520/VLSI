@@ -70,7 +70,7 @@ Each engineer and year moves through five states: **Draft, Self-evaluated, Revie
 | `#sections/section` `skill` `engineer` | the three table views (a section row expands inline to its engineers; clicking an engineer opens the side panel; Expand / Collapse all; `?sx=A` presets an expanded section); By skill has Section / Manager filters and a sort; skills expand into sub-skills |
 | `#heatmap/<section>` | flat list heatmap with sections expandable into engineers, skill columns expandable into sub-skills |
 | engineer panel (`#engineer/<code>`, or click any engineer row) | a side panel over the heatmap or table: self, reviewer, final, gap, target, last five years, sub-skills, L&D plan and actual per skill; Esc closes it |
-| `#history/<code>` | approved finals for all years, skills expandable |
+| history (`#history/<code>`, or the History tab of the engineer panel) | approved finals for all years, skills expandable |
 | `#form/<code>` | the assessment form for the current stage |
 | `#requests` | change requests: approve, reject, cancel |
 | `#audit` | audit log (Admin and department head) |
