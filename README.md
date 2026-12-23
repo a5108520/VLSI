@@ -79,6 +79,9 @@ Each engineer and year moves through five states: **Draft, Self-evaluated, Revie
 ### 3.5 Tables: filters and export
 Every table header has an Excel-style filter (tick several values, search, Select all) like the Release plan page of Redmine-HTML. Totals and heatmap section rows stay visible. **Copy** and **CSV** export only the visible rows; **PDF / Print** uses the browser's print.
 
+### 3.5a Dialogs and editing from a cell
+All confirmations and inputs are styled dialogs (no browser prompt boxes): Request edit, Send back, Approve, Reject, Close cycle (type the year), Deactivate placeholder people (type the text), and so on. Required fields are checked in the dialog, and an error from the server is shown inside it with your input kept. Esc or a click outside cancels. **Edit from a cell:** an approved sub-skill level in the engineers list and in the engineer panel is clickable; it opens "Request an edit" (new level, reason, optional evidence). Nothing changes until the approver accepts it. Not editable from a cell yet: skill-level cells (they are calculated from the sub-skills), the Exp cell, the L&D text and the inline engineer list of the section table (the server has no change request for L&D text or experience of others).
+
 ### 3.6 Notification bell
 **To do** (drives the badge): a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items. **Sent / updates**: your change requests and their decisions (with the approver's comment), a record sent back to you, "Review done", and your approved final levels with the approver's and reviewer's notes. Review and approval to-dos show the notes of the previous stage. No email is sent.
 
@@ -147,4 +150,4 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
 `node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
 
 ## 7. Not done yet
-Real SSO; email notifications; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); modal panels instead of the browser prompt boxes (Request edit, Send back, Close cycle); a "start empty" option; readable CSV / JSON snapshots written into `DATA_DIR`.
+Real SSO; email notifications; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); a "start empty" option; readable CSV / JSON snapshots written into `DATA_DIR`.

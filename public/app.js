@@ -287,10 +287,10 @@ async function pageEngineers(mode, focus) {
   const th = (label, k, cls) => '<th class="' + (cls || '') + '" data-esort="' + esc(k) + '">' + label + arrow(k) + '</th>';
   const hcell = c => '<th class="' + (c.sub ? 'subh' : '') + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.label) + '"' : '') + '>' + esc(c.sub ? c.label.slice(0, 16) : c.label) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
   const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
-  const bcell = (v, c) => (v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>' :
-    '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + '"' + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
+  const bcell = (v, c, e) => (v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>' :
+    '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (e && c.sub ? ' ce' : '') + '"' + (e && c.sub ? ceAttr(e.code, 'final_sub:' + c.id, e.name + ' / ' + c.code + ' / ' + c.label, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
   const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' +
-    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c)).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
+    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
     let body = '', shown = 0;
@@ -330,6 +330,7 @@ async function pageHeatmap(focus) { return pageEngineers('group', focus); }
 // ---------- engineer panel (side drawer): Detail and History tabs; replaces the engineer and history pages ----------
 let drCode = null, drData = null, drHist = null, drView = 'detail';
 S.dExp = new Set();
+{ const q1 = new URLSearchParams(location.search).get('dx'); if (q1) q1.split(',').forEach(x => S.dExp.add(x)); }
 function drDetailBody(d) {
   const e = d.engineer;
   const yrs = vs => vs.map((v, i) => '<span class="yc ' + lvCls(v) + '" data-tip="' + d.years[i] + '|' + (v == null ? 'not approved' : 'Final ' + v) + '">' + (v == null ? '-' : v) + '</span>').join('');
@@ -337,10 +338,10 @@ function drDetailBody(d) {
   let body = '', ld = '';
   d.skills.forEach(s => {
     const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
-    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + cell(s.self) + cell(s.reviewer) + cell(s.final) + gapc(s.gap) + '<td>' + (s.target == null ? '-' : s.target) + '</td><td>' + yrs(s.byYear) + '</td></tr>';
+    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + cell(s.self) + cell(s.reviewer) + ((s.subs || []).length ? cell(s.final) : fcell(s.final, e.code, 'final_level:' + s.code, e.name + ' / ' + s.name)) + gapc(s.gap) + '<td>' + (s.target == null ? '-' : s.target) + '</td><td>' + yrs(s.byYear) + '</td></tr>';
     if (open) subs.forEach(b => {
       const g = b.self != null && b.reviewer != null ? b.reviewer - b.self : null;
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + cell(b.self) + cell(b.reviewer) + cell(b.final) + gapc(g) + '<td></td><td>' + yrs(b.byYear) + '</td></tr>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + cell(b.self) + cell(b.reviewer) + fcell(b.final, e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name) + gapc(g) + '<td></td><td>' + yrs(b.byYear) + '</td></tr>';
     });
     ld += '<div class="dr-ld"><b>' + esc(s.name) + '</b><div><span>Plan</span> ' + esc(s.ldPlan || '-') + '</div><div><span>Actual</span> ' + esc(s.ldActual || '-') + '</div></div>';
   });

@@ -65,7 +65,7 @@ async function adSkills() {
     $('#bSave').onclick = async () => {
       const body2 = { skills: model.map(k => ({ id: k.id, code: k.code, name: k.name, weight: Number(k.weight), retired: k.retired, activeFrom: k.activeFrom,
         subs: k.subs.map(s => ({ id: s.id, name: s.name, share: Number(s.share), retired: s.retired })) })) };
-      if (d.openYear != null) { if (!confirm('Cycle ' + d.openYear + ' is running. Changes apply from cycle ' + d.nextYear + '. Save?')) return; body2.confirm = true; }
+      if (d.openYear != null) { if (!(await mConfirm('Save skill changes', 'Cycle ' + d.openYear + ' is running. Changes apply from cycle ' + d.nextYear + '.', 'Save'))) return; body2.confirm = true; }
       try { const r = await post('/api/admin/skills/save', body2); await loadMeta(); await adSkills(); note('Saved ' + r.changes + ' change(s), effective from cycle ' + r.nextYear, true); }
       catch (e) { note(e.message, false); }
     };
@@ -97,14 +97,14 @@ async function adCycles() {
   $('#bPlan').onclick = async () => { try { const r = await post('/api/admin/cycles/plan', {}); await done('Planned cycle ' + r.year + ' (deadlines copied from the previous year)'); } catch (e) { note(e.message, false); } };
   document.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => {
     const y = Number(b.dataset.save), body = vals(y), open = d.cycles.find(c => c.year === y).state === 'Open';
-    if (open) { if (!confirm('Cycle ' + y + ' is running. Changing deadlines changes which engineers count as overdue. Save?')) return; body.confirm = true; }
+    if (open) { if (!(await mConfirm('Save deadlines', 'Cycle ' + y + ' is running. Changing deadlines changes which engineers count as overdue.', 'Save'))) return; body.confirm = true; }
     try { const r = await post('/api/admin/cycles/save', body); await done(r.changed + ' deadline(s) changed'); } catch (e) { note(e.message, false); } }; });
   document.querySelectorAll('[data-open]').forEach(b => { b.onclick = async () => {
     const y = Number(b.dataset.open);
-    if (!confirm('Open cycle ' + y + '? This creates a draft for every engineer, prefills self levels from last year and adds 1 year of experience.')) return;
+    if (!(await mConfirm('Open cycle ' + y, 'This creates a draft for every engineer, prefills self levels from last year and adds 1 year of experience.', 'Open cycle'))) return;
     try { const r = await post('/api/admin/cycles/open', { year: y, confirm: true }); await done('Cycle ' + y + ' opened for ' + r.engineers + ' engineers'); } catch (e) { note(e.message, false); } }; });
   document.querySelectorAll('[data-close]').forEach(b => { b.onclick = async () => {
-    const y = Number(b.dataset.close), t = prompt('Closing ' + y + ' makes every record read-only and cancels pending change requests.\nType ' + y + ' to confirm:');
+    const y = Number(b.dataset.close), cv = await mDialog({ title: 'Close cycle ' + y, text: 'Closing ' + y + ' makes every record read-only and cancels pending change requests.', ok: 'Close cycle', danger: true, fields: [{ id: 't', label: 'Type ' + y + ' to confirm', must: String(y), required: true }] }), t = cv ? cv.t : null;
     if (t == null) return;
     try { const r = await post('/api/admin/cycles/close', { year: y, confirmYear: t }); await done('Cycle ' + y + ' closed (' + r.notApproved + ' not approved, ' + r.cancelledRequests + ' requests cancelled)'); } catch (e) { note(e.message, false); } }; });
 }
@@ -142,14 +142,14 @@ async function adPeople() {
         '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
     $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
     $('#bAddU').onclick = () => { S.addOpen = !S.addOpen; draw(); };
-    if ($('#bPh')) $('#bPh').onclick = async () => { const t = prompt('This deactivates every @example.com person (kept for history, not deleted).\nType DEACTIVATE example.com to confirm:'); if (t == null) return; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };
+    if ($('#bPh')) $('#bPh').onclick = async () => { const cv = await mDialog({ title: 'Deactivate placeholder people', text: 'This deactivates every @example.com person. They are kept for history, not deleted.', ok: 'Deactivate', danger: true, fields: [{ id: 't', label: 'Type DEACTIVATE example.com to confirm', must: 'DEACTIVATE example.com', required: true }] }); if (!cv) return; const t = cv.t; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };
     if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, role: g('auR'), section: g('auS'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
-    document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !confirm('Deactivate ' + code + '? They can no longer sign in and disappear from the dashboards; history is kept.')) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
+    document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !(await mConfirm('Deactivate ' + code, 'They can no longer sign in and disappear from the dashboards; history is kept.', 'Deactivate'))) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
     document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
       const code = b.dataset.sv, p = d.people.find(x => x.code === code), g = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]').value;
       const body = { code, reviewerEmail: g('reviewer'), approverEmail: g('approver'), backupEmail: g('backup'), expYears: g('exp') };
       const changed = body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '');
-      if (changed) { const r = prompt('Reason for changing the assignment of ' + p.name + ' (required):'); if (r == null) return; body.reason = r; }
+      if (changed) { const rv = await mDialog({ title: 'Change assignment', text: p.name, ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] }); if (!rv) return; body.reason = rv.r; }
       try {
         const r = await post('/api/admin/people/save', body);
         const fresh = await api('/api/admin/people'); d.people = fresh.people; draw();
@@ -173,7 +173,7 @@ async function adTargets() {
     try { const r = await post('/api/admin/targets/save', { year: d.year, cells }); await adTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
   };
   $('#bCopy').onclick = async () => {
-    if (!confirm('Replace every target of ' + d.year + ' with the targets of ' + (d.year - 1) + '?')) return;
+    if (!(await mConfirm('Copy targets', 'Replace every target of ' + d.year + ' with the targets of ' + (d.year - 1) + '?', 'Replace'))) return;
     try { const r = await post('/api/admin/targets/save', { year: d.year, copyFrom: d.year - 1 }); await adTargets(); note('Copied ' + r.changed + ' cell(s)', true); } catch (e) { note(e.message, false); }
   };
 }

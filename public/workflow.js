@@ -72,13 +72,13 @@ async function pageForm(code) {
   };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = () => act('/submit', { levels: collect() }, 'Submitted');
-  if ($('#bApprove')) $('#bApprove').onclick = () => { if (confirm('Approve the final levels for ' + e.name + '? The record will be locked.')) act('/approve', {}, 'Approved'); };
-  if ($('#bReject')) $('#bReject').onclick = () => { const c = prompt('Comment for sending back (required):'); if (c != null) act('/reject', { comment: c }, 'Sent back one step'); };
+  if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Approve final levels', 'Approve the final levels for ' + e.name + '? The record will be locked.', 'Approve')) act('/approve', {}, 'Approved'); };
+  if ($('#bReject')) $('#bReject').onclick = async () => { const v = await mDialog({ title: 'Send back one step', text: 'The owner is notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }] }); if (v) act('/reject', { comment: v.c }, 'Sent back one step'); };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;
-    const nv = prompt('New final level (now ' + (el.dataset.old || '-') + '), 1-5:'); if (nv == null) return;
-    const reason = prompt('Reason (required):'); if (reason == null) return;
-    const ev = prompt('Evidence (optional):') || '';
+    const rv = await mDialog({ title: 'Request an edit', text: e.name + ' (final level now ' + (el.dataset.old || '-') + '). Nothing changes until the approver accepts it.', ok: 'Send request', fields: [{ id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }] }); if (!rv) return; const nv = rv.nv;
+    const reason = rv.reason;
+    const ev = rv.ev || '';
     try { await post('/api/change-requests', { code: e.code, field, newValue: Number(nv), reason, evidence: ev }); note('Change request sent to the approver', true); }
     catch (err) { note(err.message, false); }
   }));
@@ -98,8 +98,8 @@ async function pageRequests() {
       (r.canCancel ? '<button class="btn" data-cr="cancel" data-id="' + r.id + '">Cancel</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="10" class="none">No change requests yet.</td></tr>') + '</tbody></table></div>';
   document.querySelectorAll('[data-cr]').forEach(el => el.addEventListener('click', async () => {
     const a = el.dataset.cr, id = el.dataset.id; let comment = '';
-    if (a === 'reject') { comment = prompt('Comment (required):'); if (comment == null) return; }
-    else if (a === 'approve') { comment = prompt('Comment for the requester (optional):'); if (comment == null) return; }
+    if (a === 'reject') { const v = await mDialog({ title: 'Reject request ' + id, ok: 'Reject', danger: true, fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }] }); if (!v) return; comment = v.c; }
+    else if (a === 'approve') { const v = await mDialog({ title: 'Approve request ' + id, ok: 'Approve', fields: [{ id: 'c', label: 'Comment for the requester (optional)', type: 'textarea' }] }); if (!v) return; comment = v.c; }
     try { await post('/api/change-requests/' + id + '/' + a, { comment }); await pageRequests(); note('Request ' + id + ': ' + a + ' done', true); }
     catch (err) { note(err.message, false); }
   }));
