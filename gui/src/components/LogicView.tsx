@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Background, Controls, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { api } from "../api";
-import { layoutLogic, inHandle, OUT_HANDLE, pinTop, widthText, mergeLogic, type LogicLaid, type LogicNodeData } from "../logicLayout";
+import { layoutLogic, inHandle, OUT_HANDLE, pinTop, widthText, mergeLogic, logicNodeSize, type LogicLaid, type LogicNodeData } from "../logicLayout";
 import type { LGraph, LNode, LRegion } from "../logicTypes";
 import { edgeTypes } from "./ElkEdge";
 import { traceLogic, type LogicTrace, type TraceDir } from "../logicTrace";
@@ -18,7 +18,8 @@ function LogicOpNode({ id, data, selected }: NodeProps<Node<LogicNodeData>>) {
   const title = [n.expr_text ?? n.label, n.reason ? `not modelled: ${n.reason}` : "", n.width ? `${n.width} bit${n.width === 1 ? "" : "s"}${n.signed ? ", signed" : ""}` : ""]
     .filter(Boolean).join("\n");
   return (
-    <div className={cls} data-testid={`lnode-${id}`} data-op={n.op} title={title}>
+    <div className={cls} data-testid={`lnode-${id}`} data-op={n.op} title={title}
+         style={n.op === "GROUP" ? { minHeight: logicNodeSize(n).height } : undefined}>
       {n.pins.map((p, i) => (
         <Handle key={p.name} id={inHandle(p.name)} type="target" position={Position.Left} className="pin-h" style={{ top: pinTop(n, i) }} />
       ))}
@@ -144,7 +145,7 @@ function Canvas({ instance, level, onOpenRtl, highlight, onGraph }: Props) {
       {trace && tr && (
         <div className="logic-tracebar" data-testid="logic-tracebar">
           Trace {trace.dir === "in" ? "fan-in" : trace.dir === "out" ? "fan-out" : "both directions"} of <b>{traceName}</b>: {tr.nodes.size} node(s)
-          {tr.partial && <span className="err" data-testid="trace-partial"> ? the graph is partial: the path may continue behind ?+ Expand more?</span>}
+          {tr.partial && <span className="err" data-testid="trace-partial"> · the graph is partial: the path may continue behind “+ Expand more”</span>}
           <button data-testid="trace-only" onClick={() => setOnlyTraced((v) => !v)}>{onlyTraced ? "Show All Logic" : "Show Only Traced Logic"}</button>
           <button data-testid="trace-clear" onClick={() => { setTrace(null); setOnlyTraced(false); }}>Clear Trace</button>
         </div>

@@ -522,8 +522,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                     <div className="xnote info small" data-testid="x2-vars">
                       {Object.keys(fp.variables).length ? `Variables in project.yaml env: ${Object.keys(fp.variables).join(", ")}. ` : "project.yaml defines no variables (env:). "}
                       {fp.unmapped.length > 0 && !newVar && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion &&
-                        <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}?</button>}</>}
-                      {!newVar && !fp.suggestion && <button data-testid="x2-var-add" onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable?</button>}
+                        <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}…</button>}</>}
+                      {!newVar && !fp.suggestion && <button data-testid="x2-var-add" onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable…</button>}
     {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
                           onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <input data-testid="x2-var-folder" value={newVar.folder} style={{ width: 300 }} placeholder="folder the variable stands for, e.g. /proj/ip or ip/gpu"
         title="The folder the variable stands for (absolute, or relative to the project folder). Files inside it are written as ${NAME}/..."

@@ -49,3 +49,14 @@ test("a single group expands on its own, and Trace works on groups without chang
   await expect(page.getByTestId("logic-functional")).toHaveClass(/on/);          // Clear keeps the level
   await expect(page.locator('[data-op="GROUP"]')).toHaveCount(before - 1);       // ... and the expansion
 });
+
+test("a collapsed group keeps its wires attached: every input handle sits inside its box, and the label uses the middle dot", async ({ page }) => {
+  await openFunctional(page);
+  const r = await page.locator('[data-op="GROUP"]').evaluateAll((els) => els.map((e) => {
+    const b = e.getBoundingClientRect();
+    const hs = [...e.querySelectorAll(".react-flow__handle")].map((h) => h.getBoundingClientRect());
+    return { inside: hs.every((h) => h.top >= b.top - 2 && h.bottom <= b.bottom + 2), label: e.querySelector(".lop-title")?.textContent ?? "" };
+  }));
+  expect(r.length).toBeGreaterThan(0);
+  for (const g of r) { expect(g.inside).toBe(true); expect(g.label).not.toContain("?"); }
+});

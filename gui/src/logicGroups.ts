@@ -95,9 +95,9 @@ export function collapseGroups(g: LGraph, groups: LogicGroup[], open: Set<string
     const root = byId.get(x.root)!;
     const ops = x.members.map((m) => byId.get(m)!.op);
     nodes.push({
-      ...root, id: GROUP_PREFIX + x.id, op: "GROUP", label: x.members.length > 1 ? `${x.label} ? ${x.members.length} ops` : x.label,
+      ...root, id: GROUP_PREFIX + x.id, op: "GROUP", label: x.members.length > 1 ? `${x.label} \u00b7 ${x.members.length} ops` : x.label,
       pins: x.inputs.map((id, i) => ({ name: `in${i}`, src: remap(id), lo: 0, width: byId.get(id)?.width ?? null })),
-      params: { kind: x.kind, members: String(x.members.length) }, expr_text: ops.join(" ? "), is_input: false, is_output: false,
+      params: { kind: x.kind, members: String(x.members.length) }, expr_text: ops.join(" \u2192 "), is_input: false, is_output: false,
       expression_ids: x.members.flatMap((m) => byId.get(m)!.expression_ids), endpoint_id: null, const: null,
     });
   }
