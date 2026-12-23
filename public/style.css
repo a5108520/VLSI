@@ -292,3 +292,7 @@ button.tab { font-family:inherit; }
 /* ---- bar chart fills the card; target marker = solid red line with a wide hover area ---- */
 .bchart { display:block; height:auto; max-height:320px; }
 .brow .t u, .stw u.tk { width:10px; margin-left:-5px; top:-4px; height:22px; cursor:help; background:linear-gradient(90deg, transparent 4px, #e11d48 4px, #e11d48 6px, transparent 6px); }
+/* ---- heat colours also on section / total rows; skill averages in the section table ---- */
+.tblw td.c.l5 { background:#8ccb9f; color:#1f6b3a; } .tblw td.c.l4 { background:#c4ebd0; color:#1f6b3a; }
+.tblw td.c.l3 { background:#fff0c2; color:#7a5a00; } .tblw td.c.l2 { background:#fbd4d0; color:#9f1239; } .tblw td.c.l1 { background:#f4a6a0; color:#7f1d1d; }
+.tblw tr.sec td .prg, .tblw tr.tot td .prg { min-width:130px; }

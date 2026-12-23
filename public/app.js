@@ -192,23 +192,24 @@ async function pageSections(tab) {
   if (tab === 'skill') return pageBySkill();
   if (tab === 'engineer') return pageByEngineer();
   const guest = M.me.role === 'Guest';
-  const [d, hm] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap')]);
+  const [d, hm, hh] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap'), api('/api/home')]);
   const hs = {}; if (hm) hm.sections.forEach(s => { hs[s.section] = s; });
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
-  const mini = s => '<tr class="subrow"><td class="subcell" colspan="9"><table class="mini"><thead><tr><th class="l">Engineer</th><th>Status</th><th>Avg</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
+  const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th>Status</th><th>Avg</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
     s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + pill(e.status) + '</td>' + acell(e.avg) + hm.skills.map(c => cell(e.levels[c])).join('') + '</tr>').join('') + '</tbody></table></td></tr>';
+  const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
       (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
       '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i></div><b class="pctn">' + p + '%</b></div></td><td><b>' + r.total + '</b></td>' +
       np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
-      '<td><span class="chipn new">' + r.toReviewNew + ' new</span> <span class="chipn upd">' + r.toReviewUpdated + ' updated</span></td></tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
+      '<td><span class="chipn new">' + r.toReviewNew + ' new</span> <span class="chipn upd">' + r.toReviewUpdated + ' updated</span></td>' + lvCells(r, tot) + '</tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
   };
   const draw = () => {
     $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">' + (guest ? 'Bars show the share of engineers with an approved final level.' : 'Click a section row to expand its engineers on this page, and an engineer to open the detail panel. Bars show the share of engineers with an approved final level.') + '</p>' + tabs('section') +
       (guest ? '' : '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button></div>') +
-      '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th></tr></thead><tbody>' +
+      '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
       row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
       '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more. To review: new = submitted, not yet opened; updated = changed after review.</p>';
     document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
@@ -269,6 +270,7 @@ async function pageBySkill() {
 }
 
 // ---------- engineers: ONE list, grouped by section or flat (replaces the by-engineer table and the heatmap) ----------
+const apprCell = (a, t) => '<td><div class="prg"><div class="pb"><i style="width:' + (t ? Math.round(100 * a / t) : 0) + '%"></i></div><b class="pctn">' + a + ' / ' + t + '</b></div></td>';
 S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
 async function pageEngineers(mode, focus) {
   if (S.emodeHash !== location.hash) { S.emode = mode; S.emodeHash = location.hash; }
@@ -286,7 +288,7 @@ async function pageEngineers(mode, focus) {
   const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
   const bcell = (v, c) => (v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>' :
     '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + '"' + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c)).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
@@ -299,12 +301,12 @@ async function pageEngineers(mode, focus) {
     } else {
       d.sections.forEach(s => {
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
-        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td></td><td></td>' + acell(s.avg) + '<td>' + s.approved + ' / ' + s.total + '</td>' + avgCells(s) + '<td></td><td></td></tr>';
+        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td></td><td></td>' + progCell(s.avg) + apprCell(s.approved, s.total) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
       });
     }
     const dp = d.department;
-    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td></td><td></td>' + acell(dp.avg) + '<td>' + dp.approved + ' / ' + dp.total + '</td>' + avgCells(dp) + '<td></td><td></td></tr>';
+    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td></td><td></td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'engineer' : 'heat') +
