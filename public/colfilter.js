@@ -47,7 +47,7 @@
         th.appendChild(s);
       });
       const rows = dataRows(t); let shown = 0;
-      rows.forEach(r => { const ok = passes(r, null, cols); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
+      rows.forEach(r => { const ok = passes(r, null, cols); r.style.display = ok ? '' : 'none'; if (ok) shown++; const nx = r.nextElementSibling; if (nx && nx.classList.contains('subrow')) nx.style.display = ok ? '' : 'none'; });
       if (Object.keys(CF).length) {
         const p = document.createElement('p'); p.className = 'lead fcnt';
         p.innerHTML = 'Filter active: showing ' + shown + ' of ' + rows.length + ' rows. <button class="linkbtn" id="cfClear">Clear all filters</button>';

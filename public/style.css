@@ -275,3 +275,10 @@ td.wrap { min-width:160px; max-width:260px; font-size:.76rem; }
 .hero .spark { display:block; margin-top:2px; }
 .herot-s { font-size:.72rem; color:rgba(255,255,255,.6); margin-top:2px; }
 .hero .pts2 { display:inline-block; margin-left:10px; font-size:.78rem; color:rgba(255,255,255,.7); }
+/* ---- section table: engineers expand inline ---- */
+.tblw td.subcell { padding:0; position:static; background:#f8fafc; box-shadow:none; }
+.tblw table.mini { margin:0; font-size:.82rem; }
+.tblw table.mini th { position:static; background:#e8edf7; color:#334155; padding:6px 10px; }
+.tblw table.mini th:first-child, .tblw table.mini td:first-child { position:static; box-shadow:none; }
+.tblw table.mini td { padding:4px 10px; background:transparent; }
+.tblw table.mini td.l { padding-left:34px; }

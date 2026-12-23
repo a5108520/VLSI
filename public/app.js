@@ -187,24 +187,35 @@ async function pageSections(tab) {
   tab = tab || 'section';
   if (tab === 'skill') return pageBySkill();
   if (tab === 'engineer') return pageByEngineer();
-  const d = await api('/api/sections'), guest = M.me.role === 'Guest';
+  const guest = M.me.role === 'Guest';
+  const [d, hm] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap')]);
+  const hs = {}; if (hm) hm.sections.forEach(s => { hs[s.section] = s; });
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
+  const mini = s => '<tr class="subrow"><td class="subcell" colspan="9"><table class="mini"><thead><tr><th class="l">Engineer</th><th>Status</th><th>Avg</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
+    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + pill(e.status) + '</td>' + acell(e.avg) + hm.skills.map(c => cell(e.levels[c])).join('') + '</tr>').join('') + '</tbody></table></td></tr>';
   const row = (r, tot) => {
-    const p = Math.round(r.progress * 100);
-    return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-go="#heatmap/' + esc(r.section) + '"') + '><td class="l">' +
-      (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">&#9656; Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
+    const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
+    return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
+      (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
       '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i></div><b class="pctn">' + p + '%</b></div></td><td><b>' + r.total + '</b></td>' +
       np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
-      '<td><span class="chipn new">' + r.toReviewNew + ' new</span> <span class="chipn upd">' + r.toReviewUpdated + ' updated</span></td></tr>';
+      '<td><span class="chipn new">' + r.toReviewNew + ' new</span> <span class="chipn upd">' + r.toReviewUpdated + ' updated</span></td></tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
   };
-  $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">Click a section row to open the heatmap with that section expanded. Bars show the share of engineers with an approved final level.</p>' + tabs('section') +
-    '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th></tr></thead><tbody>' +
-    row(d.total, true).replace('<tr class="tot">', '<tr class="tot">') + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
-    '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more. To review: new = submitted, not yet opened; updated = changed after review.</p>';
+  const draw = () => {
+    $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">' + (guest ? 'Bars show the share of engineers with an approved final level.' : 'Click a section row to expand its engineers on this page, and an engineer to open the detail panel. Bars show the share of engineers with an approved final level.') + '</p>' + tabs('section') +
+      (guest ? '' : '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button></div>') +
+      '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th></tr></thead><tbody>' +
+      row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
+      '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more. To review: new = submitted, not yet opened; updated = changed after review.</p>';
+    document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
+    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); }; $('#coAll').onclick = () => { S.exp.clear(); draw(); }; }
+  };
+  draw();
 }
 
 // ---------- sub-skill expansion (shared by tables) ----------
 S.colExp = new Set(); S.homeSubs = false;
+{ const q0 = new URLSearchParams(location.search).get('sx'); if (q0) q0.split(',').forEach(x => S.exp.add(x)); }
 { const q = new URLSearchParams(location.search); if (q.get('exp')) q.get('exp').split(',').forEach(c => { S.colExp.add(c); S.skExp.add(c); }); if (q.get('hsubs')) S.homeSubs = true; }
 document.addEventListener('click', e => {
   const x = e.target.closest('[data-colx]');
