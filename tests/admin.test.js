@@ -1,0 +1,178 @@
+const base = process.argv[2];
+let pass = 0, fail = 0;
+async function call(method, path, as, body, year) {
+  const u = base + path + (path.includes('?') ? '&' : '?') + 'as=' + encodeURIComponent(as) + '&year=' + (year || 2026);
+  const opt = { method };
+  if (body !== undefined) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
+  const r = await fetch(u, opt); let j = null; try { j = await r.json(); } catch (e) {}
+  return { s: r.status, j };
+}
+function check(n, c, x) { if (c) { pass++; console.log('PASS', n); } else { fail++; console.log('FAIL', n, JSON.stringify(x)); } }
+const ADM = 'admin.1@example.com', HEAD = 'head.dept@example.com', MGR = 'manager.a@example.com';
+const A = (m, p, b, y) => call(m, p, ADM, b, y);
+const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, confirm });
+(async () => {
+  // ---- access and overview
+  let r = await call('GET', '/api/admin/overview', HEAD);
+  check('dept head cannot use admin api -> 403', r.s === 403, r);
+  r = await call('POST', '/api/admin/skills/save', HEAD, { skills: [], confirm: true });
+  check('dept head cannot save skills -> 403', r.s === 403, r);
+  r = await A('GET', '/api/admin/overview');
+  check('overview: 6 skills, weights 100, open 2026, no missing assignments', r.j && r.j.skills === 6 && r.j.weightTotal === 100 && r.j.openYear === 2026 && r.j.missingAssignments === 0, r.j);
+
+  // ---- skills
+  r = await A('GET', '/api/admin/skills');
+  const clone = () => JSON.parse(JSON.stringify(r0.skills));
+  const r0 = r.j;
+  let b = clone();
+  r = await saveSk(b);
+  check('skills save without confirm in running cycle -> 409', r.s === 409, r);
+  b = clone(); b[0].weight = 25;
+  r = await saveSk(b, true);
+  check('weights total 105 -> 400', r.s === 400, r);
+  b = clone(); b[0].subs[0].share = 50;
+  r = await saveSk(b, true);
+  check('sub-skill shares not 100 -> 400', r.s === 400, r);
+  b = clone(); b.push({ code: 'RTL', name: 'Dup', weight: 0, subs: [] });
+  r = await saveSk(b, true);
+  check('duplicate skill code -> 400', r.s === 400, r);
+  b = clone(); b.pop();
+  r = await saveSk(b, true);
+  check('dropping a skill instead of retiring -> 400', r.s === 400, r);
+  b = clone(); b.find(k => k.code === 'COL').weight = 10;
+  b.push({ code: 'dft', name: 'DFT', weight: 5, subs: [{ name: 'Scan', share: 60 }, { name: 'ATPG', share: 40 }] });
+  r = await saveSk(b, true);
+  check('add DFT (5%), COL 15 -> 10', r.s === 200 && r.j.changes >= 2 && r.j.nextYear === 2027, r);
+  r = await A('GET', '/api/home', undefined, 2026);
+  check('2026 history still has 6 skills (DFT starts 2027)', r.j && r.j.skills.length === 6 && !r.j.skills.some(k => k.code === 'DFT'), r.j && r.j.skills.map(k => k.code));
+  r = await A('GET', '/api/admin/skills'); b = r.j.skills;
+  b.find(k => k.code === 'SCR').retired = true; b.find(k => k.code === 'DFT').weight = 20;
+  r = await saveSk(b, true);
+  check('retire SCR, DFT weight 20 -> weights 100', r.s === 200, r);
+  r = await A('GET', '/api/engineer/A01', undefined, 2026);
+  check('2026 engineer detail keeps retired SCR, excludes DFT', r.j && r.j.skills.length === 6 && r.j.skills.some(k => k.code === 'SCR') && !r.j.skills.some(k => k.code === 'DFT'), r.j && r.j.skills.map(k => k.code));
+
+  // ---- people
+  r = await A('GET', '/api/admin/people');
+  check('people list has no assignment problems', r.j && r.j.people.length > 10 && !r.j.people.some(p => p.problem), r.j && r.j.people.filter(p => p.problem));
+  const a01 = r.j.people.find(p => p.code === 'A01'); const exp0 = a01.exp;
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: 'eng.a01@example.com', reason: 'x' });
+  check('self as reviewer -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: ADM, reason: 'x' });
+  check('admin as reviewer -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', approverEmail: 'reviewer.a1@example.com', reason: 'x' });
+  check('reviewer-role person as approver -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: 'reviewer.b1@example.com' });
+  check('assignment change without reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: 'reviewer.b1@example.com', reason: 'cover for section move' });
+  check('assignment change with reason', r.s === 200 && r.j.changed === 1, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: 'reviewer.a1@example.com', reason: 'restore' });
+  check('assignment restored', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', expYears: 99 });
+  check('experience 99 -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', expYears: exp0 + 1 });
+  check('experience correction needs no reason', r.s === 200 && r.j.changed === 1, r);
+  const expNow = exp0 + 1;
+
+  // ---- cycles: validation
+  r = await A('GET', '/api/admin/cycles');
+  check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2026, selfDue: '2026-12-20', reviewDue: '2026-12-15', finalDue: '2026-12-31', confirm: true });
+  check('deadlines out of order -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2026, selfDue: '2026-13-45', reviewDue: '2026-12-15', finalDue: '2026-12-31', confirm: true });
+  check('invalid date -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2027-01-15' });
+  check('deadline change in running cycle needs confirm -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2027-01-15', confirm: true });
+  check('deadline change confirmed', r.s === 200 && r.j.changed === 1, r);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2025, selfDue: '2025-11-30', reviewDue: '2025-12-15', finalDue: '2025-12-31', confirm: true });
+  check('closed cycle is read-only -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/cycles/plan', {});
+  check('plan next cycle -> 2028', r.s === 200 && r.j.year === 2028, r);
+  r = await A('POST', '/api/admin/cycles/open', { year: 2027, confirm: true });
+  check('cannot open 2027 while 2026 is open -> 409', r.s === 409, r);
+
+  // ---- pending change request must be cancelled when the cycle closes
+  r = await call('GET', '/api/form/A01', MGR);
+  const sub0 = r.j.skills.find(k => k.code === 'SYN').subs[0], nv = sub0.final >= 5 ? sub0.final - 1 : sub0.final + 1;
+  r = await call('POST', '/api/change-requests', 'eng.a01@example.com', { code: 'A01', field: 'final_sub:' + sub0.id, newValue: nv, reason: 'test' });
+  check('pending change request created', r.s === 200, r);
+  const crId = r.j && r.j.id;
+  r = await A('POST', '/api/admin/cycles/close', { year: 2026, confirmYear: '2025' });
+  check('close with wrong typed year -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/cycles/close', { year: 2026, confirmYear: '2026' });
+  check('close 2026 cancels 1 pending request, 28 not approved', r.s === 200 && r.j.cancelledRequests === 1 && r.j.notApproved === 28, r);
+  r = await A('GET', '/api/change-requests');
+  check('request now Cancelled', r.j && r.j.requests.find(x => x.id === crId).decision === 'Cancelled', r.j && r.j.requests[0]);
+  r = await call('POST', '/api/form/A01/save', 'eng.a01@example.com', { levels: { RTL: { level: 3 } } });
+  check('2026 now read-only -> 409', r.s === 409, r);
+
+  // ---- open 2027
+  r = await A('POST', '/api/admin/cycles/open', { year: 2027, confirm: true });
+  check('open without deadlines -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/cycles/save', { year: 2027, selfDue: '2027-11-30', reviewDue: '2027-12-15', finalDue: '2027-12-31' });
+  check('planned cycle deadlines saved without confirm', r.s === 200 && r.j.changed === 3, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A02', reviewerEmail: '', reason: 'test gap' });
+  check('clear reviewer of A02', r.s === 200, r);
+  r = await A('POST', '/api/admin/cycles/open', { year: 2027, confirm: true });
+  check('open blocked while A02 has no reviewer -> 409', r.s === 409 && /A02/.test(r.j.error), r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A02', reviewerEmail: 'reviewer.a1@example.com', reason: 'restore' });
+  check('A02 reviewer restored', r.s === 200, r);
+  r = await A('POST', '/api/admin/cycles/open', { year: 2027 });
+  check('open without confirm -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/cycles/open', { year: 2027, confirm: true });
+  check('open 2027 creates 48 drafts', r.s === 200 && r.j.engineers === 48, r);
+  r = await A('GET', '/api/home', undefined, 2027);
+  check('2027 home: 48 engineers, none approved, none self-done', r.j && r.j.kpi.engineers === 48 && r.j.kpi.approved === 0 && r.j.kpi.selfDone === 0, r.j && r.j.kpi);
+  check('2027 skills: SCR gone, DFT present', r.j && !r.j.skills.some(k => k.code === 'SCR') && r.j.skills.some(k => k.code === 'DFT'), r.j && r.j.skills.map(k => k.code));
+  r = await A('GET', '/api/form/A01', undefined, 2027);
+  const rtl = r.j.skills.find(k => k.code === 'RTL'), dft = r.j.skills.find(k => k.code === 'DFT');
+  check('2027 form prefilled from 2026 final (RTL set, new DFT empty)', rtl && rtl.self != null && dft && dft.self == null && !r.j.skills.some(k => k.code === 'SCR'), r.j.skills);
+  r = await A('GET', '/api/admin/people');
+  check('experience +1 on opening', r.j.people.find(p => p.code === 'A01').exp === expNow + 1, r.j.people.find(p => p.code === 'A01'));
+  r = await A('GET', '/api/admin/skills'); b = r.j.skills; b.find(k => k.code === 'SCR').retired = false;
+  r = await saveSk(b, true);
+  check('retired skill cannot be restored once its cycle opened -> 409', r.s === 409, r);
+
+  // ---- targets
+  r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: [] });
+  check('closed year targets read-only -> 409', r.s === 409, r);
+  r = await A('GET', '/api/admin/targets', undefined, 2027);
+  check('2027 targets: Department + 3 sections, AVG column', r.j && r.j.scopes.length === 4 && r.j.codes.includes('AVG') && r.j.state === 'Open', r.j);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: 6 }] });
+  check('target 6 -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: '' }] });
+  check('blank department target -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Nowhere', code: 'RTL', value: 3 }] });
+  check('unknown scope -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: 4 }, { scope: 'A', code: 'DFT', value: 3.7 }] });
+  check('two target cells changed', r.s === 200 && r.j.changed === 2, r);
+  r = await A('GET', '/api/home', undefined, 2027);
+  check('home shows department RTL target 4', r.j && r.j.skills.find(k => k.code === 'RTL').target === 4, r.j && r.j.skills);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, copyFrom: 2026 });
+  check('copy targets from 2026', r.s === 200 && r.j.changed > 0, r);
+  r = await A('GET', '/api/admin/targets', undefined, 2027);
+  check('copy reset Department RTL to 3.5', r.j && r.j.cells.Department.RTL === 3.5, r.j && r.j.cells.Department);
+
+  // ---- level scale
+  r = await A('GET', '/api/admin/scale');
+  const lv = r.j.levels.map(l => ({ ...l }));
+  check('scale has 5 levels', lv.length === 5, r.j);
+  let bad = lv.map(l => ({ ...l })); bad[0].color = 'red';
+  r = await A('POST', '/api/admin/scale/save', { levels: bad });
+  check('invalid colour -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/scale/save', { levels: lv.slice(0, 4) });
+  check('4 levels -> 400', r.s === 400, r);
+  const good = lv.map(l => ({ ...l })); good.find(l => l.level === 3).name = 'Proficient';
+  r = await A('POST', '/api/admin/scale/save', { levels: good });
+  check('rename level 3 (1 change)', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/meta', undefined, 2027);
+  check('meta shows new level name', r.j && r.j.scale.find(l => l.level === 3).name === 'Proficient', r.j && r.j.scale);
+
+  // ---- audit
+  r = await A('GET', '/api/audit?limit=500', undefined, 2027);
+  const acts = new Set(r.j.entries.map(e => e.action));
+  const need = ['Changed skill tree', 'Changed reviewer', 'Changed experience', 'Changed deadline', 'Planned cycle', 'Closed cycle', 'Opened cycle', 'Changed target', 'Copied targets', 'Changed level scale'];
+  check('audit has every admin action', need.every(a => acts.has(a)), need.filter(a => !acts.has(a)));
+  console.log('RESULT pass=' + pass + ' fail=' + fail);
+})().catch(e => { console.log('TEST CRASH', e); });

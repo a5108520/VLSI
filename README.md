@@ -32,6 +32,17 @@ On a fresh clone, `start.bat` creates `data/skill.db` with **placeholder example
 The first screen asks for your **email**, or you can continue as **guest** (summary only: home, section table and skill table; no engineer-level data, forms, requests, audit or admin). An unknown email is rejected.
 
 **This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Keep the server on `127.0.0.1` (or a trusted network) until company SSO is connected, which is an open decision in the deck. For tests you can use `?as=<email>` or `?as=guest` in the URL.
+## Linux
+Needs Node.js 22.5 or newer (22.5 to 22.12 also need `--experimental-sqlite`, which `start.sh` adds for you). No `npm install`.
+
+    ./start.sh                                   # 127.0.0.1:3000
+    HOST=0.0.0.0 PORT=8080 ./start.sh            # reachable from the network (see the sign-in warning)
+    SKILL_DB=/var/lib/skill/skill.db ./start.sh  # database on a local disk (recommended on servers)
+
+`start.sh` creates placeholder data on the first run if the database file does not exist. It has not been run on Linux yet.
+
+## Tests
+`npm test` (or `node tests/run.js`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin) and runs it. It never touches `data/skill.db`. Note: npm cannot start scripts from a Windows UNC path such as `\\server\share`; use `node tests/run.js` there.
 ## Files
 - `src/db.js` - schema and migration
 - `src/seed.js` - placeholder data. **Running it wipes every table.**
