@@ -216,3 +216,9 @@ tr.sub .pb i { background:#7ca6ee; }
 .up, .down { display:inline-block; min-width:44px; padding:3px 10px; border-radius:999px; font-weight:800; text-align:center; }
 .up { background:#d3f2e0; color:#1f6b3a; } .down { background:#fbd4d0; color:#9f1239; }
 .mix { height:16px; width:150px; border-radius:999px; }
+/* ---- deck slides 12-14: blue primary buttons, summary card ---- */
+a.btn { display:inline-block; text-decoration:none; }
+.btn.blue, a.tab[href^="#form/"] { background:#2f6fde; border-color:#2f6fde; color:#fff; }
+a.tab[href^="#history/"] { background:#fff; border-color:#2f6fde; color:#2f6fde; }
+.sumbar { background:#fff; border:1px solid #e3e8f2; border-radius:14px; padding:12px 18px; margin:0 0 12px; color:#334155; box-shadow:0 3px 14px rgba(15,23,42,.05); }
+.sumbar b { color:#14215c; }

@@ -164,7 +164,7 @@ async function pageHome() {
 
 function tabs(cur) {
   const t = (id, l) => '<a class="tab ' + (cur === id ? 'on' : '') + '" href="#sections/' + id + '">' + l + '</a>';
-  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + (M.me.role === 'Guest' ? '' : t('engineer', 'By engineer') + '<a class="tab" href="#heatmap">Flat list (heatmap)</a>') + exportBar() + '</div>';
+  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + (M.me.role === 'Guest' ? '' : t('engineer', 'By engineer') + '<a class="tab' + (cur === 'heat' ? ' on' : '') + '" href="#heatmap">Flat list (heatmap)</a>') + exportBar() + '</div>';
 }
 async function pageSections(tab) {
   tab = tab || 'section';
@@ -279,7 +279,7 @@ async function pageHeatmap(focus) {
     const dp = d.department;
     body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td></td><td></td>' + acell(dp.avg) + '<td>' + dp.approved + ' / ' + dp.total + '</td>' + avgCells(dp) + '<td></td><td></td></tr>';
     $('#view').innerHTML = '<h2 class="pg">Skill heatmap</h2><p class="lead">Section rows are averages of approved engineers. "-" = not approved. Click a section to expand, an engineer to open the detail, and the arrow on a skill column to expand it into sub-skills.</p>' +
-      '<div class="tabs"><button class="btn" id="exAll">Expand all</button><button class="btn" id="coAll">Collapse all</button>' + exportBar() + '</div>' +
+      tabs('heat') + '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button><span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">Name</th><th>Sec.</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
     $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); };
@@ -302,7 +302,7 @@ async function pageEngineer(code) {
     });
   });
   $('#view').innerHTML = '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#heatmap/' + esc(e.section) + '">Section ' + esc(e.section) + '</a> &rsaquo; ' + esc(e.name) + ' &middot; ' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' years experience</div>' +
-    '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2><p class="lead">Avg final ' + fmt(d.avg) + ' &middot; self and reviewer levels are shown here only; the official level is Final (approved). Click the arrow on a skill to see its sub-skills.</p>' +
+    '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2><div class="sumbar"><b>Avg final ' + fmt(d.avg) + '</b> &middot; ' + esc(STAT[e.status]) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' yrs experience &middot; Section ' + esc(e.section) + ' &middot; Level target: next-cycle target per skill, set by Admin</div><p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Click the arrow on a skill to see its sub-skills.</p>' +
     '<div class="tabs"><a class="tab" href="#heatmap/' + esc(e.section) + '">&larr; Back to heatmap</a><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a><a class="tab" href="#history/' + esc(e.code) + '">Engineer history &rsaquo;</a>' + exportBar() + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th>Gap</th><th>Target</th><th>Final by year (' + d.years[0] + '-' + d.years[d.years.length - 1] + ')</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
 }
