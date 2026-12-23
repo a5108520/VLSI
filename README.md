@@ -74,6 +74,9 @@ To change the data folder or port, edit `DATA_DIR` and `PORT` at the top of `run
 If `node` is not found or is too old, load or install a newer Node.js first (for example with `module load` or nvm, whichever your site uses). This csh flow has not been run on Linux yet.
 ## Tests
 `npm test` (or `node tests/run.js`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin) and runs it. It never touches `data/skill.db`. Note: npm cannot start scripts from a Windows UNC path such as `\\server\share`; use `node tests/run.js` there.
+## Notifications (bell)
+The bell in the top bar has two lists: **To do** (a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items; the badge counts these and they go away when you act) and **Sent / updates** (your change requests and their decisions, your approved final levels, a record sent back to you; "Mark all read" clears the dot). It is computed from the data on each request, refreshes every 30 s, and is hidden for guests. Email is not sent. Tests fix the date with `SKILL_NOW`.
+
 ## Files
 - `src/db.js` - schema and migration
 - `src/seed.js` - placeholder data. **Running it wipes every table.**

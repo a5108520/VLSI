@@ -10,7 +10,7 @@ const net = require('node:net');
 const root = path.join(__dirname, '..');
 const [maj, min] = process.versions.node.split('.').map(Number);
 const flags = maj === 22 && min < 13 ? ['--experimental-sqlite'] : [];   // node:sqlite is unflagged from 22.13
-const suites = ['guest', 'workflow', 'admin'];
+const suites = ['guest', 'workflow', 'admin', 'notify'];
 
 const freePort = () => new Promise((res, rej) => {
   const s = net.createServer(); s.on('error', rej);
@@ -34,7 +34,7 @@ async function waitUp(base, ms) {
   for (const name of suites) {
     const db = path.join(tmp, name + '.db'); fs.copyFileSync(template, db);
     const port = await freePort(), base = 'http://127.0.0.1:' + port;
-    const srv = spawn(process.execPath, [...flags, 'src/server.js'], { cwd: root, env: { ...process.env, SKILL_DB: db, PORT: String(port), HOST: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const srv = spawn(process.execPath, [...flags, 'src/server.js'], { cwd: root, env: { ...process.env, SKILL_DB: db, PORT: String(port), HOST: '127.0.0.1', SKILL_NOW: '2026-12-23T12:00:00' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = ''; srv.stderr.on('data', d => { err += d; });
     let line = name + ': ';
     if (!(await waitUp(base, 15000))) { console.log(line + 'SERVER DID NOT START\n' + err); failed = true; srv.kill(); continue; }

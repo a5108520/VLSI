@@ -142,6 +142,12 @@ CREATE TABLE IF NOT EXISTS sub_assessment (
   final_note     TEXT,
   PRIMARY KEY (employee_id, year, subskill_id)
 );
+CREATE TABLE IF NOT EXISTS notif_read (
+  employee_id INTEGER NOT NULL,
+  nkey        TEXT NOT NULL,
+  PRIMARY KEY (employee_id, nkey)
+);
+
 CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);

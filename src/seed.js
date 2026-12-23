@@ -10,7 +10,7 @@ const rnd = () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 db.exec('PRAGMA foreign_keys = OFF;');
-for (const t of ['audit_log','change_request','sub_assessment','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
+for (const t of ['audit_log','notif_read','change_request','sub_assessment','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
   db.exec('DELETE FROM ' + t + ';');
 }
 db.exec('PRAGMA foreign_keys = ON;');

@@ -21,6 +21,7 @@ const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
 const admin = require('./admin.js')(db, { HttpError });
+const notify = require('./notify.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
 const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', section: null };
@@ -351,10 +352,11 @@ function api(url, res, method = 'GET', body = null) {
   const year = Number(q.get('year')) || latest.year;
   const p = url.pathname;
   let out;
-  if (method !== 'GET' || /^\/api\/(form|change-requests|audit|admin)/.test(p)) {
+  if (method !== 'GET' || /^\/api\/(form|change-requests|audit|admin|notifications)/.test(p)) {
     try {
       let w = workflow.handle(method, p, q, body, me, year);
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
+      if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
       return send(res, 200, w);
     } catch (e) {

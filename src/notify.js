@@ -1,0 +1,88 @@
+'use strict';
+// Notifications (slide 8). "To do" = things waiting for me; "Sent / updates" = news about my own requests and records.
+// Everything is computed from the data on each request. Only the read marks of "Sent" items are stored (table notif_read).
+
+function create(db, { HttpError }) {
+  const err = (c, m) => new HttpError(c, m);
+  const all = (s, ...p) => db.prepare(s).all(...p);
+  const one = (s, ...p) => db.prepare(s).get(...p);
+  const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
+  const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
+  const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? me.role === 'DeptHead' : me.id === e.approver_id);
+  const DUE = { Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
+  const WHAT = { Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
+  const ownerOf = (status, e) => (status === 'Draft' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
+  function label(f) {
+    if (f === 'exp_years') return 'experience';
+    const m = /^final_sub:(\d+)$/.exec(f);
+    if (m) { const b = one('SELECT b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(m[1])); return b ? b.code + ' / ' + b.name : f; }
+    return f.replace('final_level:', '');
+  }
+
+  function build(me) {
+    const cy = one("SELECT * FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1");
+    const todo = [], sent = [];
+    if (!cy) return { year: null, badge: 0, unread: 0, todo, sent };
+    const y = cy.year, t = now();
+    const emps = all(`SELECT e.*, s.status, s.updated_at FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
+      WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code`, y);
+    const over = {};
+    for (const e of emps) {
+      const ts = e.updated_at || '';
+      if (e.status === 'Draft' && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
+      if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.', ts, href: '#form/' + e.code });
+      if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.', ts, href: '#form/' + e.code });
+      if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.', ts, href: '#form/' + e.code });
+      if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.', ts, href: '#engineer/' + e.code });
+      if (e.status === 'Draft' && me.id === e.id) {
+        const sb = one("SELECT ts, actor, after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
+        if (sb && sb.after && sb.after.startsWith('Draft:')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });
+      }
+      const col = DUE[e.status];
+      if (col && cy[col] && new Date(cy[col] + 'T23:59:59') < t && (me.id === ownerOf(e.status, e) || isApprover(me, e))) (over[e.status] = over[e.status] || []).push(e);
+    }
+    for (const [st, list] of Object.entries(over)) {
+      todo.push({ key: 'over:' + y + ':' + st, kind: 'overdue', crit: true, title: 'Overdue', text: list.length + ' ' + WHAT[st] + ' past deadline (' + cy[DUE[st]] + ')', ts: cy[DUE[st]], href: list.length === 1 ? '#form/' + list[0].code : '#sections/engineer' });
+    }
+    const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.reviewer_id, e.approver_id FROM change_request c JOIN employee e ON e.id=c.employee_id ORDER BY c.id DESC LIMIT 200`);
+    for (const c of rows) {
+      const emp = { id: c.employee_id, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
+      const what = c.ename + ' ' + label(c.field) + ' ' + c.old_value + ' -> ' + c.new_value;
+      if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request)', ts: c.created_at, href: '#requests' });
+      if (c.requester_id === me.id) {
+        const d = c.decision;
+        sent.push({ key: 'crs:' + c.id + ':' + d, kind: 'request', status: d, title: { Pending: 'Request pending', Approved: 'Request approved', Rejected: 'Request rejected', Cancelled: 'Request cancelled' }[d] || d,
+          text: 'Your edit: ' + what + (d === 'Pending' ? ' - with approver' : d === 'Rejected' && c.decision_comment ? ' - ' + c.decision_comment : ''), ts: c.decided_at || c.created_at, href: '#requests' });
+      }
+    }
+    const read = new Set(all('SELECT nkey FROM notif_read WHERE employee_id=?', me.id).map(r => r.nkey));
+    sent.forEach(i => { i.unread = !read.has(i.key); });
+    todo.sort((a, b) => (b.crit ? 1 : 0) - (a.crit ? 1 : 0) || String(b.ts).localeCompare(String(a.ts)));
+    sent.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    return { year: y, badge: todo.length, unread: sent.filter(i => i.unread).length, todo: todo.slice(0, 50), sent: sent.slice(0, 50) };
+  }
+
+  function markRead(me, body) {
+    let keys;
+    if (body.all === true) keys = build(me).sent.map(i => i.key);
+    else {
+      if (!Array.isArray(body.keys) || body.keys.length > 200 || body.keys.some(k => typeof k !== 'string' || !k || k.length > 100)) throw err(400, 'keys must be a list of up to 200 short strings');
+      keys = body.keys;
+    }
+    const st = db.prepare('INSERT OR IGNORE INTO notif_read(employee_id,nkey) VALUES (?,?)');
+    db.exec('BEGIN');
+    try { keys.forEach(k => st.run(me.id, k)); db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+    return { ok: true, marked: keys.length };
+  }
+
+  function handle(method, p, q, body, me) {
+    if (p !== '/api/notifications' && p !== '/api/notifications/read') return undefined;
+    if (me.role === 'Guest') throw err(403, 'sign in to see notifications');
+    if (method === 'GET' && p === '/api/notifications') return build(me);
+    if (method === 'POST' && p === '/api/notifications/read') return markRead(me, body && typeof body === 'object' ? body : {});
+    return undefined;
+  }
+  return { handle };
+}
+
+module.exports = create;

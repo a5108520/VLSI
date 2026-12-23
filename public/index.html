@@ -19,6 +19,7 @@
   </nav>
   <div class="ctl">
     <label>Year <select id="selYear"></select></label>
+    <span class="bell" id="bell" hidden><button class="btn bellbtn" id="bellBtn" title="Notifications">&#128276;<span id="bellBadge" class="bbadge" hidden>0</span></button><div id="bellPanel" class="bpanel" hidden></div></span>
     <button class="btn" id="btnLogout">Sign out</button>
     <span class="who"><b id="avatar">?</b><span id="welcome"></span></span>
   </div>
@@ -41,5 +42,6 @@
 <script src="app.js"></script>
 <script src="workflow.js"></script>
 <script src="admin.js"></script>
+<script src="notify.js"></script>
 </body>
 </html>
