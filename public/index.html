@@ -19,7 +19,7 @@
   </nav>
   <div class="ctl">
     <label>Year <select id="selYear"></select></label>
-    <label>View as <select id="selUser" title="Login stub: replace with company SSO"></select></label>
+    <button class="btn" id="btnLogout">Sign out</button>
     <span class="who"><b id="avatar">?</b><span id="welcome"></span></span>
   </div>
 </header>
@@ -27,6 +27,17 @@
 <main id="view"><p class="none">Loading...</p></main>
 <footer id="foot"></footer>
 <div id="tip"></div>
+<div id="login" class="login" hidden>
+  <form id="loginForm" class="loginbox">
+    <h2>Skill Assessment</h2>
+    <p>Enter your email to continue.</p>
+    <input id="loginEmail" type="email" placeholder="name@example.com" autocomplete="email">
+    <button class="btn pri" type="submit">Continue</button>
+    <div id="loginErr" class="loginerr"></div>
+    <p class="loginnote">Or <button type="button" class="linkbtn" id="btnGuest">continue as guest</button> (summary only).</p>
+    <small>Email sign-in is not authentication: no password is checked until company SSO is connected.</small>
+  </form>
+</div>
 <script src="app.js"></script>
 <script src="workflow.js"></script>
 <script src="admin.js"></script>

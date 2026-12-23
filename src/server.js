@@ -23,12 +23,17 @@ const { HttpError } = require('./workflow.js');
 const admin = require('./admin.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
+const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', section: null };
+// Sign-in by email only (no password): this is NOT authentication. Empty or "guest" = read-only summary.
+// An unknown email returns null (the API answers 401).
 function getMe(url) {
-  const email = (url.searchParams.get('as') || 'head.dept@example.com').toLowerCase();
-  return one('SELECT * FROM employee WHERE lower(email)=?', email) || one("SELECT * FROM employee WHERE role='DeptHead'");
+  const email = (url.searchParams.get('as') || '').trim().toLowerCase();
+  if (!email || email === 'guest') return GUEST;
+  return one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email) || null;
 }
 function visible(me, e) {
   switch (me.role) {
+    case 'Guest': return false;
     case 'Engineer': return e.id === me.id;
     case 'Reviewer': return e.reviewer_id === me.id;
     case 'Approver': return e.section === me.section;
@@ -94,7 +99,7 @@ function loadRows(year, me) {
   const cy = cycleOf(year);
   const emps = all(`SELECT e.*, s.status, s.opened, s.updated_after_review
     FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
-    WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year).filter(e => visible(me, e));
+    WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year).filter(e => visible(me, e) || me.role === 'Guest');
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
@@ -118,8 +123,8 @@ function meta(me) {
     skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
     scale: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
-    managers: all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
-    users, now: NOW.toISOString(),
+    managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
+    now: NOW.toISOString(),
   };
 }
 
@@ -175,7 +180,7 @@ function sectionTable(year, me) {
   const mk = (label, rs, scope) => {
     const ap = rs.filter(r => r.approved);
     return {
-      section: label, manager: rs[0] ? rs[0].manager_email : null, total: rs.length, approved: ap.length,
+      section: label, manager: rs[0] && me.role !== 'Guest' ? rs[0].manager_email : null, total: rs.length, approved: ap.length,
       progress: rs.length ? ap.length / rs.length : 0,
       inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed', 'FinalJudged'].includes(r.status)).length,
       draft: rs.filter(r => r.status === 'Draft').length,
@@ -339,6 +344,8 @@ const send = (res, code, body, type = 'application/json') => {
 
 function api(url, res, method = 'GET', body = null) {
   const me = getMe(url);
+  if (!me) return send(res, 401, { error: 'unknown email: use your company email, or continue as guest' });
+  if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(url.pathname)) return send(res, 403, { error: 'sign in with your email to see this' });
   const q = url.searchParams;
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'");
   const year = Number(q.get('year')) || latest.year;

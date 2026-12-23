@@ -102,4 +102,12 @@ td.sbc { border-left:1px solid #bfdbfe; border-right:1px solid #bfdbfe; }
 .cx { cursor:pointer; color:#bfdbfe; padding:0 2px; }
 .brow.subb { font-size:.8rem; margin:4px 0; } .brow.subb .t i { background:#7c9cf5; }
 tr.secrow td.l { font-style:italic; }
-small.nv { font-weight:400; color:var(--s500); }
+small.nv { font-weight:400; color:var(--s500); }.login { position:fixed; inset:0; z-index:200; background:rgba(15,23,42,.88); display:flex; align-items:center; justify-content:center; }
+.loginbox { background:#fff; border-radius:16px; padding:28px 32px; width:min(420px,92vw); box-shadow:0 20px 50px rgba(0,0,0,.4); }
+.loginbox h2 { margin:0 0 6px; } .loginbox p { color:var(--s500); margin:0 0 14px; }
+.loginbox input { width:100%; padding:9px 12px; border:1px solid var(--s300); border-radius:10px; font:inherit; margin-bottom:12px; }
+.loginbox .pri { background:var(--primary); border-color:var(--primary); color:#fff; width:100%; padding:9px; }
+.loginerr { color:var(--red); font-weight:600; min-height:1.2em; margin-top:8px; }
+.loginnote { margin-top:12px !important; text-align:center; }
+.linkbtn { background:none; border:0; color:var(--primary); font-weight:700; cursor:pointer; font:inherit; padding:0; }
+.loginbox small { display:block; margin-top:10px; color:var(--s500); font-size:.72rem; }

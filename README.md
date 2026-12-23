@@ -28,9 +28,10 @@ On a fresh clone, `start.bat` creates `data/skill.db` with **placeholder example
 - After approval, edits go through a change request on a **sub-skill**; the skill level is recalculated when it is approved.
 - In the tables, heatmap, engineer detail and history, click the arrow next to a skill to expand it into sub-skills. URL shortcuts: `?exp=RTL,AI` expands columns, `?hsubs=1` shows sub-skills on the home bars.
 - The reseeded placeholder data has sub-skill levels for every engineer and year.
-## Login is a stub
-There is **no real authentication yet**. The user comes from the "View as" dropdown or `?as=<email>`, so anyone who can reach the server can act as any user. Do not expose it beyond `127.0.0.1` until company SSO is connected (an open decision in the deck).
+## Sign-in (email only, until SSO)
+The first screen asks for your **email**, or you can continue as **guest** (summary only: home, section table and skill table; no engineer-level data, forms, requests, audit or admin). An unknown email is rejected.
 
+**This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Keep the server on `127.0.0.1` (or a trusted network) until company SSO is connected, which is an open decision in the deck. For tests you can use `?as=<email>` or `?as=guest` in the URL.
 ## Files
 - `src/db.js` - schema and migration
 - `src/seed.js` - placeholder data. **Running it wipes every table.**

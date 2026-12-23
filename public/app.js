@@ -23,7 +23,7 @@ async function api(p) {
   if (S.year) u.searchParams.set('year', S.year);
   if (S.as) u.searchParams.set('as', S.as);
   const r = await fetch(u);
-  if (!r.ok) { let m = r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+  if (!r.ok) { let m = r.status; try { m = (await r.json()).error || m; } catch (e) {} const er = new Error(m); er.status = r.status; throw er; }
   return r.json();
 }
 
@@ -122,7 +122,7 @@ async function pageHome() {
 
 function tabs(cur) {
   const t = (id, l) => '<a class="tab ' + (cur === id ? 'on' : '') + '" href="#sections/' + id + '">' + l + '</a>';
-  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + t('engineer', 'By engineer') + exportBar() + '</div>';
+  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + (M.me.role === 'Guest' ? '' : t('engineer', 'By engineer')) + exportBar() + '</div>';
 }
 async function pageSections(tab) {
   tab = tab || 'section';
@@ -270,6 +270,7 @@ async function pageHistory(code) {
 
 // ---------- shell ----------
 async function route() {
+  if (!M) return;
   const [p, a] = (location.hash.slice(1) || 'home').split('/');
   document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' || p === 'form' ? 'heatmap' : p)));
   $('#banner').hidden = true;
@@ -292,15 +293,28 @@ async function loadMeta() {
   const ys = M.years.filter(y => y.state !== 'Planned');
   if (!S.year || !ys.some(y => y.year === S.year)) { const o = ys.filter(y => y.state === 'Open'); S.year = (o.length ? o[o.length - 1] : ys[ys.length - 1]).year; }
   $('#selYear').innerHTML = ys.map(y => '<option value="' + y.year + '"' + (y.year === S.year ? ' selected' : '') + '>' + y.year + (y.state === 'Open' ? ' (open)' : '') + '</option>').join('');
-  $('#selUser').innerHTML = M.users.map(u => '<option value="' + esc(u.email) + '"' + (u.email === M.me.email ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.role) + ')</option>').join('');
+  $('#btnLogout').textContent = M.me.role === 'Guest' ? 'Sign in' : 'Sign out';
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').textContent = 'Welcome, ' + M.me.name;
   $('#navAdmin').hidden = M.me.role !== 'Admin';
-  $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Login is a stub until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
+  ['heatmap', 'requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
+  $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); route(); });
-$('#selUser').addEventListener('change', async e => { S.as = e.target.value; localStorage.setItem('sd_as', S.as); S.exp.clear(); await loadMeta(); route(); });
+$('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });
 window.addEventListener('hashchange', route);
-const boot = () => loadMeta().then(route).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; });
+function showLogin(msg) {
+  $('#login').hidden = false; $('#view').innerHTML = ''; $('#banner').hidden = true;
+  $('#loginErr').textContent = msg || ''; $('#loginEmail').focus();
+}
+async function enter(email) {
+  S.as = email;
+  try { await loadMeta(); }
+  catch (err) { S.as = ''; localStorage.removeItem('sd_as'); if (err.status === 401) return showLogin(err.message); throw err; }
+  localStorage.setItem('sd_as', S.as); $('#login').hidden = true; await route();
+}
+$('#loginForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#loginEmail').value.trim(); if (!v) return showLogin('Enter your email, or continue as guest.'); enter(v).catch(err => showLogin('Cannot reach the API: ' + err.message)); });
+$('#btnGuest').addEventListener('click', () => enter('guest').catch(err => showLogin('Cannot reach the API: ' + err.message)));
+const boot = () => { if (!S.as) return showLogin(''); enter(S.as).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; }); };
 // start after every script has run: workflow.js and admin.js register their pages on window.SDX
 document.addEventListener('DOMContentLoaded', boot);
