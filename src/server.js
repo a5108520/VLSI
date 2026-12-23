@@ -28,11 +28,16 @@ const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', 
 // Sign-in by email only (no password): this is NOT authentication.
 // Only emails of the allowed domains (SKILL_EMAIL_DOMAINS, default renesas.com) that are in the employee list sign in; any other email is rejected (401). A guest exists only when the user chooses guest.
 const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(d => d.toLowerCase().replace(/^@/, ''));
+// First-admin bootstrap: emails listed in SKILL_ADMIN_EMAILS (space/comma separated) sign in as Admin even when they are not in the employee list yet.
+const ADMINS = (process.env.SKILL_ADMIN_EMAILS || '').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase());
 function getMe(url) {
   const email = (url.searchParams.get('as') || '').trim().toLowerCase();
   if (!email || email === 'guest') return GUEST;
   if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
-  return one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email) || { reject: email + ' is not in the department list; use your company email, or continue as guest' };
+  const row = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email);
+  if (row) return row;
+  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: email.split('@')[0], email, role: 'Admin', section: 'All' };
+  return { reject: email + ' is not in the department list; use your company email, or continue as guest' };
 }
 function visible(me, e) {
   switch (me.role) {

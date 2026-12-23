@@ -15,6 +15,10 @@ setenv SKILL_DATA_DIR "$DATA_DIR"
 ## Once the real people are loaded, change this to just: renesas.com
 setenv SKILL_EMAIL_DOMAINS "renesas.com example.com"
 
+## First admin: these emails sign in as Admin even before real people are loaded (then add people in the Admin console).
+## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.
+setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
+
 setenv HOST 0.0.0.0
 setenv PORT "$PORT"
 

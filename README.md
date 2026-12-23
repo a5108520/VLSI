@@ -77,6 +77,9 @@ If `node` is not found or is too old, load or install a newer Node.js first (for
 ## Home page
 The home page follows the deck (slide 5): KPI cards, a "Final levels approved" card, the yearly trend, status and skill cards (with a sub-skills toggle) and a Section card that switches between By skill, By status and By level (?hview=status|level opens a view directly). The "+6 pts" figure of the deck is not shown.
 
+## First admin
+Until real people are loaded, list your email in `SKILL_ADMIN_EMAILS` (set in `run_skill_dashboard.csh`); it then signs in as Admin even though it is not in the employee list. A listed email that is in the list uses its real record. Because sign-in has no password, anyone who types a listed address becomes Admin: use a trusted network only.
+
 ## Notifications (bell)
 The bell in the top bar has two lists: **To do** (a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items; the badge counts these and they go away when you act) and **Sent / updates** (your change requests and their decisions, your approved final levels, a record sent back to you; "Mark all read" clears the dot). It is computed from the data on each request, refreshes every 30 s, and is hidden for guests. Approving or rejecting a change request can carry a comment, which the requester sees; the approval to-do shows the requester's reason; the engineer gets a "Review done" update (levels and notes stay hidden until approval) and, once approved, the approver's and reviewer's notes. The review request shows the engineer's self-evaluation notes, the final-judgement and approval to-dos show the reviewer's notes (and the approver's comments). Email is not sent. Tests fix the date with `SKILL_NOW`.
 

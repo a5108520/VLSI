@@ -28,5 +28,8 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/skills?section=A', 'head.dept@example.com'); check('skills table filtered by section A', r.s === 200 && r.j.skills.length === 6 && r.j.skills.every(k => k.sections.length === 1 && k.sections[0].section === 'A'), r.j && r.j.skills && r.j.skills[0].sections);
   r = await get('/api/skills?section=A&manager=manager.b@example.com', 'head.dept@example.com'); check('section A with manager B returns no engineers', r.s === 200 && r.j.skills.every(k => k.n === 0), r.j);
   r = await get('/api/skills?manager=manager.b@example.com', 'guest'); check('manager filter is ignored for guests', r.s === 200 && r.j.skills.every(k => k.sections.length === 3), r.j);
+  r = await get('/api/meta', 'boot.admin@renesas.com'); check('bootstrap admin email signs in as Admin', r.s === 200 && r.j.me.role === 'Admin', r);
+  r = await get('/api/admin/overview', 'boot.admin@renesas.com'); check('bootstrap admin can open the admin api', r.s === 200, r);
+  r = await get('/api/meta', 'other.person@renesas.com'); check('other unlisted renesas email is still rejected', r.s === 401, r);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));
