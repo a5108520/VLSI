@@ -76,6 +76,9 @@ Each engineer and year moves through five states: **Draft, Self-evaluated, Revie
 | `#audit` | audit log (Admin and department head) |
 | `#admin/...` | Admin console (section 3.8) |
 
+### 3.4a The section list (main table view)
+**By section** is the main view: one list of sections that expand in place into their engineers, with Manager, Exp, Email, Avg, status, one heat-coloured column per skill (expandable into sub-skills) and L&D plan / actual. Section rows carry the same columns as engineer rows, so the Avg bars line up, and show their counts (in review, draft, overdue, gaps) as chips. **Flat list** is the same data without grouping. Both share filters and sorting; clicking an engineer opens the side panel. Guests see the simple section table (approval counts and skill averages only). The History tab of the panel also shows L&D plan and actual per skill and year.
+
 ### 3.5 Tables: filters and export
 Every table header has an Excel-style filter (tick several values, search, Select all) like the Release plan page of Redmine-HTML. Totals and heatmap section rows stay visible. **Copy** and **CSV** export only the visible rows; **PDF / Print** uses the browser's print.
 

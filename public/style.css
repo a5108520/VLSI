@@ -319,3 +319,8 @@ button.tab { font-family:inherit; }
 .mb .btn.pri { background:#2563eb; border-color:#2563eb; color:#fff; } .mb .btn.danger { background:#e11d48; border-color:#e11d48; color:#fff; }
 .mb .btn:disabled { opacity:.6; cursor:wait; }
 td.ce { cursor:pointer; } td.ce:hover { box-shadow:inset 0 0 0 2px #2563eb; }
+/* ---- section list: count chips on section rows; L&D in history ---- */
+.chipn.gr { background:#e8ecf3; color:#475569; } .chipn.rd { background:#fbd4d0; color:#9f1239; }
+.tblw tr.sec td .chipn { margin-right:4px; }
+.hist-ld { display:flex; gap:10px; align-items:baseline; font-size:.82rem; padding:3px 0; border-top:1px solid #f1f5f9; }
+.hist-ld > div { flex:1; } .hist-ld span:not(.yc) { color:#64748b; font-weight:700; font-size:.7rem; text-transform:uppercase; margin-right:4px; }

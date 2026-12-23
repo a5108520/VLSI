@@ -375,10 +375,11 @@ function history(code, year, me) {
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
   const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));
   const skills = all('SELECT k.code, COALESCE(cs.name,k.name) name FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? ORDER BY k.sort_order', year, year);
+  const LDH = {}; all('SELECT a.year y, k.code c, a.ld_plan lp, a.ld_actual la FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=?', e.id).forEach(r => { if ((r.lp && r.lp.trim()) || (r.la && r.la.trim())) LDH[r.c + '|' + r.y] = { plan: r.lp || '', actual: r.la || '' }; });
   const rows = skills.map(k => {
     const v = years.map(y => F[y][k.code] ?? null);
     const nz = v.filter(x => x != null);
-    return { code: k.code, name: k.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null };
+    return { code: k.code, name: k.name, values: v, ld: years.map(y => LDH[k.code + '|' + y] || null), change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null };
   });
   const SBH = subsBySkill(year);
   const SFH = Object.fromEntries(years.map(y => [y, subFinalsOf(y).get(e.id) || {}]));
