@@ -154,9 +154,18 @@ function approvedTrend(rows, year) {
   const cnt = t => ds.filter(d => d === null || Math.min(day(d), endT) <= t).length;
   let start = Math.max(dated.length ? Math.min(day(dated[0]), endT) : endT, endT - 29 * DAY);
   start = Math.min(start, endT - DAY);
-  const spark = []; for (let t = start; t <= endT; t += DAY) spark.push({ d: iso(t), n: cnt(t) });
+  const spark = [];
+  const tot = rows.length, rowIds = new Set(rows.map(r => r.id));
+  const pr = all('SELECT employee_id id, status, updated_at FROM assessment_status WHERE year=?', year - 1).filter(x => rowIds.has(x.id));
+  const prevTot = pr.length;
+  const prevAp = pr.filter(x => x.status === 'Approved').map(x => (/^\d{4}-\d{2}-\d{2}/.test(x.updated_at || '') ? String(x.updated_at).slice(0, 10) : null));
+  const lastYear = t => { const q = new Date(t); return Date.UTC(q.getUTCFullYear() - 1, q.getUTCMonth(), q.getUTCDate()); };
+  const cntP = t => prevAp.filter(d => d === null || day(d) <= lastYear(t)).length;
+  for (let t = start; t <= endT; t += DAY) spark.push({ d: iso(t), n: cnt(t), pct: tot ? Math.round(cnt(t) / tot * 1000) / 10 : 0, pp: prevTot ? Math.round(cntP(t) / prevTot * 1000) / 10 : null });
+  const ptsYoY = prevTot && tot ? Math.round((cnt(endT) / tot - cntP(endT) / prevTot) * 1000) / 10 : null;
+  const prevYear = prevTot ? year - 1 : null;
   const total = rows.length;
-  return { spark, ptsWeek: total ? Math.round((cnt(endT) - cnt(endT - 7 * DAY)) / total * 1000) / 10 : null };
+  return { spark, ptsYoY, prevYear, ptsWeek: total ? Math.round((cnt(endT) - cnt(endT - 7 * DAY)) / total * 1000) / 10 : null };
 }
 function home(year, me) {
   const rows = loadRows(year, me);

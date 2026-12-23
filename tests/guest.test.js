@@ -33,5 +33,6 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/meta', 'other.person@renesas.com'); check('other unlisted renesas email is still rejected', r.s === 401, r);
   r = await get('/api/version'); check('version endpoint needs no sign-in and returns a string', r.s === 200 && typeof r.j.v === 'string' && r.j.v.length > 0, r);
   r = await get('/api/home', 'head.dept@example.com'); check('home has the approved sparkline and +pts vs 7 days', r.s === 200 && Array.isArray(r.j.spark) && r.j.spark.length >= 2 && r.j.spark[r.j.spark.length - 1].n === r.j.kpi.approved && typeof r.j.ptsWeek === 'number' && r.j.ptsWeek > 0, r.j && { spark: r.j.spark, ptsWeek: r.j.ptsWeek });
+  r = await get('/api/home', 'head.dept@example.com'); check('home compares with last year: +pts vs same day and a dashed previous-year series', r.s === 200 && r.j.prevYear === 2025 && typeof r.j.ptsYoY === 'number' && r.j.spark.every(x => typeof x.pp === 'number' && typeof x.pct === 'number'), r.j && { prevYear: r.j.prevYear, ptsYoY: r.j.ptsYoY, last: r.j.spark && r.j.spark[r.j.spark.length - 1] });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

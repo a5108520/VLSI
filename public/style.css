@@ -274,3 +274,4 @@ td.wrap { min-width:160px; max-width:260px; font-size:.76rem; }
 .hero .pts.up { color:#86efac; } .hero .pts.down { color:#fda4af; }
 .hero .spark { display:block; margin-top:2px; }
 .herot-s { font-size:.72rem; color:rgba(255,255,255,.6); margin-top:2px; }
+.hero .pts2 { display:inline-block; margin-left:10px; font-size:.78rem; color:rgba(255,255,255,.7); }
