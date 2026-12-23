@@ -97,4 +97,9 @@ td select { padding:3px 6px; border-radius:6px; border:1px solid var(--s300); fo
 td input.w { width:100%; min-width:160px; } td input.n { width:84px; }
 td input[type=color] { width:44px; height:28px; border:1px solid var(--s300); border-radius:6px; padding:0; }
 .okc { color:var(--green); font-weight:700; } #wTot { font-weight:700; margin-left:12px; }
-a.kpi { display:block; } a.kpi:hover { box-shadow:0 4px 14px rgba(15,23,42,.15); }
+a.kpi { display:block; } a.kpi:hover { box-shadow:0 4px 14px rgba(15,23,42,.15); }th.subh { background:#2563eb; font-size:.66rem; }
+td.sbc { border-left:1px solid #bfdbfe; border-right:1px solid #bfdbfe; }
+.cx { cursor:pointer; color:#bfdbfe; padding:0 2px; }
+.brow.subb { font-size:.8rem; margin:4px 0; } .brow.subb .t i { background:#7c9cf5; }
+tr.secrow td.l { font-style:italic; }
+small.nv { font-weight:400; color:var(--s500); }

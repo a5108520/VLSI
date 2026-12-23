@@ -22,37 +22,52 @@ async function pageForm(code) {
   const f = await api('/api/form/' + encodeURIComponent(code)), e = f.engineer;
   const key = { self: ['self', 'selfNote'], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
   const stageName = { self: 'Self-evaluation', review: 'Review', final: 'Final judgement' }[f.stage] || 'Locked';
-  const lvCell = (k, col) => (f.canEdit && key[0] === col ? '<td>' + lvSel(k.code, k[col]) + '</td>' : cell(k[col]));
+  const optList = (v, blank) => '<option value="">' + (blank || '-') + '</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + n + '</option>').join('');
+  const sel = (attrs, v, blank) => '<select ' + attrs + '>' + optList(v, blank) + '</select>';
+  const canReq = f.cycleState === 'Open' && e.status === 'Approved';
+  const rq = (field, old) => (canReq ? '<td><button class="btn" data-rq="' + esc(field) + '" data-old="' + (old == null ? '' : old) + '">Request edit</button></td>' : '');
   const noteCell = k => {
-    if (f.canEdit) return '<td class="wrap"><textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000">' + esc(k[key[1]]) + '</textarea></td>';
+    if (f.canEdit) return '<td class="wrap"><textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000" placeholder="' + (key[0] === 'final' ? 'Comment (required if you override the calculated level)' : 'Evidence note') + '">' + esc(k[key[1]]) + '</textarea></td>';
     const t = [['Self', k.selfNote], ['Reviewer', k.reviewerNote], ['Final', k.finalNote]].filter(x => x[1]).map(x => esc(x[0]) + ': ' + esc(x[1])).join('<br>');
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
-  const canReq = f.cycleState === 'Open' && e.status === 'Approved';
+  let body = '';
+  f.skills.forEach(k => {
+    const has = k.subs.length > 0;
+    const lc = col => {
+      if (!f.canEdit || key[0] !== col) return cell(k[col]);
+      if (has) return col === 'final' ? '<td>' + sel('data-ov="' + esc(k.code) + '" title="Leave on calculated unless you override it with a comment"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
+      return '<td>' + sel('data-k="' + esc(k.code) + '"', k[col]) + '</td>';
+    };
+    body += '<tr class="' + (has ? 'sec' : '') + '"><td class="l">' + esc(k.name) + (has ? ' <small class="nv">calculated from sub-skills</small>' : '') + (k.override ? ' <span class="badge" style="background:#f59e0b">override</span>' : '') + '</td>' +
+      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
+    k.subs.forEach(b => {
+      const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
+    });
+  });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2>' +
-    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '. Levels 1-5, 5 = highest.</p>' +
+    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '. Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.</p>' +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
-    (f.canEdit ? b('bSave', 'Save draft') : '') +
-    (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
-    (f.canApprove ? b('bApprove', 'Approve final level') : '') +
-    (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' +
-    f.skills.map(k => '<tr><td class="l">' + esc(k.name) + '</td>' + lvCell(k, 'self') + lvCell(k, 'reviewer') + lvCell(k, 'final') + noteCell(k) +
-      (canReq ? '<td><button class="btn" data-rq="' + esc(k.code) + '" data-old="' + (k.final == null ? '' : k.final) + '">Request edit</button></td>' : '') + '</tr>').join('') + '</tbody></table></div>' +
+    (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
+    (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend();
 
   const collect = () => {
     const o = {};
-    document.querySelectorAll('#view select[data-k]').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
+    document.querySelectorAll('#view select[data-sub]').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].subs = o[c].subs || {}; o[c].subs[s.dataset.sub] = s.value === '' ? null : Number(s.value); });
+    document.querySelectorAll('#view select[data-k]:not([data-sub])').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
+    document.querySelectorAll('#view select[data-ov]').forEach(s => { const c = s.dataset.ov; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view textarea[data-n]').forEach(t => { const c = t.dataset.n; o[c] = o[c] || {}; o[c].note = t.value; });
     return o;
   };
-  const act = async (path, body, msg) => {
-    try { await post('/api/form/' + encodeURIComponent(code) + path, body); await pageForm(code); note(msg, true); }
+  const act = async (path, body2, msg) => {
+    try { await post('/api/form/' + encodeURIComponent(code) + path, body2); await pageForm(code); note(msg, true); }
     catch (err) { note(err.message, false); }
   };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
@@ -60,11 +75,11 @@ async function pageForm(code) {
   if ($('#bApprove')) $('#bApprove').onclick = () => { if (confirm('Approve the final levels for ' + e.name + '? The record will be locked.')) act('/approve', {}, 'Approved'); };
   if ($('#bReject')) $('#bReject').onclick = () => { const c = prompt('Comment for sending back (required):'); if (c != null) act('/reject', { comment: c }, 'Sent back one step'); };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
-    const c = el.dataset.rq;
-    const nv = prompt('New final level for ' + c + ' (now ' + (el.dataset.old || '-') + '), 1-5:'); if (nv == null) return;
+    const field = el.dataset.rq;
+    const nv = prompt('New final level (now ' + (el.dataset.old || '-') + '), 1-5:'); if (nv == null) return;
     const reason = prompt('Reason (required):'); if (reason == null) return;
     const ev = prompt('Evidence (optional):') || '';
-    try { await post('/api/change-requests', { code: e.code, field: 'final_level:' + c, newValue: Number(nv), reason, evidence: ev }); note('Change request sent to the approver', true); }
+    try { await post('/api/change-requests', { code: e.code, field, newValue: Number(nv), reason, evidence: ev }); note('Change request sent to the approver', true); }
     catch (err) { note(err.message, false); }
   }));
 }
