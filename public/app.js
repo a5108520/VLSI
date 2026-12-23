@@ -1,0 +1,254 @@
+'use strict';
+// Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '' } };
+let M = null;
+const LC = { 1: '#eb5757', 2: '#f2994a', 3: '#f2c94c', 4: '#56b36b', 5: '#1a7f37' };
+const STAT = { Draft: 'Draft', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
+const SCOL = { Draft: '#94a3b8', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
+const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+
+const fmt = v => (v == null ? '-' : (Math.round(v * 10) / 10).toFixed(1));
+const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(v))));
+const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + v + '</td>');
+const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
+const pill = s => '<span class="badge" style="background:' + SCOL[s] + '">' + STAT[s] + '</span>';
+const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
+const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
+
+async function api(p) {
+  const u = new URL(p, location.origin);
+  if (S.year) u.searchParams.set('year', S.year);
+  if (S.as) u.searchParams.set('as', S.as);
+  const r = await fetch(u);
+  if (!r.ok) { let m = r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+  return r.json();
+}
+
+// ---------- tooltip ----------
+document.addEventListener('mousemove', e => {
+  const t = $('#tip'), el = e.target.closest && e.target.closest('[data-tip]');
+  if (!el) { t.style.display = 'none'; return; }
+  const parts = el.getAttribute('data-tip').split('|');
+  t.innerHTML = '<b>' + esc(parts[0]) + '</b>' + parts.slice(1).map(esc).join('<br>');
+  t.style.display = 'block';
+  t.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px';
+  t.style.top = (e.clientY + 14) + 'px';
+});
+
+// ---------- charts ----------
+function donut(parts, center, sub) {
+  const R = 40, C = 2 * Math.PI * R, tot = parts.reduce((a, p) => a + p.v, 0) || 1;
+  let off = 0;
+  const arcs = parts.filter(p => p.v > 0).map(p => {
+    const len = C * p.v / tot;
+    const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="16" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
+    off += len; return s;
+  }).join('');
+  return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
+}
+function lineChart(pts, target) {
+  const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
+  const x = i => pl + (n < 2 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
+  const y = v => pt + (5 - v) * (H - pt - pb) / 4;
+  let g = '';
+  for (let l = 1; l <= 5; l++) g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#64748b">' + l + '</text>';
+  g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#d97706" stroke-dasharray="5 4"/><text x="' + (W - pr) + '" y="' + (y(target) - 4) + '" text-anchor="end" font-size="10" fill="#d97706">target ' + target + '</text>';
+  const ok = pts.map((p, i) => ({ p, i })).filter(o => o.p.avg != null);
+  const path = ok.map((o, k) => (k ? 'L' : 'M') + x(o.i) + ' ' + y(o.p.avg)).join(' ');
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="190">' + g + '<path d="' + path + '" fill="none" stroke="#2563eb" stroke-width="2.5"/>';
+  pts.forEach((p, i) => {
+    s += '<text x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#64748b">' + p.year + '</text>';
+    if (p.avg != null) s += '<circle cx="' + x(i) + '" cy="' + y(p.avg) + '" r="5" fill="#2563eb" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/><text x="' + x(i) + '" y="' + (y(p.avg) - 10) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">' + fmt(p.avg) + '</text>';
+  });
+  return s + '</svg>';
+}
+const statusLegend = () => '<div class="legend">' + ORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
+const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return '<span><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>'; }).join('') + '</div>';
+
+// ---------- export ----------
+const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="print">PDF / Print</button>';
+function tableRows() {
+  const t = $('#view .tblw table'); if (!t) return [];
+  return [...t.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.innerText.replace(/\s+/g, ' ').trim()));
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-exp]');
+  if (b) {
+    const rows = tableRows(), k = b.dataset.exp;
+    if (k === 'print') return window.print();
+    if (k === 'copy') { await navigator.clipboard.writeText(rows.map(r => r.join('\t')).join('\n')); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); return; }
+    const csv = rows.map(r => r.map(v => '"' + v.replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    a.download = 'skill_' + S.year + '.csv'; a.click(); return;
+  }
+  const g = e.target.closest('[data-go]');
+  if (g && !e.target.closest('[data-tog]')) location.hash = g.dataset.go;
+});
+
+// ---------- pages ----------
+async function pageHome() {
+  const h = await api('/api/home'), k = h.kpi, v = $('#view');
+  const kp = (l, big, sub, cls) => '<div class="kpi ' + (cls || '') + '"><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div>';
+  const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
+  const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
+  const parts = ORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
+  const lm = Math.max(1, ...h.levelDist.map(d => d.engineers));
+  v.innerHTML =
+    '<h2 class="pg">Skill health at a glance</h2><p class="lead">Final levels count only for approved engineers. Cycle ' + h.year + '. Placeholder example data.</p>' +
+    '<div class="kpis">' +
+    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections') +
+    kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok') +
+    kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted') +
+    kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed') +
+    kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok') +
+    kp('Overdue', k.overdue, k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok') + '</div>' +
+    '<div class="grid">' +
+    '<div class="card"><h3>Average final level by year <span>approved only</span></h3>' + lineChart(h.trend, k.target) + '</div>' +
+    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
+    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
+    '<div class="card"><h3>Final level by skill <span>dept. avg / 5, | = target</span></h3>' +
+    h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>').join('') + '</div>' +
+    '<div class="card"><h3>Engineers by status <span>per section (n)</span></h3>' +
+    h.sections.map(s => '<div class="srow" data-go="#heatmap/' + esc(s.section) + '" style="cursor:pointer"><span>Section ' + esc(s.section) + ' (' + s.total + ')</span><div class="stack">' +
+      ORDER.map(o => s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '').join('') +
+      '</div><span class="v">' + fmt(s.avg) + '</span></div>').join('') + statusLegend() + '</div>' +
+    '<div class="card"><h3>Approved engineers by final level <span>rounded avg</span></h3><div class="cols">' +
+    h.levelDist.map(d => '<div><b>' + d.engineers + '</b><i style="height:' + d.engineers / lm * 120 + 'px;background:' + LC[d.level] + '" data-tip="' + esc('Level ' + d.level + '|' + d.engineers + ' engineers') + '"></i><span>L' + d.level + '</span></div>').join('') + '</div></div></div>';
+}
+
+function tabs(cur) {
+  const t = (id, l) => '<a class="tab ' + (cur === id ? 'on' : '') + '" href="#sections/' + id + '">' + l + '</a>';
+  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + t('engineer', 'By engineer') + exportBar() + '</div>';
+}
+async function pageSections(tab) {
+  tab = tab || 'section';
+  if (tab === 'skill') return pageBySkill();
+  if (tab === 'engineer') return pageByEngineer();
+  const d = await api('/api/sections');
+  const row = (r, tot) => {
+    const p = Math.round(r.progress * 100);
+    return '<tr class="' + (tot ? 'tot' : 'go') + '"' + (tot ? '' : ' data-go="#heatmap/' + esc(r.section) + '"') + '><td class="l">' + (tot ? 'ALL SECTIONS' : 'Section ' + esc(r.section)) + '</td><td class="l">' + (tot ? '' : esc(r.manager)) + '</td>' +
+      '<td><div class="pb"><i style="width:' + p + '%"></i></div><div class="pbl"><span class="pct ' + pctCls(p) + '">' + p + '%</span></div></td><td>' + r.total + '</td><td>' + r.approved + '</td><td>' + r.inReview + '</td><td>' + r.draft + '</td>' +
+      '<td class="' + (r.overdue ? 'bad' : '') + '">' + r.overdue + '</td><td class="' + (r.gaps ? 'gapc' : '') + '">' + r.gaps + '</td><td>' + r.toReviewNew + ' new / ' + r.toReviewUpdated + ' updated</td>' + acell(r.avg) + '<td>' + r.target + '</td></tr>';
+  };
+  $('#view').innerHTML = '<h2 class="pg">Progress by section</h2><p class="lead">Click a section row to open it in the heatmap. Progress = approved / total engineers.</p>' + tabs('section') +
+    '<div class="tblw"><table><thead><tr><th class="l">Section</th><th class="l">Manager</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th><th>Avg final</th><th>Target</th></tr></thead><tbody>' +
+    row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>';
+}
+
+async function pageBySkill() {
+  const d = await api('/api/skills');
+  const r = (x, sub, code) => {
+    const open = S.skExp.has(code), n = x.n || 0;
+    const mix = n ? '<div class="mix">' + x.mix.map((c, i) => c ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Level ' + (i + 1) + '|' + c + ' engineers') + '"></i>' : '').join('') + '</div>' : '-';
+    return '<tr class="' + (sub ? 'sub' : 'sec') + '"' + (sub ? '' : ' data-sk="' + esc(code) + '" style="cursor:pointer"') + '><td class="l">' + (sub ? 'Section ' + esc(x.section) : '<span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>' + esc(x.name)) + '</td>' +
+      '<td><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div><div class="pbl">' + fmt(x.avg) + ' / 5 (' + n + ' eng.)</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
+  };
+  let body = '';
+  d.skills.forEach(k => { body += r(k, false, k.code); if (S.skExp.has(k.code)) k.sections.forEach(s => (body += r(s, true, k.code))); });
+  $('#view').innerHTML = '<h2 class="pg">Progress by skill</h2><p class="lead">Click a skill to expand its sections. Change compares with ' + (d.year - 1) + ' for the same engineers. Approved engineers only.</p>' + tabs('skill') +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / section</th><th>Avg level / 5</th><th>Level mix (1-5)</th><th>&Delta; vs prev. year</th><th>vs target</th><th>Eng. &le; 2</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+  document.querySelectorAll('[data-sk]').forEach(el => el.addEventListener('click', () => { const c = el.dataset.sk; S.skExp.has(c) ? S.skExp.delete(c) : S.skExp.add(c); pageBySkill(); }));
+}
+
+async function pageByEngineer() {
+  const d = await api('/api/engineers');
+  const f = S.flt, sk = d.skills;
+  let rows = d.engineers.filter(e =>
+    (f.section === 'All' || e.section === f.section) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
+    (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte))));
+  const val = e => (S.sort.k === 'avg' ? e.avg : S.sort.k === 'name' ? e.code : e.levels[S.sort.k]);
+  rows = rows.slice().sort((a, b) => { const x = val(a), y = val(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * S.sort.dir; });
+  const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
+  const th = (k, l) => '<th data-sort="' + k + '">' + l + (S.sort.k === k ? (S.sort.dir > 0 ? ' &uarr;' : ' &darr;') : '') + '</th>';
+  $('#view').innerHTML = '<h2 class="pg">Progress by engineer</h2><p class="lead">Click a column to sort, a row to open the engineer. Skill cells at or below the filter level are shown for follow-up. Showing ' + rows.length + ' of ' + d.engineers.length + '.</p>' + tabs('engineer') +
+    '<div class="flt"><label>Section ' + opt('fSec', M.sections, f.section) + '</label><label>Manager ' + opt('fMgr', M.managers, f.manager) + '</label><label>Status ' + '<select id="fSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
+    '<label>Skill level &le; <input id="fLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="fExp" value="' + esc(f.expMin) + '"></label></div>' +
+    '<div class="tblw"><table><thead><tr>' + th('name', 'Engineer') + '<th class="l">Sec.</th>' + th('avg', 'Avg level') + '<th>Status</th>' + sk.map(c => th(c, c)).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
+    rows.map(e => '<tr class="go" data-go="#engineer/' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+      sk.map(c => { const v = e.levels[c]; return v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '" ' + (f.lte !== '' && v <= Number(f.lte) ? 'style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>'; }).join('') +
+      '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></div>' + levelLegend();
+  const bind = (id, key) => $(id).addEventListener('change', ev => { f[key] = ev.target.value.trim(); pageByEngineer(); });
+  bind('#fSec', 'section'); bind('#fMgr', 'manager'); bind('#fSt', 'status'); bind('#fLte', 'lte'); bind('#fExp', 'expMin');
+  document.querySelectorAll('th[data-sort]').forEach(el => el.addEventListener('click', () => { const k = el.dataset.sort; S.sort = { k, dir: S.sort.k === k ? -S.sort.dir : 1 }; pageByEngineer(); }));
+}
+
+async function pageHeatmap(focus) {
+  const d = await api('/api/heatmap'), sk = d.skills;
+  if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
+  const draw = () => {
+    let body = '';
+    d.sections.forEach(s => {
+      const open = S.exp.has(s.section);
+      body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td></td><td></td>' + acell(s.avg) + '<td>' + s.approved + ' / ' + s.total + '</td>' + sk.map(c => acell(s.skills[c])).join('') + '<td></td><td></td></tr>';
+      if (open) s.engineers.forEach(e => {
+        body += '<tr class="go sub" data-go="#engineer/' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+          sk.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
+      });
+    });
+    const dp = d.department;
+    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td></td><td></td>' + acell(dp.avg) + '<td>' + dp.approved + ' / ' + dp.total + '</td>' + sk.map(c => acell(dp.skills[c])).join('') + '<td></td><td></td></tr>';
+    $('#view').innerHTML = '<h2 class="pg">Skill heatmap</h2><p class="lead">Section rows are averages of approved engineers. "-" = not approved. Click a section to expand, an engineer to open the detail.</p>' +
+      '<div class="tabs"><button class="btn" id="exAll">Expand all</button><button class="btn" id="coAll">Collapse all</button>' + exportBar() + '</div>' +
+      '<div class="tblw"><table><thead><tr><th class="l">Name</th><th>Sec.</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + sk.map(c => '<th>' + c + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+    document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
+    $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); };
+    $('#coAll').onclick = () => { S.exp.clear(); draw(); };
+  };
+  draw();
+}
+
+async function pageEngineer(code) {
+  const d = await api('/api/engineer/' + encodeURIComponent(code)), e = d.engineer;
+  $('#view').innerHTML = '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#heatmap/' + esc(e.section) + '">Section ' + esc(e.section) + '</a> &rsaquo; ' + esc(e.name) + ' &middot; ' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' years experience</div>' +
+    '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2><p class="lead">Avg final ' + fmt(d.avg) + ' &middot; self and reviewer levels are shown here only; the official level is Final (approved).</p>' +
+    '<div class="tabs"><a class="tab" href="#heatmap/' + esc(e.section) + '">&larr; Back to heatmap</a><a class="tab" href="#history/' + esc(e.code) + '">Engineer history &rsaquo;</a>' + exportBar() + '</div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th>Gap</th><th>Target</th><th>Final by year (' + d.years[0] + '-' + d.years[d.years.length - 1] + ')</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
+    d.skills.map(s => '<tr><td class="l">' + esc(s.name) + '</td>' + cell(s.self) + cell(s.reviewer) + cell(s.final) + '<td class="' + (s.gap && Math.abs(s.gap) >= 1 ? 'gapc' : '') + '">' + (s.gap == null ? '-' : (s.gap > 0 ? '+' : '') + s.gap) + '</td><td>' + (s.target == null ? '-' : s.target) + '</td><td>' +
+      s.byYear.map((v, i) => '<span class="yc ' + lvCls(v) + '" data-tip="' + d.years[i] + '|' + (v == null ? 'not approved' : 'Final ' + v) + '">' + (v == null ? '-' : v) + '</span>').join('') + '</td><td class="wrap">' + esc(s.ldPlan || '-') + '</td><td class="wrap">' + esc(s.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></div>' + levelLegend();
+}
+
+async function pageHistory(code) {
+  const d = await api('/api/history/' + encodeURIComponent(code)), e = d.engineer;
+  $('#view').innerHTML = '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#heatmap/' + esc(e.section) + '">Section ' + esc(e.section) + '</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Final by year</div>' +
+    '<h2 class="pg">Engineer history - ' + esc(e.name) + '</h2><p class="lead">Approved final levels for all years up to ' + S.year + '. Scroll sideways when there are more years.</p>' +
+    '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' + exportBar() + '</div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill</th>' + d.years.map(y => '<th>' + y + '</th>').join('') + '<th>&Delta; last</th></tr></thead><tbody>' +
+    d.skills.map(s => '<tr><td class="l">' + esc(s.name) + '</td>' + s.values.map(cell).join('') + '<td>' + delta(s.change) + '</td></tr>').join('') +
+    '<tr class="tot"><td class="l">AVG</td>' + d.avg.map(acell).join('') + '<td>' + delta(d.avgChange) + '</td></tr></tbody></table></div>' + levelLegend();
+}
+
+// ---------- shell ----------
+async function route() {
+  const [p, a] = (location.hash.slice(1) || 'home').split('/');
+  document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' ? 'heatmap' : p)));
+  $('#banner').hidden = true;
+  try {
+    if (p === 'home') await pageHome();
+    else if (p === 'sections') await pageSections(a);
+    else if (p === 'heatmap') await pageHeatmap(a);
+    else if (p === 'engineer') await pageEngineer(a);
+    else if (p === 'history') await pageHistory(a);
+    else location.hash = '#home';
+  } catch (err) {
+    $('#banner').textContent = 'Cannot show this page: ' + err.message; $('#banner').hidden = false;
+    $('#view').innerHTML = '';
+  }
+}
+async function loadMeta() {
+  M = await api('/api/meta');
+  const ys = M.years.filter(y => y.state !== 'Planned');
+  if (!S.year || !ys.some(y => y.year === S.year)) { const o = ys.filter(y => y.state === 'Open'); S.year = (o.length ? o[o.length - 1] : ys[ys.length - 1]).year; }
+  $('#selYear').innerHTML = ys.map(y => '<option value="' + y.year + '"' + (y.year === S.year ? ' selected' : '') + '>' + y.year + (y.state === 'Open' ? ' (open)' : '') + '</option>').join('');
+  $('#selUser').innerHTML = M.users.map(u => '<option value="' + esc(u.email) + '"' + (u.email === M.me.email ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.role) + ')</option>').join('');
+  $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  $('#welcome').textContent = 'Welcome, ' + M.me.name;
+  $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Login is a stub until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
+}
+$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); route(); });
+$('#selUser').addEventListener('change', async e => { S.as = e.target.value; localStorage.setItem('sd_as', S.as); S.exp.clear(); await loadMeta(); route(); });
+window.addEventListener('hashchange', route);
+loadMeta().then(route).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; });

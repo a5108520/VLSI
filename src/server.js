@@ -1,0 +1,330 @@
+'use strict';
+// Skill dashboard API (read-only, phase 1). Node built-ins only.
+// Auth is a STUB: user comes from ?as=<email> (default dept head). Replace with SSO later.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { open } = require('./db.js');
+
+const db = open();
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
+const PUB = path.join(__dirname, '..', 'public');
+const NOW = process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date();
+const DUE_SOON_DAYS = 7;
+
+const all = (sql, ...p) => db.prepare(sql).all(...p);
+const one = (sql, ...p) => db.prepare(sql).get(...p);
+const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
+const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+
+// ---------- identity and visibility ----------
+function getMe(url) {
+  const email = (url.searchParams.get('as') || 'head.dept@example.com').toLowerCase();
+  return one('SELECT * FROM employee WHERE lower(email)=?', email) || one("SELECT * FROM employee WHERE role='DeptHead'");
+}
+function visible(me, e) {
+  switch (me.role) {
+    case 'Engineer': return e.id === me.id;
+    case 'Reviewer': return e.reviewer_id === me.id;
+    case 'Approver': return e.section === me.section;
+    default: return true; // DeptHead, Admin
+  }
+}
+
+// ---------- data helpers ----------
+const cycleOf = year => one('SELECT * FROM cycle WHERE year=?', year);
+function stageDue(cy, status) {
+  if (!cy) return null;
+  if (status === 'Draft') return cy.self_due;
+  if (status === 'SelfEvaluated') return cy.review_due;
+  if (status === 'Reviewed' || status === 'FinalJudged') return cy.final_due;
+  return null;
+}
+function dueInfo(cy, status) {
+  const d = stageDue(cy, status);
+  if (!d || !cy || cy.state !== 'Open') return { overdue: false, dueSoon: false };
+  const t = new Date(d + 'T23:59:59');
+  const days = (t - NOW) / 86400000;
+  return { overdue: t < NOW, dueSoon: days >= 0 && days <= DUE_SOON_DAYS };
+}
+// Final levels exist officially only for Approved engineers.
+function finalsOf(year) {
+  const m = new Map();
+  const rows = all(`SELECT a.employee_id id, k.code code, a.final_level lv
+    FROM assessment a JOIN skill k ON k.id=a.skill_id
+    JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+    WHERE a.year=? AND s.status='Approved' AND a.final_level IS NOT NULL`, year);
+  for (const r of rows) { if (!m.has(r.id)) m.set(r.id, {}); m.get(r.id)[r.code] = r.lv; }
+  return m;
+}
+const engAvg = f => (f ? mean(Object.values(f)) : null);
+
+function targetOf(year, scope, code) {
+  const r = one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, scope, code)
+        || one("SELECT value FROM target WHERE year=? AND scope='Department' AND skill_code=?", year, code);
+  return r ? r.value : 3.5;
+}
+function skillsOf(year) {
+  return all('SELECT id,code,name,weight FROM skill WHERE active_from<=? AND retired=0 ORDER BY sort_order', year);
+}
+
+// Visible engineers for a year, enriched
+function loadRows(year, me) {
+  const cy = cycleOf(year);
+  const emps = all(`SELECT e.*, s.status, s.opened, s.updated_after_review
+    FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
+    WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year).filter(e => visible(me, e));
+  const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
+  const A = new Map();
+  for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
+  const F = finalsOf(year);
+  return emps.map(e => {
+    const approved = e.status === 'Approved';
+    const finals = approved ? (F.get(e.id) || {}) : {};
+    const lv = A.get(e.id) || {};
+    const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
+    return { ...e, approved, finals, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status) };
+  });
+}
+
+// ---------- endpoint builders ----------
+function meta(me) {
+  const users = all(`SELECT email, name, role, section FROM employee
+    WHERE role<>'Engineer' OR code IN ('A01','B01','C01') ORDER BY CASE role WHEN 'DeptHead' THEN 0 WHEN 'Admin' THEN 1 WHEN 'Approver' THEN 2 WHEN 'Reviewer' THEN 3 ELSE 4 END, section`);
+  return {
+    me: { email: me.email, name: me.name, role: me.role, section: me.section },
+    years: all('SELECT year,state FROM cycle ORDER BY year'),
+    skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired=0 ORDER BY sort_order'),
+    scale: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'),
+    sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
+    managers: all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
+    users, now: NOW.toISOString(),
+  };
+}
+
+function statusCounts(rows) {
+  const c = Object.fromEntries(STATUSES.map(s => [s, 0]));
+  rows.forEach(r => c[r.status]++);
+  return c;
+}
+
+function home(year, me) {
+  const rows = loadRows(year, me);
+  const F = finalsOf(year), P = finalsOf(year - 1);
+  const ids = new Set(rows.map(r => r.id));
+  const approved = rows.filter(r => r.approved);
+  const avgFinal = mean(approved.map(r => r.avg));
+  const both = approved.filter(r => P.has(r.id));
+  const delta = both.length ? mean(both.map(r => r.avg)) - mean(both.map(r => engAvg(P.get(r.id)))) : null;
+  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
+  const trend = years.map(y => {
+    const f = finalsOf(y);
+    const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
+    return { year: y, avg: r1(mean(a)), n: a.length };
+  });
+  const skills = skillsOf(year).map(k => {
+    const v = approved.map(r => r.finals[k.code]).filter(x => x != null);
+    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, 'Department', k.code) };
+  });
+  const sections = [...new Set(rows.map(r => r.section))].map(sec => {
+    const rs = rows.filter(r => r.section === sec);
+    const ap = rs.filter(r => r.approved);
+    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sec, 'AVG') };
+  });
+  return {
+    year,
+    kpi: {
+      engineers: rows.length, sections: sections.length,
+      avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, 'Department', 'AVG'),
+      selfDone: rows.filter(r => r.status !== 'Draft').length,
+      reviewDone: rows.filter(r => STATUSES.indexOf(r.status) >= 2).length,
+      approved: approved.length,
+      overdue: rows.filter(r => r.overdue).length,
+      dueSoon: rows.filter(r => r.dueSoon).length,
+    },
+    statusCounts: statusCounts(rows), trend, skills, sections,
+    levelDist: [1, 2, 3, 4, 5].map(l => ({ level: l, engineers: approved.filter(r => Math.round(r.avg) === l).length })),
+  };
+}
+
+function sectionTable(year, me) {
+  const rows = loadRows(year, me);
+  const mk = (label, rs, scope) => {
+    const ap = rs.filter(r => r.approved);
+    return {
+      section: label, manager: rs[0] ? rs[0].manager_email : null, total: rs.length, approved: ap.length,
+      progress: rs.length ? ap.length / rs.length : 0,
+      inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed', 'FinalJudged'].includes(r.status)).length,
+      draft: rs.filter(r => r.status === 'Draft').length,
+      overdue: rs.filter(r => r.overdue).length,
+      gaps: rs.filter(r => r.gap).length,
+      toReviewNew: rs.filter(r => r.status === 'SelfEvaluated' && !r.opened).length,
+      toReviewUpdated: rs.filter(r => r.updated_after_review).length,
+      avg: r1(mean(ap.map(r => r.avg))), target: targetOf(year, scope, 'AVG'),
+    };
+  };
+  const secs = [...new Set(rows.map(r => r.section))].sort();
+  return { year, total: mk('ALL', rows, 'Department'), sections: secs.map(s => mk(s, rows.filter(r => r.section === s), s)) };
+}
+
+function skillTable(year, me) {
+  const rows = loadRows(year, me).filter(r => r.approved);
+  const P = finalsOf(year - 1);
+  const stats = (rs, code, scope) => {
+    const cur = [], c2 = [], p2 = [], mix = [0, 0, 0, 0, 0];
+    for (const r of rs) {
+      const v = r.finals[code]; if (v == null) continue;
+      cur.push(v); mix[v - 1]++;
+      const p = (P.get(r.id) || {})[code];
+      if (p != null) { c2.push(v); p2.push(p); }
+    }
+    const avg = mean(cur), t = targetOf(year, scope, code);
+    return { avg: r1(avg), n: cur.length, delta: c2.length ? r1(mean(c2) - mean(p2)) : null,
+             vsTarget: avg == null ? null : r1(avg - t), target: t, mix, low: cur.filter(v => v <= 2).length };
+  };
+  const secs = [...new Set(rows.map(r => r.section))].sort();
+  return {
+    year,
+    skills: skillsOf(year).map(k => ({
+      code: k.code, name: k.name, ...stats(rows, k.code, 'Department'),
+      sections: secs.map(s => ({ section: s, ...stats(rows.filter(r => r.section === s), k.code, s) })),
+    })),
+  };
+}
+
+function engineerRow(year, r, codes) {
+  // L&D shown in lists: the skill with the largest gap to its target
+  let best = null;
+  for (const c of codes) {
+    const a = r.ass[c]; if (!a || r.finals[c] == null || a.target_level == null) continue;
+    const d = a.target_level - r.finals[c];
+    if (!best || d > best.d) best = { d, a };
+  }
+  return {
+    code: r.code, name: r.name, email: r.email, section: r.section, manager: r.manager_email, exp: r.exp_years,
+    status: r.status, avg: r1(r.avg), levels: r.finals, gap: r.gap, overdue: r.overdue,
+    ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null,
+  };
+}
+function engineers(year, me, q) {
+  const codes = skillsOf(year).map(k => k.code);
+  let rows = loadRows(year, me);
+  if (q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
+  if (q.get('manager') && q.get('manager') !== 'All') rows = rows.filter(r => r.manager_email === q.get('manager'));
+  if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => r.status === q.get('status'));
+  if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
+  if (q.get('lte')) rows = rows.filter(r => Object.values(r.finals).some(v => v <= Number(q.get('lte'))));
+  return { year, skills: codes, engineers: rows.map(r => engineerRow(year, r, codes)) };
+}
+
+function heatmap(year, me) {
+  const codes = skillsOf(year).map(k => k.code);
+  const rows = loadRows(year, me);
+  const avgBy = rs => {
+    const ap = rs.filter(r => r.approved);
+    const sk = {}; codes.forEach(c => { sk[c] = r1(mean(ap.map(r => r.finals[c]).filter(x => x != null))); });
+    return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk };
+  };
+  const order = r => (r.approved ? 0 : 1) * 10 + (4 - STATUSES.indexOf(r.status)); // approved first, then by status
+  const secs = [...new Set(rows.map(r => r.section))].sort();
+  return {
+    year, skills: codes,
+    department: avgBy(rows),
+    sections: secs.map(s => {
+      const rs = rows.filter(r => r.section === s);
+      return { section: s, manager: rs[0] ? rs[0].manager_email : null, ...avgBy(rs),
+        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes)) };
+    }),
+  };
+}
+
+function engineerDetail(code, year, me) {
+  const e = one("SELECT e.*, s.status FROM employee e LEFT JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.code=? AND e.role='Engineer'", year, code);
+  if (!e || !visible(me, e)) return null;
+  const approved = e.status === 'Approved';
+  const skills = skillsOf(year);
+  const ass = all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year);
+  const A = Object.fromEntries(ass.map(a => [a.skill, a]));
+  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 5', year).map(r => r.year).reverse();
+  const byYear = {};
+  for (const y of years) byYear[y] = finalsOf(y).get(e.id) || {};
+  const rows = skills.map(k => {
+    const a = A[k.code] || {};
+    const fin = approved ? a.final_level ?? null : null;
+    return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: a.reviewer_level ?? null, final: fin,
+      gap: a.self_level != null && a.reviewer_level != null ? a.reviewer_level - a.self_level : null,
+      target: a.target_level ?? null, byYear: years.map(y => byYear[y][k.code] ?? null),
+      ldPlan: a.ld_plan ?? null, ldActual: a.ld_actual ?? null };
+  });
+  const fin = rows.map(r => r.final).filter(x => x != null);
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, manager: e.manager_email, exp: e.exp_years, status: e.status },
+    avg: r1(mean(fin)), skills: rows };
+}
+
+function history(code, year, me) {
+  const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", code);
+  if (!e || !visible(me, e)) return null;
+  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
+  const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));
+  const skills = all('SELECT code,name FROM skill WHERE retired=0 ORDER BY sort_order');
+  const rows = skills.map(k => {
+    const v = years.map(y => F[y][k.code] ?? null);
+    const nz = v.filter(x => x != null);
+    return { code: k.code, name: k.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null };
+  });
+  const avgs = years.map(y => r1(engAvg(Object.keys(F[y]).length ? F[y] : null)));
+  const na = avgs.filter(x => x != null);
+  return { engineer: { code: e.code, name: e.name, section: e.section }, years, skills: rows, avg: avgs,
+    avgChange: na.length > 1 ? r1(na[na.length - 1] - na[na.length - 2]) : null };
+}
+
+// ---------- HTTP ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const send = (res, code, body, type = 'application/json') => {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+};
+
+function api(url, res) {
+  const me = getMe(url);
+  const q = url.searchParams;
+  const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one('SELECT MAX(year) year FROM cycle');
+  const year = Number(q.get('year')) || latest.year;
+  const p = url.pathname;
+  let out;
+  if (p === '/api/meta') out = meta(me);
+  else if (p === '/api/home') out = home(year, me);
+  else if (p === '/api/sections') out = sectionTable(year, me);
+  else if (p === '/api/skills') out = skillTable(year, me);
+  else if (p === '/api/engineers') out = engineers(year, me, q);
+  else if (p === '/api/heatmap') out = heatmap(year, me);
+  else if (p.startsWith('/api/engineer/')) out = engineerDetail(decodeURIComponent(p.slice(14)), year, me);
+  else if (p.startsWith('/api/history/')) out = history(decodeURIComponent(p.slice(13)), year, me);
+  else return send(res, 404, { error: 'not found' });
+  if (out == null) return send(res, 404, { error: 'not found or not permitted' });
+  send(res, 200, out);
+}
+
+const server = http.createServer((req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (req.method !== 'GET') return send(res, 405, { error: 'read-only in phase 1' });
+    if (url.pathname.startsWith('/api/')) return api(url, res);
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === '/') rel = '/index.html';
+    const file = path.normalize(path.join(PUB, rel));
+    if (!file.startsWith(PUB)) return send(res, 403, 'forbidden', 'text/plain');
+    fs.readFile(file, (err, buf) => {
+      if (err) return send(res, 404, 'not found', 'text/plain');
+      send(res, 200, buf, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
+    });
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: String(e.message || e) });
+  }
+});
+
+server.listen(PORT, HOST, () => console.log(`Skill dashboard on http://${HOST}:${PORT}  (db: ${require('./db.js').DB_PATH})`));
