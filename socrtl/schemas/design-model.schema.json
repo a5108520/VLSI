@@ -1968,6 +1968,71 @@
       "title": "Process",
       "type": "object"
     },
+    "ProcessCaseItem": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StmtNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "label_expression_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Label Expression Ids",
+          "type": "array"
+        }
+      },
+      "title": "ProcessCaseItem",
+      "type": "object"
+    },
+    "ProcessEvent": {
+      "additionalProperties": false,
+      "description": "One entry of a process's event control: ``@(posedge clk or negedge rst_n)`` is two of these.",
+      "properties": {
+        "edge": {
+          "title": "Edge",
+          "type": "string"
+        },
+        "expression_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expression Id"
+        },
+        "iff_expression_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Iff Expression Id"
+        }
+      },
+      "required": [
+        "edge"
+      ],
+      "title": "ProcessEvent",
+      "type": "object"
+    },
     "ProcessKind": {
       "enum": [
         "always",
@@ -1980,6 +2045,72 @@
       ],
       "title": "ProcessKind",
       "type": "string"
+    },
+    "ProcessTree": {
+      "additionalProperties": false,
+      "description": "The control structure of one procedural block of one ELABORATED instance (conditions fold per instance, so\nthis is not per definition). ``process`` is the index RawAssignment.process / the assignment ids use.",
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StmtNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "events": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProcessEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "implicit_events": {
+          "default": false,
+          "title": "Implicit Events",
+          "type": "boolean"
+        },
+        "instance_id": {
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "process": {
+          "title": "Process",
+          "type": "integer"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "process",
+        "kind"
+      ],
+      "title": "ProcessTree",
+      "type": "object"
     },
     "Project": {
       "additionalProperties": false,
@@ -2322,6 +2453,155 @@
       "title": "SourceRegion",
       "type": "object"
     },
+    "StmtNode": {
+      "additionalProperties": false,
+      "description": "Control structure of a procedural block, one node. It REFERENCES expressions and assignments (it copies\nnothing): ``cond_expression_id`` / labels are Expression roots (role \"condition\"), ``assignment_id`` is the id\nthe connectivity builder gave that assignment (``<inst>/proc:p/assign:k``).\n\nkind: seq | if | case | assign | opaque. An ``opaque`` node is a statement that is not modelled; ``reason`` says\nwhy and ``ref_endpoint_ids`` keeps every endpoint it touches, so no dependency is hidden.",
+      "properties": {
+        "assignment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assignment Id"
+        },
+        "case_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Case Kind"
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check"
+        },
+        "children": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StmtNode"
+          },
+          "title": "Children",
+          "type": "array"
+        },
+        "cond_expression_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cond Expression Id"
+        },
+        "default_": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StmtNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "else_": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StmtNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProcessCaseItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "ref_endpoint_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Ref Endpoint Ids",
+          "type": "array"
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Id"
+        },
+        "then_": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StmtNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "StmtNode",
+      "type": "object"
+    },
     "SyntaxItem": {
       "additionalProperties": false,
       "properties": {
@@ -2539,6 +2819,14 @@
         "$ref": "#/$defs/Port"
       },
       "title": "Ports",
+      "type": "array"
+    },
+    "process_trees": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ProcessTree"
+      },
+      "title": "Process Trees",
       "type": "array"
     },
     "processes": {

@@ -208,6 +208,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
       ? { new_variables: { [newVar.name.trim()]: newVar.folder }, apply_variables: apply && varSave } : {}),
   });
   const fp = fl?.paths ?? null;
+  const declaredVars = fp ? Object.keys(fp.variables).filter((k) => k !== newVar?.name.trim()) : [];   // the ones project.yaml already has
   const netActions = useCallback((plan: Plan | null) => {
     const out: Record<string, Record<string, string>> = {};
     for (const b of plan?.boundary ?? []) {
@@ -520,8 +521,8 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                       <option value="VARIABLE">{"With a variable: ${NAME}/... (from project.yaml env:)"}</option></select></div>
                   {pathStyle === "VARIABLE" && fp && (
                     <div className="xnote info small" data-testid="x2-vars">
-                      {Object.keys(fp.variables).length ? `Variables in project.yaml env: ${Object.keys(fp.variables).join(", ")}. ` : "project.yaml defines no variables (env:). "}
-                      {fp.unmapped.length > 0 && !newVar && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion &&
+                      {declaredVars.length ? `Variables in project.yaml env: ${declaredVars.join(", ")}. ` : "project.yaml defines no variables (env:). "}
+                      {fp.unmapped.length > 0 && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion && !newVar &&
                         <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}…</button>}</>}
                       {!newVar && !fp.suggestion && <button data-testid="x2-var-add" onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable…</button>}
     {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
@@ -529,7 +530,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
         title="The folder the variable stands for (absolute, or relative to the project folder). Files inside it are written as ${NAME}/..."
         onChange={(e) => setNewVar({ ...newVar, folder: e.target.value })} />
                         <label className="chk"><input type="checkbox" data-testid="x2-var-save" checked={varSave} onChange={(e) => setVarSave(e.target.checked)} /> Keep it in project.yaml (env:)</label>
-                        <button data-testid="x2-var-remove" onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
+                        {!varSave && <span className="muted"> (used for this filelist only)</span>}<button data-testid="x2-var-remove" onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
                     </div>)}
 
           {e2 && <div className="err" data-testid="x2-error">{e2}</div>}
