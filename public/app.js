@@ -195,9 +195,10 @@ async function pageSections(tab) {
   const [d, hm, hh] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap'), api('/api/home')]);
   const hs = {}; if (hm) hm.sections.forEach(s => { hs[s.section] = s; });
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
-  const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th>Status</th><th>Avg</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
-    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + pill(e.status) + '</td>' + acell(e.avg) + hm.skills.map(c => cell(e.levels[c])).join('') + '</tr>').join('') + '</tbody></table></td></tr>';
-  const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
+  const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
+    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
+  
+const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
@@ -429,7 +430,7 @@ async function loadMeta() {
   $('#selYear').innerHTML = ys.map(y => '<option value="' + y.year + '"' + (y.year === S.year ? ' selected' : '') + '>' + y.year + (y.state === 'Open' ? ' (open)' : '') + '</option>').join('');
   $('#btnLogout').textContent = M.me.role === 'Guest' ? 'Sign in' : 'Sign out';
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
-  $('#welcome').textContent = 'Welcome, ' + M.me.name;
+  $('#welcome').innerHTML = 'Welcome, <strong>' + esc(M.me.name) + '</strong>';
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
   $('#navAdmin').hidden = M.me.role !== 'Admin';
   ['heatmap', 'requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
