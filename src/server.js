@@ -63,6 +63,22 @@ function finalsOf(year) {
   return m;
 }
 const engAvg = f => (f ? mean(Object.values(f)) : null);
+// ---- sub-skills (levels live in sub_assessment; skill level = weighted mean, half up) ----
+function subsOfYear(year) {
+  return all(`SELECT b.id, b.skill_id, k.code skill, b.name, b.share FROM subskill b JOIN skill k ON k.id=b.skill_id
+    WHERE b.active_from<=? AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY k.sort_order, b.id`, year, year);
+}
+function subsBySkill(year) { const o = {}; subsOfYear(year).forEach(b => (o[b.skill] = o[b.skill] || []).push(b)); return o; }
+function subsMeta(year) { const o = {}; for (const [k, v] of Object.entries(subsBySkill(year))) o[k] = v.map(b => ({ id: b.id, name: b.name, share: b.share })); return o; }
+// official sub-skill finals: approved engineers only
+function subFinalsOf(year) {
+  const m = new Map();
+  const rows = all(`SELECT a.employee_id id, a.subskill_id sid, a.final_level lv FROM sub_assessment a
+    JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+    WHERE a.year=? AND s.status='Approved' AND a.final_level IS NOT NULL`, year);
+  for (const r of rows) { if (!m.has(r.id)) m.set(r.id, {}); m.get(r.id)[r.sid] = r.lv; }
+  return m;
+}
 
 function targetOf(year, scope, code) {
   const r = one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, scope, code)
@@ -82,13 +98,13 @@ function loadRows(year, me) {
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
-  const F = finalsOf(year);
+  const F = finalsOf(year), SF = subFinalsOf(year);
   return emps.map(e => {
     const approved = e.status === 'Approved';
     const finals = approved ? (F.get(e.id) || {}) : {};
     const lv = A.get(e.id) || {};
     const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
-    return { ...e, approved, finals, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status) };
+    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status) };
   });
 }
 
@@ -99,7 +115,7 @@ function meta(me) {
   return {
     me: { email: me.email, name: me.name, role: me.role, section: me.section },
     years: all('SELECT year,state FROM cycle ORDER BY year'),
-    skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order'),
+    skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
     scale: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
@@ -127,9 +143,11 @@ function home(year, me) {
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
     return { year: y, avg: r1(mean(a)), n: a.length };
   });
+  const SBh = subsBySkill(year);
   const skills = skillsOf(year).map(k => {
     const v = approved.map(r => r.finals[k.code]).filter(x => x != null);
-    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, 'Department', k.code) };
+    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, 'Department', k.code),
+      subs: (SBh[k.code] || []).map(b => { const v2 = approved.map(r => r.subFinals[b.id]).filter(x => x != null); return { id: b.id, name: b.name, avg: r1(mean(v2)), n: v2.length }; }) };
   });
   const sections = [...new Set(rows.map(r => r.section))].map(sec => {
     const rs = rows.filter(r => r.section === sec);
@@ -175,6 +193,18 @@ function sectionTable(year, me) {
 function skillTable(year, me) {
   const rows = loadRows(year, me).filter(r => r.approved);
   const P = finalsOf(year - 1);
+  const SB = subsBySkill(year), PS = subFinalsOf(year - 1);
+  const substats = (rs, bid, code) => {
+    const cur = [], c2 = [], p2 = [], mix = [0, 0, 0, 0, 0];
+    for (const r of rs) {
+      const v = r.subFinals[bid]; if (v == null) continue;
+      cur.push(v); mix[v - 1]++;
+      const p = (PS.get(r.id) || {})[bid];
+      if (p != null) { c2.push(v); p2.push(p); }
+    }
+    const avg = mean(cur), t = targetOf(year, 'Department', code);
+    return { avg: r1(avg), n: cur.length, delta: c2.length ? r1(mean(c2) - mean(p2)) : null, vsTarget: avg == null ? null : r1(avg - t), target: t, mix, low: cur.filter(v => v <= 2).length };
+  };
   const stats = (rs, code, scope) => {
     const cur = [], c2 = [], p2 = [], mix = [0, 0, 0, 0, 0];
     for (const r of rs) {
@@ -191,7 +221,7 @@ function skillTable(year, me) {
   return {
     year,
     skills: skillsOf(year).map(k => ({
-      code: k.code, name: k.name, ...stats(rows, k.code, 'Department'),
+      code: k.code, name: k.name, ...stats(rows, k.code, 'Department'), subs: (SB[k.code] || []).map(b => ({ id: b.id, name: b.name, ...substats(rows, b.id, k.code) })),
       sections: secs.map(s => ({ section: s, ...stats(rows.filter(r => r.section === s), k.code, s) })),
     })),
   };
@@ -207,7 +237,7 @@ function engineerRow(year, r, codes) {
   }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, manager: r.manager_email, exp: r.exp_years,
-    status: r.status, avg: r1(r.avg), levels: r.finals, gap: r.gap, overdue: r.overdue,
+    status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue,
     ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null,
   };
 }
@@ -219,21 +249,23 @@ function engineers(year, me, q) {
   if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => r.status === q.get('status'));
   if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
   if (q.get('lte')) rows = rows.filter(r => Object.values(r.finals).some(v => v <= Number(q.get('lte'))));
-  return { year, skills: codes, engineers: rows.map(r => engineerRow(year, r, codes)) };
+  return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes)) };
 }
 
 function heatmap(year, me) {
   const codes = skillsOf(year).map(k => k.code);
   const rows = loadRows(year, me);
+  const SBM = subsBySkill(year);
   const avgBy = rs => {
     const ap = rs.filter(r => r.approved);
     const sk = {}; codes.forEach(c => { sk[c] = r1(mean(ap.map(r => r.finals[c]).filter(x => x != null))); });
-    return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk };
+    const sb = {}; Object.values(SBM).flat().forEach(b => { sb[b.id] = r1(mean(ap.map(r => r.subFinals[b.id]).filter(x => x != null))); });
+    return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk, subs: sb };
   };
   const order = r => (r.approved ? 0 : 1) * 10 + (4 - STATUSES.indexOf(r.status)); // approved first, then by status
   const secs = [...new Set(rows.map(r => r.section))].sort();
   return {
-    year, skills: codes,
+    year, skills: codes, subs: subsMeta(year),
     department: avgBy(rows),
     sections: secs.map(s => {
       const rs = rows.filter(r => r.section === s);
@@ -261,6 +293,16 @@ function engineerDetail(code, year, me) {
       target: a.target_level ?? null, byYear: years.map(y => byYear[y][k.code] ?? null),
       ldPlan: a.ld_plan ?? null, ldActual: a.ld_actual ?? null };
   });
+  const SBd = subsBySkill(year);
+  const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(x => [x.subskill_id, x]));
+  const SBY = {}; for (const y of years) SBY[y] = subFinalsOf(y).get(e.id) || {};
+  const ownUnapproved = me.id === e.id && !approved;   // engineers do not see reviewer levels before approval (same rule as the form)
+  rows.forEach(r => {
+    if (ownUnapproved) { r.reviewer = null; r.gap = null; }
+    r.subs = (SBd[r.code] || []).map(b => { const x = SA[b.id] || {};
+      return { id: b.id, name: b.name, share: b.share, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
+        final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
+  });
   const fin = rows.map(r => r.final).filter(x => x != null);
   return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, manager: e.manager_email, exp: e.exp_years, status: e.status },
     avg: r1(mean(fin)), skills: rows };
@@ -277,6 +319,10 @@ function history(code, year, me) {
     const nz = v.filter(x => x != null);
     return { code: k.code, name: k.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null };
   });
+  const SBH = subsBySkill(year);
+  const SFH = Object.fromEntries(years.map(y => [y, subFinalsOf(y).get(e.id) || {}]));
+  rows.forEach(r => { r.subs = (SBH[r.code] || []).map(b => { const v = years.map(y => SFH[y][b.id] ?? null), nz = v.filter(x => x != null);
+    return { id: b.id, name: b.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null }; }); });
   const avgs = years.map(y => r1(engAvg(Object.keys(F[y]).length ? F[y] : null)));
   const na = avgs.filter(x => x != null);
   return { engineer: { code: e.code, name: e.name, section: e.section }, years, skills: rows, avg: avgs,
