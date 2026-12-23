@@ -31,6 +31,8 @@ async function waitUp(base, ms) {
   const seed = spawnSync(process.execPath, [...flags, 'src/seed.js'], { cwd: root, env: { ...process.env, SKILL_DB: template }, encoding: 'utf8' });
   if (seed.status !== 0) { console.log('SEED FAILED\n' + seed.stdout + seed.stderr); process.exit(1); }
   let failed = false;
+  { const m = spawnSync(process.execPath, [...flags, path.join(__dirname, 'migrate.test.js')], { encoding: 'utf8', timeout: 60000 }); const mo = (m.stdout || '') + (m.stderr || ''); const mm = /RESULT pass=(\d+) fail=(\d+)/.exec(mo);
+    if (!mm || mm[2] !== '0') { failed = true; console.log('migrate: ' + (mm ? mm[0] : 'NO RESULT')); mo.split('\n').filter(l => /^FAIL|CRASH/.test(l)).forEach(l => console.log('  ' + l)); } else console.log('migrate: ' + mm[0]); }
   for (const name of suites) {
     const db = path.join(tmp, name + '.db'); fs.copyFileSync(template, db);
     const port = await freePort(), base = 'http://127.0.0.1:' + port;

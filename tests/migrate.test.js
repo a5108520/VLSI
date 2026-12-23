@@ -1,0 +1,38 @@
+'use strict';
+// Migration tests (no server): fresh database, legacy database without schema_version, database newer than the code, reopen.
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const root = path.join(__dirname, '..');
+const [maj, min] = process.versions.node.split('.').map(Number);
+const flags = maj === 22 && min < 13 ? ['--experimental-sqlite'] : [];
+let pass = 0, fail = 0;
+const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { fail++; console.log('FAIL', n, JSON.stringify(x)); } };
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-mig-'));
+function js(db, code) {
+  const r = spawnSync(process.execPath, [...flags, '-e', code], { cwd: root, env: { ...process.env, SKILL_DB: db }, encoding: 'utf8' });
+  return { s: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+}
+const OPEN = `const m=require('./src/db.js');const d=m.open();`;
+const Q = `console.log(JSON.stringify({v:d.prepare('SELECT MAX(version) v, COUNT(*) n FROM schema_version').get(),cols:d.prepare('PRAGMA table_info(skill)').all().map(c=>c.name),skills:d.prepare('SELECT COUNT(*) c FROM skill').get().c,latest:m.SCHEMA_VERSION}))`;
+const LEGACY = `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.SKILL_DB);d.exec("INSERT INTO skill(code,name,weight,active_from,sort_order) VALUES ('ZZ','Legacy',0,2023,99)");d.exec('ALTER TABLE skill DROP COLUMN retired_from');d.exec('DROP TABLE schema_version');`;
+const FUTURE = `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.SKILL_DB);d.exec("INSERT INTO schema_version(version,name,applied_at) VALUES (999,'future','x')");`;
+const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; } };
+(() => {
+  const a = path.join(tmp, 'fresh.db');
+  let r = js(a, OPEN + Q), j = parse(r);
+  check('fresh database is at the latest version with every migration recorded', !!j && j.v.v === j.latest && j.v.n === j.latest && j.cols.includes('retired_from'), r);
+  r = js(a, OPEN + Q); const j2 = parse(r);
+  check('reopening changes nothing (idempotent)', !!j2 && j2.v.n === j.v.n && j2.v.v === j.v.v, r);
+  const b = path.join(tmp, 'legacy.db');
+  js(b, OPEN);
+  r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);
+  r = js(b, OPEN + Q); const j3 = parse(r);
+  check('legacy database is upgraded and keeps its data', !!j3 && j3.v.v === j3.latest && j3.cols.includes('retired_from') && j3.skills === 1, r);
+  r = js(b, FUTURE); check('newer-version fixture prepared', r.s === 0, r);
+  r = js(b, OPEN + Q);
+  check('a database newer than the code is refused with a clear message', r.s !== 0 && /newer than this program/.test(r.err), r);
+  console.log('RESULT pass=' + pass + ' fail=' + fail);
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+})();

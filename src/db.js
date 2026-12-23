@@ -155,15 +155,38 @@ CREATE INDEX IF NOT EXISTS ix_emp_section  ON employee(section);
 CREATE INDEX IF NOT EXISTS ix_audit_ts     ON audit_log(ts);
 `;
 
+const hasCol = (db, t, c) => db.prepare('PRAGMA table_info(' + t + ')').all().some(x => x.name === c);
+// Numbered, append-only migrations. Never edit or reorder an existing one: add a new entry at the end.
+// (New tables need no migration: SCHEMA uses CREATE TABLE IF NOT EXISTS. Use a migration for new columns and data fixes.)
+const MIGRATIONS = [
+  { v: 1, name: 'baseline tables', up: () => {} },
+  { v: 2, name: 'skill.retired_from', up: db => { if (!hasCol(db, 'skill', 'retired_from')) db.exec('ALTER TABLE skill ADD COLUMN retired_from INTEGER'); } },
+];
+const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
+function migrate(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+  const cur = () => { const r = db.prepare('SELECT MAX(version) v FROM schema_version').get(); return r && r.v != null ? r.v : 0; };
+  if (cur() > SCHEMA_VERSION) throw new Error('database schema v' + cur() + ' is newer than this program (v' + SCHEMA_VERSION + '): update the program; do not run old code on this database');
+  if (cur() === SCHEMA_VERSION) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const have = cur();
+    for (const m of MIGRATIONS) {
+      if (m.v > have) { m.up(db); db.prepare('INSERT INTO schema_version(version,name,applied_at) VALUES (?,?,?)').run(m.v, m.name, new Date().toISOString()); }
+    }
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+}
+
 function open() {
   const db = new DatabaseSync(DB_PATH);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA journal_mode = DELETE;'); // safer than WAL on network shares
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
-  // migration: retire a skill from a given cycle while keeping its history
-  if (!db.prepare('PRAGMA table_info(skill)').all().some(c => c.name === 'retired_from')) db.exec('ALTER TABLE skill ADD COLUMN retired_from INTEGER');
+  // numbered migrations (see MIGRATIONS above)
+  migrate(db);
   return db;
 }
 
-module.exports = { open, DB_PATH, SCHEMA };
+module.exports = { open, DB_PATH, SCHEMA, SCHEMA_VERSION };

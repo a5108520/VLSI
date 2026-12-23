@@ -117,9 +117,10 @@ There are no generated HTML or JSON files (unlike Redmine-HTML): the pages read 
 | `target` | year, scope, skill | scope = Department or a section letter; skill = a skill code or AVG; value |
 | `change_request` | edit after approval | employee_id, year, field, old_value, new_value, reason, evidence, requester_id, decision, decided_by, decision_comment |
 | `audit_log` | action | ts, actor, action, object, before, after, version |
+| `schema_version` | applied migration | version, name, applied_at |
 | `notif_read` | engineer or person and notification | which "Sent / updates" items are read |
 
-Relations: `employee` points to its reviewer, approver and backup (also `employee`). `assessment` and `sub_assessment` belong to `employee` and `cycle`; `sub_assessment` also belongs to `subskill`. Roles are `Engineer`, `Reviewer`, `Approver`, `DeptHead`, `Admin`. Statuses are `Draft`, `SelfEvaluated`, `Reviewed`, `FinalJudged`, `Approved`. Closed years keep the skills and labels they were approved with. Missing columns are added automatically when the server starts (`src/db.js`).
+Relations: `employee` points to its reviewer, approver and backup (also `employee`). `assessment` and `sub_assessment` belong to `employee` and `cycle`; `sub_assessment` also belongs to `subskill`. Roles are `Engineer`, `Reviewer`, `Approver`, `DeptHead`, `Admin`. Statuses are `Draft`, `SelfEvaluated`, `Reviewed`, `FinalJudged`, `Approved`. Closed years keep which skills existed and their approved levels; skill names, weights, sub-skill shares and level labels are single current values for now (they are not stored per cycle yet). The schema is versioned: `schema_version` lists the applied migrations. When the server starts, `src/db.js` creates missing tables and applies any new numbered migration (new columns, data fixes) in one transaction. A database that is newer than the program is refused with a message, so never run old code on it. Before you update the program on a shared `DATA_DIR`, copy `skill.db` as a backup.
 
 ### 4.3 Maintaining the data
 - **Change the data folder:** stop the server, copy `skill.db` to the new folder, set `DATA_DIR` in `run_skill_dashboard.csh` (or `SKILL_DATA_DIR`) and start again. Nothing else refers to the old path.
