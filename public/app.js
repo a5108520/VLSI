@@ -98,7 +98,8 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-hvie
 
 async function pageHome() {
   const h = await api('/api/home'), k = h.kpi, v = $('#view');
-  const kp = (l, big, sub, cls) => '<div class="kpi ' + (cls || '') + '"><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div>';
+  const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
+  const kp = (l, big, sub, cls) => '<div class="kpi ' + (cls || '') + '"><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
   const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
   const parts = ORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
@@ -135,7 +136,7 @@ async function pageHome() {
     kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok') +
     kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok') + '</div>' +
     '<div class="hg">' +
-    '<div class="card"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
+    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
     '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + lineChart(h.trend, k.target) + '</div>' +
@@ -329,6 +330,7 @@ async function loadMeta() {
   $('#btnLogout').textContent = M.me.role === 'Guest' ? 'Sign in' : 'Sign out';
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').textContent = 'Welcome, ' + M.me.name;
+  $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
   $('#navAdmin').hidden = M.me.role !== 'Admin';
   ['heatmap', 'requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
