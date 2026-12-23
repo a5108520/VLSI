@@ -56,7 +56,7 @@ The launcher `run_skill_dashboard.csh` is written for csh, like `run_dashboard_s
     chmod +x start.sh run_skill_dashboard.csh     # only if the executable bit was lost
     ./run_skill_dashboard.csh                     # foreground; stop with Ctrl+C
 
-Open `http://<hostname>:8766/` from your PC (hostname = what the script prints). To keep it running after you log out:
+The launcher prints the link to open, for example `http://mlsl006.eda.renesas.com:8766/` (full host name from `hostname -f`, else the short name). Open it from your PC. To keep it running after you log out:
 
     nohup ./run_skill_dashboard.csh >& skill_dashboard.log &
     tail -f skill_dashboard.log

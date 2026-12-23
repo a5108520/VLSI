@@ -14,7 +14,14 @@ setenv SKILL_DATA_DIR "$DATA_DIR"
 setenv HOST 0.0.0.0
 setenv PORT "$PORT"
 
-echo "Starting Skill Dashboard on `hostname` (data: $DATA_DIR) ..."
-#   open  http://`hostname`:$PORT/   from your PC
+## Host name shown in the link: the full name (hostname -f, e.g. mlsl006.eda.renesas.com) when it resolves, else the short hostname.
+set FQDN = "`hostname`"
+set FQDN2 = "`hostname -f |& head -1`"
+if ("$FQDN2" =~ *.* && "$FQDN2" !~ "* *") set FQDN = "$FQDN2"
+
+echo "Starting Skill Dashboard on $FQDN (data: $DATA_DIR) ..."
+echo ""
+echo "  Open this link in your browser:   http://${FQDN}:${PORT}/"
+echo ""
 cd `dirname $0`
 exec ./start.sh
