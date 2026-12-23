@@ -99,6 +99,7 @@ async function pageRequests() {
   document.querySelectorAll('[data-cr]').forEach(el => el.addEventListener('click', async () => {
     const a = el.dataset.cr, id = el.dataset.id; let comment = '';
     if (a === 'reject') { comment = prompt('Comment (required):'); if (comment == null) return; }
+    else if (a === 'approve') { comment = prompt('Comment for the requester (optional):'); if (comment == null) return; }
     try { await post('/api/change-requests/' + id + '/' + a, { comment }); await pageRequests(); note('Request ' + id + ': ' + a + ' done', true); }
     catch (err) { note(err.message, false); }
   }));

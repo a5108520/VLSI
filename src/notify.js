@@ -27,13 +27,20 @@ function create(db, { HttpError }) {
     const emps = all(`SELECT e.*, s.status, s.updated_at FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
       WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code`, y);
     const over = {};
+    const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? s.slice(0, 117) + '...' : s; };
+    const notesOf = (id, yr) => {
+      const rows = all('SELECT k.code, a.reviewer_note rn, a.final_note fn FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? ORDER BY k.sort_order', id, yr);
+      const f = rows.filter(x => x.fn && x.fn.trim()).map(x => x.code + ': ' + clip(x.fn)), v = rows.filter(x => x.rn && x.rn.trim()).map(x => x.code + ': ' + clip(x.rn));
+      return (f.length ? ' Approver comments - ' + f.join('; ') + '.' : '') + (v.length ? ' Reviewer notes - ' + v.join('; ') + '.' : '');
+    };
     for (const e of emps) {
       const ts = e.updated_at || '';
       if (e.status === 'Draft' && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
       if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.', ts, href: '#form/' + e.code });
       if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.', ts, href: '#form/' + e.code });
       if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.', ts, href: '#form/' + e.code });
-      if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.', ts, href: '#engineer/' + e.code });
+      if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.' + notesOf(e.id, y), ts, href: '#engineer/' + e.code });
+      if ((e.status === 'Reviewed' || e.status === 'FinalJudged') && me.id === e.id) sent.push({ key: 'rvd:' + y + ':' + e.id + ':' + ts, kind: 'reviewed', title: 'Review done', text: 'Your reviewer finished the review. Levels and notes are shown after approval.', ts, href: '#form/' + e.code });
       if (e.status === 'Draft' && me.id === e.id) {
         const sb = one("SELECT ts, actor, after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
         if (sb && sb.after && sb.after.startsWith('Draft:')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });
@@ -48,11 +55,11 @@ function create(db, { HttpError }) {
     for (const c of rows) {
       const emp = { id: c.employee_id, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
       const what = c.ename + ' ' + label(c.field) + ' ' + c.old_value + ' -> ' + c.new_value;
-      if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request)', ts: c.created_at, href: '#requests' });
+      if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
       if (c.requester_id === me.id) {
         const d = c.decision;
         sent.push({ key: 'crs:' + c.id + ':' + d, kind: 'request', status: d, title: { Pending: 'Request pending', Approved: 'Request approved', Rejected: 'Request rejected', Cancelled: 'Request cancelled' }[d] || d,
-          text: 'Your edit: ' + what + (d === 'Pending' ? ' - with approver' : d === 'Rejected' && c.decision_comment ? ' - ' + c.decision_comment : ''), ts: c.decided_at || c.created_at, href: '#requests' });
+          text: 'Your edit: ' + what + (d === 'Pending' ? ' - with approver' : c.decision_comment ? ' - Comment: ' + c.decision_comment : ''), ts: c.decided_at || c.created_at, href: '#requests' });
       }
     }
     const read = new Set(all('SELECT nkey FROM notif_read WHERE employee_id=?', me.id).map(r => r.nkey));
