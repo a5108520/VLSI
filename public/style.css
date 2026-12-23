@@ -210,3 +210,9 @@ tr.tot td { background:#f1f5f9; border-top:2px solid #cbd5e1; }
 .np.g { background:#d3f2e0; color:#1f6b3a; } .np.a { background:#fff0c2; color:#7a5a00; } .np.gr { background:#e8ecf3; color:#475569; } .np.r { background:#fbd4d0; color:#9f1239; } .np.w { background:#fff; border-color:#e2e8f0; color:#334155; }
 .chipn { display:inline-block; padding:3px 10px; border-radius:999px; font-size:.74rem; font-weight:700; white-space:nowrap; }
 .chipn.new { background:#dce6f7; color:#1d4ed8; } .chipn.upd { background:#fff0c2; color:#7a5a00; }
+/* ---- deck rows: bar + number, soft level palette, pill changes ---- */
+tr.sub .pb i { background:#7ca6ee; }
+.prg .pb { height:12px; }
+.up, .down { display:inline-block; min-width:44px; padding:3px 10px; border-radius:999px; font-weight:800; text-align:center; }
+.up { background:#d3f2e0; color:#1f6b3a; } .down { background:#fbd4d0; color:#9f1239; }
+.mix { height:16px; width:150px; border-radius:999px; }

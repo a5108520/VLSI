@@ -5,7 +5,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
-const LC = { 1: '#eb5757', 2: '#f2994a', 3: '#f2c94c', 4: '#56b36b', 5: '#1a7f37' };
+const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
 const STAT = { Draft: 'Draft', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
 const SCOL = { Draft: '#94a3b8', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
 const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
@@ -202,6 +202,7 @@ function colList(codes, sm) {
 }
 const cxBtn = (c, sm) => ((sm[c] || []).length ? ' <span class="cx" data-colx="' + esc(c) + '" title="Expand into sub-skills">' + (S.colExp.has(c) ? '&#9662;' : '&#9656;') + '</span>' : '');
 const sbc = (h, c) => (c.sub ? h.replace('<td class="', '<td class="sbc ') : h);
+const progCell = v => '<td><div class="prg"><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i></div><b class="pctn">' + fmt(v) + '</b></div></td>';
 function bar(s, sub, tgt) {
   const t = sub ? tgt : s.target;
   return '<div class="brow' + (sub ? ' subb' : '') + '" data-go="#sections/skill" style="cursor:pointer"><span>' + (sub ? '&nbsp;&nbsp;&nbsp;' : '') + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u style="left:' + t / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>';
@@ -218,7 +219,7 @@ async function pageBySkill() {
   const r = (x, label, cls, attr) => {
     const n = x.n || 0;
     const mix = n ? '<div class="mix">' + x.mix.map((c, i) => c ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Level ' + (i + 1) + '|' + c + ' engineers') + '"></i>' : '').join('') + '</div>' : '-';
-    return '<tr class="' + cls + '"' + (attr || '') + '><td class="l">' + label + '</td><td><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div><div class="pbl">' + fmt(x.avg) + ' / 5 (' + n + ' eng.)</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
+    return '<tr class="' + cls + '"' + (attr || '') + '><td class="l">' + label + '</td><td><div class="prg"><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div><b class="pctn">' + fmt(x.avg) + '</b></div><div class="pbl">' + n + ' eng.</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
   };
   let body = '';
   d.skills.slice().sort(skOrd).forEach(k => {
@@ -251,8 +252,8 @@ async function pageByEngineer() {
   $('#view').innerHTML = '<h2 class="pg">Progress by engineer</h2><p class="lead">Click a column to sort, a row to open the engineer, and the arrow on a skill column to expand it into sub-skills. Skill cells at or below the filter level are outlined. Showing ' + rows.length + ' of ' + d.engineers.length + '.</p>' + tabs('engineer') +
     '<div class="flt"><label>Section ' + opt('fSec', M.sections, f.section) + '</label><label>Manager ' + opt('fMgr', M.managers, f.manager) + '</label><label>Status ' + '<select id="fSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
     '<label>Skill level &le; <input id="fLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="fExp" value="' + esc(f.expMin) + '"></label></div>' +
-    '<div class="tblw"><table><thead><tr><th data-sort="name">Engineer' + arrow('name') + '</th><th class="l">Sec.</th><th data-sort="avg">Avg level' + arrow('avg') + '</th><th>Status</th>' + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
-    rows.map(e => '<tr class="go" data-go="#engineer/' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+    '<div class="tblw"><table><thead><tr><th data-sort="name">Engineer' + arrow('name') + '</th><th class="l">Sec.</th><th data-sort="avg">Progress (avg level / 5)' + arrow('avg') + '</th><th>Status</th>' + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
+    rows.map(e => '<tr class="go" data-go="#engineer/' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' +
       cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c)).join('') +
       '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></div>' + levelLegend();
   const bind = (id, key) => $(id).addEventListener('change', ev => { f[key] = ev.target.value.trim(); pageByEngineer(); });
