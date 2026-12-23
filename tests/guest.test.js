@@ -25,5 +25,8 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/meta', 'new.person@example.com'); check('allowed domain but not in the list -> 401', r.s === 401 && /not in the department list/.test(r.j.error), r);
   r = await get('/api/meta', 'eng.a01@example.com'); check('listed email of an allowed domain signs in', r.j.me.role === 'Engineer', r.j && r.j.me);
   r = await get('/api/home'); check('home sections carry per-skill averages and level counts', r.j.sections.length === 3 && r.j.sections.every(s => s.levels.length === 5 && Object.keys(s.skills).length === 6 && s.levels.reduce((x, y) => x + y, 0) === s.approved), r.j.sections);
+  r = await get('/api/skills?section=A', 'head.dept@example.com'); check('skills table filtered by section A', r.s === 200 && r.j.skills.length === 6 && r.j.skills.every(k => k.sections.length === 1 && k.sections[0].section === 'A'), r.j && r.j.skills && r.j.skills[0].sections);
+  r = await get('/api/skills?section=A&manager=manager.b@example.com', 'head.dept@example.com'); check('section A with manager B returns no engineers', r.s === 200 && r.j.skills.every(k => k.n === 0), r.j);
+  r = await get('/api/skills?manager=manager.b@example.com', 'guest'); check('manager filter is ignored for guests', r.s === 200 && r.j.skills.every(k => k.sections.length === 3), r.j);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

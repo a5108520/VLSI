@@ -200,8 +200,10 @@ function sectionTable(year, me) {
   return { year, total: mk('ALL', rows, 'Department'), sections: secs.map(s => mk(s, rows.filter(r => r.section === s), s)) };
 }
 
-function skillTable(year, me) {
-  const rows = loadRows(year, me).filter(r => r.approved);
+function skillTable(year, me, q) {
+  let rows = loadRows(year, me).filter(r => r.approved);
+  if (q && q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
+  if (q && q.get('manager') && q.get('manager') !== 'All' && me.role !== 'Guest') rows = rows.filter(r => r.manager_email === q.get('manager'));
   const P = finalsOf(year - 1);
   const SB = subsBySkill(year), PS = subFinalsOf(year - 1);
   const substats = (rs, bid, code) => {
@@ -371,7 +373,7 @@ function api(url, res, method = 'GET', body = null) {
   if (p === '/api/meta') out = meta(me);
   else if (p === '/api/home') out = home(year, me);
   else if (p === '/api/sections') out = sectionTable(year, me);
-  else if (p === '/api/skills') out = skillTable(year, me);
+  else if (p === '/api/skills') out = skillTable(year, me, q);
   else if (p === '/api/engineers') out = engineers(year, me, q);
   else if (p === '/api/heatmap') out = heatmap(year, me);
   else if (p.startsWith('/api/engineer/')) out = engineerDetail(decodeURIComponent(p.slice(14)), year, me);

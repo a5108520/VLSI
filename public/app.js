@@ -148,7 +148,7 @@ async function pageHome() {
 
 function tabs(cur) {
   const t = (id, l) => '<a class="tab ' + (cur === id ? 'on' : '') + '" href="#sections/' + id + '">' + l + '</a>';
-  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + (M.me.role === 'Guest' ? '' : t('engineer', 'By engineer')) + exportBar() + '</div>';
+  return '<div class="tabs">' + t('section', 'By section') + t('skill', 'By skill (' + M.skills.length + ')') + (M.me.role === 'Guest' ? '' : t('engineer', 'By engineer') + '<a class="tab" href="#heatmap">Flat list (heatmap)</a>') + exportBar() + '</div>';
 }
 async function pageSections(tab) {
   tab = tab || 'section';
@@ -188,14 +188,20 @@ function bar(s, sub, tgt) {
 }
 
 async function pageBySkill() {
-  const d = await api('/api/skills');
+  const f = S.flt; S.skSort = S.skSort || 'high';
+  const qs = []; if (f.section !== 'All') qs.push('section=' + encodeURIComponent(f.section)); if (f.manager !== 'All') qs.push('manager=' + encodeURIComponent(f.manager));
+  const d = await api('/api/skills' + (qs.length ? '?' + qs.join('&') : ''));
+  const skOrd = (x, y) => { if (S.skSort === 'name') return String(x.name).localeCompare(String(y.name)); const p = x.avg, q = y.avg; if (p == null && q == null) return 0; if (p == null) return 1; if (q == null) return -1; return S.skSort === 'low' ? p - q : q - p; };
+  const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(v => '<option ' + (v === cur ? 'selected' : '') + '>' + esc(v) + '</option>').join('') + '</select>';
+  const skFilters = () => '<div class="flt"><label>Section ' + opt('skSec', M.sections, f.section) + '</label>' + (M.me.role === 'Guest' ? '' : '<label>Manager ' + opt('skMgr', M.managers, f.manager) + '</label>') +
+    '<label>Sort <select id="skSort"><option value="high"' + (S.skSort === 'high' ? ' selected' : '') + '>Avg level (high to low)</option><option value="low"' + (S.skSort === 'low' ? ' selected' : '') + '>Avg level (low to high)</option><option value="name"' + (S.skSort === 'name' ? ' selected' : '') + '>Name</option></select></label></div>';
   const r = (x, label, cls, attr) => {
     const n = x.n || 0;
     const mix = n ? '<div class="mix">' + x.mix.map((c, i) => c ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Level ' + (i + 1) + '|' + c + ' engineers') + '"></i>' : '').join('') + '</div>' : '-';
     return '<tr class="' + cls + '"' + (attr || '') + '><td class="l">' + label + '</td><td><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div><div class="pbl">' + fmt(x.avg) + ' / 5 (' + n + ' eng.)</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
   };
   let body = '';
-  d.skills.forEach(k => {
+  d.skills.slice().sort(skOrd).forEach(k => {
     const open = S.skExp.has(k.code);
     body += r(k, '<span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>' + esc(k.name), 'sec', ' data-sk="' + esc(k.code) + '" style="cursor:pointer"');
     if (open) {
@@ -203,8 +209,9 @@ async function pageBySkill() {
       k.sections.forEach(s => { body += r(s, 'Section ' + esc(s.section), 'sub secrow', ''); });
     }
   });
-  $('#view').innerHTML = '<h2 class="pg">Progress by skill</h2><p class="lead">Click a skill to expand its sub-skills and sections. Change compares with ' + (d.year - 1) + ' for the same engineers. Approved engineers only.</p>' + tabs('skill') +
+  $('#view').innerHTML = '<h2 class="pg">Progress by skill</h2><p class="lead">Click a skill to expand its sub-skills and sections. Change compares with ' + (d.year - 1) + ' for the same engineers. Approved engineers only.</p>' + tabs('skill') + skFilters() +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill / section</th><th>Avg level / 5</th><th>Level mix (1-5)</th><th>&Delta; vs prev. year</th><th>vs target</th><th>Eng. &le; 2</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+  ['skSec', 'skMgr', 'skSort'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('change', ev => { if (id === 'skSec') f.section = ev.target.value; else if (id === 'skMgr') f.manager = ev.target.value; else S.skSort = ev.target.value; pageBySkill(); }); });
   document.querySelectorAll('[data-sk]').forEach(el => el.addEventListener('click', () => { const c = el.dataset.sk; S.skExp.has(c) ? S.skExp.delete(c) : S.skExp.add(c); pageBySkill(); }));
 }
 
