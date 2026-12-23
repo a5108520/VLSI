@@ -56,6 +56,24 @@ function create(db, { visible }) {
   }
   const activeSkills = year => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', year, year);
 
+  // ---- sub-skills: the skill level is derived (weighted mean of sub-skill levels, rounded half up) ----
+  const subsOf = (year, skillId) => all(`SELECT b.id, b.name, b.share FROM subskill b WHERE b.skill_id=? AND b.active_from<=?
+    AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY b.id`, skillId, year, year);
+  const wmean = (subs, lv) => { let S = 0, T = 0; subs.forEach((b, i) => { S += b.share * lv[i]; T += b.share; }); return T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null; };
+  const hasSubs = (year, code) => { const k = one('SELECT id FROM skill WHERE code=?', code); return !!k && subsOf(year, k.id).length > 0; };
+  function derivedLevel(x, k, col) {
+    // undefined: the skill has no sub-skills; null: some sub-skill has no level yet
+    const subs = subsOf(x.year, k.id); if (!subs.length) return undefined;
+    const m = Object.fromEntries(all('SELECT subskill_id id, ' + col + ' lv FROM sub_assessment WHERE employee_id=? AND year=?', x.e.id, x.year).map(r => [r.id, r.lv]));
+    const lv = subs.map(b => m[b.id]);
+    return lv.some(v => v == null) ? null : wmean(subs, lv);
+  }
+  function setSkillCol(x, k, col, v) {
+    run('INSERT INTO assessment(employee_id,year,skill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,skill_id) DO NOTHING', x.e.id, x.year, k.id);
+    run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', v, x.e.id, x.year, k.id);
+  }
+  const parseLevel = (v, what) => { if (v === null || v === '' || v === undefined) return null; const n = Number(v); if (!isLevel(n)) throw err(400, what + ' must be an integer 1-5'); return n; };
+
   function writeLevels(x, stage, levels) {
     if (levels == null) return;
     if (typeof levels !== 'object') throw err(400, 'levels must be an object');
@@ -63,16 +81,30 @@ function create(db, { visible }) {
     const [lc, nc] = COL[stage];
     for (const [c, v] of Object.entries(levels)) {
       const k = by[c]; if (!k) throw err(400, 'unknown or inactive skill ' + c);
-      const sets = [], args = [];
-      if (v && 'level' in v) {
-        const lv = v.level === null || v.level === '' ? null : Number(v.level);
-        if (lv !== null && !isLevel(lv)) throw err(400, 'level for ' + c + ' must be an integer 1-5');
-        sets.push(lc + '=?'); args.push(lv);
+      if (!v || typeof v !== 'object') throw err(400, 'invalid entry for ' + c);
+      const subs = subsOf(x.year, k.id);
+      if (v.note != null) setSkillCol(x, k, nc, String(v.note).slice(0, 1000));
+      if (!subs.length) {   // a skill without sub-skills is rated directly
+        if ('level' in v) setSkillCol(x, k, lc, parseLevel(v.level, 'level for ' + c));
+        continue;
       }
-      if (v && v.note != null) { sets.push(nc + '=?'); args.push(String(v.note).slice(0, 1000)); }
-      if (!sets.length) continue;
-      run('INSERT INTO assessment(employee_id,year,skill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,skill_id) DO NOTHING', x.e.id, x.year, k.id);
-      run('UPDATE assessment SET ' + sets.join(',') + ' WHERE employee_id=? AND year=? AND skill_id=?', ...args, x.e.id, x.year, k.id);
+      if (v.subs != null) {
+        if (typeof v.subs !== 'object') throw err(400, c + ': subs must be an object');
+        const ok = new Set(subs.map(b => String(b.id)));
+        for (const [sid, sv] of Object.entries(v.subs)) {
+          if (!ok.has(sid)) throw err(400, 'unknown sub-skill ' + sid + ' for ' + c);
+          const lv = parseLevel(sv && typeof sv === 'object' ? sv.level : sv, 'level for ' + c + ' sub-skill ' + sid);
+          run('INSERT INTO sub_assessment(employee_id,year,subskill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,subskill_id) DO NOTHING', x.e.id, x.year, Number(sid));
+          run('UPDATE sub_assessment SET ' + lc + '=? WHERE employee_id=? AND year=? AND subskill_id=?', lv, x.e.id, x.year, Number(sid));
+        }
+        setSkillCol(x, k, lc, derivedLevel(x, k, lc));
+      }
+      if ('level' in v) {   // the skill level is calculated; only the approver may override it (with a comment)
+        if (stage !== 'final') throw err(400, c + ': rate its sub-skills; the skill level is calculated');
+        const ov = parseLevel(v.level, 'level for ' + c), d = derivedLevel(x, k, lc);
+        if (ov === null) setSkillCol(x, k, lc, d);
+        else { if (d == null) throw err(400, c + ': rate every sub-skill before overriding the calculated level'); setSkillCol(x, k, lc, ov); }
+      }
     }
   }
   function needComplete(x, stage) {
@@ -85,6 +117,12 @@ function create(db, { visible }) {
     if (stage === 'final') {
       const nd = rows.filter(r => r.reviewer_level != null && Math.abs(r.final_level - r.reviewer_level) >= 2 && !String(r.final_note || '').trim()).map(r => r.code);
       if (nd.length) throw err(400, 'final differs from reviewer by 2 or more; add a comment for: ' + nd.join(', '));
+      const ov = [];
+      for (const k of activeSkills(x.year)) {
+        const d = derivedLevel(x, k, 'final_level'), r = rows.find(z => z.code === k.code);
+        if (d != null && r && r.final_level !== d && !String(r.final_note || '').trim()) ov.push(k.code);
+      }
+      if (ov.length) throw err(400, 'final level differs from the calculated value; add a comment for: ' + ov.join(', '));
     }
   }
   function setStatus(x, status, extra = '') {
@@ -99,6 +137,7 @@ function create(db, { visible }) {
     if (edit && stage === 'review' && !st.opened) run('UPDATE assessment_status SET opened=1 WHERE employee_id=? AND year=?', e.id, year);
     const hide = me.id === e.id && st.status !== 'Approved';   // engineer does not see reviewer / final until approved
     const A = Object.fromEntries(all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year).map(a => [a.skill, a]));
+    const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const lr = one("SELECT ts,actor,after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + year);
     return {
       year, cycleState: cy.state,
@@ -108,13 +147,16 @@ function create(db, { visible }) {
       sentBack: lr && lr.after && lr.after.startsWith(st.status + ':') ? { ts: lr.ts, by: lr.actor, comment: lr.after.slice(st.status.length + 2) } : null,
       skills: activeSkills(year).map(k => {
         const a = A[k.code] || {};
+        const subs = subsOf(year, k.id).map(b => { const s = SA[b.id] || {};
+          return { id: b.id, name: b.name, share: b.share, self: s.self_level ?? null, reviewer: hide ? null : s.reviewer_level ?? null, final: hide ? null : s.final_level ?? null }; });
+        const dF = subs.length && !hide ? derivedLevel(x, k, 'final_level') : null;
         return { code: k.code, name: k.name, self: a.self_level ?? null, selfNote: a.self_note ?? '',
           reviewer: hide ? null : a.reviewer_level ?? null, reviewerNote: hide ? '' : a.reviewer_note ?? '',
-          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '' };
+          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '',
+          subs, override: dF != null && a.final_level != null && a.final_level !== dF };
       }),
     };
   }
-
   // ---- workflow actions ----
   const save = (code, year, me, body) => tx(() => {
     const x = ctx(code, year, me), stage = gate(x, me);
@@ -142,6 +184,12 @@ function create(db, { visible }) {
   const approve = (code, year, me) => tx(() => {
     const x = ctx(code, year, me); gate(x, me);
     if (x.st.status !== 'FinalJudged') throw err(409, 'only final judged records can be approved');
+    run('UPDATE sub_assessment SET final_level=reviewer_level WHERE employee_id=? AND year=? AND final_level IS NULL AND reviewer_level IS NOT NULL', x.e.id, x.year);
+    for (const k of activeSkills(x.year)) {
+      const cur = one('SELECT final_level FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', x.e.id, x.year, k.id);
+      const d = derivedLevel(x, k, 'final_level');
+      if (d != null && (!cur || cur.final_level == null)) setSkillCol(x, k, 'final_level', d);
+    }
     run('UPDATE assessment SET final_level=reviewer_level WHERE employee_id=? AND year=? AND final_level IS NULL AND reviewer_level IS NOT NULL', x.e.id, x.year);
     needComplete(x, 'final');
     setStatus(x, 'Approved');
@@ -150,7 +198,12 @@ function create(db, { visible }) {
   });
 
   // ---- change requests (after approval) ----
-  const fieldLabel = f => (f === 'exp_years' ? 'experience' : f.replace('final_level:', ''));
+  const fieldLabel = f => {
+    if (f === 'exp_years') return 'experience';
+    const m = /^final_sub:(\d+)$/.exec(f);
+    if (m) { const b = one('SELECT b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(m[1])); return b ? b.code + ' / ' + b.name : f; }
+    return f.replace('final_level:', '');
+  };
   function crCreate(me, year, body) {
     const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer' AND active=1", String(body.code || ''));
     if (!e || !visible(me, e)) throw err(404, 'engineer not found or not permitted');
@@ -158,8 +211,16 @@ function create(db, { visible }) {
     if (!cy || cy.state !== 'Open') throw err(409, 'cycle ' + year + ' is not open; closed years are read-only');
     const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
     const field = String(body.field || ''), nv = Number(body.newValue);
-    let oldV;
-    if (field === 'exp_years') {
+    let oldV; const sm = /^final_sub:(\d+)$/.exec(field);
+    if (sm) {
+      if (!(me.id === e.id || canReview(me, e))) throw err(403, 'only the engineer or the assigned reviewer can request an edit');
+      if (!isLevel(nv)) throw err(400, 'level must be an integer 1-5');
+      const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
+      if (!st || st.status !== 'Approved') throw err(409, 'only approved records need a change request; edit directly while in progress');
+      const sa = one('SELECT s.final_level lv FROM sub_assessment s WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, year, Number(sm[1]));
+      if (!sa || sa.lv == null) throw err(404, 'unknown sub-skill');
+      oldV = sa.lv;
+    } else if (field === 'exp_years') {
       if (me.id !== e.id) throw err(403, 'only the person can request a change to their own info');
       if (!Number.isInteger(nv) || nv < 0 || nv > 60) throw err(400, 'experience must be 0-60 years');
       oldV = e.exp_years;
@@ -172,7 +233,7 @@ function create(db, { visible }) {
       if (!st || st.status !== 'Approved') throw err(409, 'only approved records need a change request; edit directly while in progress');
       const a = one('SELECT a.final_level FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, m[1]);
       if (!a) throw err(404, 'unknown skill');
-      oldV = a.final_level;
+      if (hasSubs(year, m[1])) throw err(409, 'this skill is rated per sub-skill; request an edit on one of its sub-skills'); oldV = a.final_level;
     }
     if (String(oldV) === String(nv)) throw err(400, 'new value equals the current value');
     if (one("SELECT id FROM change_request WHERE employee_id=? AND year=? AND field=? AND decision='Pending'", e.id, year, field)) throw err(409, 'a pending request already exists for this field');
@@ -192,7 +253,15 @@ function create(db, { visible }) {
     const comment = String(body.comment || '').trim();
     if (decision === 'Rejected' && !comment) throw err(400, 'a comment is required to reject');
     if (decision === 'Approved') {
-      if (cr.field === 'exp_years') {
+      if (/^final_sub:\d+$/.test(cr.field)) {
+        const sid = Number(cr.field.split(':')[1]);
+        const s = one('SELECT s.final_level lv, b.skill_id FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, cr.year, sid);
+        if (!s || String(s.lv) !== cr.old_value) throw err(409, 'value changed since the request was made');
+        run('UPDATE sub_assessment SET final_level=? WHERE employee_id=? AND year=? AND subskill_id=?', Number(cr.new_value), e.id, cr.year, sid);
+        const k = one('SELECT id, code FROM skill WHERE id=?', s.skill_id);
+        const d = derivedLevel({ e, year: cr.year }, k, 'final_level');
+        if (d != null) run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', d, e.id, cr.year, k.id);
+      } else if (cr.field === 'exp_years') {
         if (String(e.exp_years) !== cr.old_value) throw err(409, 'value changed since the request was made');
         run('UPDATE employee SET exp_years=? WHERE id=?', Number(cr.new_value), e.id);
       } else {

@@ -201,6 +201,13 @@ function create(db, { HttpError }) {
         for (const k of skills) {
           const p = prev == null ? null : one('SELECT final_level, target_level FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, prev, k.id);
           run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id,self_level,target_level) VALUES (?,?,?,?,?)', e.id, y, k.id, p ? p.final_level : null, p ? p.target_level : null);
+          const subs = all('SELECT id, share FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0 ORDER BY id', k.id, y);
+          if (subs.length) {   // prefill sub-skill levels from last year's finals; the skill level is derived from them
+            const lv = subs.map(b => { const q = prev == null ? null : one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, prev, b.id); return q ? q.lv : null; });
+            subs.forEach((b, i) => run('INSERT OR IGNORE INTO sub_assessment(employee_id,year,subskill_id,self_level) VALUES (?,?,?,?)', e.id, y, b.id, lv[i]));
+            let S = 0, T = 0; subs.forEach((b, i) => { S += b.share * (lv[i] || 0); T += b.share; });
+            run('UPDATE assessment SET self_level=? WHERE employee_id=? AND year=? AND skill_id=?', lv.some(v => v == null) ? null : Math.floor((2 * S + T) / (2 * T)), e.id, y, k.id);
+          }
         }
       }
       run('UPDATE employee SET exp_years=exp_years+1 WHERE active=1 AND exp_years IS NOT NULL');
