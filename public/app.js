@@ -90,34 +90,60 @@ document.addEventListener('click', async e => {
 });
 
 // ---------- pages ----------
+// ---------- home page (layout of deck slide 5) ----------
+const SKC = { RTL: '#2563eb', SYN: '#7c3aed', VER: '#0891b2', AI: '#f59e0b', SCR: '#64748b', COL: '#059669' };
+const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i % 4];
+S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
+document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; route(); } });
+
 async function pageHome() {
   const h = await api('/api/home'), k = h.kpi, v = $('#view');
   const kp = (l, big, sub, cls) => '<div class="kpi ' + (cls || '') + '"><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
   const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
   const parts = ORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
-  const lm = Math.max(1, ...h.levelDist.map(d => d.engineers));
+  const K = h.skills.length || 1, idx = {};
+  h.skills.forEach((s, i) => { idx[s.code] = i; });
+  const col = c => skc(c, idx[c] || 0);
+  const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
+  const row = (s, inner, label) => '<div class="srow w" data-go="#heatmap/' + esc(s.section) + '" style="cursor:pointer"><span>Section ' + esc(s.section) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  let sec = '', cap = '', leg = '';
+  if (S.homeView === 'status') {
+    cap = 'Engineers by status &middot; (n) = engineers in section';
+    sec = h.sections.map(s => row(s, stk(ORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
+    leg = statusLegend();
+  } else if (S.homeView === 'level') {
+    cap = 'Approved engineers by final level &middot; label = avg / target';
+    sec = h.sections.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Section ' + s.section + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
+    leg = levelLegend();
+  } else {
+    cap = 'Avg final level stacked by skill &middot; label = avg / target (| = target)';
+    sec = h.sections.map(s => row(s, stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc('Section ' + s.section + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target), fmt(s.avg) + ' / ' + s.target)).join('');
+    leg = '<div class="legend">' + h.skills.map(sk => '<span><i style="background:' + col(sk.code) + '"></i>' + esc(sk.code) + '</span>').join('') + '</div>';
+  }
+  const view = (id, l) => '<button class="' + (S.homeView === id ? 'on' : '') + '" data-hview="' + id + '">' + l + '</button>';
+  const skillRows = h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span><i class="chip" style="background:' + col(s.code) + '">' + esc(String(s.name).charAt(0).toUpperCase()) + '</i>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>' +
+    (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('');
+  const t0 = h.trend.length ? h.trend[0].year : h.year;
   v.innerHTML =
-    '<h2 class="pg">Skill health at a glance</h2><p class="lead">Final levels count only for approved engineers. Cycle ' + h.year + '. Placeholder example data.</p>' +
+    '<h2 class="pg">Dashboard home - skill health at a glance</h2><p class="lead">Updated: ' + esc(new Date(M.now).toLocaleString()) + ' &middot; cycle ' + h.year + ' &middot; final levels count only for approved engineers &middot; placeholder example data.</p>' +
     '<div class="kpis">' +
     kp('Engineers', k.engineers, 'across ' + k.sections + ' sections') +
     kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok') +
     kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted') +
     kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed') +
     kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok') +
-    kp('Overdue', k.overdue, k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok') + '</div>' +
-    '<div class="grid">' +
-    '<div class="card"><h3>Average final level by year <span>approved only</span></h3>' + lineChart(h.trend, k.target) + '</div>' +
+    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok') + '</div>' +
+    '<div class="hg">' +
+    '<div class="card"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
+    donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
+    '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
+    '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + lineChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span>dept. avg / 5, | = target <button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3>' +
-    h.skills.map(s => bar(s, false) + (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('') + '</div>' +
-    '<div class="card"><h3>Engineers by status <span>per section (n)</span></h3>' +
-    h.sections.map(s => '<div class="srow" data-go="#heatmap/' + esc(s.section) + '" style="cursor:pointer"><span>Section ' + esc(s.section) + ' (' + s.total + ')</span><div class="stack">' +
-      ORDER.map(o => s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '').join('') +
-      '</div><span class="v">' + fmt(s.avg) + '</span></div>').join('') + statusLegend() + '</div>' +
-    '<div class="card"><h3>Approved engineers by final level <span>rounded avg</span></h3><div class="cols">' +
-    h.levelDist.map(d => '<div><b>' + d.engineers + '</b><i style="height:' + d.engineers / lm * 120 + 'px;background:' + LC[d.level] + '" data-tip="' + esc('Level ' + d.level + '|' + d.engineers + ' engineers') + '"></i><span>L' + d.level + '</span></div>').join('') + '</div></div></div>';
+    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, | = target</p>' + skillRows + '</div>' +
+    '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><p class="cap">' + cap + '</p>' + sec + leg + '</div>' +
+    '</div>';
 }
 
 function tabs(cur) {

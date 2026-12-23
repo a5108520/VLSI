@@ -24,5 +24,6 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/meta', 'eng.a01@gmail.com'); check('right name, wrong domain -> 401', r.s === 401, r);
   r = await get('/api/meta', 'new.person@example.com'); check('allowed domain but not in the list -> 401', r.s === 401 && /not in the department list/.test(r.j.error), r);
   r = await get('/api/meta', 'eng.a01@example.com'); check('listed email of an allowed domain signs in', r.j.me.role === 'Engineer', r.j && r.j.me);
+  r = await get('/api/home'); check('home sections carry per-skill averages and level counts', r.j.sections.length === 3 && r.j.sections.every(s => s.levels.length === 5 && Object.keys(s.skills).length === 6 && s.levels.reduce((x, y) => x + y, 0) === s.approved), r.j.sections);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

@@ -160,7 +160,9 @@ function home(year, me) {
   const sections = [...new Set(rows.map(r => r.section))].map(sec => {
     const rs = rows.filter(r => r.section === sec);
     const ap = rs.filter(r => r.approved);
-    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sec, 'AVG') };
+    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sec, 'AVG'),
+      skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
+      levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
   return {
     year,
