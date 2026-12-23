@@ -49,6 +49,21 @@ function donut(parts, center, sub) {
   }).join('');
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
+function barChart(pts, target) {
+  const W = 460, H = 210, pl = 34, pr = 12, pt = 24, pb = 28, n = Math.max(1, pts.length);
+  const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(56, band * 0.58);
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="210"><defs><linearGradient id="bgb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="bgc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#14215c"/></linearGradient></defs>';
+  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#64748b">' + l + '</text>';
+  pts.forEach((p, i) => {
+    const cx = pl + band * i + band / 2, last = i === pts.length - 1;
+    s += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#64748b" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
+    if (p.avg == null) { s += '<text x="' + cx + '" y="' + (y(0) - 6) + '" text-anchor="middle" font-size="11" fill="#94a3b8">-</text>'; return; }
+    s += '<rect class="yb" x="' + (cx - bw / 2) + '" y="' + y(p.avg) + '" width="' + bw + '" height="' + (y(0) - y(p.avg)) + '" rx="7" fill="url(#' + (last ? 'bgc' : 'bgb') + ')" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/>' +
+      '<text x="' + cx + '" y="' + (y(p.avg) - 7) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#0f172a">' + fmt(p.avg) + '</text>';
+  });
+  s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#d97706" stroke-dasharray="5 4"/><text x="' + (W - pr) + '" y="' + (y(target) - 4) + '" text-anchor="end" font-size="10" fill="#d97706">target ' + target + '</text>';
+  return s + '</svg>';
+}
 function lineChart(pts, target) {
   const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
   const x = i => pl + (n < 2 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
@@ -139,7 +154,7 @@ async function pageHome() {
     '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
     '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
-    '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + lineChart(h.trend, k.target) + '</div>' +
+    '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
     '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, | = target</p>' + skillRows + '</div>' +
@@ -155,16 +170,20 @@ async function pageSections(tab) {
   tab = tab || 'section';
   if (tab === 'skill') return pageBySkill();
   if (tab === 'engineer') return pageByEngineer();
-  const d = await api('/api/sections');
+  const d = await api('/api/sections'), guest = M.me.role === 'Guest';
+  const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const row = (r, tot) => {
     const p = Math.round(r.progress * 100);
-    return '<tr class="' + (tot ? 'tot' : 'go') + '"' + (tot ? '' : ' data-go="#heatmap/' + esc(r.section) + '"') + '><td class="l">' + (tot ? 'ALL SECTIONS' : 'Section ' + esc(r.section)) + '</td><td class="l">' + (tot ? '' : esc(r.manager)) + '</td>' +
-      '<td><div class="pb"><i style="width:' + p + '%"></i></div><div class="pbl"><span class="pct ' + pctCls(p) + '">' + p + '%</span></div></td><td>' + r.total + '</td><td>' + r.approved + '</td><td>' + r.inReview + '</td><td>' + r.draft + '</td>' +
-      '<td class="' + (r.overdue ? 'bad' : '') + '">' + r.overdue + '</td><td class="' + (r.gaps ? 'gapc' : '') + '">' + r.gaps + '</td><td>' + r.toReviewNew + ' new / ' + r.toReviewUpdated + ' updated</td>' + acell(r.avg) + '<td>' + r.target + '</td></tr>';
+    return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-go="#heatmap/' + esc(r.section) + '"') + '><td class="l">' +
+      (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">&#9656; Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
+      '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i></div><b class="pctn">' + p + '%</b></div></td><td><b>' + r.total + '</b></td>' +
+      np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
+      '<td><span class="chipn new">' + r.toReviewNew + ' new</span> <span class="chipn upd">' + r.toReviewUpdated + ' updated</span></td></tr>';
   };
-  $('#view').innerHTML = '<h2 class="pg">Progress by section</h2><p class="lead">Click a section row to open it in the heatmap. Progress = approved / total engineers.</p>' + tabs('section') +
-    '<div class="tblw"><table><thead><tr><th class="l">Section</th><th class="l">Manager</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th><th>Avg final</th><th>Target</th></tr></thead><tbody>' +
-    row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>';
+  $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">Click a section row to open the heatmap with that section expanded. Bars show the share of engineers with an approved final level.</p>' + tabs('section') +
+    '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>To review</th></tr></thead><tbody>' +
+    row(d.total, true).replace('<tr class="tot">', '<tr class="tot">') + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
+    '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more. To review: new = submitted, not yet opened; updated = changed after review.</p>';
 }
 
 // ---------- sub-skill expansion (shared by tables) ----------
