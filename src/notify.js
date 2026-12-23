@@ -28,6 +28,11 @@ function create(db, { HttpError }) {
       WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code`, y);
     const over = {};
     const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? s.slice(0, 117) + '...' : s; };
+    const noteList = (id, yr, col, label) => {
+      if (!['self_note', 'reviewer_note', 'final_note'].includes(col)) return '';
+      const rows = all('SELECT k.code, a.' + col + ' n FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? ORDER BY k.sort_order', id, yr).filter(x => x.n && x.n.trim());
+      return rows.length ? ' ' + label + ' - ' + rows.map(x => x.code + ': ' + clip(x.n)).join('; ') + '.' : '';
+    };
     const notesOf = (id, yr) => {
       const rows = all('SELECT k.code, a.reviewer_note rn, a.final_note fn FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? ORDER BY k.sort_order', id, yr);
       const f = rows.filter(x => x.fn && x.fn.trim()).map(x => x.code + ': ' + clip(x.fn)), v = rows.filter(x => x.rn && x.rn.trim()).map(x => x.code + ': ' + clip(x.rn));
@@ -36,9 +41,9 @@ function create(db, { HttpError }) {
     for (const e of emps) {
       const ts = e.updated_at || '';
       if (e.status === 'Draft' && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
-      if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.', ts, href: '#form/' + e.code });
-      if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.', ts, href: '#form/' + e.code });
-      if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.', ts, href: '#form/' + e.code });
+      if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
+      if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts, href: '#form/' + e.code });
+      if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes') + noteList(e.id, y, 'final_note', 'Approver comments'), ts, href: '#form/' + e.code });
       if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.' + notesOf(e.id, y), ts, href: '#engineer/' + e.code });
       if ((e.status === 'Reviewed' || e.status === 'FinalJudged') && me.id === e.id) sent.push({ key: 'rvd:' + y + ':' + e.id + ':' + ts, kind: 'reviewed', title: 'Review done', text: 'Your reviewer finished the review. Levels and notes are shown after approval.', ts, href: '#form/' + e.code });
       if (e.status === 'Draft' && me.id === e.id) {
