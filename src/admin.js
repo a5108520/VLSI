@@ -22,10 +22,11 @@ function create(db, { HttpError }) {
     run('UPDATE audit_log SET version=? WHERE id=?', 'v' + id, id);
   }
   const needAdmin = me => { if (me.role !== 'Admin') throw err(403, 'Admin only'); };
+  const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase().replace(/^@/, ''));
   const openYear = () => { const r = one("SELECT MAX(year) y FROM cycle WHERE state='Open'"); return r && r.y != null ? r.y : null; };
   const nextYear = () => { const o = openYear(); return o != null ? o + 1 : one("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'").y + 1; };
   const activeSkills = y => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', y, y);
-  const missingAssign = () => all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id) ORDER BY code").map(r => r.code);
+  const missingAssign = () => all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id OR reviewer_id NOT IN (SELECT id FROM employee WHERE active=1) OR approver_id NOT IN (SELECT id FROM employee WHERE active=1)) ORDER BY code").map(r => r.code);
 
   // ---------- overview ----------
   function overview(me) {
@@ -246,6 +247,7 @@ function create(db, { HttpError }) {
     }));
     return {
       people,
+      inactive: all('SELECT code,name,email,role,section FROM employee WHERE active=0 ORDER BY name'), placeholderCount: one("SELECT COUNT(*) c FROM employee WHERE active=1 AND lower(email) LIKE '%@example.com'").c, domains: DOMAINS,
       reviewers: all("SELECT email,name FROM employee WHERE active=1 AND role<>'Admin' ORDER BY name").map(r => r.email),
       approvers: all("SELECT email,name FROM employee WHERE active=1 AND role IN ('Approver','DeptHead') ORDER BY name").map(r => r.email),
     };
@@ -290,7 +292,85 @@ function create(db, { HttpError }) {
     });
   }
 
-  // ---------- targets ----------
+  // ---------- add / deactivate people ----------
+  function peopleAdd(me, body) {
+    needAdmin(me);
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw err(400, 'invalid email');
+    if (!DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) throw err(400, 'email must end with ' + DOMAINS.map(x => '@' + x).join(' or '));
+    const ex = one('SELECT active FROM employee WHERE lower(email)=?', email);
+    if (ex) throw err(409, 'this email already exists' + (ex.active ? '' : ' (inactive: reactivate it instead)'));
+    const name = String(body.name || '').trim();
+    if (!name || name.length > 60) throw err(400, 'name is required (max 60 characters)');
+    const role = String(body.role || 'Engineer');
+    if (!['Engineer', 'Reviewer', 'Approver', 'DeptHead', 'Admin'].includes(role)) throw err(400, 'unknown role');
+    const global = role === 'DeptHead' || role === 'Admin';
+    const section = global ? 'All' : String(body.section || '').trim().toUpperCase();
+    if (!global && !/^[A-Z0-9_-]{1,10}$/.test(section)) throw err(400, 'section is required (letters or digits, max 10)');
+    if (role === 'Approver' && one("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=?", section)) throw err(409, 'section ' + section + ' already has a manager (one per section)');
+    let exp = null;
+    if (body.expYears !== undefined && body.expYears !== null && body.expYears !== '') { exp = Number(body.expYears); if (!Number.isInteger(exp) || exp < 0 || exp > 60) throw err(400, 'experience must be 0-60 whole years'); }
+    const findP = (v0, label, roles) => {
+      const v = String(v0 || '').trim().toLowerCase(); if (!v) return null;
+      const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
+      if (!p) throw err(400, label + ' ' + v + ' not found (add that person first)');
+      if (p.role === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label);
+      if (roles && !roles.includes(p.role)) throw err(400, label + ' must have role ' + roles.join(' or '));
+      return p.id;
+    };
+    let rev = null, app = null, bak = null; const warn = [];
+    if (role === 'Engineer') {
+      rev = findP(body.reviewerEmail, 'reviewer');
+      app = findP(body.approverEmail, 'approver', ['Approver', 'DeptHead']);
+      if (app == null) { const m = all("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=?", section); if (m.length === 1) app = m[0].id; }
+      const head = one("SELECT id FROM employee WHERE active=1 AND role='DeptHead' LIMIT 1");
+      if (head && head.id !== app) bak = head.id;
+      if (rev == null) warn.push('no reviewer set'); if (app == null) warn.push('no approver set');
+    }
+    const secMgr = one("SELECT email FROM employee WHERE active=1 AND role='Approver' AND section=?", section);
+    const appRow = app != null ? one('SELECT email FROM employee WHERE id=?', app) : null;
+    const manager = global ? null : (secMgr ? secMgr.email : appRow ? appRow.email : null);
+    let base = email.split('@')[0].toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 12) || 'USER';
+    let code = base, i = 1; while (one('SELECT 1 x FROM employee WHERE code=?', code)) code = base.slice(0, 9) + '_' + (++i);
+    return tx(() => {
+      const id = Number(run('INSERT INTO employee(code,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id) VALUES (?,?,?,?,?,?,?,?,?,?)', code, name, email, section, manager, exp, role, rev, app, bak).lastInsertRowid);
+      const oy = openYear();
+      if (role === 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", id, oy, stamp());
+      audit(me.email, 'Added user', name, '-', role + ' ' + email + (global ? '' : ', section ' + section));
+      return { ok: true, code, warning: warn.length ? warn.join(', ') + '; set them in the table below before a cycle opens' : null };
+    });
+  }
+  function peopleActive(me, body) {
+    needAdmin(me);
+    const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
+    if (!e) throw err(404, 'person not found');
+    const on = body.active === true;
+    if (on === !!e.active) return { ok: true, changed: 0 };
+    if (!on) {
+      const n = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND (reviewer_id=? OR approver_id=? OR backup_approver_id=?)', e.id, e.id, e.id, e.id).c;
+      if (n) throw err(409, e.name + ' is still the reviewer, approver or backup of ' + n + ' people; reassign them first');
+    } else if (e.role === 'Approver' && one("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=? AND id<>?", e.section, e.id)) throw err(409, 'section ' + e.section + ' already has a manager (one per section)');
+    return tx(() => {
+      run('UPDATE employee SET active=? WHERE id=?', on ? 1 : 0, e.id);
+      const oy = openYear();
+      if (on && e.role === 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
+      audit(me.email, on ? 'Reactivated user' : 'Deactivated user', e.name, on ? 'inactive' : 'active', on ? 'active' : 'inactive');
+      return { ok: true, changed: 1 };
+    });
+  }
+  function peopleDeactivateDomain(me, body) {
+    needAdmin(me);
+    const dom = String(body.domain || '').trim().toLowerCase().replace(/^@/, '');
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom)) throw err(400, 'invalid domain');
+    if (String(body.confirm || '') !== 'DEACTIVATE ' + dom) throw err(400, 'type "DEACTIVATE ' + dom + '" to confirm');
+    if (me.id > 0 && String(me.email).toLowerCase().endsWith('@' + dom)) throw err(409, 'you cannot deactivate your own domain');
+    return tx(() => {
+      const n = Number(run('UPDATE employee SET active=0 WHERE active=1 AND lower(email) LIKE ?', '%@' + dom).changes);
+      const orphans = one("SELECT COUNT(*) c FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IN (SELECT id FROM employee WHERE active=0) OR approver_id IN (SELECT id FROM employee WHERE active=0))").c;
+      audit(me.email, 'Deactivated users by domain', '@' + dom, '-', n + ' people');
+      return { ok: true, deactivated: n, orphans };
+    });
+  }
   function targetsGet(me, year) {
     needAdmin(me);
     const codes = activeSkills(year).map(k => k.code).concat('AVG');
@@ -376,6 +456,9 @@ function create(db, { HttpError }) {
       case 'POST /api/admin/cycles/close': return cyclesClose(me, body);
       case 'GET /api/admin/people': return peopleGet(me);
       case 'POST /api/admin/people/save': return peopleSave(me, body);
+      case 'POST /api/admin/people/add': return peopleAdd(me, body);
+      case 'POST /api/admin/people/active': return peopleActive(me, body);
+      case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);

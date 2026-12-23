@@ -187,3 +187,8 @@ th.subh { background:#dbeafe; color:#1d4ed8; }
 td.sbc { border-left:1px solid #bfdbfe; border-right:1px solid #bfdbfe; }
 tr.sec td { background:#f8fafc; } tr.tot td { background:#f1f5f9; }
 .login { background:rgba(15,23,42,.72); backdrop-filter:blur(4px); } .loginbox { border-radius:18px; }
+.addu .frm { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; align-items:end; }
+.frm label { display:flex; flex-direction:column; gap:3px; font-size:.76rem; font-weight:700; color:var(--s500); }
+.frm input, .frm select { padding:7px 9px; border:1px solid var(--s300); border-radius:10px; font:inherit; font-weight:500; color:var(--s800); background:#fff; }
+.frm .pri { background:var(--primary); border-color:var(--primary); color:#fff; padding:8px; }
+.addu { margin-bottom:14px; }

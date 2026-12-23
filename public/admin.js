@@ -115,9 +115,23 @@ async function adPeople() {
   const secs = [...new Set(d.people.map(p => p.section))].sort();
   const opts = (list, cur) => { const l = cur && !list.includes(cur) ? list.concat(cur) : list; return '<option value=""></option>' + l.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join(''); };
   const draw = () => {
+    if (S.addOpen === undefined) S.addOpen = new URLSearchParams(location.search).get('addu') === '1';
+    const refresh = async msg => { const fresh = await api('/api/admin/people'); Object.assign(d, fresh); await loadMeta(); draw(); if (msg) note(msg, true); };
+    const optE = (list, cur) => '<option value=""></option>' + list.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join('');
+    const addPanel = () => {
+      let h = '<div class="tabs"><button class="btn" id="bAddU">' + (S.addOpen ? 'Close form' : '+ Add user') + '</button>' + (d.placeholderCount ? '<button class="btn" id="bPh">Deactivate placeholder people (' + d.placeholderCount + ')</button>' : '') + '</div>';
+      if (S.addOpen) h += '<div class="card addu"><h3>Add user <span>sign-in email domains: ' + esc(d.domains.map(x => '@' + x).join(', ')) + '</span></h3><div class="frm">' +
+        '<label>Email<input id="auE" type="text" placeholder="name@renesas.com"></label><label>Name<input id="auN" type="text"></label>' +
+        '<label>Role<select id="auR"><option>Engineer</option><option>Reviewer</option><option>Approver</option><option>DeptHead</option><option>Admin</option></select></label>' +
+        '<label>Section<input id="auS" type="text" placeholder="A"></label><label>Experience (yrs)<input id="auX" type="number" min="0" max="60"></label>' +
+        '<label>Reviewer<select id="auV">' + optE(d.reviewers, '') + '</select></label><label>Approver (blank = section manager)<select id="auA">' + optE(d.approvers, '') + '</select></label>' +
+        '<label>&nbsp;<button class="btn pri" id="bAU">Add</button></label></div></div>';
+      if (d.inactive.length) h += '<p class="lead">Inactive (kept for history): ' + d.inactive.slice(0, 30).map(x => esc(x.name) + ' <button class="btn" data-on="' + esc(x.code) + '">Reactivate</button>').join(' &middot; ') + (d.inactive.length > 30 ? ' ... ' + (d.inactive.length - 30) + ' more' : '') + '</p>';
+      return h;
+    };
     const rows = d.people.filter(p => sec === 'All' || p.section === sec);
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Experience can be corrected at any time.</p>' + adTabs('people') +
-      '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
+      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th>Role</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
       rows.map(p => p.role === 'Admin' ? '<tr><td class="l">' + esc(p.name) + '</td><td>Admin</td><td>' + esc(p.section) + '</td><td colspan="5" class="nv">no assignments</td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + esc(p.name) + (p.problem ? ' (needs reviewer and approver)' : '') + '</td><td>' + esc(p.role) + '</td><td>' + esc(p.section) + '</td>' +
@@ -125,8 +139,12 @@ async function adPeople() {
         '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
-        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>').join('') + '</tbody></table></div>';
+        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
     $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
+    $('#bAddU').onclick = () => { S.addOpen = !S.addOpen; draw(); };
+    if ($('#bPh')) $('#bPh').onclick = async () => { const t = prompt('This deactivates every @example.com person (kept for history, not deleted).\nType DEACTIVATE example.com to confirm:'); if (t == null) return; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };
+    if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, role: g('auR'), section: g('auS'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
+    document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !confirm('Deactivate ' + code + '? They can no longer sign in and disappear from the dashboards; history is kept.')) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
     document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
       const code = b.dataset.sv, p = d.people.find(x => x.code === code), g = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]').value;
       const body = { code, reviewerEmail: g('reviewer'), approverEmail: g('approver'), backupEmail: g('backup'), expYears: g('exp') };

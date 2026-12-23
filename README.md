@@ -80,6 +80,9 @@ The home page follows the deck (slide 5): KPI cards, a "Final levels approved" c
 ## First admin
 Until real people are loaded, list your email in `SKILL_ADMIN_EMAILS` (set in `run_skill_dashboard.csh`); it then signs in as Admin even though it is not in the employee list. A listed email that is in the list uses its real record. Because sign-in has no password, anyone who types a listed address becomes Admin: use a trusted network only.
 
+## Adding people
+Admin console, Roles & assignments: **+ Add user** (email in an allowed domain, name, role, section, experience, reviewer, approver; the approver defaults to the section manager, one manager per section) and **Deactivate / Reactivate** per person. Deactivated people cannot sign in and disappear from the dashboards, but nothing is deleted. **Deactivate placeholder people** switches off everyone at `@example.com` after a typed confirmation. A cycle cannot open while an engineer points at an inactive reviewer or approver.
+
 ## Notifications (bell)
 The bell in the top bar has two lists: **To do** (a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items; the badge counts these and they go away when you act) and **Sent / updates** (your change requests and their decisions, your approved final levels, a record sent back to you; "Mark all read" clears the dot). It is computed from the data on each request, refreshes every 30 s, and is hidden for guests. Approving or rejecting a change request can carry a comment, which the requester sees; the approval to-do shows the requester's reason; the engineer gets a "Review done" update (levels and notes stay hidden until approval) and, once approved, the approver's and reviewer's notes. The review request shows the engineer's self-evaluation notes, the final-judgement and approval to-dos show the reviewer's notes (and the approver's comments). Email is not sent. Tests fix the date with `SKILL_NOW`.
 
