@@ -92,6 +92,18 @@ def test_report_with_a_new_variable_maps_everything_and_writes_only_when_applied
     assert load_project(manifest).sources            # the project still loads
 
 
+def test_a_relative_folder_is_relative_to_the_project_and_an_empty_one_is_refused(soc):
+    from socrtl.services.export_service import ExportError
+    from socrtl.services.export_service.pathvars import path_variables
+
+    root, proj, m, g = soc
+    manifest = Path(proj.manifest_path)
+    v, _ = path_variables(manifest, PathStyle.VARIABLE, {"RTL": "rtl"})
+    assert Path(v["RTL"]) == (root / "rtl")
+    with pytest.raises(ExportError, match="give the folder"):
+        path_variables(manifest, PathStyle.VARIABLE, {"X": "  "})
+
+
 def test_nothing_is_written_for_another_style(soc):
     root, proj, m, g = soc
     manifest = Path(proj.manifest_path)

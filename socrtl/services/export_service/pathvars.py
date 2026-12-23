@@ -27,7 +27,12 @@ def path_variables(manifest: Path, style: PathStyle | str, new_variables: dict[s
     project.yaml ``env:`` only when ``apply`` is true. A name that already has another value is an error."""
     if str(style) != PathStyle.VARIABLE.value:
         return {}, {}
-    new = {n: Path(f) for n, f in (new_variables or {}).items()}
+    new: dict[str, Path] = {}
+    for n, f in (new_variables or {}).items():
+        if not str(f).strip():
+            raise ExportError(f"variable {n}: give the folder it stands for")
+        q = Path(str(f).strip())
+        new[n] = q if q.is_absolute() else Path(manifest).parent / q   # a relative folder is relative to the project folder
     try:
         written = add_env_variables(manifest, new) if (new and apply) else {}
         have = declared_variables(manifest, env)

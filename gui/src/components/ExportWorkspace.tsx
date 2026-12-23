@@ -204,7 +204,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const common = { snapshot: source || undefined };
   const pathBody = (apply: boolean): Record<string, unknown> => ({
     path_style: pathStyle,
-    ...(pathStyle === "VARIABLE" && newVar && newVar.name.trim()
+    ...(pathStyle === "VARIABLE" && newVar && newVar.name.trim() && newVar.folder.trim()
       ? { new_variables: { [newVar.name.trim()]: newVar.folder }, apply_variables: apply && varSave } : {}),
   });
   const fp = fl?.paths ?? null;
@@ -523,8 +523,11 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                       {Object.keys(fp.variables).length ? `Variables in project.yaml env: ${Object.keys(fp.variables).join(", ")}. ` : "project.yaml defines no variables (env:). "}
                       {fp.unmapped.length > 0 && !newVar && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion &&
                         <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}?</button>}</>}
-                      {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
-                          onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <code>{newVar.folder}</code>
+                      {!newVar && !fp.suggestion && <button data-testid="x2-var-add" onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable?</button>}
+    {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
+                          onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <input data-testid="x2-var-folder" value={newVar.folder} style={{ width: 300 }} placeholder="folder the variable stands for, e.g. /proj/ip or ip/gpu"
+        title="The folder the variable stands for (absolute, or relative to the project folder). Files inside it are written as ${NAME}/..."
+        onChange={(e) => setNewVar({ ...newVar, folder: e.target.value })} />
                         <label className="chk"><input type="checkbox" data-testid="x2-var-save" checked={varSave} onChange={(e) => setVarSave(e.target.checked)} /> Keep it in project.yaml (env:)</label>
                         <button data-testid="x2-var-remove" onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
                     </div>)}
