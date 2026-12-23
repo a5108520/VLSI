@@ -22,6 +22,12 @@ On a fresh clone, `start.bat` creates `data/skill.db` with **placeholder example
 ## Pages
 `#home`, `#sections/section|skill|engineer`, `#heatmap/<section>`, `#engineer/<code>`, `#history/<code>`, `#form/<code>` (assessment form), `#requests` (change requests), `#audit` (Admin and department head), `#admin/...` (Admin only).
 
+## Sub-skills
+- Engineers and reviewers rate every **sub-skill** 1-5. The skill level is calculated as the weighted mean of its sub-skills (by share), **rounded half up**.
+- Only the approver can override a calculated skill level, and approval is refused without a comment.
+- After approval, edits go through a change request on a **sub-skill**; the skill level is recalculated when it is approved.
+- In the tables, heatmap, engineer detail and history, click the arrow next to a skill to expand it into sub-skills. URL shortcuts: `?exp=RTL,AI` expands columns, `?hsubs=1` shows sub-skills on the home bars.
+- The reseeded placeholder data has sub-skill levels for every engineer and year.
 ## Login is a stub
 There is **no real authentication yet**. The user comes from the "View as" dropdown or `?as=<email>`, so anyone who can reach the server can act as any user. Do not expose it beyond `127.0.0.1` until company SSO is connected (an open decision in the deck).
 
