@@ -32,5 +32,6 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/admin/overview', 'boot.admin@renesas.com'); check('bootstrap admin can open the admin api', r.s === 200, r);
   r = await get('/api/meta', 'other.person@renesas.com'); check('other unlisted renesas email is still rejected', r.s === 401, r);
   r = await get('/api/version'); check('version endpoint needs no sign-in and returns a string', r.s === 200 && typeof r.j.v === 'string' && r.j.v.length > 0, r);
+  r = await get('/api/home', 'head.dept@example.com'); check('home has the approved sparkline and +pts vs 7 days', r.s === 200 && Array.isArray(r.j.spark) && r.j.spark.length >= 2 && r.j.spark[r.j.spark.length - 1].n === r.j.kpi.approved && typeof r.j.ptsWeek === 'number' && r.j.ptsWeek > 0, r.j && { spark: r.j.spark, ptsWeek: r.j.ptsWeek });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

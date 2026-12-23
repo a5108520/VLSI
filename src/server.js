@@ -105,7 +105,7 @@ function skillsOf(year) {
 // Visible engineers for a year, enriched
 function loadRows(year, me) {
   const cy = cycleOf(year);
-  const emps = all(`SELECT e.*, s.status, s.opened, s.updated_after_review
+  const emps = all(`SELECT e.*, s.status, s.opened, s.updated_after_review, s.updated_at
     FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
     WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year).filter(e => visible(me, e) || me.role === 'Guest');
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
@@ -142,6 +142,22 @@ function statusCounts(rows) {
   return c;
 }
 
+// Cumulative approved count by approval date (assessment_status.updated_at) and the change in approved share over the last 7 days.
+// The database keeps no daily history, so this is rebuilt from the approval dates.
+function approvedTrend(rows, year) {
+  const ap = rows.filter(r => r.approved), cy = cycleOf(year);
+  const ds = ap.map(r => (/^\d{4}-\d{2}-\d{2}/.test(r.updated_at || '') ? String(r.updated_at).slice(0, 10) : null));
+  const dated = ds.filter(Boolean).sort();
+  const DAY = 86400000, day = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)), iso = t => new Date(t).toISOString().slice(0, 10);
+  const nowS = iso(Date.UTC(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()));
+  const endT = day(cy && cy.state === 'Open' ? nowS : (dated.length ? dated[dated.length - 1] : nowS));
+  const cnt = t => ds.filter(d => d === null || Math.min(day(d), endT) <= t).length;
+  let start = Math.max(dated.length ? Math.min(day(dated[0]), endT) : endT, endT - 29 * DAY);
+  start = Math.min(start, endT - DAY);
+  const spark = []; for (let t = start; t <= endT; t += DAY) spark.push({ d: iso(t), n: cnt(t) });
+  const total = rows.length;
+  return { spark, ptsWeek: total ? Math.round((cnt(endT) - cnt(endT - 7 * DAY)) / total * 1000) / 10 : null };
+}
 function home(year, me) {
   const rows = loadRows(year, me);
   const F = finalsOf(year), P = finalsOf(year - 1);
@@ -180,7 +196,7 @@ function home(year, me) {
       overdue: rows.filter(r => r.overdue).length,
       dueSoon: rows.filter(r => r.dueSoon).length,
     },
-    statusCounts: statusCounts(rows), trend, skills, sections,
+    statusCounts: statusCounts(rows), trend, skills, sections, ...approvedTrend(rows, year),
     levelDist: [1, 2, 3, 4, 5].map(l => ({ level: l, engineers: approved.filter(r => Math.round(r.avg) === l).length })),
   };
 }

@@ -111,6 +111,18 @@ const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i %
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; route(); } });
 
+function heroTrend(h) {
+  const sp = h.spark || [], p = h.ptsWeek;
+  let s = '';
+  if (sp.length > 1) {
+    const W = 220, H = 50, mx = Math.max(1, ...sp.map(x => x.n)), mn = Math.min(...sp.map(x => x.n)), rg = Math.max(1, mx - mn);
+    const X = i => 4 + i * (W - 8) / (sp.length - 1), Y = v => H - 6 - (v - mn) / rg * (H - 14);
+    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50"><polyline points="' + sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x.n).toFixed(1)).join(' ') + '" fill="none" stroke="#7dd3fc" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg>' +
+      '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; cumulative approved</div>';
+  }
+  const pt = p == null ? '' : '<span class="pts ' + (p > 0 ? 'up' : p < 0 ? 'down' : '') + '">' + (p > 0 ? '&#9650; +' : p < 0 ? '&#9660; ' : '') + p + ' pts vs 7 days ago</span>';
+  return '<div class="herot">' + pt + s + '</div>';
+}
 async function pageHome() {
   const h = await api('/api/home'), k = h.kpi, v = $('#view');
   const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
@@ -153,7 +165,7 @@ async function pageHome() {
     '<div class="hg">' +
     '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
-    '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
+    heroTrend(h) + '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +

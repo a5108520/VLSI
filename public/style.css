@@ -268,3 +268,9 @@ td.wrap { min-width:160px; max-width:260px; font-size:.76rem; }
 .bp-i { padding:13px 18px; }
 .bp-i b { font-size:.96rem; } .bp-i span { font-size:.9rem; } .bp-i small { font-size:.78rem; }
 .bp-e { padding:24px 18px; font-size:.95rem; }
+/* ---- navy card: trendline and +pts ---- */
+.herot { margin-top:14px; }
+.hero .pts { display:inline-block; font-weight:800; font-size:.92rem; color:#cbd5e1; margin-bottom:4px; }
+.hero .pts.up { color:#86efac; } .hero .pts.down { color:#fda4af; }
+.hero .spark { display:block; margin-top:2px; }
+.herot-s { font-size:.72rem; color:rgba(255,255,255,.6); margin-top:2px; }
