@@ -6,13 +6,14 @@ import { layoutLogic, inHandle, OUT_HANDLE, pinTop, widthText, mergeLogic, type 
 import type { LGraph, LNode, LRegion } from "../logicTypes";
 import { edgeTypes } from "./ElkEdge";
 import { traceLogic, type LogicTrace, type TraceDir } from "../logicTrace";
+import { collapseGroups, groupLogic } from "../logicGroups";
 
 const SYMBOL_OPS = new Set(["SIGNAL", "CONST"]);
 
 function LogicOpNode({ id, data, selected }: NodeProps<Node<LogicNodeData>>) {
   const n = data.node;
   const cls = ["lop", `op-${n.op.toLowerCase()}`, selected ? "sel" : "", data.dim ? "dim" : "", data.hot ? "hot" : "",
-               n.reason ? "opaque" : "", n.op === "SIGNAL" && n.is_input ? "in" : "", n.op === "SIGNAL" && n.is_output ? "out" : ""].join(" ");
+               n.reason ? "opaque" : "", "nopan", n.op === "SIGNAL" && n.is_input ? "in" : "", n.op === "SIGNAL" && n.is_output ? "out" : ""].join(" ");
   const w = widthText(n.width);
   const title = [n.expr_text ?? n.label, n.reason ? `not modelled: ${n.reason}` : "", n.width ? `${n.width} bit${n.width === 1 ? "" : "s"}${n.signed ? ", signed" : ""}` : ""]
     .filter(Boolean).join("\n");
@@ -22,7 +23,7 @@ function LogicOpNode({ id, data, selected }: NodeProps<Node<LogicNodeData>>) {
         <Handle key={p.name} id={inHandle(p.name)} type="target" position={Position.Left} className="pin-h" style={{ top: pinTop(n, i) }} />
       ))}
       <div className="lop-title">{n.label}{w && <span className="lop-w">{w}</span>}</div>
-      {!SYMBOL_OPS.has(n.op) && n.op !== "EXPAND" && n.pins.map((p) => <div key={p.name} className="lop-pin">{p.name.replace(/#\d+$/, "")}</div>)}
+      {!SYMBOL_OPS.has(n.op) && n.op !== "EXPAND" && n.op !== "GROUP" && n.pins.map((p) => <div key={p.name} className="lop-pin">{p.name.replace(/#\d+$/, "")}</div>)}
       {n.op === "DFF" && <div className="lop-sub">{n.params.edge === "negedge" ? "↓" : "↑"} {n.params.rst_kind ? `rst ${n.params.rst_active}→${n.params.rst_value}` : ""}</div>}
       <Handle id={OUT_HANDLE} type="source" position={Position.Right} className="pin-h" />
     </div>
@@ -32,12 +33,13 @@ const nodeTypes = { lop: memo(LogicOpNode) };
 
 interface Props {
   instance: string;
+  level: "functional" | "detailed";
   onOpenRtl: (file: string, line: number) => void;
   highlight?: Set<string> | null;       // trace: node ids on the traced path (null = no trace)
   onGraph?: (g: LGraph | null) => void;
 }
 
-function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
+function Canvas({ instance, level, onOpenRtl, highlight, onGraph }: Props) {
   const [graph, setGraph] = useState<LGraph | null>(null);
   const [regions, setRegions] = useState<Record<string, LRegion>>({});
   const [laid, setLaid] = useState<LogicLaid | null>(null);
@@ -49,6 +51,7 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
   const [trace, setTrace] = useState<LogicTrace | null>(null);          // Trace is independent of the level and of the expansion
   const [onlyTraced, setOnlyTraced] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());          // functional groups shown as their operators
   const seq = useRef(0);
   const rf = useReactFlow();
 
@@ -71,30 +74,37 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
   useEffect(() => { setGraph(null); setLaid(null); setSel(null); void load(); return () => { seq.current++; }; }, [load]);
   useEffect(() => { onGraph?.(graph); }, [graph, onGraph]);
 
+  const groups = useMemo(() => (graph ? groupLogic(graph) : []), [graph]);
+  const groupOf = useMemo(() => { const m = new Map<string, string>(); for (const x of groups) for (const id of x.members) m.set(id, x.id); return m; }, [groups]);
+  const shown = useMemo(() => (graph ? (level === "detailed" ? graph : collapseGroups(graph, groups, open)) : null), [graph, groups, open, level]);
+  const toggleGroup = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   useEffect(() => {
-    if (!graph) return;
+    if (!shown) return;
     let cancel = false;
-    layoutLogic(graph).then((l) => { if (!cancel) { setLaid(l); setRev((r) => r + 1); } }).catch((e) => { if (!cancel) setErr((e as Error).message); });
+    layoutLogic(shown).then((l) => { if (!cancel) { setLaid(l); setRev((r) => r + 1); } }).catch((e) => { if (!cancel) setErr((e as Error).message); });
     return () => { cancel = true; };
-  }, [graph]);
+  }, [shown]);
   useEffect(() => { if (laid) { const t = setTimeout(() => rf.fitView({ padding: 0.12 }), 100); return () => clearTimeout(t); } }, [laid, rf]);
 
   // a trace only changes how nodes are DRAWN: positions, expansion and the graph itself stay as they are
   const tr = useMemo(() => (trace && graph ? traceLogic(graph, trace.root, trace.dir) : null), [trace, graph]);
+  // Trace runs on the FULL graph; a collapsed group is on the path when any of its operators is
+  const groupMembers = useMemo(() => new Map(groups.map((x) => ["G:" + x.id, x.members])), [groups]);
+  const onPath = (id: string): boolean => !!tr && (tr.nodes.has(id) || !!groupMembers.get(id)?.some((m) => tr.nodes.has(m)));
   const nodes = useMemo(() => (laid?.nodes ?? []).map((n) => {
-    const on = tr ? tr.nodes.has(n.id) : highlight ? highlight.has(n.id) : null;
+    const on = tr ? onPath(n.id) : highlight ? highlight.has(n.id) : null;
     return { ...n, selected: n.id === sel, hidden: !!tr && onlyTraced && !on,
              data: { ...n.data, dim: on === false, hot: on === true } };
-  }), [laid, sel, highlight, tr, onlyTraced]);
+  }), [laid, sel, highlight, tr, onlyTraced, groupMembers]);  // eslint-disable-line react-hooks/exhaustive-deps
   const edges = useMemo(() => (laid?.edges ?? []).map((e) => {
     if (!tr) return e;
-    const on = tr.wires.has(e.id);
+    const on = tr.wires.has(e.id) || ((groupMembers.has(e.source) || groupMembers.has(e.target)) && onPath(e.source) && onPath(e.target));
     return { ...e, hidden: onlyTraced && !on, style: { ...e.style, opacity: on ? 1 : 0.15, ...(on ? { stroke: "#2ee6d6" } : {}) } };
-  }), [laid, tr, onlyTraced]);
-  const startTrace = (id: string, dir: TraceDir) => { setTrace({ root: id, dir }); setMenu(null); };
+  }), [laid, tr, onlyTraced, groupMembers]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const startTrace = (id: string, dir: TraceDir) => { setTrace({ root: id.startsWith("G:") ? id.slice(2) : id, dir }); setMenu(null); };
   const traceName = trace ? (graph?.nodes.find((n) => n.id === trace.root)?.label ?? trace.root) : "";
 
-  const selNode: LNode | null = useMemo(() => graph?.nodes.find((n) => n.id === sel) ?? null, [graph, sel]);
+  const selNode: LNode | null = useMemo(() => shown?.nodes.find((n) => n.id === sel) ?? null, [shown, sel]);
   const where = selNode?.region_id ? regions[selNode.region_id] : undefined;
   const pending = graph?.boundaries[0]?.pending;
 
@@ -105,7 +115,7 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
                  minZoom={0.05} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false} elementsSelectable
                  onlyRenderVisibleElements={nodes.length > 400}
                  onNodeClick={(_, n) => { const d = n.data as LogicNodeData; if (d.node.op === "EXPAND" && pending) void load(pending); else setSel(n.id); }}
-                 onNodeDoubleClick={(_, n) => { const d = (n.data as LogicNodeData).node; const r = d.region_id ? regions[d.region_id] : undefined; if (r) onOpenRtl(r.file, r.start_line); }}
+                 onNodeDoubleClick={(_, n) => { const d = (n.data as LogicNodeData).node; if (d.op === "GROUP") { toggleGroup(d.id.slice(2)); return; } const r = d.region_id ? regions[d.region_id] : undefined; if (r) onOpenRtl(r.file, r.start_line); }}
                  onNodeContextMenu={(e, n) => { e.preventDefault(); setMenu({ x: (e as unknown as MouseEvent).clientX, y: (e as unknown as MouseEvent).clientY, id: n.id }); }}
                  onPaneClick={() => { setSel(null); setMenu(null); }}>
         <Background gap={20} color="rgba(128,142,165,.35)" />
@@ -114,11 +124,20 @@ function Canvas({ instance, onOpenRtl, highlight, onGraph }: Props) {
       </ReactFlow>
       {graph?.partial && <div className="banner" data-testid="logic-partial">Partial: {pending?.length ?? 0} more driver(s) are not shown. Click “+ Expand more”.</div>}
       {graph && graph.notes.length > 0 && <div className="banner muted" data-testid="logic-notes">{graph.notes.join(" · ")}</div>}
+      {level === "functional" && groups.length > 0 && (
+        <div className="logic-groupbar" data-testid="logic-groupbar">
+          {groups.length} functional group(s)
+          <button data-testid="groups-expand-all" onClick={() => setOpen(new Set(groups.map((x) => x.id)))}>Expand all groups</button>
+          <button data-testid="groups-collapse-all" onClick={() => setOpen(new Set())}>Collapse all</button>
+        </div>)}
       {menu && (
         <div className="logic-menu" data-testid="logic-menu" style={{ position: "fixed", left: menu.x, top: menu.y }}>
           <button data-testid="trace-in" onClick={() => startTrace(menu.id, "in")}>Trace Fan-in</button>
           <button data-testid="trace-out" onClick={() => startTrace(menu.id, "out")}>Trace Fan-out</button>
           <button data-testid="trace-both" onClick={() => startTrace(menu.id, "both")}>Trace Both Directions</button>
+          {level === "functional" && (menu.id.startsWith("G:")
+            ? <button data-testid="group-expand" onClick={() => { toggleGroup(menu.id.slice(2)); setMenu(null); }}>Expand group</button>
+            : groupOf.has(menu.id) && <button data-testid="group-collapse" onClick={() => { toggleGroup(groupOf.get(menu.id)!); setMenu(null); }}>Collapse group</button>)}
           {trace && <button data-testid="trace-clear-menu" onClick={() => { setTrace(null); setMenu(null); }}>Clear Trace</button>}
         </div>
       )}

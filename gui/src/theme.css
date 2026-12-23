@@ -830,3 +830,5 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .logic-menu button { text-align: left; background: transparent; border: none; color: var(--ink, #dfe6f2); padding: 3px 10px; }
 .logic-menu button:hover { background: var(--btn, #0e639c); color: #fff; }
 .logic-tracebar { position: absolute; left: 8px; top: 8px; right: 300px; background: var(--sidebar, #1a2230); border: 1px solid #2ee6d6; border-radius: 6px; padding: 4px 8px; font-size: 11px; z-index: 5; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lop.op-group { border-width: 2px; border-color: #6a8fd8; cursor: pointer; text-align: center; }
+.logic-groupbar { position: absolute; left: 8px; bottom: 28px; background: var(--sidebar, #1a2230); border: 1px solid var(--bd, #3b4a63); border-radius: 6px; padding: 3px 8px; font-size: 11px; z-index: 5; display: flex; gap: 8px; align-items: center; }

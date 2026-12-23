@@ -166,7 +166,7 @@ export function LogicNode({ id, data }: P) {
   return (
     <div className={`sch-node logic nopan ${ctx.highlighted.has(id) ? "hl" : ""}`} data-testid={`node-${id}`}
          onDoubleClick={(e) => { e.stopPropagation(); ctx.onLogic?.(); }}
-         title="Operators / procedural logic in this scope. Double-click: show the operators (Logic Detail: Detailed).">
+         title="Operators / procedural logic in this scope. Double-click: show its functional groups (Logic Detail: Functional).">
       {data.node.label}<Handles />
     </div>
   );

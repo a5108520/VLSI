@@ -107,7 +107,7 @@ export default function App() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [connectPort, setConnectPort] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
-  const [logicLevel, setLogicLevel] = useState<"abstract" | "detailed">("abstract");   // Logic Detail (independent of Trace)
+  const [logicLevel, setLogicLevel] = useState<"abstract" | "functional" | "detailed">("abstract");   // Logic Detail (independent of Trace)
   const [detail, setDetail] = useState(false);          // pins view: every port, exact bits, drag to connect
   const [pinQ, setPinQ] = useState("");
   const [pinQLive, setPinQLive] = useState("");
@@ -477,18 +477,10 @@ export default function App() {
       setMenu({ x, y, title: `wire ${t.edge.label}`, items: edgeMenu(c, t.edge) });
     } else setMenu({ x, y, title: c.scopeDef || c.scope, items: paneMenu(c) });
   }, [viewingOld]);
-  const [wireMode, setWireMode] = useState(false);          // Wire mode: click an output pin, then an input pin (or the reverse)
-  const [wireFrom, setWireFrom] = useState<string | null>(null);
   const onPinClick = useCallback((path: string, add: boolean) => {
-    if (wireMode) {
-      if (!wireFrom) { setWireFrom(path); setSelectedPin(path); return; }
-      if (wireFrom === path) { setWireFrom(null); return; }
-      onDraw({ scope: scope ?? "", from: wireFrom, to: path }); setWireFrom(null); setWireMode(false);
-      return;
-    }
     setSelPins((cur) => (add ? (cur.includes(path) ? cur.filter((x) => x !== path) : [...cur, path]) : [path]));
     setSelectedPin(path); setSelection({ type: "endpoint", path });
-  }, [wireMode, wireFrom, onDraw, scope]);
+  }, []);
   // regroup by drag & drop: an instance (or the whole selection it belongs to) onto a sibling = move into it,
   // onto the parent's breadcrumb = move out one level
   const dragged = (id: string) => {
@@ -519,7 +511,7 @@ export default function App() {
       const el = e.target as HTMLElement | null;
       if (el && (el.closest("input, textarea, select, [contenteditable=true], .monaco-editor"))) return;
       const c = ctxRef.current;
-      if (e.key === "Escape") { setSelPins([]); setSelNodes([]); setMenu(null); setWireMode(false); setWireFrom(null); return; }
+      if (e.key === "Escape") { setSelPins([]); setSelNodes([]); setMenu(null); return; }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (!viewingOld) undoLast(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g" && !viewingOld && a1 === "schematic") {
         e.preventDefault();
@@ -835,10 +827,6 @@ export default function App() {
                       <button className="tool-btn" data-testid="tb-redo" disabled={viewingOld || !redo} title={redo ? `Redo: apply ${redo.plan_id} again (it was undone)` : "Nothing to redo: Redo puts back a change you just undid"} onClick={redoLast}>Redo</button>
                       <button className={`tool-btn cs-btn ${queue.length ? "has-items" : ""}`} data-testid="tb-pending" disabled={viewingOld} title="Pending changes: edits you added to the Change set and have not applied yet. Click to review, validate and apply them all at once" onClick={() => openChangeSet()}>Pending ({queue.length})</button>
                       <button className={`tool-btn cs-btn cs-validate ${queue.length ? "has-items" : ""}`} data-testid="tb-validate" disabled={viewingOld || !queue.length} title={queue.length ? "Open the Change set to preview, validate and apply the pending changes" : "Nothing pending: use Add to Change set on an edit first"} onClick={() => openChangeSet()}>Validate</button><button className="tool-btn" data-testid="tb-review-diff" title="Review RTL diff: every change to the design's files since the baseline build, by SoC Builder or outside it" onClick={() => setReviewOpen(true)}>Review RTL diff</button></span>
-                      <span className="seg" data-testid="tool-mode">
-                        <button className={!wireMode ? "on" : ""} data-testid="tb-select" title="Select: click and drag as usual" onClick={() => { setWireMode(false); setWireFrom(null); }}>Select</button>
-                        <button className={wireMode ? "on" : ""} data-testid="tb-wire" disabled={viewingOld} title="Wire mode: click an output pin, then the input pin to connect it to (Esc cancels). Shows the Pins view" onClick={() => { setWireMode(true); setWireFrom(null); setDetail(true); }}>Wire</button>
-                      </span>
                       {toolActions(editCtx).map((a) => <button key={a.id} className="tool-btn" data-testid={`tb-${a.id}`} disabled={viewingOld || !!a.disabled} title={a.disabled ?? a.title} onClick={a.run}>{a.label}</button>)}
                       <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
                               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>
@@ -848,7 +836,7 @@ export default function App() {
                         <button className={detail ? "on" : ""} data-testid="view-pins" onClick={() => setDetail(true)}
                                 title="Every port as a pin with exact bits; drag from a pin to another to connect">Pins</button>
                       </span>
-                      <span className="seg" data-testid="logic-detail" title="Logic Detail: how the glue logic of this scope is drawn"><button className={logicLevel === "abstract" ? "on" : ""} data-testid="logic-abstract" onClick={() => setLogicLevel("abstract")} title="Collapsed glue logic (default)">Abstract</button><button disabled data-testid="logic-functional" title="Functional groups: not available yet">Functional</button><button className={logicLevel === "detailed" ? "on" : ""} data-testid="logic-detailed" disabled={!scope} onClick={() => setLogicLevel("detailed")} title="Operator-level schematic of this scope's glue logic">Detailed</button></span>
+                      <span className="seg" data-testid="logic-detail" title="Logic Detail: how the glue logic of this scope is drawn"><button className={logicLevel === "abstract" ? "on" : ""} data-testid="logic-abstract" onClick={() => setLogicLevel("abstract")} title="Collapsed glue logic (default)">Abstract</button><button className={logicLevel === "functional" ? "on" : ""} data-testid="logic-functional" disabled={!scope} onClick={() => setLogicLevel("functional")} title="Functional groups of this scope's glue logic (derived from the operator structure, never from names)">Functional</button><button className={logicLevel === "detailed" ? "on" : ""} data-testid="logic-detailed" disabled={!scope} onClick={() => setLogicLevel("detailed")} title="Operator-level schematic of this scope's glue logic">Detailed</button></span>
                       {detail && (
                         <>
                           <input className="pinq" data-testid="pin-filter" style={{ width: 280 }}
@@ -870,7 +858,6 @@ export default function App() {
                             onChange={(e) => setUnconnectedOnly(e.target.checked)} /> unconnected only</label>
                         </>
                       )}
-                      {wireMode && <span className="wire-hint" data-testid="wire-hint">WIRE MODE {"\u00b7"} {wireFrom ? `from ${wireFrom.split(".").slice(-2).join(".")}: click the pin to connect it to` : "click an output pin, then an input pin"} {"\u00b7"} Esc to cancel</span>}
                       <span className="muted sch-hint" data-testid="sch-hint"
                             title={"Right-click a pin, wire, instance or the canvas for edit actions.\nCtrl+click: multi-select pins / instances.\nDrag pin → pin: connect; drop onto a selected pin: fan out to the whole selection.\nDrag an instance onto a sibling: move it into it; onto the parent breadcrumb: move it out one level.\nCtrl+G: group the selected instances · Ctrl+Shift+G: ungroup (flatten) the selected instance.\nDel: disconnect the selection · Esc: clear · Ctrl+Z: undo the last applied change."}>
                         {detail ? "right-click: edit · Ctrl+click: select · drag pin: connect · drag instance: regroup · Ctrl+G · Del · Ctrl+Z"
@@ -878,8 +865,8 @@ export default function App() {
                     </span>
                   </div>
                   <SelectionBar c={editCtx} onMenu={setMenu} />
-                  <div style={{ display: logicLevel === "detailed" ? "none" : "contents" }}>
-                  <Schematic key={`sch-${epoch}`} onLogic={() => setLogicLevel("detailed")} scope={scope} expanded={expanded} trace={trace} selectedPath={selectedInstance ?? (selection?.type === "endpoint" ? parentPath(selection.path) : null)}
+                  <div style={{ display: logicLevel !== "abstract" ? "none" : "contents" }}>
+                  <Schematic key={`sch-${epoch}`} onLogic={() => setLogicLevel("functional")} scope={scope} expanded={expanded} trace={trace} selectedPath={selectedInstance ?? (selection?.type === "endpoint" ? parentPath(selection.path) : null)}
                              selPins={selPins} selNodes={selNodes} onPinClick={onPinClick} onNodeSelect={onNodeSelect} onContext={onContext}
                              onDropOnNode={viewingOld ? undefined : onDropOnNode} onDropOnCrumb={onDropOnCrumb} onSelectNodes={(ids) => editCtx.onSelectNodes(ids)}
                              selectedEdgeId={edge?.id ?? null} onSelectInstance={(p) => setSelection({ type: "instance", path: p })}
@@ -888,7 +875,7 @@ export default function App() {
                              onSelectPin={onSelectPin} onDraw={onDraw} onIssues={onIssues} focus={focus}
                              onShowRtl={(p) => { setSelection({ type: "endpoint", path: p }); onOpenSource(p); }} />
                   </div>
-                  {logicLevel === "detailed" && scope && (<div className="schematic" data-testid="logic-pane"><LogicView key={scope} instance={scope} onOpenRtl={openLogicRtl} /></div>)}
+                  {logicLevel !== "abstract" && scope && (<div className="schematic" data-testid="logic-pane"><LogicView key={scope} level={logicLevel} instance={scope} onOpenRtl={openLogicRtl} /></div>)}
                 </div>
                 {active1.kind !== "schematic" && tabContent(active1)}
               </div>
