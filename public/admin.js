@@ -1,0 +1,175 @@
+'use strict';
+// Admin console UI (Admin role only). Uses globals from app.js and workflow.js: $, esc, S, M, api, post, note, loadMeta, exportBar.
+const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale']];
+const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
+const r2 = v => Math.round(v * 100) / 100;
+
+async function pageAdmin(tab) {
+  tab = tab || 'overview';
+  $('#view').oninput = null; $('#view').onchange = null;
+  if (!M || M.me.role !== 'Admin') throw new Error('Admin only');
+  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale }[tab];
+  if (!fn) { location.hash = '#admin/overview'; return; }
+  $('#banner').removeAttribute('style');
+  await fn();
+}
+
+async function adOverview() {
+  const d = await api('/api/admin/overview');
+  const c = (href, t, big, sub, cls) => '<a class="kpi ' + (cls || '') + '" href="' + href + '" style="text-decoration:none;color:inherit"><small>' + t + '</small><b>' + big + '</b><em>' + sub + '</em></a>';
+  $('#view').innerHTML = '<h2 class="pg">Admin console</h2><p class="lead">Every change here is written to the audit log. Changes to a running cycle ask for confirmation.</p>' + adTabs('overview') +
+    '<div class="kpis">' +
+    c('#admin/skills', 'Skills', d.skills, d.subskills + ' sub-skills, weights ' + d.weightTotal + '%', Math.abs(d.weightTotal - 100) < 0.01 ? 'ok' : 'bad') +
+    c('#admin/cycles', 'Cycles', d.openYear == null ? 'none open' : d.openYear + ' open', d.cycles.map(x => x.year + ' ' + x.state.toLowerCase()).join(', '), d.openYear == null ? 'warn' : 'ok') +
+    c('#admin/people', 'People', d.engineers, d.sections + ' sections', d.missingAssignments ? 'bad' : '') +
+    c('#admin/people', 'Missing assignments', d.missingAssignments, 'reviewer or approver', d.missingAssignments ? 'bad' : 'ok') +
+    c('#admin/targets', 'Targets', 'per year', 'default 3.5') +
+    c('#requests', 'Pending requests', d.pendingRequests, d.auditEntries + ' audit entries', d.pendingRequests ? 'warn' : '') + '</div>';
+}
+
+async function adSkills() {
+  const d = await api('/api/admin/skills');
+  const cur = d.openYear != null ? d.openYear : d.nextYear - 1;
+  const model = d.skills.map(k => ({ id: k.id, code: k.code, name: k.name, weight: k.weight, retired: k.retired, retiredFrom: k.retiredFrom, activeFrom: k.activeFrom,
+    subs: k.subs.map(s => ({ id: s.id, name: s.name, share: s.share, retired: s.retired })) }));
+  const totals = () => {
+    const w = model.filter(k => !k.retired).reduce((a, k) => a + (Number(k.weight) || 0), 0), el = $('#wTot');
+    el.textContent = 'Skill weights total ' + r2(w) + '%'; el.className = Math.abs(w - 100) < 0.01 ? 'okc' : 'bad';
+    model.forEach((k, i) => {
+      const e = document.querySelector('.sTot[data-i="' + i + '"]'); if (!e) return;
+      const act = k.subs.filter(s => !s.retired), t = act.reduce((a, s) => a + (Number(s.share) || 0), 0);
+      e.textContent = act.length ? 'shares ' + r2(t) + '%' : ''; e.className = 'sTot ' + (!act.length || Math.abs(t - 100) < 0.01 ? 'okc' : 'bad');
+    });
+  };
+  const draw = () => {
+    let body = '';
+    model.forEach((k, i) => {
+      const lock = k.retiredFrom != null && k.retiredFrom <= cur;
+      body += '<tr class="sec"><td class="l"><input type="text" class="w" data-i="' + i + '" data-f="name" value="' + esc(k.name) + '"></td>' +
+        '<td><input type="text" class="n" data-i="' + i + '" data-f="code" value="' + esc(k.code) + '"' + (k.id != null ? ' readonly' : '') + '></td>' +
+        '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-f="weight" value="' + esc(k.weight) + '"> %</td>' +
+        '<td>' + (k.activeFrom || 'next cycle') + '</td>' +
+        '<td><label><input type="checkbox" data-i="' + i + '" data-f="retired"' + (k.retired ? ' checked' : '') + (lock ? ' disabled' : '') + '> retired' + (k.retiredFrom != null ? ' from ' + k.retiredFrom : '') + '</label></td>' +
+        '<td><button class="btn" data-addsub="' + i + '">+ Sub-skill</button> <span class="sTot" data-i="' + i + '"></span></td></tr>';
+      k.subs.forEach((s, j) => {
+        body += '<tr class="sub"><td class="l"><input type="text" class="w" data-i="' + i + '" data-j="' + j + '" data-f="name" value="' + esc(s.name) + '"></td><td></td>' +
+          '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-j="' + j + '" data-f="share" value="' + esc(s.share) + '"> %</td><td></td>' +
+          '<td><label><input type="checkbox" data-i="' + i + '" data-j="' + j + '" data-f="retired"' + (s.retired ? ' checked' : '') + '> retired</label></td><td></td></tr>';
+      });
+    });
+    $('#view').innerHTML = '<h2 class="pg">Skills &amp; sub-skills</h2><p class="lead">Weights of active skills must total 100%, and sub-skill shares 100% per skill. Changes apply from cycle ' + d.nextYear + '; closed years keep their skills. Retiring keeps history.</p>' + adTabs('skills') +
+      '<div class="tabs"><button class="btn" id="bAdd">+ Add skill</button><button class="btn" id="bSave">Save changes</button><span id="wTot"></span></div>' +
+      '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Code</th><th>Weight / share</th><th>Active from</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    document.querySelectorAll('[data-addsub]').forEach(b => { b.onclick = () => { model[+b.dataset.addsub].subs.push({ id: null, name: '', share: 0, retired: false }); draw(); }; });
+    $('#bAdd').onclick = () => { model.push({ id: null, code: '', name: '', weight: 0, retired: false, retiredFrom: null, activeFrom: null, subs: [] }); draw(); };
+    $('#bSave').onclick = async () => {
+      const body2 = { skills: model.map(k => ({ id: k.id, code: k.code, name: k.name, weight: Number(k.weight), retired: k.retired, activeFrom: k.activeFrom,
+        subs: k.subs.map(s => ({ id: s.id, name: s.name, share: Number(s.share), retired: s.retired })) })) };
+      if (d.openYear != null) { if (!confirm('Cycle ' + d.openYear + ' is running. Changes apply from cycle ' + d.nextYear + '. Save?')) return; body2.confirm = true; }
+      try { const r = await post('/api/admin/skills/save', body2); await loadMeta(); await adSkills(); note('Saved ' + r.changes + ' change(s), effective from cycle ' + r.nextYear, true); }
+      catch (e) { note(e.message, false); }
+    };
+    totals();
+  };
+  const onEdit = ev => {
+    const t = ev.target; if (!t.dataset || t.dataset.i === undefined || !t.dataset.f) return;
+    const k = model[+t.dataset.i], o = t.dataset.j !== undefined ? k.subs[+t.dataset.j] : k;
+    o[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; totals();
+  };
+  $('#view').oninput = onEdit; $('#view').onchange = onEdit;
+  draw();
+}
+
+async function adCycles() {
+  const d = await api('/api/admin/cycles');
+  const col = { Open: '#059669', Planned: '#f59e0b', Closed: '#94a3b8' };
+  const di = (y, f, v, dis) => '<input type="date" data-y="' + y + '" data-f="' + f + '" value="' + esc(v || '') + '"' + (dis ? ' disabled' : '') + '>';
+  const miss = d.missingAssignments.length ? '<div class="sent">Missing reviewer or approver (a cycle cannot open until fixed): ' + esc(d.missingAssignments.join(', ')) + '. See Roles &amp; assignments.</div>' : '';
+  $('#view').innerHTML = '<h2 class="pg">Cycles &amp; deadlines</h2><p class="lead">Open or close a year and set a deadline per stage. Closing makes every record read-only.</p>' + adTabs('cycles') + miss +
+    '<div class="tabs"><button class="btn" id="bPlan">+ Plan next cycle</button></div>' +
+    '<div class="tblw"><table><thead><tr><th>Year</th><th>State</th><th>Self-eval due</th><th>Review due</th><th>Final due</th><th>Approved</th><th>Actions</th></tr></thead><tbody>' +
+    d.cycles.map(c => { const ro = c.state === 'Closed';
+      return '<tr><td class="c">' + c.year + '</td><td><span class="badge" style="background:' + col[c.state] + '">' + c.state + '</span></td><td>' + di(c.year, 'selfDue', c.selfDue, ro) + '</td><td>' + di(c.year, 'reviewDue', c.reviewDue, ro) + '</td><td>' + di(c.year, 'finalDue', c.finalDue, ro) + '</td>' +
+        '<td>' + c.approved + ' / ' + c.total + '</td><td>' + (ro ? '' : '<button class="btn" data-save="' + c.year + '">Save deadlines</button> ') +
+        (c.state === 'Planned' ? '<button class="btn" data-open="' + c.year + '">Open cycle</button>' : '') + (c.state === 'Open' ? '<button class="btn" data-close="' + c.year + '">Close cycle</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  const vals = y => { const g = f => document.querySelector('input[data-y="' + y + '"][data-f="' + f + '"]').value; return { year: y, selfDue: g('selfDue'), reviewDue: g('reviewDue'), finalDue: g('finalDue') }; };
+  const done = async msg => { await loadMeta(); await adCycles(); note(msg, true); };
+  $('#bPlan').onclick = async () => { try { const r = await post('/api/admin/cycles/plan', {}); await done('Planned cycle ' + r.year + ' (deadlines copied from the previous year)'); } catch (e) { note(e.message, false); } };
+  document.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => {
+    const y = Number(b.dataset.save), body = vals(y), open = d.cycles.find(c => c.year === y).state === 'Open';
+    if (open) { if (!confirm('Cycle ' + y + ' is running. Changing deadlines changes which engineers count as overdue. Save?')) return; body.confirm = true; }
+    try { const r = await post('/api/admin/cycles/save', body); await done(r.changed + ' deadline(s) changed'); } catch (e) { note(e.message, false); } }; });
+  document.querySelectorAll('[data-open]').forEach(b => { b.onclick = async () => {
+    const y = Number(b.dataset.open);
+    if (!confirm('Open cycle ' + y + '? This creates a draft for every engineer, prefills self levels from last year and adds 1 year of experience.')) return;
+    try { const r = await post('/api/admin/cycles/open', { year: y, confirm: true }); await done('Cycle ' + y + ' opened for ' + r.engineers + ' engineers'); } catch (e) { note(e.message, false); } }; });
+  document.querySelectorAll('[data-close]').forEach(b => { b.onclick = async () => {
+    const y = Number(b.dataset.close), t = prompt('Closing ' + y + ' makes every record read-only and cancels pending change requests.\nType ' + y + ' to confirm:');
+    if (t == null) return;
+    try { const r = await post('/api/admin/cycles/close', { year: y, confirmYear: t }); await done('Cycle ' + y + ' closed (' + r.notApproved + ' not approved, ' + r.cancelledRequests + ' requests cancelled)'); } catch (e) { note(e.message, false); } }; });
+}
+
+async function adPeople() {
+  const d = await api('/api/admin/people');
+  let sec = 'All';
+  const secs = [...new Set(d.people.map(p => p.section))].sort();
+  const opts = (list, cur) => { const l = cur && !list.includes(cur) ? list.concat(cur) : list; return '<option value=""></option>' + l.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join(''); };
+  const draw = () => {
+    const rows = d.people.filter(p => sec === 'All' || p.section === sec);
+    $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Experience can be corrected at any time.</p>' + adTabs('people') +
+      '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
+      '<div class="tblw"><table><thead><tr><th class="l">User</th><th>Role</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
+      rows.map(p => p.role === 'Admin' ? '<tr><td class="l">' + esc(p.name) + '</td><td>Admin</td><td>' + esc(p.section) + '</td><td colspan="5" class="nv">no assignments</td></tr>' :
+        '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + esc(p.name) + (p.problem ? ' (needs reviewer and approver)' : '') + '</td><td>' + esc(p.role) + '</td><td>' + esc(p.section) + '</td>' +
+        '<td><input type="number" class="n" min="0" max="60" data-p="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
+        '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
+        '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
+        '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
+        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>').join('') + '</tbody></table></div>';
+    $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
+    document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
+      const code = b.dataset.sv, p = d.people.find(x => x.code === code), g = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]').value;
+      const body = { code, reviewerEmail: g('reviewer'), approverEmail: g('approver'), backupEmail: g('backup'), expYears: g('exp') };
+      const changed = body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '');
+      if (changed) { const r = prompt('Reason for changing the assignment of ' + p.name + ' (required):'); if (r == null) return; body.reason = r; }
+      try {
+        const r = await post('/api/admin/people/save', body);
+        const fresh = await api('/api/admin/people'); d.people = fresh.people; draw();
+        note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes', true);
+      } catch (e) { note(e.message, false); } }; });
+  };
+  draw();
+}
+
+async function adTargets() {
+  const d = await api('/api/admin/targets'), ro = d.state === 'Closed' || d.state == null;
+  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is closed or not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
+    '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button>') + '</div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
+    d.scopes.map(s => '<tr><td class="l">' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</td>' + d.codes.map(c => {
+      const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
+  if (ro) return;
+  $('#bSave').onclick = async () => {
+    const cells = [...document.querySelectorAll('input[data-s]')].filter(i => i.value !== i.dataset.o).map(i => ({ scope: i.dataset.s, code: i.dataset.c, value: i.value }));
+    if (!cells.length) return note('No changes', true);
+    try { const r = await post('/api/admin/targets/save', { year: d.year, cells }); await adTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
+  };
+  $('#bCopy').onclick = async () => {
+    if (!confirm('Replace every target of ' + d.year + ' with the targets of ' + (d.year - 1) + '?')) return;
+    try { const r = await post('/api/admin/targets/save', { year: d.year, copyFrom: d.year - 1 }); await adTargets(); note('Copied ' + r.changed + ' cell(s)', true); } catch (e) { note(e.message, false); }
+  };
+}
+
+async function adScale() {
+  const d = await api('/api/admin/scale');
+  $('#view').innerHTML = '<h2 class="pg">Level scale</h2><p class="lead">Names and descriptors shown in forms and legends (5 = highest). The scale has exactly five levels.</p>' + adTabs('scale') +
+    '<div class="tabs"><button class="btn" id="bSave">Save changes</button></div>' +
+    '<div class="tblw"><table><thead><tr><th>Level</th><th class="l">Name</th><th class="l">Descriptor</th><th class="l">Evidence example</th><th>Colour</th></tr></thead><tbody>' +
+    d.levels.map(l => '<tr data-l="' + l.level + '"><td class="c">' + l.level + '</td><td><input type="text" class="w" data-f="name" maxlength="30" value="' + esc(l.name) + '"></td><td><input type="text" class="w" data-f="descriptor" maxlength="120" value="' + esc(l.descriptor) + '"></td><td><input type="text" class="w" data-f="evidence" maxlength="200" value="' + esc(l.evidence) + '"></td><td><input type="color" data-f="color" value="' + esc(l.color) + '"></td></tr>').join('') + '</tbody></table></div>';
+  $('#bSave').onclick = async () => {
+    const levels = [...document.querySelectorAll('tr[data-l]')].map(tr => { const g = f => tr.querySelector('[data-f="' + f + '"]').value; return { level: Number(tr.dataset.l), name: g('name'), descriptor: g('descriptor'), evidence: g('evidence'), color: g('color') }; });
+    try { const r = await post('/api/admin/scale/save', { levels }); await loadMeta(); await adScale(); note('Saved ' + r.changed + ' change(s)', true); } catch (e) { note(e.message, false); }
+  };
+}
+
+window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin });

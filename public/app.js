@@ -4,6 +4,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '' } };
 let M = null;
+const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#eb5757', 2: '#f2994a', 3: '#f2c94c', 4: '#56b36b', 5: '#1a7f37' };
 const STAT = { Draft: 'Draft', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
 const SCOL = { Draft: '#94a3b8', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
@@ -248,6 +249,7 @@ async function loadMeta() {
   $('#selUser').innerHTML = M.users.map(u => '<option value="' + esc(u.email) + '"' + (u.email === M.me.email ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.role) + ')</option>').join('');
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').textContent = 'Welcome, ' + M.me.name;
+  $('#navAdmin').hidden = M.me.role !== 'Admin';
   $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Login is a stub until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); route(); });
