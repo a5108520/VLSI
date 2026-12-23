@@ -18,6 +18,8 @@ const one = (sql, ...p) => db.prepare(sql).get(...p);
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+const workflow = require('./workflow.js')(db, { visible });
+const { HttpError } = require('./workflow.js');
 
 // ---------- identity and visibility ----------
 function getMe(url) {
@@ -288,13 +290,23 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 
-function api(url, res) {
+function api(url, res, method = 'GET', body = null) {
   const me = getMe(url);
   const q = url.searchParams;
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one('SELECT MAX(year) year FROM cycle');
   const year = Number(q.get('year')) || latest.year;
   const p = url.pathname;
   let out;
+  if (method !== 'GET' || /^\/api\/(form|change-requests|audit)/.test(p)) {
+    try {
+      const w = workflow.handle(method, p, q, body, me, year);
+      if (w === undefined) return send(res, 404, { error: 'not found' });
+      return send(res, 200, w);
+    } catch (e) {
+      if (e instanceof HttpError) return send(res, e.code, { error: e.message });
+      throw e;
+    }
+  }
   if (p === '/api/meta') out = meta(me);
   else if (p === '/api/home') out = home(year, me);
   else if (p === '/api/sections') out = sectionTable(year, me);
@@ -311,7 +323,21 @@ function api(url, res) {
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
-    if (req.method !== 'GET') return send(res, 405, { error: 'read-only in phase 1' });
+    if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+      let raw = '', big = false;
+      req.on('data', c => { raw += c; if (raw.length > 200000) { big = true; req.destroy(); } });
+      req.on('end', () => {
+        if (big) return;
+        try {
+          let body = {};
+          try { body = raw ? JSON.parse(raw) : {}; } catch (e) { return send(res, 400, { error: 'invalid JSON' }); }
+          api(url, res, 'POST', body);
+        } catch (e) { console.error(e); send(res, 500, { error: String(e.message || e) }); }
+      });
+      return;
+    }
+    if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
     if (url.pathname.startsWith('/api/')) return api(url, res);
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
