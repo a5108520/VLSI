@@ -10,7 +10,7 @@ const rnd = () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 db.exec('PRAGMA foreign_keys = OFF;');
-for (const t of ['cycle_employee','audit_log','notif_read','change_request','sub_assessment','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
+for (const t of ['cycle_skill','cycle_subskill','cycle_level','cycle_employee','audit_log','notif_read','change_request','sub_assessment','target','assessment','assessment_status','cycle','employee','subskill','skill','level_scale']) {
   db.exec('DELETE FROM ' + t + ';');
 }
 db.exec('PRAGMA foreign_keys = ON;');
@@ -152,6 +152,11 @@ const insAud = db.prepare('INSERT INTO audit_log(ts,actor,action,object,before,a
 
 for (const c of db.prepare("SELECT year FROM cycle WHERE state='Closed'").all()) {
   db.prepare('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, CASE WHEN exp_years IS NULL THEN NULL ELSE MAX(0, exp_years - (? - ?)) END, role, reviewer_id, approver_id, backup_approver_id, active FROM employee').run(c.year, 2026, c.year);
+}
+for (const c of db.prepare("SELECT year FROM cycle WHERE state<>'Planned'").all()) {
+  db.prepare('INSERT OR REPLACE INTO cycle_skill(year,skill_id,name,weight) SELECT ?, id, name, weight FROM skill').run(c.year);
+  db.prepare('INSERT OR REPLACE INTO cycle_subskill(year,subskill_id,name,share) SELECT ?, id, name, share FROM subskill').run(c.year);
+  db.prepare('INSERT OR REPLACE INTO cycle_level(year,level,name,descriptor,evidence,color) SELECT ?, level, name, descriptor, evidence, color FROM level_scale').run(c.year);
 }
 db.exec('COMMIT;');
 

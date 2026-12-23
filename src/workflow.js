@@ -54,11 +54,11 @@ function create(db, { visible }) {
     if (!isActor(stage, me, x.e)) throw err(403, 'you cannot edit this record at status ' + x.st.status);
     return stage;
   }
-  const activeSkills = year => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', year, year);
+  const activeSkills = year => all('SELECT k.id,k.code,COALESCE(cs.name,k.name) name FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? AND (k.retired_from IS NULL OR k.retired_from>?) ORDER BY k.sort_order', year, year, year);
 
   // ---- sub-skills: the skill level is derived (weighted mean of sub-skill levels, rounded half up) ----
-  const subsOf = (year, skillId) => all(`SELECT b.id, b.name, b.share FROM subskill b WHERE b.skill_id=? AND b.active_from<=?
-    AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY b.id`, skillId, year, year);
+  const subsOf = (year, skillId) => all(`SELECT b.id, COALESCE(cb.name,b.name) name, COALESCE(cb.share,b.share) share FROM subskill b LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=? WHERE b.skill_id=? AND b.active_from<=?
+    AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY b.id`, year, skillId, year, year);
   const wmean = (subs, lv) => { let S = 0, T = 0; subs.forEach((b, i) => { S += b.share * lv[i]; T += b.share; }); return T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null; };
   const hasSubs = (year, code) => { const k = one('SELECT id FROM skill WHERE code=?', code); return !!k && subsOf(year, k.id).length > 0; };
   function derivedLevel(x, k, col) {

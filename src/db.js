@@ -166,6 +166,31 @@ CREATE TABLE IF NOT EXISTS cycle_employee (
   PRIMARY KEY (year, employee_id)
 );
 
+-- Per-cycle snapshots: names, weights, shares and level labels as they were when the cycle opened.
+CREATE TABLE IF NOT EXISTS cycle_skill (
+  year     INTEGER NOT NULL,
+  skill_id INTEGER NOT NULL,
+  name     TEXT NOT NULL,
+  weight   REAL NOT NULL,
+  PRIMARY KEY (year, skill_id)
+);
+CREATE TABLE IF NOT EXISTS cycle_subskill (
+  year        INTEGER NOT NULL,
+  subskill_id INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  share       REAL NOT NULL,
+  PRIMARY KEY (year, subskill_id)
+);
+CREATE TABLE IF NOT EXISTS cycle_level (
+  year       INTEGER NOT NULL,
+  level      INTEGER NOT NULL,
+  name       TEXT NOT NULL,
+  descriptor TEXT NOT NULL,
+  evidence   TEXT,
+  color      TEXT,
+  PRIMARY KEY (year, level)
+);
+
 CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
@@ -183,6 +208,13 @@ const MIGRATIONS = [
     const last = db.prepare("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'").get().y;
     for (const c of db.prepare("SELECT year FROM cycle WHERE state='Closed'").all()) {
       db.prepare('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, CASE WHEN exp_years IS NULL THEN NULL ELSE MAX(0, exp_years - (? - ?)) END, role, reviewer_id, approver_id, backup_approver_id, active FROM employee').run(c.year, last, c.year);
+    }
+  } },
+  { v: 4, name: 'per-cycle snapshots of skill, sub-skill and level labels', up: db => {
+    for (const c of db.prepare("SELECT year FROM cycle WHERE state<>'Planned'").all()) {
+      db.prepare('INSERT OR IGNORE INTO cycle_skill(year,skill_id,name,weight) SELECT ?, id, name, weight FROM skill').run(c.year);
+      db.prepare('INSERT OR IGNORE INTO cycle_subskill(year,subskill_id,name,share) SELECT ?, id, name, share FROM subskill').run(c.year);
+      db.prepare('INSERT OR IGNORE INTO cycle_level(year,level,name,descriptor,evidence,color) SELECT ?, level, name, descriptor, evidence, color FROM level_scale').run(c.year);
     }
   } },
 ];

@@ -171,8 +171,24 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/scale/save', { levels: good });
   check('rename level 3 (1 change)', r.s === 200 && r.j.changed === 1, r);
   r = await A('GET', '/api/meta', undefined, 2027);
-  check('meta shows new level name', r.j && r.j.scale.find(l => l.level === 3).name === 'Proficient', r.j && r.j.scale);
+  check('open cycle 2027 keeps its level labels (an edit applies from the next cycle)', r.j && r.j.scale.find(l => l.level === 3).name === 'Independent', r.j && r.j.scale);
+  r = await A('GET', '/api/meta', undefined, 2028);
+  check('a cycle not opened yet shows the new level name', r.j && r.j.scale.find(l => l.level === 3).name === 'Proficient', r.j && r.j.scale);
+  r = await A('GET', '/api/meta', undefined, 2025);
+  check('closed 2025 keeps the old level name', r.j && r.j.scale.find(l => l.level === 3).name === 'Independent', r.j && r.j.scale);
 
+  // ---- per-cycle snapshots: a skill / sub-skill rename applies from the next cycle
+  r = await A('GET', '/api/admin/skills'); b = r.j.skills;
+  b.find(k => k.code === 'RTL').name = 'RTL design v2'; b.find(k => k.code === 'RTL').subs[0].name = 'Micro-arch v2';
+  r = await saveSk(b, true);
+  check('rename a skill and a sub-skill', r.s === 200, r);
+  r = await A('GET', '/api/home', undefined, 2027);
+  check('running cycle 2027 keeps the old skill name', r.j && r.j.skills.find(k => k.code === 'RTL').name === 'RTL design', r.j && r.j.skills && r.j.skills.map(k => k.name));
+  check('running cycle 2027 keeps the old sub-skill name', r.j && r.j.skills.find(k => k.code === 'RTL').subs[0].name === 'Micro-architecture', r.j && r.j.skills && r.j.skills.find(k => k.code === 'RTL').subs);
+  r = await A('GET', '/api/home', undefined, 2025);
+  check('closed 2025 keeps the old skill and sub-skill names', r.j && r.j.skills.find(k => k.code === 'RTL').name === 'RTL design' && r.j.skills.find(k => k.code === 'RTL').subs[0].name === 'Micro-architecture', r.j && r.j.skills && r.j.skills.map(k => k.name));
+  r = await A('GET', '/api/home', undefined, 2028);
+  check('a cycle not opened yet shows the new names', r.s === 200 && r.j.skills.find(k => k.code === 'RTL').name === 'RTL design v2' && r.j.skills.find(k => k.code === 'RTL').subs[0].name === 'Micro-arch v2', r.j && r.j.skills && r.j.skills.map(k => k.name));
   // ---- audit
   r = await A('GET', '/api/audit?limit=500', undefined, 2027);
   const acts = new Set(r.j.entries.map(e => e.action));

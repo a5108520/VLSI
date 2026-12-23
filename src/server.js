@@ -78,8 +78,8 @@ function finalsOf(year) {
 const engAvg = f => (f ? mean(Object.values(f)) : null);
 // ---- sub-skills (levels live in sub_assessment; skill level = weighted mean, half up) ----
 function subsOfYear(year) {
-  return all(`SELECT b.id, b.skill_id, k.code skill, b.name, b.share FROM subskill b JOIN skill k ON k.id=b.skill_id
-    WHERE b.active_from<=? AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY k.sort_order, b.id`, year, year);
+  return all(`SELECT b.id, b.skill_id, k.code skill, COALESCE(cb.name,b.name) name, COALESCE(cb.share,b.share) share FROM subskill b JOIN skill k ON k.id=b.skill_id LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=?
+    WHERE b.active_from<=? AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?)) ORDER BY k.sort_order, b.id`, year, year, year);
 }
 function subsBySkill(year) { const o = {}; subsOfYear(year).forEach(b => (o[b.skill] = o[b.skill] || []).push(b)); return o; }
 function subsMeta(year) { const o = {}; for (const [k, v] of Object.entries(subsBySkill(year))) o[k] = v.map(b => ({ id: b.id, name: b.name, share: b.share })); return o; }
@@ -99,7 +99,7 @@ function targetOf(year, scope, code) {
   return r ? r.value : 3.5;
 }
 function skillsOf(year) {
-  return all('SELECT id,code,name,weight FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', year, year);
+  return all('SELECT k.id,k.code,COALESCE(cs.name,k.name) name,COALESCE(cs.weight,k.weight) weight FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? AND (k.retired_from IS NULL OR k.retired_from>?) ORDER BY k.sort_order', year, year, year);
 }
 
 // Visible engineers for a year, enriched
@@ -125,14 +125,15 @@ function loadRows(year, me) {
 }
 
 // ---------- endpoint builders ----------
-function meta(me) {
+const scaleOf = year => all('SELECT l.level, COALESCE(c.name,l.name) name, COALESCE(c.descriptor,l.descriptor) descriptor, COALESCE(c.evidence,l.evidence) evidence, COALESCE(c.color,l.color) color FROM level_scale l LEFT JOIN cycle_level c ON c.level=l.level AND c.year=? ORDER BY l.level DESC', year);
+function meta(me, year) {
   const users = all(`SELECT email, name, role, section FROM employee
     WHERE role<>'Engineer' OR code IN ('A01','B01','C01') ORDER BY CASE role WHEN 'DeptHead' THEN 0 WHEN 'Admin' THEN 1 WHEN 'Approver' THEN 2 WHEN 'Reviewer' THEN 3 ELSE 4 END, section`);
   return {
     me: { email: me.email, name: me.name, role: me.role, section: me.section },
     years: all('SELECT year,state FROM cycle ORDER BY year'),
     skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
-    scale: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'),
+    scale: scaleOf(year),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: NOW.toISOString(),
@@ -373,7 +374,7 @@ function history(code, year, me) {
   if (!e || !visible(me, e)) return null;
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
   const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));
-  const skills = all('SELECT code,name FROM skill WHERE active_from<=? ORDER BY sort_order', year);
+  const skills = all('SELECT k.code, COALESCE(cs.name,k.name) name FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? ORDER BY k.sort_order', year, year);
   const rows = skills.map(k => {
     const v = years.map(y => F[y][k.code] ?? null);
     const nz = v.filter(x => x != null);
@@ -418,7 +419,7 @@ function api(url, res, method = 'GET', body = null) {
       throw e;
     }
   }
-  if (p === '/api/meta') out = meta(me);
+  if (p === '/api/meta') out = meta(me, year);
   else if (p === '/api/home') out = home(year, me);
   else if (p === '/api/sections') out = sectionTable(year, me);
   else if (p === '/api/skills') out = skillTable(year, me, q);

@@ -194,6 +194,10 @@ function create(db, { HttpError }) {
     const prev = one("SELECT MAX(year) y FROM cycle WHERE year<? AND state='Closed'", y).y;
     return tx(() => {
       run("UPDATE cycle SET state='Open' WHERE year=?", y);
+      // freeze names, weights, shares and level labels for this cycle: later Admin edits apply from the next cycle
+      run('INSERT OR REPLACE INTO cycle_skill(year,skill_id,name,weight) SELECT ?, id, name, weight FROM skill', y);
+      run('INSERT OR REPLACE INTO cycle_subskill(year,subskill_id,name,share) SELECT ?, id, name, share FROM subskill', y);
+      run('INSERT OR REPLACE INTO cycle_level(year,level,name,descriptor,evidence,color) SELECT ?, level, name, descriptor, evidence, color FROM level_scale', y);
       const engs = all("SELECT id FROM employee WHERE role='Engineer' AND active=1");
       const skills = activeSkills(y);
       const t = stamp();

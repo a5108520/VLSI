@@ -15,7 +15,7 @@ function js(db, code) {
   return { s: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 const OPEN = `const m=require('./src/db.js');const d=m.open();`;
-const Q = `console.log(JSON.stringify({v:d.prepare('SELECT MAX(version) v, COUNT(*) n FROM schema_version').get(),cols:d.prepare('PRAGMA table_info(skill)').all().map(c=>c.name),skills:d.prepare('SELECT COUNT(*) c FROM skill').get().c,snapE:d.prepare('SELECT COUNT(*) c, MIN(exp_years) e FROM cycle_employee').get(),latest:m.SCHEMA_VERSION}))`;
+const Q = `console.log(JSON.stringify({v:d.prepare('SELECT MAX(version) v, COUNT(*) n FROM schema_version').get(),cols:d.prepare('PRAGMA table_info(skill)').all().map(c=>c.name),skills:d.prepare('SELECT COUNT(*) c FROM skill').get().c,snapE:d.prepare('SELECT COUNT(*) c, MIN(exp_years) e FROM cycle_employee').get(),snapS:d.prepare('SELECT COUNT(*) c FROM cycle_skill').get().c,latest:m.SCHEMA_VERSION}))`;
 const LEGACY = `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.SKILL_DB);d.exec("INSERT INTO skill(code,name,weight,active_from,sort_order) VALUES ('ZZ','Legacy',0,2023,99)");d.exec("INSERT INTO cycle(year,state) VALUES (2025,'Closed'),(2026,'Open')");d.exec("INSERT INTO employee(code,name,email,section,exp_years,role) VALUES ('E1','E One','e1@x.com','A',5,'Engineer')");d.exec('ALTER TABLE skill DROP COLUMN retired_from');d.exec('DROP TABLE schema_version');`;
 const FUTURE = `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.SKILL_DB);d.exec("INSERT INTO schema_version(version,name,applied_at) VALUES (999,'future','x')");`;
 const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; } };
@@ -29,7 +29,7 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);
   r = js(b, OPEN + Q); const j3 = parse(r);
-  check('legacy database is upgraded and keeps its data', !!j3 && j3.v.v === j3.latest && j3.cols.includes('retired_from') && j3.skills === 1 && j3.snapE.c === 1 && j3.snapE.e === 4, r);
+  check('legacy database is upgraded and keeps its data', !!j3 && j3.v.v === j3.latest && j3.cols.includes('retired_from') && j3.skills === 1 && j3.snapE.c === 1 && j3.snapE.e === 4 && j3.snapS === 2, r);
   r = js(b, FUTURE); check('newer-version fixture prepared', r.s === 0, r);
   r = js(b, OPEN + Q);
   check('a database newer than the code is refused with a clear message', r.s !== 0 && /newer than this program/.test(r.err), r);

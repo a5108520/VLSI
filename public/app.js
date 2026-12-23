@@ -437,7 +437,7 @@ async function loadMeta() {
   ['heatmap', 'requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
-$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); route(); });
+$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); loadMeta().then(route); });
 $('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });
 window.addEventListener('hashchange', route);
 function showLogin(msg) {
