@@ -1,0 +1,146 @@
+'use strict';
+// Database layer: Node built-in SQLite (node:sqlite), no npm dependencies.
+// Path is configurable via SKILL_DB (use a local path if SMB file locking causes errors).
+const path = require('node:path');
+const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const DB_PATH = process.env.SKILL_DB || path.join(__dirname, '..', 'data', 'skill.db');
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS level_scale (
+  level      INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 5),
+  name       TEXT NOT NULL,
+  descriptor TEXT NOT NULL,
+  evidence   TEXT,
+  color      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS skill (
+  id          INTEGER PRIMARY KEY,
+  code        TEXT NOT NULL UNIQUE,      -- RTL, SYN, VER, AI, SCR, COL
+  name        TEXT NOT NULL,
+  weight      REAL NOT NULL,             -- percent, all active skills sum to 100
+  active_from INTEGER NOT NULL,
+  retired     INTEGER NOT NULL DEFAULT 0,
+  sort_order  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS subskill (
+  id          INTEGER PRIMARY KEY,
+  skill_id    INTEGER NOT NULL REFERENCES skill(id),
+  name        TEXT NOT NULL,
+  share       REAL NOT NULL,             -- percent share inside the skill
+  active_from INTEGER NOT NULL,
+  retired     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS employee (
+  id            INTEGER PRIMARY KEY,
+  code          TEXT NOT NULL UNIQUE,    -- e.g. A01
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL UNIQUE,
+  section       TEXT NOT NULL,           -- A, B, C
+  manager_email TEXT,                    -- from HR, one per section
+  exp_years     INTEGER,
+  role          TEXT NOT NULL DEFAULT 'Engineer'
+                CHECK (role IN ('Engineer','Reviewer','Approver','Admin','DeptHead')),
+  reviewer_id   INTEGER REFERENCES employee(id),
+  approver_id   INTEGER REFERENCES employee(id),
+  backup_approver_id INTEGER REFERENCES employee(id),
+  active        INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS cycle (
+  year        INTEGER PRIMARY KEY,
+  state       TEXT NOT NULL CHECK (state IN ('Planned','Open','Closed')),
+  self_due    TEXT,
+  review_due  TEXT,
+  final_due   TEXT
+);
+
+-- One status per engineer per year: Draft > SelfEvaluated > Reviewed > FinalJudged > Approved
+CREATE TABLE IF NOT EXISTS assessment_status (
+  employee_id INTEGER NOT NULL REFERENCES employee(id),
+  year        INTEGER NOT NULL REFERENCES cycle(year),
+  status      TEXT NOT NULL DEFAULT 'Draft'
+              CHECK (status IN ('Draft','SelfEvaluated','Reviewed','FinalJudged','Approved')),
+  opened      INTEGER NOT NULL DEFAULT 0,   -- reviewer has opened it (new vs updated)
+  updated_after_review INTEGER NOT NULL DEFAULT 0,
+  updated_at  TEXT,
+  PRIMARY KEY (employee_id, year)
+);
+
+-- One row per engineer, year and skill
+CREATE TABLE IF NOT EXISTS assessment (
+  id             INTEGER PRIMARY KEY,
+  employee_id    INTEGER NOT NULL REFERENCES employee(id),
+  year           INTEGER NOT NULL REFERENCES cycle(year),
+  skill_id       INTEGER NOT NULL REFERENCES skill(id),
+  self_level     INTEGER CHECK (self_level     BETWEEN 1 AND 5),
+  reviewer_level INTEGER CHECK (reviewer_level BETWEEN 1 AND 5),
+  final_level    INTEGER CHECK (final_level    BETWEEN 1 AND 5),
+  self_note      TEXT,
+  reviewer_note  TEXT,
+  final_note     TEXT,
+  target_level   INTEGER,
+  ld_plan        TEXT,
+  ld_actual      TEXT,
+  version        INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (employee_id, year, skill_id)
+);
+
+CREATE TABLE IF NOT EXISTS target (
+  year      INTEGER NOT NULL,
+  scope     TEXT NOT NULL,              -- 'Department' or section letter
+  skill_code TEXT NOT NULL,             -- skill code or 'AVG'
+  value     REAL NOT NULL,
+  PRIMARY KEY (year, scope, skill_code)
+);
+
+CREATE TABLE IF NOT EXISTS change_request (
+  id           INTEGER PRIMARY KEY,
+  employee_id  INTEGER NOT NULL REFERENCES employee(id),
+  year         INTEGER NOT NULL,
+  field        TEXT NOT NULL,           -- e.g. 'final_level:SYN' or 'exp_years'
+  old_value    TEXT,
+  new_value    TEXT,
+  reason       TEXT NOT NULL,
+  evidence     TEXT,
+  requester_id INTEGER NOT NULL REFERENCES employee(id),
+  decision     TEXT NOT NULL DEFAULT 'Pending'
+               CHECK (decision IN ('Pending','Approved','Rejected','Cancelled')),
+  decided_by   INTEGER REFERENCES employee(id),
+  decision_comment TEXT,
+  created_at   TEXT NOT NULL,
+  decided_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id        INTEGER PRIMARY KEY,
+  ts        TEXT NOT NULL,
+  actor     TEXT NOT NULL,
+  action    TEXT NOT NULL,
+  object    TEXT,
+  before    TEXT,
+  after     TEXT,
+  version   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
+CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
+CREATE INDEX IF NOT EXISTS ix_emp_section  ON employee(section);
+CREATE INDEX IF NOT EXISTS ix_audit_ts     ON audit_log(ts);
+`;
+
+function open() {
+  const db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA journal_mode = DELETE;'); // safer than WAL on network shares
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+module.exports = { open, DB_PATH, SCHEMA };
