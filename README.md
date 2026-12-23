@@ -48,6 +48,30 @@ Set `SKILL_DATA_DIR` to the shared folder; the database is then `<folder>/skill.
 
 If `skill.db` does not exist there yet it is created with placeholder example data. SQLite file locking over NFS or SMB can be unreliable with several writers; if you see lock errors, point `SKILL_DATA_DIR` at a local disk and copy backups to the shared folder. This path has not been tested yet (it was written on Windows).
 
+## Start on Linux (csh)
+The launcher `run_skill_dashboard.csh` is written for csh, like `run_dashboard_server.csh` of Redmine-HTML. It sets `DATA_DIR`, binds to `0.0.0.0` and uses port 8766, then runs `start.sh`.
+
+    cd <folder where you cloned the repo>
+    node --version                                # must be 22.5 or newer
+    chmod +x start.sh run_skill_dashboard.csh     # only if the executable bit was lost
+    ./run_skill_dashboard.csh                     # foreground; stop with Ctrl+C
+
+Open `http://<hostname>:8766/` from your PC (hostname = what the script prints). To keep it running after you log out:
+
+    nohup ./run_skill_dashboard.csh >& skill_dashboard.log &
+    tail -f skill_dashboard.log
+
+Stop it:
+
+    pkill -u $USER -f src/server.js
+
+To change the data folder or port, edit `DATA_DIR` and `PORT` at the top of `run_skill_dashboard.csh`. For a one-off run with other settings, bypass the launcher:
+
+    setenv SKILL_DATA_DIR /tmp/skill_test
+    setenv PORT 8800
+    ./start.sh
+
+If `node` is not found or is too old, load or install a newer Node.js first (for example with `module load` or nvm, whichever your site uses). This csh flow has not been run on Linux yet.
 ## Tests
 `npm test` (or `node tests/run.js`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin) and runs it. It never touches `data/skill.db`. Note: npm cannot start scripts from a Windows UNC path such as `\\server\share`; use `node tests/run.js` there.
 ## Files
