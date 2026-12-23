@@ -54,7 +54,7 @@ function create(db, { visible }) {
     if (!isActor(stage, me, x.e)) throw err(403, 'you cannot edit this record at status ' + x.st.status);
     return stage;
   }
-  const activeSkills = year => all('SELECT id,code,name FROM skill WHERE active_from<=? AND retired=0 ORDER BY sort_order', year);
+  const activeSkills = year => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', year, year);
 
   function writeLevels(x, stage, levels) {
     if (levels == null) return;
@@ -79,7 +79,7 @@ function create(db, { visible }) {
     const [lc] = COL[stage];
     const rows = all(`SELECT k.code, a.self_level, a.reviewer_level, a.final_level, a.final_note
       FROM skill k LEFT JOIN assessment a ON a.skill_id=k.id AND a.employee_id=? AND a.year=?
-      WHERE k.active_from<=? AND k.retired=0 ORDER BY k.sort_order`, x.e.id, x.year, x.year);
+      WHERE k.active_from<=? AND (k.retired_from IS NULL OR k.retired_from>?) ORDER BY k.sort_order`, x.e.id, x.year, x.year, x.year);
     const missing = rows.filter(r => r[lc] == null).map(r => r.code);
     if (missing.length) throw err(400, 'missing level for: ' + missing.join(', '));
     if (stage === 'final') {

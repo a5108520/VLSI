@@ -20,6 +20,7 @@ const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
+const admin = require('./admin.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
 function getMe(url) {
@@ -69,7 +70,7 @@ function targetOf(year, scope, code) {
   return r ? r.value : 3.5;
 }
 function skillsOf(year) {
-  return all('SELECT id,code,name,weight FROM skill WHERE active_from<=? AND retired=0 ORDER BY sort_order', year);
+  return all('SELECT id,code,name,weight FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', year, year);
 }
 
 // Visible engineers for a year, enriched
@@ -98,7 +99,7 @@ function meta(me) {
   return {
     me: { email: me.email, name: me.name, role: me.role, section: me.section },
     years: all('SELECT year,state FROM cycle ORDER BY year'),
-    skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired=0 ORDER BY sort_order'),
+    skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order'),
     scale: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
@@ -270,7 +271,7 @@ function history(code, year, me) {
   if (!e || !visible(me, e)) return null;
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
   const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));
-  const skills = all('SELECT code,name FROM skill WHERE retired=0 ORDER BY sort_order');
+  const skills = all('SELECT code,name FROM skill WHERE active_from<=? ORDER BY sort_order', year);
   const rows = skills.map(k => {
     const v = years.map(y => F[y][k.code] ?? null);
     const nz = v.filter(x => x != null);
@@ -293,13 +294,14 @@ const send = (res, code, body, type = 'application/json') => {
 function api(url, res, method = 'GET', body = null) {
   const me = getMe(url);
   const q = url.searchParams;
-  const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one('SELECT MAX(year) year FROM cycle');
+  const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'");
   const year = Number(q.get('year')) || latest.year;
   const p = url.pathname;
   let out;
-  if (method !== 'GET' || /^\/api\/(form|change-requests|audit)/.test(p)) {
+  if (method !== 'GET' || /^\/api\/(form|change-requests|audit|admin)/.test(p)) {
     try {
-      const w = workflow.handle(method, p, q, body, me, year);
+      let w = workflow.handle(method, p, q, body, me, year);
+      if (w === undefined) w = admin.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
       return send(res, 200, w);
     } catch (e) {

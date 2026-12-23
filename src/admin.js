@@ -1,0 +1,382 @@
+'use strict';
+// Admin console API: skills, cycles, people, targets, level scale. Admin role only. Node built-ins only.
+// Auth is still the ?as=<email> stub from server.js: NOT secure until SSO is connected.
+
+function create(db, { HttpError }) {
+  const err = (c, m) => new HttpError(c, m);
+  const all = (s, ...p) => db.prepare(s).all(...p);
+  const one = (s, ...p) => db.prepare(s).get(...p);
+  const run = (s, ...p) => db.prepare(s).run(...p);
+  const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
+  const r2 = v => Math.round(v * 100) / 100;
+  const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+
+  function tx(fn) {
+    db.exec('BEGIN');
+    try { const r = fn(); db.exec('COMMIT'); return r; }
+    catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+  }
+  function audit(actor, action, object, before, after) {
+    const id = Number(run('INSERT INTO audit_log(ts,actor,action,object,before,after) VALUES (?,?,?,?,?,?)',
+      stamp(), actor, action, object, before == null ? null : String(before), after == null ? null : String(after)).lastInsertRowid);
+    run('UPDATE audit_log SET version=? WHERE id=?', 'v' + id, id);
+  }
+  const needAdmin = me => { if (me.role !== 'Admin') throw err(403, 'Admin only'); };
+  const openYear = () => { const r = one("SELECT MAX(year) y FROM cycle WHERE state='Open'"); return r && r.y != null ? r.y : null; };
+  const nextYear = () => { const o = openYear(); return o != null ? o + 1 : one("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'").y + 1; };
+  const activeSkills = y => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', y, y);
+  const missingAssign = () => all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id) ORDER BY code").map(r => r.code);
+
+  // ---------- overview ----------
+  function overview(me) {
+    needAdmin(me);
+    const sk = all('SELECT weight FROM skill WHERE retired_from IS NULL');
+    const oy = openYear();
+    return {
+      openYear: oy, nextYear: nextYear(),
+      skills: sk.length, subskills: one('SELECT COUNT(*) c FROM subskill WHERE retired=0').c,
+      weightTotal: r2(sk.reduce((a, k) => a + k.weight, 0)),
+      engineers: one("SELECT COUNT(*) c FROM employee WHERE role='Engineer' AND active=1").c,
+      sections: one("SELECT COUNT(DISTINCT section) c FROM employee WHERE role='Engineer' AND active=1").c,
+      missingAssignments: missingAssign().length,
+      cycles: all('SELECT year,state FROM cycle ORDER BY year DESC'),
+      pendingRequests: one("SELECT COUNT(*) c FROM change_request WHERE decision='Pending'").c,
+      auditEntries: one('SELECT COUNT(*) c FROM audit_log').c,
+    };
+  }
+
+  // ---------- skills and sub-skills ----------
+  function skillsGet(me) {
+    needAdmin(me);
+    const subs = all('SELECT * FROM subskill ORDER BY id');
+    return {
+      openYear: openYear(), nextYear: nextYear(),
+      skills: all('SELECT * FROM skill ORDER BY sort_order, id').map(k => ({
+        id: k.id, code: k.code, name: k.name, weight: k.weight, activeFrom: k.active_from, retiredFrom: k.retired_from, retired: k.retired_from != null,
+        subs: subs.filter(s => s.skill_id === k.id).map(s => ({ id: s.id, name: s.name, share: s.share, activeFrom: s.active_from, retired: !!s.retired })),
+      })),
+    };
+  }
+  function skillsSave(me, body) {
+    needAdmin(me);
+    if (!Array.isArray(body.skills) || !body.skills.length) throw err(400, 'skills list required');
+    const oy = openYear();
+    if (oy != null && body.confirm !== true) throw err(409, 'confirmation required: cycle ' + oy + ' is running');
+    const ny = nextYear(), cur = oy != null ? oy : ny - 1;
+    const old = new Map(all('SELECT * FROM skill').map(k => [k.id, k]));
+    const oldSubs = new Map(all('SELECT * FROM subskill').map(s => [s.id, s]));
+    const num = (v, what, lo, hi) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || n < lo || n > hi) throw err(400, what + ' must be a number between ' + lo + ' and ' + hi); return n; };
+    const codes = new Set(); let wsum = 0;
+    for (const o of old.values()) {
+      if (o.retired_from == null && !body.skills.some(k => Number(k.id) === o.id)) throw err(400, 'skill ' + o.code + ' is missing; retire it instead of deleting');
+    }
+    body.skills.forEach(k => {
+      const name = String(k.name || '').trim();
+      if (!name || name.length > 60) throw err(400, 'skill name is required (max 60 characters)');
+      const o = k.id != null ? old.get(Number(k.id)) : null;
+      if (k.id != null && !o) throw err(404, 'unknown skill id ' + k.id);
+      const code = o ? o.code : String(k.code || '').trim().toUpperCase();
+      if (!/^[A-Z0-9_]{2,8}$/.test(code)) throw err(400, 'skill code must be 2-8 letters, digits or _');
+      if (codes.has(code)) throw err(400, 'duplicate skill code ' + code);
+      codes.add(code);
+      const retired = !!k.retired;
+      if (o && o.retired_from != null && !retired && o.retired_from <= cur) throw err(409, code + ' was retired from cycle ' + o.retired_from + ' and cannot be restored');
+      const w = num(k.weight, code + ' weight', 0, 100);
+      if (!retired) wsum += w;
+      if (!Array.isArray(k.subs)) k.subs = [];
+      let ssum = 0, sn = 0;
+      k.subs.forEach(s => {
+        const sname = String(s.name || '').trim();
+        if (!sname) throw err(400, code + ': sub-skill name is required');
+        if (s.id != null && !oldSubs.has(Number(s.id))) throw err(404, 'unknown sub-skill id ' + s.id);
+        const sh = num(s.share, code + ' / ' + sname + ' share', 0, 100);
+        if (!s.retired) { ssum += sh; sn++; }
+      });
+      if (!retired && sn && Math.abs(ssum - 100) > 0.01) throw err(400, code + ': sub-skill shares total ' + r2(ssum) + '%, must be 100%');
+    });
+    if (Math.abs(wsum - 100) > 0.01) throw err(400, 'skill weights total ' + r2(wsum) + '%, must be 100%');
+
+    return tx(() => {
+      const changes = [];
+      body.skills.forEach((k, i) => {
+        const o = k.id != null ? old.get(Number(k.id)) : null;
+        const name = String(k.name).trim(), w = Number(k.weight), retired = !!k.retired;
+        let id, code;
+        if (o) {
+          id = o.id; code = o.code;
+          if (o.name !== name) changes.push([code + ' name', o.name, name]);
+          if (Number(o.weight) !== w) changes.push([code + ' weight', o.weight + '%', w + '%']);
+          let rf = o.retired_from;
+          if (retired && rf == null) { rf = ny; changes.push([code + ' retired', 'active', 'retired from ' + ny]); }
+          if (!retired && rf != null) { rf = null; changes.push([code + ' restored', 'retired', 'active']); }
+          run('UPDATE skill SET name=?, weight=?, sort_order=?, retired=?, retired_from=? WHERE id=?', name, w, i + 1, rf == null ? 0 : 1, rf, id);
+        } else {
+          code = String(k.code).trim().toUpperCase();
+          const af = Math.max(ny, Number(k.activeFrom) || ny);
+          id = Number(run('INSERT INTO skill(code,name,weight,active_from,sort_order) VALUES (?,?,?,?,?)', code, name, w, af, i + 1).lastInsertRowid);
+          old.set(id, { id, code, active_from: af });
+          changes.push([code + ' added', '-', name + ' (' + w + '%, from ' + af + ')']);
+        }
+        const subFrom = o ? ny : Math.max(ny, Number(k.activeFrom) || ny);
+        k.subs.forEach(s => {
+          const sn = String(s.name).trim(), sh = Number(s.share), sr = !!s.retired;
+          const so = s.id != null ? oldSubs.get(Number(s.id)) : null;
+          if (so) {
+            if (so.skill_id !== id) throw err(400, 'sub-skill ' + so.name + ' belongs to another skill');
+            const lab = code + ' / ' + so.name;
+            if (so.name !== sn) changes.push([lab + ' name', so.name, sn]);
+            if (Number(so.share) !== sh) changes.push([lab + ' share', so.share + '%', sh + '%']);
+            if (!!so.retired !== sr) changes.push([lab + (sr ? ' retired' : ' restored'), sr ? 'active' : 'retired', sr ? 'retired' : 'active']);
+            run('UPDATE subskill SET name=?, share=?, retired=? WHERE id=?', sn, sh, sr ? 1 : 0, so.id);
+          } else {
+            run('INSERT INTO subskill(skill_id,name,share,active_from,retired) VALUES (?,?,?,?,?)', id, sn, sh, subFrom, sr ? 1 : 0);
+            changes.push([code + ' / ' + sn + ' added', '-', sh + '%']);
+          }
+        });
+      });
+      changes.forEach(c => audit(me.email, 'Changed skill tree', c[0], c[1], c[2]));
+      return { ok: true, changes: changes.length, nextYear: ny };
+    });
+  }
+
+  // ---------- cycles ----------
+  function cyclesGet(me) {
+    needAdmin(me);
+    const st = Object.fromEntries(all("SELECT year, SUM(status='Approved') ap, COUNT(*) n FROM assessment_status GROUP BY year").map(r => [r.year, r]));
+    return {
+      openYear: openYear(), missingAssignments: missingAssign(),
+      cycles: all('SELECT * FROM cycle ORDER BY year DESC').map(c => ({
+        year: c.year, state: c.state, selfDue: c.self_due, reviewDue: c.review_due, finalDue: c.final_due,
+        approved: st[c.year] ? Number(st[c.year].ap) : 0, total: st[c.year] ? st[c.year].n : 0,
+      })),
+    };
+  }
+  function cyclesSave(me, body) {
+    needAdmin(me);
+    const c = one('SELECT * FROM cycle WHERE year=?', Number(body.year));
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state === 'Closed') throw err(409, 'closed cycles are read-only');
+    const f = { self_due: body.selfDue, review_due: body.reviewDue, final_due: body.finalDue };
+    for (const [k, v] of Object.entries(f)) if (!isDate(v)) throw err(400, 'invalid date (use YYYY-MM-DD) for ' + k);
+    if (!(f.self_due <= f.review_due && f.review_due <= f.final_due)) throw err(400, 'deadlines must be in order: self <= review <= final');
+    if (c.state === 'Open' && body.confirm !== true) throw err(409, 'confirmation required: cycle ' + c.year + ' is running');
+    return tx(() => {
+      let n = 0;
+      for (const [k, v] of Object.entries(f)) {
+        if (c[k] !== v) { audit(me.email, 'Changed deadline', k.replace('_due', ' due') + ' ' + c.year, c[k], v); n++; }
+      }
+      run('UPDATE cycle SET self_due=?, review_due=?, final_due=? WHERE year=?', f.self_due, f.review_due, f.final_due, c.year);
+      return { ok: true, changed: n };
+    });
+  }
+  function cyclesPlan(me) {
+    needAdmin(me);
+    const last = one('SELECT * FROM cycle ORDER BY year DESC LIMIT 1');
+    const y = last.year + 1;
+    const shift = s => (s ? String(y) + s.slice(4) : null);
+    return tx(() => {
+      run("INSERT INTO cycle(year,state,self_due,review_due,final_due) VALUES (?,'Planned',?,?,?)", y, shift(last.self_due), shift(last.review_due), shift(last.final_due));
+      audit(me.email, 'Planned cycle', 'Cycle ' + y, '-', 'Planned (deadlines copied from ' + last.year + ')');
+      return { ok: true, year: y };
+    });
+  }
+  function cyclesOpen(me, body) {
+    needAdmin(me);
+    const y = Number(body.year);
+    const c = one('SELECT * FROM cycle WHERE year=?', y);
+    if (!c || c.state !== 'Planned') throw err(409, 'only a planned cycle can be opened');
+    if (openYear() != null) throw err(409, 'cycle ' + openYear() + ' is still open; close it first');
+    if (!c.self_due || !c.review_due || !c.final_due) throw err(400, 'set all three deadlines first');
+    const miss = missingAssign();
+    if (miss.length) throw err(409, 'every engineer needs a reviewer and an approver (not themselves) before a cycle opens: ' + miss.join(', '));
+    if (body.confirm !== true) throw err(409, 'confirmation required: opening ' + y + ' creates drafts for all engineers and adds 1 year of experience');
+    const prev = one("SELECT MAX(year) y FROM cycle WHERE year<? AND state='Closed'", y).y;
+    return tx(() => {
+      run("UPDATE cycle SET state='Open' WHERE year=?", y);
+      const engs = all("SELECT id FROM employee WHERE role='Engineer' AND active=1");
+      const skills = activeSkills(y);
+      const t = stamp();
+      for (const e of engs) {
+        run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, t);
+        for (const k of skills) {
+          const p = prev == null ? null : one('SELECT final_level, target_level FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, prev, k.id);
+          run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id,self_level,target_level) VALUES (?,?,?,?,?)', e.id, y, k.id, p ? p.final_level : null, p ? p.target_level : null);
+        }
+      }
+      run('UPDATE employee SET exp_years=exp_years+1 WHERE active=1 AND exp_years IS NOT NULL');
+      if (prev != null && !one('SELECT 1 x FROM target WHERE year=?', y)) {
+        run('INSERT INTO target(year,scope,skill_code,value) SELECT ?, scope, skill_code, value FROM target WHERE year=?', y, prev);
+      }
+      audit(me.email, 'Opened cycle', 'Cycle ' + y, 'Planned', 'Open (' + engs.length + ' engineers)');
+      return { ok: true, year: y, engineers: engs.length };
+    });
+  }
+  function cyclesClose(me, body) {
+    needAdmin(me);
+    const y = Number(body.year);
+    const c = one('SELECT * FROM cycle WHERE year=?', y);
+    if (!c || c.state !== 'Open') throw err(409, 'only an open cycle can be closed');
+    if (String(body.confirmYear) !== String(y)) throw err(400, 'type the year ' + y + ' to confirm');
+    return tx(() => {
+      const left = one("SELECT COUNT(*) c FROM assessment_status WHERE year=? AND status<>'Approved'", y).c;
+      const canc = run("UPDATE change_request SET decision='Cancelled', decided_at=?, decision_comment='Cycle closed' WHERE year=? AND decision='Pending'", stamp(), y).changes;
+      run("UPDATE cycle SET state='Closed' WHERE year=?", y);
+      audit(me.email, 'Closed cycle', 'Cycle ' + y, 'Open', 'Closed (' + left + ' not approved, ' + canc + ' requests cancelled)');
+      return { ok: true, notApproved: left, cancelledRequests: Number(canc) };
+    });
+  }
+
+  // ---------- people / assignments ----------
+  function peopleGet(me) {
+    needAdmin(me);
+    const people = all(`SELECT e.*, r.email rev, a.email app, b.email bak FROM employee e
+      LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id
+      WHERE e.active=1 ORDER BY e.section, e.code`).map(e => ({
+      code: e.code, name: e.name, email: e.email, role: e.role, section: e.section, exp: e.exp_years,
+      reviewer: e.rev, approver: e.app, backup: e.bak,
+      problem: e.role === 'Engineer' && (!e.rev || !e.app || e.reviewer_id === e.id || e.approver_id === e.id),
+      sameReviewerApprover: e.reviewer_id != null && e.reviewer_id === e.approver_id,
+    }));
+    return {
+      people,
+      reviewers: all("SELECT email,name FROM employee WHERE active=1 AND role<>'Admin' ORDER BY name").map(r => r.email),
+      approvers: all("SELECT email,name FROM employee WHERE active=1 AND role IN ('Approver','DeptHead') ORDER BY name").map(r => r.email),
+    };
+  }
+  function peopleSave(me, body) {
+    needAdmin(me);
+    const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
+    if (!e) throw err(404, 'person not found');
+    if (e.role === 'Admin') throw err(400, 'admin accounts have no assignments');
+    const next = { reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
+    const find = (email, label, roles) => {
+      const v = String(email || '').trim().toLowerCase();
+      if (!v) return null;
+      const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
+      if (!p) throw err(400, label + ' ' + v + ' not found');
+      if (p.id === e.id) throw err(400, 'nobody can be their own ' + label);
+      if (p.role === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label);
+      if (roles && !roles.includes(p.role)) throw err(400, label + ' must have role ' + roles.join(' or '));
+      return p.id;
+    };
+    if (body.reviewerEmail !== undefined) next.reviewer_id = find(body.reviewerEmail, 'reviewer');
+    if (body.approverEmail !== undefined) next.approver_id = find(body.approverEmail, 'approver', ['Approver', 'DeptHead']);
+    if (body.backupEmail !== undefined) next.backup_approver_id = find(body.backupEmail, 'backup approver', ['Approver', 'DeptHead']);
+    if (next.backup_approver_id != null && next.backup_approver_id === next.approver_id) throw err(400, 'the backup approver must differ from the approver');
+    if (body.expYears !== undefined) {
+      if (body.expYears === null || body.expYears === '') next.exp_years = null;
+      else { const n = Number(body.expYears); if (!Number.isInteger(n) || n < 0 || n > 60) throw err(400, 'experience must be 0-60 whole years'); next.exp_years = n; }
+    }
+    const changed = Object.keys(next).filter(k => next[k] !== e[k]);
+    if (!changed.length) return { ok: true, changed: 0 };
+    if (changed.some(k => k !== 'exp_years') && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change assignments');
+    const em = id => (id == null ? null : one('SELECT email FROM employee WHERE id=?', id).email);
+    const lab = { reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
+    return tx(() => {
+      run('UPDATE employee SET reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=? WHERE id=?', next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, e.id);
+      changed.forEach(k => {
+        const idc = k !== 'exp_years';
+        audit(me.email, 'Changed ' + lab[k], e.name, idc ? em(e[k]) : e[k], (idc ? em(next[k]) : next[k]) + (body.reason && idc ? ' (' + String(body.reason).slice(0, 200) + ')' : ''));
+      });
+      return { ok: true, changed: changed.length,
+        warning: next.reviewer_id != null && next.reviewer_id === next.approver_id ? 'Reviewer and approver are the same person; the department head will approve.' : null };
+    });
+  }
+
+  // ---------- targets ----------
+  function targetsGet(me, year) {
+    needAdmin(me);
+    const codes = activeSkills(year).map(k => k.code).concat('AVG');
+    const scopes = ['Department'].concat(all("SELECT DISTINCT section s FROM employee WHERE role='Engineer' AND active=1 ORDER BY s").map(r => r.s));
+    const cells = {}; scopes.forEach(s => { cells[s] = {}; });
+    all('SELECT scope, skill_code, value FROM target WHERE year=?', year).forEach(r => { if (cells[r.scope]) cells[r.scope][r.skill_code] = r.value; });
+    const cy = one('SELECT state FROM cycle WHERE year=?', year);
+    return { year, state: cy ? cy.state : null, scopes, codes, cells, default: 3.5 };
+  }
+  function targetsSave(me, year, body) {
+    needAdmin(me);
+    const y = Number(body.year) || year;
+    const cy = one('SELECT state FROM cycle WHERE year=?', y);
+    if (!cy) throw err(404, 'cycle not found');
+    if (cy.state === 'Closed') throw err(409, 'closed years are read-only');
+    const g = targetsGet(me, y);
+    return tx(() => {
+      let n = 0;
+      if (body.copyFrom != null) {
+        const from = Number(body.copyFrom);
+        if (!from || from === y || !one('SELECT 1 x FROM target WHERE year=?', from)) throw err(400, 'nothing to copy from ' + body.copyFrom);
+        run('DELETE FROM target WHERE year=?', y);
+        n = Number(run('INSERT INTO target(year,scope,skill_code,value) SELECT ?, scope, skill_code, value FROM target WHERE year=?', y, from).changes);
+        audit(me.email, 'Copied targets', 'Targets ' + y, '-', 'from ' + from + ' (' + n + ' cells)');
+        return { ok: true, changed: n };
+      }
+      if (!Array.isArray(body.cells)) throw err(400, 'cells list required');
+      for (const c of body.cells) {
+        if (!g.scopes.includes(c.scope)) throw err(400, 'unknown scope ' + c.scope);
+        if (!g.codes.includes(c.code)) throw err(400, 'unknown skill ' + c.code);
+        const v = c.value === null || c.value === '' || c.value === undefined ? null : Math.round(Number(c.value) * 10) / 10;
+        if (v !== null && !(v >= 1 && v <= 5)) throw err(400, 'target must be between 1 and 5');
+        if (v === null && c.scope === 'Department') throw err(400, 'department targets cannot be blank');
+        const before = g.cells[c.scope][c.code];
+        if ((before === undefined ? null : before) === v) continue;
+        if (v === null) run('DELETE FROM target WHERE year=? AND scope=? AND skill_code=?', y, c.scope, c.code);
+        else run('INSERT INTO target(year,scope,skill_code,value) VALUES (?,?,?,?) ON CONFLICT(year,scope,skill_code) DO UPDATE SET value=excluded.value', y, c.scope, c.code, v);
+        audit(me.email, 'Changed target', c.scope + ' ' + c.code + ' ' + y, before === undefined ? 'inherit' : before, v === null ? 'inherit' : v);
+        n++;
+      }
+      return { ok: true, changed: n };
+    });
+  }
+
+  // ---------- level scale ----------
+  const scaleGet = me => { needAdmin(me); return { levels: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC') }; };
+  function scaleSave(me, body) {
+    needAdmin(me);
+    if (!Array.isArray(body.levels) || body.levels.length !== 5) throw err(400, 'all five levels are required');
+    const seen = new Set(), old = Object.fromEntries(all('SELECT * FROM level_scale').map(l => [l.level, l]));
+    body.levels.forEach(l => {
+      const n = Number(l.level);
+      if (!old[n] || seen.has(n)) throw err(400, 'levels must be 1-5, each once');
+      seen.add(n);
+      if (!String(l.name || '').trim() || String(l.name).length > 30) throw err(400, 'level ' + n + ': name required (max 30 characters)');
+      if (!String(l.descriptor || '').trim() || String(l.descriptor).length > 120) throw err(400, 'level ' + n + ': descriptor required (max 120 characters)');
+      if (String(l.evidence || '').length > 200) throw err(400, 'level ' + n + ': evidence max 200 characters');
+      if (!/^#[0-9a-fA-F]{6}$/.test(String(l.color || ''))) throw err(400, 'level ' + n + ': color must look like #1a7f37');
+    });
+    return tx(() => {
+      let n = 0;
+      body.levels.forEach(l => {
+        const o = old[Number(l.level)], nv = { name: String(l.name).trim(), descriptor: String(l.descriptor).trim(), evidence: String(l.evidence || '').trim(), color: String(l.color).toLowerCase() };
+        for (const k of Object.keys(nv)) if ((o[k] || '') !== nv[k]) { audit(me.email, 'Changed level scale', 'Level ' + o.level + ' ' + k, o[k], nv[k]); n++; }
+        run('UPDATE level_scale SET name=?, descriptor=?, evidence=?, color=? WHERE level=?', nv.name, nv.descriptor, nv.evidence, nv.color, o.level);
+      });
+      return { ok: true, changed: n };
+    });
+  }
+
+  // ---------- router: returns undefined when the path is not ours ----------
+  function handle(method, p, q, body, me, year) {
+    if (!p.startsWith('/api/admin/')) return undefined;
+    body = body && typeof body === 'object' ? body : {};
+    switch (method + ' ' + p) {
+      case 'GET /api/admin/overview': return overview(me);
+      case 'GET /api/admin/skills': return skillsGet(me);
+      case 'POST /api/admin/skills/save': return skillsSave(me, body);
+      case 'GET /api/admin/cycles': return cyclesGet(me);
+      case 'POST /api/admin/cycles/save': return cyclesSave(me, body);
+      case 'POST /api/admin/cycles/plan': return cyclesPlan(me);
+      case 'POST /api/admin/cycles/open': return cyclesOpen(me, body);
+      case 'POST /api/admin/cycles/close': return cyclesClose(me, body);
+      case 'GET /api/admin/people': return peopleGet(me);
+      case 'POST /api/admin/people/save': return peopleSave(me, body);
+      case 'GET /api/admin/targets': return targetsGet(me, year);
+      case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
+      case 'GET /api/admin/scale': return scaleGet(me);
+      case 'POST /api/admin/scale/save': return scaleSave(me, body);
+      default: return undefined;
+    }
+  }
+  return { handle };
+}
+
+module.exports = create;

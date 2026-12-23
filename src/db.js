@@ -140,6 +140,8 @@ function open() {
   db.exec('PRAGMA journal_mode = DELETE;'); // safer than WAL on network shares
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // migration: retire a skill from a given cycle while keeping its history
+  if (!db.prepare('PRAGMA table_info(skill)').all().some(c => c.name === 'retired_from')) db.exec('ALTER TABLE skill ADD COLUMN retired_from INTEGER');
   return db;
 }
 
