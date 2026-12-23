@@ -91,4 +91,6 @@ td.nv { color:var(--s400); font-weight:600; }
 #tip b { display:block; margin-bottom:3px; }
 svg .sl { transition:stroke-width .18s, opacity .18s; } svg .sl:hover { stroke-width:20; }
 svg text { font-family:inherit; }
-@media print { .top, .ctl, .tabs .btn, .flt, footer { display:none !important; } .tblw { max-height:none; overflow:visible; } body { background:#fff; } }
+@media print { .top, .ctl, .tabs .btn, .flt, footer { display:none !important; } .tblw { max-height:none; overflow:visible; } body { background:#fff; } }textarea.ta { width:100%; min-width:220px; min-height:44px; font:inherit; font-size:.8rem; border:1px solid var(--s300); border-radius:8px; padding:4px 6px; resize:vertical; }
+td select { padding:3px 6px; border-radius:6px; border:1px solid var(--s300); font-weight:700; font:inherit; }
+.sent { background:#fef3c7; color:#92400e; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-weight:600; }

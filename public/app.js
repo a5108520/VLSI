@@ -205,7 +205,7 @@ async function pageEngineer(code) {
   const d = await api('/api/engineer/' + encodeURIComponent(code)), e = d.engineer;
   $('#view').innerHTML = '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#heatmap/' + esc(e.section) + '">Section ' + esc(e.section) + '</a> &rsaquo; ' + esc(e.name) + ' &middot; ' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' years experience</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2><p class="lead">Avg final ' + fmt(d.avg) + ' &middot; self and reviewer levels are shown here only; the official level is Final (approved).</p>' +
-    '<div class="tabs"><a class="tab" href="#heatmap/' + esc(e.section) + '">&larr; Back to heatmap</a><a class="tab" href="#history/' + esc(e.code) + '">Engineer history &rsaquo;</a>' + exportBar() + '</div>' +
+    '<div class="tabs"><a class="tab" href="#heatmap/' + esc(e.section) + '">&larr; Back to heatmap</a><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a><a class="tab" href="#history/' + esc(e.code) + '">Engineer history &rsaquo;</a>' + exportBar() + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th>Gap</th><th>Target</th><th>Final by year (' + d.years[0] + '-' + d.years[d.years.length - 1] + ')</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
     d.skills.map(s => '<tr><td class="l">' + esc(s.name) + '</td>' + cell(s.self) + cell(s.reviewer) + cell(s.final) + '<td class="' + (s.gap && Math.abs(s.gap) >= 1 ? 'gapc' : '') + '">' + (s.gap == null ? '-' : (s.gap > 0 ? '+' : '') + s.gap) + '</td><td>' + (s.target == null ? '-' : s.target) + '</td><td>' +
       s.byYear.map((v, i) => '<span class="yc ' + lvCls(v) + '" data-tip="' + d.years[i] + '|' + (v == null ? 'not approved' : 'Final ' + v) + '">' + (v == null ? '-' : v) + '</span>').join('') + '</td><td class="wrap">' + esc(s.ldPlan || '-') + '</td><td class="wrap">' + esc(s.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></div>' + levelLegend();
@@ -224,14 +224,16 @@ async function pageHistory(code) {
 // ---------- shell ----------
 async function route() {
   const [p, a] = (location.hash.slice(1) || 'home').split('/');
-  document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' ? 'heatmap' : p)));
+  document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' || p === 'form' ? 'heatmap' : p)));
   $('#banner').hidden = true;
+  $('#banner').removeAttribute('style');
   try {
     if (p === 'home') await pageHome();
     else if (p === 'sections') await pageSections(a);
     else if (p === 'heatmap') await pageHeatmap(a);
     else if (p === 'engineer') await pageEngineer(a);
     else if (p === 'history') await pageHistory(a);
+    else if (window.SDX && window.SDX[p]) await window.SDX[p](a);
     else location.hash = '#home';
   } catch (err) {
     $('#banner').textContent = 'Cannot show this page: ' + err.message; $('#banner').hidden = false;
