@@ -10,6 +10,7 @@ function check(n, c, x) { if (c) { pass++; console.log('PASS', n); } else { fail
 const cnt = (j, k) => j.todo.filter(i => i.kind === k).length;
 const MGR = 'manager.a@example.com', A01 = 'eng.a01@example.com';
 (async () => {
+  const V0 = (await (await fetch(base + '/api/version')).json()).v;
   let r = await call('GET', '/api/notifications', 'guest');
   check('guest cannot read notifications -> 403', r.s === 403, r);
   r = await call('GET', '/api/notifications', 'nobody@example.com');
@@ -95,5 +96,7 @@ const MGR = 'manager.a@example.com', A01 = 'eng.a01@example.com';
   check('approver submits final with a comment', r.s === 200, r);
   r = await call('GET', '/api/notifications', MGR);
   check('approval request shows reviewer notes and approver comments', r.j.todo.some(i => i.kind === 'approve' && /A18/.test(i.text) && /Reviewer notes/.test(i.text) && /Approver comments - RTL: Agree, approve/.test(i.text)), r.j.todo.map(i => i.text));
+  const V1 = (await (await fetch(base + '/api/version')).json()).v;
+  check('data version changed after the writes of this suite', V1 !== V0, { V0, V1 });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

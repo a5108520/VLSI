@@ -1,101 +1,149 @@
 # Skill Dashboard
 
-Engineer skill assessment dashboard: self-evaluation, review and approved final levels, from department to section to individual. The design is in `Skill_Dashboard.pptx` (not in git).
+Engineer skill assessment dashboard: engineers self-evaluate each sub-skill, a reviewer rates independently, the approver sets and approves the final level. One login-based place to see skill growth year by year, from department to section to individual. The design is `Skill_Dashboard.pptx` (kept out of git). No framework, no npm dependencies: Node.js plus one SQLite file.
 
-## Requirements
-- Node.js 22.5 or newer (uses the built-in `node:sqlite`). No `npm install` is needed and there are no dependencies.
+## 1. Quick start
 
-## Run
-1. Double-click `start.bat`, or run `node src/server.js`.
-2. Open http://127.0.0.1:3000/.
+Requirements: Node.js 22.5 or newer (built-in `node:sqlite`). 22.5 to 22.12 also need `--experimental-sqlite`, which `start.sh` adds for you.
 
-On a fresh clone, `start.bat` creates `data/skill.db` with **placeholder example data** (48 engineers, 3 sections, 6 skills, 2023-2026). Admin replaces this later in the Admin console.
-
-## Settings (environment variables)
-| Variable | Default | Meaning |
-|---|---|---|
-| `PORT` | 3000 | HTTP port |
-| `HOST` | 127.0.0.1 | Listen address. Keep the default until SSO is connected. |
-| `SKILL_DB` | `data/skill.db` | Database file. Use a **local disk** path if several people write at once; SQLite locking is unreliable over SMB shares. |
-| `SKILL_NOW` | now | Override today's date (ISO) to test overdue and due-soon counts. |
-
-## Pages
-`#home`, `#sections/section|skill|engineer`, `#heatmap/<section>`, `#engineer/<code>`, `#history/<code>`, `#form/<code>` (assessment form), `#requests` (change requests), `#audit` (Admin and department head), `#admin/...` (Admin only).
-
-## Sub-skills
-- Engineers and reviewers rate every **sub-skill** 1-5. The skill level is calculated as the weighted mean of its sub-skills (by share), **rounded half up**.
-- Only the approver can override a calculated skill level, and approval is refused without a comment.
-- After approval, edits go through a change request on a **sub-skill**; the skill level is recalculated when it is approved.
-- In the tables, heatmap, engineer detail and history, click the arrow next to a skill to expand it into sub-skills. URL shortcuts: `?exp=RTL,AI` expands columns, `?hsubs=1` shows sub-skills on the home bars.
-- The reseeded placeholder data has sub-skill levels for every engineer and year.
-## Sign-in (email only, until SSO)
-The first screen asks for your **email**, or you can continue as **guest** (summary only: home, section table and skill table; no engineer-level data, forms, requests, audit or admin). Only `@renesas.com` emails that are in the department list sign in; any other email is rejected with a message on the sign-in screen; the user can still choose **continue as guest**. The allowed domains are set with `SKILL_EMAIL_DOMAINS` (default `renesas.com`; several domains separated by spaces or commas).
-
-**This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Keep the server on `127.0.0.1` (or a trusted network) until company SSO is connected, which is an open decision in the deck. For tests you can use `?as=<email>` or `?as=guest` in the URL.
-## Linux
-Needs Node.js 22.5 or newer (22.5 to 22.12 also need `--experimental-sqlite`, which `start.sh` adds for you). No `npm install`.
-
-    ./start.sh                                   # 127.0.0.1:3000
-    HOST=0.0.0.0 PORT=8080 ./start.sh            # reachable from the network (see the sign-in warning)
-    SKILL_DB=/var/lib/skill/skill.db ./start.sh  # database on a local disk (recommended on servers)
-
-`start.sh` creates placeholder data on the first run if the database file does not exist. It has not been run on Linux yet.
-
-## Shared data folder (like Redmine-HTML)
-Set `SKILL_DATA_DIR` to the shared folder; the database is then `<folder>/skill.db` (`SKILL_DB` overrides it with a full file path). On the Linux host run the csh launcher, which sets `DATA_DIR` to `/design03/rcarsoc_common_vf/VMS/RCARX5Hv2/FE/Synthesis_Dashboard/REPORTS/SKILL_DASHBOARD`, binds to `0.0.0.0` and uses port 8766:
-
-    ./run_skill_dashboard.csh
-
-If `skill.db` does not exist there yet it is created with placeholder example data. SQLite file locking over NFS or SMB can be unreliable with several writers; if you see lock errors, point `SKILL_DATA_DIR` at a local disk and copy backups to the shared folder. This path has not been tested yet (it was written on Windows).
-
-## Start on Linux (csh)
-The launcher `run_skill_dashboard.csh` is written for csh, like `run_dashboard_server.csh` of Redmine-HTML. It sets `DATA_DIR`, binds to `0.0.0.0` and uses port 8766, then runs `start.sh`.
+**Linux, csh (like `run_dashboard_server.csh` of Redmine-HTML)**
 
     cd <folder where you cloned the repo>
     node --version                                # must be 22.5 or newer
-    chmod +x start.sh run_skill_dashboard.csh     # only if the executable bit was lost
     ./run_skill_dashboard.csh                     # foreground; stop with Ctrl+C
 
-The launcher prints the link to open, for example `http://mlsl006.eda.renesas.com:8766/` (full host name from `hostname -f`, else the short name). Open it from your PC. To keep it running after you log out:
+The launcher sets `DATA_DIR`, binds to `0.0.0.0`, uses port 8766 and prints the link to open, for example `http://mlsl006.eda.renesas.com:8766/`. To keep it running after you log out:
 
     nohup ./run_skill_dashboard.csh >& skill_dashboard.log &
     tail -f skill_dashboard.log
+    pkill -u $USER -f src/server.js               # stop it
 
-Stop it:
+**Linux, sh / bash:** `./start.sh`, for example `HOST=0.0.0.0 PORT=8080 ./start.sh`. **Windows:** `start.bat`. Then open http://127.0.0.1:3000/.
 
-    pkill -u $USER -f src/server.js
+If `skill.db` does not exist yet, it is created with **placeholder example data**: 48 engineers in sections A/B/C (18/16/14), 6 skills with 20 sub-skills, cycles 2023-2025 closed, 2026 open, 2027 planned. Admin replaces it later.
 
-To change the data folder or port, edit `DATA_DIR` and `PORT` at the top of `run_skill_dashboard.csh`. For a one-off run with other settings, bypass the launcher:
+If `node` is missing or too old, load or install a newer Node.js first (`module load` or nvm, whichever your site uses).
 
-    setenv SKILL_DATA_DIR /tmp/skill_test
-    setenv PORT 8800
-    ./start.sh
+## 2. Settings
 
-If `node` is not found or is too old, load or install a newer Node.js first (for example with `module load` or nvm, whichever your site uses). This csh flow has not been run on Linux yet.
-## Tests
-`npm test` (or `node tests/run.js`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin) and runs it. It never touches `data/skill.db`. Note: npm cannot start scripts from a Windows UNC path such as `\\server\share`; use `node tests/run.js` there.
-## Home page
-The home page follows the deck (slide 5): KPI cards, a "Final levels approved" card, the yearly trend, status and skill cards (with a sub-skills toggle) and a Section card that switches between By skill, By status and By level (?hview=status|level opens a view directly). The "+6 pts" figure of the deck is not shown.
+Environment variables (the csh launcher sets them at its top):
 
-## First admin
-Until real people are loaded, list your email in `SKILL_ADMIN_EMAILS` (set in `run_skill_dashboard.csh`); it then signs in as Admin even though it is not in the employee list. A listed email that is in the list uses its real record. Because sign-in has no password, anyone who types a listed address becomes Admin: use a trusted network only.
+| Variable | Default | Meaning |
+|---|---|---|
+| `SKILL_DATA_DIR` | `<repo>/data` | Folder that holds `skill.db` (the shared `DATA_DIR`). |
+| `SKILL_DB` | - | Full path of the database file; overrides `SKILL_DATA_DIR`. |
+| `PORT` | 3000 (csh launcher: 8766) | HTTP port. |
+| `HOST` | `127.0.0.1` (csh launcher: `0.0.0.0`) | Listen address. |
+| `SKILL_EMAIL_DOMAINS` | `renesas.com` | Email domains that may sign in (space or comma separated). |
+| `SKILL_ADMIN_EMAILS` | - | Emails that sign in as Admin even when not in the people list (first-admin bootstrap). |
+| `SKILL_NOW` | now | Override today's date (ISO) to test overdue / due-soon. |
+| `SKILL_TEST_TICK` | - | Tests only: every `/api/version` call looks like a change. |
 
-## Adding people
-Admin console, Roles & assignments: **+ Add user** (email in an allowed domain, name, role, section, experience, reviewer, approver; the approver defaults to the section manager, one manager per section) and **Deactivate / Reactivate** per person. Deactivated people cannot sign in and disappear from the dashboards, but nothing is deleted. **Deactivate placeholder people** switches off everyone at `@example.com` after a typed confirmation. A cycle cannot open while an engineer points at an inactive reviewer or approver.
+URL options (useful for links and tests): `?as=<email>` or `?as=guest`, `?exp=RTL,AI` (expand skill columns), `?hsubs=1` (sub-skills on the home bars), `?hview=status|level`, `?cf=Header~v1|v2;Header2~v` (preset column filters), `?pollms=<ms>` (refresh interval, default 5000), `?bell=open`.
 
-## Column filters
-In the section, skill and engineer tables, the heatmap, Requests and Audit, click the arrow in a column header, tick one or more values (with search and Select all) and press OK, like the filters of the Release plan page in Redmine-HTML. Totals and heatmap section rows stay; Copy and CSV export only the visible rows. `?cf=Sec.~A;Status~Approved|Reviewed` presets filters.
+## 3. Features
 
-## Notifications (bell)
-The bell in the top bar has two lists: **To do** (a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items; the badge counts these and they go away when you act) and **Sent / updates** (your change requests and their decisions, your approved final levels, a record sent back to you; "Mark all read" clears the dot). It is computed from the data on each request, refreshes every 30 s, and is hidden for guests. Approving or rejecting a change request can carry a comment, which the requester sees; the approval to-do shows the requester's reason; the engineer gets a "Review done" update (levels and notes stay hidden until approval) and, once approved, the approver's and reviewer's notes. The review request shows the engineer's self-evaluation notes, the final-judgement and approval to-dos show the reviewer's notes (and the approver's comments). Email is not sent. Tests fix the date with `SKILL_NOW`.
+### 3.1 Roles and what each can see or do
+| Role | Sees | Does |
+|---|---|---|
+| Engineer | own record and history | fills the self-evaluation; requests edits after approval |
+| Reviewer | assigned engineers | fills the reviewer level and notes |
+| Approver (section manager) | own section | sets the final level, approves, decides change requests |
+| Department head | all sections, audit log | approves when reviewer and approver are the same person |
+| Admin | everything, Admin console, audit log | configures skills, cycles, people, targets, level scale; has no scoring rights |
+| Guest | home, section table and skill table only (no emails, no engineer data) | read only |
 
-## Files
-- `src/db.js` - schema and migration
-- `src/seed.js` - placeholder data. **Running it wipes every table.**
-- `src/server.js` - HTTP server and read-only API
-- `src/workflow.js` - workflow, change requests, audit log
-- `src/admin.js` - Admin API (skills, cycles, people, targets, level scale)
-- `public/` - frontend (no framework, no CDN)
+### 3.2 Assessment workflow
+Each engineer and year moves through five states: **Draft, Self-evaluated, Reviewed, Final judged, Approved**. Submit locks the previous stage. Send back returns one step and needs a comment. Approved locks the record; later edits are **change requests** (old value, new value, reason, evidence) that only the approver accepts or rejects; the requester can cancel while pending. Every action writes an audit row (who, when, before, after, version). Only the Final level of an Approved engineer is official and counted on the dashboards; a skill without one shows "-", never 0.
 
-## Not done yet
-SSO, notification bell and email, HR import page, Excel and PDF export (Copy, CSV and Print work). The API tests used so far were throwaway scripts and are not in the repo.
+### 3.3 Scoring rules
+- Everyone rates each **sub-skill** 1-5. The skill level is the weighted mean of its sub-skills (by share), **rounded half up**. The approver may override a calculated skill level, with a comment.
+- A final that differs from the reviewer by 2 or more needs a comment. A gap (reviewer minus self) of 1 or more is flagged.
+- Engineer average = mean of the skill finals. Section average = mean of its approved engineers. Department average = mean of all approved engineers (not the mean of sections). Averages show one decimal.
+- Progress = approved / total engineers. Self-eval done = submitted or later; Review done = reviewed or later.
+- Overdue = the deadline of the stage the engineer is in has passed and the engineer is not approved. Due soon = within 7 days.
+
+### 3.4 Pages
+| Page | Content |
+|---|---|
+| `#home` | KPI cards, "Final levels approved", average final level by year (bars), status and skill cards with a sub-skills toggle, Section card (By skill / status / level) |
+| `#sections/section` `skill` `engineer` | the three table views; By skill has Section / Manager filters and a sort; skills expand into sub-skills |
+| `#heatmap/<section>` | flat list heatmap with sections expandable into engineers, skill columns expandable into sub-skills |
+| `#engineer/<code>` | self, reviewer, final, gap, target, last five years, L&D plan and actual |
+| `#history/<code>` | approved finals for all years, skills expandable |
+| `#form/<code>` | the assessment form for the current stage |
+| `#requests` | change requests: approve, reject, cancel |
+| `#audit` | audit log (Admin and department head) |
+| `#admin/...` | Admin console (section 3.8) |
+
+### 3.5 Tables: filters and export
+Every table header has an Excel-style filter (tick several values, search, Select all) like the Release plan page of Redmine-HTML. Totals and heatmap section rows stay visible. **Copy** and **CSV** export only the visible rows; **PDF / Print** uses the browser's print.
+
+### 3.6 Notification bell
+**To do** (drives the badge): a self-evaluation to fill, review requests, final judgements, approval and change requests, overdue items. **Sent / updates**: your change requests and their decisions (with the approver's comment), a record sent back to you, "Review done", and your approved final levels with the approver's and reviewer's notes. Review and approval to-dos show the notes of the previous stage. No email is sent.
+
+### 3.7 Live refresh
+The browser checks `/api/version` every 5 seconds while the tab is visible. The version changes whenever `skill.db` changes, so it also catches updates made by other users and by another server process on the same `DATA_DIR`. Read-only pages re-render in place (scroll position, expanded rows and filters are kept; skipped while you type or a filter popup is open). Forms and Admin pages show a "Data was updated by someone else, Refresh" notice instead, so nothing you typed is lost. The bell refreshes at the same time. Your own actions do not trigger the notice.
+
+### 3.8 Admin console (`#admin/...`)
+Overview; **Skills and sub-skills** (weights must total 100%, shares 100% per skill, changes apply from the next cycle, retiring keeps history); **Cycles and deadlines** (plan, open, close; opening creates drafts, prefills self levels from last year's finals, adds 1 year of experience, copies targets; closing makes the year read-only and cancels pending requests, after typing the year); **Roles and assignments** (reviewer, approver, backup; add user, deactivate / reactivate, deactivate placeholder people); **Targets** (per year, section and skill, default 3.5); **Level scale** (names, descriptors, colours). Every change is audited, and changes to a running cycle ask for confirmation.
+
+### 3.9 Sign-in (email only, until SSO)
+The first screen asks for a company email, or "continue as guest". Only emails of `SKILL_EMAIL_DOMAINS` that are in the people list sign in; anything else is rejected with a message. Until real people are loaded, the emails in `SKILL_ADMIN_EMAILS` sign in as Admin.
+
+**This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Use it on a trusted network only, until company SSO is connected (an open decision in the deck).
+
+## 4. Data: where it lives and how it is structured
+
+### 4.1 DATA_DIR layout
+Everything the dashboard stores is in **one SQLite file**:
+
+    <DATA_DIR>/skill.db            all data (people, skills, assessments, requests, audit log, read marks)
+    <DATA_DIR>/skill.db-journal    exists only while a write is in progress (journal mode DELETE; WAL is not used because it is unsafe on network disks)
+
+There are no generated HTML or JSON files (unlike Redmine-HTML): the pages read the database through the API, so nothing has to be regenerated. `DATA_DIR` is `SKILL_DATA_DIR`, or the folder of `SKILL_DB`.
+
+### 4.2 Tables
+| Table | One row per | Key columns |
+|---|---|---|
+| `employee` | person | code, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active |
+| `skill` | skill | code, name, weight (%), active_from, retired_from, sort_order |
+| `subskill` | sub-skill | skill_id, name, share (% inside the skill), active_from, retired |
+| `level_scale` | level 1-5 | name, descriptor, evidence, color |
+| `cycle` | year | state (Planned / Open / Closed), self_due, review_due, final_due |
+| `assessment_status` | engineer and year | status (Draft ... Approved), opened, updated_after_review, updated_at |
+| `assessment` | engineer, year, skill | self_level, reviewer_level, final_level (derived from sub-skills unless overridden), notes, target_level, ld_plan, ld_actual, version |
+| `sub_assessment` | engineer, year, sub-skill | self_level, reviewer_level, final_level, notes |
+| `target` | year, scope, skill | scope = Department or a section letter; skill = a skill code or AVG; value |
+| `change_request` | edit after approval | employee_id, year, field, old_value, new_value, reason, evidence, requester_id, decision, decided_by, decision_comment |
+| `audit_log` | action | ts, actor, action, object, before, after, version |
+| `notif_read` | engineer or person and notification | which "Sent / updates" items are read |
+
+Relations: `employee` points to its reviewer, approver and backup (also `employee`). `assessment` and `sub_assessment` belong to `employee` and `cycle`; `sub_assessment` also belongs to `subskill`. Roles are `Engineer`, `Reviewer`, `Approver`, `DeptHead`, `Admin`. Statuses are `Draft`, `SelfEvaluated`, `Reviewed`, `FinalJudged`, `Approved`. Closed years keep the skills and labels they were approved with. Missing columns are added automatically when the server starts (`src/db.js`).
+
+### 4.3 Maintaining the data
+- **Change the data folder:** stop the server, copy `skill.db` to the new folder, set `DATA_DIR` in `run_skill_dashboard.csh` (or `SKILL_DATA_DIR`) and start again. Nothing else refers to the old path.
+- **Backup:** copy `skill.db` while no one is writing (no `skill.db-journal` file next to it), for example `cp skill.db skill_backup_<date>.db`. Restore by copying it back with the server stopped.
+- **Inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
+- **Start over:** `node src/seed.js` rewrites the placeholder data and **wipes every table** of the database `SKILL_DATA_DIR` or `SKILL_DB` points to.
+- **Network disks:** SQLite file locking over NFS or SMB can fail with several writers ("database is locked"). If you see it, put `DATA_DIR` on a local disk and copy backups to the shared folder. Run only one server per database file.
+
+### 4.4 API (JSON)
+Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/version`. Write (POST, JSON): `/api/form/<code>/save|submit|reject|approve`, `/api/change-requests` and `/<id>/approve|reject|cancel`, `/api/notifications/read`, `/api/admin/...`. All take `?year=` and `?as=<email>`.
+
+## 5. Project files
+    src/db.js          schema, migration, database path
+    src/seed.js        placeholder data (wipes every table)
+    src/server.js      HTTP server, read-only API, /api/version
+    src/workflow.js    assessment workflow, change requests, audit log
+    src/admin.js       Admin API
+    src/notify.js      notifications
+    public/            front end (index.html, style.css, app.js, workflow.js, admin.js, notify.js, colfilter.js)
+    tests/             API test suites and the runner
+    run_skill_dashboard.csh, start.sh, start.bat   launchers
+
+## 6. Tests
+`node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
+
+## 7. Not done yet
+Real SSO; email notifications; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); modal panels instead of the browser prompt boxes (Request edit, Send back, Close cycle); a "start empty" option; readable CSV / JSON snapshots written into `DATA_DIR`.

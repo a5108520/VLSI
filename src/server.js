@@ -388,9 +388,18 @@ function api(url, res, method = 'GET', body = null) {
   send(res, 200, out);
 }
 
+// Opaque value that changes whenever skill.db changes (also from another process on the same DATA_DIR). Used by the browser to refresh.
+let verTick = 0;
+function dataVersion() {
+  let s = 'x';
+  try { const st = fs.statSync(require('./db.js').DB_PATH); s = st.mtimeMs + '-' + st.size; } catch (e) { /* db not readable */ }
+  if (process.env.SKILL_TEST_TICK) s += '-' + (++verTick);   // test only: every call looks like a change
+  return s;
+}
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { v: dataVersion() });
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
       let raw = '', big = false;

@@ -373,3 +373,52 @@ $('#btnGuest').addEventListener('click', () => enter('guest').catch(err => showL
 const boot = () => { if (!S.as) return showLogin(''); enter(S.as).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; }); };
 // start after every script has run: workflow.js and admin.js register their pages on window.SDX
 document.addEventListener('DOMContentLoaded', boot);
+
+// ---------- live refresh: re-render read-only pages when the data changed (also by other users), notice on forms / admin ----------
+(function () {
+  const POLL = Number(new URLSearchParams(location.search).get('pollms')) || 5000;
+  const SAFE = /^(#(home|sections|heatmap|engineer|history|requests|audit)(\/.*)?)?$/;
+  const origFetch = window.fetch.bind(window);
+  let last = null, busy = false, toast = null, refreshes = 0;
+  document.body.dataset.refreshes = '0';
+  async function rebase() { try { const r = await origFetch('/api/version', { cache: 'no-store' }); if (r.ok) last = (await r.json()).v; } catch (e) { /* ignore */ } }
+  window.fetch = function (input, init) {   // own writes (and opening a form, which marks it opened) must not look like someone else's change
+    const p = origFetch.apply(null, arguments);
+    const u = typeof input === 'string' ? input : (input && input.href) || String(input), m = (init && init.method) || 'GET';
+    if (!/\/api\/version/.test(u) && (m !== 'GET' || /\/api\/form\//.test(u))) p.then(() => setTimeout(rebase, 300), () => {});
+    return p;
+  };
+  const editing = () => { const e = document.activeElement; return !!document.querySelector('.fpop') || !!(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && e.closest && e.closest('#view')); };
+  function hideToast() { if (toast) { toast.remove(); toast = null; } }
+  function showToast() {
+    if (toast) return;
+    toast = document.createElement('div'); toast.id = 'chg'; toast.className = 'chg';
+    toast.innerHTML = 'Data was updated by someone else. <button class="btn pri" id="chgBtn">Refresh</button> <button class="linkbtn" id="chgX">Dismiss</button>';
+    document.body.appendChild(toast);
+    toast.querySelector('#chgBtn').onclick = async () => { hideToast(); await route(); };
+    toast.querySelector('#chgX').onclick = hideToast;
+  }
+  async function tick() {
+    if (busy || !M || document.visibilityState !== 'visible') return;
+    busy = true;
+    try {
+      const r = await origFetch('/api/version', { cache: 'no-store' }); if (!r.ok) return;
+      const v = (await r.json()).v;
+      if (last === null) { last = v; return; }
+      if (v === last) return;
+      window.dispatchEvent(new Event('sd:changed'));
+      if (!SAFE.test(location.hash)) { last = v; showToast(); return; }
+      if (editing()) return;                       // try again at the next poll
+      const y = window.scrollY, tb = document.querySelector('#view .tblw'), st = tb ? [tb.scrollTop, tb.scrollLeft] : null, bn = $('#banner');
+      const keep = bn.hidden ? null : [bn.textContent, bn.getAttribute('style')];
+      await route();
+      if (st) { const t2 = document.querySelector('#view .tblw'); if (t2) { t2.scrollTop = st[0]; t2.scrollLeft = st[1]; } }
+      window.scrollTo(0, y);
+      if (keep && bn.hidden) { bn.textContent = keep[0]; if (keep[1]) bn.setAttribute('style', keep[1]); bn.hidden = false; }
+      last = v; document.body.dataset.refreshes = String(++refreshes);
+    } catch (e) { /* offline or server restarting: try again */ } finally { busy = false; }
+  }
+  setInterval(tick, POLL);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+  window.addEventListener('hashchange', hideToast);
+})();

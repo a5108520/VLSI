@@ -32,6 +32,7 @@
     if (e.target.closest && e.target.closest('button.btn')) setTimeout(refresh, 1500);
   });
   window.addEventListener('hashchange', refresh);
+  window.addEventListener('sd:changed', refresh);
   setInterval(() => {
     const who = show() ? M.me.email + '|' + M.me.role : '';
     if (who !== last) { last = who; N = null; refresh(); } else if (++ticks % 30 === 0) refresh();
