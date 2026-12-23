@@ -68,7 +68,7 @@ Each engineer and year moves through five states: **Draft, Self-evaluated, Revie
 |---|---|
 | `#home` | KPI cards, "Final levels approved" (navy card with a trendline of cumulative approvals and the change in approved share vs the same day last year (and vs 7 days ago), rebuilt from approval dates; last year's line is dashed), average final level by year (bars), status and skill cards with a sub-skills toggle, Section card (By skill / status / level) |
 | `#sections/section` `skill` `engineer` | the three table views (a section row expands inline to its engineers; clicking an engineer opens the side panel; Expand / Collapse all; `?sx=A` presets an expanded section); By skill has Section / Manager filters and a sort; skills expand into sub-skills |
-| `#heatmap/<section>` | flat list heatmap with sections expandable into engineers, skill columns expandable into sub-skills |
+| `#heatmap/<section>` and `#sections/engineer` | **one engineers list**: grouped by section (sections expand in place) or flat, with filters (section, manager, status, skill level, experience), sortable columns and skill columns expandable into sub-skills; clicking an engineer opens the side panel. The two old tabs only choose the starting view |
 | engineer panel (`#engineer/<code>`, or click any engineer row) | a side panel over the heatmap or table: self, reviewer, final, gap, target, last five years, sub-skills, L&D plan and actual per skill; Esc closes it |
 | history (`#history/<code>`, or the History tab of the engineer panel) | approved finals for all years, skills expandable |
 | `#form/<code>` | the assessment form for the current stage |

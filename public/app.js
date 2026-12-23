@@ -50,20 +50,24 @@ function donut(parts, center, sub) {
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target) {
-  const W = 460, H = 210, pl = 34, pr = 12, pt = 24, pb = 28, n = Math.max(1, pts.length);
-  const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(56, band * 0.58);
-  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="210"><defs><linearGradient id="bgb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="bgc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#14215c"/></linearGradient></defs>';
-  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#64748b">' + l + '</text>';
+  const W = 760, H = 250, pl = 34, pr = 84, pt = 26, pb = 30, n = Math.max(1, pts.length);
+  const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(90, band * 0.5);
+  const tip = esc('Target|Department target ' + target + ' (set in Admin > Targets). A bar that reaches this line meets the target.');
+  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%"><defs><linearGradient id="bgb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="bgc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#14215c"/></linearGradient></defs>';
+  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="12" fill="#64748b">' + l + '</text>';
   pts.forEach((p, i) => {
     const cx = pl + band * i + band / 2, last = i === pts.length - 1;
-    s += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#64748b" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
-    if (p.avg == null) { s += '<text x="' + cx + '" y="' + (y(0) - 6) + '" text-anchor="middle" font-size="11" fill="#94a3b8">-</text>'; return; }
-    s += '<rect class="yb" x="' + (cx - bw / 2) + '" y="' + y(p.avg) + '" width="' + bw + '" height="' + (y(0) - y(p.avg)) + '" rx="7" fill="url(#' + (last ? 'bgc' : 'bgb') + ')" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/>' +
-      '<text x="' + cx + '" y="' + (y(p.avg) - 7) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#0f172a">' + fmt(p.avg) + '</text>';
+    s += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" font-size="13" fill="#64748b" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
+    if (p.avg == null) { s += '<text x="' + cx + '" y="' + (y(0) - 6) + '" text-anchor="middle" font-size="13" fill="#94a3b8">-</text>'; return; }
+    s += '<rect class="yb" x="' + (cx - bw / 2) + '" y="' + y(p.avg) + '" width="' + bw + '" height="' + (y(0) - y(p.avg)) + '" rx="8" fill="url(#' + (last ? 'bgc' : 'bgb') + ')" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/>' +
+      '<text x="' + cx + '" y="' + (y(p.avg) - 8) + '" text-anchor="middle" font-size="14" font-weight="800" fill="#0f172a">' + fmt(p.avg) + '</text>';
   });
-  s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#d97706" stroke-dasharray="5 4"/><text x="' + (W - pr) + '" y="' + (y(target) - 4) + '" text-anchor="end" font-size="10" fill="#d97706">target ' + target + '</text>';
+  s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#e11d48" stroke-width="2"/>' +
+    '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="transparent" stroke-width="14" style="cursor:help" data-tip="' + tip + '"/>' +
+    '<text x="' + (W - pr + 8) + '" y="' + (y(target) + 4) + '" text-anchor="start" font-size="12" font-weight="700" fill="#e11d48" data-tip="' + tip + '">target ' + target + '</text>';
   return s + '</svg>';
 }
+
 function lineChart(pts, target) {
   const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
   const x = i => pl + (n < 2 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
@@ -138,7 +142,7 @@ async function pageHome() {
   const K = h.skills.length || 1, idx = {};
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
-  const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
+  const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
   const row = (s, inner, label) => '<div class="srow w" data-go="#heatmap/' + esc(s.section) + '" style="cursor:pointer"><span>Section ' + esc(s.section) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
@@ -150,12 +154,12 @@ async function pageHome() {
     sec = h.sections.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Section ' + s.section + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
     leg = levelLegend();
   } else {
-    cap = 'Avg final level stacked by skill &middot; label = avg / target (| = target)';
+    cap = 'Avg final level stacked by skill &middot; label = avg / target (red line = target; hover it for details)';
     sec = h.sections.map(s => row(s, stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc('Section ' + s.section + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target), fmt(s.avg) + ' / ' + s.target)).join('');
     leg = '<div class="legend">' + h.skills.map(sk => '<span><i style="background:' + col(sk.code) + '"></i>' + esc(sk.code) + '</span>').join('') + '</div>';
   }
   const view = (id, l) => '<button class="' + (S.homeView === id ? 'on' : '') + '" data-hview="' + id + '">' + l + '</button>';
-  const skillRows = h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span><i class="chip" style="background:' + col(s.code) + '">' + esc(String(s.name).charAt(0).toUpperCase()) + '</i>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>' +
+  const skillRows = h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span><i class="chip" style="background:' + col(s.code) + '">' + esc(String(s.name).charAt(0).toUpperCase()) + '</i>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + s.target + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>' +
     (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('');
   const t0 = h.trend.length ? h.trend[0].year : h.year;
   v.innerHTML =
@@ -174,7 +178,7 @@ async function pageHome() {
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, | = target</p>' + skillRows + '</div>' +
+    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, red line = target (hover it for details)</p>' + skillRows + '</div>' +
     '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><p class="cap">' + cap + '</p>' + sec + leg + '</div>' +
     '</div>';
 }
@@ -233,7 +237,7 @@ const sbc = (h, c) => (c.sub ? h.replace('<td class="', '<td class="sbc ') : h);
 const progCell = v => '<td><div class="prg"><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i></div><b class="pctn">' + fmt(v) + '</b></div></td>';
 function bar(s, sub, tgt) {
   const t = sub ? tgt : s.target;
-  return '<div class="brow' + (sub ? ' subb' : '') + '" data-go="#sections/skill" style="cursor:pointer"><span>' + (sub ? '&nbsp;&nbsp;&nbsp;' : '') + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u style="left:' + t / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>';
+  return '<div class="brow' + (sub ? ' subb' : '') + '" data-go="#sections/skill" style="cursor:pointer"><span>' + (sub ? '&nbsp;&nbsp;&nbsp;' : '') + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + t + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + t / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>';
 }
 
 async function pageBySkill() {
@@ -264,57 +268,61 @@ async function pageBySkill() {
   document.querySelectorAll('[data-sk]').forEach(el => el.addEventListener('click', () => { const c = el.dataset.sk; S.skExp.has(c) ? S.skExp.delete(c) : S.skExp.add(c); pageBySkill(); }));
 }
 
-async function pageByEngineer() {
-  const d = await api('/api/engineers');
-  const f = S.flt, sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm);
-  let rows = d.engineers.filter(e =>
-    (f.section === 'All' || e.section === f.section) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
-    (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte))));
-  const val = e => { const k = S.sort.k; return k === 'avg' ? e.avg : k === 'name' ? e.code : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k]; };
-  rows = rows.slice().sort((a, b) => { const x = val(a), y = val(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * S.sort.dir; });
+// ---------- engineers: ONE list, grouped by section or flat (replaces the by-engineer table and the heatmap) ----------
+S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
+async function pageEngineers(mode, focus) {
+  if (S.emodeHash !== location.hash) { S.emode = mode; S.emodeHash = location.hash; }
+  const d = await api('/api/heatmap'), sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm), f = S.flt;
+  if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
+  const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
+  const pass = e => (f.section === 'All' || e.section === f.section) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
+    (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
+  const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? ORDER.indexOf(e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
+  const sorter = (k, dir) => (a, b) => { const x = val(a, k), y = val(b, k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : String(x).localeCompare(String(y)) * 0) * dir; };
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
-  const arrow = k => (S.sort.k === k ? (S.sort.dir > 0 ? ' &uarr;' : ' &darr;') : '');
-  const hcell = c => '<th class="' + (c.sub ? 'subh' : '') + '" data-sort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.label) + '"' : '') + '>' + esc(c.sub ? c.label.slice(0, 16) : c.label) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
+  const arrow = k => (S.esort.k === k ? (S.esort.dir > 0 ? ' &uarr;' : ' &darr;') : '');
+  const th = (label, k, cls) => '<th class="' + (cls || '') + '" data-esort="' + esc(k) + '">' + label + arrow(k) + '</th>';
+  const hcell = c => '<th class="' + (c.sub ? 'subh' : '') + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.label) + '"' : '') + '>' + esc(c.sub ? c.label.slice(0, 16) : c.label) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
+  const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
   const bcell = (v, c) => (v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>' :
     '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + '"' + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
-  $('#view').innerHTML = '<h2 class="pg">Progress by engineer</h2><p class="lead">Click a column to sort, a row to open the engineer, and the arrow on a skill column to expand it into sub-skills. Skill cells at or below the filter level are outlined. Showing ' + rows.length + ' of ' + d.engineers.length + '.</p>' + tabs('engineer') +
-    '<div class="flt"><label>Section ' + opt('fSec', M.sections, f.section) + '</label><label>Manager ' + opt('fMgr', M.managers, f.manager) + '</label><label>Status ' + '<select id="fSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
-    '<label>Skill level &le; <input id="fLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="fExp" value="' + esc(f.expMin) + '"></label></div>' +
-    '<div class="tblw"><table><thead><tr><th data-sort="name">Engineer' + arrow('name') + '</th><th class="l">Sec.</th><th data-sort="avg">Progress (avg level / 5)' + arrow('avg') + '</th><th>Status</th>' + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
-    rows.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' +
-      cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c)).join('') +
-      '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></div>' + levelLegend();
-  const bind = (id, key) => $(id).addEventListener('change', ev => { f[key] = ev.target.value.trim(); pageByEngineer(); });
-  bind('#fSec', 'section'); bind('#fMgr', 'manager'); bind('#fSt', 'status'); bind('#fLte', 'lte'); bind('#fExp', 'expMin');
-  document.querySelectorAll('th[data-sort]').forEach(el => el.addEventListener('click', () => { const k = el.dataset.sort; S.sort = { k, dir: S.sort.k === k ? -S.sort.dir : 1 }; pageByEngineer(); }));
-}
-
-async function pageHeatmap(focus) {
-  const d = await api('/api/heatmap'), sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm);
-  if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
-  const hcell = c => '<th class="' + (c.sub ? 'subh' : '') + '"' + (c.sub ? ' title="' + esc(c.label) + '"' : '') + '>' + esc(c.sub ? c.label.slice(0, 16) : c.label) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
-  const avgCells = (o) => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c)).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
   const draw = () => {
-    let body = '';
-    d.sections.forEach(s => {
-      const open = S.exp.has(s.section);
-      body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td></td><td></td>' + acell(s.avg) + '<td>' + s.approved + ' / ' + s.total + '</td>' + avgCells(s) + '<td></td><td></td></tr>';
-      if (open) s.engineers.forEach(e => {
-        body += '<tr class="go sub" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + acell(e.avg) + '<td>' + pill(e.status) + '</td>' +
-          cols.map(c => sbc(cell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code]), c)).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>';
+    const flat = S.emode === 'flat';
+    let body = '', shown = 0;
+    if (flat) {
+      let list = d.sections.flatMap(s => s.engineers).filter(pass);
+      const k = S.esort.k || 'avg', dir = S.esort.k ? S.esort.dir : 1;
+      list = list.slice().sort(sorter(k, dir)); shown = list.length;
+      body = list.map(e => engRow(e, false)).join('');
+    } else {
+      d.sections.forEach(s => {
+        const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
+        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td></td><td></td>' + acell(s.avg) + '<td>' + s.approved + ' / ' + s.total + '</td>' + avgCells(s) + '<td></td><td></td></tr>';
+        if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
       });
-    });
+    }
     const dp = d.department;
     body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td></td><td></td>' + acell(dp.avg) + '<td>' + dp.approved + ' / ' + dp.total + '</td>' + avgCells(dp) + '<td></td><td></td></tr>';
-    $('#view').innerHTML = '<h2 class="pg">Skill heatmap</h2><p class="lead">Section rows are averages of approved engineers. "-" = not approved. Click a section to expand, an engineer to open the detail, and the arrow on a skill column to expand it into sub-skills.</p>' +
-      tabs('heat') + '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button><span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
-      '<div class="tblw"><table><thead><tr><th class="l">Name</th><th>Sec.</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+    const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
+    $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
+      tabs(flat ? 'engineer' : 'heat') +
+      '<div class="flt"><label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
+      '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
+      '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') + '<span class="sp"></span><span class="sg">' + mode2('group', 'Grouped by section') + mode2('flat', 'Flat list') + '</span><a class="btn blue" href="#requests">Request edit</a></div>' +
+      '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+    const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
+    bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
+    document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
-    $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); };
-    $('#coAll').onclick = () => { S.exp.clear(); draw(); };
+    document.querySelectorAll('th[data-esort]').forEach(el => el.addEventListener('click', ev => { if (ev.target.closest('.cx') || ev.target.closest('.fl')) return; const k = el.dataset.esort; S.esort = { k, dir: S.esort.k === k ? -S.esort.dir : 1 }; draw(); }));
+    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); }; $('#coAll').onclick = () => { S.exp.clear(); draw(); }; }
   };
   draw();
 }
+async function pageByEngineer() { return pageEngineers('flat'); }
+async function pageHeatmap(focus) { return pageEngineers('group', focus); }
 
 // ---------- engineer panel (side drawer): Detail and History tabs; replaces the engineer and history pages ----------
 let drCode = null, drData = null, drHist = null, drView = 'detail';

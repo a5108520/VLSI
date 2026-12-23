@@ -289,3 +289,6 @@ td.wrap { min-width:160px; max-width:260px; font-size:.76rem; }
 .hero .pu { color:#4ade80; } .hero .pd { color:#fb7185; }
 button.tab { font-family:inherit; }
 .dr-hist { overflow:auto; }
+/* ---- bar chart fills the card; target marker = solid red line with a wide hover area ---- */
+.bchart { display:block; height:auto; max-height:320px; }
+.brow .t u, .stw u.tk { width:10px; margin-left:-5px; top:-4px; height:22px; cursor:help; background:linear-gradient(90deg, transparent 4px, #e11d48 4px, #e11d48 6px, transparent 6px); }
