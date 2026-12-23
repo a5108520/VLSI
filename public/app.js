@@ -50,7 +50,7 @@ function donut(parts, center, sub) {
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target) {
-  const W = 760, H = 250, pl = 34, pr = 84, pt = 26, pb = 30, n = Math.max(1, pts.length);
+  const W = 760, H = 200, pl = 34, pr = 84, pt = 26, pb = 30, n = Math.max(1, pts.length);
   const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(90, band * 0.5);
   const tip = esc('Target|Department target ' + target + ' (set in Admin > Targets). A bar that reaches this line meets the target.');
   let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%"><defs><linearGradient id="bgb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="bgc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#14215c"/></linearGradient></defs>';

@@ -340,3 +340,14 @@ td.ce { cursor:pointer; } td.ce:hover { box-shadow:inset 0 0 0 2px #2563eb; }
 .top .who b#avatar { width:32px; height:32px; font-size:.8rem; }
 .top #welcome { display:inline-block; max-width:200px; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
 .top .bellbtn { width:40px; height:40px; }
+
+/* ---- navy card and chart: compact sizes ---- */
+.hero .appr .big { font-size:2.1rem; }
+.hero .appr .subt { font-size:.76rem; margin-top:4px; }
+.hero .appr svg { width:104px; height:104px; flex:none; }
+.hero .herot { margin-top:8px; }
+.hero .spark { height:38px; }
+.hero .pts { font-size:.86rem; margin-right:10px; }
+.hero .pts2 { font-size:.76rem; }
+.hero .herot-s { font-size:.68rem; }
+.bchart { max-height:220px; }
