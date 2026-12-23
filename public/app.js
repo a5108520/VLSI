@@ -418,7 +418,7 @@ async function pageHistory(code) {
 async function route() {
   if (!M) return;
   const [p, a] = (location.hash.slice(1) || 'home').split('/');
-  document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' || p === 'form' ? 'heatmap' : p)));
+  document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' || p === 'form' || p === 'heatmap' ? 'sections' : p)));
   $('#banner').hidden = true;
   $('#banner').removeAttribute('style');
   try {
@@ -444,7 +444,7 @@ async function loadMeta() {
   $('#welcome').innerHTML = 'Welcome, <strong>' + esc(M.me.name) + '</strong>';
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
   $('#navAdmin').hidden = M.me.role !== 'Admin';
-  ['heatmap', 'requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
+  ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); loadMeta().then(route); });
