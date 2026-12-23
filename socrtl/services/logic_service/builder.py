@@ -206,9 +206,12 @@ class _Builder:
                 if k == "INDEXED_PART_SELECT":
                     prm["indexed"] = "true"
                 out = self._node(eid, op, x, params=prm, pins=(self._pin("a", kids[0]),))
+            elif len(kids) >= 2:   # the index is a real input: v[n] reads v and n
+                out = self._node(eid, Op.DYN_SELECT, x, pins=(self._pin("a", kids[0]), self._pin("idx", kids[1])),
+                                 params={"sel_width": str(x.sel_width)} if x.sel_width else {})
             else:
-                out = self._node(eid, Op.DYN_SELECT, x, reason="the index is not a constant and the index signal is not part of the "
-                                 "stored expression: it is not extracted", pins=(self._pin("a", kids[0]),))
+                out = self._node(eid, Op.DYN_SELECT, x, reason="the index is not a constant and was not exported with this select",
+                                 pins=(self._pin("a", kids[0]),))
         elif k == "UNKNOWN" and len(kids) == 1 and (x.text or "").startswith(("$signed(", "$unsigned(")):
             out = self._node(eid, Op.SIGNED if x.text.startswith("$signed(") else Op.UNSIGNED, x, pins=(self._pin("a", kids[0]),))
         else:

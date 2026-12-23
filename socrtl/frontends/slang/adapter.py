@@ -1131,15 +1131,19 @@ class SlangFrontend(HdlFrontend):
         if k == "RangeSelectExpression":
             lo, sw = _range_select(e)
             kind = K.PART_SELECT if str(e.selectionKind).endswith("Simple") else K.INDEXED_PART_SELECT
-            return RawExpr(kind=kind, width=width, signed=signed, index_lo=lo, sel_width=sw,
-                           operands=[self._expr(loc, e.value)])
+            ops = [self._expr(loc, e.value)]
+            if lo is None:   # a non-constant base index (`v[i +: 4]`): the index signal is an input of the select (operand 1)
+                ops.append(self._expr(loc, e.left))
+            return RawExpr(kind=kind, width=width, signed=signed, index_lo=lo, sel_width=sw, operands=ops)
         if k == "ElementSelectExpression":
             vt = e.value.type
             idx = _const_int(e.selector)
             bitsel = bool(vt.isIntegral and (vt.isScalar or vt.isSimpleBitVector))
+            ops = [self._expr(loc, e.value)]
+            if idx is None:   # `v[n]`: the index signal is an input of the select (operand 1); constant selects are unchanged
+                ops.append(self._expr(loc, e.selector))
             return RawExpr(kind=K.BIT_SELECT if bitsel else K.ARRAY_INDEX, width=width,
-                           signed=signed, index_lo=idx, sel_width=1 if bitsel else None,
-                           operands=[self._expr(loc, e.value)])
+                           signed=signed, index_lo=idx, sel_width=1 if bitsel else None, operands=ops)
         if k == "ConcatenationExpression":
             return RawExpr(kind=K.CONCATENATION, width=width, signed=signed,
                            operands=[self._expr(loc, o) for o in e.operands])

@@ -130,7 +130,10 @@ def test_signed_comparison_is_told_from_unsigned(tmp_path):
 def test_a_dynamic_select_is_explicit_and_never_drawn_as_a_normal_select(tmp_path):
     _, g = graph_of(tmp_path, "ops", OPS)
     n = driven(g, "o_dyn")[1][0]
-    assert n.op == Op.DYN_SELECT and "not extracted" in n.reason
+    assert n.op == Op.DYN_SELECT and n.reason is None                       # not guessed, not opaque: the index is a real input now
+    by = {x.id: x for x in g.nodes}
+    pins = {p.name: by[p.src] for p in n.pins}
+    assert set(pins) == {"a", "idx"} and pins["a"].label == "u" and pins["idx"].op == Op.PART_SELECT and pins["idx"].pins[0].src and by[pins["idx"].pins[0].src].label == "n"
 
 
 def test_every_operator_keeps_its_rtl_provenance(tmp_path):

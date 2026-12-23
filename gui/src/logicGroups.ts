@@ -25,7 +25,7 @@ const CAT: Record<string, GroupKind> = {
   ADD: "arithmetic", SUB: "arithmetic", MUL: "arithmetic", DIV: "arithmetic", MOD: "arithmetic", POW: "arithmetic", NEG: "arithmetic", PLUS: "arithmetic",
   SHL: "arithmetic", SHR: "arithmetic", ASHL: "arithmetic", ASHR: "arithmetic",
   AND: "logic", OR: "logic", XOR: "logic", XNOR: "logic", NOT: "logic", LAND: "logic", LOR: "logic", LNOT: "logic",
-  CONCAT: "bits", REPLICATE: "bits", BIT_SELECT: "bits", PART_SELECT: "bits", ZEXT: "bits", SEXT: "bits", TRUNC: "bits", SIGNED: "bits", UNSIGNED: "bits",
+  CONCAT: "bits", DYN_SELECT: "bits", REPLICATE: "bits", BIT_SELECT: "bits", PART_SELECT: "bits", ZEXT: "bits", SEXT: "bits", TRUNC: "bits", SIGNED: "bits", UNSIGNED: "bits",
 };
 const LABEL: Record<GroupKind, string> = {
   select: "Select", compare: "Compare", register: "Register", reduction: "Reduction", arithmetic: "Arithmetic",
