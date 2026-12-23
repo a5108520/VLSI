@@ -41,6 +41,13 @@ Needs Node.js 22.5 or newer (22.5 to 22.12 also need `--experimental-sqlite`, wh
 
 `start.sh` creates placeholder data on the first run if the database file does not exist. It has not been run on Linux yet.
 
+## Shared data folder (like Redmine-HTML)
+Set `SKILL_DATA_DIR` to the shared folder; the database is then `<folder>/skill.db` (`SKILL_DB` overrides it with a full file path). On the Linux host run the csh launcher, which sets `DATA_DIR` to `/design03/rcarsoc_common_vf/VMS/RCARX5Hv2/FE/Synthesis_Dashboard/REPORTS/SKILL_DASHBOARD`, binds to `0.0.0.0` and uses port 8766:
+
+    ./run_skill_dashboard.csh
+
+If `skill.db` does not exist there yet it is created with placeholder example data. SQLite file locking over NFS or SMB can be unreliable with several writers; if you see lock errors, point `SKILL_DATA_DIR` at a local disk and copy backups to the shared folder. This path has not been tested yet (it was written on Windows).
+
 ## Tests
 `npm test` (or `node tests/run.js`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin) and runs it. It never touches `data/skill.db`. Note: npm cannot start scripts from a Windows UNC path such as `\\server\share`; use `node tests/run.js` there.
 ## Files

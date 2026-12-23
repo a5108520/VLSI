@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Start the Skill Dashboard on Linux/macOS.
-# Settings (environment): PORT (default 3000), HOST (default 127.0.0.1), SKILL_DB (default data/skill.db).
+# Settings (environment): PORT (default 3000), HOST (default 127.0.0.1), SKILL_DB (full path of the database) or SKILL_DATA_DIR (folder that holds skill.db); default data/skill.db.
 cd "$(dirname "$0")" || exit 1
 command -v node >/dev/null 2>&1 || { echo "Node.js 22.5 or newer is required." >&2; exit 1; }
 ver=$(node -p "process.versions.node")
@@ -11,7 +11,8 @@ fi
 FLAGS=""
 if [ "$major" -eq 22 ] && [ "$minor" -lt 13 ]; then FLAGS="--experimental-sqlite"; fi
 export PORT="${PORT:-3000}" HOST="${HOST:-127.0.0.1}"
-DB="${SKILL_DB:-data/skill.db}"
+if [ -n "$SKILL_DB" ]; then DB="$SKILL_DB"; elif [ -n "$SKILL_DATA_DIR" ]; then DB="$SKILL_DATA_DIR/skill.db"; else DB="data/skill.db"; fi
+mkdir -p "$(dirname "$DB")" || { echo "Cannot create the data folder for $DB" >&2; exit 1; }
 if [ ! -f "$DB" ]; then
   echo "No database found at $DB. Creating placeholder example data..."
   SKILL_DB="$DB" node $FLAGS src/seed.js || exit 1

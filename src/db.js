@@ -5,7 +5,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
 
-const DB_PATH = process.env.SKILL_DB || path.join(__dirname, '..', 'data', 'skill.db');
+// Database file: SKILL_DB (full path) wins, else SKILL_DATA_DIR/skill.db (shared data folder), else ./data/skill.db
+const DB_PATH = process.env.SKILL_DB || (process.env.SKILL_DATA_DIR ? path.join(process.env.SKILL_DATA_DIR, 'skill.db') : path.join(__dirname, '..', 'data', 'skill.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const SCHEMA = `
