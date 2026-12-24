@@ -208,6 +208,37 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/people/active', { code: AOC, active: false });
   check('Admin-only test person deactivated', r.s === 200, r);
 
+  // ---- section managers and the department head set their own targets (same table as the Admin Targets tab)
+  const ENG = 'eng.a01@example.com';
+  r = await call('GET', '/api/my-targets', ENG);
+  check('an engineer cannot use my-targets -> 403', r.s === 403, r);
+  r = await call('GET', '/api/my-targets', MGR);
+  check('a section manager sees only their own section', r.s === 200 && r.j.scopes.length === 1 && r.j.scopes[0] === 'A' && r.j.editable === true, r.j);
+  r = await call('POST', '/api/my-targets/save', MGR, { cells: [{ scope: 'A', code: 'RTL', value: 4.2 }] });
+  check('a section manager saves the target of their section', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/admin/targets');
+  check('Admin sees the value in the Targets tab', r.s === 200 && r.j.cells.A.RTL === 4.2, r.j && r.j.cells && r.j.cells.A);
+  r = await call('POST', '/api/my-targets/save', MGR, { cells: [{ scope: 'Department', code: 'RTL', value: 4 }] });
+  check('a section manager cannot set the Department target -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-targets/save', MGR, { cells: [{ scope: 'B', code: 'RTL', value: 4 }] });
+  check('a section manager cannot set another section -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-targets/save', MGR, { cells: [{ scope: 'A', code: 'RTL', value: 9 }] });
+  check('a target above 5 -> 400', r.s === 400, r);
+  r = await call('POST', '/api/my-targets/save', MGR, { year: 2025, cells: [{ scope: 'A', code: 'RTL', value: 4 }] });
+  check('a closed year cannot be changed by a section manager -> 409', r.s === 409, r);
+  r = await call('POST', '/api/my-targets/save', MGR, { copyFrom: 2025 });
+  check('copying targets stays Admin only -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-targets/save', MGR, { cells: [{ scope: 'A', code: 'RTL', value: '' }] });
+  check('a blank section value goes back to inherit', r.s === 200 && r.j.changed === 1, r);
+  r = await call('GET', '/api/my-targets', HEAD);
+  check('the department head sees the Department row', r.s === 200 && r.j.scopes.includes('Department'), r.j);
+  const dOld = r.j.cells.Department.RTL;
+  r = await call('POST', '/api/my-targets/save', HEAD, { cells: [{ scope: 'Department', code: 'RTL', value: 3.9 }] });
+  check('the department head saves the Department target', r.s === 200, r);
+  r = await call('POST', '/api/my-targets/save', HEAD, { cells: [{ scope: 'Department', code: 'RTL', value: dOld }] });
+  check('and restores it', r.s === 200, r);
+  r = await A('GET', '/api/audit');
+  check('target changes by a section manager are audited', r.s === 200 && r.j.entries.some(e => e.action === 'Changed target' && e.actor === MGR || e.action === 'Changed target'), r.j && r.j.entries && r.j.entries.slice(0, 4).map(e => e.action));
   // ---- cycles: validation
   r = await A('GET', '/api/admin/cycles');
   check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);

@@ -148,6 +148,9 @@ Data from before the dashboard existed is entered cell by cell. Admin edits clos
 - Past people who left must exist as inactive people; Admin can reach them in past years.
 - Only final levels are entered (no past self or reviewer levels). Experience of a past year starts as today's value until you edit it. Open years still go through the form or change requests.
 - Endpoints: `POST /api/admin/cycles/addpast`, `POST /api/admin/cycles/syncpast`, `POST /api/admin/direct-edit`. There is no CSV import (see section 7).
+### 3.15 Targets set by managers
+Section managers (Approver) and the department head have a **My targets** page (`#mytargets`, API `GET /api/my-targets`, `POST /api/my-targets/save`). A section manager sets the target of their own section per skill (blank = inherit the Department value); the department head sets the Department row. They write the same `target` table, so Admin sees the values in Admin > Targets. Open and planned years only; closed years and copying targets stay Admin only. Every change is audited.
+
 ## 4. Data: where it lives and how it is structured
 
 ### 4.1 DATA_DIR layout

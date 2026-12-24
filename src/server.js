@@ -417,7 +417,7 @@ function api(url, res, method = 'GET', body = null) {
   const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
   const p = url.pathname;
   let out;
-  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications)/.test(p)) {
+  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets)/.test(p)) {
     try {
       let w = workflow.handle(method, p, q, body, me, year);
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);

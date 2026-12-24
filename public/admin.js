@@ -235,4 +235,21 @@ async function adScale() {
   };
 }
 
-window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin });
+async function pageMyTargets() {
+  const d = await api('/api/my-targets');
+  const ro = !d.editable, dep = d.department || {};
+  const rows = d.scopes.map(s => '<tr><td class="l"><b>' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</b></td>' + d.codes.map(c => {
+    const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="' + (dep[c] == null ? 'inherit' : dep[c]) + '"') + '></td>'; }).join('') + '</tr>').join('');
+  const ref = d.scopes.includes('Department') ? '' : '<tr class="nv"><td class="l">Department (set by the department head)</td>' + d.codes.map(c => '<td>' + (dep[c] == null ? '-' : dep[c]) + '</td>').join('') + '</tr>';
+  $('#view').innerHTML = '<h2 class="pg">My targets ' + d.year + '</h2><p class="lead">Target average level for ' + esc(d.scopes.join(' and ')) + ', per skill (AVG = overall average). A blank section cell inherits the department target. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
+    '<div class="tabs">' + (ro ? '' : '<button class="btn pri" id="bMtSave">Save targets</button>') + '</div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' + rows + ref + '</tbody></table></div>';
+  if (ro) return;
+  $('#bMtSave').onclick = async () => {
+    const cells = [...document.querySelectorAll('input[data-s]')].filter(i => i.value !== i.dataset.o).map(i => ({ scope: i.dataset.s, code: i.dataset.c, value: i.value }));
+    if (!cells.length) return note('No changes', true);
+    try { const r = await post('/api/my-targets/save', { year: d.year, cells }); await pageMyTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
+  };
+}
+
+window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin, mytargets: pageMyTargets });

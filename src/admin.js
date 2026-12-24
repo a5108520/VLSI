@@ -471,8 +471,8 @@ function create(db, { HttpError, snapshot, mail }) {
       return { ok: true, deactivated: n, orphans };
     });
   }
-  function targetsGet(me, year) {
-    needAdmin(me);
+  const targetsGet = (me, year) => { needAdmin(me); return targetsData(year); };
+  function targetsData(year) {
     const codes = activeSkills(year).map(k => k.code).concat('AVG');
     const scopes = ['Department'].concat(all("SELECT DISTINCT section s FROM employee WHERE role='Engineer' AND active=1 ORDER BY s").map(r => r.s));
     const cells = {}; scopes.forEach(s => { cells[s] = {}; });
@@ -480,16 +480,25 @@ function create(db, { HttpError, snapshot, mail }) {
     const cy = one('SELECT state FROM cycle WHERE year=?', year);
     return { year, state: cy ? cy.state : null, scopes, codes, cells, default: 3.5 };
   }
-  function targetsSave(me, year, body) {
-    needAdmin(me);
+  // Section managers (Approver) set the target of their own section, the department head sets the Department target: same table as the Admin Targets tab
+  const myScopes = me => { const s = []; if (hasRole(me, 'DeptHead')) s.push('Department'); if (hasRole(me, 'Approver') && me.section && me.section !== 'All') s.push(me.section); return s; };
+  const myScopesOrThrow = me => { const s = myScopes(me); if (!s.length) throw err(403, 'only section managers and the department head set targets here'); return s; };
+  function myTargetsGet(me, year) {
+    const sc = myScopesOrThrow(me), d = targetsData(year);
+    return { ...d, scopes: d.scopes.filter(s => sc.includes(s)), cells: Object.fromEntries(sc.filter(s => d.cells[s]).map(s => [s, d.cells[s]])), department: d.cells.Department || {}, editable: d.state === 'Open' || d.state === 'Planned' };
+  }
+  function targetsSave(me, year, body, only) {
+    if (!only) needAdmin(me);
     const y = Number(body.year) || year;
     const cy = one('SELECT state FROM cycle WHERE year=?', y);
     if (!cy) throw err(404, 'cycle not found');
+    if (only && cy.state === 'Closed') throw err(409, 'this year is closed: ask Admin to change its targets');
     // Admin may set the targets of a closed (past) year too
-    const g = targetsGet(me, y);
+    const g = targetsData(y);
     return tx(() => {
       let n = 0;
       if (body.copyFrom != null) {
+        if (only) throw err(403, 'only Admin can copy targets');
         const from = Number(body.copyFrom);
         if (!from || from === y || !one('SELECT 1 x FROM target WHERE year=?', from)) throw err(400, 'nothing to copy from ' + body.copyFrom);
         run('DELETE FROM target WHERE year=?', y);
@@ -499,6 +508,7 @@ function create(db, { HttpError, snapshot, mail }) {
       }
       if (!Array.isArray(body.cells)) throw err(400, 'cells list required');
       for (const c of body.cells) {
+        if (only && !only.includes(c.scope)) throw err(403, 'you can only set the target of ' + only.join(' and '));
         if (!g.scopes.includes(c.scope)) throw err(400, 'unknown scope ' + c.scope);
         if (!g.codes.includes(c.code)) throw err(400, 'unknown skill ' + c.code);
         const v = c.value === null || c.value === '' || c.value === undefined ? null : Math.round(Number(c.value) * 10) / 10;
@@ -674,7 +684,7 @@ function create(db, { HttpError, snapshot, mail }) {
 
   // ---------- router: returns undefined when the path is not ours ----------
   function handle(method, p, q, body, me, year) {
-    if (!p.startsWith('/api/admin/')) return undefined;
+    if (!p.startsWith('/api/admin/') && !p.startsWith('/api/my-targets')) return undefined;
     body = body && typeof body === 'object' ? body : {};
     switch (method + ' ' + p) {
       case 'GET /api/admin/overview': return overview(me);
@@ -698,6 +708,8 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);
       case 'POST /api/admin/mail/optout': return mailOptout(me, body);
+      case 'GET /api/my-targets': return myTargetsGet(me, year);
+      case 'POST /api/my-targets/save': return targetsSave(me, year, body, myScopesOrThrow(me));
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);

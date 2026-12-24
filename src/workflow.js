@@ -350,16 +350,16 @@ function create(db, { visible }) {
     const mine = me.id === e.id, rev = canReview(me, e), open = !!cy && cy.state === 'Open', approved = !!st && st.status === 'Approved';
     let kind = 'level', value = null, lv = null, allowed = false, why = '';
     if (sm || km) {
-      if (sm) { const s = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, year, Number(sm[1])); if (!s) throw err(404, 'unknown sub-skill'); lv = s.lv; }
-      else { const a = one('SELECT a.final_level lv FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, km[1]); if (!a) throw err(404, 'unknown skill'); lv = a.lv; }
+      if (sm) { const s = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, year, Number(sm[1])); if (!s && !one('SELECT 1 x FROM subskill WHERE id=? AND active_from<=?', Number(sm[1]), year)) throw err(404, 'unknown sub-skill'); lv = s ? s.lv : null; }
+      else { const a = one('SELECT a.final_level lv FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, km[1]); if (!a && !one('SELECT 1 x FROM skill WHERE code=? AND active_from<=?', km[1], year)) throw err(404, 'unknown skill'); lv = a ? a.lv : null; }
       value = lv;
       allowed = (mine || rev) && open && !(km && hasSubs(year, km[1]));
       why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : (km && hasSubs(year, km[1])) ? 'rated per sub-skill: propose the change on a sub-skill' : '';
     } else if (lm) {
       kind = 'text';
       const a = one('SELECT a.ld_plan lp, a.ld_actual lx FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, lm[2]);
-      if (!a) throw err(404, 'unknown skill');
-      value = (lm[1] === 'plan' ? a.lp : a.lx) ?? '';
+      if (!a && !one('SELECT 1 x FROM skill WHERE code=? AND active_from<=?', lm[2], year)) throw err(404, 'unknown skill');
+      value = a ? ((lm[1] === 'plan' ? a.lp : a.lx) ?? '') : '';
       allowed = (mine || rev) && open;
       why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : '';
     } else if (field === 'exp_years') {
