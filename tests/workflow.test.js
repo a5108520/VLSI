@@ -141,5 +141,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('assigned approver approves the experience request', r.s === 200, r);
   r = await cinfo(E1, 'exp_years');
   check('experience value updated', r.j.value === Number(ce.value) + 1, r.j);
+  r = await call('GET', '/api/home', HEAD);
+  check('home trend carries a target for every year', r.s === 200 && r.j.trend.length > 1 && r.j.trend.every(t => typeof t.target === 'number'), r.j && r.j.trend);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

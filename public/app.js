@@ -50,6 +50,7 @@ function donut(parts, center, sub) {
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target) {
+  if (pts.length && pts[pts.length - 1].target != null) target = pts[pts.length - 1].target;
   const W = 760, H = 200, pl = 34, pr = 84, pt = 26, pb = 30, n = Math.max(1, pts.length);
   const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(90, band * 0.5);
   const tip = esc('Target|Department target ' + target + ' (set in Admin > Targets). A bar that reaches this line meets the target.');
@@ -62,8 +63,8 @@ function barChart(pts, target) {
     s += '<rect class="yb" x="' + (cx - bw / 2) + '" y="' + y(p.avg) + '" width="' + bw + '" height="' + (y(0) - y(p.avg)) + '" rx="8" fill="url(#' + (last ? 'bgc' : 'bgb') + ')" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/>' +
       '<text x="' + cx + '" y="' + (y(p.avg) - 8) + '" text-anchor="middle" font-size="14" font-weight="800" fill="#0f172a">' + fmt(p.avg) + '</text>';
   });
-  s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#e11d48" stroke-width="2"/>' +
-    '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="transparent" stroke-width="14" style="cursor:help" data-tip="' + tip + '"/>' +
+  s += pts.map((p, i) => { const t = p.target != null ? p.target : target, x1 = pl + band * i, x2 = x1 + band, ty = y(t); return '<line x1="' + x1 + '" x2="' + x2 + '" y1="' + ty + '" y2="' + ty + '" stroke="#e11d48" stroke-width="2"/><line x1="' + x1 + '" x2="' + x2 + '" y1="' + ty + '" y2="' + ty + '" stroke="transparent" stroke-width="14" style="cursor:help" data-tip="' + esc('Target ' + p.year + '|Department target ' + t + ' for ' + p.year + ' (set in Admin > Targets). A bar that reaches this line meets that year\'s target.') + '"/>'; }).join('') +
+    '' +
     '<text x="' + (W - pr + 8) + '" y="' + (y(target) + 4) + '" text-anchor="start" font-size="12" font-weight="700" fill="#e11d48" data-tip="' + tip + '">target ' + target + '</text>';
   return s + '</svg>';
 }

@@ -183,7 +183,7 @@ function home(year, me) {
   const trend = years.map(y => {
     const f = finalsOf(y);
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
-    return { year: y, avg: r1(mean(a)), n: a.length };
+    return { year: y, avg: r1(mean(a)), n: a.length, target: targetOf(y, 'Department', 'AVG') };
   });
   const SBh = subsBySkill(year);
   const skills = skillsOf(year).map(k => {
