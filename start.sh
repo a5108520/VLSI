@@ -24,6 +24,7 @@ if [ ! -f "$DB" ]; then
 fi
 export SKILL_DB="$DB"
 SHOWN="$HOST"
+if [ -n "$SKILL_BASE_URL" ]; then SHOWN=$(printf '%s' "$SKILL_BASE_URL" | sed -e 's#^[a-z]*://##' -e 's#/*$##'); PORT=""; fi
 if [ "$HOST" = "0.0.0.0" ]; then SHOWN=$(hostname -f 2>/dev/null | head -1); [ -z "$SHOWN" ] && SHOWN=$(hostname); fi
-echo "Starting Skill Dashboard on http://$SHOWN:$PORT/ (db: $SKILL_DB). Stop with Ctrl+C."
+echo "Starting Skill Dashboard on http://$SHOWN${PORT:+:$PORT}/ (db: $SKILL_DB). Stop with Ctrl+C."
 exec node $FLAGS src/server.js

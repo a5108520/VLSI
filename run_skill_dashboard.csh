@@ -34,6 +34,9 @@ setenv PORT "$PORT"
 set FQDN = "`hostname`"
 set FQDN2 = "`hostname -f |& head -1`"
 if ("$FQDN2" =~ *.* && "$FQDN2" !~ "* *") set FQDN = "$FQDN2"
+## If the host only knows its short name (e.g. mlsl006), append this domain so the link is the full name (mlsl006.eda.renesas.com). Set DOMAIN to "" to switch it off.
+set DOMAIN = "eda.renesas.com"
+if ("$FQDN" !~ *.* && "$DOMAIN" != "") set FQDN = "${FQDN}.${DOMAIN}"
 
 ## E-mail (uses the host's sendmail, like the Redmine scripts):
 ##   off      nothing is sent
