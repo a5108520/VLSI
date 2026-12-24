@@ -262,8 +262,8 @@ function create(db, { HttpError }) {
     needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
     if (!e) throw err(404, 'person not found');
-    if (e.role === 'Admin') throw err(400, 'admin accounts have no assignments');
-    const next = { reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
+    // Admin rows: name, role and section can be edited; assignments cannot (checked below)
+    const next = { name: e.name, role: e.role, section: e.section, reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
     const find = (email, label, roles) => {
       const v = String(email || '').trim().toLowerCase();
       if (!v) return null;
@@ -282,19 +282,54 @@ function create(db, { HttpError }) {
       if (body.expYears === null || body.expYears === '') next.exp_years = null;
       else { const n = Number(body.expYears); if (!Number.isInteger(n) || n < 0 || n > 60) throw err(400, 'experience must be 0-60 whole years'); next.exp_years = n; }
     }
+    const warns = [];
+    if (body.name !== undefined) { const nm = String(body.name || '').trim(); if (!nm || nm.length > 60) throw err(400, 'name is required (max 60 characters)'); next.name = nm; }
+    if (body.role !== undefined) {
+      const nr = String(body.role);
+      if (!['Engineer', 'Reviewer', 'Approver', 'DeptHead', 'Admin'].includes(nr)) throw err(400, 'unknown role');
+      if (nr !== e.role) {
+        if (me.id === e.id) throw err(409, 'you cannot change your own role');
+        const dep = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND (approver_id=? OR backup_approver_id=?)', e.id, e.id, e.id).c;
+        const rvc = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND reviewer_id=?', e.id, e.id).c;
+        if (!['Approver', 'DeptHead'].includes(nr) && dep) throw err(409, e.name + ' is still the approver or backup of ' + dep + ' people; reassign them before changing the role to ' + nr);
+        if (nr === 'Admin' && (dep || rvc)) throw err(409, e.name + ' is still a reviewer, approver or backup of other people; reassign them first (Admin has no scoring rights)');
+      }
+      next.role = nr;
+    }
+    const glob = next.role === 'DeptHead' || next.role === 'Admin';
+    if (glob) next.section = 'All';
+    else {
+      if (body.section !== undefined) next.section = String(body.section || '').trim().toUpperCase();
+      if ((next.role !== e.role || next.section !== e.section) && (!/^[A-Z0-9_-]{1,10}$/.test(next.section) || next.section === 'ALL')) throw err(400, 'section is required (letters or digits, max 10)');
+    }
+    if (next.role === 'Approver' && (next.role !== e.role || next.section !== e.section) && one("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=? AND id<>?", next.section, e.id)) throw err(409, 'section ' + next.section + ' already has a manager (one per section)');
+    if (next.role === 'Admin') {
+      if (e.role === 'Admin' && ['reviewerEmail', 'approverEmail', 'backupEmail'].some(k => String(body[k] || '').trim() !== '')) throw err(400, 'admin accounts have no assignments');
+      next.reviewer_id = null; next.approver_id = null; next.backup_approver_id = null;
+    }
+    if (next.role === 'Engineer' && e.role !== 'Engineer' && (next.reviewer_id == null || next.approver_id == null)) warns.push('set the reviewer and approver before a cycle opens');
+    if (next.role === 'Engineer' && next.section !== e.section && e.role === 'Engineer' && body.reviewerEmail === undefined && body.approverEmail === undefined) warns.push('the section changed: check the reviewer and approver');
     const changed = Object.keys(next).filter(k => next[k] !== e[k]);
     if (!changed.length) return { ok: true, changed: 0 };
-    if (changed.some(k => k !== 'exp_years') && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change assignments');
+    if (changed.some(k => !['exp_years', 'name'].includes(k)) && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change assignments');
     const em = id => (id == null ? null : one('SELECT email FROM employee WHERE id=?', id).email);
-    const lab = { reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
+    const lab = { name: 'name', role: 'role', section: 'section', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
     return tx(() => {
-      run('UPDATE employee SET reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=? WHERE id=?', next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, e.id);
+      run('UPDATE employee SET name=?, role=?, section=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=? WHERE id=?', next.name, next.role, next.section, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, e.id);
+      if (next.role !== e.role || next.section !== e.section) {   // keep each engineer's manager = the manager of the section; closed years keep their own snapshot
+        for (const s of all("SELECT section, email FROM employee WHERE active=1 AND role='Approver'")) {
+          if (all("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=?", s.section).length === 1) run("UPDATE employee SET manager_email=? WHERE active=1 AND role='Engineer' AND section=?", s.email, s.section);
+        }
+        if (next.section === 'All') run('UPDATE employee SET manager_email=NULL WHERE id=?', e.id);
+        const oy = openYear();
+        if (next.role === 'Engineer' && e.role !== 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
+      }
       changed.forEach(k => {
-        const idc = k !== 'exp_years';
+        const idc = /_id$/.test(k);
         audit(me.email, 'Changed ' + lab[k], e.name, idc ? em(e[k]) : e[k], (idc ? em(next[k]) : next[k]) + (body.reason && idc ? ' (' + String(body.reason).slice(0, 200) + ')' : ''));
       });
       return { ok: true, changed: changed.length,
-        warning: next.reviewer_id != null && next.reviewer_id === next.approver_id ? 'Reviewer and approver are the same person; the department head will approve.' : null };
+        warning: [next.reviewer_id != null && next.reviewer_id === next.approver_id ? 'Reviewer and approver are the same person; the department head will approve' : null].concat(warns).filter(Boolean).join('. ') || null };
     });
   }
 

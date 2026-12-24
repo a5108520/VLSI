@@ -112,11 +112,11 @@ async function adCycles() {
 async function adPeople() {
   const d = await api('/api/admin/people');
   let sec = 'All';
-  const secs = [...new Set(d.people.map(p => p.section))].sort();
+  let secs = [...new Set(d.people.map(p => p.section))].sort();
   const opts = (list, cur) => { const l = cur && !list.includes(cur) ? list.concat(cur) : list; return '<option value=""></option>' + l.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join(''); };
   const draw = () => {
     if (S.addOpen === undefined) S.addOpen = new URLSearchParams(location.search).get('addu') === '1';
-    const refresh = async msg => { const fresh = await api('/api/admin/people'); Object.assign(d, fresh); await loadMeta(); draw(); if (msg) note(msg, true); };
+    const refresh = async msg => { const fresh = await api('/api/admin/people'); Object.assign(d, fresh); secs = [...new Set(d.people.map(p => p.section))].sort(); await loadMeta(); draw(); if (msg) note(msg, true); };
     const optE = (list, cur) => '<option value=""></option>' + list.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join('');
     const addPanel = () => {
       let h = '<div class="tabs"><button class="btn" id="bAddU">' + (S.addOpen ? 'Close form' : '+ Add user') + '</button>' + (d.placeholderCount ? '<button class="btn" id="bPh">Deactivate placeholder people (' + d.placeholderCount + ')</button>' : '') + '</div>';
@@ -129,12 +129,15 @@ async function adPeople() {
       if (d.inactive.length) h += '<p class="lead">Inactive (kept for history): ' + d.inactive.slice(0, 30).map(x => esc(x.name) + ' <button class="btn" data-on="' + esc(x.code) + '">Reactivate</button>').join(' &middot; ') + (d.inactive.length > 30 ? ' ... ' + (d.inactive.length - 30) + ' more' : '') + '</p>';
       return h;
     };
+    const nameIn = p => '<input type="text" maxlength="60" data-p="' + esc(p.code) + '" data-f="name" value="' + esc(p.name) + '">';
+    const roleSel = p => '<select data-p="' + esc(p.code) + '" data-f="role">' + ['Engineer', 'Reviewer', 'Approver', 'DeptHead', 'Admin'].map(r => '<option' + (r === p.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select>';
+    const secIn = p => '<input type="text" maxlength="10" style="width:72px" data-p="' + esc(p.code) + '" data-f="section" value="' + esc(p.section) + '">';
     const rows = d.people.filter(p => sec === 'All' || p.section === sec);
-    $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Experience can be corrected at any time.</p>' + adTabs('people') +
+    $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, role, section and experience can be edited. A role, section or assignment change needs a reason, and a role cannot be taken away while the person is still someone&#39;s approver or backup.</p>' + adTabs('people') +
       addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th>Role</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
-      rows.map(p => p.role === 'Admin' ? '<tr><td class="l">' + esc(p.name) + '</td><td>Admin</td><td>' + esc(p.section) + '</td><td colspan="5" class="nv">no assignments</td></tr>' :
-        '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + esc(p.name) + (p.problem ? ' (needs reviewer and approver)' : '') + '</td><td>' + esc(p.role) + '</td><td>' + esc(p.section) + '</td>' +
+      rows.map(p => p.role === 'Admin' ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
+        '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + roleSel(p) + '</td><td>' + secIn(p) + '</td>' +
         '<td><input type="number" class="n" min="0" max="60" data-p="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
@@ -146,13 +149,14 @@ async function adPeople() {
     if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, role: g('auR'), section: g('auS'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
     document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !(await mConfirm('Deactivate ' + code, 'They can no longer sign in and disappear from the dashboards; history is kept.', 'Deactivate'))) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
     document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
-      const code = b.dataset.sv, p = d.people.find(x => x.code === code), g = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]').value;
-      const body = { code, reviewerEmail: g('reviewer'), approverEmail: g('approver'), backupEmail: g('backup'), expYears: g('exp') };
-      const changed = body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '');
+      const code = b.dataset.sv, p = d.people.find(x => x.code === code), q = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]'), g = f => (q(f) ? q(f).value : '');
+      const body = { code, name: g('name'), role: g('role'), section: g('section') };
+      if (q('reviewer')) { body.reviewerEmail = g('reviewer'); body.approverEmail = g('approver'); body.backupEmail = g('backup'); body.expYears = g('exp'); }
+      const changed = body.role !== p.role || body.section.trim().toUpperCase() !== String(p.section).toUpperCase() || (!!q('reviewer') && (body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '')));
       if (changed) { const rv = await mDialog({ title: 'Change assignment', text: p.name, ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] }); if (!rv) return; body.reason = rv.r; }
       try {
         const r = await post('/api/admin/people/save', body);
-        const fresh = await api('/api/admin/people'); d.people = fresh.people; draw();
+        await refresh();
         note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes', true);
       } catch (e) { note(e.message, false); } }; });
   };

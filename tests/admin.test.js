@@ -74,6 +74,42 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('experience correction needs no reason', r.s === 200 && r.j.changed === 1, r);
   const expNow = exp0 + 1;
 
+  // ---- Admin edits name, role and section
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', name: '' });
+  check('empty name -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', name: 'Eng A01 Renamed' });
+  check('name change needs no reason', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/admin/people');
+  check('renamed person shows the new name', r.j.people.find(p => p.code === 'A01').name === 'Eng A01 Renamed', r.j.people.find(p => p.code === 'A01'));
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', name: 'Eng A01' });
+  check('name restored', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', role: 'Foo', reason: 'x' });
+  check('unknown role -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', section: 'ALL', reason: 'x' });
+  check('section "ALL" for an engineer -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', section: 'B' });
+  check('section change without reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', section: 'B', reason: 'temporary move' });
+  check('section change with reason', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/admin/people');
+  check('section change is stored', r.j.people.find(p => p.code === 'A01').section === 'B', r.j.people.find(p => p.code === 'A01'));
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', section: 'a', reason: 'move back' });
+  check('section restored (lower case is normalised)', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'MGRA', role: 'Engineer', reason: 'x' });
+  check('an approver still assigned cannot become an engineer -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'REVA1', role: 'Admin', reason: 'x' });
+  check('a reviewer still assigned cannot become Admin -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'REVA1', role: 'Approver', reason: 'x' });
+  check('second Approver in a section -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'ADM1', role: 'Engineer', reason: 'x' });
+  check('an admin cannot change their own role -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'ADM1', name: 'Admin One' });
+  check('an Admin row can be renamed', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'ADM1', name: 'Admin 1' });
+  check('admin name restored', r.s === 200, r);
+  r = await A('GET', '/api/audit');
+  check('role/section/name changes are in the audit log', r.s === 200 && ['Changed section', 'Changed name'].every(a => r.j.entries.some(e => e.action === a)), r.j && r.j.entries && r.j.entries.slice(0, 6).map(e => e.action));
+
   // ---- cycles: validation
   r = await A('GET', '/api/admin/cycles');
   check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);
