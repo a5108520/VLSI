@@ -279,12 +279,12 @@ function engineerRow(year, r, codes) {
   for (const c of codes) {
     const a = r.ass[c]; if (!a || r.finals[c] == null || a.target_level == null) continue;
     const d = a.target_level - r.finals[c];
-    if (!best || d > best.d) best = { d, a };
+    if (!best || d > best.d) best = { d, a, c };
   }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, manager: r.manager_email, exp: r.exp_years,
     status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue,
-    ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null,
+    ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null, ldSkill: best ? best.c : null,
   };
 }
 function engineers(year, me, q) {

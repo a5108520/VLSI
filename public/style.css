@@ -351,3 +351,18 @@ td.ce { cursor:pointer; } td.ce:hover { box-shadow:inset 0 0 0 2px #2563eb; }
 .hero .pts2 { font-size:.76rem; }
 .hero .herot-s { font-size:.68rem; }
 .bchart { max-height:220px; }
+
+/* ---- cell details panel ---- */
+.cpanel { width:min(540px,100%); }
+.cph { margin:12px 0 4px; font-size:.74rem; text-transform:uppercase; letter-spacing:.06em; color:#64748b; }
+.ckv { display:grid; grid-template-columns:140px 1fr; gap:4px 12px; margin:0; font-size:.86rem; }
+.ckv dt { color:#64748b; font-weight:700; } .ckv dd { margin:0; color:#0f172a; overflow-wrap:anywhere; }
+.cpt { margin:0; font-size:.86rem; color:#334155; }
+.cpend { margin-top:12px; padding:9px 12px; border-radius:10px; background:#fef3c7; color:#92400e; font-size:.84rem; font-weight:600; }
+.cwhy { margin-top:12px; padding:9px 12px; border-radius:10px; background:#f1f5f9; color:#475569; font-size:.82rem; }
+em.ldv { font-style:normal; } em.ldv.ce, td.ce { cursor:pointer; }
+em.ldv.ce:hover { border-bottom:1px dotted #2563eb; }
+
+/* ---- section row chips ---- */
+.tblw td.chipcell { white-space:normal; min-width:250px; line-height:1.9; }
+.tblw td.chipcell .chipn { margin:0 4px 0 0; }

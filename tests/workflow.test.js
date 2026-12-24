@@ -143,5 +143,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('experience value updated', r.j.value === Number(ce.value) + 1, r.j);
   r = await call('GET', '/api/home', HEAD);
   check('home trend carries a target for every year', r.s === 200 && r.j.trend.length > 1 && r.j.trend.every(t => typeof t.target === 'number'), r.j && r.j.trend);
+  r = await call('GET', '/api/engineers', HEAD);
+  check('engineer rows name the skill their L&D belongs to', r.s === 200 && JSON.stringify(r.j).includes('"ldSkill":"'), r.s);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
