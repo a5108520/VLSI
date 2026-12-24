@@ -190,5 +190,21 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('home trend holds at most the last 12 years, oldest first, each with a target', r.s === 200 && r.j.trend.length >= 1 && r.j.trend.length <= 12 && r.j.trend.every((t, i, a) => typeof t.target === 'number' && (i === 0 || a[i - 1].year < t.year)) && r.j.trend[r.j.trend.length - 1].year === r.j.year, r.j && r.j.trend);
   r = await cinfo(E1, 'ld_plan:SYN');
   check('cell-info says whether the cell is edited in the assessment form instead (false for an approved record)', r.s === 200 && r.j.formEdit === false, r.j);
+  // ---- any cell can be proposed, also while the record is in progress
+  r = await call('GET', '/api/heatmap', HEAD);
+  const npr = r.j.sections.flatMap(s => s.engineers).find(e => e.status !== 'Approved');
+  check('there is an engineer whose record is not approved', !!npr, r.j.sections.map(s => s.engineers.map(e => e.status)));
+  if (npr) {
+    r = await call('GET', '/api/form/' + npr.code, HEAD); const nsub = r.j.skills[0].subs[0], nfield = 'final_sub:' + nsub.id;
+    r = await call('GET', '/api/cell-info?code=' + npr.code + '&field=' + encodeURIComponent(nfield), npr.email); const nci = r.j;
+    check('a level cell of an in-progress record can be proposed (empty current value allowed)', r.s === 200 && nci.canPropose === true && nci.formEdit === false, r);
+    r = await call('POST', '/api/change-requests', npr.email, { code: npr.code, field: nfield, newValue: 4, reason: 'cell edit on an in-progress record', approverId: nci.defaultApproverId });
+    check('the request is created and still needs approval', r.s === 200 && r.j.id, r);
+    const nid = r.j && r.j.id, nap = nci.approvers.find(p => p.id === nci.defaultApproverId);
+    r = await call('POST', '/api/change-requests/' + nid + '/approve', npr.email, {});
+    check('the requester cannot approve it -> 403', r.s === 403, r);
+    r = await call('POST', '/api/change-requests/' + nid + '/approve', nap.email, {});
+    check('the approver approves it', r.s === 200, r);
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

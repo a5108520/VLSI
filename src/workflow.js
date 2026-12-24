@@ -219,9 +219,8 @@ function create(db, { visible }) {
       if (!(me.id === e.id || canReview(me, e))) throw err(403, 'only the engineer or the assigned reviewer can request an edit');
       if (!isLevel(nv)) throw err(400, 'level must be an integer 1-5');
       const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
-      if (!st || st.status !== 'Approved') throw err(409, 'only approved records need a change request; edit directly while in progress');
       const sa = one('SELECT s.final_level lv FROM sub_assessment s WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, year, Number(sm[1]));
-      if (!sa || sa.lv == null) throw err(404, 'unknown sub-skill');
+      if (!sa) throw err(404, 'unknown sub-skill');
       oldV = sa.lv;
     } else if (/^ld_(plan|actual):[A-Za-z0-9_]+$/.test(field)) {
       if (!(me.id === e.id || canReview(me, e))) throw err(403, 'only the engineer or the assigned reviewer can request a change to the L&D text');
@@ -238,12 +237,11 @@ function create(db, { visible }) {
       if (!(me.id === e.id || canReview(me, e))) throw err(403, 'only the engineer or the assigned reviewer can request an edit');
       if (!isLevel(nv)) throw err(400, 'level must be an integer 1-5');
       const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
-      if (!st || st.status !== 'Approved') throw err(409, 'only approved records need a change request; edit directly while in progress');
       const a = one('SELECT a.final_level FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, m[1]);
       if (!a) throw err(404, 'unknown skill');
       if (hasSubs(year, m[1])) throw err(409, 'this skill is rated per sub-skill; request an edit on one of its sub-skills'); oldV = a.final_level;
     }
-    if (String(oldV) === String(nv)) throw err(400, 'new value equals the current value');
+    if ((oldV == null ? '' : String(oldV)) === String(nv)) throw err(400, 'new value equals the current value');
     if (one("SELECT id FROM change_request WHERE employee_id=? AND year=? AND field=? AND decision='Pending'", e.id, year, field)) throw err(409, 'a pending request already exists for this field');
     let chosen = null;
     if (body.approverId != null && body.approverId !== '') {
@@ -252,7 +250,7 @@ function create(db, { visible }) {
       chosen = ap.id;
     }
     const id = Number(run('INSERT INTO change_request(employee_id,year,field,old_value,new_value,reason,evidence,requester_id,created_at,chosen_approver_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      e.id, year, field, String(oldV), String(nv), reason.slice(0, 1000), String(body.evidence || '').slice(0, 1000), me.id, stamp(), chosen).lastInsertRowid);
+      e.id, year, field, oldV == null ? '' : String(oldV), String(nv), reason.slice(0, 1000), String(body.evidence || '').slice(0, 1000), me.id, stamp(), chosen).lastInsertRowid);
     audit(me.email, 'Requested edit', e.name + ' - ' + fieldLabel(field), oldV, nv + ' (pending)');
     return { ok: true, id };
   }
@@ -271,7 +269,7 @@ function create(db, { visible }) {
       if (/^final_sub:\d+$/.test(cr.field)) {
         const sid = Number(cr.field.split(':')[1]);
         const s = one('SELECT s.final_level lv, b.skill_id FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, cr.year, sid);
-        if (!s || String(s.lv) !== cr.old_value) throw err(409, 'value changed since the request was made');
+        if (!s || (s.lv == null ? '' : String(s.lv)) !== (cr.old_value ?? '')) throw err(409, 'value changed since the request was made');
         run('UPDATE sub_assessment SET final_level=? WHERE employee_id=? AND year=? AND subskill_id=?', Number(cr.new_value), e.id, cr.year, sid);
         const k = one('SELECT id, code FROM skill WHERE id=?', s.skill_id);
         const d = derivedLevel({ e, year: cr.year }, k, 'final_level');
@@ -282,12 +280,12 @@ function create(db, { visible }) {
         if (!a || String(a.v ?? '') !== String(cr.old_value ?? '')) throw err(409, 'value changed since the request was made');
         run('UPDATE assessment SET ' + col + '=?, version=version+1 WHERE id=?', cr.new_value, a.id);
       } else if (cr.field === 'exp_years') {
-        if (String(e.exp_years) !== cr.old_value) throw err(409, 'value changed since the request was made');
+        if ((e.exp_years == null ? '' : String(e.exp_years)) !== (cr.old_value ?? '')) throw err(409, 'value changed since the request was made');
         run('UPDATE employee SET exp_years=? WHERE id=?', Number(cr.new_value), e.id);
       } else {
         const code = cr.field.split(':')[1];
         const a = one('SELECT a.id, a.final_level FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, cr.year, code);
-        if (!a || String(a.final_level) !== cr.old_value) throw err(409, 'value changed since the request was made');
+        if (!a || (a.final_level == null ? '' : String(a.final_level)) !== (cr.old_value ?? '')) throw err(409, 'value changed since the request was made');
         run('UPDATE assessment SET final_level=?, version=version+1 WHERE id=?', Number(cr.new_value), a.id);
       }
     }
@@ -347,8 +345,8 @@ function create(db, { visible }) {
       if (sm) { const s = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, year, Number(sm[1])); if (!s) throw err(404, 'unknown sub-skill'); lv = s.lv; }
       else { const a = one('SELECT a.final_level lv FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, km[1]); if (!a) throw err(404, 'unknown skill'); lv = a.lv; }
       value = lv;
-      allowed = (mine || rev) && approved && open && !(km && hasSubs(year, km[1]));
-      why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : !approved ? 'not approved yet: edit it directly in the form' : (km && hasSubs(year, km[1])) ? 'rated per sub-skill: propose the change on a sub-skill' : '';
+      allowed = (mine || rev) && open && !(km && hasSubs(year, km[1]));
+      why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : (km && hasSubs(year, km[1])) ? 'rated per sub-skill: propose the change on a sub-skill' : '';
     } else if (lm) {
       kind = 'text';
       const a = one('SELECT a.ld_plan lp, a.ld_actual lx FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, lm[2]);
@@ -368,7 +366,7 @@ function create(db, { visible }) {
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
     return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
       assignedApprover: asg ? asg.name : null, levelInfo: info, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
-      canPropose: !!allowed && !pend, formEdit: open && !approved && !!st && isActor(STAGE[st.status], me, e), why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
+      canPropose: !!allowed && !pend, formEdit: false, why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {
     if (!['Admin', 'DeptHead'].includes(me.role)) throw err(403, 'the audit log is for Admin and the department head');
