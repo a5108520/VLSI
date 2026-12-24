@@ -81,8 +81,11 @@ function create(db, { HttpError, snapshot, mail }) {
       if (!name || name.length > 60) throw err(400, 'skill name is required (max 60 characters)');
       const o = k.id != null ? old.get(Number(k.id)) : null;
       if (k.id != null && !o) throw err(404, 'unknown skill id ' + k.id);
-      const code = o ? o.code : String(k.code || '').trim().toUpperCase();
+      const want = String(k.code || '').trim().toUpperCase();
+      const code = o ? (want || o.code) : want;   // Admin may rename the code of an existing skill
       if (!/^[A-Z0-9_]{2,8}$/.test(code)) throw err(400, 'skill code must be 2-8 letters, digits or _');
+      if (code === 'AVG') throw err(400, 'AVG is reserved (it is the average column of the targets)');
+      if (o && code !== o.code && one('SELECT id FROM skill WHERE code=? AND id<>?', code, o.id)) throw err(409, 'skill code ' + code + ' is already used by another skill (to swap two codes, rename one of them to a temporary code first)');
       if (codes.has(code)) throw err(400, 'duplicate skill code ' + code);
       codes.add(code);
       const retired = !!k.retired;
@@ -113,6 +116,14 @@ function create(db, { HttpError, snapshot, mail }) {
         let id, code;
         if (o) {
           id = o.id; code = o.code;
+          const nc = String(k.code || '').trim().toUpperCase();
+          if (nc && nc !== o.code) {   // the code is a key in targets and in the field of change requests: change all of them together
+            run('UPDATE skill SET code=? WHERE id=?', nc, o.id);
+            run('UPDATE target SET skill_code=? WHERE skill_code=?', nc, o.code);
+            for (const p of ['final_level:', 'ld_plan:', 'ld_actual:']) run('UPDATE change_request SET field=? WHERE field=?', p + nc, p + o.code);
+            changes.push([o.code + ' code', o.code, nc]);
+            code = nc;
+          }
           if (o.name !== name) changes.push([code + ' name', o.name, name]);
           if (Number(o.weight) !== w) changes.push([code + ' weight', o.weight + '%', w + '%']);
           const afo = yearOf(k.activeFrom, code); if (afo != null && afo < o.active_from) { run('UPDATE skill SET active_from=? WHERE id=?', afo, id); changes.push([code + ' active from', o.active_from, afo]); }

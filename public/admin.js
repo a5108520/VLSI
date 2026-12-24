@@ -46,7 +46,7 @@ async function adSkills() {
     model.forEach((k, i) => {
       const lock = k.retiredFrom != null && k.retiredFrom <= cur;
       body += '<tr class="sec"><td class="l"><input type="text" class="w" data-i="' + i + '" data-f="name" value="' + esc(k.name) + '"></td>' +
-        '<td><input type="text" class="n" data-i="' + i + '" data-f="code" value="' + esc(k.code) + '"' + (k.id != null ? ' readonly' : '') + '></td>' +
+        '<td><input type="text" class="n" data-i="' + i + '" data-f="code" value="' + esc(k.code) + '"' + ' maxlength="8" title="2-8 letters, digits or _. Renaming also updates the targets and pending change requests; results stay with the skill."' + '></td>' +
         '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-f="weight" value="' + esc(k.weight) + '"> %</td>' +
         '<td><input type="number" class="n" min="2000" max="' + d.nextYear + '" placeholder="next cycle" data-i="' + i + '" data-f="activeFrom" value="' + esc(k.activeFrom == null ? '' : k.activeFrom) + '" title="First cycle year in which this skill exists. Lower it to give the skill past years."></td>' +
         '<td><label><input type="checkbox" data-i="' + i + '" data-f="retired"' + (k.retired ? ' checked' : '') + (lock ? ' disabled' : '') + '> retired' + (k.retiredFrom != null ? ' from ' + k.retiredFrom : '') + '</label></td>' +
@@ -57,7 +57,7 @@ async function adSkills() {
           '<td><label><input type="checkbox" data-i="' + i + '" data-j="' + j + '" data-f="retired"' + (s.retired ? ' checked' : '') + '> retired</label></td><td></td></tr>';
       });
     });
-    $('#view').innerHTML = '<h2 class="pg">Skills &amp; sub-skills</h2><p class="lead">Weights of active skills must total 100%, and sub-skill shares 100% per skill. Changes apply from cycle ' + d.nextYear + '; closed years keep their skills. Retiring keeps history.</p>' + adTabs('skills') +
+    $('#view').innerHTML = '<h2 class="pg">Skills &amp; sub-skills</h2><p class="lead">Weights of active skills must total 100%, and sub-skill shares 100% per skill. Changes apply from cycle ' + d.nextYear + '; closed years keep their skills. Retiring keeps history. A skill code can be renamed (targets and pending requests follow).</p>' + adTabs('skills') +
       '<div class="tabs"><button class="btn" id="bAdd">+ Add skill</button><button class="btn" id="bSave">Save changes</button><span id="wTot"></span></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Code</th><th>Weight / share</th><th>Active from</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     document.querySelectorAll('[data-addsub]').forEach(b => { b.onclick = () => { model[+b.dataset.addsub].subs.push({ id: null, name: '', share: 0, retired: false, activeFrom: null }); draw(); }; });

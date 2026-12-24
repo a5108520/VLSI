@@ -206,5 +206,30 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     r = await call('POST', '/api/change-requests/' + nid + '/approve', nap.email, {});
     check('the approver approves it', r.s === 200, r);
   }
+  // ---- Admin renames a skill code: targets and pending requests follow
+  const ADMX = 'admin.1@example.com';
+  const saveSk2 = async (from, to) => { const d = (await call('GET', '/api/admin/skills', ADMX)).j; return call('POST', '/api/admin/skills/save', ADMX, { confirm: true, skills: d.skills.map(k => ({ id: k.id, code: k.code === from ? to : k.code, name: k.name, weight: k.weight, retired: k.retired, activeFrom: k.activeFrom, subs: k.subs.map(s => ({ id: s.id, name: s.name, share: s.share, retired: s.retired, activeFrom: s.activeFrom })) })) }); };
+  r = await cinfo(E1, 'ld_plan:RTL'); const rci = r.j, rapr = rci.approvers.find(p => p.id === rci.defaultApproverId);
+  r = await call('POST', '/api/change-requests', E1, { code: 'A01', field: 'ld_plan:RTL', newValue: 'rename test plan', reason: 'rename test', approverId: rci.defaultApproverId });
+  check('a pending request exists before the rename', r.s === 200 && r.j.id, r);
+  const rnid = r.j && r.j.id;
+  r = await saveSk2('RTL', 'SYN'); check('rename to a code another skill uses -> 409', r.s === 409, r);
+  r = await saveSk2('RTL', 'AVG'); check('rename to the reserved AVG -> 400', r.s === 400, r);
+  r = await saveSk2('RTL', 'x'); check('a too short code -> 400', r.s === 400, r);
+  r = await saveSk2('RTL', 'rtlx'); check('Admin renames the skill code (lower case is normalised)', r.s === 200 && r.j.changes >= 1, r);
+  r = await call('GET', '/api/engineer/A01', MGR);
+  check('the engineer detail uses the new code, results are kept', !!r.j.skills.find(k => k.code === 'RTLX') && !r.j.skills.some(k => k.code === 'RTL'), r.j.skills.map(k => k.code));
+  r = await call('GET', '/api/admin/targets', ADMX);
+  check('the targets moved to the new code', r.s === 200 && r.j.cells.A.RTLX === 3.8 && r.j.cells.A.RTL === undefined, r.j && r.j.cells && r.j.cells.A);
+  r = await call('GET', '/api/change-requests', E1);
+  const rnrow = r.j.requests.find(x => x.id === rnid);
+  check('the pending request follows the new code', !!rnrow && rnrow.field === 'L&D plan / RTLX' && rnrow.decision === 'Pending', rnrow);
+  r = await call('POST', '/api/change-requests/' + rnid + '/approve', rapr.email, {});
+  check('the pending request can still be approved', r.s === 200, r);
+  r = await call('GET', '/api/engineer/A01', MGR);
+  check('and it changed the renamed skill', r.j.skills.find(k => k.code === 'RTLX').ldPlan === 'rename test plan', r.j.skills.find(k => k.code === 'RTLX'));
+  r = await call('GET', '/api/audit', ADMX); check('the rename is in the audit log', r.s === 200 && r.j.entries.some(e => e.action === 'Changed skill tree' && e.object === 'RTL code'), r.j.entries.slice(0, 4));
+  r = await saveSk2('RTLX', 'RTL'); check('it can be renamed back', r.s === 200, r);
+  r = await call('GET', '/api/admin/targets', ADMX); check('and the targets come back too', r.j.cells.A.RTL === 3.8, r.j.cells.A);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
