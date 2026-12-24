@@ -378,9 +378,7 @@ function create(db, { HttpError, snapshot, mail }) {
         if (cleared) { audit(me.email, 'Cleared assignments', e.name, '-', cleared + ' assignment(s) that pointed to this person were removed (roles ' + cur.join('+') + ' -> ' + nroles.join('+') + ')'); warns.push(cleared + ' assignment(s) now need a new reviewer or approver'); }
       }
       if (rolesChanged || next.section !== e.section) {   // keep each engineer's manager = the manager of the section; closed years keep their own snapshot
-        for (const s of all("SELECT section, email FROM employee WHERE active=1 AND " + sqlHas('Approver'))) {
-          if (all("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=?", s.section).length === 1) run("UPDATE employee SET manager_email=? WHERE active=1 AND role='Engineer' AND section=?", s.email, s.section);
-        }
+        syncManagers();
         if (next.section === 'All') run('UPDATE employee SET manager_email=NULL WHERE id=?', e.id);
         const oy = openYear();
         if (nroles.includes('Engineer') && !cur.includes('Engineer') && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
@@ -439,9 +437,19 @@ function create(db, { HttpError, snapshot, mail }) {
       const id = Number(run('INSERT INTO employee(code,name,email,section,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)', code, name, email, section, manager, exp, role, parsed.extra, rev, app, bak).lastInsertRowid);
       const oy = openYear();
       if (isEng && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", id, oy, stamp());
+      syncManagers();
       audit(me.email, 'Added user', name, '-', parsed.roles.join('+') + ' ' + email + (global ? '' : ', section ' + section));
       return { ok: true, code, warning: warn.length ? warn.join(', ') + '; set them in the table below before a cycle opens' : null };
     });
+  }
+  // Manager of every active engineer. A section manager (Approver) who is also an Engineer reports to the department head; everybody else to the single Approver of their section (left unchanged when the section has none or several). Nobody is their own manager.
+  function syncManagers() {
+    const head = one("SELECT email FROM employee WHERE active=1 AND " + sqlHas('DeptHead') + " ORDER BY id LIMIT 1");
+    for (const s of all("SELECT section, email FROM employee WHERE active=1 AND " + sqlHas('Approver'))) {
+      if (all("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=?", s.section).length === 1) run("UPDATE employee SET manager_email=? WHERE active=1 AND role='Engineer' AND section=? AND NOT " + sqlHas('Approver'), s.email, s.section);
+    }
+    run("UPDATE employee SET manager_email=? WHERE active=1 AND role='Engineer' AND " + sqlHas('Approver'), head ? head.email : null);
+    run("UPDATE employee SET manager_email=NULL WHERE active=1 AND role='Engineer' AND lower(manager_email)=lower(email)");
   }
   // ---------- import people from a CSV file (Admin): preview with apply:false, then apply:true; all or nothing ----------
   function parseCsv(text) {
@@ -502,6 +510,7 @@ function create(db, { HttpError, snapshot, mail }) {
     } else if (hasRole(e, 'Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND id<>?", e.section, e.id)) throw err(409, 'section ' + e.section + ' already has a manager (one per section)');
     return tx(() => {
       run('UPDATE employee SET active=? WHERE id=?', on ? 1 : 0, e.id);
+      syncManagers();
       const oy = openYear();
       if (on && e.role === 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
       audit(me.email, on ? 'Reactivated user' : 'Deactivated user', e.name, on ? 'inactive' : 'active', on ? 'active' : 'inactive');

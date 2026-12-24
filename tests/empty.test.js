@@ -91,5 +91,14 @@ const BOOT = 'boot.admin@renesas.com';
   check('and is still Admin (SKILL_ADMIN_EMAILS wins over the employee row)', r.s === 200 && r.j.me.roles.includes('Admin'), r.j && r.j.me);
   r = await call('GET', '/api/admin/overview', BOOT);
   check('and can open the Admin pages', r.s === 200, r);
-  console.log('RESULT pass=' + pass + ' fail=' + fail);
+  // ---- a section manager who is also an Engineer reports to the department head
+  r = await call('POST', '/api/admin/people/add', BOOT, { email: 'head.x@renesas.com', name: 'Head X', roles: ['DeptHead'] });
+  check('a department head is added', r.s === 200, r);
+  r = await call('POST', '/api/admin/people/add', BOOT, { email: 'sm.x@renesas.com', name: 'Sm X', roles: ['Engineer', 'Approver'], section: 'Y', reviewerEmail: 'head.x@renesas.com' });
+  check('a section manager who is also an Engineer is added', r.s === 200, r);
+  r = await call('POST', '/api/admin/snapshot', BOOT, {});
+  check('snapshot written again', r.s === 200 && r.j.ok, r);
+  { const csv = read('people.csv').split('\n'), line = csv.find(l => l.includes('sm.x@renesas.com')) || '', eng = csv.find(l => l.includes('eng.x@renesas.com')) || '';
+    check('the section manager reports to the department head, not to themselves', line.includes(',Engineer,Approver,Y,head.x@renesas.com,'), line);
+    check('an ordinary engineer still reports to the section manager', eng.includes(',X,mgr.x@renesas.com,'), eng); }  console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

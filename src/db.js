@@ -246,6 +246,7 @@ const MIGRATIONS = [
   { v: 6, name: 'change_request.batch_id (several cell changes submitted together)', up: db => { if (!hasCol(db, 'change_request', 'batch_id')) db.exec('ALTER TABLE change_request ADD COLUMN batch_id INTEGER'); } },
   { v: 7, name: 'employee.extra_roles (a person may hold several roles; role is the primary one)', up: db => { if (!hasCol(db, 'employee', 'extra_roles')) db.exec("ALTER TABLE employee ADD COLUMN extra_roles TEXT NOT NULL DEFAULT ''"); } },
 { v: 8, name: 'level_def.subskill_id (a definition line may belong to one sub-skill)', up: db => { if (!hasCol(db, 'level_def', 'subskill_id')) db.exec('ALTER TABLE level_def ADD COLUMN subskill_id INTEGER REFERENCES subskill(id)'); } },
+  { v: 9, name: 'section managers who are also engineers report to the department head (data fix)', up: db => { db.exec("UPDATE employee SET manager_email=(SELECT h.email FROM employee h WHERE h.active=1 AND (h.role='DeptHead' OR instr(',' || h.extra_roles || ',', ',DeptHead,')>0) ORDER BY h.id LIMIT 1) WHERE role='Engineer' AND instr(',' || extra_roles || ',', ',Approver,')>0"); } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {
