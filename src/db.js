@@ -218,6 +218,7 @@ const MIGRATIONS = [
     }
   } },
   { v: 5, name: 'change_request.chosen_approver_id (the approver picked by the requester)', up: db => { if (!hasCol(db, 'change_request', 'chosen_approver_id')) db.exec('ALTER TABLE change_request ADD COLUMN chosen_approver_id INTEGER REFERENCES employee(id)'); } },
+  { v: 6, name: 'change_request.batch_id (several cell changes submitted together)', up: db => { if (!hasCol(db, 'change_request', 'batch_id')) db.exec('ALTER TABLE change_request ADD COLUMN batch_id INTEGER'); } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

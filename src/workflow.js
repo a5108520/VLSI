@@ -295,6 +295,21 @@ function create(db, { visible }) {
     const v = audit(me.email, decision === 'Approved' ? 'Approved change request' : 'Rejected change request', e.name + ' - ' + fieldLabel(cr.field), cr.old_value, cr.new_value);
     return { ok: true, decision, version: v };
   }
+  function crBatch(me, year, body) {
+    const ch = Array.isArray(body.changes) ? body.changes : [];
+    if (!ch.length) throw err(400, 'no changes to submit');
+    if (ch.length > 50) throw err(400, 'at most 50 changes in one request');
+    if (new Set(ch.map(c => String(c && c.field))).size !== ch.length) throw err(400, 'the same cell appears twice');
+    const ids = ch.map(c => crCreate(me, year, { code: body.code, field: c.field, newValue: c.newValue, reason: body.reason, evidence: body.evidence, approverId: body.approverId }).id);
+    run('UPDATE change_request SET batch_id=? WHERE id IN (' + ids.map(() => '?').join(',') + ')', ids[0], ...ids);
+    return { ok: true, batch: ids[0], ids };
+  }
+  function crDecideBatch(me, bid, decision, body) {
+    const rows = all("SELECT id FROM change_request WHERE batch_id=? AND decision='Pending' ORDER BY id", bid);
+    if (!rows.length) throw err(404, 'no pending requests in this batch');
+    rows.forEach(x => crDecide(me, x.id, decision, body));
+    return { ok: true, decision, count: rows.length };
+  }
   function crCancel(me, id) {
     const cr = one('SELECT * FROM change_request WHERE id=?', id);
     if (!cr) throw err(404, 'request not found');
@@ -314,7 +329,7 @@ function create(db, { visible }) {
       if (!(visible(me, emp) || me.id === r.requester_id)) continue;
       const pend = r.decision === 'Pending';
       out.push({ id: r.id, year: r.year, engineer: r.ename, code: r.ecode, section: r.section, field: fieldLabel(r.field), oldValue: r.old_value, newValue: r.new_value,
-        reason: r.reason, evidence: r.evidence, requester: r.rname, awaiting: r.wname || null, decision: r.decision, decisionComment: r.decision_comment, createdAt: r.created_at, decidedAt: r.decided_at,
+        reason: r.reason, evidence: r.evidence, requester: r.rname, awaiting: r.wname || null, batchId: r.batch_id || null, decision: r.decision, decisionComment: r.decision_comment, createdAt: r.created_at, decidedAt: r.decided_at,
         canDecide: pend && me.id !== r.requester_id && canApprove(me, emp) && (r.chosen_approver_id == null || r.chosen_approver_id === me.id), canCancel: pend && me.id === r.requester_id });
     }
     return { requests: out };
@@ -381,6 +396,8 @@ function create(db, { visible }) {
         const code = decodeURIComponent(m[1]);
         return { save, submit, reject, approve }[m[2]](code, year, me, body);
       }
+      if (p === '/api/change-requests/batch') return tx(() => crBatch(me, year, body));
+      if ((m = p.match(/^\/api\/change-requests\/batch\/(\d+)\/(approve|reject)$/))) { const bid = Number(m[1]); return tx(() => crDecideBatch(me, bid, m[2] === 'approve' ? 'Approved' : 'Rejected', body)); }
       if (p === '/api/change-requests') return tx(() => crCreate(me, year, body));
       if ((m = p.match(/^\/api\/change-requests\/(\d+)\/(approve|reject|cancel)$/))) {
         const id = Number(m[1]);

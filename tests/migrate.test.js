@@ -27,6 +27,8 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('reopening changes nothing (idempotent)', !!j2 && j2.v.n === j.v.n && j2.v.v === j.v.v, r);
   r = js(a, OPEN + "process.stdout.write(String(d.prepare('PRAGMA table_info(change_request)').all().some(c=>c.name==='chosen_approver_id')))");
   check('migration 5: change_request has chosen_approver_id', r.out === 'true', r);
+  r = js(a, OPEN + "process.stdout.write(String(d.prepare('PRAGMA table_info(change_request)').all().some(c=>c.name==='batch_id')))");
+  check('migration 6: change_request has batch_id', r.out === 'true', r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);

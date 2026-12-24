@@ -33,22 +33,65 @@ function cellPanel(d) {
     const pb = ov.querySelector('[data-c=propose]'); (pb && !pb.disabled ? pb : ov.querySelector('[data-c=close]')).focus();
   });
 }
-// step 3: Current vs Proposed, evidence, reason, approver; ends with "Pending approval, awaiting <name>"
+// ---- basket: several cell proposals of ONE engineer, submitted together (one reason, evidence and approver) ----
+const BK = 'sd_basket';
+function bkLoad() { try { return JSON.parse(sessionStorage.getItem(BK)) || null; } catch (e) { return null; } }
+function bkSave(b) { if (b && b.items.length) sessionStorage.setItem(BK, JSON.stringify(b)); else sessionStorage.removeItem(BK); bkDraw(); }
+function bkLive(b) { return !!b && b.items.length > 0 && String(b.year) === String(S.year) && b.as === S.as; }
+function bkDraw() {
+  let el = document.getElementById('basket'); const b = bkLoad();
+  if (!bkLive(b)) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'basket'; el.className = 'basket'; document.body.appendChild(el); }
+  el.innerHTML = '<b>' + b.items.length + ' change' + (b.items.length > 1 ? 's' : '') + ' pending</b> for ' + esc(b.engineer) +
+    b.items.map((i, k) => '<span class="bchip" data-tip="' + esc(i.label + '|' + (i.old === '' || i.old == null ? '(empty)' : i.old) + ' -> ' + i.nv) + '">' + esc(i.label.split(' / ').slice(1).join(' / ')) + ' <a data-bk="rm" data-i="' + k + '" title="Remove">&times;</a></span>').join('') +
+    '<button class="btn pri" data-bk="submit">Review and submit for approval</button><button class="btn" data-bk="clear">Clear</button>';
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest && e.target.closest('[data-bk]'); if (!t) return;
+  const a = t.dataset.bk;
+  if (a === 'submit') submitBasket();
+  else if (a === 'clear') bkSave(null);
+  else if (a === 'rm') { const b = bkLoad(); if (b) { b.items.splice(Number(t.dataset.i), 1); bkSave(b); } }
+});
+window.addEventListener('hashchange', bkDraw);
+setTimeout(bkDraw, 600);
+const apField = b => {
+  const aps = b.approvers.slice().sort((x, y) => (x.id === b.defaultApproverId ? -1 : y.id === b.defaultApproverId ? 1 : 0));
+  return { aps, field: { id: 'ap', label: 'Approver', type: 'select', options: aps.length ? aps.map(p => ({ v: String(p.id), l: p.name + (p.name === b.assignedApprover ? ' (assigned)' : '') })) : [{ v: '', l: 'Any authorised approver' }] } };
+};
+// step 3: only the proposed value; the cell goes to the basket of this engineer
 async function proposeCell(d) {
+  const b0 = bkLoad(), live = bkLive(b0);
+  if (live && b0.code !== d.code) { note('Your basket holds changes for ' + b0.engineer + '. Submit or clear them before proposing changes for someone else.', false); return; }
   const cur = d.value == null || d.value === '' ? '(empty)' : String(d.value);
   const nv = d.kind === 'level' ? { id: 'nv', label: 'Proposed level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }
     : d.kind === 'number' ? { id: 'nv', label: 'Proposed experience (years)', type: 'number', required: true }
     : { id: 'nv', label: 'Proposed text', type: 'textarea', required: true, value: d.value || '' };
-  const aps = d.approvers.slice().sort((a, b) => (a.id === d.defaultApproverId ? -1 : b.id === d.defaultApproverId ? 1 : 0));
-  const ap = { id: 'ap', label: 'Approver', type: 'select', options: aps.length ? aps.map(p => ({ v: String(p.id), l: p.name + (p.name === d.assignedApprover ? ' (assigned)' : '') })) : [{ v: '', l: 'Any authorised approver' }] };
   const v = await mDialog({
-    title: 'Propose changes', text: d.label + '\nCurrent: ' + cur + '\nNothing changes until the approver accepts it.', ok: 'Submit for approval',
-    fields: [nv, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, ap],
-    submit: x => post('/api/change-requests', { code: d.code, field: d.field, newValue: d.kind === 'text' ? x.nv : Number(x.nv), reason: x.reason, evidence: x.ev, approverId: x.ap ? Number(x.ap) : undefined }),
+    title: 'Propose changes', text: d.label + '\nCurrent: ' + cur + '\nThe change goes to your basket. Nothing is sent until you submit the basket.', ok: 'Add to basket', fields: [nv],
+    submit: async x => { const same = d.kind === 'text' ? x.nv.trim() === String(d.value || '').trim() : (d.value != null && d.value !== '' && Number(x.nv) === Number(d.value)); if (same) throw new Error('The proposed value equals the current value'); },
   });
   if (!v) return;
-  const who = aps.find(p => String(p.id) === v.ap);
-  await mDialog({ title: 'Request sent', text: 'Pending approval, awaiting ' + (who ? who.name : (d.assignedApprover || 'an approver')) + '.', ok: 'OK' });
+  const b = live ? b0 : { code: d.code, engineer: d.engineer, year: S.year, as: S.as, approvers: d.approvers, defaultApproverId: d.defaultApproverId, assignedApprover: d.assignedApprover, items: [] };
+  b.items = b.items.filter(i => i.field !== d.field).concat([{ field: d.field, label: d.label, old: d.value, nv: d.kind === 'text' ? v.nv : Number(v.nv) }]);
+  bkSave(b);
+  note('Added to your basket (' + b.items.length + '). Submit it when you are done.', true);
+}
+// step 3b: Current vs Proposed for every line, one Evidence, one Reason, one Approver; ends with "Pending approval, awaiting <name>"
+async function submitBasket() {
+  const b = bkLoad(); if (!bkLive(b)) return;
+  const lines = b.items.map(i => '- ' + i.label + ': ' + (i.old === '' || i.old == null ? '(empty)' : i.old) + ' -> ' + i.nv).join('\n');
+  const ap = apField(b);
+  const v = await mDialog({
+    title: 'Submit ' + b.items.length + ' change' + (b.items.length > 1 ? 's' : '') + ' for approval', text: lines + '\nNothing changes until the approver accepts it.', ok: 'Submit for approval',
+    fields: [{ id: 'ev', label: 'Evidence (optional)', type: 'textarea' }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, ap.field],
+    submit: x => post('/api/change-requests/batch', { code: b.code, changes: b.items.map(i => ({ field: i.field, newValue: i.nv })), reason: x.reason, evidence: x.ev, approverId: x.ap ? Number(x.ap) : undefined }),
+  });
+  if (!v) return;
+  bkSave(null);
+  const who = ap.aps.find(p => String(p.id) === v.ap);
+  await mDialog({ title: 'Request sent', text: 'Pending approval, awaiting ' + (who ? who.name : (b.assignedApprover || 'an approver')) + '.', ok: 'OK' });
+  if (typeof route === 'function') route();
 }
 async function openCell(code, field, label) {
   let d;

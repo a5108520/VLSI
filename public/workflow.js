@@ -88,13 +88,15 @@ async function pageRequests() {
   $('#banner').removeAttribute('style');
   const d = await api('/api/change-requests');
   const col = { Pending: '#f59e0b', Approved: '#059669', Rejected: '#e11d48', Cancelled: '#94a3b8' };
+  const bseen = new Set(), bcount = {}; d.requests.forEach(r => { if (r.batchId && r.canDecide) bcount[r.batchId] = (bcount[r.batchId] || 0) + 1; });
   $('#view').innerHTML = '<h2 class="pg">Change requests</h2><p class="lead">Edits after approval. Nothing changes until the approver accepts. Year ' + S.year + ' and earlier requests are listed.</p>' +
     '<div class="tabs">' + exportBar() + '</div>' +
     '<div class="tblw"><table><thead><tr><th>#</th><th>Year</th><th class="l">Engineer</th><th class="l">Field</th><th>Old &rarr; New</th><th class="l">Reason</th><th class="l">Requester</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>' +
-    (d.requests.length ? d.requests.map(r => '<tr><td>' + r.id + '</td><td>' + r.year + '</td><td class="l"><a href="#engineer/' + esc(r.code) + '">' + esc(r.engineer) + '</a></td><td class="l">' + esc(r.field) + '</td><td>' + esc(r.oldValue) + ' &rarr; ' + esc(r.newValue) + '</td>' +
+    (d.requests.length ? d.requests.map(r => '<tr><td>' + r.id + '</td><td>' + r.year + '</td><td class="l"><a href="#engineer/' + esc(r.code) + '">' + esc(r.engineer) + '</a></td><td class="l">' + esc(r.field) + (r.batchId ? ' <small class="nv">batch ' + r.batchId + '</small>' : '') + '</td><td>' + esc(r.oldValue) + ' &rarr; ' + esc(r.newValue) + '</td>' +
       '<td class="wrap">' + esc(r.reason) + (r.decisionComment ? '<br><i>Decision: ' + esc(r.decisionComment) + '</i>' : '') + '</td><td class="l">' + esc(r.requester) + '</td>' +
       '<td><span class="badge" style="background:' + (col[r.decision] || '#64748b') + '">' + esc(r.decision) + '</span></td><td>' + esc(r.createdAt) + '</td><td>' +
       (r.canDecide ? '<button class="btn" data-cr="approve" data-id="' + r.id + '">Approve</button> <button class="btn" data-cr="reject" data-id="' + r.id + '">Reject</button>' : '') +
+      (r.canDecide && r.batchId && bcount[r.batchId] > 1 && !bseen.has(r.batchId) && bseen.add(r.batchId) ? ' <button class="btn" data-cb="approve" data-id="' + r.batchId + '">Approve all ' + bcount[r.batchId] + '</button> <button class="btn" data-cb="reject" data-id="' + r.batchId + '">Reject all</button>' : '') +
       (r.canCancel ? '<button class="btn" data-cr="cancel" data-id="' + r.id + '">Cancel</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="10" class="none">No change requests yet.</td></tr>') + '</tbody></table></div>';
   document.querySelectorAll('[data-cr]').forEach(el => el.addEventListener('click', async () => {
     const a = el.dataset.cr, id = el.dataset.id; let comment = '';
@@ -105,6 +107,14 @@ async function pageRequests() {
   }));
 }
 
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-cb]'); if (!b) return;
+  const a = b.dataset.cb, id = b.dataset.id;
+  const v = await mDialog({ title: (a === 'approve' ? 'Approve' : 'Reject') + ' the whole batch', text: 'Every pending line of batch ' + id + ' is decided together.', ok: a === 'approve' ? 'Approve all' : 'Reject all', danger: a === 'reject', fields: [{ id: 'c', label: a === 'reject' ? 'Comment' : 'Comment for the requester (optional)', type: 'textarea', required: a === 'reject' }] });
+  if (!v) return;
+  try { await post('/api/change-requests/batch/' + id + '/' + a, { comment: v.c }); await pageRequests(); note('Batch ' + id + ': ' + a + ' done', true); }
+  catch (err) { note(err.message, false); }
+});
 async function pageAudit() {
   $('#banner').removeAttribute('style');
   const d = await api('/api/audit?limit=200');
