@@ -1,6 +1,6 @@
 'use strict';
 // Admin console UI (Admin role only). Uses globals from app.js and workflow.js: $, esc, S, M, api, post, note, loadMeta, exportBar.
-const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale']];
+const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
 
@@ -8,7 +8,7 @@ async function pageAdmin(tab) {
   tab = tab || 'overview';
   $('#view').oninput = null; $('#view').onchange = null;
   if (!M || !(M.me.roles || [M.me.role]).includes('Admin')) throw new Error('Admin only');
-  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale }[tab];
+  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail }[tab];
   if (!fn) { location.hash = '#admin/overview'; return; }
   $('#banner').removeAttribute('style');
   await fn();
@@ -186,6 +186,22 @@ async function adPeople() {
       } catch (e) { note(e.message, false); } }; });
   };
   draw();
+}
+
+async function adMail() {
+  const d = await api('/api/admin/mail');
+  const cnt = Object.keys(d.counts).map(k => esc(k) + ' ' + d.counts[k]).join(', ') || 'no mail yet';
+  const rows = d.recent.map(m => '<tr><td>' + m.id + '</td><td class="l">' + esc(m.to_email) + '</td><td class="l">' + esc(m.subject) + '</td><td>' + esc(m.status) + '</td><td>' + m.attempts + '</td><td class="l">' + esc(m.last_error || '') + '</td><td>' + esc(m.created_at || '') + '</td><td>' + esc(m.sent_at || '') + '</td></tr>').join('');
+  $('#view').innerHTML = '<h2 class="pg">E-mail</h2><p class="lead">Mode <b>' + esc(d.mode) + '</b> (set by SKILL_MAIL: off, dry-run or on). In dry-run every mail is written as a .eml file in ' + esc(d.dir) + ' and nothing is sent. From: ' + esc(d.from) + '. Link base: ' + esc(d.baseUrl || '-') + '. Send command: ' + esc(d.sendmail) + '.</p>' + adTabs('mail') +
+    '<div class="card"><h3>Outbox <span>' + cnt + '</span></h3><div class="tabs"><button class="btn" id="bScan">Scan now</button> <input type="text" id="mTo" placeholder="test address" style="width:220px"> <button class="btn" id="bTest">Send test mail</button></div></div>' +
+    '<div class="card"><h3>Opt-out <span>these people get no mail</span></h3><p class="lead">' + (d.optOut.length ? d.optOut.map(x => esc(x.name) + ' <button class="btn" data-in="' + esc(x.code) + '">Remove</button>').join(' &middot; ') : 'Nobody has opted out.') + '</p>' +
+    '<div class="tabs"><input type="text" id="mCode" placeholder="person code" style="width:140px"> <button class="btn" id="bOut">Opt out</button></div></div>' +
+    '<h3>Recent mails (' + d.recent.length + ')</h3><div class="tblw"><table><thead><tr><th>#</th><th class="l">To</th><th class="l">Subject</th><th>Status</th><th>Tries</th><th class="l">Last error</th><th>Created</th><th>Sent</th></tr></thead><tbody>' + (rows || '<tr><td colspan="8" class="nv">no mail yet</td></tr>') + '</tbody></table></div>';
+  const again = async msg => { await adMail(); if (msg) note(msg, true); };
+  $('#bScan').onclick = async () => { try { await post('/api/admin/mail/scan', {}); await again('Scan done'); } catch (e) { note(e.message, false); } };
+  $('#bTest').onclick = async () => { try { const r = await post('/api/admin/mail/test', { to: $('#mTo').value.trim() }); await again('Test mail queued (' + r.queued + ')'); } catch (e) { note(e.message, false); } };
+  $('#bOut').onclick = async () => { try { await post('/api/admin/mail/optout', { code: $('#mCode').value.trim(), optOut: true }); await again('Opted out'); } catch (e) { note(e.message, false); } };
+  document.querySelectorAll('[data-in]').forEach(b => { b.onclick = async () => { try { await post('/api/admin/mail/optout', { code: b.dataset.in, optOut: false }); await again('Opted in'); } catch (e) { note(e.message, false); } }; });
 }
 
 async function adTargets() {

@@ -58,7 +58,9 @@ URL options (useful for links and tests): `?as=<email>` or `?as=guest`, `?exp=RT
 | Reviewer | assigned engineers | fills the reviewer level and notes |
 | Approver (section manager) | own section | sets the final level, approves, decides change requests |
 | Department head | all sections, audit log | approves when reviewer and approver are the same person |
-| Admin | everything, Admin console, audit log | configures skills, cycles, people, targets, level scale; has no scoring rights |
+| Admin | everything, Admin console, audit log | configures skills, cycles, people, targets, level scale; has no scoring rights on its own (see below) |
+
+**A person can hold several roles** (for example Engineer + Approver + Admin, or Admin + Reviewer). Rights are the union of all roles. `employee.role` is the primary role (order Engineer, Approver, DeptHead, Reviewer, Admin) and `employee.extra_roles` holds the others, comma separated. A person has ONE section. Admin ALONE cannot be a reviewer, approver or backup; Admin together with another role can. An address in `SKILL_ADMIN_EMAILS` always gets Admin on top of its own roles.
 | Guest | home, section table and skill table only (no emails, no engineer data) | read only |
 
 ### 3.2 Assessment workflow
@@ -100,7 +102,7 @@ All confirmations and inputs are styled dialogs (no browser prompt boxes): Reque
 The browser checks `/api/version` every 5 seconds while the tab is visible. The version changes whenever `skill.db` changes, so it also catches updates made by other users and by another server process on the same `DATA_DIR`. Read-only pages re-render in place (scroll position, expanded rows and filters are kept; skipped while you type or a filter popup is open). Forms and Admin pages show a "Data was updated by someone else, Refresh" notice instead, so nothing you typed is lost. The bell refreshes at the same time. Your own actions do not trigger the notice.
 
 ### 3.8 Admin console (`#admin/...`)
-Overview; **Skills and sub-skills** (weights must total 100%, shares 100% per skill, changes apply from the next cycle, retiring keeps history); **Cycles and deadlines** (plan, open, close; opening creates drafts, prefills self levels from last year's finals, adds 1 year of experience, copies targets; closing makes the year read-only and cancels pending requests, after typing the year); **Roles and assignments** (reviewer, approver, backup; add user, deactivate / reactivate, deactivate placeholder people); **Targets** (per year, section and skill, default 3.5); **Level scale** (names, descriptors, colours). Every change is audited, and changes to a running cycle ask for confirmation.
+Overview; **Skills and sub-skills** (weights must total 100%, shares 100% per skill, changes apply from the next cycle, retiring keeps history); **Cycles and deadlines** (plan, open, close; opening creates drafts, prefills self levels from last year's finals, adds 1 year of experience, copies targets; closing makes the year read-only and cancels pending requests, after typing the year); **Roles and assignments** (reviewer, approver, backup; add user, deactivate / reactivate, deactivate placeholder people); **Targets** (per year, section and skill, default 3.5); **Level scale** (names, descriptors, colours); **E-mail** (mode, outbox, scan now, test mail, opt-out list). Every change is audited, and changes to a running cycle ask for confirmation.
 
 ### 3.9 Sign-in (email only, until SSO)
 The first screen asks for a company email, or "continue as guest". Only emails of `SKILL_EMAIL_DOMAINS` that are in the people list sign in; anything else is rejected with a message. Until real people are loaded, the emails in `SKILL_ADMIN_EMAILS` sign in as Admin.
@@ -129,11 +131,11 @@ Files are written about 2 seconds after any change and at start-up, and only fil
 - **Modes:** `SKILL_MAIL=off` (default), `dry-run` (each mail is written as a `.eml` file in `<DATA_DIR>/mail-dryrun/`, nothing is sent: read them first) and `on` (sends with the host's `sendmail`).
 - **Events:** the cycle opens; a review or an approval is waiting for you; a change request is waiting for you, or was approved or rejected; your record was approved; due in 7 days and overdue (to the person who owes the action AND the engineer's manager).
 - **No repeats:** every mail has a key (event + recipient) in the `mail_outbox` table, so the same mail is never sent twice, also after a restart. The first scan after switching to `on` marks existing events as skipped, so nobody gets old mail.
-- **Safety:** `@example.com` addresses are never mailed in real mode; inactive and opted-out people get nothing. Admin API: `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout` (no Admin page for it yet).
+- **Safety:** `@example.com` addresses are never mailed in real mode; inactive and opted-out people get nothing. Admin API: `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout` (Admin console > E-mail page: mode, recent mails with status and error, "Scan now", "Send test mail", opt-out).
 - **The host must be able to send.** `sendmail` only works when the host has a mail service. On `mlsl006` it does not (`Connection refused by [127.0.0.1]`, no sendmail or postfix process). Test with `echo test | mail -s test <address>` on the host that will run the dashboard. If it does not arrive, run the dashboard on a host where it does, or get an SMTP relay host and port from IT (a direct SMTP sender is not built yet). Keep `dry-run` until a test mail arrives.
 
 ### 3.13 Admin notes
-- **Roles & assignments:** name, role, section, experience, reviewer, approver and backup are all editable. A role, section or assignment change needs a reason and is audited. An approver or backup who is still assigned cannot move to a role that cannot approve, a reviewer, approver or backup who is still assigned cannot become Admin, there is one Approver per section, DeptHead and Admin get section "All", and nobody can change their own role. Closed years keep their stored snapshot.
+- **Roles & assignments:** name, role, section, experience, reviewer, approver and backup are all editable. A role, section or assignment change needs a reason and is audited. An approver or backup who is still assigned cannot move to a role that cannot approve, a reviewer, approver or backup who is still assigned cannot become Admin, there is one Approver per section, DeptHead and Admin get section "All", and nobody can change their own roles without confirming. Roles are tick boxes: a person may hold several (see 3.1). Taking a role away from someone who is still assigned needs confirmation, removes the assignments that no longer fit and is audited ("Changed role", "Cleared assignments"); one Approver per section also applies when Approver is an extra role; a section becomes "All" only when every role of the person is DeptHead or Admin. Closed years keep their stored snapshot.
 - **Skill code can be renamed (Admin).** In Skills & sub-skills the Code box is editable. A code is 2-8 letters, digits or `_` (stored in capitals); `AVG` is reserved, and a code another skill already uses is refused (to swap two codes, rename one to a temporary code first). The rename also updates the targets and the pending change requests (`final_level:<CODE>`, `ld_plan:<CODE>`, `ld_actual:<CODE>`) in the same save and is audited; results are linked to the skill, so they follow the new code. Names, weights, shares and the retired flag can be changed as well; changes apply from the next cycle.
 ### 3.14 Past years, entered by hand (Admin)
 Data from before the dashboard existed is entered cell by cell. Admin edits closed (past) years directly: no approval, but a reason is required and every edit is written to the audit log (action "Direct edit (closed year)").
@@ -159,7 +161,7 @@ The pages read the database through the API, so nothing has to be regenerated. N
 ### 4.2 Tables
 | Table | One row per | Key columns |
 |---|---|---|
-| `employee` | person | code, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active |
+| `employee` | person | code, name, email, section, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active |
 | `skill` | skill | code, name, weight (%), active_from, retired_from, sort_order |
 | `subskill` | sub-skill | skill_id, name, share (% inside the skill), active_from, retired |
 | `level_scale` | level 1-5 | name, descriptor, evidence, color |
@@ -211,7 +213,7 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
 
 ### 4.5 Added endpoints and tables
 - **Change requests:** `GET /api/cell-info?code=&field=` (details panel), `POST /api/change-requests/batch`, `POST /api/change-requests/batch/<id>/approve|reject`. `change_request` has `chosen_approver_id` (migration 5) and `batch_id` (migration 6).
-- **Admin:** `POST /api/admin/snapshot`, `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout`; `POST /api/admin/people/save` also takes `name`, `role`, `section`.
+- **Admin:** `POST /api/admin/snapshot`, `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout`; `POST /api/admin/people/save` and `people/add` take `roles` (array) or the old single `role`, plus `name`, `section`; `GET /api/meta` and `GET /api/admin/people` return `roles`.
 - **Home:** `/api/home` returns `department` (all-engineers row) and `trend` for the last 12 years, each with its own `target`.
 - **Past years (Admin):** `POST /api/admin/cycles/addpast|syncpast`, `POST /api/admin/direct-edit`; `cell-info` returns `directEdit` for Admin on a closed year.
 - **Tables (no migration):** `mail_outbox`, `mail_state`, `mail_optout`.
@@ -233,4 +235,4 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
 `node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify, empty, mail; plus the migration test) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
 
 ## 7. Not done yet
-Real SSO; CSV / HR import page (past years are entered cell by cell, see 3.14); Excel and PDF file export (Copy, CSV and Print work); sending e-mail from a host without a mail service (needs an SMTP relay, see 3.12); an Admin page for the mail outbox and a "write snapshot now" button; a mail when a record is sent back.
+Real SSO; CSV / HR import page (past years are entered cell by cell, see 3.14); Excel and PDF file export (Copy, CSV and Print work); sending e-mail from a host without a mail service (needs an SMTP relay, see 3.12); a "write snapshot now" button (dropped: snapshots are not needed); a mail when a record is sent back.
