@@ -94,7 +94,7 @@ const BOOT = 'boot.admin@renesas.com';
   // ---- a section manager who is also an Engineer reports to the department head
   r = await call('POST', '/api/admin/people/add', BOOT, { email: 'head.x@renesas.com', name: 'Head X', roles: ['DeptHead'] });
   check('a department head is added', r.s === 200, r);
-  r = await call('POST', '/api/admin/people/add', BOOT, { email: 'sm.x@renesas.com', name: 'Sm X', roles: ['Engineer', 'Approver'], section: 'Y', reviewerEmail: 'head.x@renesas.com' });
+  r = await call('POST', '/api/admin/people/add', BOOT, { email: 'sm.x@renesas.com', name: 'Sm X', roles: ['Engineer', 'Approver'], section: 'Y', reviewerEmail: 'mgr.x@renesas.com', approverEmail: 'head.x@renesas.com' });
   check('a section manager who is also an Engineer is added', r.s === 200, r);
   r = await call('POST', '/api/admin/snapshot', BOOT, {});
   check('snapshot written again', r.s === 200 && r.j.ok, r);
