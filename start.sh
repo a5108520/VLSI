@@ -23,8 +23,9 @@ if [ ! -f "$DB" ]; then
   fi
 fi
 export SKILL_DB="$DB"
-SHOWN="$HOST"
-if [ -n "$SKILL_BASE_URL" ]; then SHOWN=$(printf '%s' "$SKILL_BASE_URL" | sed -e 's#^[a-z]*://##' -e 's#/*$##'); PORT=""; fi
+# Display only: never change PORT/HOST here, the server reads them from the environment.
+SHOWN="$HOST"; SHOWPORT=":$PORT"
 if [ "$HOST" = "0.0.0.0" ]; then SHOWN=$(hostname -f 2>/dev/null | head -1); [ -z "$SHOWN" ] && SHOWN=$(hostname); fi
-echo "Starting Skill Dashboard on http://$SHOWN${PORT:+:$PORT}/ (db: $SKILL_DB). Stop with Ctrl+C."
+if [ -n "$SKILL_BASE_URL" ]; then SHOWN=$(printf '%s' "$SKILL_BASE_URL" | sed -e 's#^[a-z]*://##' -e 's#/*$##'); SHOWPORT=""; fi
+echo "Starting Skill Dashboard on http://${SHOWN}${SHOWPORT}/ (db: $SKILL_DB). Stop with Ctrl+C."
 exec node $FLAGS src/server.js
