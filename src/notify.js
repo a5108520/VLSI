@@ -14,6 +14,7 @@ function create(db, { HttpError }) {
   const ownerOf = (status, e) => (status === 'Draft' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
   function label(f) {
     if (f === 'exp_years') return 'experience';
+    const lm = /^ld_(plan|actual):(.+)$/.exec(f); if (lm) return 'L&D ' + lm[1] + ' / ' + lm[2];
     const m = /^final_sub:(\d+)$/.exec(f);
     if (m) { const b = one('SELECT b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(m[1])); return b ? b.code + ' / ' + b.name : f; }
     return f.replace('final_level:', '');
@@ -60,7 +61,7 @@ function create(db, { HttpError }) {
     for (const c of rows) {
       const emp = { id: c.employee_id, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
       const what = c.ename + ' ' + label(c.field) + ' ' + c.old_value + ' -> ' + c.new_value;
-      if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
+      if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp) && (c.chosen_approver_id == null || c.chosen_approver_id === me.id)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
       if (c.requester_id === me.id) {
         const d = c.decision;
         sent.push({ key: 'crs:' + c.id + ':' + d, kind: 'request', status: d, title: { Pending: 'Request pending', Approved: 'Request approved', Rejected: 'Request rejected', Cancelled: 'Request cancelled' }[d] || d,

@@ -217,6 +217,7 @@ const MIGRATIONS = [
       db.prepare('INSERT OR IGNORE INTO cycle_level(year,level,name,descriptor,evidence,color) SELECT ?, level, name, descriptor, evidence, color FROM level_scale').run(c.year);
     }
   } },
+  { v: 5, name: 'change_request.chosen_approver_id (the approver picked by the requester)', up: db => { if (!hasCol(db, 'change_request', 'chosen_approver_id')) db.exec('ALTER TABLE change_request ADD COLUMN chosen_approver_id INTEGER REFERENCES employee(id)'); } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {
