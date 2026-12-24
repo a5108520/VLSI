@@ -134,7 +134,18 @@ Files are written about 2 seconds after any change and at start-up, and only fil
 
 ### 3.13 Admin notes
 - **Roles & assignments:** name, role, section, experience, reviewer, approver and backup are all editable. A role, section or assignment change needs a reason and is audited. An approver or backup who is still assigned cannot move to a role that cannot approve, a reviewer, approver or backup who is still assigned cannot become Admin, there is one Approver per section, DeptHead and Admin get section "All", and nobody can change their own role. Closed years keep their stored snapshot.
-- **Skill code is fixed once saved.** In Skills & sub-skills the Code box is editable only for a new skill, until you press Save. The code is used as a key in targets, change requests (`final_level:SYN`) and links, so the server ignores a code change for an existing skill. If a saved code is wrong, retire that skill and add a new one with the right code (the old one stays in history). Names, weights, shares and the retired flag can be changed; changes apply from the next cycle.
+- **Skill code can be renamed (Admin).** In Skills & sub-skills the Code box is editable. A code is 2-8 letters, digits or `_` (stored in capitals); `AVG` is reserved, and a code another skill already uses is refused (to swap two codes, rename one to a temporary code first). The rename also updates the targets and the pending change requests (`final_level:<CODE>`, `ld_plan:<CODE>`, `ld_actual:<CODE>`) in the same save and is audited; results are linked to the skill, so they follow the new code. Names, weights, shares and the retired flag can be changed as well; changes apply from the next cycle.
+### 3.14 Past years, entered by hand (Admin)
+Data from before the dashboard existed is entered cell by cell. Admin edits closed (past) years directly: no approval, but a reason is required and every edit is written to the audit log (action "Direct edit (closed year)").
+1. **Skills & sub-skills:** set **Active from** to the first year the skill existed (for example 2023), for a new skill and for each of its sub-skills. You can lower it later, never raise it. Without this a past year has no skills.
+2. **Cycles & deadlines > + Add past year:** enter the year (earlier than the first running or planned cycle). It is created as Closed and freezes today's people, skill names and level names for that year.
+3. **Choose the year in the Year box**, open the Engineers list and click a cell: the panel shows **Edit directly (Admin)**. Enter the value and a reason (the reason is remembered for the next edit). Possible: sub-skill finals, L&D plan and actual, experience of that year. A skill level is calculated from its sub-skills (weighted mean, rounded half up); a skill without sub-skills can be set directly. Level 0 or blank clears a level.
+4. **Targets:** Admin can set the targets of a closed year.
+5. **People or skills added later:** the **Fill missing people / cells** button on a closed year adds them (also after lowering a skill's Active from).
+- A person's status in a past year is Draft until a first level is entered; it then becomes Approved so it counts in averages and charts, and goes back to Draft when the last level is cleared.
+- Past people who left must exist as inactive people; Admin can reach them in past years.
+- Only final levels are entered (no past self or reviewer levels). Experience of a past year starts as today's value until you edit it. Open years still go through the form or change requests.
+- Endpoints: `POST /api/admin/cycles/addpast`, `POST /api/admin/cycles/syncpast`, `POST /api/admin/direct-edit`. There is no CSV import (see section 7).
 ## 4. Data: where it lives and how it is structured
 
 ### 4.1 DATA_DIR layout
@@ -194,7 +205,7 @@ The built-in data is 48 fake `@example.com` people, 6 example skills and fake re
    6. Targets: set the department and section targets.
 5. **Housekeeping.** Delete old `mail-dryrun/*.eml` files. The `snapshot/` files are rewritten by themselves.
 
-There is no import page yet (CSV / HR import), so results of earlier years cannot be loaded: charts and history start empty until a cycle is approved. Already running with the placeholder people and want to keep the setup? Admin > Roles & assignments > "Deactivate placeholder people" deactivates every `@example.com` person without deleting history.
+Results of earlier years are entered by hand, see 3.14 (there is no CSV / HR import page); charts and history stay empty until you do that or a cycle is approved. Already running with the placeholder people and want to keep the setup? Admin > Roles & assignments > "Deactivate placeholder people" deactivates every `@example.com` person without deleting history.
 ### 4.4 API (JSON)
 Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/version`. Write (POST, JSON): `/api/form/<code>/save|submit|reject|approve`, `/api/change-requests` and `/<id>/approve|reject|cancel`, `/api/notifications/read`, `/api/admin/...`. All take `?year=` and `?as=<email>`.
 
@@ -202,6 +213,7 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
 - **Change requests:** `GET /api/cell-info?code=&field=` (details panel), `POST /api/change-requests/batch`, `POST /api/change-requests/batch/<id>/approve|reject`. `change_request` has `chosen_approver_id` (migration 5) and `batch_id` (migration 6).
 - **Admin:** `POST /api/admin/snapshot`, `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout`; `POST /api/admin/people/save` also takes `name`, `role`, `section`.
 - **Home:** `/api/home` returns `department` (all-engineers row) and `trend` for the last 12 years, each with its own `target`.
+- **Past years (Admin):** `POST /api/admin/cycles/addpast|syncpast`, `POST /api/admin/direct-edit`; `cell-info` returns `directEdit` for Admin on a closed year.
 - **Tables (no migration):** `mail_outbox`, `mail_state`, `mail_optout`.
 ## 5. Project files
     src/db.js          schema, migration, database path
@@ -221,4 +233,4 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
 `node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify, empty, mail; plus the migration test) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
 
 ## 7. Not done yet
-Real SSO; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); sending e-mail from a host without a mail service (needs an SMTP relay, see 3.12); an Admin page for the mail outbox and a "write snapshot now" button; a mail when a record is sent back; renaming a skill code.
+Real SSO; CSV / HR import page (past years are entered cell by cell, see 3.14); Excel and PDF file export (Copy, CSV and Print work); sending e-mail from a host without a mail service (needs an SMTP relay, see 3.12); an Admin page for the mail outbox and a "write snapshot now" button; a mail when a record is sent back.
