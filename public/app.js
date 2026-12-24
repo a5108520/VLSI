@@ -96,7 +96,7 @@ const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { co
 const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="print">PDF / Print</button>';
 function tableRows() {
   const t = $('#view .tblw table'); if (!t) return [];
-  return [...t.querySelectorAll('tr')].filter(tr => tr.style.display !== 'none').map(tr => [...tr.children].map(c => { let s = c.innerText.replace(/\s+/g, ' ').trim(); if (c.querySelector && c.querySelector('.fl')) s = s.replace(/\s*\u25BE$/, ''); return s; }));
+  return [...t.querySelectorAll('tr')].filter(tr => tr.style.display !== 'none' && !tr.classList.contains('fltrow')).map(tr => [...tr.children].map(c => { let s = c.innerText.replace(/\s+/g, ' ').trim(); if (c.querySelector && c.querySelector('.fl')) s = s.replace(/\s*\u25BE$/, ''); return s; }));
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-exp]');
@@ -223,8 +223,8 @@ const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.s
       '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
       row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
       '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more.</p>';
-    document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
-    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); }; $('#coAll').onclick = () => { S.exp.clear(); draw(); }; }
+    document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-sx="' + s + '"]'); }));
+    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); smoothDraw(draw, null, null, true); }; $('#coAll').onclick = () => { S.exp.clear(); smoothDraw(draw, [...document.querySelectorAll('.tblw tr.sub, .tblw tr.subrow')]); }; }
   };
   draw();
 }
@@ -241,8 +241,9 @@ document.addEventListener('click', e => {
     const w0 = x.closest('.tblw'), th0 = x.closest('th');
     const off = w0 && th0 ? th0.getBoundingClientRect().left - w0.getBoundingClientRect().left : null;
     const st = [window.scrollX, window.scrollY, w0 ? w0.scrollTop : 0, w0 ? w0.scrollLeft : 0], opening = !S.colExp.has(c);
+    const outMs = opening || !w0 ? 0 : colOut(w0, c);
     S.colExp.has(c) ? S.colExp.delete(c) : S.colExp.add(c);
-    Promise.resolve(route()).then(() => {
+    new Promise(rs => setTimeout(rs, outMs)).then(() => route()).then(() => {
       const w = document.querySelector('.tblw'); if (!w) return;
       w.scrollTop = st[2]; w.scrollLeft = st[3];
       const th = w.querySelector('th[data-esort="' + c + '"]');
@@ -255,6 +256,37 @@ document.addEventListener('click', e => {
   const h = e.target.closest('[data-hsub]');
   if (h) { e.stopPropagation(); S.homeSubs = !S.homeSubs; const sy = [window.scrollX, window.scrollY]; Promise.resolve(route()).then(() => window.scrollTo(sy[0], sy[1])); }
 }, true);
+// ---- smooth expand / collapse: fade rows and columns out before the rebuild, in after it, and keep the scroll positions ----
+function sectionRows(tr) {
+  const out = []; let n = tr.nextElementSibling;
+  while (n && !/\b(sec|tot)\b/.test(n.className) && !n.hasAttribute('data-sx') && !n.hasAttribute('data-tog')) { out.push(n); n = n.nextElementSibling; }
+  return out;
+}
+function smoothDraw(draw, out, sel, animAll) {
+  const run = () => {
+    const w0 = document.querySelector('.tblw'), st = w0 ? [w0.scrollTop, w0.scrollLeft] : [0, 0], pg = [window.scrollX, window.scrollY];
+    draw();
+    const w1 = document.querySelector('.tblw');
+    if (w1) {
+      w1.scrollTop = st[0]; w1.scrollLeft = st[1];
+      let rows = [];
+      if (sel) { const h = w1.querySelector(sel); if (h) rows = sectionRows(h); }
+      else if (animAll) rows = [...w1.querySelectorAll('tr.sub, tr.subrow')];
+      rows.forEach(r => r.classList.add('rowin'));
+      setTimeout(() => rows.forEach(r => r.classList.remove('rowin')), 450);
+    }
+    window.scrollTo(pg[0], pg[1]);
+  };
+  if (out && out.length) { out.forEach(r => r.classList.add('rowout')); setTimeout(run, 170); } else run();
+}
+function colOut(w, c) {
+  const t = w.querySelector('table'); if (!t || !t.tHead) return 0;
+  const hr = t.tHead.rows[0], idx = [];
+  [...hr.cells].forEach((th, i) => { if (th.classList.contains('subh') && (th.title || '').startsWith(c + ' > ')) idx.push(i); });
+  if (!idx.length) return 0;
+  [...t.rows].forEach(r => { if (r.cells.length === hr.cells.length) idx.forEach(i => r.cells[i].classList.add('colout')); });
+  return 170;
+}
 function colList(codes, sm) {
   const cols = [];
   codes.forEach(c => { cols.push({ k: c, label: c, code: c }); if (S.colExp.has(c)) (sm[c] || []).forEach(b => cols.push({ k: 's:' + b.id, label: b.name, sub: true, id: b.id, code: c })); });
@@ -348,9 +380,9 @@ async function pageEngineers(mode, focus) {
     bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
     if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
-    document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
+    document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-tog="' + s + '"]'); }));
     document.querySelectorAll('th[data-esort]').forEach(el => el.addEventListener('click', ev => { if (ev.target.closest('.cx') || ev.target.closest('.fl')) return; const k = el.dataset.esort; S.esort = { k, dir: S.esort.k === k ? -S.esort.dir : 1 }; draw(); }));
-    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); draw(); }; $('#coAll').onclick = () => { S.exp.clear(); draw(); }; }
+    if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); smoothDraw(draw, null, null, true); }; $('#coAll').onclick = () => { S.exp.clear(); smoothDraw(draw, [...document.querySelectorAll('.tblw tr.sub, .tblw tr.subrow')]); }; }
   };
   draw();
 }

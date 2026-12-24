@@ -17,7 +17,7 @@
   const cellText = td => norm(tx(td)).replace(/^[\u25B8\u25BE]\s*/, '');
   const keyOf = th => cellText(th).replace(/\s*[\u25B8\u25BE\u2191\u2193]+$/, '');
   const obs = new MutationObserver(() => apply());
-  function table() { const t = view.querySelector('.tblw table'); return t && t.tHead && t.tHead.rows.length === 1 && t.tBodies.length ? t : null; }
+  function table() { const t = view.querySelector('.tblw table'); return t && t.tHead && [...t.tHead.rows].filter(r => !r.classList.contains('fltrow')).length === 1 && t.tBodies.length ? t : null; }
   function dataRows(t) {
     const n = t.tHead.rows[0].cells.length;
     return [...t.tBodies[0].rows].filter(r => !/\btot\b/.test(r.className) && !r.hasAttribute('data-tog') && r.cells.length === n && ![...r.cells].some(c => c.colSpan > 1));
@@ -39,13 +39,23 @@
       if (pending) { CF = pending; pending = null; }
       const ths = [...t.tHead.rows[0].cells], cols = {};
       ths.forEach((th, i) => { const k = keyOf(th); if (k && !(k in cols)) cols[k] = i; });
+      ths.forEach(th => { th.querySelectorAll('.fl').forEach(x => x.remove()); });
+      [...t.tHead.rows].filter(r => r.classList.contains('fltrow')).forEach(r => r.remove());
+      const fr = t.tHead.insertRow(-1); fr.className = 'fltrow';   // second header row: one "All v" box per column
       ths.forEach(th => {
-        th.querySelectorAll('.fl').forEach(x => x.remove());
-        const k = keyOf(th); if (!k) return;
-        const s = document.createElement('span'); s.className = 'fl' + (CF[k] ? ' on' : ''); s.textContent = '\u25BE'; s.title = 'Filter this column (select several values)';
-        s.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); openFilter(k, s, t, cols); });
-        th.appendChild(s);
+        const k = keyOf(th), c = document.createElement('th');
+        if (th.classList.contains('subh')) c.className = 'subh';
+        if (k) {
+          const on = !!CF[k], s = document.createElement('span');
+          s.className = 'fsel' + (on ? ' on' : '');
+          s.textContent = on ? (CF[k].length === 1 ? (CF[k][0] === '' ? '(Blanks)' : CF[k][0]) : CF[k].length + ' selected') : 'All';
+          s.title = 'Filter this column (select several values)';
+          s.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); openFilter(k, s, t, cols); });
+          c.appendChild(s);
+        }
+        fr.appendChild(c);
       });
+      t.style.setProperty('--hh', t.tHead.rows[0].offsetHeight + 'px');   // the filter row sticks right under the header row
       const rows = dataRows(t); let shown = 0;
       rows.forEach(r => { const ok = passes(r, null, cols); r.style.display = ok ? '' : 'none'; if (ok) shown++; const nx = r.nextElementSibling; if (nx && nx.classList.contains('subrow')) nx.style.display = ok ? '' : 'none'; });
       if (Object.keys(CF).length) {
@@ -91,7 +101,7 @@
     el.style.left = Math.max(8, Math.min(window.innerWidth - 260, rc.left)) + 'px';
     q.focus();
   }
-  document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !(e.target.closest && e.target.closest('.fl'))) closePop(); });
+  document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !(e.target.closest && e.target.closest('.fl, .fsel'))) closePop(); });
   document.addEventListener('click', e => { if (e.target.id === 'cfClear') { CF = {}; apply(); } });
   obs.observe(view, { childList: true });
 })();
