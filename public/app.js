@@ -363,14 +363,21 @@ function drDetailBody(d) {
     '<div class="tblw dr-t2"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Rev.</th><th>Final</th><th>Gap</th><th>Target</th><th>Final ' + d.years[0] + '-' + d.years[d.years.length - 1] + '</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() +
     '<h3 class="dr-h3">Learning &amp; development</h3>' + ld;
 }
+S.hYear = 'all';
 function drHistLd(h) {
+  const ys = h.years.map(String), sel = ys.includes(String(S.hYear)) ? String(S.hYear) : 'all';
+  const pick = sel === 'all' ? h.years.map((y, i) => i).reverse() : [ys.indexOf(sel)];
   const rows = h.skills.map(s => {
-    const items = (s.ld || []).map((x, i) => (x && (x.plan || x.actual)) ? '<div class="hist-ld"><span class="yc">' + esc(h.years[i]) + '</span><div><span>Plan</span> ' + esc(x.plan || '-') + '</div><div><span>Actual</span> ' + esc(x.actual || '-') + '</div></div>' : '').reverse().join('');
+    const items = pick.map(i => {
+      const x = (s.ld || [])[i];
+      if (sel === 'all' && !(x && (x.plan || x.actual))) return '';
+      return '<div class="hist-ld"><span class="yc">' + esc(h.years[i]) + '</span><div><span>Plan</span> ' + esc((x && x.plan) || '-') + '</div><div><span>Actual</span> ' + esc((x && x.actual) || '-') + '</div></div>';
+    }).join('');
     return items ? '<div class="dr-ld"><b>' + esc(s.name) + '</b>' + items + '</div>' : '';
   }).join('');
-  return '<h3 class="dr-h3">Learning &amp; development by year</h3>' + (rows || '<p class="lead">No L&amp;D recorded for these years.</p>');
-}
-function drHistBody(h) {
+  const opts = '<option value="all"' + (sel === 'all' ? ' selected' : '') + '>All years</option>' + h.years.slice().reverse().map(y => '<option value="' + y + '"' + (String(y) === sel ? ' selected' : '') + '>' + y + '</option>').join('');
+  return '<h3 class="dr-h3">Learning &amp; development <select class="hyear" data-hyear="1" title="Show the L&amp;D of one year, or of all years">' + opts + '</select></h3>' + (rows || '<p class="lead">No L&amp;D recorded for ' + (sel === 'all' ? 'these years' : sel) + '.</p>');
+}function drHistBody(h) {
   let body = '';
   h.skills.forEach(s => {
     const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
@@ -410,6 +417,13 @@ document.addEventListener('click', e => {
   const x = t.closest('[data-dx]');
   if (x) { const c = x.dataset.dx; S.dExp.has(c) ? S.dExp.delete(c) : S.dExp.add(c); if (drData) $('#drawer').innerHTML = drawerHtml(); return; }
   const rw = t.closest('[data-eng]'); if (rw) openDrawer(rw.dataset.eng);
+});
+document.addEventListener('change', e => {
+  const s = e.target && e.target.closest && e.target.closest('[data-hyear]'); if (!s || !drData) return;
+  S.hYear = s.value;
+  const el = $('#drawer'), b0 = el.querySelector('.dr-b'), st = [el.scrollTop, b0 ? b0.scrollTop : 0];
+  el.innerHTML = drawerHtml();
+  const b1 = el.querySelector('.dr-b'); el.scrollTop = st[0]; if (b1) b1.scrollTop = st[1];
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drCode && !document.querySelector('.fpop')) closeDrawer(); });
 window.addEventListener('hashchange', () => { if (!/^#(engineer|history)\//.test(location.hash)) closeDrawer(); });

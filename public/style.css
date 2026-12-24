@@ -436,3 +436,6 @@ main#view:has(> .kpis) > .hg { grid-auto-rows:auto; }
 .prg .pb > i { position:absolute; left:0; top:0; height:100%; display:block; border-radius:999px; }
 .prg .pb .pctn { position:absolute; left:0; right:0; top:0; min-width:0; text-align:center; font-size:.72rem; font-weight:700; line-height:20px; color:#0f172a; text-shadow:0 0 3px rgba(255,255,255,.9); }
 td.ce { position:relative; } td.ce:hover::after { content:'\270E'; position:absolute; top:0; right:3px; font-size:.62rem; color:#2563eb; }
+
+/* ---- history year select ---- */
+.dr-h3 .hyear { margin-left:10px; padding:3px 10px; border-radius:999px; border:0; background:var(--th-card,#f6f8fd); box-shadow:var(--th-sh,none); font:inherit; font-size:.8rem; font-weight:600; color:#4a5878; cursor:pointer; }
