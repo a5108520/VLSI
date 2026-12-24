@@ -7,7 +7,8 @@
 ## If skill.db does not exist yet, start.sh creates it with PLACEHOLDER example data (Admin replaces it later).
 set DATA_DIR = "/design03/rcarsoc_common_vf/VMS/RCARX5Hv2/FE/Synthesis_Dashboard/REPORTS/SKILL_DASHBOARD"
 
-## Port (the Redmine dashboard uses 8765). Change it if the port is busy or blocked.
+## Port (the Redmine dashboard uses 8765). Keep a fixed number so the link and the links in e-mails stay the same.
+## Set PORT = auto to take the first free port from 8766 up (the printed link and SKILL_BASE_URL then use that port).
 set PORT = 8766
 
 setenv SKILL_DATA_DIR "$DATA_DIR"
@@ -28,6 +29,19 @@ endif
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 
 setenv HOST 0.0.0.0
+
+## Check the port before starting: if it is taken, say who holds it and stop (instead of failing quietly). PORT = auto picks a free one.
+set HERE = "`dirname $0`"
+set PORT_OUT = "`node $HERE/src/portcheck.js $PORT $HOST`"
+if ("$PORT_OUT" =~ ERR*) then
+  echo ""
+  echo "Cannot start: $PORT_OUT"
+  echo "Who is listening on port $PORT (if the host lets you see it):"
+  netstat -tlnp |& grep ":$PORT "
+  echo "Stop that process, or set PORT in this script to another number (or auto), then start again."
+  exit 1
+endif
+if ("$PORT_OUT" =~ [0-9]*) set PORT = "$PORT_OUT"
 setenv PORT "$PORT"
 
 ## Host name shown in the link: the full name (hostname -f, e.g. mlsl006.eda.renesas.com) when it resolves, else the short hostname.
