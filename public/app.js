@@ -2,13 +2,17 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
 const STAT = { Draft: 'Draft', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
 const SCOL = { Draft: '#94a3b8', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
 const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+const QF = { selfDone: e => e.status !== 'Draft', reviewDone: e => ORDER.indexOf(e.status) >= 2, approved: e => e.status === 'Approved', overdue: e => !!e.overdue, dueSoon: e => !!e.dueSoon };
+const QL = { selfDone: 'Self-evaluation submitted', reviewDone: 'Review done', approved: 'Approved (final level set)', overdue: 'Overdue: past the deadline of their current stage', dueSoon: 'Due in the next 7 days' };
+const DUEWHAT = { Draft: 'self-evaluation', SelfEvaluated: 'review', Reviewed: 'final judgement', FinalJudged: 'approval' };
+const dueNote = e => ((e.overdue || e.dueSoon) && e.due ? '<div class="duen ' + (e.overdue ? 'od' : 'ds') + '">' + (e.overdue ? 'overdue since ' : 'due ') + esc(e.due) + ' (' + (DUEWHAT[e.status] || '') + ')</div>' : '');
 
 const fmt = v => (v == null ? '-' : (Math.round(v * 10) / 10).toFixed(1));
 const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(v))));
@@ -29,9 +33,9 @@ async function api(p) {
 
 // ---------- tooltip ----------
 document.addEventListener('mousemove', e => {
-  const t = $('#tip'), el = e.target.closest && e.target.closest('[data-tip]');
+  const t = $('#tip'), el = e.target.closest && e.target.closest('[data-tip],[data-go]');
   if (!el) { t.style.display = 'none'; return; }
-  const parts = el.getAttribute('data-tip').split('|');
+  const parts = (el.getAttribute('data-tip') || 'Click to open').split('|');
   t.innerHTML = '<b>' + esc(parts[0]) + '</b>' + parts.slice(1).map(esc).join('<br>');
   t.style.display = 'block';
   t.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px';
@@ -106,7 +110,10 @@ document.addEventListener('click', async e => {
     a.download = 'skill_' + S.year + '.csv'; a.click(); return;
   }
   const g = e.target.closest('[data-go]');
-  if (g && !e.target.closest('[data-tog]')) location.hash = g.dataset.go;
+  if (g && !e.target.closest('[data-tog]')) {
+    if (g.dataset.q) S.flt = { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: g.dataset.q }; else S.flt.q = '';
+    const same = location.hash === g.dataset.go; location.hash = g.dataset.go; if (same) route();
+  }
 });
 
 // ---------- pages ----------
@@ -136,7 +143,7 @@ function heroTrend(h) {
 async function pageHome() {
   const h = await api('/api/home'), k = h.kpi, v = $('#view');
   const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
-  const kp = (l, big, sub, cls) => '<div class="kpi ' + (cls || '') + '"><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
+  const kp = (l, big, sub, cls, go, q, tip) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
   const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
   const parts = ORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
@@ -144,19 +151,20 @@ async function pageHome() {
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
   const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
-  const row = (s, inner, label) => '<div class="srow w" data-go="#heatmap/' + esc(s.section) + '" style="cursor:pointer"><span>Section ' + esc(s.section) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' : 'Section ' + esc(s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  const secs = h.department ? h.sections.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : h.sections;
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
-    sec = h.sections.map(s => row(s, stk(ORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
+    sec = secs.map(s => row(s, stk(ORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
     leg = statusLegend();
   } else if (S.homeView === 'level') {
     cap = 'Approved engineers by final level &middot; label = avg / target';
-    sec = h.sections.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Section ' + s.section + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
+    sec = secs.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Section ' + s.section + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
     leg = levelLegend();
   } else {
     cap = 'Avg final level stacked by skill &middot; label = avg / target (red line = target; hover it for details)';
-    sec = h.sections.map(s => row(s, stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc('Section ' + s.section + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target), fmt(s.avg) + ' / ' + s.target)).join('');
+    sec = secs.map(s => row(s, stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc('Section ' + s.section + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target), fmt(s.avg) + ' / ' + s.target)).join('');
     leg = '<div class="legend">' + h.skills.map(sk => '<span><i style="background:' + col(sk.code) + '"></i>' + esc(sk.code) + '</span>').join('') + '</div>';
   }
   const view = (id, l) => '<button class="' + (S.homeView === id ? 'on' : '') + '" data-hview="' + id + '">' + l + '</button>';
@@ -164,18 +172,18 @@ async function pageHome() {
     (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('');
   const t0 = h.trend.length ? h.trend[0].year : h.year;
   v.innerHTML =
-    '<h2 class="pg">Dashboard home - skill health at a glance</h2><p class="lead">Updated: ' + esc(new Date(M.now).toLocaleString()) + ' &middot; cycle ' + h.year + ' &middot; final levels count only for approved engineers &middot; placeholder example data.</p>' +
+    '' +
     '<div class="kpis">' +
-    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections') +
-    kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok') +
-    kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted') +
-    kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed') +
-    kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok') +
-    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok') + '</div>' +
+    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections', '', '#sections/section', '', 'Click to open the section table') +
+    kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok', '#sections/skill', '', 'Click to see the averages by skill') +
+    kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted', '', '#sections/flat', 'selfDone', 'Click to list the ' + k.selfDone + ' engineers who submitted') +
+    kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed', '', '#sections/flat', 'reviewDone', 'Click to list the ' + k.reviewDone + ' engineers whose review is done') +
+    kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok', '#sections/flat', 'approved', 'Click to list the ' + k.approved + ' approved engineers') +
+    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed') + '</div>' +
     '<div class="hg">' +
     '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
-    heroTrend(h) + '<div class="chips2"><span>' + k.approved + ' approved</span><span class="warn">' + k.dueSoon + ' due in 7 days</span><span class="bad">' + k.overdue + ' overdue</span></div></div>' +
+    heroTrend(h) + '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 7 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div></div>' +
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
@@ -284,7 +292,7 @@ async function pageEngineers(mode, focus) {
   if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
   const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
   const pass = e => (f.section === 'All' || e.section === f.section) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
-    (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
+    (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
   const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? ORDER.indexOf(e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
   const sorter = (k, dir) => (a, b) => { const x = val(a, k), y = val(b, k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : String(x).localeCompare(String(y)) * 0) * dir; };
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
@@ -294,7 +302,7 @@ async function pageEngineers(mode, focus) {
   const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
   const bcell = (v, c, e) => (v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>' :
     '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (e && c.sub ? ' ce' : '') + '"' + (e && c.sub ? ceAttr(e.code, 'final_sub:' + c.id, e.name + ' / ' + c.code + ' / ' + c.label, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' +
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + dueNote(e) + '</td>' +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
@@ -315,13 +323,14 @@ async function pageEngineers(mode, focus) {
     body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(d.sections.flatMap(s => s.engineers)) + '</td><td class="l chipcell">' + chips('__all') + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
-      tabs(flat ? 'flat' : 'section') +
+      tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
       '<div class="flt"><label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
       '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
       '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') + '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
       '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
     const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
     bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
+    if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog; S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); draw(); }));
     document.querySelectorAll('th[data-esort]').forEach(el => el.addEventListener('click', ev => { if (ev.target.closest('.cx') || ev.target.closest('.fl')) return; const k = el.dataset.esort; S.esort = { k, dir: S.esort.k === k ? -S.esort.dir : 1 }; draw(); }));

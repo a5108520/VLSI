@@ -366,3 +366,25 @@ em.ldv.ce:hover { border-bottom:1px dotted #2563eb; }
 /* ---- section row chips ---- */
 .tblw td.chipcell { white-space:normal; min-width:250px; line-height:1.9; }
 .tblw td.chipcell .chipn { margin:0 4px 0 0; }
+
+/* ---- header badge width ---- */
+.top .tbadge { max-width:380px; }
+
+/* ---- department row ---- */
+.srow.dept { border-top:2px solid #cbd5e1; margin-top:6px; padding-top:8px; font-weight:800; }
+
+/* ---- clickable cues ---- */
+[data-go] { cursor:pointer; }
+.kpi.clk:hover { border-color:#2563eb; box-shadow:0 6px 16px rgba(37,99,235,.2); }
+.kpi.clk small::after { content:' \203A'; color:#2563eb; font-weight:800; }
+.chips2 .clk { cursor:pointer; } .chips2 .clk:hover { outline:2px solid #2563eb; outline-offset:1px; }
+.hero .chips2 .clk:hover { outline-color:#fff; }
+.srow[data-go]:hover, .brow[data-go]:hover { background:#eff6ff; border-radius:8px; }
+.qchip { margin:6px 0 10px; padding:7px 12px; border-radius:10px; background:#dbeafe; color:#1e3a8a; font-size:.86rem; display:inline-block; }
+.duen { font-size:.7rem; margin-top:2px; white-space:nowrap; } .duen.od { color:#b91c1c; font-weight:700; } .duen.ds { color:#b45309; font-weight:700; }
+
+/* ---- home fills the screen ---- */
+main#view:has(> .kpis) { display:flex; flex-direction:column; min-height:calc(100vh - 140px); padding-bottom:12px; }
+main#view:has(> .kpis) > .hg { flex:1 1 auto; grid-auto-rows:1fr; margin-bottom:0; }
+main#view:has(> .kpis) .bchart { max-height:300px; }
+footer { padding-bottom:12px; }

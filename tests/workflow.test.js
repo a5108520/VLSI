@@ -145,5 +145,12 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('home trend carries a target for every year', r.s === 200 && r.j.trend.length > 1 && r.j.trend.every(t => typeof t.target === 'number'), r.j && r.j.trend);
   r = await call('GET', '/api/engineers', HEAD);
   check('engineer rows name the skill their L&D belongs to', r.s === 200 && JSON.stringify(r.j).includes('"ldSkill":"'), r.s);
+  r = await call('GET', '/api/home', HEAD);
+  check('home has a department row that covers every engineer', r.s === 200 && r.j.department && r.j.department.total === r.j.kpi.engineers && r.j.department.levels.length === 5 && 'avg' in r.j.department, r.j && r.j.department);
+  r = await call('GET', '/api/heatmap', HEAD);
+  const rowsH = r.j.sections.flatMap(s => s.engineers);
+  check('engineer rows carry dueSoon, and every overdue row its deadline', rowsH.length > 0 && rowsH.every(e => 'dueSoon' in e) && rowsH.some(e => e.overdue) && rowsH.filter(e => e.overdue).every(e => /^\d{4}-\d\d-\d\d/.test(e.due || '')), rowsH.filter(e => e.overdue).slice(0, 2));
+  r = await call('GET', '/api/home', HEAD);
+  check('overdue KPI equals the number of overdue rows', r.j.kpi.overdue === rowsH.filter(e => e.overdue).length, [r.j.kpi.overdue, rowsH.filter(e => e.overdue).length]);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

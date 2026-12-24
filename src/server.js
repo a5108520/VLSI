@@ -10,7 +10,7 @@ const db = open();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUB = path.join(__dirname, '..', 'public');
-const NOW = process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date();
+const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());   // live clock (SKILL_NOW pins it for tests)
 const DUE_SOON_DAYS = 7;
 
 const all = (sql, ...p) => db.prepare(sql).all(...p);
@@ -30,13 +30,18 @@ const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', 
 const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(d => d.toLowerCase().replace(/^@/, ''));
 // First-admin bootstrap: emails listed in SKILL_ADMIN_EMAILS (space/comma separated) sign in as Admin even when they are not in the employee list yet.
 const ADMINS = (process.env.SKILL_ADMIN_EMAILS || '').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase());
+// "bao.phan.uj@renesas.com" -> "Bao Phan" (first two parts of the address before the @)
+function displayName(email) {
+  const parts = String(email).split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2);
+  return parts.map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ') || String(email);
+}
 function getMe(url) {
   const email = (url.searchParams.get('as') || '').trim().toLowerCase();
   if (!email || email === 'guest') return GUEST;
   if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
   const row = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email);
   if (row) return row;
-  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: email.split('@')[0], email, role: 'Admin', section: 'All' };
+  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', section: 'All' };
   return { reject: email + ' is not in the department list; use your company email, or continue as guest' };
 }
 function visible(me, e) {
@@ -62,7 +67,7 @@ function dueInfo(cy, status) {
   const d = stageDue(cy, status);
   if (!d || !cy || cy.state !== 'Open') return { overdue: false, dueSoon: false };
   const t = new Date(d + 'T23:59:59');
-  const days = (t - NOW) / 86400000;
+  const NOW = nowD(), days = (t - NOW) / 86400000;
   return { overdue: t < NOW, dueSoon: days >= 0 && days <= DUE_SOON_DAYS };
 }
 // Final levels exist officially only for Approved engineers.
@@ -136,7 +141,7 @@ function meta(me, year) {
     scale: scaleOf(year),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
-    now: NOW.toISOString(),
+    now: nowD().toISOString(),
   };
 }
 
@@ -153,7 +158,7 @@ function approvedTrend(rows, year) {
   const ds = ap.map(r => (/^\d{4}-\d{2}-\d{2}/.test(r.updated_at || '') ? String(r.updated_at).slice(0, 10) : null));
   const dated = ds.filter(Boolean).sort();
   const DAY = 86400000, day = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)), iso = t => new Date(t).toISOString().slice(0, 10);
-  const nowS = iso(Date.UTC(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()));
+  const NOW = nowD(), nowS = iso(Date.UTC(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()));
   const endT = day(cy && cy.state === 'Open' ? nowS : (dated.length ? dated[dated.length - 1] : nowS));
   const cnt = t => ds.filter(d => d === null || Math.min(day(d), endT) <= t).length;
   let start = Math.max(dated.length ? Math.min(day(dated[0]), endT) : endT, endT - 29 * DAY);
@@ -198,6 +203,9 @@ function home(year, me) {
       skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
+  const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: targetOf(year, 'Department', 'AVG'),
+    skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(approved.map(r => r.finals[k.code]).filter(x => x != null)))])),
+    levels: [1, 2, 3, 4, 5].map(l => approved.filter(r => Math.round(r.avg) === l).length) };
   return {
     year,
     kpi: {
@@ -209,7 +217,7 @@ function home(year, me) {
       overdue: rows.filter(r => r.overdue).length,
       dueSoon: rows.filter(r => r.dueSoon).length,
     },
-    statusCounts: statusCounts(rows), trend, skills, sections, ...approvedTrend(rows, year),
+    statusCounts: statusCounts(rows), trend, skills, sections, department, ...approvedTrend(rows, year),
     levelDist: [1, 2, 3, 4, 5].map(l => ({ level: l, engineers: approved.filter(r => Math.round(r.avg) === l).length })),
   };
 }
@@ -283,7 +291,7 @@ function engineerRow(year, r, codes) {
   }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, manager: r.manager_email, exp: r.exp_years,
-    status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue,
+    status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status) : null,
     ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null, ldSkill: best ? best.c : null,
   };
 }
