@@ -32,6 +32,9 @@ async function pageForm(code) {
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
   let body = '';
+  const ldCells = k => (f.canEdit
+    ? '<td class="wrap"><textarea class="ta" data-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td><td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
+    : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td><td class="wrap">' + esc(k.ldActual || '-') + '</td>');
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
     const lc = col => {
@@ -40,10 +43,10 @@ async function pageForm(code) {
       return '<td>' + sel('data-k="' + esc(k.code) + '"', k[col]) + '</td>';
     };
     body += '<tr class="' + (has ? 'sec' : '') + '"><td class="l">' + esc(k.name) + (has ? ' <small class="nv">calculated from sub-skills</small>' : '') + (k.override ? ' <span class="badge" style="background:#f59e0b">override</span>' : '') + '</td>' +
-      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
+      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
       const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -55,7 +58,7 @@ async function pageForm(code) {
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
     (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend();
 
   const collect = () => {
@@ -64,6 +67,8 @@ async function pageForm(code) {
     document.querySelectorAll('#view select[data-k]:not([data-sub])').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-ov]').forEach(s => { const c = s.dataset.ov; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view textarea[data-n]').forEach(t => { const c = t.dataset.n; o[c] = o[c] || {}; o[c].note = t.value; });
+    document.querySelectorAll('#view textarea[data-ldp]').forEach(t => { const c = t.dataset.ldp; o[c] = o[c] || {}; o[c].ldPlan = t.value; });
+    document.querySelectorAll('#view textarea[data-lda]').forEach(t => { const c = t.dataset.lda; o[c] = o[c] || {}; o[c].ldActual = t.value; });
     return o;
   };
   const act = async (path, body2, msg) => {
@@ -97,7 +102,7 @@ async function pageRequests() {
       '<td><span class="badge" style="background:' + (col[r.decision] || '#64748b') + '">' + esc(r.decision) + '</span></td><td>' + esc(r.createdAt) + '</td><td>' +
       (r.canDecide ? '<button class="btn" data-cr="approve" data-id="' + r.id + '">Approve</button> <button class="btn" data-cr="reject" data-id="' + r.id + '">Reject</button>' : '') +
       (r.canDecide && r.batchId && bcount[r.batchId] > 1 && !bseen.has(r.batchId) && bseen.add(r.batchId) ? ' <button class="btn" data-cb="approve" data-id="' + r.batchId + '">Approve all ' + bcount[r.batchId] + '</button> <button class="btn" data-cb="reject" data-id="' + r.batchId + '">Reject all</button>' : '') +
-      (r.canCancel ? '<button class="btn" data-cr="cancel" data-id="' + r.id + '">Cancel</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="10" class="none">No change requests yet.</td></tr>') + '</tbody></table></div>';
+      (r.canCancel ? '<button class="btn" data-cr="cancel" data-id="' + r.id + '">Cancel</button>' : '') + (r.canRevise ? ' <button class="btn pri" data-rv="' + r.id + '" title="Put the rejected change back in your basket, edit it and send it again">Revise and resend</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="10" class="none">No change requests yet.</td></tr>') + '</tbody></table></div>';
   document.querySelectorAll('[data-cr]').forEach(el => el.addEventListener('click', async () => {
     const a = el.dataset.cr, id = el.dataset.id; let comment = '';
     if (a === 'reject') { const v = await mDialog({ title: 'Reject request ' + id, ok: 'Reject', danger: true, fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }] }); if (!v) return; comment = v.c; }
@@ -115,6 +120,7 @@ document.addEventListener('click', async e => {
   try { await post('/api/change-requests/batch/' + id + '/' + a, { comment: v.c }); await pageRequests(); note('Batch ' + id + ': ' + a + ' done', true); }
   catch (err) { note(err.message, false); }
 });
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-rv]'); if (b && typeof reviseRequest === 'function') reviseRequest(Number(b.dataset.rv)); });
 async function pageAudit() {
   $('#banner').removeAttribute('style');
   const d = await api('/api/audit?limit=200');

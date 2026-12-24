@@ -84,6 +84,11 @@ function create(db, { visible }) {
       if (!v || typeof v !== 'object') throw err(400, 'invalid entry for ' + c);
       const subs = subsOf(x.year, k.id);
       if (v.note != null) setSkillCol(x, k, nc, String(v.note).slice(0, 1000));
+      for (const [key, col] of [['ldPlan', 'ld_plan'], ['ldActual', 'ld_actual']]) {   // L&D text: written by whoever may edit the form at this stage
+        if (v[key] == null) continue;
+        run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', x.e.id, x.year, k.id);
+        run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', String(v[key]).trim().slice(0, 500) || null, x.e.id, x.year, k.id);
+      }
       if (!subs.length) {   // a skill without sub-skills is rated directly
         if ('level' in v) setSkillCol(x, k, lc, parseLevel(v.level, 'level for ' + c));
         continue;
@@ -152,7 +157,7 @@ function create(db, { visible }) {
         const dF = subs.length && !hide ? derivedLevel(x, k, 'final_level') : null;
         return { code: k.code, name: k.name, self: a.self_level ?? null, selfNote: a.self_note ?? '',
           reviewer: hide ? null : a.reviewer_level ?? null, reviewerNote: hide ? '' : a.reviewer_note ?? '',
-          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '',
+          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '', ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '',
           subs, override: dF != null && a.final_level != null && a.final_level !== dF };
       }),
     };
@@ -327,7 +332,7 @@ function create(db, { visible }) {
       if (!(visible(me, emp) || me.id === r.requester_id)) continue;
       const pend = r.decision === 'Pending';
       out.push({ id: r.id, year: r.year, engineer: r.ename, code: r.ecode, section: r.section, field: fieldLabel(r.field), oldValue: r.old_value, newValue: r.new_value,
-        reason: r.reason, evidence: r.evidence, requester: r.rname, awaiting: r.wname || null, batchId: r.batch_id || null, decision: r.decision, decisionComment: r.decision_comment, createdAt: r.created_at, decidedAt: r.decided_at,
+        reason: r.reason, evidence: r.evidence, requester: r.rname, awaiting: r.wname || null, batchId: r.batch_id || null, fieldKey: r.field, canRevise: r.decision === 'Rejected' && me.id === r.requester_id, decision: r.decision, decisionComment: r.decision_comment, createdAt: r.created_at, decidedAt: r.decided_at,
         canDecide: pend && me.id !== r.requester_id && canApprove(me, emp) && (r.chosen_approver_id == null || r.chosen_approver_id === me.id), canCancel: pend && me.id === r.requester_id });
     }
     return { requests: out };

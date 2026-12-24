@@ -78,13 +78,13 @@ async function proposeCell(d) {
   note('Added to your basket (' + b.items.length + '). Submit it when you are done.', true);
 }
 // step 3b: Current vs Proposed for every line, one Evidence, one Reason, one Approver; ends with "Pending approval, awaiting <name>"
-async function submitBasket() {
+async function submitBasket(pre) {
   const b = bkLoad(); if (!bkLive(b)) return;
   const lines = b.items.map(i => '- ' + i.label + ': ' + (i.old === '' || i.old == null ? '(empty)' : i.old) + ' -> ' + i.nv).join('\n');
   const ap = apField(b);
   const v = await mDialog({
-    title: 'Submit ' + b.items.length + ' change' + (b.items.length > 1 ? 's' : '') + ' for approval', text: lines + '\nNothing changes until the approver accepts it.', ok: 'Submit for approval',
-    fields: [{ id: 'ev', label: 'Evidence (optional)', type: 'textarea' }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, ap.field],
+    title: 'Submit ' + b.items.length + ' change' + (b.items.length > 1 ? 's' : '') + ' for approval', text: (pre && pre.rejected ? 'Rejected by the approver: "' + pre.rejected + '"\nChange what is needed, or remove lines in the basket, then send it again.\n\n' : '') + lines + '\nNothing changes until the approver accepts it.', ok: 'Submit for approval',
+    fields: [{ id: 'ev', label: 'Evidence (optional)', type: 'textarea', value: (pre && pre.evidence) || '' }, { id: 'reason', label: 'Reason', type: 'textarea', required: true, value: (pre && pre.reason) || '' }, ap.field],
     submit: x => post('/api/change-requests/batch', { code: b.code, changes: b.items.map(i => ({ field: i.field, newValue: i.nv })), reason: x.reason, evidence: x.ev, approverId: x.ap ? Number(x.ap) : undefined }),
   });
   if (!v) return;
@@ -108,6 +108,29 @@ async function directEditCell(d) {
   sessionStorage.setItem('sd_direct_reason', v.reason);
   note('Saved: ' + d.label + ' (' + S.year + ')', true);
   if (typeof route === 'function') route();
+}
+// A rejected request comes back into the basket (old value as the proposal) and the submit dialog opens with the old reason and evidence
+async function reviseRequest(id) {
+  let list;
+  try { list = (await api('/api/change-requests')).requests; } catch (e) { note(e.message || String(e), false); return; }
+  const r0 = list.find(x => x.id === id && x.canRevise);
+  if (!r0) { note('This request cannot be revised', false); return; }
+  if (String(r0.year) !== String(S.year)) { note('Choose year ' + r0.year + ' in the Year box first, then revise it', false); return; }
+  const rows = list.filter(x => x.canRevise && (r0.batchId ? x.batchId === r0.batchId : x.id === r0.id));
+  const b0 = bkLoad();
+  if (bkLive(b0) && b0.code !== r0.code) { note('Your basket holds changes for ' + b0.engineer + '. Submit or clear them first.', false); return; }
+  let b = bkLive(b0) ? b0 : null; const skipped = [];
+  for (const r of rows) {
+    let d;
+    try { d = await api('/api/cell-info?code=' + encodeURIComponent(r.code) + '&field=' + encodeURIComponent(r.fieldKey)); } catch (e) { skipped.push(r.field); continue; }
+    if (!d.canPropose) { skipped.push(r.field + ' (' + (d.why || 'not possible') + ')'); continue; }
+    if (!b) b = { code: d.code, engineer: d.engineer, year: S.year, as: S.as, approvers: d.approvers, defaultApproverId: d.defaultApproverId, assignedApprover: d.assignedApprover, items: [] };
+    b.items = b.items.filter(i => i.field !== r.fieldKey).concat([{ field: r.fieldKey, label: d.engineer + ' / ' + d.label, old: d.value, nv: d.kind === 'text' ? r.newValue : Number(r.newValue) }]);
+  }
+  if (!b || !b.items.length) { note('Nothing to resend: ' + (skipped.join('; ') || 'no rejected lines'), false); return; }
+  bkSave(b);
+  if (skipped.length) note('Skipped: ' + skipped.join('; '), false);
+  await submitBasket({ reason: r0.reason, evidence: r0.evidence, rejected: r0.decisionComment });
 }
 async function openCell(code, field, label) {
   let d;

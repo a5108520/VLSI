@@ -240,5 +240,28 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   r = await dxe({ year: 2027, field: 'ld_actual:VER', newValue: 'x', reason: 'x' }); check('a planned year cannot be edited -> 409', r.s === 409, r);
   r = await dxe({ field: 'exp_years', newValue: 99, reason: 'x' }); check('experience 99 -> 400', r.s === 400, r);
   r = await call('GET', '/api/audit', ADMX); check('the open-year edit is in the audit log', r.s === 200 && r.j.entries.some(e => e.action === 'Direct edit (open year)'), r.j.entries.slice(0, 5).map(e => e.action));
+  // ---- rejected request: the requester can revise and resend
+  r = await cinfo(E1, 'ld_actual:COL'); const rvi = r.j, rva = rvi.approvers.find(p => p.id === rvi.defaultApproverId);
+  r = await call('POST', '/api/change-requests', E1, { code: 'A01', field: 'ld_actual:COL', newValue: 'first try', reason: 'first reason', evidence: 'first evidence', approverId: rvi.defaultApproverId });
+  const rvid = r.j && r.j.id; check('a request to revise later is created', r.s === 200 && rvid, r);
+  r = await call('POST', '/api/change-requests/' + rvid + '/reject', rva.email, { comment: 'add the course name' }); check('the approver rejects it with a comment', r.s === 200, r);
+  r = await call('GET', '/api/change-requests', E1); const rvrow = r.j.requests.find(x => x.id === rvid);
+  check('the requester may revise: canRevise, raw field and the comment', !!rvrow && rvrow.canRevise === true && rvrow.fieldKey === 'ld_actual:COL' && rvrow.decisionComment === 'add the course name' && rvrow.reason === 'first reason' && rvrow.evidence === 'first evidence', rvrow);
+  r = await call('GET', '/api/change-requests', MGR); const rvm = r.j.requests.find(x => x.id === rvid);
+  check('someone else cannot revise it', !rvm || rvm.canRevise === false, rvm);
+  r = await cinfo(E1, 'ld_actual:COL'); check('the cell is free again after a rejection', r.s === 200 && r.j.canPropose === true && r.j.pending === null, r.j);
+  r = await call('POST', '/api/change-requests', E1, { code: 'A01', field: 'ld_actual:COL', newValue: 'second try with the course name', reason: 'revised', approverId: rvi.defaultApproverId }); check('the revised request is sent again', r.s === 200 && r.j.id && r.j.id !== rvid, r);
+  r = await call('POST', '/api/change-requests/' + r.j.id + '/approve', rva.email, {}); check('and approved', r.s === 200, r);
+  // ---- L&D in the assessment form
+  r = await call('GET', '/api/heatmap', HEAD); const drow = r.j.sections.flatMap(s => s.engineers).find(e => e.status === 'Draft');
+  if (drow) {
+    r = await call('GET', '/api/form/' + drow.code, drow.email); const fk = r.j.skills[0].code;
+    check('the form returns L&D fields', r.s === 200 && r.j.canEdit === true && typeof r.j.skills[0].ldPlan === 'string' && 'ldActual' in r.j.skills[0], r.j && r.j.skills[0]);
+    r = await call('POST', '/api/form/' + drow.code + '/save', drow.email, { levels: { [fk]: { ldPlan: 'plan typed in the form', ldActual: 'done typed in the form' } } }); check('the engineer saves L&D with the form', r.s === 200, r);
+    r = await call('GET', '/api/form/' + drow.code, drow.email); check('and reads it back', r.j.skills[0].ldPlan === 'plan typed in the form' && r.j.skills[0].ldActual === 'done typed in the form', r.j.skills[0]);
+    r = await call('GET', '/api/engineer/' + drow.code, HEAD); check('the same text shows in the engineer panel', r.j.skills.find(k => k.code === fk).ldPlan === 'plan typed in the form', null);
+    r = await call('POST', '/api/form/' + drow.code + '/save', HEAD, { levels: { [fk]: { ldPlan: 'not allowed' } } }); check('someone who cannot edit the form cannot write L&D -> 403', r.s === 403, r);
+    r = await call('POST', '/api/form/' + drow.code + '/save', drow.email, { levels: { [fk]: { ldPlan: '' } } }); r = await call('GET', '/api/form/' + drow.code, drow.email); check('an empty box clears it', r.j.skills[0].ldPlan === '', r.j.skills[0]);
+  } else check('a Draft engineer exists for the form L&D test', false, null);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
