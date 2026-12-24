@@ -369,7 +369,7 @@ function create(db, { visible }) {
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
     return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
       assignedApprover: asg ? asg.name : null, levelInfo: info, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
-      canPropose: !!allowed && !pend, formEdit: false, directEdit: me.role === 'Admin' && !!cy && cy.state === 'Closed', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
+      canPropose: !!allowed && !pend, formEdit: false, directEdit: me.role === 'Admin' && !!cy && cy.state !== 'Planned', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {
     if (!['Admin', 'DeptHead'].includes(me.role)) throw err(403, 'the audit log is for Admin and the department head');

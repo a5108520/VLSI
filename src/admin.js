@@ -91,7 +91,7 @@ function create(db, { HttpError, snapshot, mail }) {
       const retired = !!k.retired;
       if (o && o.retired_from != null && !retired && o.retired_from <= cur) throw err(409, code + ' was retired from cycle ' + o.retired_from + ' and cannot be restored');
       const w = num(k.weight, code + ' weight', 0, 100);
-      const afY = yearOf(k.activeFrom, code); if (o && afY != null && afY > o.active_from) throw err(409, code + ': "active from" can only be moved earlier');
+      const afY = yearOf(k.activeFrom, code); if (o && afY != null && afY > o.active_from && body.confirmRaise !== true) throw err(409, code + ': raising "active from" hides its results in earlier years (they stay in the database); confirm to continue');
       if (!retired) wsum += w;
       if (!Array.isArray(k.subs)) k.subs = [];
       let ssum = 0, sn = 0;
@@ -101,7 +101,7 @@ function create(db, { HttpError, snapshot, mail }) {
         if (s.id != null && !oldSubs.has(Number(s.id))) throw err(404, 'unknown sub-skill id ' + s.id);
         const sh = num(s.share, code + ' / ' + sname + ' share', 0, 100);
         const sa0 = yearOf(s.activeFrom, code + ' / ' + sname), sold0 = s.id != null ? oldSubs.get(Number(s.id)) : null;
-        if (sold0 && sa0 != null && sa0 > sold0.active_from) throw err(409, code + ' / ' + sname + ': "active from" can only be moved earlier');
+        if (sold0 && sa0 != null && sa0 > sold0.active_from && body.confirmRaise !== true) throw err(409, code + ' / ' + sname + ': raising "active from" hides its results in earlier years (they stay in the database); confirm to continue');
         if (!s.retired) { ssum += sh; sn++; }
       });
       if (!retired && sn && Math.abs(ssum - 100) > 0.01) throw err(400, code + ': sub-skill shares total ' + r2(ssum) + '%, must be 100%');
@@ -126,7 +126,7 @@ function create(db, { HttpError, snapshot, mail }) {
           }
           if (o.name !== name) changes.push([code + ' name', o.name, name]);
           if (Number(o.weight) !== w) changes.push([code + ' weight', o.weight + '%', w + '%']);
-          const afo = yearOf(k.activeFrom, code); if (afo != null && afo < o.active_from) { run('UPDATE skill SET active_from=? WHERE id=?', afo, id); changes.push([code + ' active from', o.active_from, afo]); }
+          const afo = yearOf(k.activeFrom, code); if (afo != null && afo !== o.active_from) { run('UPDATE skill SET active_from=? WHERE id=?', afo, id); changes.push([code + ' active from', o.active_from, afo]); }
           let rf = o.retired_from;
           if (retired && rf == null) { rf = ny; changes.push([code + ' retired', 'active', 'retired from ' + ny]); }
           if (!retired && rf != null) { rf = null; changes.push([code + ' restored', 'retired', 'active']); }
@@ -148,7 +148,7 @@ function create(db, { HttpError, snapshot, mail }) {
             if (so.name !== sn) changes.push([lab + ' name', so.name, sn]);
             if (Number(so.share) !== sh) changes.push([lab + ' share', so.share + '%', sh + '%']);
             if (!!so.retired !== sr) changes.push([lab + (sr ? ' retired' : ' restored'), sr ? 'active' : 'retired', sr ? 'retired' : 'active']);
-            const saf = yearOf(s.activeFrom, lab); if (saf != null && saf < so.active_from) { run('UPDATE subskill SET active_from=? WHERE id=?', saf, so.id); changes.push([lab + ' active from', so.active_from, saf]); }
+            const saf = yearOf(s.activeFrom, lab); if (saf != null && saf !== so.active_from) { run('UPDATE subskill SET active_from=? WHERE id=?', saf, so.id); changes.push([lab + ' active from', so.active_from, saf]); }
             run('UPDATE subskill SET name=?, share=?, retired=? WHERE id=?', sn, sh, sr ? 1 : 0, so.id);
           } else {
             run('INSERT INTO subskill(skill_id,name,share,active_from,retired) VALUES (?,?,?,?,?)', id, sn, sh, (yearOf(s.activeFrom, '') != null ? yearOf(s.activeFrom, '') : subFrom), sr ? 1 : 0);
@@ -285,7 +285,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
     if (!e) throw err(404, 'person not found');
     // Admin rows: name, role and section can be edited; assignments cannot (checked below)
-    const next = { name: e.name, role: e.role, section: e.section, reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
+    const next = { name: e.name, email: e.email, code: e.code, role: e.role, section: e.section, reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
     const find = (email, label, roles) => {
       const v = String(email || '').trim().toLowerCase();
       if (!v) return null;
@@ -305,16 +305,33 @@ function create(db, { HttpError, snapshot, mail }) {
       else { const n = Number(body.expYears); if (!Number.isInteger(n) || n < 0 || n > 60) throw err(400, 'experience must be 0-60 whole years'); next.exp_years = n; }
     }
     const warns = [];
+    if (body.email !== undefined) {
+      const ne = String(body.email || '').trim().toLowerCase();
+      if (ne && ne !== String(e.email).toLowerCase()) {
+        if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(ne)) throw err(400, 'invalid email');
+        if (!DOMAINS.includes(ne.slice(ne.lastIndexOf('@') + 1))) throw err(400, 'email must end with ' + DOMAINS.map(x => '@' + x).join(' or '));
+        if (one('SELECT 1 x FROM employee WHERE lower(email)=? AND id<>?', ne, e.id)) throw err(409, 'this email is already used by another person');
+        next.email = ne;
+      }
+    }
+    if (body.newCode !== undefined) {
+      const nc = String(body.newCode || '').trim().toUpperCase();
+      if (nc && nc !== e.code) {
+        if (!/^[A-Z0-9_-]{1,12}$/.test(nc)) throw err(400, 'code must be 1-12 letters, digits, _ or -');
+        if (one('SELECT 1 x FROM employee WHERE code=? AND id<>?', nc, e.id)) throw err(409, 'this code is already used by another person');
+        next.code = nc;
+      }
+    }
     if (body.name !== undefined) { const nm = String(body.name || '').trim(); if (!nm || nm.length > 60) throw err(400, 'name is required (max 60 characters)'); next.name = nm; }
     if (body.role !== undefined) {
       const nr = String(body.role);
       if (!['Engineer', 'Reviewer', 'Approver', 'DeptHead', 'Admin'].includes(nr)) throw err(400, 'unknown role');
       if (nr !== e.role) {
-        if (me.id === e.id) throw err(409, 'you cannot change your own role');
+        if (me.id === e.id && body.force !== true) throw err(409, 'you cannot change your own role unless you confirm it');
         const dep = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND (approver_id=? OR backup_approver_id=?)', e.id, e.id, e.id).c;
         const rvc = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND reviewer_id=?', e.id, e.id).c;
-        if (!['Approver', 'DeptHead'].includes(nr) && dep) throw err(409, e.name + ' is still the approver or backup of ' + dep + ' people; reassign them before changing the role to ' + nr);
-        if (nr === 'Admin' && (dep || rvc)) throw err(409, e.name + ' is still a reviewer, approver or backup of other people; reassign them first (Admin has no scoring rights)');
+        if (!['Approver', 'DeptHead'].includes(nr) && dep && body.force !== true) throw err(409, e.name + ' is still the approver or backup of ' + dep + ' people; reassign them before changing the role to ' + nr);
+        if (nr === 'Admin' && (dep || rvc) && body.force !== true) throw err(409, e.name + ' is still a reviewer, approver or backup of other people; reassign them first (Admin has no scoring rights)');
       }
       next.role = nr;
     }
@@ -324,7 +341,7 @@ function create(db, { HttpError, snapshot, mail }) {
       if (body.section !== undefined) next.section = String(body.section || '').trim().toUpperCase();
       if ((next.role !== e.role || next.section !== e.section) && (!/^[A-Z0-9_-]{1,10}$/.test(next.section) || next.section === 'ALL')) throw err(400, 'section is required (letters or digits, max 10)');
     }
-    if (next.role === 'Approver' && (next.role !== e.role || next.section !== e.section) && one("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=? AND id<>?", next.section, e.id)) throw err(409, 'section ' + next.section + ' already has a manager (one per section)');
+    if (next.role === 'Approver' && (next.role !== e.role || next.section !== e.section) && body.force !== true && one("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=? AND id<>?", next.section, e.id)) throw err(409, 'section ' + next.section + ' already has a manager (one per section)');
     if (next.role === 'Admin') {
       if (e.role === 'Admin' && ['reviewerEmail', 'approverEmail', 'backupEmail'].some(k => String(body[k] || '').trim() !== '')) throw err(400, 'admin accounts have no assignments');
       next.reviewer_id = null; next.approver_id = null; next.backup_approver_id = null;
@@ -335,9 +352,16 @@ function create(db, { HttpError, snapshot, mail }) {
     if (!changed.length) return { ok: true, changed: 0 };
     if (changed.some(k => !['exp_years', 'name'].includes(k)) && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change assignments');
     const em = id => (id == null ? null : one('SELECT email FROM employee WHERE id=?', id).email);
-    const lab = { name: 'name', role: 'role', section: 'section', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
+    const lab = { name: 'name', email: 'email', code: 'code', role: 'role', section: 'section', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
     return tx(() => {
-      run('UPDATE employee SET name=?, role=?, section=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=? WHERE id=?', next.name, next.role, next.section, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, e.id);
+      run('UPDATE employee SET name=?, role=?, section=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=?, email=?, code=? WHERE id=?', next.name, next.role, next.section, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, next.email, next.code, e.id);
+      if (next.email !== e.email) run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);   // engineers point to their manager by email
+      if (next.role !== e.role) {   // assignments that pointed to this person and no longer fit the new role are removed (the Admin confirmed it)
+        let cleared = 0;
+        if (!['Approver', 'DeptHead'].includes(next.role)) cleared += Number(run('UPDATE employee SET approver_id=NULL WHERE approver_id=? AND id<>?', e.id, e.id).changes) + Number(run('UPDATE employee SET backup_approver_id=NULL WHERE backup_approver_id=? AND id<>?', e.id, e.id).changes);
+        if (next.role === 'Admin') cleared += Number(run('UPDATE employee SET reviewer_id=NULL WHERE reviewer_id=? AND id<>?', e.id, e.id).changes);
+        if (cleared) { audit(me.email, 'Cleared assignments', e.name, '-', cleared + ' assignment(s) that pointed to this person were removed (role ' + e.role + ' -> ' + next.role + ')'); warns.push(cleared + ' assignment(s) now need a new reviewer or approver'); }
+      }
       if (next.role !== e.role || next.section !== e.section) {   // keep each engineer's manager = the manager of the section; closed years keep their own snapshot
         for (const s of all("SELECT section, email FROM employee WHERE active=1 AND role='Approver'")) {
           if (all("SELECT id FROM employee WHERE active=1 AND role='Approver' AND section=?", s.section).length === 1) run("UPDATE employee SET manager_email=? WHERE active=1 AND role='Engineer' AND section=?", s.email, s.section);
@@ -567,14 +591,15 @@ function create(db, { HttpError, snapshot, mail }) {
     needAdmin(me);
     const y = Number(body.year), c = one('SELECT * FROM cycle WHERE year=?', y);
     if (!c) throw err(404, 'cycle not found');
-    if (c.state !== 'Closed') throw err(409, 'direct edit is only for closed (past) years; edit an open year through the assessment form or a change request');
+    if (c.state === 'Planned') throw err(409, 'a planned year has no records yet; open it first');
+    const closed = c.state === 'Closed';
     const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
     const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(body.code || '')); if (!e) throw err(404, 'engineer not found');
     const field = String(body.field || ''), raw = body.newValue, blank = raw === null || raw === undefined || String(raw).trim() === '';
     const level = () => { if (blank || Number(raw) === 0) return null; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 5) throw err(400, 'level must be 1-5 (0 or blank clears it)'); return n; };
     return tx(() => {
-      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
-      run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
+      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
+      if (closed) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
       fillPerson(y, e.id);
       let old = null, now = null, label = field, lvl = false, m;
       if ((m = /^final_sub:(\d+)$/.exec(field))) {
@@ -600,12 +625,12 @@ function create(db, { HttpError, snapshot, mail }) {
       } else if (field === 'exp_years') {
         let n = null; if (!blank) { n = Number(raw); if (!Number.isInteger(n) || n < 0 || n > 60) throw err(400, 'experience must be 0-60 whole years'); }
         const cur = one('SELECT exp_years x FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
-        old = cur ? cur.x : null; now = n; label = 'experience';
-        if ((old ?? null) !== now) run('UPDATE cycle_employee SET exp_years=? WHERE year=? AND employee_id=?', now, y, e.id);
+        old = closed ? (cur ? cur.x : null) : e.exp_years; now = n; label = 'experience';
+        if ((old ?? null) !== now) { if (closed) run('UPDATE cycle_employee SET exp_years=? WHERE year=? AND employee_id=?', now, y, e.id); else run('UPDATE employee SET exp_years=? WHERE id=?', now, e.id); }
       } else throw err(400, 'unsupported field');
       if ((old ?? null) === (now ?? null)) return { ok: true, changed: 0 };
-      if (lvl) syncStatus(e.id, y);
-      audit(me.email, 'Direct edit (closed year)', e.name + ' - ' + label + ' ' + y, old == null ? '-' : old, (now == null ? '-' : now) + ' (' + reason.slice(0, 200) + ')');
+      if (lvl && closed) syncStatus(e.id, y);
+      audit(me.email, closed ? 'Direct edit (closed year)' : 'Direct edit (open year)', e.name + ' - ' + label + ' ' + y, old == null ? '-' : old, (now == null ? '-' : now) + ' (' + reason.slice(0, 200) + ')');
       return { ok: true, changed: 1 };
     });
   }

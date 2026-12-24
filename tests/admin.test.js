@@ -74,6 +74,41 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('experience correction needs no reason', r.s === 200 && r.j.changed === 1, r);
   const expNow = exp0 + 1;
 
+  // ---- loosened locks: Admin edits email and code; risky changes need force / confirm
+  const SAVE = b => A('POST', '/api/admin/people/save', b);
+  r = await SAVE({ code: 'A01', email: 'not-an-email', reason: 'x' }); check('invalid email -> 400', r.s === 400, r);
+  r = await SAVE({ code: 'A01', email: 'someone@gmail.com', reason: 'x' }); check('an email outside the allowed domains -> 400', r.s === 400, r);
+  r = await SAVE({ code: 'A01', email: 'eng.a02@example.com', reason: 'x' }); check('an email used by another person -> 409', r.s === 409, r);
+  r = await SAVE({ code: 'A01', email: 'eng.a01.new@example.com' }); check('an email change needs a reason -> 400', r.s === 400, r);
+  r = await SAVE({ code: 'A01', email: 'eng.a01.new@example.com', reason: 'new address' }); check('Admin changes an email', r.s === 200 && r.j.changed === 1, r);
+  r = await call('GET', '/api/meta', 'eng.a01.new@example.com'); check('the person signs in with the new email', r.s === 200 && r.j.me.role === 'Engineer', r);
+  r = await call('GET', '/api/meta', 'eng.a01@example.com'); check('the old email no longer signs in -> 401', r.s === 401, r);
+  r = await SAVE({ code: 'A01', email: 'eng.a01@example.com', reason: 'back' }); check('email restored', r.s === 200, r);
+  r = await SAVE({ code: 'A01', newCode: 'A02', reason: 'x' }); check('a code used by another person -> 409', r.s === 409, r);
+  r = await SAVE({ code: 'A01', newCode: 'a 1', reason: 'x' }); check('an invalid code -> 400', r.s === 400, r);
+  r = await SAVE({ code: 'A01', newCode: 'a01x', reason: 'new code' }); check('Admin changes a code (stored in capitals)', r.s === 200, r);
+  r = await A('GET', '/api/admin/people'); check('the people list shows the new code only', r.j.people.some(p => p.code === 'A01X') && !r.j.people.some(p => p.code === 'A01'), r.j.people.filter(p => /^A01/.test(p.code)));
+  r = await call('GET', '/api/engineer/A01X', ADM); check('the engineer is reachable under the new code', r.s === 200, r);
+  r = await SAVE({ code: 'A01X', newCode: 'A01', reason: 'back' }); check('code restored', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/add', { email: 'revz@example.com', name: 'Rev Z', role: 'Reviewer', section: 'Z' }); check('test reviewer added', r.s === 200, r);
+  r = await SAVE({ code: 'REVZ', role: 'Approver', section: 'A', reason: 'x' }); check('a second Approver in a section needs force -> 409', r.s === 409, r);
+  r = await SAVE({ code: 'REVZ', role: 'Approver', section: 'A', reason: 'x', force: true }); check('with force a second Approver is allowed', r.s === 200, r);
+  r = await SAVE({ code: 'REVZ', role: 'Reviewer', section: 'Z', reason: 'back' }); check('and back to Reviewer', r.s === 200, r);
+  r = await SAVE({ code: 'A01', reviewerEmail: 'revz@example.com', reason: 'test' }); check('the test reviewer is assigned to A01', r.s === 200, r);
+  r = await SAVE({ code: 'REVZ', role: 'Admin', reason: 'x' }); check('a reviewer still assigned cannot become Admin without force -> 409', r.s === 409, r);
+  r = await SAVE({ code: 'REVZ', role: 'Admin', reason: 'x', force: true }); check('with force it becomes Admin and its assignments are removed', r.s === 200, r);
+  r = await A('GET', '/api/admin/people'); check('A01 has no reviewer now (flagged for a new one)', !r.j.people.find(p => p.code === 'A01').reviewer && r.j.people.find(p => p.code === 'A01').problem === true, r.j.people.find(p => p.code === 'A01'));
+  r = await SAVE({ code: 'A01', reviewerEmail: 'reviewer.a1@example.com', reason: 'restore' }); check('A01 reviewer restored', r.s === 200, r);
+  r = await call('POST', '/api/admin/people/save', 'revz@example.com', { code: 'REVZ', role: 'Reviewer', section: 'Z', reason: 'x' }); check('changing your own role needs force -> 409', r.s === 409, r);
+  r = await call('POST', '/api/admin/people/save', 'revz@example.com', { code: 'REVZ', role: 'Reviewer', section: 'Z', reason: 'x', force: true }); check('with force an Admin can change their own role', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/active', { code: 'REVZ', active: false }); check('test person deactivated', r.s === 200, r);
+  r = await A('GET', '/api/audit'); check('cleared assignments are in the audit log', r.s === 200 && r.j.entries.some(e => e.action === 'Cleared assignments'), r.j.entries.slice(0, 6).map(e => e.action));
+  r = await A('GET', '/api/admin/skills'); const sk0 = r.j.skills, rtl0 = sk0.find(k => k.code === 'RTL').activeFrom;
+  const mkSk = from => sk0.map(k => ({ id: k.id, code: k.code, name: k.name, weight: k.weight, retired: k.retired, activeFrom: k.code === 'RTL' ? from : k.activeFrom, subs: k.subs.map(s => ({ id: s.id, name: s.name, share: s.share, retired: s.retired, activeFrom: s.activeFrom })) }));
+  r = await A('POST', '/api/admin/skills/save', { skills: mkSk(rtl0 + 1), confirm: true }); check('raising "active from" needs a confirmation -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/skills/save', { skills: mkSk(rtl0 + 1), confirm: true, confirmRaise: true }); check('confirmed, "active from" can be raised', r.s === 200, r);
+  r = await A('POST', '/api/admin/skills/save', { skills: mkSk(rtl0), confirm: true }); check('and lowered again', r.s === 200, r);
+
   // ---- Admin edits name, role and section
   r = await A('POST', '/api/admin/people/save', { code: 'A01', name: '' });
   check('empty name -> 400', r.s === 400, r);

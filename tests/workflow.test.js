@@ -231,5 +231,14 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   r = await call('GET', '/api/audit', ADMX); check('the rename is in the audit log', r.s === 200 && r.j.entries.some(e => e.action === 'Changed skill tree' && e.object === 'RTL code'), r.j.entries.slice(0, 4));
   r = await saveSk2('RTLX', 'RTL'); check('it can be renamed back', r.s === 200, r);
   r = await call('GET', '/api/admin/targets', ADMX); check('and the targets come back too', r.j.cells.A.RTL === 3.8, r.j.cells.A);
+  // ---- Admin edits a cell of an OPEN year directly (no approval, audited)
+  r = await call('GET', '/api/cell-info?code=A01&field=ld_actual%3AVER', ADMX); check('cell-info: Admin may edit a cell of an open year directly', r.s === 200 && r.j.directEdit === true, r.j);
+  const dxe = b => call('POST', '/api/admin/direct-edit', ADMX, Object.assign({ code: 'A01', year: 2026 }, b));
+  r = await dxe({ field: 'ld_actual:VER', newValue: 'admin typed', reason: '' }); check('direct edit of an open year needs a reason -> 400', r.s === 400, r);
+  r = await dxe({ field: 'ld_actual:VER', newValue: 'admin typed', reason: 'correction' }); check('Admin edits an open-year cell directly', r.s === 200 && r.j.changed === 1, r);
+  r = await call('GET', '/api/engineer/A01', MGR); check('the value is stored', r.j.skills.find(k => k.code === 'VER').ldActual === 'admin typed', r.j.skills.find(k => k.code === 'VER'));
+  r = await dxe({ year: 2027, field: 'ld_actual:VER', newValue: 'x', reason: 'x' }); check('a planned year cannot be edited -> 409', r.s === 409, r);
+  r = await dxe({ field: 'exp_years', newValue: 99, reason: 'x' }); check('experience 99 -> 400', r.s === 400, r);
+  r = await call('GET', '/api/audit', ADMX); check('the open-year edit is in the audit log', r.s === 200 && r.j.entries.some(e => e.action === 'Direct edit (open year)'), r.j.entries.slice(0, 5).map(e => e.action));
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
