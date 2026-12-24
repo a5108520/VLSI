@@ -448,3 +448,8 @@ td.ce { position:relative; } td.ce:hover::after { content:'\270E'; position:abso
 .tblw td.sbc { font-weight:500; font-size:.72rem; filter:saturate(.75); }
 .tblw td:not(.sbc) + td.sbc, .tblw th:not(.subh) + th.subh { border-left:3px solid #2563eb; }
 .tblw td.sbc:has(+ :not(.sbc)), .tblw th.subh:has(+ :not(.subh)) { border-right:3px solid #2563eb; }
+
+/* ---- smooth sub-skill expand ---- */
+@keyframes colin { from { opacity:0; } to { opacity:1; } }
+.tblw.colanim th.subh, .tblw.colanim td.sbc { animation:colin .3s ease-out; }
+.tblw { scroll-behavior:auto; overflow-anchor:none; }

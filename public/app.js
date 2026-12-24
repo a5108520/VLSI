@@ -235,9 +235,25 @@ S.colExp = new Set(); S.homeSubs = false;
 { const q = new URLSearchParams(location.search); if (q.get('exp')) q.get('exp').split(',').forEach(c => { S.colExp.add(c); S.skExp.add(c); }); if (q.get('hsubs')) S.homeSubs = true; }
 document.addEventListener('click', e => {
   const x = e.target.closest('[data-colx]');
-  if (x) { e.stopPropagation(); const c = x.dataset.colx; S.colExp.has(c) ? S.colExp.delete(c) : S.colExp.add(c); route(); return; }
+  if (x) {
+    e.stopPropagation(); const c = x.dataset.colx;
+    // keep the view still: remember where the clicked header is inside its table and how far table and page are scrolled, restore after the rebuild
+    const w0 = x.closest('.tblw'), th0 = x.closest('th');
+    const off = w0 && th0 ? th0.getBoundingClientRect().left - w0.getBoundingClientRect().left : null;
+    const st = [window.scrollX, window.scrollY, w0 ? w0.scrollTop : 0, w0 ? w0.scrollLeft : 0], opening = !S.colExp.has(c);
+    S.colExp.has(c) ? S.colExp.delete(c) : S.colExp.add(c);
+    Promise.resolve(route()).then(() => {
+      const w = document.querySelector('.tblw'); if (!w) return;
+      w.scrollTop = st[2]; w.scrollLeft = st[3];
+      const th = w.querySelector('th[data-esort="' + c + '"]');
+      if (th && off != null) w.scrollLeft += th.getBoundingClientRect().left - w.getBoundingClientRect().left - off;
+      window.scrollTo(st[0], st[1]);
+      if (opening) { w.classList.add('colanim'); setTimeout(() => w.classList.remove('colanim'), 450); }
+    });
+    return;
+  }
   const h = e.target.closest('[data-hsub]');
-  if (h) { e.stopPropagation(); S.homeSubs = !S.homeSubs; route(); }
+  if (h) { e.stopPropagation(); S.homeSubs = !S.homeSubs; const sy = [window.scrollX, window.scrollY]; Promise.resolve(route()).then(() => window.scrollTo(sy[0], sy[1])); }
 }, true);
 function colList(codes, sm) {
   const cols = [];
