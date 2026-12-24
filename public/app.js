@@ -100,7 +100,7 @@ const levelDefs = skillCodes => {
 const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return '<span><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>'; }).join('') + '</div>';
 
 // ---------- export ----------
-const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="print">PDF / Print</button>';
+const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="xlsx">Excel</button><button class="btn" data-exp="print">PDF / Print</button>';
 function tableRows() {
   const t = $('#view .tblw table'); if (!t) return [];
   return [...t.querySelectorAll('tr')].filter(tr => tr.style.display !== 'none' && !tr.classList.contains('fltrow')).map(tr => [...tr.children].map(c => { let s = c.innerText.replace(/\s+/g, ' ').trim(); if (c.querySelector && c.querySelector('.fl')) s = s.replace(/\s*\u25BE$/, ''); return s; }));
@@ -110,6 +110,7 @@ document.addEventListener('click', async e => {
   if (b) {
     const rows = tableRows(), k = b.dataset.exp;
     if (k === 'print') return window.print();
+    if (k === 'xlsx') { const a = document.createElement('a'); a.href = URL.createObjectURL(XL.blob(rows, 'Skill ' + S.year)); a.download = 'skill_' + S.year + '.xlsx'; a.click(); return; }
     if (k === 'copy') { await navigator.clipboard.writeText(rows.map(r => r.join('\t')).join('\n')); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); return; }
     const csv = rows.map(r => r.map(v => '"' + v.replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a');

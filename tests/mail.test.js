@@ -26,6 +26,8 @@ const ADM = 'admin.1@example.com', E1 = 'eng.a01@example.com', OPT = 'reviewer.b
   check('cycle-open mail reaches an engineer', rows.some(x => x.to_email === E1 && /^Skill assessment 2026 is open/.test(x.subject)), rows.slice(0, 3));
   check('a person who opted out gets nothing', !rows.some(x => x.to_email === OPT), rows.filter(x => x.to_email === OPT));
   check('stage, deadline or approval mails exist', rows.some(x => /^(Review needed|Approval needed|Overdue|Due soon)/.test(x.subject)), rows.map(x => x.subject).slice(0, 5));
+  { const seen = new Map(); rows.forEach(x => { const k = x.to_email + '|' + x.subject; seen.set(k, (seen.get(k) || 0) + 1); });
+    check('nobody gets the same mail twice (an address listed as owner and manager, or as engineer and reviewer, gets one)', [...seen.values()].every(n => n === 1), [...seen.entries()].filter(e => e[1] > 1)); }
   const od = rows.find(x => /^Overdue:/.test(x.subject));
   if (od) check('overdue mails go to the owner AND the manager', rows.filter(x => x.subject === od.subject).length >= 2, rows.filter(x => x.subject === od.subject).map(x => x.to_email));
   const f0 = fs.readFileSync(path.join(dir, fs.readdirSync(dir).filter(f => f.endsWith('.eml'))[0]), 'utf8');
