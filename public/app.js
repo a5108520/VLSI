@@ -447,8 +447,8 @@ async function route() {
 }
 async function loadMeta() {
   M = await api('/api/meta');
-  const ys = M.years.filter(y => y.state !== 'Planned');
-  if (!S.year || !ys.some(y => y.year === S.year)) { const o = ys.filter(y => y.state === 'Open'); S.year = (o.length ? o[o.length - 1] : ys[ys.length - 1]).year; }
+  const ys0 = M.years.filter(y => y.state !== 'Planned'), ys = ys0.length ? ys0 : M.years;
+  if (!S.year || !ys.some(y => y.year === S.year)) { const o = ys.filter(y => y.state === 'Open'); S.year = (o.length ? o[o.length - 1] : ys[ys.length - 1] || { year: new Date().getFullYear() }).year; }
   $('#selYear').innerHTML = ys.map(y => '<option value="' + y.year + '"' + (y.year === S.year ? ' selected' : '') + '>' + y.year + (y.state === 'Open' ? ' (open)' : '') + '</option>').join('');
   $('#btnLogout').textContent = M.me.role === 'Guest' ? 'Sign in' : 'Sign out';
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -456,7 +456,7 @@ async function loadMeta() {
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
   $('#navAdmin').hidden = M.me.role !== 'Admin';
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
-  $('#foot').textContent = 'Placeholder example data. Skills, sections and people will be configured by Admin. Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
+  $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + 'Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); loadMeta().then(route); });
 $('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });

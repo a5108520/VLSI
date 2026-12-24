@@ -20,7 +20,8 @@ const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
-const admin = require('./admin.js')(db, { HttpError });
+const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'snapshot') });
+const admin = require('./admin.js')(db, { HttpError, snapshot });
 const notify = require('./notify.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
@@ -142,6 +143,7 @@ function meta(me, year) {
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: nowD().toISOString(),
+    placeholder: !!one("SELECT 1 x FROM employee WHERE lower(email) LIKE '%@example.com'"),
   };
 }
 
@@ -412,8 +414,8 @@ function api(url, res, method = 'GET', body = null) {
   if (!me || me.reject) return send(res, 401, { error: me ? me.reject : 'unknown email' });
   if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(url.pathname)) return send(res, 403, { error: 'sign in with your email to see this' });
   const q = url.searchParams;
-  const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'");
-  const year = Number(q.get('year')) || latest.year;
+  const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'") || one('SELECT MAX(year) year FROM cycle');
+  const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
   const p = url.pathname;
   let out;
   if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications)/.test(p)) {
@@ -422,6 +424,7 @@ function api(url, res, method = 'GET', body = null) {
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
       if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
+      if (method !== 'GET') snapshot.schedule();
       return send(res, 200, w);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.code, { error: e.message });
@@ -483,4 +486,5 @@ const server = http.createServer((req, res) => {
   }
 });
 
+snapshot.schedule(1500);
 server.listen(PORT, HOST, () => console.log(`Skill dashboard on http://${HOST}:${PORT}  (db: ${require('./db.js').DB_PATH})`));

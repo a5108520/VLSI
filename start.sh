@@ -14,8 +14,13 @@ export PORT="${PORT:-3000}" HOST="${HOST:-127.0.0.1}"
 if [ -n "$SKILL_DB" ]; then DB="$SKILL_DB"; elif [ -n "$SKILL_DATA_DIR" ]; then DB="$SKILL_DATA_DIR/skill.db"; else DB="data/skill.db"; fi
 mkdir -p "$(dirname "$DB")" || { echo "Cannot create the data folder for $DB" >&2; exit 1; }
 if [ ! -f "$DB" ]; then
-  echo "No database found at $DB. Creating placeholder example data..."
-  SKILL_DB="$DB" node $FLAGS src/seed.js || exit 1
+  if [ "$SKILL_START_EMPTY" = "1" ]; then
+    echo "No database found at $DB. Creating an EMPTY database (level scale and one planned cycle)..."
+    SKILL_DB="$DB" node $FLAGS src/seed.js --empty || exit 1
+  else
+    echo "No database found at $DB. Creating placeholder example data..."
+    SKILL_DB="$DB" node $FLAGS src/seed.js || exit 1
+  fi
 fi
 export SKILL_DB="$DB"
 echo "Starting Skill Dashboard on http://$HOST:$PORT/ (db: $SKILL_DB). Stop with Ctrl+C."

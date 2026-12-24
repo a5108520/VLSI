@@ -13,7 +13,15 @@ set PORT = 8766
 setenv SKILL_DATA_DIR "$DATA_DIR"
 ## Allowed sign-in email domains. The PLACEHOLDER data uses @example.com emails, so example.com is listed for now.
 ## Once the real people are loaded, change this to just: renesas.com
-setenv SKILL_EMAIL_DOMAINS "renesas.com example.com"
+## Start with an EMPTY database (no placeholder people) the first time: set START_EMPTY = 1.
+## It only applies while skill.db does not exist yet; an existing database is never touched.
+set START_EMPTY = 0
+if ("$START_EMPTY" == "1") then
+  setenv SKILL_START_EMPTY 1
+  setenv SKILL_EMAIL_DOMAINS "renesas.com"
+else
+  setenv SKILL_EMAIL_DOMAINS "renesas.com example.com"
+endif
 
 ## First admin: these emails sign in as Admin even before real people are loaded (then add people in the Admin console).
 ## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.

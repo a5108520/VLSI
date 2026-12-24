@@ -2,7 +2,7 @@
 // Admin console API: skills, cycles, people, targets, level scale. Admin role only. Node built-ins only.
 // Auth is still the ?as=<email> stub from server.js: NOT secure until SSO is connected.
 
-function create(db, { HttpError }) {
+function create(db, { HttpError, snapshot }) {
   const err = (c, m) => new HttpError(c, m);
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
@@ -24,7 +24,11 @@ function create(db, { HttpError }) {
   const needAdmin = me => { if (me.role !== 'Admin') throw err(403, 'Admin only'); };
   const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase().replace(/^@/, ''));
   const openYear = () => { const r = one("SELECT MAX(year) y FROM cycle WHERE state='Open'"); return r && r.y != null ? r.y : null; };
-  const nextYear = () => { const o = openYear(); return o != null ? o + 1 : one("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'").y + 1; };
+  const nextYear = () => {
+    const o = openYear(); if (o != null) return o + 1;
+    const c = one("SELECT MAX(year) y FROM cycle WHERE state<>'Planned'"); if (c && c.y != null) return c.y + 1;
+    const p = one('SELECT MIN(year) y FROM cycle'); return p && p.y != null ? p.y : new Date().getFullYear();   // empty database: the planned cycle is the next one
+  };
   const activeSkills = y => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', y, y);
   const missingAssign = () => all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id OR reviewer_id NOT IN (SELECT id FROM employee WHERE active=1) OR approver_id NOT IN (SELECT id FROM employee WHERE active=1)) ORDER BY code").map(r => r.code);
 
@@ -172,7 +176,7 @@ function create(db, { HttpError }) {
   }
   function cyclesPlan(me) {
     needAdmin(me);
-    const last = one('SELECT * FROM cycle ORDER BY year DESC LIMIT 1');
+    const last = one('SELECT * FROM cycle ORDER BY year DESC LIMIT 1') || { year: new Date().getFullYear() - 1, self_due: null, review_due: null, final_due: null };
     const y = last.year + 1;
     const shift = s => (s ? String(y) + s.slice(4) : null);
     return tx(() => {
@@ -482,6 +486,12 @@ function create(db, { HttpError }) {
     });
   }
 
+  function snapshotNow(me) {
+    needAdmin(me);
+    if (!snapshot || !snapshot.enabled) throw err(409, 'snapshot files are switched off (SKILL_SNAPSHOT=0)');
+    try { return Object.assign({ ok: true }, snapshot.write()); } catch (e) { throw err(500, 'snapshot failed: ' + e.message); }
+  }
+
   // ---------- router: returns undefined when the path is not ours ----------
   function handle(method, p, q, body, me, year) {
     if (!p.startsWith('/api/admin/')) return undefined;
@@ -500,6 +510,7 @@ function create(db, { HttpError }) {
       case 'POST /api/admin/people/add': return peopleAdd(me, body);
       case 'POST /api/admin/people/active': return peopleActive(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
+      case 'POST /api/admin/snapshot': return snapshotNow(me);
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);

@@ -1,8 +1,19 @@
 'use strict';
 // PLACEHOLDER example data only. Admin will configure real skills, sections and people later.
 // Mirrors the deck: 48 engineers, 3 sections (18/16/14), 6 skills, years 2023-2026.
-const { open } = require('./db.js');
+const { open, DB_PATH } = require('./db.js');
 const db = open();
+
+// node src/seed.js --empty : only the level scale and one planned cycle (no people, no skills). Refuses to wipe a database that holds data unless --force (a backup copy is made first).
+const EMPTY = process.argv.includes('--empty');
+if (EMPTY) {
+  const held = db.prepare('SELECT (SELECT COUNT(*) FROM employee) + (SELECT COUNT(*) FROM skill) n').get().n;
+  if (held > 0) {
+    if (!process.argv.includes('--force')) { console.error('This database already holds data (' + DB_PATH + '). --empty would wipe it. Run again with --force; a backup copy is made first.'); process.exit(2); }
+    const bak = DB_PATH + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
+    require('node:fs').copyFileSync(DB_PATH, bak); console.log('Backup copy: ' + bak);
+  }
+}
 
 // Deterministic PRNG so the seed is reproducible
 let s = 42;
@@ -26,6 +37,13 @@ const scale = [
 ];
 const insScale = db.prepare('INSERT INTO level_scale(level,name,descriptor,evidence,color) VALUES (?,?,?,?,?)');
 scale.forEach(r => insScale.run(...r));
+if (EMPTY) {
+  const y0 = new Date().getFullYear();
+  db.prepare("INSERT INTO cycle(year,state,self_due,review_due,final_due) VALUES (?,'Planned',NULL,NULL,NULL)").run(y0);
+  db.exec('COMMIT;');
+  console.log('Empty database ready: level scale and a planned cycle ' + y0 + '. Sign in with an address from SKILL_ADMIN_EMAILS, then add skills, people and deadlines in Admin.');
+  process.exit(0);
+}
 
 // ---- Skills and sub-skills (example)
 const skills = [

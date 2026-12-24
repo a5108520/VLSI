@@ -37,6 +37,14 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   r = js(b, FUTURE); check('newer-version fixture prepared', r.s === 0, r);
   r = js(b, OPEN + Q);
   check('a database newer than the code is refused with a clear message', r.s !== 0 && /newer than this program/.test(r.err), r);
+  {
+    const sd = path.join(tmp, 'seeded.db'), env = { ...process.env, SKILL_DB: sd };
+    const seedRun = a => spawnSync(process.execPath, [...flags, 'src/seed.js', ...a], { cwd: root, env, encoding: 'utf8' });
+    const cnt = () => Number(js(sd, OPEN + "process.stdout.write(String(d.prepare('SELECT COUNT(*) c FROM employee').get().c))").out);
+    let q = seedRun([]); check('placeholder seed works', q.status === 0 && cnt() > 40, q.stderr);
+    q = seedRun(['--empty']); check('--empty refuses to wipe a database that holds data', q.status === 2 && /--force/.test(q.stderr) && cnt() > 40, q.stderr);
+    q = seedRun(['--empty', '--force']); check('--empty --force wipes it after making a backup copy', q.status === 0 && cnt() === 0 && fs.readdirSync(tmp).some(f => f.startsWith('seeded.db.bak-')), q.stderr);
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 })();
