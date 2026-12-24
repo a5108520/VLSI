@@ -96,7 +96,7 @@ async function adCycles() {
     '<div class="tblw"><table><thead><tr><th>Year</th><th>State</th><th>Self-eval due</th><th>Review due</th><th>Final due</th><th>Approved</th><th>Actions</th></tr></thead><tbody>' +
     d.cycles.map(c => { const ro = c.state === 'Closed';
       return '<tr><td class="c">' + c.year + '</td><td><span class="badge" style="background:' + col[c.state] + '">' + c.state + '</span></td><td>' + di(c.year, 'selfDue', c.selfDue, ro) + '</td><td>' + di(c.year, 'reviewDue', c.reviewDue, ro) + '</td><td>' + di(c.year, 'finalDue', c.finalDue, ro) + '</td>' +
-        '<td>' + c.approved + ' / ' + c.total + '</td><td>' + (ro ? '<button class="btn" data-fill="' + c.year + '" title="Add people and skill cells that were created after this year was added">Fill missing people / cells</button>' : '<button class="btn" data-save="' + c.year + '">Save deadlines</button> ') +
+        '<td>' + c.approved + ' / ' + c.total + '</td><td>' + (ro ? '<button class="btn" data-fill="' + c.year + '" title="Add people and skill cells that were created after this year was added">Fill missing people / cells</button> <button class="btn" data-addp="' + c.year + '" title="Add one person to this past year by hand">Add person</button>' : '<button class="btn" data-save="' + c.year + '">Save deadlines</button> ') +
         (c.state === 'Planned' ? '<button class="btn" data-open="' + c.year + '">Open cycle</button>' : '') + (c.state === 'Open' ? '<button class="btn" data-close="' + c.year + '">Close cycle</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   const vals = y => { const g = f => document.querySelector('input[data-y="' + y + '"][data-f="' + f + '"]').value; return { year: y, selfDue: g('selfDue'), reviewDue: g('reviewDue'), finalDue: g('finalDue') }; };
   const done = async msg => { await loadMeta(); await adCycles(); note(msg, true); };
@@ -108,6 +108,12 @@ async function adCycles() {
     try { const r = await post('/api/admin/cycles/addpast', { year: Number(v.y) }); await done('Added past year ' + r.year + ' with ' + r.engineers + ' engineers. Choose it in the Year box and click cells to enter data'); } catch (e) { note(e.message, false); }
   };
   document.querySelectorAll('[data-fill]').forEach(b => { b.onclick = async () => { const y = Number(b.dataset.fill); try { const r = await post('/api/admin/cycles/syncpast', { year: y }); await done('Year ' + y + ': ' + r.addedPeople + ' people added, ' + r.engineers + ' engineers in total'); } catch (e) { note(e.message, false); } }; });
+  document.querySelectorAll('[data-addp]').forEach(b => { b.onclick = async () => {
+    const y = Number(b.dataset.addp);
+    const v = await mDialog({ title: 'Add a person to ' + y, text: 'The person must already be an Engineer (Roles & assignments). Their row for ' + y + ' is created with today\'s name, section and assignments, and their cells are left empty for you to fill. If ' + y + ' already stores them with another role (for example a section manager), only that row becomes Engineer. Audited.', ok: 'Add', fields: [{ id: 'code', label: 'Person code (see Roles & assignments)', required: true }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }] });
+    if (!v) return;
+    try { const r = await post('/api/admin/cycles/addperson', { year: y, code: v.code.trim().toUpperCase(), reason: v.reason }); await done(r.name + ' added to ' + y + '. Choose ' + y + ' in the Year box and click their cells to enter levels'); } catch (e) { note(e.message, false); }
+  }; });
   document.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => {
     const y = Number(b.dataset.save), body = vals(y), open = d.cycles.find(c => c.year === y).state === 'Open';
     if (open) { if (!(await mConfirm('Save deadlines', 'Cycle ' + y + ' is running. Changing deadlines changes which engineers count as overdue.', 'Save'))) return; body.confirm = true; }

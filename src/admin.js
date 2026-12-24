@@ -696,6 +696,26 @@ function create(db, { HttpError, snapshot, mail }) {
       return { ok: true, year: y, engineers: n1, addedPeople: n1 - n0 };
     });
   }
+  // Admin: add ONE person to a closed (past) year by hand. The person must be an Engineer now. If the year already stores them with another role (for example a section manager), only that row becomes Engineer.
+  function cyclesAddPerson(me, body) {
+    needAdmin(me);
+    const y = Number(body.year), c = one('SELECT state FROM cycle WHERE year=?', y);
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state !== 'Closed') throw err(409, 'only a closed (past) year can get people added by hand');
+    const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
+    const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(body.code || ''));
+    if (!e) throw err(404, 'person not found, or not an Engineer (give the person the Engineer role in Roles & assignments first)');
+    return tx(() => {
+      const ex = one('SELECT role FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
+      if (ex && ex.role === 'Engineer') throw err(409, e.name + ' is already an engineer in ' + y);
+      if (ex) run("UPDATE cycle_employee SET role='Engineer', reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?", e.reviewer_id, e.approver_id, e.backup_approver_id, y, e.id);
+      else run('INSERT INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
+      run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
+      fillPerson(y, e.id);
+      audit(me.email, 'Added person to past year', e.name + ' ' + y, ex ? ex.role : '-', 'Engineer (' + reason.slice(0, 200) + ')');
+      return { ok: true, year: y, code: e.code, name: e.name, wasRole: ex ? ex.role : null };
+    });
+  }
   function directEdit(me, body) {
     needAdmin(me);
     const y = Number(body.year), c = one('SELECT * FROM cycle WHERE year=?', y);
@@ -741,6 +761,33 @@ function create(db, { HttpError, snapshot, mail }) {
       if (lvl && closed) syncStatus(e.id, y);
       audit(me.email, closed ? 'Direct edit (closed year)' : 'Direct edit (open year)', e.name + ' - ' + label + ' ' + y, old == null ? '-' : old, (now == null ? '-' : now) + ' (' + reason.slice(0, 200) + ')');
       return { ok: true, changed: 1 };
+    });
+  }
+  // Admin: one level for many cells at once (level cells only). All or nothing; cells that cannot be edited (a skill calculated from sub-skills, a record that does not exist) are skipped and reported.
+  function directEditBulk(me, body) {
+    needAdmin(me);
+    if (!Array.isArray(body.cells) || !body.cells.length) throw err(400, 'cells list required');
+    if (body.cells.length > 200) throw err(400, 'too many cells (max 200)');
+    const cy = one('SELECT state FROM cycle WHERE year=?', Number(body.year));
+    if (!cy) throw err(404, 'cycle not found');
+    if (cy.state === 'Planned') throw err(409, 'a planned year has no records yet; open it first');
+    const raw = body.newValue;
+    if (!(raw === null || raw === undefined || String(raw).trim() === '' || (Number.isInteger(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 5))) throw err(400, 'level must be 1-5 (0 or blank clears it)');
+    if (!String(body.reason || '').trim()) throw err(400, 'a reason is required');
+    const seen = new Set();
+    for (const c of body.cells) {
+      if (!/^final_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'bulk edit works on level cells only');
+      const k = c.code + '|' + c.field; if (seen.has(k)) throw err(400, 'the same cell is selected twice');
+      seen.add(k);
+    }
+    return tx(() => {
+      let changed = 0, unchanged = 0; const skipped = [];
+      for (const c of body.cells) {
+        try { const r = directEdit(me, { code: c.code, year: body.year, field: c.field, newValue: raw, reason: body.reason }); if (r.changed) changed++; else unchanged++; }
+        catch (e) { if (e && (e.code === 404 || e.code === 409)) skipped.push({ code: c.code, field: c.field, message: e.message }); else throw e; }
+      }
+      audit(me.email, 'Bulk edit', body.cells.length + ' cells ' + body.year, '-', changed + ' changed, ' + unchanged + ' unchanged, ' + skipped.length + ' skipped (' + String(body.reason).trim().slice(0, 200) + ')');
+      return { ok: true, changed, unchanged, skipped };
     });
   }
   function mailGet(me, q) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); return mail.status(Number(q && q.get && q.get('limit')) || 50); }
@@ -790,7 +837,9 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'POST /api/admin/snapshot': return snapshotNow(me);
       case 'POST /api/admin/cycles/addpast': return cyclesAddPast(me, body);
       case 'POST /api/admin/cycles/syncpast': return cyclesSyncPast(me, body);
+      case 'POST /api/admin/cycles/addperson': return cyclesAddPerson(me, body);
       case 'POST /api/admin/direct-edit': return directEdit(me, body);
+      case 'POST /api/admin/direct-edit-bulk': return directEditBulk(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);

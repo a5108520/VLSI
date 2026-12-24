@@ -47,6 +47,7 @@ function fcell(v, code, field, label) { return '<td class="c ' + lvCls(v) + ' ce
 document.addEventListener('click', e => {
   const c = e.target.closest && e.target.closest('[data-ce]'); if (!c) return;
   e.stopPropagation(); e.preventDefault();
+  if ((e.ctrlKey || e.metaKey || e.shiftKey) && typeof selClick === 'function' && selClick(c, e)) return;
   if (typeof openCell === 'function') { openCell(c.dataset.ceCode, c.dataset.ceField, c.dataset.ceLabel); return; }
   const code = c.dataset.ceCode, field = c.dataset.ceField;
   mDialog({

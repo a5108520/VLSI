@@ -478,3 +478,7 @@ tr.rowout, .tblw .colout { opacity:0; transition:opacity .16s ease-in; }
 .ldefs h4{margin:10px 0 4px;font-size:13px}
 .ldefs ul,.cdefs{margin:4px 0 8px 18px;padding:0;font-size:12.5px}
 .cdefs li.cur{background:#fff7d6;border-radius:4px;padding:1px 4px}
+
+/* bulk selection */
+td.ce.sel{outline:2px solid #2563eb;outline-offset:-2px;background-image:linear-gradient(rgba(37,99,235,.18),rgba(37,99,235,.18))}
+.selbar{bottom:72px !important}

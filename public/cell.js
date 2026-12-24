@@ -146,3 +146,68 @@ async function openCell(code, field, label) {
   catch (e) { note(e.message || String(e), false); return; }
   const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code); else if (act === 'direct') await directEditCell(d);
 }
+
+// ---- bulk selection: Ctrl-click toggles a cell, Shift-click selects the whole visible column; Admin saves at once, everyone else fills the basket (one engineer, one approval)
+const SEL = new Map();   // "code|field" -> { code, field, label, old }
+const selKey = c => c.dataset.ceCode + '|' + c.dataset.ceField;
+const selIsLevel = f => /^final_(sub:\d+|level:)/.test(f || '');
+const selAdmin = () => !!M && (M.me.roles || [M.me.role]).includes('Admin');
+function selClick(c, e) {
+  if (!selIsLevel(c.dataset.ceField)) return false;
+  const add = x => SEL.set(selKey(x), { code: x.dataset.ceCode, field: x.dataset.ceField, label: x.dataset.ceLabel, old: x.dataset.ceOld });
+  if (e.shiftKey) {
+    const idx = [...c.parentElement.children].indexOf(c), tb = c.closest('table');
+    const cells = [...tb.querySelectorAll('tr')].filter(r => r.style.display !== 'none').map(r => r.children[idx]).filter(x => x && x.dataset && x.dataset.ce && selIsLevel(x.dataset.ceField));
+    const allOn = cells.every(x => SEL.has(selKey(x)));
+    cells.forEach(x => (allOn ? SEL.delete(selKey(x)) : add(x)));
+  } else if (SEL.has(selKey(c))) SEL.delete(selKey(c));
+  else add(c);
+  selDraw(); return true;
+}
+function selDraw() {
+  document.querySelectorAll('[data-ce]').forEach(x => x.classList.toggle('sel', SEL.has(selKey(x))));
+  let el = document.getElementById('selbar');
+  if (!SEL.size) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'selbar'; el.className = 'basket selbar'; document.body.appendChild(el); }
+  el.innerHTML = '<b>' + SEL.size + ' cell' + (SEL.size > 1 ? 's' : '') + ' selected</b> <span class="nv">Ctrl-click adds or removes a cell, Shift-click selects the whole column</span><button class="btn pri" data-sel="set">' + (selAdmin() ? 'Set level for all' : 'Propose level for all') + '</button><button class="btn" data-sel="clear">Clear selection</button>';
+}
+async function selApply() {
+  const items = [...SEL.values()], admin = selAdmin();
+  const lvl = { id: 'nv', label: 'Level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))).concat(admin ? [{ v: '0', l: '(clear these levels)' }] : []) };
+  if (admin) {
+    let res = null;
+    const v = await mDialog({
+      title: 'Set level for ' + items.length + ' cells', text: 'Year ' + S.year + '. Saved at once, without approval; every cell gets its own audit line. Cells that cannot be edited (a skill calculated from sub-skills) are skipped.', ok: 'Save',
+      fields: [lvl, { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' }],
+      submit: async x => { res = await post('/api/admin/direct-edit-bulk', { year: S.year, cells: items.map(i => ({ code: i.code, field: i.field })), newValue: x.nv, reason: x.reason }); },
+    });
+    if (!v) return;
+    sessionStorage.setItem('sd_direct_reason', v.reason);
+    SEL.clear(); selDraw();
+    note('Saved ' + res.changed + ' cell(s), ' + res.unchanged + ' unchanged' + (res.skipped.length ? ', ' + res.skipped.length + ' skipped (' + res.skipped.slice(0, 3).map(s => s.code + ': ' + s.message).join('; ') + ')' : ''), true);
+    reroute(); return;
+  }
+  if (new Set(items.map(i => i.code)).size > 1) { note('Select cells of ONE engineer: changes for several engineers cannot share one approval.', false); return; }
+  const v = await mDialog({ title: 'Propose a level for ' + items.length + ' cells', text: 'The changes go to your basket. Nothing is sent until you submit the basket.', ok: 'Add to basket', fields: [lvl] });
+  if (!v) return;
+  const b0 = bkLoad(), live = bkLive(b0);
+  if (live && b0.code !== items[0].code) { note('Your basket holds changes for ' + b0.engineer + '. Submit or clear them first.', false); return; }
+  let b = live ? b0 : null; const skipped = []; let n = 0;
+  for (const i of items) {
+    let d;
+    try { d = await api('/api/cell-info?code=' + encodeURIComponent(i.code) + '&field=' + encodeURIComponent(i.field)); } catch (e) { skipped.push(i.label); continue; }
+    if (!d.canPropose) { skipped.push(i.label + ' (' + (d.why || 'not possible') + ')'); continue; }
+    if (d.value != null && d.value !== '' && Number(d.value) === Number(v.nv)) continue;
+    if (!b) b = { code: d.code, engineer: d.engineer, year: S.year, as: S.as, approvers: d.approvers, defaultApproverId: d.defaultApproverId, assignedApprover: d.assignedApprover, items: [] };
+    b.items = b.items.filter(x => x.field !== i.field).concat([{ field: i.field, label: d.label, old: d.value, nv: Number(v.nv) }]); n++;
+  }
+  if (b && b.items.length) bkSave(b);
+  SEL.clear(); selDraw();
+  note(n + ' change(s) added to your basket' + (skipped.length ? '. Skipped: ' + skipped.slice(0, 3).join('; ') : ''), n > 0);
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest && e.target.closest('[data-sel]'); if (!t) return;
+  if (t.dataset.sel === 'clear') { SEL.clear(); selDraw(); } else selApply();
+});
+window.addEventListener('hashchange', () => { SEL.clear(); selDraw(); });
+setTimeout(() => { const v = document.getElementById('view'); if (v) new MutationObserver(() => { if (SEL.size) selDraw(); }).observe(v, { childList: true, subtree: true }); }, 600);

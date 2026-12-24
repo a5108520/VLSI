@@ -316,6 +316,39 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('GET', '/api/audit');
   check('the import is audited', r.s === 200 && r.j.entries.some(e => e.action === 'Imported people'), r.j && r.j.entries && r.j.entries.slice(0, 4).map(e => e.action));
   for (const c of impCodes.concat([c3])) { r = await A('POST', '/api/admin/people/active', { code: c, active: false }); check('imported test person ' + c + ' deactivated', r.s === 200, r); }
+  // ---- bulk edit (Admin): one level for many cells, all or nothing; every cell is restored afterwards
+  const bkCells = [{ code: 'A01', field: 'final_sub:' + subB.id }, { code: 'A02', field: 'final_sub:' + subB.id }];
+  const bkOld = [];
+  for (const c of bkCells) { r = await A('GET', '/api/cell-info?code=' + c.code + '&field=' + encodeURIComponent(c.field)); bkOld.push(r.j.value); }
+  r = await call('POST', '/api/admin/direct-edit-bulk', MGR, { year: 2026, cells: bkCells, newValue: 4, reason: 'x' });
+  check('a section manager cannot bulk edit -> 403', r.s === 403, r);
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: bkCells, newValue: 4 });
+  check('bulk edit without a reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: bkCells, newValue: 9, reason: 'x' });
+  check('bulk level 9 -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: [{ code: 'A01', field: 'exp_years' }], newValue: 4, reason: 'x' });
+  check('bulk edit refuses non-level cells -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: bkCells.concat([bkCells[0]]), newValue: 4, reason: 'x' });
+  check('the same cell twice -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: bkCells.concat([{ code: 'A01', field: 'final_level:RTL' }]), newValue: 4, reason: 'bulk test' });
+  check('two cells set, the calculated skill is skipped and reported', r.s === 200 && r.j.changed + r.j.unchanged === 2 && r.j.skipped.length === 1, r.j);
+  r = await A('GET', '/api/cell-info?code=A02&field=' + encodeURIComponent(bkCells[1].field));
+  check('the value is stored', r.s === 200 && r.j.value === 4, r.j && r.j.value);
+  for (let i = 0; i < bkCells.length; i++) { r = await A('POST', '/api/admin/direct-edit', { code: bkCells[i].code, year: 2026, field: bkCells[i].field, newValue: bkOld[i] == null ? '' : bkOld[i], reason: 'restore' }); check('bulk test cell ' + i + ' restored', r.s === 200, r); }
+  r = await A('GET', '/api/audit');
+  check('the bulk edit is audited', r.s === 200 && r.j.entries.some(e => e.action === 'Bulk edit'), r.j && r.j.entries && r.j.entries.slice(0, 4).map(e => e.action));
+  // ---- add one person to a past year by hand (refusals; the positive case is covered where a person is created after a past year)
+  const AP = b => A('POST', '/api/admin/cycles/addperson', b);
+  r = await call('POST', '/api/admin/cycles/addperson', MGR, { year: 2025, code: 'A01', reason: 'x' });
+  check('a section manager cannot add people to a past year -> 403', r.s === 403, r);
+  r = await AP({ year: 2025, code: 'A01' });
+  check('adding a person without a reason -> 400', r.s === 400, r);
+  r = await AP({ year: 2026, code: 'A01', reason: 'x' });
+  check('an open year cannot be filled by hand -> 409', r.s === 409, r);
+  r = await AP({ year: 2025, code: 'MGRA', reason: 'x' });
+  check('a person who is not an Engineer -> 404', r.s === 404, r);
+  r = await AP({ year: 2025, code: 'A01', reason: 'x' });
+  check('a person already in that year -> 409', r.s === 409, r);
   // ---- cycles: validation
   r = await A('GET', '/api/admin/cycles');
   check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);
