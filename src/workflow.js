@@ -4,6 +4,7 @@
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const err = (c, m) => new HttpError(c, m);
+const { hasRole } = require('./roles.js');
 
 const NEXT = { Draft: 'SelfEvaluated', SelfEvaluated: 'Reviewed', Reviewed: 'FinalJudged' };
 const PREV = { SelfEvaluated: 'Draft', Reviewed: 'SelfEvaluated', FinalJudged: 'Reviewed' };
@@ -33,7 +34,7 @@ function create(db, { visible }) {
   const canReview = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
   function canApprove(me, e) {
     if (me.id === e.id) return false;                                   // nobody approves themselves
-    if (e.reviewer_id === e.approver_id) return me.role === 'DeptHead'; // Reviewer = Approver: department head approves
+    if (e.reviewer_id === e.approver_id) return hasRole(me, 'DeptHead'); // Reviewer = Approver: department head approves
     return me.id === e.approver_id || me.id === e.backup_approver_id;
   }
   const isActor = (stage, me, e) =>
@@ -250,7 +251,7 @@ function create(db, { visible }) {
     if (one("SELECT id FROM change_request WHERE employee_id=? AND year=? AND field=? AND decision='Pending'", e.id, year, field)) throw err(409, 'a pending request already exists for this field');
     let chosen = null;
     if (body.approverId != null && body.approverId !== '') {
-      const ap = one('SELECT id, role FROM employee WHERE id=? AND active=1', Number(body.approverId));
+      const ap = one('SELECT * FROM employee WHERE id=? AND active=1', Number(body.approverId));
       if (!ap || ap.id === me.id || !canApprove(ap, e)) throw err(400, 'that person cannot approve for this engineer');
       chosen = ap.id;
     }
@@ -340,7 +341,7 @@ function create(db, { visible }) {
   function cellInfo(me, year, q) {
     const e0 = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(q.get('code') || ''));
     const cy0 = one('SELECT state FROM cycle WHERE year=?', year);
-    const e = e0 && (e0.active || (me.role === 'Admin' && cy0 && cy0.state === 'Closed')) ? e0 : null;   // Admin can reach people who left, in a past year
+    const e = e0 && (e0.active || (hasRole(me, 'Admin') && cy0 && cy0.state === 'Closed')) ? e0 : null;   // Admin can reach people who left, in a past year
     if (!e || !visible(me, e)) throw err(404, 'engineer not found or not permitted');
     const field = String(q.get('field') || '');
     const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
@@ -369,15 +370,15 @@ function create(db, { visible }) {
     } else throw err(400, 'unsupported field');
     const info = lv != null ? (one('SELECT name, descriptor, evidence FROM cycle_level WHERE year=? AND level=?', year, lv) || one('SELECT name, descriptor, evidence FROM level_scale WHERE level=?', lv) || null) : null;
     const pend = one("SELECT c.id, c.new_value nv, c.reason, r.name rname, w.name wname FROM change_request c JOIN employee r ON r.id=c.requester_id LEFT JOIN employee w ON w.id=c.chosen_approver_id WHERE c.employee_id=? AND c.year=? AND c.field=? AND c.decision='Pending'", e.id, year, field);
-    const approvers = all("SELECT id, name, email, role FROM employee WHERE active=1 ORDER BY name").filter(p => p.id !== me.id && canApprove(p, e)).map(p => ({ id: p.id, name: p.name, email: p.email }));
+    const approvers = all("SELECT id, name, email, role, extra_roles FROM employee WHERE active=1 ORDER BY name").filter(p => p.id !== me.id && canApprove(p, e)).map(p => ({ id: p.id, name: p.name, email: p.email }));
     const asg = e.approver_id != null ? one('SELECT name FROM employee WHERE id=?', e.approver_id) : null;
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
     return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
       assignedApprover: asg ? asg.name : null, levelInfo: info, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
-      canPropose: !!allowed && !pend, formEdit: false, directEdit: me.role === 'Admin' && !!cy && cy.state !== 'Planned', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
+      canPropose: !!allowed && !pend, formEdit: false, directEdit: hasRole(me, 'Admin') && !!cy && cy.state !== 'Planned', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {
-    if (!['Admin', 'DeptHead'].includes(me.role)) throw err(403, 'the audit log is for Admin and the department head');
+    if (!(hasRole(me, 'Admin') || hasRole(me, 'DeptHead'))) throw err(403, 'the audit log is for Admin and the department head');
     const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
     const where = [], args = [];
     if (q.get('action')) { where.push('action=?'); args.push(q.get('action')); }

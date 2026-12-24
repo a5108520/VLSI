@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('./db.js');
+const { rolesOf } = require('./roles.js');
 
 const db = open();
 const PORT = Number(process.env.PORT || 3000);
@@ -26,7 +27,7 @@ const admin = require('./admin.js')(db, { HttpError, snapshot, mail });
 const notify = require('./notify.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
-const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', section: null };
+const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', roles: ['Guest'], section: null };
 // Sign-in by email only (no password): this is NOT authentication.
 // Only emails of the allowed domains (SKILL_EMAIL_DOMAINS, default renesas.com) that are in the employee list sign in; any other email is rejected (401). A guest exists only when the user chooses guest.
 const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(d => d.toLowerCase().replace(/^@/, ''));
@@ -43,19 +44,14 @@ function getMe(url) {
   if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
   const row = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email);
   // An address listed in SKILL_ADMIN_EMAILS is ALWAYS Admin, whatever its employee row says (so an Admin who changed their own role can still get back in).
-  if (row && ADMINS.includes(email)) return { ...row, role: 'Admin', section: 'All' };
-  if (row) return row;
-  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', section: 'All' };
+  if (row) { const rr = rolesOf(row); return { ...row, roles: ADMINS.includes(email) && !rr.includes('Admin') ? rr.concat('Admin') : rr }; }   // an address in SKILL_ADMIN_EMAILS is Admin on top of its own roles
+  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', roles: ['Admin'], section: 'All' };
   return { reject: email + ' is not in the department list; use your company email, or continue as guest' };
 }
 function visible(me, e) {
-  switch (me.role) {
-    case 'Guest': return false;
-    case 'Engineer': return e.id === me.id;
-    case 'Reviewer': return e.reviewer_id === me.id;
-    case 'Approver': return e.section === me.section;
-    default: return true; // DeptHead, Admin
-  }
+  const r = rolesOf(me);   // the union of everything the person's roles allow
+  if (r.includes('DeptHead') || r.includes('Admin')) return true;
+  return (r.includes('Engineer') && e.id === me.id) || (r.includes('Reviewer') && e.reviewer_id === me.id) || (r.includes('Approver') && e.section === me.section);
 }
 
 // ---------- data helpers ----------
@@ -136,10 +132,10 @@ function loadRows(year, me) {
 // ---------- endpoint builders ----------
 const scaleOf = year => all('SELECT l.level, COALESCE(c.name,l.name) name, COALESCE(c.descriptor,l.descriptor) descriptor, COALESCE(c.evidence,l.evidence) evidence, COALESCE(c.color,l.color) color FROM level_scale l LEFT JOIN cycle_level c ON c.level=l.level AND c.year=? ORDER BY l.level DESC', year);
 function meta(me, year) {
-  const users = all(`SELECT email, name, role, section FROM employee
-    WHERE role<>'Engineer' OR code IN ('A01','B01','C01') ORDER BY CASE role WHEN 'DeptHead' THEN 0 WHEN 'Admin' THEN 1 WHEN 'Approver' THEN 2 WHEN 'Reviewer' THEN 3 ELSE 4 END, section`);
+  const users = all(`SELECT email, name, role, extra_roles, section FROM employee
+    WHERE role<>'Engineer' OR extra_roles<>'' OR code IN ('A01','B01','C01') ORDER BY CASE role WHEN 'DeptHead' THEN 0 WHEN 'Admin' THEN 1 WHEN 'Approver' THEN 2 WHEN 'Reviewer' THEN 3 ELSE 4 END, section`);
   return {
-    me: { email: me.email, name: me.name, role: me.role, section: me.section },
+    me: { email: me.email, name: me.name, role: me.role, roles: rolesOf(me), section: me.section },
     years: all('SELECT year,state FROM cycle ORDER BY year'),
     skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
     scale: scaleOf(year),

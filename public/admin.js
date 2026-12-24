@@ -7,7 +7,7 @@ const r2 = v => Math.round(v * 100) / 100;
 async function pageAdmin(tab) {
   tab = tab || 'overview';
   $('#view').oninput = null; $('#view').onchange = null;
-  if (!M || M.me.role !== 'Admin') throw new Error('Admin only');
+  if (!M || !(M.me.roles || [M.me.role]).includes('Admin')) throw new Error('Admin only');
   const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale }[tab];
   if (!fn) { location.hash = '#admin/overview'; return; }
   $('#banner').removeAttribute('style');
@@ -135,7 +135,7 @@ async function adPeople() {
       let h = '<div class="tabs"><button class="btn" id="bAddU">' + (S.addOpen ? 'Close form' : '+ Add user') + '</button>' + (d.placeholderCount ? '<button class="btn" id="bPh">Deactivate placeholder people (' + d.placeholderCount + ')</button>' : '') + '</div>';
       if (S.addOpen) h += '<div class="card addu"><h3>Add user <span>sign-in email domains: ' + esc(d.domains.map(x => '@' + x).join(', ')) + '</span></h3><div class="frm">' +
         '<label>Email<input id="auE" type="text" placeholder="name@renesas.com"></label><label>Name<input id="auN" type="text"></label>' +
-        '<label>Role<select id="auR"><option>Engineer</option><option>Reviewer</option><option>Approver</option><option>DeptHead</option><option>Admin</option></select></label>' +
+        '<label>Roles' + roleBoxes(['Engineer'], 'data-au="1"') + '</label>' +
         '<label>Section<input id="auS" type="text" placeholder="A"></label><label>Experience (yrs)<input id="auX" type="number" min="0" max="60"></label>' +
         '<label>Reviewer<select id="auV">' + optE(d.reviewers, '') + '</select></label><label>Approver (blank = section manager)<select id="auA">' + optE(d.approvers, '') + '</select></label>' +
         '<label>&nbsp;<button class="btn pri" id="bAU">Add</button></label></div></div>';
@@ -143,7 +143,8 @@ async function adPeople() {
       return h;
     };
     const nameIn = p => '<input type="text" maxlength="60" data-p="' + esc(p.code) + '" data-f="name" value="' + esc(p.name) + '">';
-    const roleSel = p => '<select data-p="' + esc(p.code) + '" data-f="role">' + ['Engineer', 'Reviewer', 'Approver', 'DeptHead', 'Admin'].map(r => '<option' + (r === p.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select>';
+    const roleBoxes = (cur, attrs) => '<span class="rolebox">' + (d.allRoles || ['Engineer', 'Approver', 'DeptHead', 'Reviewer', 'Admin']).map(r => '<label><input type="checkbox" ' + attrs + ' value="' + r + '"' + (cur.includes(r) ? ' checked' : '') + '>' + r + '</label>').join('') + '</span>';
+    const roleSel = p => roleBoxes(p.roles || [p.role], 'data-p="' + esc(p.code) + '" data-f="roles"');
     const secIn = p => '<input type="text" maxlength="10" style="width:72px" data-p="' + esc(p.code) + '" data-f="section" value="' + esc(p.section) + '">';
     const emIn = p => '<input type="text" style="width:190px" data-p="' + esc(p.code) + '" data-f="email" value="' + esc(p.email) + '">';
     const cdIn = p => '<input type="text" maxlength="12" style="width:84px" data-p="' + esc(p.code) + '" data-f="ecode" value="' + esc(p.code) + '">';
@@ -151,7 +152,7 @@ async function adPeople() {
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
       addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
-      rows.map(p => p.role === 'Admin' ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
+      rows.map(p => p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + secIn(p) + '</td>' +
         '<td><input type="number" class="n" min="0" max="60" data-p="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
@@ -161,19 +162,20 @@ async function adPeople() {
     $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
     $('#bAddU').onclick = () => { S.addOpen = !S.addOpen; draw(); };
     if ($('#bPh')) $('#bPh').onclick = async () => { const cv = await mDialog({ title: 'Deactivate placeholder people', text: 'This deactivates every @example.com person. They are kept for history, not deleted.', ok: 'Deactivate', danger: true, fields: [{ id: 't', label: 'Type DEACTIVATE example.com to confirm', must: 'DEACTIVATE example.com', required: true }] }); if (!cv) return; const t = cv.t; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };
-    if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, role: g('auR'), section: g('auS'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
+    if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, roles: [...document.querySelectorAll('input[data-au]:checked')].map(i => i.value), section: g('auS'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
     document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !(await mConfirm('Deactivate ' + code, 'They can no longer sign in and disappear from the dashboards; history is kept.', 'Deactivate'))) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
     document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
       const code = b.dataset.sv, p = d.people.find(x => x.code === code), q = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]'), g = f => (q(f) ? q(f).value : '');
-      const body = { code, name: g('name'), email: g('email'), newCode: g('ecode'), role: g('role'), section: g('section') };
+      const body = { code, name: g('name'), email: g('email'), newCode: g('ecode'), roles: [...document.querySelectorAll('input[data-p="' + code + '"][data-f="roles"]:checked')].map(i => i.value), section: g('section') };
+      if (!body.roles.length) return note('Tick at least one role', false);
       if (q('reviewer')) { body.reviewerEmail = g('reviewer'); body.approverEmail = g('approver'); body.backupEmail = g('backup'); body.expYears = g('exp'); }
-      const changed = body.role !== p.role || body.section.trim().toUpperCase() !== String(p.section).toUpperCase() || body.email.trim().toLowerCase() !== String(p.email).toLowerCase() || body.newCode.trim().toUpperCase() !== p.code || (!!q('reviewer') && (body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '')));
-      { const em = String(p.email).toLowerCase(), roleChg = body.role !== p.role, msgs = [];
+      const changed = body.roles.slice().sort().join() !== (p.roles || [p.role]).slice().sort().join() || body.section.trim().toUpperCase() !== String(p.section).toUpperCase() || body.email.trim().toLowerCase() !== String(p.email).toLowerCase() || body.newCode.trim().toUpperCase() !== p.code || (!!q('reviewer') && (body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '')));
+      { const em = String(p.email).toLowerCase(), roleChg = body.roles.slice().sort().join() !== (p.roles || [p.role]).slice().sort().join(), qualApp = body.roles.some(r => r === 'Approver' || r === 'DeptHead'), qualRev = body.roles.some(r => r !== 'Admin'), msgs = [];
         const dep = d.people.filter(x => x.code !== code && (String(x.approver || '').toLowerCase() === em || String(x.backup || '').toLowerCase() === em)).length, rv0 = d.people.filter(x => x.code !== code && String(x.reviewer || '').toLowerCase() === em).length;
-        if (roleChg && !['Approver', 'DeptHead'].includes(body.role) && dep) msgs.push(dep + ' people have ' + p.name + ' as approver or backup: those assignments will be removed.');
-        if (roleChg && body.role === 'Admin' && rv0) msgs.push(rv0 + ' people have ' + p.name + ' as reviewer: those assignments will be removed.');
-        if (roleChg && body.role === 'Approver' && d.people.some(x => x.code !== code && x.role === 'Approver' && String(x.section).toUpperCase() === body.section.trim().toUpperCase())) msgs.push('Section ' + body.section.trim().toUpperCase() + ' already has a manager: it will have two.');
-        if (roleChg && em === String(M.me.email || '').toLowerCase()) msgs.push('You are changing your own role.');
+        if (roleChg && !qualApp && dep) msgs.push(dep + ' people have ' + p.name + ' as approver or backup: those assignments will be removed.');
+        if (roleChg && !qualRev && rv0) msgs.push(rv0 + ' people have ' + p.name + ' as reviewer: those assignments will be removed.');
+        if (roleChg && body.roles.includes('Approver') && d.people.some(x => x.code !== code && (x.roles || [x.role]).includes('Approver') && String(x.section).toUpperCase() === body.section.trim().toUpperCase())) msgs.push('Section ' + body.section.trim().toUpperCase() + ' already has a manager: it will have two.');
+        if (roleChg && em === String(M.me.email || '').toLowerCase()) msgs.push('You are changing your own roles.');
         if (msgs.length) { if (!(await mConfirm('Confirm this change', msgs.join('\n'), 'Apply anyway'))) return; body.force = true; } }
       if (changed) { const rv = await mDialog({ title: 'Change assignment', text: p.name, ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] }); if (!rv) return; body.reason = rv.r; }
       try {

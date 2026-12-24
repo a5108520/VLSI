@@ -2,13 +2,15 @@
 // Notifications (slide 8). "To do" = things waiting for me; "Sent / updates" = news about my own requests and records.
 // Everything is computed from the data on each request. Only the read marks of "Sent" items are stored (table notif_read).
 
+const { hasRole } = require('./roles.js');
+
 function create(db, { HttpError }) {
   const err = (c, m) => new HttpError(c, m);
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
-  const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? me.role === 'DeptHead' : me.id === e.approver_id);
+  const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') : me.id === e.approver_id);
   const DUE = { Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
   const WHAT = { Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
   const ownerOf = (status, e) => (status === 'Draft' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);

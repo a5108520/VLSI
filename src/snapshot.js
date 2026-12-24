@@ -7,8 +7,8 @@ const path = require('node:path');
 
 const RAW = ['level_scale', 'skill', 'subskill', 'employee', 'cycle', 'assessment_status', 'assessment', 'sub_assessment', 'target', 'change_request', 'audit_log', 'cycle_employee', 'cycle_skill', 'cycle_subskill', 'cycle_level'];
 const READABLE = [
-  ['people.csv', ['code', 'name', 'email', 'role', 'section', 'manager', 'exp_years', 'reviewer', 'approver', 'backup', 'active'],
-    `SELECT e.code, e.name, e.email, e.role, e.section, e.manager_email manager, e.exp_years, r.email reviewer, a.email approver, b.email backup, e.active
+  ['people.csv', ['code', 'name', 'email', 'role', 'extra_roles', 'section', 'manager', 'exp_years', 'reviewer', 'approver', 'backup', 'active'],
+    `SELECT e.code, e.name, e.email, e.role, e.extra_roles, e.section, e.manager_email manager, e.exp_years, r.email reviewer, a.email approver, b.email backup, e.active
      FROM employee e LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id ORDER BY e.section, e.code`],
   ['assessments.csv', ['year', 'section', 'code', 'name', 'status', 'skill', 'self', 'reviewer', 'final', 'target', 'ld_plan', 'ld_actual'],
     `SELECT a.year, e.section, e.code, e.name, s.status, k.code skill, a.self_level self, a.reviewer_level reviewer, a.final_level final, a.target_level target, a.ld_plan, a.ld_actual

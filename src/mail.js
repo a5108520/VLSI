@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+const { sqlHas } = require('./roles.js');
+
 function create(db, { dir }) {
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
@@ -39,7 +41,7 @@ function create(db, { dir }) {
     const out = [], t = nowD();
     const emp = new Map(all('SELECT * FROM employee').map(e => [e.id, e]));
     const em = id => (id != null && emp.get(id) ? emp.get(id).email : null);
-    const heads = all("SELECT email FROM employee WHERE active=1 AND role='DeptHead'").map(r => r.email);
+    const heads = all("SELECT email FROM employee WHERE active=1 AND " + sqlHas('DeptHead')).map(r => r.email);
     const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? heads : [em(e.approver_id), em(e.backup_approver_id)]);
     for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
       const y = c.year, others = new Set();

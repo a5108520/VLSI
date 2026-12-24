@@ -29,6 +29,8 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('migration 5: change_request has chosen_approver_id', r.out === 'true', r);
   r = js(a, OPEN + "process.stdout.write(String(d.prepare('PRAGMA table_info(change_request)').all().some(c=>c.name==='batch_id')))");
   check('migration 6: change_request has batch_id', r.out === 'true', r);
+  r = js(a, OPEN + "process.stdout.write(JSON.stringify({c:d.prepare('PRAGMA table_info(employee)').all().some(c=>c.name==='extra_roles'),v:m.SCHEMA_VERSION}))");
+  check('migration 7: employee has extra_roles and the schema version is at least 7', !!parse(r) && parse(r).c === true && parse(r).v >= 7, r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);

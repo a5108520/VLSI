@@ -467,3 +467,9 @@ tr.rowin { animation:rowin .3s ease-out; }
 tr.rowout, .tblw .colout { opacity:0; transition:opacity .16s ease-in; }
 @media (prefers-reduced-motion:reduce) { tr.rowin, .tblw.colanim th.subh, .tblw.colanim td.sbc { animation:none; } tr.rowout, .tblw .colout { transition:none; } }
 @media print { tr.fltrow { display:none; } }
+
+/* multi-role tick boxes (Admin > Roles & assignments) */
+.rolebox{display:inline-flex;flex-wrap:wrap;gap:2px 10px;max-width:230px;text-align:left}
+.rolebox label{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer}
+.rolebox input{margin:0}
+.addu .rolebox{max-width:none}

@@ -516,7 +516,7 @@ async function loadMeta() {
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').innerHTML = 'Welcome, <strong>' + esc(M.me.name) + '</strong>';
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
-  $('#navAdmin').hidden = M.me.role !== 'Admin';
+  $('#navAdmin').hidden = !(M.me.roles || [M.me.role]).includes('Admin');
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + 'Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
