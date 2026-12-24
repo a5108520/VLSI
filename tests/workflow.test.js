@@ -186,5 +186,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('rejecting a batch needs a comment -> 400', r.s === 400, r);
   r = await call('POST', '/api/change-requests/batch/' + bid2 + '/reject', bap.email, { comment: 'not needed' });
   check('batch rejected', r.s === 200 && r.j.count === 1, r);
+  r = await call('GET', '/api/home', HEAD);
+  check('home trend holds at most the last 12 years, oldest first, each with a target', r.s === 200 && r.j.trend.length >= 1 && r.j.trend.length <= 12 && r.j.trend.every((t, i, a) => typeof t.target === 'number' && (i === 0 || a[i - 1].year < t.year)) && r.j.trend[r.j.trend.length - 1].year === r.j.year, r.j && r.j.trend);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

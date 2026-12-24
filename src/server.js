@@ -186,7 +186,7 @@ function home(year, me) {
   const avgFinal = mean(approved.map(r => r.avg));
   const both = approved.filter(r => P.has(r.id));
   const delta = both.length ? mean(both.map(r => r.avg)) - mean(both.map(r => engAvg(P.get(r.id)))) : null;
-  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
+  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 12', year).map(r => r.year).reverse();   // last 12 years only
   const trend = years.map(y => {
     const f = finalsOf(y);
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));

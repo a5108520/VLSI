@@ -54,25 +54,25 @@ function donut(parts, center, sub) {
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target) {
-  if (pts.length && pts[pts.length - 1].target != null) target = pts[pts.length - 1].target;
-  const W = 760, H = 200, pl = 34, pr = 84, pt = 26, pb = 30, n = Math.max(1, pts.length);
-  const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(90, band * 0.5);
-  const tip = esc('Target|Department target ' + target + ' (set in Admin > Targets). A bar that reaches this line meets the target.');
-  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%"><defs><linearGradient id="bgb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient><linearGradient id="bgc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#14215c"/></linearGradient></defs>';
-  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="12" fill="#64748b">' + l + '</text>';
+  const W = 760, H = 210, pl = 30, pr = 8, pt = 22, pb = 26, n = Math.max(1, pts.length);
+  const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(30, band * 0.4), gap = 4;
+  const bar = (x, v, fill, tip) => {
+    const t = y(v), b = y(0), rr = Math.max(0, Math.min(5, (b - t) / 2));
+    return '<path class="yb" d="M' + x + ',' + b + ' V' + (t + rr) + ' Q' + x + ',' + t + ' ' + (x + rr) + ',' + t + ' H' + (x + bw - rr) + ' Q' + (x + bw) + ',' + t + ' ' + (x + bw) + ',' + (t + rr) + ' V' + b + ' Z" fill="' + fill + '" data-tip="' + esc(tip) + '"/>';
+  };
+  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%">';
+  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + l + '</text>';
   pts.forEach((p, i) => {
-    const cx = pl + band * i + band / 2, last = i === pts.length - 1;
-    s += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" font-size="13" fill="#64748b" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
-    if (p.avg == null) { s += '<text x="' + cx + '" y="' + (y(0) - 6) + '" text-anchor="middle" font-size="13" fill="#94a3b8">-</text>'; return; }
-    s += '<rect class="yb" x="' + (cx - bw / 2) + '" y="' + y(p.avg) + '" width="' + bw + '" height="' + (y(0) - y(p.avg)) + '" rx="8" fill="url(#' + (last ? 'bgc' : 'bgb') + ')" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/>' +
-      '<text x="' + cx + '" y="' + (y(p.avg) - 8) + '" text-anchor="middle" font-size="14" font-weight="800" fill="#0f172a">' + fmt(p.avg) + '</text>';
+    const t = p.target != null ? p.target : target, x0 = pl + band * i + (band - 2 * bw - gap) / 2, last = i === pts.length - 1;
+    s += bar(x0, t, '#7cc4f5', p.year + '|Target ' + t + '|Department target (set in Admin > Targets)') +
+      '<text x="' + (x0 + bw / 2) + '" y="' + (y(t) - 4) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + t + '</text>';
+    if (p.avg != null) s += bar(x0 + bw + gap, p.avg, '#16256b', p.year + '|Final ' + fmt(p.avg) + ' (target ' + t + ')|' + p.n + ' approved engineers') +
+      '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(p.avg) - 4) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#16256b">' + fmt(p.avg) + '</text>';
+    else s += '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(0) - 4) + '" text-anchor="middle" font-size="10" fill="#94a3b8" data-tip="' + esc(p.year + '|No approved final levels yet') + '">-</text>';
+    s += '<text x="' + (pl + band * i + band / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10" fill="#7b88a6" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
   });
-  s += pts.map((p, i) => { const t = p.target != null ? p.target : target, x1 = pl + band * i, x2 = x1 + band, ty = y(t); return '<line x1="' + x1 + '" x2="' + x2 + '" y1="' + ty + '" y2="' + ty + '" stroke="#e11d48" stroke-width="2"/><line x1="' + x1 + '" x2="' + x2 + '" y1="' + ty + '" y2="' + ty + '" stroke="transparent" stroke-width="14" style="cursor:help" data-tip="' + esc('Target ' + p.year + '|Department target ' + t + ' for ' + p.year + ' (set in Admin > Targets). A bar that reaches this line meets that year\'s target.') + '"/>'; }).join('') +
-    '' +
-    '<text x="' + (W - pr + 8) + '" y="' + (y(target) + 4) + '" text-anchor="start" font-size="12" font-weight="700" fill="#e11d48" data-tip="' + tip + '">target ' + target + '</text>';
-  return s + '</svg>';
+  return s + '</svg><div class="legend"><span><i style="background:#7cc4f5"></i>Target</span><span><i style="background:#16256b"></i>Final (average of approved engineers)</span></div>';
 }
-
 function lineChart(pts, target) {
   const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
   const x = i => pl + (n < 2 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
