@@ -439,3 +439,12 @@ td.ce { position:relative; } td.ce:hover::after { content:'\270E'; position:abso
 
 /* ---- history year select ---- */
 .dr-h3 .hyear { margin-left:10px; padding:3px 10px; border-radius:999px; border:0; background:var(--th-card,#f6f8fd); box-shadow:var(--th-sh,none); font:inherit; font-size:.8rem; font-weight:600; color:#4a5878; cursor:pointer; }
+
+/* ---- skill versus sub-skill columns ---- */
+.tblw th.subh { background:#dbeafe; color:#1d4ed8; font-size:.68rem; font-weight:700; }
+.tblw th.subh .hsk { display:block; font-size:.6rem; font-weight:800; color:#64748b; letter-spacing:.04em; }
+.tblw th.skx { box-shadow:inset 0 -4px 0 #f59e0b; }
+.tblw td.c:not(.sbc) { font-weight:800; }
+.tblw td.sbc { font-weight:500; font-size:.72rem; filter:saturate(.75); }
+.tblw td:not(.sbc) + td.sbc, .tblw th:not(.subh) + th.subh { border-left:3px solid #2563eb; }
+.tblw td.sbc:has(+ :not(.sbc)), .tblw th.subh:has(+ :not(.subh)) { border-right:3px solid #2563eb; }
