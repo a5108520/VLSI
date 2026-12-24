@@ -1,0 +1,163 @@
+'use strict';
+// E-mail notifications. Off by default (SKILL_MAIL=off). dry-run writes each mail as a file in <DATA_DIR>/mail-dryrun/ and sends nothing;
+// on sends with the host's sendmail (the same command the Redmine scripts use). Mail is derived from the data (no hooks in the write paths):
+// every scan computes the events, and the unique key "event|recipient" in mail_outbox makes sure the same mail is never sent twice.
+// The first scan after switching to "on" marks everything that already exists as skipped, so nobody gets a flood of old mail.
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+function create(db, { dir }) {
+  const all = (s, ...p) => db.prepare(s).all(...p);
+  const one = (s, ...p) => db.prepare(s).get(...p);
+  const run = (s, ...p) => db.prepare(s).run(...p);
+  const mode = () => { const m = String(process.env.SKILL_MAIL || 'off').toLowerCase(); return m === 'on' || m === 'dry-run' ? m : 'off'; };
+  const FROM = () => process.env.SKILL_MAIL_FROM || 'skill-dashboard@renesas.com';
+  const BASE = () => String(process.env.SKILL_BASE_URL || '').replace(/\/+$/, '');
+  const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
+  const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
+  const state = k => { const r = one('SELECT v FROM mail_state WHERE k=?', k); return r ? r.v : null; };
+  const setState = (k, v) => run('INSERT OR REPLACE INTO mail_state(k,v) VALUES (?,?)', k, v);
+  const link = h => (BASE() ? '\n\nOpen the dashboard: ' + BASE() + '/' + h : '');
+  const DAYS = 7;
+
+  function deliverable(email) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(e)) return false;
+    if (/@example\.com$/.test(e) && !(mode() === 'dry-run' && process.env.SKILL_MAIL_ALLOW_EXAMPLE === '1')) return false;   // placeholder people are never mailed
+    const p = one('SELECT id, active FROM employee WHERE lower(email)=?', e);
+    if (p && (!p.active || one('SELECT 1 x FROM mail_optout WHERE employee_id=?', p.id))) return false;
+    return true;
+  }
+  function queue(key, to, subject, body, status) {
+    const t = String(to || '').trim().toLowerCase();
+    if (!deliverable(t)) return 0;
+    return Number(run('INSERT OR IGNORE INTO mail_outbox(mkey,to_email,subject,body,status,created_at) VALUES (?,?,?,?,?,?)', key + '|' + t, t, String(subject).replace(/[\r\n]+/g, ' ').slice(0, 200), body, status, stamp()).changes);
+  }
+
+  function events() {
+    const out = [], t = nowD();
+    const emp = new Map(all('SELECT * FROM employee').map(e => [e.id, e]));
+    const em = id => (id != null && emp.get(id) ? emp.get(id).email : null);
+    const heads = all("SELECT email FROM employee WHERE active=1 AND role='DeptHead'").map(r => r.email);
+    const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? heads : [em(e.approver_id), em(e.backup_approver_id)]);
+    for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
+      const y = c.year, others = new Set();
+      const rows = all("SELECT e.*, s.status st, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
+      for (const e of rows) {
+        out.push({ key: 'open:' + y, to: [e.email], subject: 'Skill assessment ' + y + ' is open - please complete your self-evaluation',
+          body: 'Hello ' + e.name + ',\n\nThe ' + y + ' skill assessment is open. Please rate each sub-skill and submit your self-evaluation' + (c.self_due ? ' by ' + c.self_due : '') + '.' + link('#form/' + e.code) });
+        [em(e.reviewer_id)].concat(approversOf(e)).forEach(x => { if (x) others.add(x); });
+      }
+      for (const x of others) out.push({ key: 'open:' + y, to: [x], subject: 'Skill assessment ' + y + ' is open',
+        body: 'Hello,\n\nThe ' + y + ' skill assessment is open. Review deadline: ' + (c.review_due || '-') + ', final approval deadline: ' + (c.final_due || '-') + '. You will get a mail whenever an engineer is waiting for you.' + link('#sections/section') });
+      for (const e of rows) {
+        const link1 = link('#form/' + e.code);
+        if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)], subject: 'Review needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review.' + link1 });
+        if (e.st === 'Reviewed' || e.st === 'FinalJudged') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') is waiting for the final judgement and approval of the ' + y + ' levels.' + link1 });
+        if (e.st === 'Approved') out.push({ key: 'done:' + y + ':' + e.code + ':' + e.upd, to: [e.email], subject: 'Your ' + y + ' skill levels were approved',
+          body: 'Hello ' + e.name + ',\n\nYour ' + y + ' final skill levels were approved. Later edits go through a change request.' + link1 });
+        const due = e.st === 'Draft' ? c.self_due : e.st === 'SelfEvaluated' ? c.review_due : (e.st === 'Reviewed' || e.st === 'FinalJudged') ? c.final_due : null;
+        if (due) {
+          const dt = new Date(due + 'T23:59:59'), days = (dt - t) / 86400000;
+          const what = e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final judgement and approval';
+          const owners = e.st === 'Draft' ? [e.email] : e.st === 'SelfEvaluated' ? [em(e.reviewer_id)] : approversOf(e);
+          const to = owners.concat([e.manager_email]);
+          if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + e.st + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,
+            body: 'The ' + what + ' of ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.' + link1 });
+          else if (days <= DAYS) out.push({ key: 'soon:' + y + ':' + e.code + ':' + e.st + ':' + due, to, subject: 'Due soon: ' + what + ' for ' + e.name + ' (' + due + ')',
+            body: 'The ' + what + ' of ' + e.name + ' (' + y + ') is due on ' + due + '.' + link1 });
+        }
+      }
+    }
+    const groups = new Map();
+    for (const c of all('SELECT c.*, e.name ename, e.reviewer_id, e.approver_id, e.backup_approver_id, r.email remail FROM change_request c JOIN employee e ON e.id=c.employee_id JOIN employee r ON r.id=c.requester_id ORDER BY c.id')) {
+      const g = (c.batch_id ? 'b' + c.batch_id : 'c' + c.id) + ':' + c.decision;
+      if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c);
+    }
+    for (const [g, list] of groups) {
+      const c = list[0], lines = list.map(x => '- ' + x.field + ': ' + (x.old_value == null ? '' : x.old_value) + ' -> ' + (x.new_value == null ? '' : x.new_value)).join('\n');
+      const more = list.length > 1 ? ' (' + list.length + ' changes)' : '';
+      if (c.decision === 'Pending') out.push({ key: 'cr:' + g, to: c.chosen_approver_id != null ? [em(c.chosen_approver_id)] : approversOf(c), subject: 'Change request waiting for your approval: ' + c.ename + more,
+        body: 'A change request for ' + c.ename + ' is waiting for your decision.\n\n' + lines + '\n\nReason: ' + c.reason + link('#requests') });
+      else if (c.decision === 'Approved' || c.decision === 'Rejected') out.push({ key: 'cr:' + g, to: [c.remail], subject: 'Change request ' + c.decision.toLowerCase() + ': ' + c.ename + more,
+        body: 'Your change request for ' + c.ename + ' was ' + c.decision.toLowerCase() + '.\n\n' + lines + (c.decision_comment ? '\n\nComment: ' + c.decision_comment : '') + link('#requests') });
+    }
+    return out;
+  }
+
+  function scan() {
+    const m = mode(); if (m === 'off') return { mode: 'off', queued: 0 };
+    const base = m === 'on' && state('baseline_on') == null;
+    let n = 0;
+    for (const ev of events()) for (const to of new Set(ev.to.filter(Boolean).map(x => String(x).toLowerCase()))) n += queue(ev.key, to, ev.subject, ev.body, base ? 'skipped' : 'queued');
+    if (base) setState('baseline_on', stamp());
+    return { mode: m, queued: n, baseline: base };
+  }
+
+  const hdr = v => (/^[\x20-\x7e]*$/.test(v) ? v : '=?UTF-8?B?' + Buffer.from(v, 'utf8').toString('base64') + '?=');
+  const message = r => ['From: ' + FROM(), 'To: ' + r.to_email, 'Subject: ' + hdr(r.subject), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', r.body, ''].join('\n');
+  function sendOne(r) {
+    return new Promise(resolve => {
+      let done = false, tm = null, err = '';
+      const fin = (ok, msg) => { if (done) return; done = true; if (tm) clearTimeout(tm); resolve({ ok, msg }); };
+      let p;
+      try { p = spawn(process.env.SKILL_SENDMAIL || 'sendmail', ['-i', r.to_email], { stdio: ['pipe', 'ignore', 'pipe'] }); } catch (e) { return resolve({ ok: false, msg: e.message }); }
+      tm = setTimeout(() => { try { p.kill(); } catch (e) { /* ignore */ } fin(false, 'timeout after 30 s'); }, 30000);
+      p.stderr.on('data', d => { err += d; });
+      p.on('error', e => fin(false, e.message));
+      p.on('close', c => fin(c === 0, c === 0 ? '' : 'exit ' + c + ' ' + err.trim().slice(0, 300)));
+      p.stdin.on('error', () => { /* reported by close */ });
+      p.stdin.end(message(r));
+    });
+  }
+  let busy = false;
+  async function flush() {
+    if (busy) return; busy = true;
+    try {
+      const m = mode(); if (m === 'off') return;
+      let lastId = 0, batch;
+      while ((batch = all("SELECT * FROM mail_outbox WHERE status='queued' AND id>? ORDER BY id LIMIT 50", lastId)).length) for (const r of batch) {
+        lastId = r.id;
+        if (m === 'dry-run') {
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, String(r.id).padStart(5, '0') + '.eml'), message(r));
+          run("UPDATE mail_outbox SET status='dry', sent_at=? WHERE id=?", stamp(), r.id);
+        } else {
+          const res = await sendOne(r);
+          if (res.ok) run("UPDATE mail_outbox SET status='sent', sent_at=?, last_error=NULL WHERE id=?", stamp(), r.id);
+          else run('UPDATE mail_outbox SET attempts=attempts+1, last_error=?, status=? WHERE id=?', res.msg, r.attempts + 1 >= 5 ? 'failed' : 'queued', r.id);
+        }
+      }
+    } finally { busy = false; }
+  }
+
+  let tick = null;
+  function schedule(ms) {
+    if (mode() === 'off' || tick) return;
+    tick = setTimeout(async () => { tick = null; try { scan(); await flush(); } catch (e) { console.error('mail failed: ' + e.message); } }, ms || 3000);
+    if (tick.unref) tick.unref();
+  }
+  function start() {
+    if (mode() === 'off') return;
+    console.log('Mail: ' + mode() + (mode() === 'dry-run' ? ' (files in ' + dir + ')' : ' (sendmail, from ' + FROM() + ')'));
+    schedule(2000);
+    const iv = setInterval(() => schedule(1), 60000); if (iv.unref) iv.unref();
+  }
+  function test(to) {
+    const n = queue('test:' + Date.now() + ':' + Math.random(), to, 'Skill Dashboard test mail', 'This is a test mail from the Skill Dashboard (' + stamp() + '). If you can read it, sending works.', 'queued');
+    flush();
+    return n;
+  }
+  function status(limit) {
+    const lim = Math.max(1, Math.min(500, Number(limit) || 50));
+    const counts = {}; all('SELECT status, COUNT(*) c FROM mail_outbox GROUP BY status').forEach(r => { counts[r.status] = r.c; });
+    return { mode: mode(), from: FROM(), baseUrl: BASE(), sendmail: process.env.SKILL_SENDMAIL || 'sendmail', dir, counts,
+      optOut: all('SELECT e.code, e.name FROM mail_optout o JOIN employee e ON e.id=o.employee_id ORDER BY e.name'),
+      recent: all('SELECT id, to_email, subject, status, attempts, last_error, created_at, sent_at FROM mail_outbox ORDER BY id DESC LIMIT ?', lim) };
+  }
+  return { mode, scan, flush, schedule, start, test, status, dir };
+}
+module.exports = create;

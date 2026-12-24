@@ -188,5 +188,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('batch rejected', r.s === 200 && r.j.count === 1, r);
   r = await call('GET', '/api/home', HEAD);
   check('home trend holds at most the last 12 years, oldest first, each with a target', r.s === 200 && r.j.trend.length >= 1 && r.j.trend.length <= 12 && r.j.trend.every((t, i, a) => typeof t.target === 'number' && (i === 0 || a[i - 1].year < t.year)) && r.j.trend[r.j.trend.length - 1].year === r.j.year, r.j && r.j.trend);
+  r = await cinfo(E1, 'ld_plan:SYN');
+  check('cell-info says whether the cell is edited in the assessment form instead (false for an approved record)', r.s === 200 && r.j.formEdit === false, r.j);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

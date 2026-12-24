@@ -2,6 +2,7 @@ node_modules/
 /data/*.db
 /data/*.db-journal
 /data/snapshot/
+/data/mail-dryrun/
 *.log
 # Spec deck kept out of the repo by default
 *.pptx

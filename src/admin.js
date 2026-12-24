@@ -2,7 +2,7 @@
 // Admin console API: skills, cycles, people, targets, level scale. Admin role only. Node built-ins only.
 // Auth is still the ?as=<email> stub from server.js: NOT secure until SSO is connected.
 
-function create(db, { HttpError, snapshot }) {
+function create(db, { HttpError, snapshot, mail }) {
   const err = (c, m) => new HttpError(c, m);
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
@@ -486,6 +486,25 @@ function create(db, { HttpError, snapshot }) {
     });
   }
 
+  function mailGet(me, q) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); return mail.status(Number(q && q.get && q.get('limit')) || 50); }
+  function mailScan(me) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); const r = mail.scan(); mail.flush(); return Object.assign({ ok: true }, r); }
+  function mailTest(me, body) {
+    needAdmin(me);
+    const to = String(body.to || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(to)) throw err(400, 'invalid address');
+    if (!mail || mail.mode() === 'off') throw err(409, 'mail is off (SKILL_MAIL=off): set SKILL_MAIL=dry-run or on and restart');
+    const n = mail.test(to);
+    if (!n) throw err(409, 'that address is not deliverable (a placeholder @example.com address in real mode, an opted-out or inactive person)');
+    return { ok: true, queued: n };
+  }
+  function mailOptout(me, body) {
+    needAdmin(me);
+    const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
+    if (!e) throw err(404, 'person not found');
+    if (body.optOut === true) run('INSERT OR IGNORE INTO mail_optout(employee_id) VALUES (?)', e.id); else run('DELETE FROM mail_optout WHERE employee_id=?', e.id);
+    audit(me.email, body.optOut === true ? 'Mail opt-out' : 'Mail opt-in', e.name, '-', '-');
+    return { ok: true };
+  }
   function snapshotNow(me) {
     needAdmin(me);
     if (!snapshot || !snapshot.enabled) throw err(409, 'snapshot files are switched off (SKILL_SNAPSHOT=0)');
@@ -511,6 +530,10 @@ function create(db, { HttpError, snapshot }) {
       case 'POST /api/admin/people/active': return peopleActive(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
       case 'POST /api/admin/snapshot': return snapshotNow(me);
+      case 'GET /api/admin/mail': return mailGet(me, q);
+      case 'POST /api/admin/mail/scan': return mailScan(me);
+      case 'POST /api/admin/mail/test': return mailTest(me, body);
+      case 'POST /api/admin/mail/optout': return mailOptout(me, body);
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);

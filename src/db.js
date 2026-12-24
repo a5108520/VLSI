@@ -142,6 +142,21 @@ CREATE TABLE IF NOT EXISTS sub_assessment (
   final_note     TEXT,
   PRIMARY KEY (employee_id, year, subskill_id)
 );
+CREATE TABLE IF NOT EXISTS mail_outbox (
+  id         INTEGER PRIMARY KEY,
+  mkey       TEXT NOT NULL UNIQUE,          -- event key + recipient: the same event is never mailed twice to the same person
+  to_email   TEXT NOT NULL,
+  subject    TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'queued', -- queued | sent | dry | skipped | failed
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at    TEXT
+);
+CREATE TABLE IF NOT EXISTS mail_state (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS mail_optout (employee_id INTEGER PRIMARY KEY REFERENCES employee(id));
+
 CREATE TABLE IF NOT EXISTS notif_read (
   employee_id INTEGER NOT NULL,
   nkey        TEXT NOT NULL,

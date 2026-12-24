@@ -427,3 +427,12 @@ body { background:linear-gradient(135deg,#dde6f4,#f4f7fc); background-attachment
 .basket .bchip { background:rgba(255,255,255,.16); border-radius:999px; padding:2px 10px; font-size:.76rem; }
 .basket .bchip a { cursor:pointer; margin-left:4px; font-weight:800; }
 .basket .btn { box-shadow:none; }
+
+/* ---- number inside the bar ---- */
+main#view:has(> .kpis) > .hg { grid-auto-rows:auto; }
+.sklist { max-height:340px; overflow-y:auto; padding-right:6px; }
+.prg { min-width:150px; }
+.prg .pb { position:relative; height:20px; min-width:130px; border-radius:999px; overflow:hidden; }
+.prg .pb > i { position:absolute; left:0; top:0; height:100%; display:block; border-radius:999px; }
+.prg .pb .pctn { position:absolute; left:0; right:0; top:0; min-width:0; text-align:center; font-size:.72rem; font-weight:700; line-height:20px; color:#0f172a; text-shadow:0 0 3px rgba(255,255,255,.9); }
+td.ce { position:relative; } td.ce:hover::after { content:'\270E'; position:absolute; top:0; right:3px; font-size:.62rem; color:#2563eb; }

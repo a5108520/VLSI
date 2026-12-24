@@ -35,6 +35,14 @@ set FQDN = "`hostname`"
 set FQDN2 = "`hostname -f |& head -1`"
 if ("$FQDN2" =~ *.* && "$FQDN2" !~ "* *") set FQDN = "$FQDN2"
 
+## E-mail (uses the host's sendmail, like the Redmine scripts):
+##   off      nothing is sent
+##   dry-run  writes every mail as a file in DATA_DIR/mail-dryrun, sends nothing (read them first)
+##   on       sends with sendmail
+setenv SKILL_MAIL dry-run
+setenv SKILL_MAIL_FROM "bao.phan.uj@renesas.com"
+setenv SKILL_BASE_URL "http://${FQDN}:${PORT}"
+
 echo "Starting Skill Dashboard on $FQDN (data: $DATA_DIR) ..."
 echo ""
 echo "  Open this link in your browser:   http://${FQDN}:${PORT}/"

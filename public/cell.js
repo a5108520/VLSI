@@ -23,13 +23,13 @@ function cellPanel(d) {
       (lv && lv.descriptor ? '<h4 class="cph">Details</h4><p class="cpt">' + esc(lv.descriptor) + '</p>' : '') +
       (d.pending ? '<div class="cpend">Pending approval, awaiting ' + esc(d.pending.awaiting || 'an approver') + '. Proposed: ' + esc(d.pending.newValue) + ' (by ' + esc(d.pending.requester) + '). Reason: ' + esc(d.pending.reason) + '</div>' : '') +
       (!d.canPropose && d.why && !d.pending ? '<div class="cwhy">' + esc(d.why) + '</div>' : '') +
-      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button><button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button></div></div>';
+      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (!d.canPropose && d.formEdit ? '<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
     document.body.appendChild(ov);
     function close(v) { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(null); } }
     document.addEventListener('keydown', onKey, true);
     ov.addEventListener('mousedown', e => { if (e.target === ov) close(null); });
-    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' ? 'propose' : null); });
+    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' ? 'propose' : b.dataset.c === 'form' ? 'form' : null); });
     const pb = ov.querySelector('[data-c=propose]'); (pb && !pb.disabled ? pb : ov.querySelector('[data-c=close]')).focus();
   });
 }
@@ -97,5 +97,5 @@ async function openCell(code, field, label) {
   let d;
   try { d = await api('/api/cell-info?code=' + encodeURIComponent(code) + '&field=' + encodeURIComponent(field)); }
   catch (e) { note(e.message || String(e), false); return; }
-  if ((await cellPanel(d)) === 'propose') await proposeCell(d);
+  const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code);
 }

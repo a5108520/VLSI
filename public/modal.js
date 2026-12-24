@@ -42,7 +42,7 @@ function mDialog(o) {
 async function mConfirm(title, text, ok) { return !!(await mDialog({ title, text, ok: ok || 'OK' })); }
 
 // edit from a cell: an approved final level becomes clickable and opens a "Request an edit" dialog
-const ceAttr = (code, field, label, old) => ' data-ce="1" data-ce-code="' + esc(code) + '" data-ce-field="' + esc(field) + '" data-ce-label="' + esc(label) + '" data-ce-old="' + esc(old) + '" data-tip="' + esc(label + '|Current: ' + (old === '' ? '(empty)' : old) + '|Click for details') + '"';
+const ceAttr = (code, field, label, old) => ' data-ce="1" data-ce-code="' + esc(code) + '" data-ce-field="' + esc(field) + '" data-ce-label="' + esc(label) + '" data-ce-old="' + esc(old) + '" data-tip="' + esc(label + '|Current: ' + (old === '' ? '(empty)' : old) + '|Click to view or propose a change') + '"';
 function fcell(v, code, field, label) { return v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + ' ce"' + ceAttr(code, field, label, v) + '>' + v + '</td>'; }
 document.addEventListener('click', e => {
   const c = e.target.closest && e.target.closest('[data-ce]'); if (!c) return;

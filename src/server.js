@@ -21,7 +21,8 @@ const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
 const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'snapshot') });
-const admin = require('./admin.js')(db, { HttpError, snapshot });
+const mail = require('./mail.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'mail-dryrun') });
+const admin = require('./admin.js')(db, { HttpError, snapshot, mail });
 const notify = require('./notify.js')(db, { HttpError });
 
 // ---------- identity and visibility ----------
@@ -424,7 +425,7 @@ function api(url, res, method = 'GET', body = null) {
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
       if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
-      if (method !== 'GET') snapshot.schedule();
+      if (method !== 'GET') { snapshot.schedule(); mail.schedule(); }
       return send(res, 200, w);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.code, { error: e.message });
@@ -487,4 +488,8 @@ const server = http.createServer((req, res) => {
 });
 
 snapshot.schedule(1500);
-server.listen(PORT, HOST, () => console.log(`Skill dashboard on http://${HOST}:${PORT}  (db: ${require('./db.js').DB_PATH})`));
+mail.start();
+server.listen(PORT, HOST, () => {
+  const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
+  console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
+});

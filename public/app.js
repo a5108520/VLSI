@@ -187,7 +187,7 @@ async function pageHome() {
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, red line = target (hover it for details)</p>' + skillRows + '</div>' +
+    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div></div>' +
     '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><p class="cap">' + cap + '</p>' + sec + leg + '</div>' +
     '</div>';
 }
@@ -213,7 +213,7 @@ const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.s
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
       (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
-      '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i></div><b class="pctn">' + p + '%</b></div></td><td><b>' + r.total + '</b></td>' +
+      '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i><b class="pctn">' + p + '%</b></div></div></td><td><b>' + r.total + '</b></td>' +
       np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
       lvCells(r, tot) + '</tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
   };
@@ -246,7 +246,7 @@ function colList(codes, sm) {
 }
 const cxBtn = (c, sm) => ((sm[c] || []).length ? ' <span class="cx" data-colx="' + esc(c) + '" title="Expand into sub-skills">' + (S.colExp.has(c) ? '&#9662;' : '&#9656;') + '</span>' : '');
 const sbc = (h, c) => (c.sub ? h.replace('<td class="', '<td class="sbc ') : h);
-const progCell = v => '<td><div class="prg"><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i></div><b class="pctn">' + fmt(v) + '</b></div></td>';
+const progCell = v => '<td><div class="prg"><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i><b class="pctn">' + fmt(v) + '</b></div></div></td>';
 function bar(s, sub, tgt) {
   const t = sub ? tgt : s.target;
   return '<div class="brow' + (sub ? ' subb' : '') + '" data-go="#sections/skill" style="cursor:pointer"><span>' + (sub ? '&nbsp;&nbsp;&nbsp;' : '') + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + t + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + t / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>';
@@ -281,7 +281,7 @@ async function pageBySkill() {
 }
 
 // ---------- engineers: ONE list, grouped by section or flat (replaces the by-engineer table and the heatmap) ----------
-const apprCell = (a, t) => '<td><div class="prg"><div class="pb"><i style="width:' + (t ? Math.round(100 * a / t) : 0) + '%"></i></div><b class="pctn">' + a + ' / ' + t + '</b></div></td>';
+const apprCell = (a, t) => '<td><div class="prg"><div class="pb"><i style="width:' + (t ? Math.round(100 * a / t) : 0) + '%"></i><b class="pctn">' + a + ' / ' + t + '</b></div></div></td>';
 S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
 async function pageEngineers(mode, focus) {
   S.emode = mode;
