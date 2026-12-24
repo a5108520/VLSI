@@ -31,7 +31,7 @@ async function adSkills() {
   const d = await api('/api/admin/skills');
   const cur = d.openYear != null ? d.openYear : d.nextYear - 1;
   const model = d.skills.map(k => ({ id: k.id, code: k.code, name: k.name, weight: k.weight, retired: k.retired, retiredFrom: k.retiredFrom, activeFrom: k.activeFrom,
-    subs: k.subs.map(s => ({ id: s.id, name: s.name, share: s.share, retired: s.retired })) }));
+    subs: k.subs.map(s => ({ id: s.id, name: s.name, share: s.share, retired: s.retired, activeFrom: s.activeFrom })) }));
   const totals = () => {
     const w = model.filter(k => !k.retired).reduce((a, k) => a + (Number(k.weight) || 0), 0), el = $('#wTot');
     el.textContent = 'Skill weights total ' + r2(w) + '%'; el.className = Math.abs(w - 100) < 0.01 ? 'okc' : 'bad';
@@ -48,23 +48,23 @@ async function adSkills() {
       body += '<tr class="sec"><td class="l"><input type="text" class="w" data-i="' + i + '" data-f="name" value="' + esc(k.name) + '"></td>' +
         '<td><input type="text" class="n" data-i="' + i + '" data-f="code" value="' + esc(k.code) + '"' + (k.id != null ? ' readonly' : '') + '></td>' +
         '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-f="weight" value="' + esc(k.weight) + '"> %</td>' +
-        '<td>' + (k.activeFrom || 'next cycle') + '</td>' +
+        '<td><input type="number" class="n" min="2000" max="' + d.nextYear + '" placeholder="next cycle" data-i="' + i + '" data-f="activeFrom" value="' + esc(k.activeFrom == null ? '' : k.activeFrom) + '" title="First cycle year in which this skill exists. Lower it to give the skill past years."></td>' +
         '<td><label><input type="checkbox" data-i="' + i + '" data-f="retired"' + (k.retired ? ' checked' : '') + (lock ? ' disabled' : '') + '> retired' + (k.retiredFrom != null ? ' from ' + k.retiredFrom : '') + '</label></td>' +
         '<td><button class="btn" data-addsub="' + i + '">+ Sub-skill</button> <span class="sTot" data-i="' + i + '"></span></td></tr>';
       k.subs.forEach((s, j) => {
         body += '<tr class="sub"><td class="l"><input type="text" class="w" data-i="' + i + '" data-j="' + j + '" data-f="name" value="' + esc(s.name) + '"></td><td></td>' +
-          '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-j="' + j + '" data-f="share" value="' + esc(s.share) + '"> %</td><td></td>' +
+          '<td><input type="number" class="n" step="0.1" min="0" max="100" data-i="' + i + '" data-j="' + j + '" data-f="share" value="' + esc(s.share) + '"> %</td><td><input type="number" class="n" min="2000" max="' + d.nextYear + '" placeholder="next cycle" data-i="' + i + '" data-j="' + j + '" data-f="activeFrom" value="' + esc(s.activeFrom == null ? '' : s.activeFrom) + '"></td>' +
           '<td><label><input type="checkbox" data-i="' + i + '" data-j="' + j + '" data-f="retired"' + (s.retired ? ' checked' : '') + '> retired</label></td><td></td></tr>';
       });
     });
     $('#view').innerHTML = '<h2 class="pg">Skills &amp; sub-skills</h2><p class="lead">Weights of active skills must total 100%, and sub-skill shares 100% per skill. Changes apply from cycle ' + d.nextYear + '; closed years keep their skills. Retiring keeps history.</p>' + adTabs('skills') +
       '<div class="tabs"><button class="btn" id="bAdd">+ Add skill</button><button class="btn" id="bSave">Save changes</button><span id="wTot"></span></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Code</th><th>Weight / share</th><th>Active from</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
-    document.querySelectorAll('[data-addsub]').forEach(b => { b.onclick = () => { model[+b.dataset.addsub].subs.push({ id: null, name: '', share: 0, retired: false }); draw(); }; });
+    document.querySelectorAll('[data-addsub]').forEach(b => { b.onclick = () => { model[+b.dataset.addsub].subs.push({ id: null, name: '', share: 0, retired: false, activeFrom: null }); draw(); }; });
     $('#bAdd').onclick = () => { model.push({ id: null, code: '', name: '', weight: 0, retired: false, retiredFrom: null, activeFrom: null, subs: [] }); draw(); };
     $('#bSave').onclick = async () => {
       const body2 = { skills: model.map(k => ({ id: k.id, code: k.code, name: k.name, weight: Number(k.weight), retired: k.retired, activeFrom: k.activeFrom,
-        subs: k.subs.map(s => ({ id: s.id, name: s.name, share: Number(s.share), retired: s.retired })) })) };
+        subs: k.subs.map(s => ({ id: s.id, name: s.name, share: Number(s.share), retired: s.retired, activeFrom: s.activeFrom })) })) };
       if (d.openYear != null) { if (!(await mConfirm('Save skill changes', 'Cycle ' + d.openYear + ' is running. Changes apply from cycle ' + d.nextYear + '.', 'Save'))) return; body2.confirm = true; }
       try { const r = await post('/api/admin/skills/save', body2); await loadMeta(); await adSkills(); note('Saved ' + r.changes + ' change(s), effective from cycle ' + r.nextYear, true); }
       catch (e) { note(e.message, false); }
@@ -86,15 +86,22 @@ async function adCycles() {
   const di = (y, f, v, dis) => '<input type="date" data-y="' + y + '" data-f="' + f + '" value="' + esc(v || '') + '"' + (dis ? ' disabled' : '') + '>';
   const miss = d.missingAssignments.length ? '<div class="sent">Missing reviewer or approver (a cycle cannot open until fixed): ' + esc(d.missingAssignments.join(', ')) + '. See Roles &amp; assignments.</div>' : '';
   $('#view').innerHTML = '<h2 class="pg">Cycles &amp; deadlines</h2><p class="lead">Open or close a year and set a deadline per stage. Closing makes every record read-only.</p>' + adTabs('cycles') + miss +
-    '<div class="tabs"><button class="btn" id="bPlan">+ Plan next cycle</button></div>' +
+    '<div class="tabs"><button class="btn" id="bPlan">+ Plan next cycle</button><button class="btn" id="bPast">+ Add past year</button></div>' +
     '<div class="tblw"><table><thead><tr><th>Year</th><th>State</th><th>Self-eval due</th><th>Review due</th><th>Final due</th><th>Approved</th><th>Actions</th></tr></thead><tbody>' +
     d.cycles.map(c => { const ro = c.state === 'Closed';
       return '<tr><td class="c">' + c.year + '</td><td><span class="badge" style="background:' + col[c.state] + '">' + c.state + '</span></td><td>' + di(c.year, 'selfDue', c.selfDue, ro) + '</td><td>' + di(c.year, 'reviewDue', c.reviewDue, ro) + '</td><td>' + di(c.year, 'finalDue', c.finalDue, ro) + '</td>' +
-        '<td>' + c.approved + ' / ' + c.total + '</td><td>' + (ro ? '' : '<button class="btn" data-save="' + c.year + '">Save deadlines</button> ') +
+        '<td>' + c.approved + ' / ' + c.total + '</td><td>' + (ro ? '<button class="btn" data-fill="' + c.year + '" title="Add people and skill cells that were created after this year was added">Fill missing people / cells</button>' : '<button class="btn" data-save="' + c.year + '">Save deadlines</button> ') +
         (c.state === 'Planned' ? '<button class="btn" data-open="' + c.year + '">Open cycle</button>' : '') + (c.state === 'Open' ? '<button class="btn" data-close="' + c.year + '">Close cycle</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   const vals = y => { const g = f => document.querySelector('input[data-y="' + y + '"][data-f="' + f + '"]').value; return { year: y, selfDue: g('selfDue'), reviewDue: g('reviewDue'), finalDue: g('finalDue') }; };
   const done = async msg => { await loadMeta(); await adCycles(); note(msg, true); };
   $('#bPlan').onclick = async () => { try { const r = await post('/api/admin/cycles/plan', {}); await done('Planned cycle ' + r.year + ' (deadlines copied from the previous year)'); } catch (e) { note(e.message, false); } };
+  $('#bPast').onclick = async () => {
+    const first = d.cycles.filter(c => c.state !== 'Closed').reduce((m, c) => Math.min(m, c.year), 9999);
+    const v = await mDialog({ title: 'Add a past year', text: 'Creates the year as closed, with every person and skill as they are today. Then choose it in the Year box and click a cell to enter its levels: Admin edits closed years directly (with a reason, no approval, audited). A skill must start in or before that year (Skills & sub-skills > Active from).', ok: 'Add year', fields: [{ id: 'y', label: 'Year (earlier than ' + first + ')', type: 'number', required: true }] });
+    if (!v) return;
+    try { const r = await post('/api/admin/cycles/addpast', { year: Number(v.y) }); await done('Added past year ' + r.year + ' with ' + r.engineers + ' engineers. Choose it in the Year box and click cells to enter data'); } catch (e) { note(e.message, false); }
+  };
+  document.querySelectorAll('[data-fill]').forEach(b => { b.onclick = async () => { const y = Number(b.dataset.fill); try { const r = await post('/api/admin/cycles/syncpast', { year: y }); await done('Year ' + y + ': ' + r.addedPeople + ' people added, ' + r.engineers + ' engineers in total'); } catch (e) { note(e.message, false); } }; });
   document.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => {
     const y = Number(b.dataset.save), body = vals(y), open = d.cycles.find(c => c.year === y).state === 'Open';
     if (open) { if (!(await mConfirm('Save deadlines', 'Cycle ' + y + ' is running. Changing deadlines changes which engineers count as overdue.', 'Save'))) return; body.confirm = true; }
@@ -164,8 +171,8 @@ async function adPeople() {
 }
 
 async function adTargets() {
-  const d = await api('/api/admin/targets'), ro = d.state === 'Closed' || d.state == null;
-  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is closed or not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
+  const d = await api('/api/admin/targets'), ro = d.state == null;
+  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
     '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button>') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
     d.scopes.map(s => '<tr><td class="l">' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</td>' + d.codes.map(c => {

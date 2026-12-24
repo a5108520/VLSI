@@ -176,7 +176,7 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
 
   // ---- targets
   r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: [] });
-  check('closed year targets read-only -> 409', r.s === 409, r);
+  check('Admin can save the targets of a closed year (entering past data)', r.s === 200, r);
   r = await A('GET', '/api/admin/targets', undefined, 2027);
   check('2027 targets: Department + 3 sections, AVG column', r.j && r.j.scopes.length === 4 && r.j.codes.includes('AVG') && r.j.state === 'Open', r.j);
   r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: 6 }] });

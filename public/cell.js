@@ -22,14 +22,14 @@ function cellPanel(d) {
       (lv && lv.evidence ? '<h4 class="cph">Evidence expected at this level</h4><p class="cpt">' + esc(lv.evidence) + '</p>' : '') +
       (lv && lv.descriptor ? '<h4 class="cph">Details</h4><p class="cpt">' + esc(lv.descriptor) + '</p>' : '') +
       (d.pending ? '<div class="cpend">Pending approval, awaiting ' + esc(d.pending.awaiting || 'an approver') + '. Proposed: ' + esc(d.pending.newValue) + ' (by ' + esc(d.pending.requester) + '). Reason: ' + esc(d.pending.reason) + '</div>' : '') +
-      (!d.canPropose && d.why && !d.pending ? '<div class="cwhy">' + esc(d.why) + '</div>' : '') +
-      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (!d.canPropose && d.formEdit ? '<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
+      (!d.directEdit && !d.canPropose && d.why && !d.pending ? '<div class="cwhy">' + esc(d.why) + '</div>' : '') +
+      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (d.directEdit ? '<button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : !d.canPropose && d.formEdit ?'<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
     document.body.appendChild(ov);
     function close(v) { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(null); } }
     document.addEventListener('keydown', onKey, true);
     ov.addEventListener('mousedown', e => { if (e.target === ov) close(null); });
-    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' ? 'propose' : b.dataset.c === 'form' ? 'form' : null); });
+    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' || b.dataset.c === 'form' || b.dataset.c === 'direct' ? b.dataset.c : null); });
     const pb = ov.querySelector('[data-c=propose]'); (pb && !pb.disabled ? pb : ov.querySelector('[data-c=close]')).focus();
   });
 }
@@ -93,9 +93,25 @@ async function submitBasket() {
   await mDialog({ title: 'Request sent', text: 'Pending approval, awaiting ' + (who ? who.name : (b.assignedApprover || 'an approver')) + '.', ok: 'OK' });
   if (typeof route === 'function') route();
 }
+// Admin only, closed (past) years: the value is saved at once (no approval), with a reason, and written to the audit log
+async function directEditCell(d) {
+  const cur = d.value == null || d.value === '' ? '(empty)' : String(d.value);
+  const nv = d.kind === 'level' ? { id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))).concat([{ v: '0', l: '(clear this level)' }]) }
+    : d.kind === 'number' ? { id: 'nv', label: 'Experience in years (blank = clear)', type: 'number' }
+    : { id: 'nv', label: 'Text (blank = clear)', type: 'textarea', value: d.value || '' };
+  const v = await mDialog({
+    title: 'Edit directly (Admin)', text: d.label + ' - ' + S.year + '\nCurrent: ' + cur + '\nSaved at once, without approval, and written to the audit log.', ok: 'Save',
+    fields: [nv, { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' }],
+    submit: x => post('/api/admin/direct-edit', { code: d.code, year: S.year, field: d.field, newValue: x.nv, reason: x.reason }),
+  });
+  if (!v) return;
+  sessionStorage.setItem('sd_direct_reason', v.reason);
+  note('Saved: ' + d.label + ' (' + S.year + ')', true);
+  if (typeof route === 'function') route();
+}
 async function openCell(code, field, label) {
   let d;
   try { d = await api('/api/cell-info?code=' + encodeURIComponent(code) + '&field=' + encodeURIComponent(field)); }
   catch (e) { note(e.message || String(e), false); return; }
-  const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code);
+  const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code); else if (act === 'direct') await directEditCell(d);
 }

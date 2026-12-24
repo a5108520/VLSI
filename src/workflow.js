@@ -333,7 +333,9 @@ function create(db, { visible }) {
     return { requests: out };
   }
   function cellInfo(me, year, q) {
-    const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer' AND active=1", String(q.get('code') || ''));
+    const e0 = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(q.get('code') || ''));
+    const cy0 = one('SELECT state FROM cycle WHERE year=?', year);
+    const e = e0 && (e0.active || (me.role === 'Admin' && cy0 && cy0.state === 'Closed')) ? e0 : null;   // Admin can reach people who left, in a past year
     if (!e || !visible(me, e)) throw err(404, 'engineer not found or not permitted');
     const field = String(q.get('field') || '');
     const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
@@ -356,6 +358,7 @@ function create(db, { visible }) {
       why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : '';
     } else if (field === 'exp_years') {
       kind = 'number'; value = e.exp_years;
+      if (cy && cy.state === 'Closed') { const ce0 = one('SELECT exp_years x FROM cycle_employee WHERE year=? AND employee_id=?', year, e.id); if (ce0) value = ce0.x; }
       allowed = mine && open;
       why = !mine ? 'only the person can propose a change to their own experience' : !open ? 'cycle ' + year + ' is not open' : '';
     } else throw err(400, 'unsupported field');
@@ -366,7 +369,7 @@ function create(db, { visible }) {
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
     return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
       assignedApprover: asg ? asg.name : null, levelInfo: info, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
-      canPropose: !!allowed && !pend, formEdit: false, why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
+      canPropose: !!allowed && !pend, formEdit: false, directEdit: me.role === 'Admin' && !!cy && cy.state === 'Closed', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {
     if (!['Admin', 'DeptHead'].includes(me.role)) throw err(403, 'the audit log is for Admin and the department head');

@@ -71,6 +71,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const old = new Map(all('SELECT * FROM skill').map(k => [k.id, k]));
     const oldSubs = new Map(all('SELECT * FROM subskill').map(s => [s.id, s]));
     const num = (v, what, lo, hi) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || n < lo || n > hi) throw err(400, what + ' must be a number between ' + lo + ' and ' + hi); return n; };
+    const yearOf = (v, what) => { if (v === '' || v == null) return null; const n = Number(v); if (!Number.isInteger(n) || n < 2000 || n > ny) throw err(400, (what ? what + ': ' : '') + '"active from" must be a year between 2000 and ' + ny); return n; };
     const codes = new Set(); let wsum = 0;
     for (const o of old.values()) {
       if (o.retired_from == null && !body.skills.some(k => Number(k.id) === o.id)) throw err(400, 'skill ' + o.code + ' is missing; retire it instead of deleting');
@@ -87,6 +88,7 @@ function create(db, { HttpError, snapshot, mail }) {
       const retired = !!k.retired;
       if (o && o.retired_from != null && !retired && o.retired_from <= cur) throw err(409, code + ' was retired from cycle ' + o.retired_from + ' and cannot be restored');
       const w = num(k.weight, code + ' weight', 0, 100);
+      const afY = yearOf(k.activeFrom, code); if (o && afY != null && afY > o.active_from) throw err(409, code + ': "active from" can only be moved earlier');
       if (!retired) wsum += w;
       if (!Array.isArray(k.subs)) k.subs = [];
       let ssum = 0, sn = 0;
@@ -95,6 +97,8 @@ function create(db, { HttpError, snapshot, mail }) {
         if (!sname) throw err(400, code + ': sub-skill name is required');
         if (s.id != null && !oldSubs.has(Number(s.id))) throw err(404, 'unknown sub-skill id ' + s.id);
         const sh = num(s.share, code + ' / ' + sname + ' share', 0, 100);
+        const sa0 = yearOf(s.activeFrom, code + ' / ' + sname), sold0 = s.id != null ? oldSubs.get(Number(s.id)) : null;
+        if (sold0 && sa0 != null && sa0 > sold0.active_from) throw err(409, code + ' / ' + sname + ': "active from" can only be moved earlier');
         if (!s.retired) { ssum += sh; sn++; }
       });
       if (!retired && sn && Math.abs(ssum - 100) > 0.01) throw err(400, code + ': sub-skill shares total ' + r2(ssum) + '%, must be 100%');
@@ -111,18 +115,19 @@ function create(db, { HttpError, snapshot, mail }) {
           id = o.id; code = o.code;
           if (o.name !== name) changes.push([code + ' name', o.name, name]);
           if (Number(o.weight) !== w) changes.push([code + ' weight', o.weight + '%', w + '%']);
+          const afo = yearOf(k.activeFrom, code); if (afo != null && afo < o.active_from) { run('UPDATE skill SET active_from=? WHERE id=?', afo, id); changes.push([code + ' active from', o.active_from, afo]); }
           let rf = o.retired_from;
           if (retired && rf == null) { rf = ny; changes.push([code + ' retired', 'active', 'retired from ' + ny]); }
           if (!retired && rf != null) { rf = null; changes.push([code + ' restored', 'retired', 'active']); }
           run('UPDATE skill SET name=?, weight=?, sort_order=?, retired=?, retired_from=? WHERE id=?', name, w, i + 1, rf == null ? 0 : 1, rf, id);
         } else {
           code = String(k.code).trim().toUpperCase();
-          const af = Math.max(ny, Number(k.activeFrom) || ny);
+          const afN = yearOf(k.activeFrom, code); const af = afN != null ? afN : ny;   // a new skill may start in a past year
           id = Number(run('INSERT INTO skill(code,name,weight,active_from,sort_order) VALUES (?,?,?,?,?)', code, name, w, af, i + 1).lastInsertRowid);
           old.set(id, { id, code, active_from: af });
           changes.push([code + ' added', '-', name + ' (' + w + '%, from ' + af + ')']);
         }
-        const subFrom = o ? ny : Math.max(ny, Number(k.activeFrom) || ny);
+        const afN2 = yearOf(k.activeFrom, code); const subFrom = o ? ny : (afN2 != null ? afN2 : ny);
         k.subs.forEach(s => {
           const sn = String(s.name).trim(), sh = Number(s.share), sr = !!s.retired;
           const so = s.id != null ? oldSubs.get(Number(s.id)) : null;
@@ -132,14 +137,16 @@ function create(db, { HttpError, snapshot, mail }) {
             if (so.name !== sn) changes.push([lab + ' name', so.name, sn]);
             if (Number(so.share) !== sh) changes.push([lab + ' share', so.share + '%', sh + '%']);
             if (!!so.retired !== sr) changes.push([lab + (sr ? ' retired' : ' restored'), sr ? 'active' : 'retired', sr ? 'retired' : 'active']);
+            const saf = yearOf(s.activeFrom, lab); if (saf != null && saf < so.active_from) { run('UPDATE subskill SET active_from=? WHERE id=?', saf, so.id); changes.push([lab + ' active from', so.active_from, saf]); }
             run('UPDATE subskill SET name=?, share=?, retired=? WHERE id=?', sn, sh, sr ? 1 : 0, so.id);
           } else {
-            run('INSERT INTO subskill(skill_id,name,share,active_from,retired) VALUES (?,?,?,?,?)', id, sn, sh, subFrom, sr ? 1 : 0);
+            run('INSERT INTO subskill(skill_id,name,share,active_from,retired) VALUES (?,?,?,?,?)', id, sn, sh, (yearOf(s.activeFrom, '') != null ? yearOf(s.activeFrom, '') : subFrom), sr ? 1 : 0);
             changes.push([code + ' / ' + sn + ' added', '-', sh + '%']);
           }
         });
       });
       changes.forEach(c => audit(me.email, 'Changed skill tree', c[0], c[1], c[2]));
+      all("SELECT year FROM cycle WHERE state='Closed'").forEach(c => fillRows(c.year));   // a skill that now exists in a past year gets its (empty) cells there
       return { ok: true, changes: changes.length, nextYear: ny };
     });
   }
@@ -430,7 +437,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const y = Number(body.year) || year;
     const cy = one('SELECT state FROM cycle WHERE year=?', y);
     if (!cy) throw err(404, 'cycle not found');
-    if (cy.state === 'Closed') throw err(409, 'closed years are read-only');
+    // Admin may set the targets of a closed (past) year too
     const g = targetsGet(me, y);
     return tx(() => {
       let n = 0;
@@ -486,6 +493,111 @@ function create(db, { HttpError, snapshot, mail }) {
     });
   }
 
+  // ---------- past years, entered by hand (Admin) ----------
+  function fillPerson(y, id, skills) {
+    for (const k of (skills || activeSkills(y))) {
+      run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', id, y, k.id);
+      for (const b of all('SELECT id FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) run('INSERT OR IGNORE INTO sub_assessment(employee_id,year,subskill_id) VALUES (?,?,?)', id, y, b.id);
+    }
+  }
+  function fillRows(y) {
+    const skills = activeSkills(y);
+    for (const e of all("SELECT employee_id id FROM cycle_employee WHERE year=? AND role='Engineer'", y)) fillPerson(y, e.id, skills);
+  }
+  function fillPeople(y) {
+    run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
+    run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) SELECT id, ?, 'Draft', 0, 0, ? FROM employee WHERE role='Engineer'", y, y + '-12-31 12:00');
+  }
+  function deriveSkill(id, y, skillId) {   // skill level = weighted mean of the entered sub-skill finals, rounded half up (same formula as the form)
+    let S = 0, T = 0;
+    for (const b of all('SELECT b.id, COALESCE(cb.share,b.share) share FROM subskill b LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=? WHERE b.skill_id=? AND b.active_from<=?', y, skillId, y)) {
+      const x = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', id, y, b.id);
+      if (x && x.lv != null) { S += b.share * x.lv; T += b.share; }
+    }
+    run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
+  }
+  function syncStatus(id, y) {   // a past person counts (Approved) as soon as one final level is entered, and goes back to Draft when none is left
+    const n = one('SELECT (SELECT COUNT(*) FROM assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) + (SELECT COUNT(*) FROM sub_assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) c', id, y, id, y).c;
+    run('UPDATE assessment_status SET status=?, updated_at=? WHERE employee_id=? AND year=?', n > 0 ? 'Approved' : 'Draft', y + '-12-31 12:00', id, y);
+  }
+  function cyclesAddPast(me, body) {
+    needAdmin(me);
+    const y = Number(body.year);
+    if (!Number.isInteger(y) || y < 2000) throw err(400, 'year must be a whole year from 2000');
+    if (one('SELECT 1 x FROM cycle WHERE year=?', y)) throw err(409, 'cycle ' + y + ' already exists');
+    const m = one("SELECT MIN(year) y FROM cycle WHERE state<>'Closed'");
+    const lim = m && m.y != null ? m.y : new Date().getFullYear() + 1;
+    if (y >= lim) throw err(409, 'a past year must be earlier than the first running or planned cycle (' + lim + ')');
+    return tx(() => {
+      run("INSERT INTO cycle(year,state,self_due,review_due,final_due) VALUES (?,'Closed',NULL,NULL,NULL)", y);
+      run('INSERT OR REPLACE INTO cycle_skill(year,skill_id,name,weight) SELECT ?, id, name, weight FROM skill', y);
+      run('INSERT OR REPLACE INTO cycle_subskill(year,subskill_id,name,share) SELECT ?, id, name, share FROM subskill', y);
+      run('INSERT OR REPLACE INTO cycle_level(year,level,name,descriptor,evidence,color) SELECT ?, level, name, descriptor, evidence, color FROM level_scale', y);
+      fillPeople(y); fillRows(y);
+      const n = one("SELECT COUNT(*) c FROM cycle_employee WHERE year=? AND role='Engineer'", y).c;
+      audit(me.email, 'Added past year', 'Cycle ' + y, '-', 'Closed (' + n + ' engineers, entered by hand)');
+      return { ok: true, year: y, engineers: n };
+    });
+  }
+  function cyclesSyncPast(me, body) {
+    needAdmin(me);
+    const y = Number(body.year), c = one('SELECT state FROM cycle WHERE year=?', y);
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state !== 'Closed') throw err(409, 'only a closed (past) year can be filled');
+    return tx(() => {
+      const n0 = one("SELECT COUNT(*) c FROM cycle_employee WHERE year=? AND role='Engineer'", y).c;
+      fillPeople(y); fillRows(y);
+      const n1 = one("SELECT COUNT(*) c FROM cycle_employee WHERE year=? AND role='Engineer'", y).c;
+      if (n1 !== n0) audit(me.email, 'Filled past year', 'Cycle ' + y, n0 + ' engineers', n1 + ' engineers');
+      return { ok: true, year: y, engineers: n1, addedPeople: n1 - n0 };
+    });
+  }
+  function directEdit(me, body) {
+    needAdmin(me);
+    const y = Number(body.year), c = one('SELECT * FROM cycle WHERE year=?', y);
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state !== 'Closed') throw err(409, 'direct edit is only for closed (past) years; edit an open year through the assessment form or a change request');
+    const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
+    const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(body.code || '')); if (!e) throw err(404, 'engineer not found');
+    const field = String(body.field || ''), raw = body.newValue, blank = raw === null || raw === undefined || String(raw).trim() === '';
+    const level = () => { if (blank || Number(raw) === 0) return null; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 5) throw err(400, 'level must be 1-5 (0 or blank clears it)'); return n; };
+    return tx(() => {
+      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
+      run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
+      fillPerson(y, e.id);
+      let old = null, now = null, label = field, lvl = false, m;
+      if ((m = /^final_sub:(\d+)$/.exec(field))) {
+        const sid = Number(m[1]);
+        const row = one('SELECT s.final_level lv, b.skill_id sk, b.name bn, k.code kc FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id JOIN skill k ON k.id=b.skill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, y, sid);
+        if (!row) throw err(404, 'that sub-skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = level(); old = row.lv; label = row.kc + ' / ' + row.bn;
+        if (old !== now) { run('UPDATE sub_assessment SET final_level=? WHERE employee_id=? AND year=? AND subskill_id=?', now, e.id, y, sid); deriveSkill(e.id, y, row.sk); lvl = true; }
+      } else if ((m = /^final_level:([A-Za-z0-9_]+)$/.exec(field))) {
+        const k = one('SELECT id, code FROM skill WHERE code=?', m[1]);
+        const row = k && one('SELECT final_level lv FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+        if (!row) throw err(404, 'that skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        if (one('SELECT 1 x FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) throw err(409, k.code + ' is rated per sub-skill: edit a sub-skill (the skill level is calculated)');
+        now = level(); old = row.lv; label = k.code;
+        if (old !== now) { run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id); lvl = true; }
+      } else if ((m = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field))) {
+        const col = m[1] === 'plan' ? 'ld_plan' : 'ld_actual';
+        const k = one('SELECT id, code FROM skill WHERE code=?', m[2]);
+        const row = k && one('SELECT ' + col + ' v FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+        if (!row) throw err(404, 'that skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = blank ? null : String(raw).trim().slice(0, 500); old = row.v; label = 'L&D ' + m[1] + ' ' + k.code;
+        if ((old ?? null) !== now) run('UPDATE assessment SET ' + col + '=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id);
+      } else if (field === 'exp_years') {
+        let n = null; if (!blank) { n = Number(raw); if (!Number.isInteger(n) || n < 0 || n > 60) throw err(400, 'experience must be 0-60 whole years'); }
+        const cur = one('SELECT exp_years x FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
+        old = cur ? cur.x : null; now = n; label = 'experience';
+        if ((old ?? null) !== now) run('UPDATE cycle_employee SET exp_years=? WHERE year=? AND employee_id=?', now, y, e.id);
+      } else throw err(400, 'unsupported field');
+      if ((old ?? null) === (now ?? null)) return { ok: true, changed: 0 };
+      if (lvl) syncStatus(e.id, y);
+      audit(me.email, 'Direct edit (closed year)', e.name + ' - ' + label + ' ' + y, old == null ? '-' : old, (now == null ? '-' : now) + ' (' + reason.slice(0, 200) + ')');
+      return { ok: true, changed: 1 };
+    });
+  }
   function mailGet(me, q) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); return mail.status(Number(q && q.get && q.get('limit')) || 50); }
   function mailScan(me) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); const r = mail.scan(); mail.flush(); return Object.assign({ ok: true }, r); }
   function mailTest(me, body) {
@@ -530,6 +642,9 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'POST /api/admin/people/active': return peopleActive(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
       case 'POST /api/admin/snapshot': return snapshotNow(me);
+      case 'POST /api/admin/cycles/addpast': return cyclesAddPast(me, body);
+      case 'POST /api/admin/cycles/syncpast': return cyclesSyncPast(me, body);
+      case 'POST /api/admin/direct-edit': return directEdit(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);
