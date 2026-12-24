@@ -90,6 +90,7 @@ function create(db, { visible }) {
         run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', x.e.id, x.year, k.id);
         run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', String(v[key]).trim().slice(0, 500) || null, x.e.id, x.year, k.id);
       }
+      if ('target' in v && stage === 'self') setSkillCol(x, k, 'target_level', parseLevel(v.target, 'target for ' + c));   // the person's own target level for the skill, set in the self-evaluation
       if (!subs.length) {   // a skill without sub-skills is rated directly
         if ('level' in v) setSkillCol(x, k, lc, parseLevel(v.level, 'level for ' + c));
         continue;
@@ -158,7 +159,7 @@ function create(db, { visible }) {
         const dF = subs.length && !hide ? derivedLevel(x, k, 'final_level') : null;
         return { code: k.code, name: k.name, self: a.self_level ?? null, selfNote: a.self_note ?? '',
           reviewer: hide ? null : a.reviewer_level ?? null, reviewerNote: hide ? '' : a.reviewer_note ?? '',
-          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '', ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '',
+          final: hide ? null : a.final_level ?? null, finalNote: hide ? '' : a.final_note ?? '', ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '', target: a.target_level ?? null,
           subs, override: dF != null && a.final_level != null && a.final_level !== dF };
       }),
     };
@@ -368,13 +369,16 @@ function create(db, { visible }) {
       allowed = mine && open;
       why = !mine ? 'only the person can propose a change to their own experience' : !open ? 'cycle ' + year + ' is not open' : '';
     } else throw err(400, 'unsupported field');
+    let skCode = km ? km[1] : lm ? lm[2] : null;
+    if (sm) { const r0 = one('SELECT k.code c FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(sm[1])); skCode = r0 ? r0.c : null; }
+    const defs = skCode ? all('SELECT d.level, d.title, d.body, k.code skill FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id WHERE d.skill_id IS NULL OR k.code=? ORDER BY d.level DESC, d.sort_order, d.id', skCode) : [];
     const info = lv != null ? (one('SELECT name, descriptor, evidence FROM cycle_level WHERE year=? AND level=?', year, lv) || one('SELECT name, descriptor, evidence FROM level_scale WHERE level=?', lv) || null) : null;
     const pend = one("SELECT c.id, c.new_value nv, c.reason, r.name rname, w.name wname FROM change_request c JOIN employee r ON r.id=c.requester_id LEFT JOIN employee w ON w.id=c.chosen_approver_id WHERE c.employee_id=? AND c.year=? AND c.field=? AND c.decision='Pending'", e.id, year, field);
     const approvers = all("SELECT id, name, email, role, extra_roles FROM employee WHERE active=1 ORDER BY name").filter(p => p.id !== me.id && canApprove(p, e)).map(p => ({ id: p.id, name: p.name, email: p.email }));
     const asg = e.approver_id != null ? one('SELECT name FROM employee WHERE id=?', e.approver_id) : null;
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
     return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
-      assignedApprover: asg ? asg.name : null, levelInfo: info, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
+      assignedApprover: asg ? asg.name : null, levelInfo: info, defs, skill: skCode, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
       canPropose: !!allowed && !pend, formEdit: false, directEdit: hasRole(me, 'Admin') && !!cy && cy.state !== 'Planned', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {

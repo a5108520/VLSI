@@ -239,6 +239,35 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('and restores it', r.s === 200, r);
   r = await A('GET', '/api/audit');
   check('target changes by a section manager are audited', r.s === 200 && r.j.entries.some(e => e.action === 'Changed target' && e.actor === MGR || e.action === 'Changed target'), r.j && r.j.entries && r.j.entries.slice(0, 4).map(e => e.action));
+  // ---- extra level definitions (all skills or one skill)
+  r = await A('GET', '/api/admin/scale');
+  check('scale returns defs and skill codes', r.s === 200 && Array.isArray(r.j.defs) && r.j.skills.includes('RTL'), r.j);
+  const defs0 = r.j.defs;
+  r = await call('POST', '/api/admin/level-defs/save', HEAD, { defs: [] });
+  check('dept head cannot save level definitions -> 403', r.s === 403, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: [{ level: 7, skill: '', title: 'x', body: 'y' }] });
+  check('level 7 -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: [{ level: 3, skill: 'NOPE', title: 'x', body: 'y' }] });
+  check('unknown skill -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: [{ level: 3, skill: '', title: 'x', body: '' }] });
+  check('empty text -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defs0.concat([{ level: 4, skill: 'RTL', title: 'RTL four', body: 'Writes reusable RTL' }, { level: 2, skill: '', title: 'General two', body: 'Needs guidance' }]) });
+  check('two definition lines added', r.s === 200 && r.j.changed === 2, r);
+  r = await call('GET', '/api/meta', ENG);
+  check('/api/meta carries the lines', r.s === 200 && r.j.levelDefs.some(d => d.skill === 'RTL' && d.level === 4) && r.j.levelDefs.some(d => !d.skill && d.level === 2), r.j && r.j.levelDefs);
+  r = await call('GET', '/api/cell-info?code=A01&field=final_level:RTL', ADM);
+  check('cell-info returns the skill lines and the all-skills lines', r.s === 200 && r.j.defs.some(d => d.skill === 'RTL') && r.j.defs.some(d => !d.skill) && r.j.skill === 'RTL', r.j);
+  r = await call('GET', '/api/cell-info?code=A01&field=final_level:SYN', ADM);
+  check('another skill does not get the RTL line', r.s === 200 && !r.j.defs.some(d => d.skill === 'RTL') && r.j.defs.some(d => !d.skill), r.j && r.j.defs);
+  r = await A('GET', '/api/admin/scale');
+  const keep = r.j.defs.filter(d => d.title !== 'RTL four');
+  const edit = keep.map(d => d.title === 'General two' ? { ...d, body: 'Needs some guidance' } : d);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: edit });
+  check('one line edited and one deleted', r.s === 200 && r.j.changed === 2, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defs0 });
+  check('back to the original list', r.s === 200, r);
+  r = await A('GET', '/api/audit');
+  check('definition changes are audited', r.s === 200 && ['Added level definition', 'Changed level definition', 'Deleted level definition'].every(a => r.j.entries.some(e => e.action === a)), r.j && r.j.entries && r.j.entries.slice(0, 8).map(e => e.action));
   // ---- cycles: validation
   r = await A('GET', '/api/admin/cycles');
   check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);

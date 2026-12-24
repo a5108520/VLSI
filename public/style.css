@@ -473,3 +473,8 @@ tr.rowout, .tblw .colout { opacity:0; transition:opacity .16s ease-in; }
 .rolebox label{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer}
 .rolebox input{margin:0}
 .addu .rolebox{max-width:none}
+
+/* level definitions per skill */
+.ldefs h4{margin:10px 0 4px;font-size:13px}
+.ldefs ul,.cdefs{margin:4px 0 8px 18px;padding:0;font-size:12.5px}
+.cdefs li.cur{background:#fff7d6;border-radius:4px;padding:1px 4px}

@@ -196,6 +196,15 @@ CREATE TABLE IF NOT EXISTS cycle_subskill (
   share       REAL NOT NULL,
   PRIMARY KEY (year, subskill_id)
 );
+-- extra definition lines for the 5 levels: skill_id NULL = valid for every skill, otherwise only for that skill (edited in Admin > Level scale)
+CREATE TABLE IF NOT EXISTS level_def (
+  id         INTEGER PRIMARY KEY,
+  skill_id   INTEGER REFERENCES skill(id),
+  level      INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+  title      TEXT NOT NULL DEFAULT '',
+  body       TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS cycle_level (
   year       INTEGER NOT NULL,
   level      INTEGER NOT NULL,

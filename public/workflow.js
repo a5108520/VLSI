@@ -37,16 +37,17 @@ async function pageForm(code) {
     : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td><td class="wrap">' + esc(k.ldActual || '-') + '</td>');
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
+    const tg = f.canEdit && key[0] === 'self' ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : cell(k.target);
     const lc = col => {
       if (!f.canEdit || key[0] !== col) return cell(k[col]);
       if (has) return col === 'final' ? '<td>' + sel('data-ov="' + esc(k.code) + '" title="Leave on calculated unless you override it with a comment"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
       return '<td>' + sel('data-k="' + esc(k.code) + '"', k[col]) + '</td>';
     };
     body += '<tr class="' + (has ? 'sec' : '') + '"><td class="l">' + esc(k.name) + (has ? ' <small class="nv">calculated from sub-skills</small>' : '') + (k.override ? ' <span class="badge" style="background:#f59e0b">override</span>' : '') + '</td>' +
-      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
+      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
       const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td><td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -58,13 +59,14 @@ async function pageForm(code) {
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
     (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
-    '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend();
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th>My target</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
   const collect = () => {
     const o = {};
     document.querySelectorAll('#view select[data-sub]').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].subs = o[c].subs || {}; o[c].subs[s.dataset.sub] = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-k]:not([data-sub])').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
+    document.querySelectorAll('#view select[data-tg]').forEach(s => { const c = s.dataset.tg; o[c] = o[c] || {}; o[c].target = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-ov]').forEach(s => { const c = s.dataset.ov; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view textarea[data-n]').forEach(t => { const c = t.dataset.n; o[c] = o[c] || {}; o[c].note = t.value; });
     document.querySelectorAll('#view textarea[data-ldp]').forEach(t => { const c = t.dataset.ldp; o[c] = o[c] || {}; o[c].ldPlan = t.value; });

@@ -139,6 +139,7 @@ function meta(me, year) {
     years: all('SELECT year,state FROM cycle ORDER BY year'),
     skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
     scale: scaleOf(year),
+    levelDefs: all("SELECT d.id, k.code skill, d.level, d.title, d.body FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id ORDER BY d.level DESC, d.sort_order, d.id").map(d => ({ skill: d.skill, level: d.level, title: d.title, body: d.body })),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: nowD().toISOString(),

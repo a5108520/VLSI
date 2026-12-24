@@ -526,7 +526,41 @@ function create(db, { HttpError, snapshot, mail }) {
   }
 
   // ---------- level scale ----------
-  const scaleGet = me => { needAdmin(me); return { levels: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC') }; };
+  const defsList = () => all('SELECT d.id, k.code skill, d.level, d.title, d.body FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id ORDER BY d.level DESC, d.sort_order, d.id');
+  const scaleGet = me => { needAdmin(me); return { levels: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'), defs: defsList(), skills: all('SELECT code FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => k.code) }; };
+  // extra definition lines per level, for all skills or for one skill (the Admin sends the complete list: missing lines are deleted)
+  function levelDefsSave(me, body) {
+    needAdmin(me);
+    if (!Array.isArray(body.defs)) throw err(400, 'defs list required');
+    if (body.defs.length > 200) throw err(400, 'too many lines (max 200)');
+    const skills = Object.fromEntries(all('SELECT id, code FROM skill').map(k => [k.code, k.id]));
+    const rows = body.defs.map((d, i) => {
+      const lv = Number(d.level); if (!Number.isInteger(lv) || lv < 1 || lv > 5) throw err(400, 'line ' + (i + 1) + ': level must be 1-5');
+      const text = String(d.body || '').trim(); if (!text || text.length > 600) throw err(400, 'line ' + (i + 1) + ': text required (max 600 characters)');
+      const title = String(d.title || '').trim(); if (title.length > 60) throw err(400, 'line ' + (i + 1) + ': title max 60 characters');
+      const sc = String(d.skill || '').trim(); if (sc && !skills[sc]) throw err(400, 'line ' + (i + 1) + ': unknown skill ' + sc);
+      return { id: d.id ? Number(d.id) : null, sid: sc ? skills[sc] : null, sc, level: lv, title, text, sort: i };
+    });
+    return tx(() => {
+      const old = new Map(all('SELECT d.*, k.code sc FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id').map(r => [r.id, r]));
+      const keep = new Set(); let n = 0;
+      const lab = (lv, sc) => 'Level ' + lv + ' (' + (sc || 'all skills') + ')';
+      for (const r of rows) {
+        const o = r.id != null ? old.get(r.id) : null;
+        if (o) {
+          keep.add(o.id);
+          const same = o.skill_id === r.sid && o.level === r.level && o.title === r.title && o.body === r.text;
+          run('UPDATE level_def SET skill_id=?, level=?, title=?, body=?, sort_order=? WHERE id=?', r.sid, r.level, r.title, r.text, r.sort, o.id);
+          if (!same) { audit(me.email, 'Changed level definition', lab(r.level, r.sc), (o.title ? o.title + ': ' : '') + o.body, (r.title ? r.title + ': ' : '') + r.text); n++; }
+        } else {
+          run('INSERT INTO level_def(skill_id,level,title,body,sort_order) VALUES (?,?,?,?,?)', r.sid, r.level, r.title, r.text, r.sort);
+          audit(me.email, 'Added level definition', lab(r.level, r.sc), '-', (r.title ? r.title + ': ' : '') + r.text); n++;
+        }
+      }
+      for (const o of old.values()) if (!keep.has(o.id)) { run('DELETE FROM level_def WHERE id=?', o.id); audit(me.email, 'Deleted level definition', lab(o.level, o.sc), (o.title ? o.title + ': ' : '') + o.body, '-'); n++; }
+      return { ok: true, changed: n };
+    });
+  }
   function scaleSave(me, body) {
     needAdmin(me);
     if (!Array.isArray(body.levels) || body.levels.length !== 5) throw err(400, 'all five levels are required');
@@ -713,6 +747,7 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);
+      case 'POST /api/admin/level-defs/save': return levelDefsSave(me, body);
       case 'POST /api/admin/scale/save': return scaleSave(me, body);
       default: return undefined;
     }

@@ -27,6 +27,12 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('sub-skill level 9 -> 400', r.s === 400, r);
   r = await call('POST', '/api/form/A18/save', REV, { levels: P3 });
   check('reviewer cannot edit a Draft -> 403', r.s === 403, r);
+  r = await call('POST', '/api/form/A18/save', ENG, { levels: { ...P3, RTL: { ...P3.RTL, target: 9 } } });
+  check('own target 9 -> 400', r.s === 400, r);
+  r = await call('POST', '/api/form/A18/save', ENG, { levels: { ...P3, RTL: { ...P3.RTL, target: 4 } } });
+  check('engineer saves an own target for a skill', r.s === 200, r);
+  r = await call('GET', '/api/form/A18', ENG);
+  check('the own target comes back in the form', r.s === 200 && r.j.skills.find(k => k.code === 'RTL').target === 4, r.j && r.j.skills.map(k => k.target));
   r = await call('POST', '/api/form/A18/submit', ENG, { levels: P3 });
   check('self submit -> SelfEvaluated', r.s === 200 && r.j.status === 'SelfEvaluated', r);
   r = await call('GET', '/api/form/A18', REV);

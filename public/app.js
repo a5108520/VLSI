@@ -90,6 +90,13 @@ function lineChart(pts, target) {
   return s + '</svg>';
 }
 const statusLegend = () => '<div class="legend">' + ORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
+const levelDefs = skillCodes => {
+  const defs = M.levelDefs || []; if (!defs.length) return '';
+  const grp = (title, list) => list.length ? '<div class="ldef"><h4>' + esc(title) + '</h4><ul>' + list.map(d => '<li><b>' + d.level + (d.title ? ' ' + esc(d.title) : '') + '</b>: ' + esc(d.body) + '</li>').join('') + '</ul></div>' : '';
+  let h = grp('All skills', defs.filter(d => !d.skill));
+  (skillCodes || []).forEach(c => { const k = (M.skills || []).find(x => x.code === c); h += grp(c + (k ? ' - ' + k.name : ''), defs.filter(d => d.skill === c)); });
+  return h ? '<div class="card ldefs"><h3>Level definitions</h3>' + h + '</div>' : '';
+};
 const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return '<span><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>'; }).join('') + '</div>';
 
 // ---------- export ----------

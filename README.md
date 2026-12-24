@@ -151,6 +151,9 @@ Data from before the dashboard existed is entered cell by cell. Admin edits clos
 ### 3.15 Targets set by managers
 Section managers (Approver) and the department head have a **My targets** page (`#mytargets`, API `GET /api/my-targets`, `POST /api/my-targets/save`). A section manager sets the target of their own section per skill (blank = inherit the Department value); the department head sets the Department row. They write the same `target` table, so Admin sees the values in Admin > Targets. Open and planned years only; closed years and copying targets stay Admin only. Every change is audited.
 
+### 3.16 Level definitions per skill and own targets
+The 5 levels stay the same. Admin > Level scale has a second table, **Extra level definitions**: each line has a level (1-5), an optional title, a text, and a skill (a single skill such as AI_ML, or "All skills"). Admin adds, edits and deletes lines (table `level_def`, API `POST /api/admin/level-defs/save`, every change audited). The lines are shown under the assessment form (grouped: all skills, then each skill) and in the cell details panel (only the all-skill lines and the lines of that cell's skill; the current level is highlighted). Each person also enters an own **target level per skill** ("My target" column) in the self-evaluation form; this includes a section manager who also holds the Engineer role. It is the existing `assessment.target_level`.
+
 ## 4. Data: where it lives and how it is structured
 
 ### 4.1 DATA_DIR layout
