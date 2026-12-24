@@ -38,6 +38,14 @@ Environment variables (the csh launcher sets them at its top):
 | `SKILL_ADMIN_EMAILS` | - | Emails that sign in as Admin even when not in the people list (first-admin bootstrap). |
 | `SKILL_NOW` | now | Override today's date (ISO) to test overdue / due-soon. |
 | `SKILL_TEST_TICK` | - | Tests only: every `/api/version` call looks like a change. |
+| `SKILL_START_EMPTY` | - | `1`: when `skill.db` does not exist yet, create an EMPTY database instead of the placeholder data (`start.sh`, `start.bat`; csh launcher: `START_EMPTY = 1`). |
+| `SKILL_SNAPSHOT` | on | `0` switches the readable CSV snapshots off (see 3.11). |
+| `SKILL_MAIL` | `off` (csh launcher: `dry-run`) | `off`, `dry-run` (mails are written as files, nothing is sent) or `on` (sends with `sendmail`). See 3.12. |
+| `SKILL_MAIL_FROM` | `skill-dashboard@renesas.com` | Sender address of the mails. |
+| `SKILL_BASE_URL` | - | Link used in mails and printed at start, e.g. `http://mlsl006.eda.renesas.com:8766`. The csh launcher builds it from the host name and port. |
+| `SKILL_SENDMAIL` | `sendmail` | Command used when `SKILL_MAIL=on`. |
+| csh launcher `PORT` | 8766 | A number, or `auto` (first free port from 8766 to 8799). The launcher checks the port before starting and stops with a clear message when it is taken. |
+| csh launcher `DOMAIN` | `eda.renesas.com` | Appended to the host name when `hostname -f` returns only the short name, so the printed link is the full name. |
 
 URL options (useful for links and tests): `?as=<email>` or `?as=guest`, `?exp=RTL,AI` (expand skill columns), `?hsubs=1` (sub-skills on the home bars), `?hview=status|level`, `?cf=Header~v1|v2;Header2~v` (preset column filters), `?pollms=<ms>` (refresh interval, default 5000), `?bell=open`.
 
@@ -99,6 +107,34 @@ The first screen asks for a company email, or "continue as guest". Only emails o
 
 **This is not authentication.** No password is checked, so anyone who knows an email can act as that person. Use it on a trusted network only, until company SSO is connected (an open decision in the deck).
 
+### 3.10 Editing any cell: proposals, basket, batch approval
+- **Every cell can be edited, and every edit needs approval.** This covers final levels (skill or sub-skill, also empty "-" cells), Exp, and L&D plan / actual. It replaces the older "request an edit" described in 3.5a.
+- **Three steps:** hover a cell for a tooltip (the pencil appears), click it for the details panel (value, status, cycle, assigned approver, level evidence), then **Propose changes**.
+- **Basket:** a proposal goes into a basket bar at the bottom of the page (kept in the browser tab, one engineer at a time). Add several cells, then **Review and submit for approval**: one dialog lists every line as Current to Proposed, with one Evidence, one Reason and one Approver. It ends with "Pending approval, awaiting <name>".
+- **Approver:** pick one of the people authorised for that engineer (default: the assigned approver). If one is chosen, only that person can decide the request. Who is reviewer or approver is still set per engineer in Admin > Roles & assignments.
+- **Requests page:** each line can be approved or rejected, or a whole batch with **Approve all N** / **Reject all** (rejecting needs a comment). Batch approval is all or nothing.
+- **Limits:** the basket is lost when the tab is closed. An approved edit of a level on a record that is not approved yet is stored, but averages and charts count finals only for approved records.
+- **Fields** (API): `final_level:<SKILL>`, `final_sub:<id>`, `exp_years`, `ld_plan:<SKILL>`, `ld_actual:<SKILL>`.
+
+### 3.11 Readable snapshots (CSV)
+The database stays the only source of truth, but a copy that people can read and diff is written next to it:
+
+    <DATA_DIR>/snapshot/people.csv, assessments.csv, sub_assessments.csv, change_requests.csv
+    <DATA_DIR>/snapshot/tables/<table>.csv     one file per table
+    <DATA_DIR>/snapshot/manifest.json          row counts and schema version
+
+Files are written about 2 seconds after any change and at start-up, and only files whose content changed are rewritten. They are never read back. Admin can write them at once with `POST /api/admin/snapshot`. `SKILL_SNAPSHOT=0` switches them off.
+
+### 3.12 E-mail notifications
+- **Modes:** `SKILL_MAIL=off` (default), `dry-run` (each mail is written as a `.eml` file in `<DATA_DIR>/mail-dryrun/`, nothing is sent: read them first) and `on` (sends with the host's `sendmail`).
+- **Events:** the cycle opens; a review or an approval is waiting for you; a change request is waiting for you, or was approved or rejected; your record was approved; due in 7 days and overdue (to the person who owes the action AND the engineer's manager).
+- **No repeats:** every mail has a key (event + recipient) in the `mail_outbox` table, so the same mail is never sent twice, also after a restart. The first scan after switching to `on` marks existing events as skipped, so nobody gets old mail.
+- **Safety:** `@example.com` addresses are never mailed in real mode; inactive and opted-out people get nothing. Admin API: `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout` (no Admin page for it yet).
+- **The host must be able to send.** `sendmail` only works when the host has a mail service. On `mlsl006` it does not (`Connection refused by [127.0.0.1]`, no sendmail or postfix process). Test with `echo test | mail -s test <address>` on the host that will run the dashboard. If it does not arrive, run the dashboard on a host where it does, or get an SMTP relay host and port from IT (a direct SMTP sender is not built yet). Keep `dry-run` until a test mail arrives.
+
+### 3.13 Admin notes
+- **Roles & assignments:** name, role, section, experience, reviewer, approver and backup are all editable. A role, section or assignment change needs a reason and is audited. An approver or backup who is still assigned cannot move to a role that cannot approve, a reviewer, approver or backup who is still assigned cannot become Admin, there is one Approver per section, DeptHead and Admin get section "All", and nobody can change their own role. Closed years keep their stored snapshot.
+- **Skill code is fixed once saved.** In Skills & sub-skills the Code box is editable only for a new skill, until you press Save. The code is used as a key in targets, change requests (`final_level:SYN`) and links, so the server ignores a code change for an existing skill. If a saved code is wrong, retire that skill and add a new one with the right code (the old one stays in history). Names, weights, shares and the retired flag can be changed; changes apply from the next cycle.
 ## 4. Data: where it lives and how it is structured
 
 ### 4.1 DATA_DIR layout
@@ -107,7 +143,7 @@ Everything the dashboard stores is in **one SQLite file**:
     <DATA_DIR>/skill.db            all data (people, skills, assessments, requests, audit log, read marks)
     <DATA_DIR>/skill.db-journal    exists only while a write is in progress (journal mode DELETE; WAL is not used because it is unsafe on network disks)
 
-There are no generated HTML or JSON files (unlike Redmine-HTML): the pages read the database through the API, so nothing has to be regenerated. `DATA_DIR` is `SKILL_DATA_DIR`, or the folder of `SKILL_DB`.
+The pages read the database through the API, so nothing has to be regenerated. Next to it the server writes readable CSV snapshots (`<DATA_DIR>/snapshot/`, see 3.11) and, in e-mail dry-run mode, `<DATA_DIR>/mail-dryrun/*.eml` (see 3.12). Schema version: 6 (`schema_version` table). `DATA_DIR` is `SKILL_DATA_DIR`, or the folder of `SKILL_DB`.
 
 ### 4.2 Tables
 | Table | One row per | Key columns |
@@ -136,12 +172,37 @@ Relations: `employee` points to its reviewer, approver and backup (also `employe
 - **Change the data folder:** stop the server, copy `skill.db` to the new folder, set `DATA_DIR` in `run_skill_dashboard.csh` (or `SKILL_DATA_DIR`) and start again. Nothing else refers to the old path.
 - **Backup:** copy `skill.db` while no one is writing (no `skill.db-journal` file next to it), for example `cp skill.db skill_backup_<date>.db`. Restore by copying it back with the server stopped.
 - **Inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
-- **Start over:** `node src/seed.js` rewrites the placeholder data and **wipes every table** of the database `SKILL_DATA_DIR` or `SKILL_DB` points to.
+- **Start over:** `node src/seed.js` rewrites the placeholder data and **wipes every table** of the database `SKILL_DATA_DIR` or `SKILL_DB` points to. `node src/seed.js --empty` keeps only the level scale and one planned cycle (see 4.3a).
 - **Network disks:** SQLite file locking over NFS or SMB can fail with several writers ("database is locked"). If you see it, put `DATA_DIR` on a local disk and copy backups to the shared folder. Run only one server per database file.
 
+### 4.3a Replacing the placeholder data with real data
+The built-in data is 48 fake `@example.com` people, 6 example skills and fake results for 2023-2026. To remove it and start with your own:
+
+1. **Stop the server and back up.** `kill <pid>`, then `cp $DATA_DIR/skill.db $DATA_DIR/skill_backup_<date>.db`.
+2. **Wipe to an empty database** (in the Skill_Dashboard folder, with `SKILL_DATA_DIR` or `SKILL_DB` pointing at the database; csh: `setenv SKILL_DATA_DIR <folder>`):
+
+        node src/seed.js --empty --force
+
+   On Node 22.5 to 22.12 add `--experimental-sqlite` after `node`. It keeps the five level names and one planned cycle for the current year, removes every person, skill, result, request and audit entry, and first copies the database to `skill.db.bak-<time>`. Without `--force` it refuses to touch a database that holds data. `START_EMPTY = 1` in the csh launcher (or `SKILL_START_EMPTY=1`) only applies while `skill.db` does not exist yet.
+3. **Sign-in domains.** In `run_skill_dashboard.csh` set `SKILL_EMAIL_DOMAINS` to `renesas.com` only, and keep your address in `SKILL_ADMIN_EMAILS` (it signs in as Admin before any person exists). Start with `nohup ./run_skill_dashboard.csh > skill_dashboard.log 2>&1 &`.
+4. **Fill it in, in this order (Admin console):**
+   1. Level scale: check the five level names.
+   2. Skills & sub-skills: add your skills. Skill weights must total 100% and the shares of each skill's sub-skills 100%.
+   3. Cycles & deadlines: set the three deadlines of the planned cycle.
+   4. Roles & assignments > Add user: first the section managers (role Approver, one per section), then the department head, reviewers and engineers. Every engineer needs a reviewer and an approver; a cycle cannot open until they all have both.
+   5. Open the cycle (it creates a draft for every engineer).
+   6. Targets: set the department and section targets.
+5. **Housekeeping.** Delete old `mail-dryrun/*.eml` files. The `snapshot/` files are rewritten by themselves.
+
+There is no import page yet (CSV / HR import), so results of earlier years cannot be loaded: charts and history start empty until a cycle is approved. Already running with the placeholder people and want to keep the setup? Admin > Roles & assignments > "Deactivate placeholder people" deactivates every `@example.com` person without deleting history.
 ### 4.4 API (JSON)
 Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/version`. Write (POST, JSON): `/api/form/<code>/save|submit|reject|approve`, `/api/change-requests` and `/<id>/approve|reject|cancel`, `/api/notifications/read`, `/api/admin/...`. All take `?year=` and `?as=<email>`.
 
+### 4.5 Added endpoints and tables
+- **Change requests:** `GET /api/cell-info?code=&field=` (details panel), `POST /api/change-requests/batch`, `POST /api/change-requests/batch/<id>/approve|reject`. `change_request` has `chosen_approver_id` (migration 5) and `batch_id` (migration 6).
+- **Admin:** `POST /api/admin/snapshot`, `GET /api/admin/mail`, `POST /api/admin/mail/scan|test|optout`; `POST /api/admin/people/save` also takes `name`, `role`, `section`.
+- **Home:** `/api/home` returns `department` (all-engineers row) and `trend` for the last 12 years, each with its own `target`.
+- **Tables (no migration):** `mail_outbox`, `mail_state`, `mail_optout`.
 ## 5. Project files
     src/db.js          schema, migration, database path
     src/seed.js        placeholder data (wipes every table)
@@ -149,12 +210,15 @@ Read: `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`
     src/workflow.js    assessment workflow, change requests, audit log
     src/admin.js       Admin API
     src/notify.js      notifications
-    public/            front end (index.html, style.css, app.js, workflow.js, admin.js, notify.js, colfilter.js)
+    src/snapshot.js    readable CSV snapshots
+    src/mail.js        e-mail outbox and sender
+    src/portcheck.js   used by the csh launcher: is the port free (or pick one)
+    public/            front end (index.html, style.css, app.js, workflow.js, admin.js, notify.js, colfilter.js, modal.js, cell.js)
     tests/             API test suites and the runner
     run_skill_dashboard.csh, start.sh, start.bat   launchers
 
 ## 6. Tests
-`node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
+`node tests/run.js` (or `npm test`) seeds a fresh temporary database, starts the server on a free port for each suite (guest, workflow, admin, notify, empty, mail; plus the migration test) with a fixed date, and runs it. It never touches your `skill.db`. npm cannot start scripts from a Windows UNC path (`\\server\share`); use `node tests/run.js` there. The front end is checked only by rendering pages in headless Edge, not by clicking.
 
 ## 7. Not done yet
-Real SSO; email notifications; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); a "start empty" option; readable CSV / JSON snapshots written into `DATA_DIR`.
+Real SSO; CSV / HR import page; Excel and PDF file export (Copy, CSV and Print work); sending e-mail from a host without a mail service (needs an SMTP relay, see 3.12); an Admin page for the mail outbox and a "write snapshot now" button; a mail when a record is sent back; renaming a skill code.
