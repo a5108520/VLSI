@@ -355,9 +355,12 @@ async function pageEngineers(mode, focus) {
   const th = (label, k, cls) => '<th class="' + (cls || '') + '" data-esort="' + esc(k) + '">' + label + arrow(k) + '</th>';
   const hcell = c => '<th class="' + (c.sub ? 'subh' : (S.colExp.has(c.code) && (sm[c.code] || []).length ? 'skx' : '')) + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.code + ' > ' + c.label) + '"' : '') + '>' + (c.sub ? '<small class="hsk">' + esc(c.code) + ' &rsaquo;</small>' + esc(c.label.slice(0, 16)) : esc(c.label)) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
   const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
-  const bcell = (v, c, e) => (v == null ? (e && c.sub ? '<td class="nv sbc ce"' + ceAttr(e.code, 'final_sub:' + c.id, e.name + ' / ' + c.code + ' / ' + c.label, '') + '>-</td>' : '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>') :
-    '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (e && c.sub ? ' ce' : '') + '"' + (e && c.sub ? ceAttr(e.code, 'final_sub:' + c.id, e.name + ' / ' + c.code + ' / ' + c.label, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>');
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + dueNote(e) + '</td>' +
+  const bcell = (v, c, e) => {
+    const fld = e && (c.sub ? 'final_sub:' + c.id : !(sm[c.code] || []).length ? 'final_level:' + c.code : null);   // a skill with sub-skills is calculated, so only sub-skills and skills without sub-skills are editable
+    const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
+    return v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, '') : '') + '>-</td>' :
+      '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>';
+  };  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + dueNote(e) + '</td>' +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
