@@ -1,6 +1,13 @@
 'use strict';
 // Per-cell flow on any cell with data-ce: hover = tooltip (data-tip), click = details panel, "Propose changes" = request to an approver.
 // Uses globals of app.js, workflow.js and modal.js: api, post, note, esc, STAT, mDialog, ceAttr.
+// redraw the current page after an edit WITHOUT moving it: keeps the page scroll and the table scroll (both directions)
+async function reroute() {
+  const pg = [window.scrollX, window.scrollY], tb = document.querySelector('#view .tblw'), st = tb ? [tb.scrollTop, tb.scrollLeft] : null;
+  if (typeof route === 'function') await route();
+  const t2 = document.querySelector('#view .tblw'); if (st && t2) { t2.scrollTop = st[0]; t2.scrollLeft = st[1]; }
+  window.scrollTo(pg[0], pg[1]);
+}
 function ldTd(e, kind) {
   const v = kind === 'plan' ? e.ldPlan : e.ldActual;
   if (!e.ldSkill) return '<td class="wrap">' + esc(v || '-') + '</td>';
@@ -92,7 +99,7 @@ async function submitBasket(pre) {
   bkSave(null);
   const who = ap.aps.find(p => String(p.id) === v.ap);
   await mDialog({ title: 'Request sent', text: 'Pending approval, awaiting ' + (who ? who.name : (b.assignedApprover || 'an approver')) + '.', ok: 'OK' });
-  if (typeof route === 'function') route();
+  reroute();
 }
 // Admin only, closed (past) years: the value is saved at once (no approval), with a reason, and written to the audit log
 async function directEditCell(d) {
@@ -108,7 +115,7 @@ async function directEditCell(d) {
   if (!v) return;
   sessionStorage.setItem('sd_direct_reason', v.reason);
   note('Saved: ' + d.label + ' (' + S.year + ')', true);
-  if (typeof route === 'function') route();
+  reroute();
 }
 // A rejected request comes back into the basket (old value as the proposal) and the submit dialog opens with the old reason and evidence
 async function reviseRequest(id) {
