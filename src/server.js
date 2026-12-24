@@ -42,6 +42,8 @@ function getMe(url) {
   if (!email || email === 'guest') return GUEST;
   if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
   const row = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email);
+  // An address listed in SKILL_ADMIN_EMAILS is ALWAYS Admin, whatever its employee row says (so an Admin who changed their own role can still get back in).
+  if (row && ADMINS.includes(email)) return { ...row, role: 'Admin', section: 'All' };
   if (row) return row;
   if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', section: 'All' };
   return { reject: email + ' is not in the department list; use your company email, or continue as guest' };

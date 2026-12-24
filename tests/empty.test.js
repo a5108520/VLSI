@@ -84,5 +84,12 @@ const BOOT = 'boot.admin@renesas.com';
   r = await call('POST', '/api/admin/cycles/syncpast', BOOT, { year: Y }); check('filling an open or planned year -> 409', r.s === 409, r);
   r = await call('POST', '/api/admin/cycles/syncpast', BOOT, { year: PY }); check('people added later can be filled into the past year', r.s === 200 && r.j.addedPeople === 1, r);
   r = await call('GET', '/api/heatmap?year=' + PY, BOOT); check('the later person appears in the past year', r.j.sections.flatMap(s => s.engineers).some(e => e.name === 'Eng Y'), null);
+  // ---- a bootstrap admin who is also a person with another role is still Admin
+  r = await call('POST', '/api/admin/people/add', BOOT, { email: BOOT, name: 'Boot Admin', role: 'Engineer', section: 'X', reviewerEmail: 'mgr.x@renesas.com' });
+  check('the bootstrap admin is added as an Engineer', r.s === 200, r);
+  r = await call('GET', '/api/meta', BOOT);
+  check('and is still Admin (SKILL_ADMIN_EMAILS wins over the employee row)', r.s === 200 && r.j.me.role === 'Admin', r.j && r.j.me);
+  r = await call('GET', '/api/admin/overview', BOOT);
+  check('and can open the Admin pages', r.s === 200, r);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
