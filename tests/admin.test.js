@@ -268,6 +268,54 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('back to the original list', r.s === 200, r);
   r = await A('GET', '/api/audit');
   check('definition changes are audited', r.s === 200 && ['Added level definition', 'Changed level definition', 'Deleted level definition'].every(a => r.j.entries.some(e => e.action === a)), r.j && r.j.entries && r.j.entries.slice(0, 8).map(e => e.action));
+  // ---- level definition for one sub-skill
+  r = await A('GET', '/api/admin/scale');
+  const defsB = r.j.defs, subB = r.j.subs.find(s => s.skill === 'RTL'), subO = r.j.subs.find(s => s.skill !== 'RTL');
+  check('scale returns the sub-skill list', !!subB && !!subO, r.j.subs);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defsB.concat([{ level: 5, skill: '', subId: subB.id, title: 'x', body: 'y' }]) });
+  check('a sub-skill line without its skill -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defsB.concat([{ level: 5, skill: 'RTL', subId: subO.id, title: 'x', body: 'y' }]) });
+  check('a sub-skill of another skill -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defsB.concat([{ level: 5, skill: 'RTL', subId: subB.id, title: 'sub five', body: 'Only for this sub-skill' }]) });
+  check('a sub-skill definition line is saved', r.s === 200 && r.j.changed === 1, r);
+  r = await call('GET', '/api/cell-info?code=A01&field=final_sub:' + subB.id, ADM);
+  check('the sub-skill cell shows its own line', r.s === 200 && r.j.defs.some(d => d.title === 'sub five' && d.sub === subB.name), r.j && r.j.defs);
+  r = await call('GET', '/api/cell-info?code=A01&field=final_level:RTL', ADM);
+  check('the skill cell does not show the sub-skill line', r.s === 200 && !r.j.defs.some(d => d.title === 'sub five'), r.j && r.j.defs);
+  r = await call('GET', '/api/meta', ENG);
+  check('/api/meta carries the sub-skill line', r.j.levelDefs.some(d => d.title === 'sub five' && d.subId === subB.id), r.j.levelDefs);
+  r = await A('POST', '/api/admin/level-defs/save', { defs: defsB });
+  check('sub-skill line removed again', r.s === 200 && r.j.changed === 1, r);
+
+  // ---- import people from CSV (non-engineers only)
+  const IMP = path => A('POST', '/api/admin/people/import', path);
+  const csv1 = 'email,name,roles,section\r\nimp.one@example.com,Imp One,Reviewer,A\r\nimp.two@example.com,Imp Two,Reviewer+Admin,A\r\n';
+  r = await call('POST', '/api/admin/people/import', HEAD, { csv: csv1, apply: true });
+  check('dept head cannot import -> 403', r.s === 403, r);
+  r = await IMP({ csv: 'name,section\r\nX,A\r\n' });
+  check('a file without an email column -> 400', r.s === 400, r);
+  r = await IMP({ csv: csv1, apply: false });
+  check('preview: 2 to add, nothing applied', r.s === 200 && r.j.added === 2 && r.j.failed === 0 && r.j.applied === false, r.j);
+  r = await A('GET', '/api/admin/people');
+  check('preview wrote nothing', !r.j.people.some(p => p.email === 'imp.one@example.com'), r.j.people.length);
+  r = await IMP({ csv: csv1 + 'imp.bad@example.com,Imp Bad,Wizard,A\r\n', apply: true });
+  check('one bad row: nothing is imported (all or nothing)', r.s === 200 && r.j.failed === 1 && r.j.applied === false, r.j);
+  r = await A('GET', '/api/admin/people');
+  check('and the good rows were not added', !r.j.people.some(p => p.email === 'imp.one@example.com'), r.j.people.length);
+  r = await IMP({ csv: csv1, apply: true });
+  check('apply adds both people', r.s === 200 && r.j.added === 2 && r.j.applied === true, r.j);
+  const impCodes = r.j.results.map(x => x.code);
+  r = await A('GET', '/api/admin/people');
+  const i2 = r.j.people.find(p => p.email === 'imp.two@example.com');
+  check('imported roles are stored (Reviewer + Admin)', !!i2 && i2.roles.join() === 'Reviewer,Admin', i2);
+  r = await IMP({ csv: csv1, apply: true });
+  check('importing the same file again skips both', r.s === 200 && r.j.added === 0 && r.j.skipped === 2, r.j);
+  r = await IMP({ csv: 'email;name;roles;section\r\nimp.three@example.com;"Imp, Three";Reviewer;A\r\n', apply: true });
+  check('semicolon file with a quoted comma in the name', r.s === 200 && r.j.added === 1, r.j);
+  const c3 = r.j.results[0].code;
+  r = await A('GET', '/api/audit');
+  check('the import is audited', r.s === 200 && r.j.entries.some(e => e.action === 'Imported people'), r.j && r.j.entries && r.j.entries.slice(0, 4).map(e => e.action));
+  for (const c of impCodes.concat([c3])) { r = await A('POST', '/api/admin/people/active', { code: c, active: false }); check('imported test person ' + c + ' deactivated', r.s === 200, r); }
   // ---- cycles: validation
   r = await A('GET', '/api/admin/cycles');
   check('cycles list has 2026 open', r.j && r.j.cycles.some(c => c.year === 2026 && c.state === 'Open'), r.j);

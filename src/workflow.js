@@ -371,7 +371,7 @@ function create(db, { visible }) {
     } else throw err(400, 'unsupported field');
     let skCode = km ? km[1] : lm ? lm[2] : null;
     if (sm) { const r0 = one('SELECT k.code c FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(sm[1])); skCode = r0 ? r0.c : null; }
-    const defs = skCode ? all('SELECT d.level, d.title, d.body, k.code skill FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id WHERE d.skill_id IS NULL OR k.code=? ORDER BY d.level DESC, d.sort_order, d.id', skCode) : [];
+    const defs = skCode ? all('SELECT d.level, d.title, d.body, k.code skill, b.name sub FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id WHERE d.skill_id IS NULL OR (k.code=? AND (d.subskill_id IS NULL OR d.subskill_id=?)) ORDER BY d.level DESC, d.sort_order, d.id', skCode, sm ? Number(sm[1]) : -1) : [];
     const info = lv != null ? (one('SELECT name, descriptor, evidence FROM cycle_level WHERE year=? AND level=?', year, lv) || one('SELECT name, descriptor, evidence FROM level_scale WHERE level=?', lv) || null) : null;
     const pend = one("SELECT c.id, c.new_value nv, c.reason, r.name rname, w.name wname FROM change_request c JOIN employee r ON r.id=c.requester_id LEFT JOIN employee w ON w.id=c.chosen_approver_id WHERE c.employee_id=? AND c.year=? AND c.field=? AND c.decision='Pending'", e.id, year, field);
     const approvers = all("SELECT id, name, email, role, extra_roles FROM employee WHERE active=1 ORDER BY name").filter(p => p.id !== me.id && canApprove(p, e)).map(p => ({ id: p.id, name: p.name, email: p.email }));

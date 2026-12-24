@@ -13,10 +13,13 @@ function create(db, { HttpError, snapshot, mail }) {
   const r2 = v => Math.round(v * 100) / 100;
   const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 
+  let txDepth = 0;   // re-entrant: the people import calls peopleAdd inside one transaction
   function tx(fn) {
-    db.exec('BEGIN');
+    if (txDepth > 0) return fn();
+    db.exec('BEGIN'); txDepth++;
     try { const r = fn(); db.exec('COMMIT'); return r; }
     catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+    finally { txDepth--; }
   }
   function audit(actor, action, object, before, after) {
     const id = Number(run('INSERT INTO audit_log(ts,actor,action,object,before,after) VALUES (?,?,?,?,?,?)',
@@ -440,6 +443,53 @@ function create(db, { HttpError, snapshot, mail }) {
       return { ok: true, code, warning: warn.length ? warn.join(', ') + '; set them in the table below before a cycle opens' : null };
     });
   }
+  // ---------- import people from a CSV file (Admin): preview with apply:false, then apply:true; all or nothing ----------
+  function parseCsv(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    const first = text.split(/\r?\n/, 1)[0] || '';
+    const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';   // Excel in some locales writes ;
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === sep) { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; rows.push(row); row = []; }
+      else cur += c;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    return rows.filter(r => r.some(x => String(x).trim() !== ''));
+  }
+  function peopleImport(me, body) {
+    needAdmin(me);
+    const rows = parseCsv(body.csv);
+    if (rows.length < 2) throw err(400, 'the file needs a header row and at least one person');
+    if (rows.length > 501) throw err(400, 'too many rows (max 500 per file)');
+    const norm = s => String(s || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+    const alias = { email: 'email', mail: 'email', name: 'name', fullname: 'name', role: 'roles', roles: 'roles', section: 'section', sec: 'section', exp: 'exp', expyears: 'exp', experience: 'exp', reviewer: 'reviewer', revieweremail: 'reviewer', approver: 'approver', approveremail: 'approver' };
+    const head = rows[0].map(h => alias[norm(h)] || null);
+    if (!head.includes('email') || !head.includes('name')) throw err(400, 'the header row needs the columns email and name (optional: roles, section, exp_years, reviewer, approver)');
+    const results = []; let added = 0, skipped = 0, failed = 0;
+    const stop = {};   // thrown to roll back a preview (or a file with errors); carries the report
+    try {
+      return tx(() => {
+        rows.slice(1).forEach((cells, i) => {
+          const o = {}; head.forEach((k, j) => { if (k) o[k] = String(cells[j] == null ? '' : cells[j]).trim(); });
+          const email = (o.email || '').toLowerCase(), line = i + 1;
+          if (email && one('SELECT 1 x FROM employee WHERE lower(email)=?', email)) { skipped++; results.push({ line, email, status: 'skipped', message: 'already exists' }); return; }
+          try {
+            const roles = (o.roles || 'Engineer').split(/[+;,|\s]+/).filter(Boolean).map(x => ALL_ROLES.find(a => a.toLowerCase() === x.toLowerCase()) || x);
+            const r = peopleAdd(me, { email, name: o.name, roles, section: o.section, expYears: o.exp, reviewerEmail: o.reviewer, approverEmail: o.approver });
+            added++; results.push({ line, email, status: 'ok', code: r.code, message: r.warning || '' });
+          } catch (e) { failed++; results.push({ line, email, status: 'error', message: e.message }); }
+        });
+        const rep = { ok: true, added, skipped, failed, results };
+        if (body.apply !== true || failed) { stop.rep = { ...rep, applied: false }; throw stop; }
+        audit(me.email, 'Imported people', 'CSV import', '-', added + ' added, ' + skipped + ' skipped');
+        return { ...rep, applied: true };
+      });
+    } catch (e) { if (e === stop) return stop.rep; throw e; }
+  }
   function peopleActive(me, body) {
     needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
@@ -526,8 +576,8 @@ function create(db, { HttpError, snapshot, mail }) {
   }
 
   // ---------- level scale ----------
-  const defsList = () => all('SELECT d.id, k.code skill, d.level, d.title, d.body FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id ORDER BY d.level DESC, d.sort_order, d.id');
-  const scaleGet = me => { needAdmin(me); return { levels: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'), defs: defsList(), skills: all('SELECT code FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => k.code) }; };
+  const defsList = () => all('SELECT d.id, k.code skill, d.subskill_id subId, b.name sub, d.level, d.title, d.body FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id ORDER BY d.level DESC, d.sort_order, d.id');
+  const scaleGet = me => { needAdmin(me); return { levels: all('SELECT level,name,descriptor,evidence,color FROM level_scale ORDER BY level DESC'), defs: defsList(), skills: all('SELECT code FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => k.code), subs: all('SELECT b.id, k.code skill, b.name FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.retired=0 AND k.retired_from IS NULL ORDER BY k.sort_order, b.id') }; };
   // extra definition lines per level, for all skills or for one skill (the Admin sends the complete list: missing lines are deleted)
   function levelDefsSave(me, body) {
     needAdmin(me);
@@ -539,25 +589,27 @@ function create(db, { HttpError, snapshot, mail }) {
       const text = String(d.body || '').trim(); if (!text || text.length > 600) throw err(400, 'line ' + (i + 1) + ': text required (max 600 characters)');
       const title = String(d.title || '').trim(); if (title.length > 60) throw err(400, 'line ' + (i + 1) + ': title max 60 characters');
       const sc = String(d.skill || '').trim(); if (sc && !skills[sc]) throw err(400, 'line ' + (i + 1) + ': unknown skill ' + sc);
-      return { id: d.id ? Number(d.id) : null, sid: sc ? skills[sc] : null, sc, level: lv, title, text, sort: i };
+      const subId = d.subId ? Number(d.subId) : null; let sn = '';
+      if (subId != null) { const b = one('SELECT skill_id, name FROM subskill WHERE id=?', subId); if (!sc) throw err(400, 'line ' + (i + 1) + ': choose the skill that the sub-skill belongs to'); if (!b || b.skill_id !== skills[sc]) throw err(400, 'line ' + (i + 1) + ': that sub-skill does not belong to ' + sc); sn = b.name; }
+      return { id: d.id ? Number(d.id) : null, sid: sc ? skills[sc] : null, sc, subId, sn, level: lv, title, text, sort: i };
     });
     return tx(() => {
-      const old = new Map(all('SELECT d.*, k.code sc FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id').map(r => [r.id, r]));
+      const old = new Map(all('SELECT d.*, k.code sc, b.name sn FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id').map(r => [r.id, r]));
       const keep = new Set(); let n = 0;
-      const lab = (lv, sc) => 'Level ' + lv + ' (' + (sc || 'all skills') + ')';
+      const lab = (lv, sc, sn) => 'Level ' + lv + ' (' + (sc ? sc + (sn ? ' / ' + sn : '') : 'all skills') + ')';
       for (const r of rows) {
         const o = r.id != null ? old.get(r.id) : null;
         if (o) {
           keep.add(o.id);
-          const same = o.skill_id === r.sid && o.level === r.level && o.title === r.title && o.body === r.text;
-          run('UPDATE level_def SET skill_id=?, level=?, title=?, body=?, sort_order=? WHERE id=?', r.sid, r.level, r.title, r.text, r.sort, o.id);
-          if (!same) { audit(me.email, 'Changed level definition', lab(r.level, r.sc), (o.title ? o.title + ': ' : '') + o.body, (r.title ? r.title + ': ' : '') + r.text); n++; }
+          const same = o.skill_id === r.sid && (o.subskill_id ?? null) === r.subId && o.level === r.level && o.title === r.title && o.body === r.text;
+          run('UPDATE level_def SET skill_id=?, subskill_id=?, level=?, title=?, body=?, sort_order=? WHERE id=?', r.sid, r.subId, r.level, r.title, r.text, r.sort, o.id);
+          if (!same) { audit(me.email, 'Changed level definition', lab(r.level, r.sc, r.sn), (o.title ? o.title + ': ' : '') + o.body, (r.title ? r.title + ': ' : '') + r.text); n++; }
         } else {
-          run('INSERT INTO level_def(skill_id,level,title,body,sort_order) VALUES (?,?,?,?,?)', r.sid, r.level, r.title, r.text, r.sort);
-          audit(me.email, 'Added level definition', lab(r.level, r.sc), '-', (r.title ? r.title + ': ' : '') + r.text); n++;
+          run('INSERT INTO level_def(skill_id,subskill_id,level,title,body,sort_order) VALUES (?,?,?,?,?,?)', r.sid, r.subId, r.level, r.title, r.text, r.sort);
+          audit(me.email, 'Added level definition', lab(r.level, r.sc, r.sn), '-', (r.title ? r.title + ': ' : '') + r.text); n++;
         }
       }
-      for (const o of old.values()) if (!keep.has(o.id)) { run('DELETE FROM level_def WHERE id=?', o.id); audit(me.email, 'Deleted level definition', lab(o.level, o.sc), (o.title ? o.title + ': ' : '') + o.body, '-'); n++; }
+      for (const o of old.values()) if (!keep.has(o.id)) { run('DELETE FROM level_def WHERE id=?', o.id); audit(me.email, 'Deleted level definition', lab(o.level, o.sc, o.sn), (o.title ? o.title + ': ' : '') + o.body, '-'); n++; }
       return { ok: true, changed: n };
     });
   }
@@ -733,6 +785,7 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'POST /api/admin/people/save': return peopleSave(me, body);
       case 'POST /api/admin/people/add': return peopleAdd(me, body);
       case 'POST /api/admin/people/active': return peopleActive(me, body);
+      case 'POST /api/admin/people/import': return peopleImport(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
       case 'POST /api/admin/snapshot': return snapshotNow(me);
       case 'POST /api/admin/cycles/addpast': return cyclesAddPast(me, body);

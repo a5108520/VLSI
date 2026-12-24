@@ -200,6 +200,7 @@ CREATE TABLE IF NOT EXISTS cycle_subskill (
 CREATE TABLE IF NOT EXISTS level_def (
   id         INTEGER PRIMARY KEY,
   skill_id   INTEGER REFERENCES skill(id),
+  subskill_id INTEGER REFERENCES subskill(id),
   level      INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
   title      TEXT NOT NULL DEFAULT '',
   body       TEXT NOT NULL,
@@ -244,6 +245,7 @@ const MIGRATIONS = [
   { v: 5, name: 'change_request.chosen_approver_id (the approver picked by the requester)', up: db => { if (!hasCol(db, 'change_request', 'chosen_approver_id')) db.exec('ALTER TABLE change_request ADD COLUMN chosen_approver_id INTEGER REFERENCES employee(id)'); } },
   { v: 6, name: 'change_request.batch_id (several cell changes submitted together)', up: db => { if (!hasCol(db, 'change_request', 'batch_id')) db.exec('ALTER TABLE change_request ADD COLUMN batch_id INTEGER'); } },
   { v: 7, name: 'employee.extra_roles (a person may hold several roles; role is the primary one)', up: db => { if (!hasCol(db, 'employee', 'extra_roles')) db.exec("ALTER TABLE employee ADD COLUMN extra_roles TEXT NOT NULL DEFAULT ''"); } },
+{ v: 8, name: 'level_def.subskill_id (a definition line may belong to one sub-skill)', up: db => { if (!hasCol(db, 'level_def', 'subskill_id')) db.exec('ALTER TABLE level_def ADD COLUMN subskill_id INTEGER REFERENCES subskill(id)'); } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {
