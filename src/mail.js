@@ -13,7 +13,7 @@ function create(db, { dir }) {
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
   const run = (s, ...p) => db.prepare(s).run(...p);
-  const mode = () => { const m = String(process.env.SKILL_MAIL || 'off').toLowerCase(); return m === 'on' || m === 'dry-run' ? m : 'off'; };
+  const mode = () => { const m = String(process.env.SKILL_MAIL || 'off').toLowerCase(); return m === 'on' || m === 'dry-run' || m === 'agent' ? m : 'off'; };
   const FROM = () => process.env.SKILL_MAIL_FROM || 'skill-dashboard@renesas.com';
   const BASE = () => String(process.env.SKILL_BASE_URL || '').replace(/\/+$/, '');
   const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
@@ -94,7 +94,7 @@ function create(db, { dir }) {
 
   function scan() {
     const m = mode(); if (m === 'off') return { mode: 'off', queued: 0 };
-    const base = m === 'on' && state('baseline_on') == null;
+    const base = (m === 'on' || m === 'agent') && state('baseline_on') == null;
     let n = 0;
     for (const ev of events()) for (const to of new Set(ev.to.filter(Boolean).map(x => String(x).toLowerCase()))) n += queue(ev.key, to, ev.subject, ev.body, base ? 'skipped' : 'queued');
     if (base) setState('baseline_on', stamp());
@@ -121,7 +121,7 @@ function create(db, { dir }) {
   async function flush() {
     if (busy) return; busy = true;
     try {
-      const m = mode(); if (m === 'off') return;
+      const m = mode(); if (m === 'off' || m === 'agent') return;   // agent mode: the queue is left for the agent
       let lastId = 0, batch;
       while ((batch = all("SELECT * FROM mail_outbox WHERE status='queued' AND id>? ORDER BY id LIMIT 50", lastId)).length) for (const r of batch) {
         lastId = r.id;
@@ -138,6 +138,35 @@ function create(db, { dir }) {
     } finally { busy = false; }
   }
 
+  // ---- pull agent (SKILL_MAIL=agent): the server never sends; a script on a host that can send fetches the queued mails and reports the outcome
+  let lastAgent = null;
+  const token = () => {
+    if (process.env.SKILL_MAIL_TOKEN) return process.env.SKILL_MAIL_TOKEN.trim();
+    const f = process.env.SKILL_MAIL_TOKEN_FILE;
+    if (f) { try { return fs.readFileSync(f, 'utf8').trim(); } catch (e) { return ''; } }
+    return '';
+  };
+  function pending(limit) {
+    lastAgent = stamp();
+    const lim = Math.max(1, Math.min(100, Number(limit) || 20));
+    return { from: FROM(), mails: all("SELECT id, to_email, subject, attempts, body FROM mail_outbox WHERE status='queued' ORDER BY id LIMIT ?", lim).map(r => ({ id: r.id, to: r.to_email, subject: r.subject, attempts: r.attempts, raw: message(r) })) };
+  }
+  function result(items) {
+    lastAgent = stamp();
+    let sent = 0, failed = 0, requeued = 0, ignored = 0;
+    for (const it of (Array.isArray(items) ? items.slice(0, 200) : [])) {
+      const r = it ? one("SELECT id, attempts FROM mail_outbox WHERE id=? AND status='queued'", Number(it.id)) : null;
+      if (!r) { ignored++; continue; }
+      if (it.ok === true) { run("UPDATE mail_outbox SET status='sent', sent_at=?, last_error=NULL WHERE id=?", stamp(), r.id); sent++; }
+      else {
+        const dead = r.attempts + 1 >= 5;
+        run('UPDATE mail_outbox SET attempts=attempts+1, last_error=?, status=? WHERE id=?', String(it.error || 'failed').slice(0, 300), dead ? 'failed' : 'queued', r.id);
+        if (dead) failed++; else requeued++;
+      }
+    }
+    return { ok: true, sent, failed, requeued, ignored };
+  }
+
   let tick = null;
   function schedule(ms) {
     if (mode() === 'off' || tick) return;
@@ -146,7 +175,7 @@ function create(db, { dir }) {
   }
   function start() {
     if (mode() === 'off') return;
-    console.log('Mail: ' + mode() + (mode() === 'dry-run' ? ' (files in ' + dir + ')' : ' (sendmail, from ' + FROM() + ')'));
+    console.log('Mail: ' + mode() + (mode() === 'dry-run' ? ' (files in ' + dir + ')' : mode() === 'agent' ? ' (mails are fetched by tools/mail_agent.js; token ' + (token() ? 'set' : 'MISSING') + ')' : ' (sendmail, from ' + FROM() + ')'));
     schedule(2000);
     const iv = setInterval(() => schedule(1), 60000); if (iv.unref) iv.unref();
   }
@@ -158,10 +187,10 @@ function create(db, { dir }) {
   function status(limit) {
     const lim = Math.max(1, Math.min(500, Number(limit) || 50));
     const counts = {}; all('SELECT status, COUNT(*) c FROM mail_outbox GROUP BY status').forEach(r => { counts[r.status] = r.c; });
-    return { mode: mode(), from: FROM(), baseUrl: BASE(), sendmail: process.env.SKILL_SENDMAIL || 'sendmail', dir, counts,
+    return { mode: mode(), agentSeen: lastAgent, agentToken: !!token(), from: FROM(), baseUrl: BASE(), sendmail: process.env.SKILL_SENDMAIL || 'sendmail', dir, counts,
       optOut: all('SELECT e.code, e.name FROM mail_optout o JOIN employee e ON e.id=o.employee_id ORDER BY e.name'),
       recent: all('SELECT id, to_email, subject, status, attempts, last_error, created_at, sent_at FROM mail_outbox ORDER BY id DESC LIMIT ?', lim) };
   }
-  return { mode, scan, flush, schedule, start, test, status, dir };
+  return { mode, scan, flush, schedule, start, test, status, pending, result, token, dir };
 }
 module.exports = create;

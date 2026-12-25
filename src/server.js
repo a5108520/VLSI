@@ -497,10 +497,33 @@ function dataVersion() {
   if (process.env.SKILL_TEST_TICK) s += '-' + (++verTick);   // test only: every call looks like a change
   return s;
 }
+// Mail pull agent (SKILL_MAIL=agent): protected by a secret token (Authorization: Bearer), NOT by the email sign-in.
+function mailAgentRoute(req, res, url) {
+  const tok = mail.token();
+  if (mail.mode() !== 'agent') return send(res, 409, { error: 'SKILL_MAIL is not agent' });
+  if (!tok) return send(res, 503, { error: 'no agent token configured (SKILL_MAIL_TOKEN or SKILL_MAIL_TOKEN_FILE)' });
+  const a = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')), b = Buffer.from(tok);
+  if (a.length !== b.length || !require('node:crypto').timingSafeEqual(a, b)) return send(res, 401, { error: 'bad token' });
+  if (req.method === 'GET' && url.pathname === '/api/mail/pending') return send(res, 200, mail.pending(url.searchParams.get('limit')));
+  if (req.method === 'POST' && url.pathname === '/api/mail/result') {
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+    let raw = '', big = false;
+    req.on('data', c => { raw += c; if (raw.length > 200000) { big = true; req.destroy(); } });
+    req.on('end', () => {
+      if (big) return;
+      let body;
+      try { body = raw ? JSON.parse(raw) : {}; } catch (e) { return send(res, 400, { error: 'invalid JSON' }); }
+      try { send(res, 200, mail.result(body.results)); } catch (e) { console.error(e); send(res, 500, { error: String(e.message || e) }); }
+    });
+    return;
+  }
+  send(res, 404, { error: 'not found' });
+}
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { v: dataVersion() });
+    if (url.pathname.startsWith('/api/mail/')) return mailAgentRoute(req, res, url);
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
       let raw = '', big = false;
