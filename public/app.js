@@ -2,7 +2,7 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
@@ -119,7 +119,7 @@ document.addEventListener('click', async e => {
   }
   const g = e.target.closest('[data-go]');
   if (g && !e.target.closest('[data-tog]')) {
-    if (g.dataset.q) S.flt = { section: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: g.dataset.q }; else S.flt.q = '';
+    if (g.dataset.q) S.flt = { section: 'All', department: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: g.dataset.q }; else S.flt.q = '';
     const same = location.hash === g.dataset.go; location.hash = g.dataset.go; if (same) route();
   }
 });
@@ -310,11 +310,11 @@ function bar(s, sub, tgt) {
 
 async function pageBySkill() {
   const f = S.flt; S.skSort = S.skSort || 'high';
-  const qs = []; if (f.section !== 'All') qs.push('section=' + encodeURIComponent(f.section)); if (f.manager !== 'All') qs.push('manager=' + encodeURIComponent(f.manager));
+  const qs = []; if (f.section !== 'All') qs.push('section=' + encodeURIComponent(f.section)); if (f.department && f.department !== 'All') qs.push('department=' + encodeURIComponent(f.department)); if (f.manager !== 'All') qs.push('manager=' + encodeURIComponent(f.manager));
   const d = await api('/api/skills' + (qs.length ? '?' + qs.join('&') : ''));
   const skOrd = (x, y) => { if (S.skSort === 'name') return String(x.name).localeCompare(String(y.name)); const p = x.avg, q = y.avg; if (p == null && q == null) return 0; if (p == null) return 1; if (q == null) return -1; return S.skSort === 'low' ? p - q : q - p; };
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(v => '<option ' + (v === cur ? 'selected' : '') + '>' + esc(v) + '</option>').join('') + '</select>';
-  const skFilters = () => '<div class="flt"><label>Section ' + opt('skSec', M.sections, f.section) + '</label>' + (M.me.role === 'Guest' ? '' : '<label>Manager ' + opt('skMgr', M.managers, f.manager) + '</label>') +
+  const skFilters = () => '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('skDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('skSec', M.sections, f.section) + '</label>' + (M.me.role === 'Guest' ? '' : '<label>Manager ' + opt('skMgr', M.managers, f.manager) + '</label>') +
     '<label>Sort <select id="skSort"><option value="high"' + (S.skSort === 'high' ? ' selected' : '') + '>Avg level (high to low)</option><option value="low"' + (S.skSort === 'low' ? ' selected' : '') + '>Avg level (low to high)</option><option value="name"' + (S.skSort === 'name' ? ' selected' : '') + '>Name</option></select></label></div>';
   const r = (x, label, cls, attr) => {
     const n = x.n || 0;
@@ -332,7 +332,7 @@ async function pageBySkill() {
   });
   $('#view').innerHTML = '<h2 class="pg">Progress by skill</h2><p class="lead">Click a skill to expand its sub-skills and sections. Change compares with ' + (d.year - 1) + ' for the same engineers. Approved engineers only.</p>' + tabs('skill') + skFilters() +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill / section</th><th>Avg level / 5</th><th>Level mix (1-5)</th><th>&Delta; vs prev. year</th><th>vs target</th><th>Eng. &le; 2</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
-  ['skSec', 'skMgr', 'skSort'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('change', ev => { if (id === 'skSec') f.section = ev.target.value; else if (id === 'skMgr') f.manager = ev.target.value; else S.skSort = ev.target.value; pageBySkill(); }); });
+  ['skDept', 'skSec', 'skMgr', 'skSort'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('change', ev => { if (id === 'skDept') f.department = ev.target.value; else if (id === 'skSec') f.section = ev.target.value; else if (id === 'skMgr') f.manager = ev.target.value; else S.skSort = ev.target.value; pageBySkill(); }); });
   document.querySelectorAll('[data-sk]').forEach(el => el.addEventListener('click', () => { const c = el.dataset.sk; S.skExp.has(c) ? S.skExp.delete(c) : S.skExp.add(c); pageBySkill(); }));
 }
 
@@ -347,7 +347,7 @@ async function pageEngineers(mode, focus) {
   const chips = sec => { const c = sec === '__all' ? sc.total : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' draft</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
   if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
   const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
-  const pass = e => (f.section === 'All' || e.section === f.section) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
+  const pass = e => (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
     (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
   const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? ORDER.indexOf(e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
   const sorter = (k, dir) => (a, b) => { const x = val(a, k), y = val(b, k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : String(x).localeCompare(String(y)) * 0) * dir; };
@@ -383,12 +383,12 @@ async function pageEngineers(mode, focus) {
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
-      '<div class="flt"><label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
+      '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
       '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
       '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') + '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
       '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
     const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
-    bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
+    bind('#eDept', 'department'); bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
     if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-tog="' + s + '"]'); }));

@@ -41,8 +41,9 @@ function create(db, { dir }) {
     const out = [], t = nowD();
     const emp = new Map(all('SELECT * FROM employee').map(e => [e.id, e]));
     const em = id => (id != null && emp.get(id) ? emp.get(id).email : null);
-    const heads = all("SELECT email FROM employee WHERE active=1 AND " + sqlHas('DeptHead')).map(r => r.email);
-    const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? heads : [em(e.approver_id), em(e.backup_approver_id)]);
+    const headRows = all("SELECT email, department FROM employee WHERE active=1 AND " + sqlHas('DeptHead'));
+    const headsOf = e => headRows.filter(h => e.department == null || h.department == null || h.department === e.department).map(h => h.email);   // the head of the engineer's own department
+    const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? headsOf(e) : [em(e.approver_id), em(e.backup_approver_id)]);
     for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
       const y = c.year, others = new Set();
       const rows = all("SELECT e.*, s.status st, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
@@ -75,7 +76,7 @@ function create(db, { dir }) {
       }
     }
     const groups = new Map();
-    for (const c of all('SELECT c.*, e.name ename, e.reviewer_id, e.approver_id, e.backup_approver_id, r.email remail FROM change_request c JOIN employee e ON e.id=c.employee_id JOIN employee r ON r.id=c.requester_id ORDER BY c.id')) {
+    for (const c of all('SELECT c.*, e.name ename, e.department, e.reviewer_id, e.approver_id, e.backup_approver_id, r.email remail FROM change_request c JOIN employee e ON e.id=c.employee_id JOIN employee r ON r.id=c.requester_id ORDER BY c.id')) {
       const g = (c.batch_id ? 'b' + c.batch_id : 'c' + c.id) + ':' + c.decision;
       if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c);
     }

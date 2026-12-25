@@ -248,6 +248,10 @@ const MIGRATIONS = [
 { v: 8, name: 'level_def.subskill_id (a definition line may belong to one sub-skill)', up: db => { if (!hasCol(db, 'level_def', 'subskill_id')) db.exec('ALTER TABLE level_def ADD COLUMN subskill_id INTEGER REFERENCES subskill(id)'); } },
   { v: 9, name: 'section managers who are also engineers report to the department head (data fix)', up: db => { db.exec("UPDATE employee SET manager_email=(SELECT h.email FROM employee h WHERE h.active=1 AND (h.role='DeptHead' OR instr(',' || h.extra_roles || ',', ',DeptHead,')>0) ORDER BY h.id LIMIT 1) WHERE role='Engineer' AND instr(',' || extra_roles || ',', ',Approver,')>0"); } },
   { v: 10, name: 'manager of an engineer = the assigned approver (data fix)', up: db => { db.exec("UPDATE employee SET manager_email=(SELECT a.email FROM employee a WHERE a.id=employee.approver_id) WHERE role='Engineer'"); } },
+  { v: 11, name: 'department on employee and cycle_employee (a person belongs to one department and one section inside it)', up: db => {
+    if (!hasCol(db, 'employee', 'department')) db.exec("ALTER TABLE employee ADD COLUMN department TEXT NOT NULL DEFAULT 'Default'");
+    if (!hasCol(db, 'cycle_employee', 'department')) db.exec("ALTER TABLE cycle_employee ADD COLUMN department TEXT NOT NULL DEFAULT 'Default'");
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

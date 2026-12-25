@@ -10,7 +10,7 @@ function create(db, { HttpError }) {
   const one = (s, ...p) => db.prepare(s).get(...p);
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
-  const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') : me.id === e.approver_id);
+  const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department) : me.id === e.approver_id);
   const DUE = { Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
   const WHAT = { Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
   const ownerOf = (status, e) => (status === 'Draft' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
@@ -59,9 +59,9 @@ function create(db, { HttpError }) {
     for (const [st, list] of Object.entries(over)) {
       todo.push({ key: 'over:' + y + ':' + st, kind: 'overdue', crit: true, title: 'Overdue', text: list.length + ' ' + WHAT[st] + ' past deadline (' + cy[DUE[st]] + ')', ts: cy[DUE[st]], href: list.length === 1 ? '#form/' + list[0].code : '#sections/engineer' });
     }
-    const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.reviewer_id, e.approver_id FROM change_request c JOIN employee e ON e.id=c.employee_id ORDER BY c.id DESC LIMIT 200`);
+    const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.department, e.reviewer_id, e.approver_id FROM change_request c JOIN employee e ON e.id=c.employee_id ORDER BY c.id DESC LIMIT 200`);
     for (const c of rows) {
-      const emp = { id: c.employee_id, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
+      const emp = { id: c.employee_id, department: c.department, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
       const what = c.ename + ' ' + label(c.field) + ' ' + c.old_value + ' -> ' + c.new_value;
       if (c.decision === 'Pending' && c.requester_id !== me.id && isApprover(me, emp) && (c.chosen_approver_id == null || c.chosen_approver_id === me.id)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
       if (c.requester_id === me.id) {

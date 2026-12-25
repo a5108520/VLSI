@@ -34,7 +34,7 @@ function create(db, { visible }) {
   const canReview = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
   function canApprove(me, e) {
     if (me.id === e.id) return false;                                   // nobody approves themselves
-    if (e.reviewer_id === e.approver_id) return hasRole(me, 'DeptHead'); // Reviewer = Approver: department head approves
+    if (e.reviewer_id === e.approver_id) return hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department); // Reviewer = Approver: the head of the engineer's own department approves
     return me.id === e.approver_id || me.id === e.backup_approver_id;
   }
   const isActor = (stage, me, e) =>
@@ -326,11 +326,11 @@ function create(db, { visible }) {
     return { ok: true };
   }
   function crList(me) {
-    const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.section, e.reviewer_id, e.approver_id, e.backup_approver_id, r.name rname, w.name wname
+    const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.section, e.department, e.reviewer_id, e.approver_id, e.backup_approver_id, r.name rname, w.name wname
       FROM change_request c JOIN employee e ON e.id=c.employee_id JOIN employee r ON r.id=c.requester_id LEFT JOIN employee w ON w.id=c.chosen_approver_id ORDER BY c.id DESC LIMIT 300`);
     const out = [];
     for (const r of rows) {
-      const emp = { id: r.employee_id, section: r.section, reviewer_id: r.reviewer_id, approver_id: r.approver_id, backup_approver_id: r.backup_approver_id };
+      const emp = { id: r.employee_id, section: r.section, department: r.department, reviewer_id: r.reviewer_id, approver_id: r.approver_id, backup_approver_id: r.backup_approver_id };
       if (!(visible(me, emp) || me.id === r.requester_id)) continue;
       const pend = r.decision === 'Pending';
       out.push({ id: r.id, year: r.year, engineer: r.ename, code: r.ecode, section: r.section, field: fieldLabel(r.field), oldValue: r.old_value, newValue: r.new_value,

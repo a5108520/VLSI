@@ -208,6 +208,32 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/people/active', { code: AOC, active: false });
   check('Admin-only test person deactivated', r.s === 200, r);
 
+  // ---- departments: a section name is unique only inside its department (non-Engineer people only, so engineer counts stay as they are)
+  const D2 = 'd2.mgr@example.com';
+  r = await A('POST', '/api/admin/people/add', { email: D2, name: 'D2 Manager', roles: ['Approver'], section: 'A', department: 'D2' });
+  check('an Approver for section A of another department is allowed (section A of Default already has one)', r.s === 200, r);
+  const D2C = r.j && r.j.code;
+  r = await A('POST', '/api/admin/people/add', { email: 'd2.mgr2@example.com', name: 'D2 Manager Two', roles: ['Approver'], section: 'A', department: 'D2' });
+  check('a second Approver in section A of department D2 -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/add', { email: 'dd.mgr@example.com', name: 'Default Dup', roles: ['Approver'], section: 'A' });
+  check('without a department the person is in Default: a second Approver in A -> 409', r.s === 409, r);
+  pm = await pp(D2C);
+  check('the people list returns the department', !!pm && pm.department === 'D2', pm);
+  pm = await pp('MGRA');
+  check('existing people are in the Default department', !!pm && pm.department === 'Default', pm);
+  r = await A('POST', '/api/admin/people/save', { code: D2C, department: 'Default', reason: 'x' });
+  check('moving the D2 Approver into Default section A (taken) -> 409', r.s === 409, r);
+  r = await A('POST', '/api/admin/people/save', { code: D2C, department: 'D3', reason: 'x' });
+  check('moving the Approver to department D3 works', r.s === 200, r);
+  pm = await pp(D2C);
+  check('the department change is stored', !!pm && pm.department === 'D3', pm);
+  r = await A('POST', '/api/admin/people/save', { code: D2C, department: 'D3' });
+  check('saving the same department again changes nothing', r.s === 200 && r.j.changed === 0, r);
+  r = await A('POST', '/api/admin/people/import', { csv: 'email,name,roles,department,section\nd4.mgr@example.com,D4 Manager,Approver,D4,A', apply: false });
+  check('CSV import with a department column: preview adds one person', r.s === 200 && r.j.added === 1 && r.j.failed === 0, r.j);
+  r = await A('POST', '/api/admin/people/active', { code: D2C, active: false });
+  check('department test person deactivated', r.s === 200, r);
+
   // ---- section managers and the department head set their own targets (same table as the Admin Targets tab)
   const ENG = 'eng.a01@example.com';
   r = await call('GET', '/api/my-targets', ENG);

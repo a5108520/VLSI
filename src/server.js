@@ -51,7 +51,7 @@ function getMe(url) {
 function visible(me, e) {
   const r = rolesOf(me);   // the union of everything the person's roles allow
   if (r.includes('DeptHead') || r.includes('Admin')) return true;
-  return (r.includes('Engineer') && e.id === me.id) || (r.includes('Reviewer') && e.reviewer_id === me.id) || (r.includes('Approver') && e.section === me.section);
+  return (r.includes('Engineer') && e.id === me.id) || (r.includes('Reviewer') && e.reviewer_id === me.id) || (r.includes('Approver') && e.section === me.section && (e.department == null || me.department == null || e.department === me.department));
 }
 
 // ---------- data helpers ----------
@@ -100,6 +100,7 @@ function subFinalsOf(year) {
 
 function targetOf(year, scope, code) {
   const r = one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, scope, code)
+        || (scope.lastIndexOf('/') > 0 ? one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, 'Dept:' + scope.slice(0, scope.lastIndexOf('/')), code) : null)
         || one("SELECT value FROM target WHERE year=? AND scope='Department' AND skill_code=?", year, code);
   return r ? r.value : 3.5;
 }
@@ -111,7 +112,7 @@ function skillsOf(year) {
 function loadRows(year, me) {
   const cy = cycleOf(year);
   const frozen = !!cy && cy.state === 'Closed';   // a closed year reads only its frozen people data (cycle_employee)
-  const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.opened, s.updated_after_review, s.updated_at
+  const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.department, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.opened, s.updated_after_review, s.updated_at
     FROM cycle_employee c JOIN employee e ON e.id=c.employee_id JOIN assessment_status s ON s.employee_id=c.employee_id AND s.year=c.year
     WHERE c.year=? AND c.role='Engineer' ORDER BY c.section, e.code`, year) : all(`SELECT e.*, s.status, s.opened, s.updated_after_review, s.updated_at
     FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
@@ -141,6 +142,7 @@ function meta(me, year) {
     scale: scaleOf(year),
     levelDefs: all("SELECT d.id, k.code skill, d.subskill_id subId, b.name sub, d.level, d.title, d.body FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id ORDER BY d.level DESC, d.sort_order, d.id").map(d => ({ skill: d.skill, subId: d.subId, sub: d.sub, level: d.level, title: d.title, body: d.body })),
     sections: all("SELECT DISTINCT section FROM employee WHERE role='Engineer' ORDER BY section").map(r => r.section),
+    departments: all("SELECT DISTINCT department FROM employee WHERE role='Engineer' AND active=1 ORDER BY department").map(r => r.department),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: nowD().toISOString(),
     placeholder: !!one("SELECT 1 x FROM employee WHERE lower(email) LIKE '%@example.com'"),
@@ -198,10 +200,11 @@ function home(year, me) {
     return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, 'Department', k.code),
       subs: (SBh[k.code] || []).map(b => { const v2 = approved.map(r => r.subFinals[b.id]).filter(x => x != null); return { id: b.id, name: b.name, avg: r1(mean(v2)), n: v2.length }; }) };
   });
-  const sections = [...new Set(rows.map(r => r.section))].map(sec => {
-    const rs = rows.filter(r => r.section === sec);
+  const multi = multiDept(rows);
+  const sections = [...new Set(rows.map(r => secLabel(r, multi)))].map(sec => {
+    const rs = rows.filter(r => secLabel(r, multi) === sec);
     const ap = rs.filter(r => r.approved);
-    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sec, 'AVG'),
+    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, secScope(rs[0]), 'AVG'),
       skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
@@ -224,12 +227,34 @@ function home(year, me) {
   };
 }
 
+// With more than one department the same section name can exist twice: group by "Department/Section" then. One department: the plain section name, as before.
+const multiDept = rows => new Set(rows.map(r => r.department || 'Default')).size > 1;
+// Target scope of a section: plain name in the Default department, "Department/Section" elsewhere (a section name has no "/").
+const secScope = r => (!r.department || r.department === 'Default' ? r.section : r.department + '/' + r.section);
+const secLabel = (r, multi) => (multi ? (r.department || 'Default') + '/' + r.section : r.section);
+
+// Manager of a section = its Approver (open year: the live record, closed year: the frozen row). Without one: the most common manager among its engineers.
+function sectionManager(year, section, rs) {
+  const cy = cycleOf(year);
+  const closed = !!cy && cy.state === 'Closed';
+  const dept = (rs.find(r => r.department) || {}).department || 'Default';   // a section name is unique only inside its department
+  const a = closed
+    ? one("SELECT email FROM cycle_employee WHERE year=? AND section=? AND department=? AND role='Approver' AND active=1 ORDER BY employee_id LIMIT 1", year, section, dept)
+    : one("SELECT email FROM employee WHERE active=1 AND section=? AND department=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) ORDER BY id LIMIT 1", section, dept);
+  if (a && a.email) return a.email;
+  const n = new Map();
+  for (const r of rs) if (r.manager_email) n.set(r.manager_email, (n.get(r.manager_email) || 0) + 1);
+  let best = null, c = 0;
+  for (const [m, k] of n) if (k > c) { best = m; c = k; }
+  return best;
+}
+
 function sectionTable(year, me) {
   const rows = loadRows(year, me);
   const mk = (label, rs, scope) => {
     const ap = rs.filter(r => r.approved);
     return {
-      section: label, manager: rs[0] && me.role !== 'Guest' ? rs[0].manager_email : null, total: rs.length, approved: ap.length,
+      section: label, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionManager(year, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
       progress: rs.length ? ap.length / rs.length : 0,
       inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed', 'FinalJudged'].includes(r.status)).length,
       draft: rs.filter(r => r.status === 'Draft').length,
@@ -240,13 +265,15 @@ function sectionTable(year, me) {
       avg: r1(mean(ap.map(r => r.avg))), target: targetOf(year, scope, 'AVG'),
     };
   };
-  const secs = [...new Set(rows.map(r => r.section))].sort();
-  return { year, total: mk('ALL', rows, 'Department'), sections: secs.map(s => mk(s, rows.filter(r => r.section === s), s)) };
+  const multi = multiDept(rows);
+  const secs = [...new Set(rows.map(r => secLabel(r, multi)))].sort();
+  return { year, total: mk('ALL', rows, 'Department'), sections: secs.map(s => { const rs = rows.filter(r => secLabel(r, multi) === s); return mk(s, rs, secScope(rs[0])); }) };
 }
 
 function skillTable(year, me, q) {
   let rows = loadRows(year, me).filter(r => r.approved);
   if (q && q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
+  if (q && q.get('department') && q.get('department') !== 'All') rows = rows.filter(r => (r.department || 'Default') === q.get('department'));
   if (q && q.get('manager') && q.get('manager') !== 'All' && me.role !== 'Guest') rows = rows.filter(r => r.manager_email === q.get('manager'));
   const P = finalsOf(year - 1);
   const SB = subsBySkill(year), PS = subFinalsOf(year - 1);
@@ -292,7 +319,7 @@ function engineerRow(year, r, codes) {
     if (!best || d > best.d) best = { d, a, c };
   }
   return {
-    code: r.code, name: r.name, email: r.email, section: r.section, manager: r.manager_email, exp: r.exp_years,
+    code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
     status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status) : null,
     ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null, ldSkill: best ? best.c : null,
   };
@@ -301,6 +328,7 @@ function engineers(year, me, q) {
   const codes = skillsOf(year).map(k => k.code);
   let rows = loadRows(year, me);
   if (q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
+  if (q.get('department') && q.get('department') !== 'All') rows = rows.filter(r => (r.department || 'Default') === q.get('department'));
   if (q.get('manager') && q.get('manager') !== 'All') rows = rows.filter(r => r.manager_email === q.get('manager'));
   if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => r.status === q.get('status'));
   if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
@@ -319,13 +347,14 @@ function heatmap(year, me) {
     return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk, subs: sb };
   };
   const order = r => (r.approved ? 0 : 1) * 10 + (4 - STATUSES.indexOf(r.status)); // approved first, then by status
-  const secs = [...new Set(rows.map(r => r.section))].sort();
+  const multi = multiDept(rows);
+  const secs = [...new Set(rows.map(r => secLabel(r, multi)))].sort();
   return {
     year, skills: codes, subs: subsMeta(year),
     department: avgBy(rows),
     sections: secs.map(s => {
-      const rs = rows.filter(r => r.section === s);
-      return { section: s, manager: rs[0] ? rs[0].manager_email : null, ...avgBy(rs),
+      const rs = rows.filter(r => secLabel(r, multi) === s);
+      return { section: s, manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
         engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes)) };
     }),
   };
@@ -339,7 +368,7 @@ function empAt(code, year) {
   if (cy && cy.state === 'Closed') {
     const c = one('SELECT * FROM cycle_employee WHERE year=? AND employee_id=?', year, e.id);
     if (!c) return null;
-    return { ...e, name: c.name, email: c.email, section: c.section, manager_email: c.manager_email, exp_years: c.exp_years, reviewer_id: c.reviewer_id, approver_id: c.approver_id, backup_approver_id: c.backup_approver_id, active: c.active };
+    return { ...e, name: c.name, email: c.email, section: c.section, department: c.department, manager_email: c.manager_email, exp_years: c.exp_years, reviewer_id: c.reviewer_id, approver_id: c.approver_id, backup_approver_id: c.backup_approver_id, active: c.active };
   }
   return e;
 }

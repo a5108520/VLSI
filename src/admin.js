@@ -261,7 +261,7 @@ function create(db, { HttpError, snapshot, mail }) {
       const canc = run("UPDATE change_request SET decision='Cancelled', decided_at=?, decision_comment='Cycle closed' WHERE year=? AND decision='Pending'", stamp(), y).changes;
       run("UPDATE cycle SET state='Closed' WHERE year=?", y);
       // freeze the people data of this year: closed years read only from cycle_employee
-      run('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
+      run('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
       audit(me.email, 'Closed cycle', 'Cycle ' + y, 'Open', 'Closed (' + left + ' not approved, ' + canc + ' requests cancelled)');
       return { ok: true, notApproved: left, cancelledRequests: Number(canc) };
     });
@@ -282,7 +282,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const people = all(`SELECT e.*, r.email rev, a.email app, b.email bak FROM employee e
       LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id
       WHERE e.active=1 ORDER BY e.section, e.code`).map(e => ({
-      code: e.code, name: e.name, email: e.email, role: e.role, roles: rolesOf(e), adminOnly: rolesOf(e).length === 1 && rolesOf(e)[0] === 'Admin', section: e.section, exp: e.exp_years,
+      code: e.code, name: e.name, email: e.email, role: e.role, roles: rolesOf(e), adminOnly: rolesOf(e).length === 1 && rolesOf(e)[0] === 'Admin', section: e.section, department: e.department || 'Default', exp: e.exp_years,
       reviewer: e.rev, approver: e.app, backup: e.bak,
       problem: e.role === 'Engineer' && (!e.rev || !e.app || e.reviewer_id === e.id || e.approver_id === e.id),
       sameReviewerApprover: e.reviewer_id != null && e.reviewer_id === e.approver_id,
@@ -299,7 +299,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
     if (!e) throw err(404, 'person not found');
     // Admin rows: name, role and section can be edited; assignments cannot (checked below)
-    const next = { name: e.name, email: e.email, code: e.code, role: e.role, extra_roles: e.extra_roles || '', section: e.section, reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
+    const next = { name: e.name, email: e.email, code: e.code, role: e.role, extra_roles: e.extra_roles || '', section: e.section, department: e.department || 'Default', reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
     const find = (email, label, roles) => {
       const v = String(email || '').trim().toLowerCase();
       if (!v) return null;
@@ -350,13 +350,14 @@ function create(db, { HttpError, snapshot, mail }) {
       if (!qualApp && dep && body.force !== true) throw err(409, e.name + ' is still the approver or backup of ' + dep + ' people; reassign them before the roles change to ' + nroles.join('+'));
       if (!qualRev && rvc && body.force !== true) throw err(409, e.name + ' is still the reviewer of ' + rvc + ' people; reassign them first (Admin alone has no scoring rights)');
     }
+    if (body.department !== undefined) { const dp = String(body.department || '').trim(); if (!dp || dp.length > 40) throw err(400, 'department is required (max 40 characters)'); next.department = dp; }
     const glob = nroles.every(r => r === 'DeptHead' || r === 'Admin');   // a section is only dropped when every role is global
     if (glob) next.section = 'All';
     else {
       if (body.section !== undefined) next.section = String(body.section || '').trim().toUpperCase();
       if ((rolesChanged || next.section !== e.section) && (!/^[A-Z0-9_-]{1,10}$/.test(next.section) || next.section === 'ALL')) throw err(400, 'section is required (letters or digits, max 10)');
     }
-    if (nroles.includes('Approver') && (!cur.includes('Approver') || next.section !== e.section) && body.force !== true && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND id<>?", next.section, e.id)) throw err(409, 'section ' + next.section + ' already has a manager (one per section)');
+    if (nroles.includes('Approver') && (!cur.includes('Approver') || next.section !== e.section || next.department !== e.department) && body.force !== true && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=? AND id<>?", next.section, next.department, e.id)) throw err(409, 'section ' + next.section + ' of department ' + next.department + ' already has a manager (one per section)');
     if (adminOnly) {
       if (wasAdminOnly && ['reviewerEmail', 'approverEmail', 'backupEmail'].some(k => String(body[k] || '').trim() !== '')) throw err(400, 'admin accounts have no assignments');
       next.reviewer_id = null; next.approver_id = null; next.backup_approver_id = null;
@@ -367,9 +368,9 @@ function create(db, { HttpError, snapshot, mail }) {
     if (!changed.length) return { ok: true, changed: 0 };
     if (changed.some(k => !['exp_years', 'name'].includes(k)) && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change assignments');
     const em = id => (id == null ? null : one('SELECT email FROM employee WHERE id=?', id).email);
-    const lab = { name: 'name', email: 'email', code: 'code', role: 'role', section: 'section', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
+    const lab = { name: 'name', email: 'email', code: 'code', role: 'role', section: 'section', department: 'department', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
     return tx(() => {
-      run('UPDATE employee SET name=?, role=?, extra_roles=?, section=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=?, email=?, code=? WHERE id=?', next.name, next.role, next.extra_roles, next.section, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, next.email, next.code, e.id);
+      run('UPDATE employee SET name=?, role=?, extra_roles=?, section=?, department=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=?, email=?, code=? WHERE id=?', next.name, next.role, next.extra_roles, next.section, next.department, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, next.email, next.code, e.id);
       if (next.email !== e.email) run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);   // engineers point to their manager by email
       if (rolesChanged) {   // assignments that pointed to this person and no longer fit the new role are removed (the Admin confirmed it)
         let cleared = 0;
@@ -408,8 +409,10 @@ function create(db, { HttpError, snapshot, mail }) {
     const role = parsed.role, isEng = parsed.roles.includes('Engineer');
     const global = parsed.roles.every(r => r === 'DeptHead' || r === 'Admin');
     const section = global ? 'All' : String(body.section || '').trim().toUpperCase();
+    const department = String(body.department || '').trim() || 'Default';
+    if (department.length > 40) throw err(400, 'department: max 40 characters');
     if (!global && !/^[A-Z0-9_-]{1,10}$/.test(section)) throw err(400, 'section is required (letters or digits, max 10)');
-    if (parsed.roles.includes('Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=?", section)) throw err(409, 'section ' + section + ' already has a manager (one per section)');
+    if (parsed.roles.includes('Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=?", section, department)) throw err(409, 'section ' + section + ' of department ' + department + ' already has a manager (one per section)');
     let exp = null;
     if (body.expYears !== undefined && body.expYears !== null && body.expYears !== '') { exp = Number(body.expYears); if (!Number.isInteger(exp) || exp < 0 || exp > 60) throw err(400, 'experience must be 0-60 whole years'); }
     const findP = (v0, label, roles) => {
@@ -424,18 +427,18 @@ function create(db, { HttpError, snapshot, mail }) {
     if (isEng) {
       rev = findP(body.reviewerEmail, 'reviewer');
       app = findP(body.approverEmail, 'approver', ['Approver', 'DeptHead']);
-      if (app == null) { const m = all("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=?", section); if (m.length === 1) app = m[0].id; }
-      const head = one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('DeptHead') + " LIMIT 1");
+      if (app == null) { const m = all("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=?", section, department); if (m.length === 1) app = m[0].id; }
+      const head = one("SELECT id FROM employee WHERE active=1 AND department=? AND " + sqlHas('DeptHead') + " ORDER BY id LIMIT 1", department);
       if (head && head.id !== app) bak = head.id;
       if (rev == null) warn.push('no reviewer set'); if (app == null) warn.push('no approver set');
     }
-    const secMgr = one("SELECT email FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=?", section);
+    const secMgr = one("SELECT email FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=?", section, department);
     const appRow = app != null ? one('SELECT email FROM employee WHERE id=?', app) : null;
     const manager = global ? null : (secMgr ? secMgr.email : appRow ? appRow.email : null);
     let base = email.split('@')[0].toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 12) || 'USER';
     let code = base, i = 1; while (one('SELECT 1 x FROM employee WHERE code=?', code)) code = base.slice(0, 9) + '_' + (++i);
     return tx(() => {
-      const id = Number(run('INSERT INTO employee(code,name,email,section,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)', code, name, email, section, manager, exp, role, parsed.extra, rev, app, bak).lastInsertRowid);
+      const id = Number(run('INSERT INTO employee(code,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', code, name, email, section, department, manager, exp, role, parsed.extra, rev, app, bak).lastInsertRowid);
       const oy = openYear();
       if (isEng && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", id, oy, stamp());
       syncManagers();
@@ -470,9 +473,9 @@ function create(db, { HttpError, snapshot, mail }) {
     if (rows.length < 2) throw err(400, 'the file needs a header row and at least one person');
     if (rows.length > 501) throw err(400, 'too many rows (max 500 per file)');
     const norm = s => String(s || '').trim().toLowerCase().replace(/[^a-z]/g, '');
-    const alias = { email: 'email', mail: 'email', name: 'name', fullname: 'name', role: 'roles', roles: 'roles', section: 'section', sec: 'section', exp: 'exp', expyears: 'exp', experience: 'exp', reviewer: 'reviewer', revieweremail: 'reviewer', approver: 'approver', approveremail: 'approver' };
+    const alias = { email: 'email', mail: 'email', name: 'name', fullname: 'name', role: 'roles', roles: 'roles', section: 'section', sec: 'section', department: 'department', dept: 'department', exp: 'exp', expyears: 'exp', experience: 'exp', reviewer: 'reviewer', revieweremail: 'reviewer', approver: 'approver', approveremail: 'approver' };
     const head = rows[0].map(h => alias[norm(h)] || null);
-    if (!head.includes('email') || !head.includes('name')) throw err(400, 'the header row needs the columns email and name (optional: roles, section, exp_years, reviewer, approver)');
+    if (!head.includes('email') || !head.includes('name')) throw err(400, 'the header row needs the columns email and name (optional: roles, department, section, exp_years, reviewer, approver)');
     const results = []; let added = 0, skipped = 0, failed = 0;
     const stop = {};   // thrown to roll back a preview (or a file with errors); carries the report
     try {
@@ -483,7 +486,7 @@ function create(db, { HttpError, snapshot, mail }) {
           if (email && one('SELECT 1 x FROM employee WHERE lower(email)=?', email)) { skipped++; results.push({ line, email, status: 'skipped', message: 'already exists' }); return; }
           try {
             const roles = (o.roles || 'Engineer').split(/[+;,|\s]+/).filter(Boolean).map(x => ALL_ROLES.find(a => a.toLowerCase() === x.toLowerCase()) || x);
-            const r = peopleAdd(me, { email, name: o.name, roles, section: o.section, expYears: o.exp, reviewerEmail: o.reviewer, approverEmail: o.approver });
+            const r = peopleAdd(me, { email, name: o.name, roles, section: o.section, department: o.department, expYears: o.exp, reviewerEmail: o.reviewer, approverEmail: o.approver });
             added++; results.push({ line, email, status: 'ok', code: r.code, message: r.warning || '' });
           } catch (e) { failed++; results.push({ line, email, status: 'error', message: e.message }); }
         });
@@ -503,7 +506,7 @@ function create(db, { HttpError, snapshot, mail }) {
     if (!on) {
       const n = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND (reviewer_id=? OR approver_id=? OR backup_approver_id=?)', e.id, e.id, e.id, e.id).c;
       if (n) throw err(409, e.name + ' is still the reviewer, approver or backup of ' + n + ' people; reassign them first');
-    } else if (hasRole(e, 'Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND id<>?", e.section, e.id)) throw err(409, 'section ' + e.section + ' already has a manager (one per section)');
+    } else if (hasRole(e, 'Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=? AND id<>?", e.section, e.department, e.id)) throw err(409, 'section ' + e.section + ' of department ' + e.department + ' already has a manager (one per section)');
     return tx(() => {
       run('UPDATE employee SET active=? WHERE id=?', on ? 1 : 0, e.id);
       syncManagers();
@@ -529,14 +532,16 @@ function create(db, { HttpError, snapshot, mail }) {
   const targetsGet = (me, year) => { needAdmin(me); return targetsData(year); };
   function targetsData(year) {
     const codes = activeSkills(year).map(k => k.code).concat('AVG');
-    const scopes = ['Department'].concat(all("SELECT DISTINCT section s FROM employee WHERE role='Engineer' AND active=1 ORDER BY s").map(r => r.s));
+    // Scopes: Department (all), Dept:<name> for each non-Default department, then each section (plain name in Default, Department/Section elsewhere)
+    const ds = all("SELECT DISTINCT department d, section s FROM employee WHERE role='Engineer' AND active=1 ORDER BY department, section");
+    const scopes = ['Department'].concat([...new Set(ds.filter(r => r.d !== 'Default').map(r => 'Dept:' + r.d))], ds.map(r => (r.d === 'Default' ? r.s : r.d + '/' + r.s)));
     const cells = {}; scopes.forEach(s => { cells[s] = {}; });
     all('SELECT scope, skill_code, value FROM target WHERE year=?', year).forEach(r => { if (cells[r.scope]) cells[r.scope][r.skill_code] = r.value; });
     const cy = one('SELECT state FROM cycle WHERE year=?', year);
     return { year, state: cy ? cy.state : null, scopes, codes, cells, default: 3.5 };
   }
   // Section managers (Approver) set the target of their own section, the department head sets the Department target: same table as the Admin Targets tab
-  const myScopes = me => { const s = []; if (hasRole(me, 'DeptHead')) s.push('Department'); if (hasRole(me, 'Approver') && me.section && me.section !== 'All') s.push(me.section); return s; };
+  const myScopes = me => { const s = [], dp = me.department && me.department !== 'Default' ? me.department : null; if (hasRole(me, 'DeptHead')) s.push(dp ? 'Dept:' + dp : 'Department'); if (hasRole(me, 'Approver') && me.section && me.section !== 'All') s.push(dp ? dp + '/' + me.section : me.section); return s; };
   const myScopesOrThrow = me => { const s = myScopes(me); if (!s.length) throw err(403, 'only section managers and the department head set targets here'); return s; };
   function myTargetsGet(me, year) {
     const sc = myScopesOrThrow(me), d = targetsData(year);
@@ -654,7 +659,7 @@ function create(db, { HttpError, snapshot, mail }) {
     for (const e of all("SELECT employee_id id FROM cycle_employee WHERE year=? AND role='Engineer'", y)) fillPerson(y, e.id, skills);
   }
   function fillPeople(y) {
-    run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
+    run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
     run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) SELECT id, ?, 'Draft', 0, 0, ? FROM employee WHERE role='Engineer'", y, y + '-12-31 12:00');
   }
   function deriveSkill(id, y, skillId) {   // skill level = weighted mean of the entered sub-skill finals, rounded half up (same formula as the form)
@@ -714,7 +719,7 @@ function create(db, { HttpError, snapshot, mail }) {
       const ex = one('SELECT role FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
       if (ex && ex.role === 'Engineer') throw err(409, e.name + ' is already an engineer in ' + y);
       if (ex) run("UPDATE cycle_employee SET role='Engineer', reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?", e.reviewer_id, e.approver_id, e.backup_approver_id, y, e.id);
-      else run('INSERT INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
+      else run('INSERT INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
       run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
       fillPerson(y, e.id);
       audit(me.email, 'Added person to past year', e.name + ' ' + y, ex ? ex.role : '-', 'Engineer (' + reason.slice(0, 200) + ')');
@@ -732,7 +737,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const field = String(body.field || ''), raw = body.newValue, blank = raw === null || raw === undefined || String(raw).trim() === '';
     const level = () => { if (blank || Number(raw) === 0) return null; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 5) throw err(400, 'level must be 1-5 (0 or blank clears it)'); return n; };
     return tx(() => {
-      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
+      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
       if (closed) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
       fillPerson(y, e.id);
       let old = null, now = null, label = field, lvl = false, m;
