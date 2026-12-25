@@ -52,14 +52,15 @@ if ("$FQDN2" =~ *.* && "$FQDN2" !~ "* *") set FQDN = "$FQDN2"
 set DOMAIN = "eda.renesas.com"
 if ("$FQDN" !~ *.* && "$DOMAIN" != "") set FQDN = "${FQDN}.${DOMAIN}"
 
-## E-mail (uses the host's sendmail, like the Redmine scripts):
+## E-mail. SKILL_MAIL modes:
 ##   off      nothing is sent
 ##   dry-run  writes every mail as a file in DATA_DIR/mail-dryrun, sends nothing (read them first)
-##   on       sends with sendmail
+##   on       this host sends with its own sendmail (not allowed on this server)
+##   agent    this server only QUEUES mails. On a host where sendmail works, run:  csh tools/mail_agent.csh
+##            (needs only csh, curl and sendmail; asks for the token once; checks every 60 s; Ctrl+C stops it; see README 3.12).
+##            Mails stay queued while that script is not running. For no mail at all, use dry-run: swap the two lines below.
+##            The token below is created on the first start and printed once: paste it when mail_agent.csh asks.
 # setenv SKILL_MAIL dry-run
-## agent    the server only queues mails; tools/mail_agent.js on a host that can send (cron) fetches and sends them (see README 3.12).
-##          Make the same token on both hosts:  openssl rand -hex 24 > ~/.skill_mail_token ; chmod 600 ~/.skill_mail_token
-##          then replace the line above with these two:
 setenv SKILL_MAIL agent
 setenv SKILL_MAIL_TOKEN_FILE $HOME/.skill_mail_token
 if (! -e $SKILL_MAIL_TOKEN_FILE) then
