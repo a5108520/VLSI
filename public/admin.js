@@ -157,7 +157,7 @@ async function adPeople() {
     const cdIn = p => '<input type="text" maxlength="12" style="width:84px" data-p="' + esc(p.code) + '" data-f="ecode" value="' + esc(p.code) + '">';
     const rows = d.people.filter(p => sec === 'All' || p.section === sec);
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
-      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span></div>' +
+      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Dept</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
       rows.map(p => p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
@@ -166,6 +166,32 @@ async function adPeople() {
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
         '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
+    $('#bSaveAll').onclick = async () => {
+      const items = [], names = [];
+      for (const p of rows) {
+        const code = p.code, q = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]'), g = f => (q(f) ? q(f).value : '');
+        const body = { code, name: g('name'), email: g('email'), newCode: g('ecode'), roles: [...document.querySelectorAll('input[data-p="' + code + '"][data-f="roles"]:checked')].map(i => i.value), section: g('section'), department: g('department') };
+        if (!body.roles.length) return note('Tick at least one role for ' + p.name, false);
+        if (q('reviewer')) { body.reviewerEmail = g('reviewer'); body.approverEmail = g('approver'); body.backupEmail = g('backup'); body.expYears = g('exp'); }
+        const changed = body.roles.slice().sort().join() !== (p.roles || [p.role]).slice().sort().join() || body.name.trim() !== p.name || body.section.trim().toUpperCase() !== String(p.section).toUpperCase() || String(body.department || '').trim() !== String(p.department || 'Default') || body.email.trim().toLowerCase() !== String(p.email).toLowerCase() || body.newCode.trim().toUpperCase() !== p.code || (!!q('reviewer') && (body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '') || String(body.expYears) !== String(p.exp == null ? '' : p.exp)));
+        if (changed) { items.push(body); names.push(p.name); }
+      }
+      if (!items.length) return note('No changes to save', true);
+      const rv = await mDialog({ title: 'Save ' + items.length + ' changed people', text: names.slice(0, 15).join(', ') + (names.length > 15 ? ' ... (' + (names.length - 15) + ' more)' : ''), ok: 'Save all', fields: [{ id: 'r', label: 'Reason (one for all rows)', type: 'textarea', required: true }] });
+      if (!rv) return;
+      const send = force => post('/api/admin/people/save-bulk', { items, reason: rv.r, force });
+      try {
+        let r;
+        try { r = await send(false); }
+        catch (e) {
+          if (!/already has a manager|is still the|cannot change your own/.test(e.message)) throw e;
+          if (!(await mConfirm('Confirm these changes', e.message + '\nNothing was saved. Apply all changes anyway?', 'Apply anyway'))) return;
+          r = await send(true);
+        }
+        await refresh();
+        note('Saved ' + r.saved + ' of ' + items.length + ' people' + (r.warning ? '. ' + r.warning : ''), true);
+      } catch (e) { note(e.message, false); }
+    };
     $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
     $('#bAddU').onclick = () => { S.addOpen = !S.addOpen; draw(); };
     if ($('#bPh')) $('#bPh').onclick = async () => { const cv = await mDialog({ title: 'Deactivate placeholder people', text: 'This deactivates every @example.com person. They are kept for history, not deleted.', ok: 'Deactivate', danger: true, fields: [{ id: 't', label: 'Type DEACTIVATE example.com to confirm', must: 'DEACTIVATE example.com', required: true }] }); if (!cv) return; const t = cv.t; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };

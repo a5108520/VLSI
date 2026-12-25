@@ -396,7 +396,29 @@ function create(db, { HttpError, snapshot, mail }) {
   }
 
   // ---------- add / deactivate people ----------
-  function peopleAdd(me, body) {
+  // Bulk edit: the same rules and audit entries as peopleSave for every row, in ONE transaction (all or nothing). One reason for all rows.
+function peopleSaveBulk(me, body) {
+  needAdmin(me);
+  const items = Array.isArray(body.items) ? body.items : null;
+  if (!items || !items.length) throw err(400, 'items list required');
+  if (items.length > 200) throw err(400, 'too many people (max 200)');
+  if (!String(body.reason || '').trim()) throw err(400, 'a reason is required');
+  const codes = items.map(i => String((i && i.code) || ''));
+  if (new Set(codes).size !== codes.length) throw err(400, 'the same person is listed twice');
+  return tx(() => {
+    let saved = 0; const warns = [];
+    for (const it of items) {
+      try {
+        const r = peopleSave(me, { ...it, reason: body.reason, force: body.force === true });
+        if (r.changed) saved++;
+        if (r.warning) warns.push(it.code + ': ' + r.warning);
+      } catch (e) { e.message = String(it.code) + ': ' + e.message; throw e; }
+    }
+    audit(me.email, 'Bulk edit of people', items.length + ' people', '-', saved + ' changed (' + String(body.reason).slice(0, 200) + ')');
+    return { ok: true, saved, warning: warns.join('. ') || null };
+  });
+}
+function peopleAdd(me, body) {
     needAdmin(me);
     const email = String(body.email || '').trim().toLowerCase();
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw err(400, 'invalid email');
@@ -841,6 +863,7 @@ function create(db, { HttpError, snapshot, mail }) {
       case 'GET /api/admin/people': return peopleGet(me);
       case 'POST /api/admin/people/save': return peopleSave(me, body);
       case 'POST /api/admin/people/add': return peopleAdd(me, body);
+      case 'POST /api/admin/people/save-bulk': return peopleSaveBulk(me, body);
       case 'POST /api/admin/people/active': return peopleActive(me, body);
       case 'POST /api/admin/people/import': return peopleImport(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
