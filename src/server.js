@@ -18,7 +18,7 @@ const all = (sql, ...p) => db.prepare(sql).all(...p);
 const one = (sql, ...p) => db.prepare(sql).get(...p);
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
-const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved'];
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
 const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'snapshot') });
@@ -61,7 +61,7 @@ function stageDue(cy, status, goalOpen) {
   if (!cy) return null;
   if (status === 'Draft') return goalOpen && cy.goal_due ? cy.goal_due : cy.self_due;
   if (status === 'SelfEvaluated') return cy.review_due;
-  if (status === 'Reviewed' || status === 'FinalJudged') return cy.final_due;
+  if (status === 'Reviewed') return cy.final_due;
   return null;
 }
 function dueInfo(cy, status, goalOpen) {
@@ -267,7 +267,7 @@ function sectionTable(year, me) {
     return {
       section: label, name: rs[0] ? rs[0].section : label, department: label !== 'ALL' && rs[0] ? rs[0].department || 'Default' : null, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionManager(year, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
       progress: rs.length ? ap.length / rs.length : 0,
-      inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed', 'FinalJudged'].includes(r.status)).length,
+      inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed'].includes(r.status)).length,
       draft: rs.filter(r => r.status === 'Draft').length,
       overdue: rs.filter(r => r.overdue).length,
       gaps: rs.filter(r => r.gap).length,

@@ -11,8 +11,8 @@ function create(db, { HttpError }) {
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
   const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department) : me.id === e.approver_id);
-  const DUE = { Goal: 'goal_due', Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
-  const WHAT = { Goal: 'personal goals', Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
+  const DUE = { Goal: 'goal_due', Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due' };
+  const WHAT = { Goal: 'personal goals', Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final approvals' };
   const ownerOf = (status, e) => (status === 'Draft' || status === 'Goal' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
   function label(f) {
     if (f === 'exp_years') return 'experience';
@@ -47,10 +47,9 @@ function create(db, { HttpError }) {
       if (goalOpen(e) && me.id === e.id) todo.push({ key: 'goal:' + y + ':' + e.id, kind: 'goal', title: 'Set your personal goals', text: 'Cycle ' + y + ': set a goal for every skill and sub-skill, then submit. Due ' + cy.goal_due + '.', ts, href: '#form/' + e.code });
       if (e.status === 'Draft' && !goalOpen(e) && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
       if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
-      if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts, href: '#form/' + e.code });
-      if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes') + noteList(e.id, y, 'final_note', 'Approver comments'), ts, href: '#form/' + e.code });
+      if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Final approval needed', text: e.name + ': review is done, set final level and approve.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts, href: '#form/' + e.code });
       if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.' + notesOf(e.id, y), ts, href: '#engineer/' + e.code });
-      if ((e.status === 'Reviewed' || e.status === 'FinalJudged') && me.id === e.id) sent.push({ key: 'rvd:' + y + ':' + e.id + ':' + ts, kind: 'reviewed', title: 'Review done', text: 'Your reviewer finished the review. Levels and notes are shown after approval.', ts, href: '#form/' + e.code });
+      if (e.status === 'Reviewed' && me.id === e.id) sent.push({ key: 'rvd:' + y + ':' + e.id + ':' + ts, kind: 'reviewed', title: 'Review done', text: 'Your reviewer finished the review. Levels and notes are shown after approval.', ts, href: '#form/' + e.code });
       if (e.status === 'Draft' && me.id === e.id) {
         const sb = one("SELECT ts, actor, after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
         if (sb && sb.after && sb.after.startsWith('Draft:')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });

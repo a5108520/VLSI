@@ -61,12 +61,12 @@ CREATE TABLE IF NOT EXISTS cycle (
   final_due   TEXT
 );
 
--- One status per engineer per year: Draft > SelfEvaluated > Reviewed > FinalJudged > Approved
+-- One status per engineer per year: Draft > GoalsSet (goal_done=1) > SelfEvaluated > Reviewed > Approved
 CREATE TABLE IF NOT EXISTS assessment_status (
   employee_id INTEGER NOT NULL REFERENCES employee(id),
   year        INTEGER NOT NULL REFERENCES cycle(year),
   status      TEXT NOT NULL DEFAULT 'Draft'
-              CHECK (status IN ('Draft','SelfEvaluated','Reviewed','FinalJudged','Approved')),
+              CHECK (status IN ('Draft','SelfEvaluated','Reviewed','Approved')),
   opened      INTEGER NOT NULL DEFAULT 0,   -- reviewer has opened it (new vs updated)
   updated_after_review INTEGER NOT NULL DEFAULT 0,
   updated_at  TEXT,
@@ -268,6 +268,10 @@ const MIGRATIONS = [
     if (!hasCol(db, 'cycle', 'goal_due')) db.exec('ALTER TABLE cycle ADD COLUMN goal_due TEXT');
     if (!hasCol(db, 'assessment_status', 'goal_done')) db.exec('ALTER TABLE assessment_status ADD COLUMN goal_done INTEGER NOT NULL DEFAULT 1');
     if (!hasCol(db, 'sub_assessment', 'goal_level')) db.exec('ALTER TABLE sub_assessment ADD COLUMN goal_level INTEGER CHECK (goal_level BETWEEN 1 AND 5)');
+  } },
+  { v: 14, name: 'merge FinalJudged into Reviewed->Approved and require cycle.goal_due', up: db => {
+    db.exec("UPDATE assessment_status SET status='Reviewed' WHERE status='FinalJudged'");
+    db.exec("UPDATE cycle SET goal_due=self_due WHERE goal_due IS NULL AND self_due IS NOT NULL");
   } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

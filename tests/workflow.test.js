@@ -53,11 +53,9 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
   check('engineer cannot see reviewer levels (skills or sub-skills)', r.j.skills.every(k => k.reviewer === null && k.subs.every(b => b.reviewer === null)), r.j.skills[0]);
   r = await call('POST', '/api/form/A18/submit', MGR, { levels: payload(form, 5) });
   check('final differs from reviewer by 2 without comment -> 400', r.s === 400, r);
-  r = await call('POST', '/api/form/A18/submit', MGR, { levels: P3 });
-  check('final submit -> FinalJudged', r.s === 200 && r.j.status === 'FinalJudged', r);
   r = await call('POST', '/api/form/A18/approve', ENG, {});
   check('engineer cannot approve -> 403', r.s === 403, r);
-  r = await call('POST', '/api/form/A18/save', MGR, { levels: { RTL: { level: 4 } } });
+  r = await call('POST', '/api/form/A18/save', MGR, { levels: { ...P3, RTL: { subs: P3.RTL.subs, level: 4 } } });
   check('approver overrides calculated RTL level', r.s === 200, r);
   r = await call('GET', '/api/form/A18', MGR);
   check('form flags the override', r.j.skills.find(k => k.code === 'RTL').override === true && r.j.skills.find(k => k.code === 'RTL').final === 4, r.j.skills[0]);
@@ -360,7 +358,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       check('goal submit and reopen are audited', q.s === 200 && ['Submitted goals', 'Reopened goals'].every(a => q.j.entries.some(e => e.action === a)), q.j.entries.slice(0, 8).map(e => e.action));
     }
     g = await setGoalDue('');
-    check('goal deadline cleared again', g.s === 200, g);
+    check('clearing mandatory goal deadline rejected -> 400', g.s === 400, g);
   }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

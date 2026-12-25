@@ -58,15 +58,15 @@ function create(db, { dir }) {
         const link1 = link('#form/' + e.code);
         if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)], subject: 'Review needed: ' + e.name,
           body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review.' + link1 });
-        if (e.st === 'Reviewed' || e.st === 'FinalJudged') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
-          body: e.name + ' (section ' + e.section + ') is waiting for the final judgement and approval of the ' + y + ' levels.' + link1 });
+        if (e.st === 'Reviewed') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') is waiting for final approval of the ' + y + ' levels.' + link1 });
         if (e.st === 'Approved') out.push({ key: 'done:' + y + ':' + e.code + ':' + e.upd, to: [e.email], subject: 'Your ' + y + ' skill levels were approved',
           body: 'Hello ' + e.name + ',\n\nYour ' + y + ' final skill levels were approved. Later edits go through a change request.' + link1 });
         const goal = e.st === 'Draft' && e.gd === 0 && !!c.goal_due;
-        const due = goal ? c.goal_due : e.st === 'Draft' ? c.self_due : e.st === 'SelfEvaluated' ? c.review_due : (e.st === 'Reviewed' || e.st === 'FinalJudged') ? c.final_due : null;
+        const due = goal ? c.goal_due : e.st === 'Draft' ? c.self_due : e.st === 'SelfEvaluated' ? c.review_due : e.st === 'Reviewed' ? c.final_due : null;
         if (due) {
           const dt = new Date(due + 'T23:59:59'), days = (dt - t) / 86400000;
-          const what = goal ? 'personal goals' : e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final judgement and approval';
+          const what = goal ? 'personal goals' : e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final approval';
           const owners = e.st === 'Draft' ? [e.email] : e.st === 'SelfEvaluated' ? [em(e.reviewer_id)] : approversOf(e);
           const to = owners.concat([e.manager_email]);
           if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + e.st + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,

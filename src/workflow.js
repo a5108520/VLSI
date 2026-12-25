@@ -6,9 +6,9 @@ class HttpError extends Error { constructor(code, msg) { super(msg); this.code =
 const err = (c, m) => new HttpError(c, m);
 const { hasRole } = require('./roles.js');
 
-const NEXT = { Draft: 'SelfEvaluated', SelfEvaluated: 'Reviewed', Reviewed: 'FinalJudged' };
-const PREV = { SelfEvaluated: 'Draft', Reviewed: 'SelfEvaluated', FinalJudged: 'Reviewed' };
-const STAGE = { Draft: 'self', SelfEvaluated: 'review', Reviewed: 'final', FinalJudged: 'final' };
+const NEXT = { Draft: 'SelfEvaluated', SelfEvaluated: 'Reviewed', Reviewed: 'Approved' };
+const PREV = { SelfEvaluated: 'Draft', Reviewed: 'SelfEvaluated' };
+const STAGE = { Draft: 'self', SelfEvaluated: 'review', Reviewed: 'final' };
 // Goal stage: a Draft record of a cycle that has a goal deadline and whose goals are not submitted yet (assessment_status.goal_done = 0)
 const stageOf = (st, cy) => (st.status === 'Draft' && st.goal_done === 0 && cy && cy.goal_due ? 'goal' : STAGE[st.status]);
 const COL = { self: ['self_level', 'self_note'], review: ['reviewer_level', 'reviewer_note'], final: ['final_level', 'final_note'] };
@@ -192,8 +192,8 @@ function create(db, { visible }) {
     return {
       year, cycleState: cy.state, goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus: st.status === 'Draft' ? (cy.goal_due && st.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : st.status, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
-      stage, canEdit: edit, canSubmit: edit && st.status !== 'FinalJudged',
-      canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'FinalJudged', canReopenGoals: cy.state === 'Open' && !!cy.goal_due && st.status === 'Draft' && st.goal_done === 1 && (me.id === e.id || hasRole(me, 'Admin')),
+      stage, canEdit: edit, canSubmit: edit && st.status !== 'Reviewed',
+      canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'Reviewed', canReopenGoals: cy.state === 'Open' && !!cy.goal_due && st.status === 'Draft' && st.goal_done === 1 && (me.id === e.id || hasRole(me, 'Admin')),
       sentBack: lr && lr.after && lr.after.startsWith(st.status + ':') ? { ts: lr.ts, by: lr.actor, comment: lr.after.slice(st.status.length + 2) } : null,
       skills: activeSkills(year).map(k => {
         const a = A[k.code] || {};
@@ -215,7 +215,7 @@ function create(db, { visible }) {
   });
   const submit = (code, year, me, body) => tx(() => {
     const x = ctx(code, year, me), stage = gate(x, me);
-    if (x.st.status === 'FinalJudged') throw err(409, 'already final judged; use approve');
+    if (x.st.status === 'Reviewed') return _approve(code, year, me, body);
     writeLevels(x, stage, body.levels);
     if (stage === 'goal') {
       needGoals(x);
@@ -246,9 +246,10 @@ function create(db, { visible }) {
     run('UPDATE assessment_status SET goal_done=0, updated_at=? WHERE employee_id=? AND year=?', stamp(), x.e.id, x.year);
     return { ok: true, version: audit(me.email, 'Reopened goals', x.e.name + ' ' + x.year, goalSummary(x), 'goals open') };
   });
-  const approve = (code, year, me) => tx(() => {
+  function _approve(code, year, me, body) {
     const x = ctx(code, year, me); gate(x, me);
-    if (x.st.status !== 'FinalJudged') throw err(409, 'only final judged records can be approved');
+    if (x.st.status !== 'Reviewed') throw err(409, 'only reviewed records can be approved');
+    if (body && body.levels) writeLevels(x, 'final', body.levels);
     run('UPDATE sub_assessment SET final_level=reviewer_level WHERE employee_id=? AND year=? AND final_level IS NULL AND reviewer_level IS NOT NULL', x.e.id, x.year);
     for (const k of activeSkills(x.year)) {
       const cur = one('SELECT final_level FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', x.e.id, x.year, k.id);
@@ -258,9 +259,10 @@ function create(db, { visible }) {
     run('UPDATE assessment SET final_level=reviewer_level WHERE employee_id=? AND year=? AND final_level IS NULL AND reviewer_level IS NOT NULL', x.e.id, x.year);
     needComplete(x, 'final');
     setStatus(x, 'Approved');
-    const v = audit(me.email, 'Approved final level', x.e.name + ' ' + x.year, 'FinalJudged', 'Approved');
+    const v = audit(me.email, 'Approved final level', x.e.name + ' ' + x.year, 'Reviewed', 'Approved');
     return { ok: true, status: 'Approved', version: v };
-  });
+  }
+  const approve = (code, year, me, body) => tx(() => _approve(code, year, me, body));
 
   // ---- change requests (after approval) ----
   const fieldLabel = f => {

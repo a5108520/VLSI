@@ -86,13 +86,13 @@ for (const sec of ['A','B','C']) {
 
 // 2026 status counts per section, from slide 9 (A: 10/7/1, B: 7/7/2, C: 3/7/4)
 const plan = {
-  A: { Approved:10, FinalJudged:1, Reviewed:3, SelfEvaluated:3, Draft:1 },
-  B: { Approved:7,  FinalJudged:2, Reviewed:2, SelfEvaluated:3, Draft:2 },
-  C: { Approved:3,  FinalJudged:2, Reviewed:2, SelfEvaluated:3, Draft:4 },
+  A: { Approved:10, Reviewed:4, SelfEvaluated:3, Draft:1 },
+  B: { Approved:7,  Reviewed:4, SelfEvaluated:3, Draft:2 },
+  C: { Approved:3,  Reviewed:4, SelfEvaluated:3, Draft:4 },
 };
 const bias = { A: 0.15, B: 0.0, C: -0.1 };
 const skillBias = { RTL:0.1, SYN:0.1, VER:0, AI:-0.4, SCR:0, COL:0.15 };
-const order = ['Draft','SelfEvaluated','Reviewed','FinalJudged','Approved'];
+const order = ['Draft','SelfEvaluated','Reviewed','Approved'];
 const rank = st => order.indexOf(st);
 const planNote = {
   RTL: ['Lead block micro-architecture review; mentor 1 junior','Led CDC review (Q2); mentored a junior'],
@@ -184,5 +184,5 @@ console.log('engineers:', q("SELECT COUNT(*) c FROM employee WHERE role='Enginee
 console.log('2026 status by section:');
 q("SELECT e.section sec, a.status st, COUNT(*) c FROM assessment_status a JOIN employee e ON e.id=a.employee_id WHERE a.year=2026 AND e.role='Engineer' GROUP BY e.section, a.status ORDER BY e.section").forEach(r => console.log('  ' + r.sec + ' ' + r.st + ' ' + r.c));
 console.log('self done (not Draft):', q("SELECT COUNT(*) c FROM assessment_status WHERE year=2026 AND status<>'Draft'")[0].c - 0);
-console.log('review done (Reviewed+):', q("SELECT COUNT(*) c FROM assessment_status WHERE year=2026 AND status IN ('Reviewed','FinalJudged','Approved')")[0].c);
+console.log('review done (Reviewed+):', q("SELECT COUNT(*) c FROM assessment_status WHERE year=2026 AND status IN ('Reviewed','Approved')")[0].c);
 console.log('avg final 2026 (approved):', q("SELECT ROUND(AVG(final_level),2) a FROM assessment WHERE year=2026 AND final_level IS NOT NULL")[0].a);

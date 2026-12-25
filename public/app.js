@@ -6,20 +6,20 @@ const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(),
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
-const STAT = { Draft: 'Not started', GoalsSet: 'Goals set', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
-const SCOL = { Draft: '#94a3b8', GoalsSet: '#14b8a6', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
-const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
-const DORDER = ['Draft', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];   // display states: Draft = Not started, GoalsSet = goals submitted, self-evaluation still to do
+const STAT = { Draft: 'Not started', GoalsSet: 'Goals set', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', Approved: 'Approved' };
+const SCOL = { Draft: '#94a3b8', GoalsSet: '#14b8a6', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', Approved: '#059669' };
+const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved'];
+const DORDER = ['Draft', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved'];   // display states: Draft = Not started, GoalsSet = goals submitted, self-evaluation still to do
 const QF = { selfDone: e => e.status !== 'Draft', reviewDone: e => ORDER.indexOf(e.status) >= 2, approved: e => e.status === 'Approved', overdue: e => !!e.overdue, dueSoon: e => !!e.dueSoon };
 const QL = { selfDone: 'Self-evaluation submitted', reviewDone: 'Review done', approved: 'Approved (final level set)', overdue: 'Overdue: past the deadline of their current stage', dueSoon: 'Due in the next 7 days' };
-const DUEWHAT = { Draft: 'self-evaluation', SelfEvaluated: 'review', Reviewed: 'final judgement', FinalJudged: 'approval' };
+const DUEWHAT = { Draft: 'self-evaluation', SelfEvaluated: 'review', Reviewed: 'final approval' };
 const dueNote = e => ((e.overdue || e.dueSoon) && e.due ? '<div class="duen ' + (e.overdue ? 'od' : 'ds') + '">' + (e.overdue ? 'overdue since ' : 'due ') + esc(e.due) + ' (' + (DUEWHAT[e.status] || '') + ')</div>' : '');
 
 const fmt = v => (v == null ? '-' : (Math.round(v * 10) / 10).toFixed(1));
 const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(v))));
 const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + v + '</td>');
 const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
-const STATTIP = { Draft: 'Waiting for the engineer: the self-evaluation', GoalsSet: 'Goals submitted: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final judgement', FinalJudged: 'Waiting for the approver: approval', Approved: 'Approved: the final levels are official' };
+const STATTIP = { Draft: 'Waiting for the engineer: the self-evaluation', GoalsSet: 'Goals submitted: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final approval', Approved: 'Approved: the final levels are official' };
 const pill = (s, e) => '<span class="badge" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
 const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
 const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');

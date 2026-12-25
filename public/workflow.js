@@ -21,7 +21,7 @@ async function pageForm(code) {
   $('#banner').removeAttribute('style');
   const f = await api('/api/form/' + encodeURIComponent(code)), e = f.engineer;
   const key = { self: ['self', 'selfNote'], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
-  const stageName = { goal: 'Personal goals', self: 'Self-evaluation', review: 'Review', final: 'Final judgement' }[f.stage] || 'Locked';
+  const stageName = { goal: 'Personal goals', self: 'Self-evaluation', review: 'Review', final: 'Final & Approve' }[f.stage] || 'Locked';
   const optList = (v, blank) => '<option value="">' + (blank || '-') + '</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + n + '</option>').join('');
   const sel = (attrs, v, blank) => '<select ' + attrs + '>' + optList(v, blank) + '</select>';
   const canReq = f.cycleState === 'Open' && e.status === 'Approved';
@@ -59,7 +59,7 @@ async function pageForm(code) {
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
-    (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
+    (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Final & Approve') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
@@ -100,7 +100,7 @@ async function pageForm(code) {
   if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'The self-evaluation is locked until you submit the goals again. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = () => act('/submit', { levels: collect() }, 'Submitted');
-  if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Approve final levels', 'Approve the final levels for ' + e.name + '? The record will be locked.', 'Approve')) act('/approve', {}, 'Approved'); };
+  if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Final & Approve', 'Set final levels and approve for ' + e.name + '? The record will be locked.', 'Final & Approve')) act('/approve', { levels: collect() }, 'Approved'); };
   if ($('#bReject')) $('#bReject').onclick = async () => { const v = await mDialog({ title: 'Send back one step', text: 'The owner is notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) }); if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, 'Sent back one step'); };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;

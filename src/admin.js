@@ -191,9 +191,9 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const f = { self_due: body.selfDue, review_due: body.reviewDue, final_due: body.finalDue };
     for (const [k, v] of Object.entries(f)) if (!isDate(v)) throw err(400, 'invalid date (use YYYY-MM-DD) for ' + k);
     if (!(f.self_due <= f.review_due && f.review_due <= f.final_due)) throw err(400, 'deadlines must be in order: self <= review <= final');
-    const goalDue = body.goalDue === undefined ? c.goal_due : (String(body.goalDue || '').trim() || null);
-    if (goalDue && !isDate(goalDue)) throw err(400, 'invalid date (use YYYY-MM-DD) for goal_due');
-    if (goalDue && goalDue > f.self_due) throw err(400, 'the goal deadline must be on or before the self-evaluation deadline');
+    const goalDue = body.goalDue === undefined ? (c.goal_due || f.self_due) : String(body.goalDue || '').trim();
+    if (!isDate(goalDue)) throw err(400, 'invalid date (use YYYY-MM-DD) for goal_due');
+    if (goalDue > f.self_due) throw err(400, 'the goal deadline must be on or before the self-evaluation deadline');
     f.goal_due = goalDue;
     if (c.state === 'Open' && body.confirm !== true) throw err(409, 'confirmation required: cycle ' + c.year + ' is running');
     return tx(() => {
@@ -211,7 +211,7 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const y = last.year + 1;
     const shift = s => (s ? String(y) + s.slice(4) : null);
     return tx(() => {
-      run("INSERT INTO cycle(year,state,self_due,review_due,final_due,goal_due) VALUES (?,'Planned',?,?,?,?)", y, shift(last.self_due), shift(last.review_due), shift(last.final_due), shift(last.goal_due));
+      run("INSERT INTO cycle(year,state,self_due,review_due,final_due,goal_due) VALUES (?,'Planned',?,?,?,?)", y, shift(last.self_due), shift(last.review_due), shift(last.final_due), shift(last.goal_due || last.self_due));
       audit(me.email, 'Planned cycle', 'Cycle ' + y, '-', 'Planned (deadlines copied from ' + last.year + ')');
       return { ok: true, year: y };
     });
@@ -222,7 +222,7 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const c = one('SELECT * FROM cycle WHERE year=?', y);
     if (!c || c.state !== 'Planned') throw err(409, 'only a planned cycle can be opened');
     if (openYear() != null) throw err(409, 'cycle ' + openYear() + ' is still open; close it first');
-    if (!c.self_due || !c.review_due || !c.final_due) throw err(400, 'set all three deadlines first');
+    if (!c.goal_due || !c.self_due || !c.review_due || !c.final_due) throw err(400, 'set all four deadlines first');
     const miss = missingAssign();
     if (miss.length) throw err(409, 'every engineer needs a reviewer and an approver (not themselves) before a cycle opens: ' + miss.join(', '));
     if (body.confirm !== true) throw err(409, 'confirmation required: opening ' + y + ' creates drafts for all engineers and adds 1 year of experience');
