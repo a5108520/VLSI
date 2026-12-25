@@ -234,6 +234,41 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/people/active', { code: D2C, active: false });
   check('department test person deactivated', r.s === 200, r);
 
+  // ---- bulk edit of people (people/save-bulk): one reason, one transaction, all or nothing
+  const SB = b => A('POST', '/api/admin/people/save-bulk', b);
+  r = await A('POST', '/api/admin/people/add', { email: 'bulk1.test@example.com', name: 'Bulk One', roles: ['Reviewer'], section: 'Z' });
+  check('bulk test person 1 added', r.s === 200, r);
+  const B1 = r.j && r.j.code;
+  r = await A('POST', '/api/admin/people/add', { email: 'bulk2.test@example.com', name: 'Bulk Two', roles: ['Reviewer'], section: 'Z' });
+  check('bulk test person 2 added', r.s === 200, r);
+  const B2 = r.j && r.j.code;
+  r = await call('POST', '/api/admin/people/save-bulk', HEAD, { items: [{ code: B1, name: 'X' }], reason: 'x' });
+  check('dept head cannot bulk edit -> 403', r.s === 403, r);
+  r = await SB({ items: [], reason: 'x' });
+  check('bulk edit with no items -> 400', r.s === 400, r);
+  r = await SB({ items: [{ code: B1, name: 'Bulk One X' }] });
+  check('bulk edit without a reason -> 400', r.s === 400, r);
+  r = await SB({ items: [{ code: B1, name: 'A' }, { code: B1, name: 'B' }], reason: 'x' });
+  check('the same person twice -> 400', r.s === 400, r);
+  r = await SB({ items: [{ code: B1, name: 'Bulk One Renamed' }, { code: 'NO_SUCH_CODE', name: 'Ghost' }], reason: 'x' });
+  check('a bad row fails the whole batch (404)', r.s === 404, r);
+  pm = await pp(B1);
+  check('all or nothing: the first row was NOT saved', !!pm && pm.name === 'Bulk One', pm);
+  r = await SB({ items: [{ code: B1, name: 'Bulk One Renamed', section: 'Z2' }, { code: B2, name: 'Bulk Two Renamed', department: 'D5' }], reason: 'bulk test' });
+  check('bulk edit of two people -> 200, 2 saved', r.s === 200 && r.j.saved === 2, r);
+  pm = await pp(B1);
+  check('person 1: name and section saved', !!pm && pm.name === 'Bulk One Renamed' && pm.section === 'Z2', pm);
+  pm = await pp(B2);
+  check('person 2: name and department saved', !!pm && pm.name === 'Bulk Two Renamed' && pm.department === 'D5', pm);
+  r = await SB({ items: [{ code: B1, name: 'Bulk One Renamed' }], reason: 'again' });
+  check('a row without changes counts as 0 saved', r.s === 200 && r.j.saved === 0, r);
+  r = await A('GET', '/api/audit');
+  check('the bulk edit is audited', r.s === 200 && r.j.entries.some(e => e.action === 'Bulk edit of people'), r.j && r.j.entries && r.j.entries.slice(0, 6).map(e => e.action));
+  r = await A('POST', '/api/admin/people/active', { code: B1, active: false });
+  check('bulk test person 1 deactivated', r.s === 200, r);
+  r = await A('POST', '/api/admin/people/active', { code: B2, active: false });
+  check('bulk test person 2 deactivated', r.s === 200, r);
+
   // ---- section managers and the department head set their own targets (same table as the Admin Targets tab)
   const ENG = 'eng.a01@example.com';
   r = await call('GET', '/api/my-targets', ENG);
