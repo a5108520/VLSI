@@ -367,6 +367,7 @@ function heatmap(year, me) {
   return {
     year, skills: codes, subs: subsMeta(year),
     department: avgBy(rows),
+    departments: [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => ({ department: dn, ...avgBy(rows.filter(r => (r.department || 'Default') === dn)) })),
     sections: secs.map(s => {
       const rs = rows.filter(r => secLabel(r, multi) === s);
       return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
