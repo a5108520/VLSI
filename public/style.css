@@ -483,3 +483,9 @@ tr.rowout, .tblw .colout { opacity:0; transition:opacity .16s ease-in; }
 /* bulk selection */
 td.ce.sel{outline:2px solid #2563eb;outline-offset:-2px;background-image:linear-gradient(rgba(37,99,235,.18),rgba(37,99,235,.18))}
 .selbar{bottom:72px !important}
+.pastsel { display:inline-block; position:relative; margin-left:8px; }
+.pastsel > summary { cursor:pointer; list-style:none; padding:6px 14px; border:1px solid #cbd5e1; border-radius:999px; background:#fff; font-size:.85rem; color:#334155; }
+.pastsel > summary::-webkit-details-marker { display:none; }
+.pastsel[open] > summary { border-color:#16256b; }
+.pastbox { position:absolute; z-index:30; top:100%; left:0; margin-top:4px; background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:8px 14px; box-shadow:0 8px 24px rgba(15,23,42,.15); min-width:160px; }
+.pastbox label { display:block; padding:3px 0; white-space:nowrap; cursor:pointer; }

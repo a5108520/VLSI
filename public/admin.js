@@ -6,8 +6,14 @@ const r2 = v => Math.round(v * 100) / 100;
 // Target scope -> text: Department = everybody, Dept:<name> = one department, <dept>/<section> = a section of another department, plain name = a section of the Default department
 const scopeLabel = s => (s === 'Department' ? 'All departments' : s.startsWith('Dept:') ? 'Department ' + esc(s.slice(5)) : s.indexOf('/') > 0 ? 'Department ' + esc(s.slice(0, s.indexOf('/'))) + ' / Section ' + esc(s.slice(s.indexOf('/') + 1)) : 'Section ' + esc(s));
 // "Also apply to past years": a multi-select of the closed years and, when something is chosen, a reason dialog. The same change is then written into those years.
-const pastSel = () => '<label title="Ctrl-click to choose several years. The change you save is also written into the closed years you choose (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (M.years || []).filter(c => c.state === 'Closed').map(c => '<option value="' + c.year + '">' + c.year + '</option>').join('') + '</select></label>';
-const pastPick = () => { const o = [...document.querySelectorAll('#pyrs option:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
+const pastSel = () => { const ys = (M.years || []).filter(c => c.state === 'Closed').map(c => c.year); if (!ys.length) return ''; return '<details class="pastsel" id="pyrs"><summary title="The change you save is also written into the closed years you tick (a reason is required)">Also apply to past years: <b id="pyn">none</b></summary><div class="pastbox"><label><input type="checkbox" value="all"> All past years</label>' + ys.map(y => '<label><input type="checkbox" value="' + y + '"> ' + y + '</label>').join('') + '</div></details>'; };
+const pastPick = () => { const o = [...document.querySelectorAll('#pyrs input:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
+document.addEventListener('change', e => { const box = e.target.closest && e.target.closest('#pyrs'); if (!box) return; const all = box.querySelector('input[value=all]'); if (e.target === all && all.checked) box.querySelectorAll('input:not([value=all])').forEach(i => { i.checked = false; }); else if (e.target !== all && e.target.checked) all.checked = false; const v = [...box.querySelectorAll('input:checked')].map(i => i.value); box.querySelector('#pyn').textContent = !v.length ? 'none' : v.includes('all') ? 'all' : v.join(', '); });
+// Targets: group the scopes by department (Department = everybody first, then each department with its own row and its sections)
+const scopeDept = s => (s === 'Department' ? null : s.startsWith('Dept:') ? s.slice(5) : s.indexOf('/') > 0 ? s.slice(0, s.indexOf('/')) : 'Default');
+const scopeRowLabel = s => (s === 'Department' ? 'Everybody <small>(default for every row below)</small>' : s.startsWith('Dept:') ? 'Whole department' : 'Section ' + esc(s.indexOf('/') > 0 ? s.slice(s.indexOf('/') + 1) : s));
+const scopeSort = list => list.slice().sort((a, b) => { const da = scopeDept(a) || '', db = scopeDept(b) || ''; if (da !== db) return da < db ? -1 : 1; const ra = a.startsWith('Dept:') || a === 'Department' ? 0 : 1, rb = b.startsWith('Dept:') || b === 'Department' ? 0 : 1; return ra - rb || (a < b ? -1 : a > b ? 1 : 0); });
+const scopeHead = (list, i, n) => { const g = scopeDept(list[i]); if (i && scopeDept(list[i - 1]) === g) return ''; return '<tr class="dhead"><td class="l" colspan="' + n + '"><b>' + (g == null ? 'All departments' : 'Department ' + esc(g)) + '</b></td></tr>'; };
 // returns {} when no past year is chosen, {applyYears, reason} when one is, null when the reason dialog is cancelled
 async function pastReason() {
   const y = pastPick();
@@ -179,7 +185,7 @@ async function adPeople() {
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
         '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
-    const pyears = () => { const o = [...document.querySelectorAll('#pyrs option:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
+    const pyears = () => { const o = [...document.querySelectorAll('#pyrs input:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
     $('#bSaveAll').onclick = async () => {
       const items = [], names = [];
       for (const p of rows) {
@@ -268,10 +274,10 @@ async function adMail() {
 
 async function adTargets() {
   const d = await api('/api/admin/targets'), ro = d.state == null;
-  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
+  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. A blank cell inherits from the row above it: a section from its department, a department from the "All departments" row. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
     '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
-    d.scopes.map(s => '<tr><td class="l">' + scopeLabel(s) + '</td>' + d.codes.map(c => {
+    scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l">' + scopeRowLabel(s) + '</td>' + d.codes.map(c => {
       const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
   if (ro) return;
   $('#bSave').onclick = async () => {
