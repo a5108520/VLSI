@@ -297,7 +297,8 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     g = await setGoalDue(cyc.selfDue);
     check('goal deadline saved on the open cycle -> 200', g.s === 200, g);
     check('the cycle list returns it', (await call('GET', '/api/admin/cycles', AD)).j.cycles.find(c => c.year === 2026).goalDue === cyc.selfDue, null);
-    const drafts = (await call('GET', '/api/engineers?status=GoalsSet', AD)).j.engineers.filter(e => e.code !== 'A18');
+    check('goal date added to a running cycle: nobody is left at Goals set', (await call('GET', '/api/engineers?status=GoalsSet', AD)).j.engineers.length === 0, null);
+    const drafts = (await call('GET', '/api/engineers?status=Draft', AD)).j.engineers.filter(e => e.code !== 'A18');
     const E = drafts[0];
     check('a Draft engineer exists for the goal test', !!E, drafts.length);
     if (E) {
@@ -305,7 +306,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       let q = await call('POST', cd + '/reopen-goals', 'head.dept@example.com', {});
       check('someone else cannot reopen the goals -> 403', q.s === 403, q);
       q = await call('POST', cd + '/reopen-goals', EM, {});
-      check('the engineer reopens the goals -> 200', q.s === 200, q);
+      check('goal date added to a running cycle: the Draft engineer is already in the goal step (reopen -> 409)', q.s === 409 && E.goalStage === true, [q.s, E.goalStage]);
       q = await call('POST', cd + '/reopen-goals', EM, {});
       check('reopening twice -> 409', q.s === 409, q);
       let f2 = (await call('GET', cd, EM)).j;

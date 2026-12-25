@@ -201,7 +201,7 @@ function create(db, { HttpError, snapshot, mail }) {
       for (const [k, v] of Object.entries(f)) {
         if (c[k] !== v) { audit(me.email, 'Changed deadline', k.replace('_due', ' due') + ' ' + c.year, c[k], v); n++; }
       }
-      run('UPDATE cycle SET self_due=?, review_due=?, final_due=?, goal_due=? WHERE year=?', f.self_due, f.review_due, f.final_due, f.goal_due, c.year);
+      run('UPDATE cycle SET self_due=?, review_due=?, final_due=?, goal_due=? WHERE year=?', f.self_due, f.review_due, f.final_due, f.goal_due, c.year); if (c.state === 'Open' && !c.goal_due && f.goal_due) { const back = one("SELECT COUNT(*) n FROM assessment_status WHERE year=? AND status='Draft' AND goal_done=1", c.year).n; if (back) { run("UPDATE assessment_status SET goal_done=0 WHERE year=? AND status='Draft' AND goal_done=1", c.year); audit(me.email, 'Goal step added to a running cycle', 'cycle ' + c.year, '-', back + ' engineers in Draft returned to the goal step'); } }
       return { ok: true, changed: n };
     });
   }
