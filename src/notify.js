@@ -11,9 +11,9 @@ function create(db, { HttpError }) {
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
   const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department) : me.id === e.approver_id);
-  const DUE = { Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
-  const WHAT = { Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
-  const ownerOf = (status, e) => (status === 'Draft' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
+  const DUE = { Goal: 'goal_due', Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due', FinalJudged: 'final_due' };
+  const WHAT = { Goal: 'personal goals', Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final judgements', FinalJudged: 'approvals' };
+  const ownerOf = (status, e) => (status === 'Draft' || status === 'Goal' ? e.id : status === 'SelfEvaluated' ? e.reviewer_id : e.approver_id);
   function label(f) {
     if (f === 'exp_years') return 'experience';
     const lm = /^ld_(plan|actual):(.+)$/.exec(f); if (lm) return 'L&D ' + lm[1] + ' / ' + lm[2];
@@ -27,9 +27,10 @@ function create(db, { HttpError }) {
     const todo = [], sent = [];
     if (!cy) return { year: null, badge: 0, unread: 0, todo, sent };
     const y = cy.year, t = now();
-    const emps = all(`SELECT e.*, s.status, s.updated_at FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
+    const emps = all(`SELECT e.*, s.status, s.goal_done, s.updated_at FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
       WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code`, y);
     const over = {};
+    const goalOpen = e => e.status === 'Draft' && e.goal_done === 0 && !!cy.goal_due;
     const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? s.slice(0, 117) + '...' : s; };
     const noteList = (id, yr, col, label) => {
       if (!['self_note', 'reviewer_note', 'final_note'].includes(col)) return '';
@@ -43,7 +44,8 @@ function create(db, { HttpError }) {
     };
     for (const e of emps) {
       const ts = e.updated_at || '';
-      if (e.status === 'Draft' && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
+      if (goalOpen(e) && me.id === e.id) todo.push({ key: 'goal:' + y + ':' + e.id, kind: 'goal', title: 'Set your personal goals', text: 'Cycle ' + y + ': set a goal for every skill and sub-skill, then submit. Due ' + cy.goal_due + '.', ts, href: '#form/' + e.code });
+      if (e.status === 'Draft' && !goalOpen(e) && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
       if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
       if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'fin:' + y + ':' + e.id, kind: 'final', title: 'Final judgement', text: e.name + ': review is done, set the final level.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts, href: '#form/' + e.code });
       if (e.status === 'FinalJudged' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Approval request', text: e.name + ': final level is ready to approve.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes') + noteList(e.id, y, 'final_note', 'Approver comments'), ts, href: '#form/' + e.code });
@@ -53,8 +55,8 @@ function create(db, { HttpError }) {
         const sb = one("SELECT ts, actor, after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
         if (sb && sb.after && sb.after.startsWith('Draft:')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });
       }
-      const col = DUE[e.status];
-      if (col && cy[col] && new Date(cy[col] + 'T23:59:59') < t && (me.id === ownerOf(e.status, e) || isApprover(me, e))) (over[e.status] = over[e.status] || []).push(e);
+      const sk = goalOpen(e) ? 'Goal' : e.status, col = DUE[sk];
+      if (col && cy[col] && new Date(cy[col] + 'T23:59:59') < t && (me.id === ownerOf(sk, e) || (sk !== 'Goal' && isApprover(me, e)))) (over[sk] = over[sk] || []).push(e);
     }
     for (const [st, list] of Object.entries(over)) {
       todo.push({ key: 'over:' + y + ':' + st, kind: 'overdue', crit: true, title: 'Overdue', text: list.length + ' ' + WHAT[st] + ' past deadline (' + cy[DUE[st]] + ')', ts: cy[DUE[st]], href: list.length === 1 ? '#form/' + list[0].code : '#sections/engineer' });

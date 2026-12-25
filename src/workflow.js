@@ -9,6 +9,8 @@ const { hasRole } = require('./roles.js');
 const NEXT = { Draft: 'SelfEvaluated', SelfEvaluated: 'Reviewed', Reviewed: 'FinalJudged' };
 const PREV = { SelfEvaluated: 'Draft', Reviewed: 'SelfEvaluated', FinalJudged: 'Reviewed' };
 const STAGE = { Draft: 'self', SelfEvaluated: 'review', Reviewed: 'final', FinalJudged: 'final' };
+// Goal stage: a Draft record of a cycle that has a goal deadline and whose goals are not submitted yet (assessment_status.goal_done = 0)
+const stageOf = (st, cy) => (st.status === 'Draft' && st.goal_done === 0 && cy && cy.goal_due ? 'goal' : STAGE[st.status]);
 const COL = { self: ['self_level', 'self_note'], review: ['reviewer_level', 'reviewer_note'], final: ['final_level', 'final_note'] };
 const isLevel = v => Number.isInteger(v) && v >= 1 && v <= 5;
 
@@ -38,7 +40,7 @@ function create(db, { visible }) {
     return me.id === e.approver_id || me.id === e.backup_approver_id;
   }
   const isActor = (stage, me, e) =>
-    stage === 'self' ? me.id === e.id : stage === 'review' ? canReview(me, e) : stage === 'final' ? canApprove(me, e) : false;
+    (stage === 'self' || stage === 'goal') ? me.id === e.id : stage === 'review' ? canReview(me, e) : stage === 'final' ? canApprove(me, e) : false;
 
   function ctx(code, year, me) {
     const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer' AND active=1", code);
@@ -50,7 +52,7 @@ function create(db, { visible }) {
   }
   function gate(x, me) {
     if (x.cy.state !== 'Open') throw err(409, 'cycle ' + x.year + ' is ' + x.cy.state.toLowerCase() + ' and read-only');
-    const stage = STAGE[x.st.status];
+    const stage = stageOf(x.st, x.cy);
     if (!stage) throw err(409, 'approved records are locked; use a change request');
     if (!isActor(stage, me, x.e)) throw err(403, 'you cannot edit this record at status ' + x.st.status);
     return stage;
@@ -75,22 +77,40 @@ function create(db, { visible }) {
   }
   const parseLevel = (v, what) => { if (v === null || v === '' || v === undefined) return null; const n = Number(v); if (!isLevel(n)) throw err(400, what + ' must be an integer 1-5'); return n; };
 
+  // goals: per sub-skill (goals: {subId: level}); the skill goal (assessment.target_level) is the weighted mean, or typed directly for a skill without sub-skills
+  function goalWrite(x, k, v, subs, c) {
+    if (!subs.length) { if ('target' in v) setSkillCol(x, k, 'target_level', parseLevel(v.target, 'goal for ' + c)); return; }
+    if (v.goals != null) {
+      if (typeof v.goals !== 'object') throw err(400, c + ': goals must be an object');
+      const ok = new Set(subs.map(b => String(b.id)));
+      for (const [sid, gv] of Object.entries(v.goals)) {
+        if (!ok.has(sid)) throw err(400, 'unknown sub-skill ' + sid + ' for ' + c);
+        const lv = parseLevel(gv, 'goal for ' + c + ' sub-skill ' + sid);
+        run('INSERT INTO sub_assessment(employee_id,year,subskill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,subskill_id) DO NOTHING', x.e.id, x.year, Number(sid));
+        run('UPDATE sub_assessment SET goal_level=? WHERE employee_id=? AND year=? AND subskill_id=?', lv, x.e.id, x.year, Number(sid));
+      }
+      const m = Object.fromEntries(all('SELECT subskill_id id, goal_level lv FROM sub_assessment WHERE employee_id=? AND year=?', x.e.id, x.year).map(r => [r.id, r.lv]));
+      const lvs = subs.map(b => m[b.id]);
+      setSkillCol(x, k, 'target_level', lvs.some(q => q == null) ? null : wmean(subs, lvs));
+    }
+  }
   function writeLevels(x, stage, levels) {
     if (levels == null) return;
     if (typeof levels !== 'object') throw err(400, 'levels must be an object');
     const by = Object.fromEntries(activeSkills(x.year).map(k => [k.code, k]));
-    const [lc, nc] = COL[stage];
+    const [lc, nc] = COL[stage] || [null, null];
     for (const [c, v] of Object.entries(levels)) {
       const k = by[c]; if (!k) throw err(400, 'unknown or inactive skill ' + c);
       if (!v || typeof v !== 'object') throw err(400, 'invalid entry for ' + c);
       const subs = subsOf(x.year, k.id);
-      if (v.note != null) setSkillCol(x, k, nc, String(v.note).slice(0, 1000));
+      if (v.note != null && nc) setSkillCol(x, k, nc, String(v.note).slice(0, 1000));
       for (const [key, col] of [['ldPlan', 'ld_plan'], ['ldActual', 'ld_actual']]) {   // L&D text: written by whoever may edit the form at this stage
         if (v[key] == null) continue;
         run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', x.e.id, x.year, k.id);
         run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', String(v[key]).trim().slice(0, 500) || null, x.e.id, x.year, k.id);
       }
-      if ('target' in v && stage === 'self') setSkillCol(x, k, 'target_level', parseLevel(v.target, 'target for ' + c));   // the person's own target level for the skill, set in the self-evaluation
+      if (stage === 'goal') { goalWrite(x, k, v, subs, c); continue; }
+      if ('target' in v && stage === 'self' && !x.cy.goal_due) setSkillCol(x, k, 'target_level', parseLevel(v.target, 'target for ' + c));   // the person's own target level for the skill, set in the self-evaluation
       if (!subs.length) {   // a skill without sub-skills is rated directly
         if ('level' in v) setSkillCol(x, k, lc, parseLevel(v.level, 'level for ' + c));
         continue;
@@ -113,6 +133,17 @@ function create(db, { visible }) {
         else { if (d == null) throw err(400, c + ': rate every sub-skill before overriding the calculated level'); setSkillCol(x, k, lc, ov); }
       }
     }
+  }
+  const goalSummary = x => all('SELECT k.code c, a.target_level t FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? ORDER BY k.sort_order', x.e.id, x.year).map(r => r.c + ':' + (r.t == null ? '-' : r.t)).join(' ');
+  function needGoals(x) {
+    const miss = [];
+    for (const k of activeSkills(x.year)) {
+      const subs = subsOf(x.year, k.id);
+      if (!subs.length) { const a = one('SELECT target_level t FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', x.e.id, x.year, k.id); if (!a || a.t == null) miss.push(k.code); continue; }
+      const m = Object.fromEntries(all('SELECT subskill_id id, goal_level lv FROM sub_assessment WHERE employee_id=? AND year=?', x.e.id, x.year).map(r => [r.id, r.lv]));
+      if (subs.some(b => m[b.id] == null)) miss.push(k.code);
+    }
+    if (miss.length) throw err(400, 'missing goal for: ' + miss.join(', '));
   }
   function needComplete(x, stage) {
     const [lc] = COL[stage];
@@ -146,11 +177,12 @@ function create(db, { visible }) {
     if (!st || st.status !== 'Approved') throw err(404, 'no approved record in ' + from);
     const skills = all('SELECT a.final_level, a.target_level, a.ld_plan, a.ld_actual, k.code FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, from).map(a => ({ code: a.code, final: a.final_level ?? null, target: a.target_level ?? null, ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '' }));
     const subs = Object.fromEntries(all('SELECT subskill_id id, final_level lv FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.lv ?? null]));
-    return { from, skills, subs };
+    const subGoals = Object.fromEntries(all('SELECT subskill_id id, goal_level lv FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.lv ?? null]));
+    return { from, skills, subs, subGoals };
   }
   function form(code, year, me) {
     const x = ctx(code, year, me), { e, cy, st } = x;
-    const stage = STAGE[st.status] || null;
+    const stage = stageOf(st, cy) || null;
     const edit = cy.state === 'Open' && !!stage && isActor(stage, me, e);
     if (edit && stage === 'review' && !st.opened) run('UPDATE assessment_status SET opened=1 WHERE employee_id=? AND year=?', e.id, year);
     const hide = me.id === e.id && st.status !== 'Approved';   // engineer does not see reviewer / final until approved
@@ -158,15 +190,15 @@ function create(db, { visible }) {
     const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const lr = one("SELECT ts,actor,after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + year);
     return {
-      year, cycleState: cy.state, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
+      year, cycleState: cy.state, goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'FinalJudged',
-      canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'FinalJudged',
+      canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'FinalJudged', canReopenGoals: cy.state === 'Open' && !!cy.goal_due && st.status === 'Draft' && st.goal_done === 1 && (me.id === e.id || hasRole(me, 'Admin')),
       sentBack: lr && lr.after && lr.after.startsWith(st.status + ':') ? { ts: lr.ts, by: lr.actor, comment: lr.after.slice(st.status.length + 2) } : null,
       skills: activeSkills(year).map(k => {
         const a = A[k.code] || {};
         const subs = subsOf(year, k.id).map(b => { const s = SA[b.id] || {};
-          return { id: b.id, name: b.name, share: b.share, self: s.self_level ?? null, reviewer: hide ? null : s.reviewer_level ?? null, final: hide ? null : s.final_level ?? null }; });
+          return { id: b.id, name: b.name, share: b.share, goal: s.goal_level ?? null, self: s.self_level ?? null, reviewer: hide ? null : s.reviewer_level ?? null, final: hide ? null : s.final_level ?? null }; });
         const dF = subs.length && !hide ? derivedLevel(x, k, 'final_level') : null;
         return { code: k.code, name: k.name, self: a.self_level ?? null, selfNote: a.self_note ?? '',
           reviewer: hide ? null : a.reviewer_level ?? null, reviewerNote: hide ? '' : a.reviewer_note ?? '',
@@ -185,6 +217,11 @@ function create(db, { visible }) {
     const x = ctx(code, year, me), stage = gate(x, me);
     if (x.st.status === 'FinalJudged') throw err(409, 'already final judged; use approve');
     writeLevels(x, stage, body.levels);
+    if (stage === 'goal') {
+      needGoals(x);
+      run('UPDATE assessment_status SET goal_done=1, updated_at=? WHERE employee_id=? AND year=?', stamp(), x.e.id, x.year);
+      return { ok: true, status: x.st.status, goalsSubmitted: true, version: audit(me.email, 'Submitted goals', x.e.name + ' ' + x.year, 'goals open', goalSummary(x)) };
+    }
     needComplete(x, stage);
     const to = NEXT[x.st.status];
     setStatus(x, to, to === 'SelfEvaluated' ? ', opened=0, updated_after_review=0' : to === 'Reviewed' ? ', opened=1' : '');
@@ -195,9 +232,19 @@ function create(db, { visible }) {
     const x = ctx(code, year, me); gate(x, me);
     const to = PREV[x.st.status]; if (!to) throw err(409, 'a draft cannot be sent back');
     const comment = String(body.comment || '').trim(); if (!comment) throw err(400, 'a comment is required to send back');
-    setStatus(x, to, ', opened=0');
+    setStatus(x, to, ', opened=0' + (to === 'Draft' && body.reopenGoals === true && x.cy.goal_due ? ', goal_done=0' : ''));
     const v = audit(me.email, 'Sent back', x.e.name + ' ' + x.year, x.st.status, to + ': ' + comment.slice(0, 500));
     return { ok: true, status: to, version: v };
+  });
+  const reopenGoals = (code, year, me) => tx(() => {
+    const x = ctx(code, year, me);
+    if (x.cy.state !== 'Open') throw err(409, 'cycle ' + x.year + ' is not open');
+    if (!x.cy.goal_due) throw err(409, 'this cycle has no goal step');
+    if (me.id !== x.e.id && !hasRole(me, 'Admin')) throw err(403, 'only the engineer can reopen the goals');
+    if (x.st.status !== 'Draft') throw err(409, 'the self-evaluation was already submitted: ask the reviewer to send it back and reopen the goals');
+    if (x.st.goal_done === 0) throw err(409, 'the goals are already open');
+    run('UPDATE assessment_status SET goal_done=0, updated_at=? WHERE employee_id=? AND year=?', stamp(), x.e.id, x.year);
+    return { ok: true, version: audit(me.email, 'Reopened goals', x.e.name + ' ' + x.year, goalSummary(x), 'goals open') };
   });
   const approve = (code, year, me) => tx(() => {
     const x = ctx(code, year, me); gate(x, me);
@@ -415,9 +462,9 @@ function create(db, { visible }) {
       return undefined;
     }
     if (method === 'POST') {
-      if ((m = p.match(/^\/api\/form\/([^/]+)\/(save|submit|reject|approve)$/))) {
+      if ((m = p.match(/^\/api\/form\/([^/]+)\/(save|submit|reject|approve|reopen-goals)$/))) {
         const code = decodeURIComponent(m[1]);
-        return { save, submit, reject, approve }[m[2]](code, year, me, body);
+        return { save, submit, reject, approve, 'reopen-goals': reopenGoals }[m[2]](code, year, me, body);
       }
       if (p === '/api/change-requests/batch') return tx(() => crBatch(me, year, body));
       if ((m = p.match(/^\/api\/change-requests\/batch\/(\d+)\/(approve|reject)$/))) { const bid = Number(m[1]); return tx(() => crDecideBatch(me, bid, m[2] === 'approve' ? 'Approved' : 'Rejected', body)); }

@@ -264,6 +264,11 @@ const MIGRATIONS = [
       if (extra.length) upd.run(extra.join(','), c.year, c.employee_id);
     }
   } },
+  { v: 13, name: 'goal stage: cycle.goal_due, assessment_status.goal_done (existing records skip the goal step), sub_assessment.goal_level', up: db => {
+    if (!hasCol(db, 'cycle', 'goal_due')) db.exec('ALTER TABLE cycle ADD COLUMN goal_due TEXT');
+    if (!hasCol(db, 'assessment_status', 'goal_done')) db.exec('ALTER TABLE assessment_status ADD COLUMN goal_done INTEGER NOT NULL DEFAULT 1');
+    if (!hasCol(db, 'sub_assessment', 'goal_level')) db.exec('ALTER TABLE sub_assessment ADD COLUMN goal_level INTEGER CHECK (goal_level BETWEEN 1 AND 5)');
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

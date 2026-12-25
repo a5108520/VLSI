@@ -287,5 +287,71 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     r2 = await call('GET', '/api/form/A18/past?from=2025', MGR);
     check('the section manager can read it', r2.s === 200, r2);
   }
+  {
+    // ---- goal stage: personal goals first (own deadline), then self-evaluation, review, final
+    const AD = 'admin.1@example.com';
+    const cyc = (await call('GET', '/api/admin/cycles', AD)).j.cycles.find(c => c.year === 2026);
+    const setGoalDue = dd => call('POST', '/api/admin/cycles/save', AD, { year: 2026, selfDue: cyc.selfDue, reviewDue: cyc.reviewDue, finalDue: cyc.finalDue, goalDue: dd, confirm: true });
+    let g = await setGoalDue('2999-01-01');
+    check('a goal deadline after the self deadline -> 400', g.s === 400, g);
+    g = await setGoalDue(cyc.selfDue);
+    check('goal deadline saved on the open cycle -> 200', g.s === 200, g);
+    check('the cycle list returns it', (await call('GET', '/api/admin/cycles', AD)).j.cycles.find(c => c.year === 2026).goalDue === cyc.selfDue, null);
+    const drafts = (await call('GET', '/api/engineers?status=Draft', AD)).j.engineers.filter(e => e.code !== 'A18');
+    const E = drafts[0];
+    check('a Draft engineer exists for the goal test', !!E, drafts.length);
+    if (E) {
+      const EM = E.email, cd = '/api/form/' + E.code;
+      let q = await call('POST', cd + '/reopen-goals', 'head.dept@example.com', {});
+      check('someone else cannot reopen the goals -> 403', q.s === 403, q);
+      q = await call('POST', cd + '/reopen-goals', EM, {});
+      check('the engineer reopens the goals -> 200', q.s === 200, q);
+      q = await call('POST', cd + '/reopen-goals', EM, {});
+      check('reopening twice -> 409', q.s === 409, q);
+      let f2 = (await call('GET', cd, EM)).j;
+      check('the form is in the goal stage and editable', f2.stage === 'goal' && f2.canEdit === true && f2.goalFlow === true, [f2.stage, f2.canEdit, f2.goalFlow]);
+      q = await call('GET', '/api/notifications', EM);
+      check('the bell asks for the goals', q.s === 200 && JSON.stringify(q.j).includes('"kind":"goal"'), q.j);
+      const selfBefore = JSON.stringify(f2.skills.map(k => k.subs.map(b => b.self)));
+      await call('POST', cd + '/save', EM, { levels: payload(f2, 3) });
+      f2 = (await call('GET', cd, EM)).j;
+      check('self levels are not written in the goal stage', JSON.stringify(f2.skills.map(k => k.subs.map(b => b.self))) === selfBefore, null);
+      q = await call('POST', cd + '/submit', EM, { levels: {} });
+      check('submit goals with goals missing -> 400', q.s === 400, q);
+      const gp = o => { const r = {}; f2.skills.forEach(k => { r[k.code] = { goals: Object.fromEntries(k.subs.map(b => [b.id, o])) }; }); return r; };
+      q = await call('POST', cd + '/save', EM, { levels: { [f2.skills[0].code]: { goals: { 999999: 3 } } } });
+      check('goal for an unknown sub-skill -> 400', q.s === 400, q);
+      q = await call('POST', cd + '/save', EM, { levels: { [f2.skills[0].code]: { goals: { [f2.skills[0].subs[0].id]: 9 } } } });
+      check('goal 9 -> 400', q.s === 400, q);
+      q = await call('POST', cd + '/submit', EM, { levels: gp(3) });
+      check('submit goals -> 200', q.s === 200 && q.j.goalsSubmitted === true, q);
+      f2 = (await call('GET', cd, EM)).j;
+      check('self-evaluation stage now; every sub goal is 3 and the skill goal is the mean', f2.stage === 'self' && f2.skills.every(k => k.target === 3 && k.subs.every(b => b.goal === 3)), [f2.stage, f2.skills[0].target]);
+      check('the goals can be reopened', f2.canReopenGoals === true, f2.canReopenGoals);
+      await call('POST', cd + '/save', EM, { levels: { [f2.skills[0].code]: { goals: { [f2.skills[0].subs[0].id]: 5 } } } });
+      f2 = (await call('GET', cd, EM)).j;
+      check('goals are locked in the self-evaluation stage', f2.skills[0].subs[0].goal === 3, f2.skills[0].subs[0].goal);
+      q = await call('GET', cd + '/past?from=2025', EM);
+      check('the past-year data carries sub-skill goals', q.s === 200 && q.j.subGoals && typeof q.j.subGoals === 'object', q.j && Object.keys(q.j));
+      q = await call('POST', cd + '/reopen-goals', EM, {});
+      check('reopen again -> 200', q.s === 200, q);
+      q = await call('POST', cd + '/submit', EM, { levels: gp(4) });
+      check('resubmit goals -> 200', q.s === 200, q);
+      f2 = (await call('GET', cd, EM)).j;
+      q = await call('POST', cd + '/submit', EM, { levels: payload(f2, 3) });
+      check('self-evaluation submit -> 200', q.s === 200 && q.j.status === 'SelfEvaluated', q);
+      q = await call('POST', cd + '/reopen-goals', EM, {});
+      check('after the self-evaluation is submitted the engineer cannot reopen -> 409', q.s === 409, q);
+      const pl = (await call('GET', '/api/admin/people', AD)).j.people.find(p => p.code === E.code);
+      q = await call('POST', cd + '/reject', pl.reviewer, { comment: 'goals too low', reopenGoals: true });
+      check('the reviewer sends back and reopens the goals -> 200', q.s === 200 && q.j.status === 'Draft', q);
+      f2 = (await call('GET', cd, EM)).j;
+      check('the engineer is back in the goal stage', f2.stage === 'goal', f2.stage);
+      q = await call('GET', '/api/audit', AD);
+      check('goal submit and reopen are audited', q.s === 200 && ['Submitted goals', 'Reopened goals'].every(a => q.j.entries.some(e => e.action === a)), q.j.entries.slice(0, 8).map(e => e.action));
+    }
+    g = await setGoalDue('');
+    check('goal deadline cleared again', g.s === 200, g);
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

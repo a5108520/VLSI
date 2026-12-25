@@ -46,7 +46,7 @@ function create(db, { dir }) {
     const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? headsOf(e) : [em(e.approver_id), em(e.backup_approver_id)]);
     for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
       const y = c.year, others = new Set();
-      const rows = all("SELECT e.*, s.status st, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
+      const rows = all("SELECT e.*, s.status st, s.goal_done gd, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
       for (const e of rows) {
         out.push({ key: 'open:' + y, to: [e.email], subject: 'Skill assessment ' + y + ' is open - please complete your self-evaluation',
           body: 'Hello ' + e.name + ',\n\nThe ' + y + ' skill assessment is open. Please rate each sub-skill and submit your self-evaluation' + (c.self_due ? ' by ' + c.self_due : '') + '.' + link('#form/' + e.code) });
@@ -62,10 +62,11 @@ function create(db, { dir }) {
           body: e.name + ' (section ' + e.section + ') is waiting for the final judgement and approval of the ' + y + ' levels.' + link1 });
         if (e.st === 'Approved') out.push({ key: 'done:' + y + ':' + e.code + ':' + e.upd, to: [e.email], subject: 'Your ' + y + ' skill levels were approved',
           body: 'Hello ' + e.name + ',\n\nYour ' + y + ' final skill levels were approved. Later edits go through a change request.' + link1 });
-        const due = e.st === 'Draft' ? c.self_due : e.st === 'SelfEvaluated' ? c.review_due : (e.st === 'Reviewed' || e.st === 'FinalJudged') ? c.final_due : null;
+        const goal = e.st === 'Draft' && e.gd === 0 && !!c.goal_due;
+        const due = goal ? c.goal_due : e.st === 'Draft' ? c.self_due : e.st === 'SelfEvaluated' ? c.review_due : (e.st === 'Reviewed' || e.st === 'FinalJudged') ? c.final_due : null;
         if (due) {
           const dt = new Date(due + 'T23:59:59'), days = (dt - t) / 86400000;
-          const what = e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final judgement and approval';
+          const what = goal ? 'personal goals' : e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final judgement and approval';
           const owners = e.st === 'Draft' ? [e.email] : e.st === 'SelfEvaluated' ? [em(e.reviewer_id)] : approversOf(e);
           const to = owners.concat([e.manager_email]);
           if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + e.st + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,

@@ -37,6 +37,8 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('migration 11: employee and cycle_employee have department (default Default)', !!parse(r) && parse(r).e === true && parse(r).c === true && parse(r).dflt === "'Default'" && parse(r).v >= 11, r);
   r = js(a, OPEN + "process.stdout.write(String(d.prepare('PRAGMA table_info(cycle_employee)').all().some(c=>c.name==='extra_roles')))");
   check('migration 12: cycle_employee has extra_roles', r.out === 'true', r);
+  r = js(a, OPEN + "process.stdout.write(JSON.stringify({c:d.prepare('PRAGMA table_info(cycle)').all().some(c=>c.name==='goal_due'),s:d.prepare('PRAGMA table_info(assessment_status)').all().find(c=>c.name==='goal_done'),g:d.prepare('PRAGMA table_info(sub_assessment)').all().some(c=>c.name==='goal_level')}))");
+  check('migration 13: goal_due, goal_done (default 1) and goal_level exist', !!parse(r) && parse(r).c === true && parse(r).g === true && !!parse(r).s && parse(r).s.dflt_value === '1', r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);

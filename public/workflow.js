@@ -21,13 +21,14 @@ async function pageForm(code) {
   $('#banner').removeAttribute('style');
   const f = await api('/api/form/' + encodeURIComponent(code)), e = f.engineer;
   const key = { self: ['self', 'selfNote'], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
-  const stageName = { self: 'Self-evaluation', review: 'Review', final: 'Final judgement' }[f.stage] || 'Locked';
+  const stageName = { goal: 'Personal goals', self: 'Self-evaluation', review: 'Review', final: 'Final judgement' }[f.stage] || 'Locked';
   const optList = (v, blank) => '<option value="">' + (blank || '-') + '</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + n + '</option>').join('');
   const sel = (attrs, v, blank) => '<select ' + attrs + '>' + optList(v, blank) + '</select>';
   const canReq = f.cycleState === 'Open' && e.status === 'Approved';
+  const goalMode = f.stage === 'goal' && f.canEdit;   // first step: the engineer sets a personal goal per sub-skill
   const rq = (field, old) => (canReq ? '<td><button class="btn" data-rq="' + esc(field) + '" data-old="' + (old == null ? '' : old) + '">Request edit</button></td>' : '');
   const noteCell = k => {
-    if (f.canEdit) return '<td class="wrap"><textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000" placeholder="' + (key[0] === 'final' ? 'Comment (required if you override the calculated level)' : 'Evidence note') + '">' + esc(k[key[1]]) + '</textarea></td>';
+    if (f.canEdit && key[1]) return '<td class="wrap"><textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000" placeholder="' + (key[0] === 'final' ? 'Comment (required if you override the calculated level)' : 'Evidence note') + '">' + esc(k[key[1]]) + '</textarea></td>';
     const t = [['Self', k.selfNote], ['Reviewer', k.reviewerNote], ['Final', k.finalNote]].filter(x => x[1]).map(x => esc(x[0]) + ': ' + esc(x[1])).join('<br>');
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
@@ -37,7 +38,7 @@ async function pageForm(code) {
     : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td><td class="wrap">' + esc(k.ldActual || '-') + '</td>');
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
-    const tg = f.canEdit && key[0] === 'self' ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : cell(k.target);
+    const tg = (goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : cell(k.target);
     const lc = col => {
       if (!f.canEdit || key[0] !== col) return cell(k[col]);
       if (has) return col === 'final' ? '<td>' + sel('data-ov="' + esc(k.code) + '" title="Leave on calculated unless you override it with a comment"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
@@ -47,7 +48,7 @@ async function pageForm(code) {
       lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
       const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td><td></td>' + rq('final_sub:' + b.id, b.final) + '</tr>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td>' + (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : cell(b.goal)) + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -58,7 +59,7 @@ async function pageForm(code) {
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
-    (f.canEdit && (f.pastYears || []).length ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
+    (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
@@ -67,6 +68,7 @@ async function pageForm(code) {
     document.querySelectorAll('#view select[data-sub]').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].subs = o[c].subs || {}; o[c].subs[s.dataset.sub] = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-k]:not([data-sub])').forEach(s => { const c = s.dataset.k; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-tg]').forEach(s => { const c = s.dataset.tg; o[c] = o[c] || {}; o[c].target = s.value === '' ? null : Number(s.value); });
+    document.querySelectorAll('#view select[data-goal]').forEach(s => { const c = s.dataset.gk; o[c] = o[c] || {}; o[c].goals = o[c].goals || {}; o[c].goals[s.dataset.goal] = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view select[data-ov]').forEach(s => { const c = s.dataset.ov; o[c] = o[c] || {}; o[c].level = s.value === '' ? null : Number(s.value); });
     document.querySelectorAll('#view textarea[data-n]').forEach(t => { const c = t.dataset.n; o[c] = o[c] || {}; o[c].note = t.value; });
     document.querySelectorAll('#view textarea[data-ldp]').forEach(t => { const c = t.dataset.ldp; o[c] = o[c] || {}; o[c].ldPlan = t.value; });
@@ -82,7 +84,10 @@ async function pageForm(code) {
       const p = await api('/api/form/' + encodeURIComponent(code) + '/past?from=' + $('#pastY').value);
       let n = 0;
       const put = (el, v) => { if (el && v != null && v !== '' && el.value === '') { el.value = String(v); n++; } };
-      p.skills.forEach(k => {
+      if (f.stage === 'goal') {   // goal step: last year's goal, else last year's final level
+        p.skills.forEach(k => put(document.querySelector('#view select[data-tg="' + k.code + '"]'), k.target != null ? k.target : k.final));
+        document.querySelectorAll('#view select[data-goal]').forEach(s => put(s, p.subGoals && p.subGoals[s.dataset.goal] != null ? p.subGoals[s.dataset.goal] : p.subs[s.dataset.goal]));
+      } else p.skills.forEach(k => {
         put(document.querySelector('#view select[data-k="' + k.code + '"]:not([data-sub])'), k.final);
         put(document.querySelector('#view select[data-tg="' + k.code + '"]'), k.target);
         put(document.querySelector('#view textarea[data-ldp="' + k.code + '"]'), k.ldPlan);
@@ -92,10 +97,11 @@ async function pageForm(code) {
       note(n ? 'Filled ' + n + ' empty field(s) from ' + p.from + '. Check them, then Save draft.' : 'Nothing to fill: the editable fields are not empty or ' + p.from + ' has no matching values', n > 0);
     } catch (err) { note(err.message, false); }
   };
+  if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'The self-evaluation is locked until you submit the goals again. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = () => act('/submit', { levels: collect() }, 'Submitted');
   if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Approve final levels', 'Approve the final levels for ' + e.name + '? The record will be locked.', 'Approve')) act('/approve', {}, 'Approved'); };
-  if ($('#bReject')) $('#bReject').onclick = async () => { const v = await mDialog({ title: 'Send back one step', text: 'The owner is notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }] }); if (v) act('/reject', { comment: v.c }, 'Sent back one step'); };
+  if ($('#bReject')) $('#bReject').onclick = async () => { const v = await mDialog({ title: 'Send back one step', text: 'The owner is notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) }); if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, 'Sent back one step'); };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;
     const rv = await mDialog({ title: 'Request an edit', text: e.name + ' (final level now ' + (el.dataset.old || '-') + '). Nothing changes until the approver accepts it.', ok: 'Send request', fields: [{ id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }] }); if (!rv) return; const nv = rv.nv;

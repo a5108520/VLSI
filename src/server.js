@@ -56,15 +56,15 @@ function visible(me, e) {
 
 // ---------- data helpers ----------
 const cycleOf = year => one('SELECT * FROM cycle WHERE year=?', year);
-function stageDue(cy, status) {
+function stageDue(cy, status, goalOpen) {
   if (!cy) return null;
-  if (status === 'Draft') return cy.self_due;
+  if (status === 'Draft') return goalOpen && cy.goal_due ? cy.goal_due : cy.self_due;
   if (status === 'SelfEvaluated') return cy.review_due;
   if (status === 'Reviewed' || status === 'FinalJudged') return cy.final_due;
   return null;
 }
-function dueInfo(cy, status) {
-  const d = stageDue(cy, status);
+function dueInfo(cy, status, goalOpen) {
+  const d = stageDue(cy, status, goalOpen);
   if (!d || !cy || cy.state !== 'Open') return { overdue: false, dueSoon: false };
   const t = new Date(d + 'T23:59:59');
   const NOW = nowD(), days = (t - NOW) / 86400000;
@@ -112,9 +112,9 @@ function skillsOf(year) {
 function loadRows(year, me) {
   const cy = cycleOf(year);
   const frozen = !!cy && cy.state === 'Closed';   // a closed year reads only its frozen people data (cycle_employee)
-  const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.department, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.opened, s.updated_after_review, s.updated_at
+  const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.department, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.goal_done, s.opened, s.updated_after_review, s.updated_at
     FROM cycle_employee c JOIN employee e ON e.id=c.employee_id JOIN assessment_status s ON s.employee_id=c.employee_id AND s.year=c.year
-    WHERE c.year=? AND c.role='Engineer' ORDER BY c.section, e.code`, year) : all(`SELECT e.*, s.status, s.opened, s.updated_after_review, s.updated_at
+    WHERE c.year=? AND c.role='Engineer' ORDER BY c.section, e.code`, year) : all(`SELECT e.*, s.status, s.goal_done, s.opened, s.updated_after_review, s.updated_at
     FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
     WHERE e.role='Engineer' AND e.active=1 ORDER BY e.section, e.code`, year)).filter(e => visible(me, e) || me.role === 'Guest');
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
@@ -126,7 +126,7 @@ function loadRows(year, me) {
     const finals = approved ? (F.get(e.id) || {}) : {};
     const lv = A.get(e.id) || {};
     const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
-    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status) };
+    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status, e.goal_done === 0) };
   });
 }
 
@@ -335,7 +335,7 @@ function engineerRow(year, r, codes) {
   const ld = best ? { a: best.a, c: best.c } : (() => { const c = codes.find(k => r.ass[k] && (r.ass[k].ld_plan || r.ass[k].ld_actual)) || codes[0] || null; return { a: c ? r.ass[c] || null : null, c }; })();
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
-    status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status) : null,
+    status: r.status, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done === 0) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }

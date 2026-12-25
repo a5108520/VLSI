@@ -178,7 +178,7 @@ function create(db, { HttpError, snapshot, mail }) {
     return {
       openYear: openYear(), missingAssignments: missingAssign(),
       cycles: all('SELECT * FROM cycle ORDER BY year DESC').map(c => ({
-        year: c.year, state: c.state, selfDue: c.self_due, reviewDue: c.review_due, finalDue: c.final_due,
+        year: c.year, state: c.state, goalDue: c.goal_due, selfDue: c.self_due, reviewDue: c.review_due, finalDue: c.final_due,
         approved: st[c.year] ? Number(st[c.year].ap) : 0, total: st[c.year] ? st[c.year].n : 0,
       })),
     };
@@ -191,13 +191,17 @@ function create(db, { HttpError, snapshot, mail }) {
     const f = { self_due: body.selfDue, review_due: body.reviewDue, final_due: body.finalDue };
     for (const [k, v] of Object.entries(f)) if (!isDate(v)) throw err(400, 'invalid date (use YYYY-MM-DD) for ' + k);
     if (!(f.self_due <= f.review_due && f.review_due <= f.final_due)) throw err(400, 'deadlines must be in order: self <= review <= final');
+    const goalDue = body.goalDue === undefined ? c.goal_due : (String(body.goalDue || '').trim() || null);
+    if (goalDue && !isDate(goalDue)) throw err(400, 'invalid date (use YYYY-MM-DD) for goal_due');
+    if (goalDue && goalDue > f.self_due) throw err(400, 'the goal deadline must be on or before the self-evaluation deadline');
+    f.goal_due = goalDue;
     if (c.state === 'Open' && body.confirm !== true) throw err(409, 'confirmation required: cycle ' + c.year + ' is running');
     return tx(() => {
       let n = 0;
       for (const [k, v] of Object.entries(f)) {
         if (c[k] !== v) { audit(me.email, 'Changed deadline', k.replace('_due', ' due') + ' ' + c.year, c[k], v); n++; }
       }
-      run('UPDATE cycle SET self_due=?, review_due=?, final_due=? WHERE year=?', f.self_due, f.review_due, f.final_due, c.year);
+      run('UPDATE cycle SET self_due=?, review_due=?, final_due=?, goal_due=? WHERE year=?', f.self_due, f.review_due, f.final_due, f.goal_due, c.year);
       return { ok: true, changed: n };
     });
   }
@@ -207,7 +211,7 @@ function create(db, { HttpError, snapshot, mail }) {
     const y = last.year + 1;
     const shift = s => (s ? String(y) + s.slice(4) : null);
     return tx(() => {
-      run("INSERT INTO cycle(year,state,self_due,review_due,final_due) VALUES (?,'Planned',?,?,?)", y, shift(last.self_due), shift(last.review_due), shift(last.final_due));
+      run("INSERT INTO cycle(year,state,self_due,review_due,final_due,goal_due) VALUES (?,'Planned',?,?,?,?)", y, shift(last.self_due), shift(last.review_due), shift(last.final_due), shift(last.goal_due));
       audit(me.email, 'Planned cycle', 'Cycle ' + y, '-', 'Planned (deadlines copied from ' + last.year + ')');
       return { ok: true, year: y };
     });
@@ -233,13 +237,13 @@ function create(db, { HttpError, snapshot, mail }) {
       const skills = activeSkills(y);
       const t = stamp();
       for (const e of engs) {
-        run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, t);
+        run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at,goal_done) VALUES (?,?,'Draft',0,0,?,?)", e.id, y, t, c.goal_due ? 0 : 1);
         for (const k of skills) {
           const p = prev == null ? null : one('SELECT final_level, target_level FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, prev, k.id);
-          run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id,self_level,target_level) VALUES (?,?,?,?,?)', e.id, y, k.id, p ? p.final_level : null, p ? p.target_level : null);
+          run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id,self_level,target_level) VALUES (?,?,?,?,?)', e.id, y, k.id, p && !c.goal_due ? p.final_level : null, p && !c.goal_due ? p.target_level : null);
           const subs = all('SELECT id, share FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0 ORDER BY id', k.id, y);
           if (subs.length) {   // prefill sub-skill levels from last year's finals; the skill level is derived from them
-            const lv = subs.map(b => { const q = prev == null ? null : one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, prev, b.id); return q ? q.lv : null; });
+            const lv = subs.map(b => { const q = prev == null || c.goal_due ? null : one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, prev, b.id); return q ? q.lv : null; });
             subs.forEach((b, i) => run('INSERT OR IGNORE INTO sub_assessment(employee_id,year,subskill_id,self_level) VALUES (?,?,?,?)', e.id, y, b.id, lv[i]));
             let S = 0, T = 0; subs.forEach((b, i) => { S += b.share * (lv[i] || 0); T += b.share; });
             run('UPDATE assessment SET self_level=? WHERE employee_id=? AND year=? AND skill_id=?', lv.some(v => v == null) ? null : Math.floor((2 * S + T) / (2 * T)), e.id, y, k.id);
