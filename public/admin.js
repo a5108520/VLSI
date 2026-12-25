@@ -3,6 +3,8 @@
 const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['past', 'Past years']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
+// Target scope -> text: Department = everybody, Dept:<name> = one department, <dept>/<section> = a section of another department, plain name = a section of the Default department
+const scopeLabel = s => (s === 'Department' ? 'All departments' : s.startsWith('Dept:') ? 'Department ' + esc(s.slice(5)) : s.indexOf('/') > 0 ? 'Department ' + esc(s.slice(0, s.indexOf('/'))) + ' / Section ' + esc(s.slice(s.indexOf('/') + 1)) : 'Section ' + esc(s));
 // "Also apply to past years": a multi-select of the closed years and, when something is chosen, a reason dialog. The same change is then written into those years.
 const pastSel = () => '<label title="Ctrl-click to choose several years. The change you save is also written into the closed years you choose (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (M.years || []).filter(c => c.state === 'Closed').map(c => '<option value="' + c.year + '">' + c.year + '</option>').join('') + '</select></label>';
 const pastPick = () => { const o = [...document.querySelectorAll('#pyrs option:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
@@ -269,7 +271,7 @@ async function adTargets() {
   $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
     '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
-    d.scopes.map(s => '<tr><td class="l">' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</td>' + d.codes.map(c => {
+    d.scopes.map(s => '<tr><td class="l">' + scopeLabel(s) + '</td>' + d.codes.map(c => {
       const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
   if (ro) return;
   $('#bSave').onclick = async () => {
@@ -308,10 +310,10 @@ async function adScale() {
 async function pageMyTargets() {
   const d = await api('/api/my-targets');
   const ro = !d.editable, dep = d.department || {};
-  const rows = d.scopes.map(s => '<tr><td class="l"><b>' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</b></td>' + d.codes.map(c => {
+  const rows = d.scopes.map(s => '<tr><td class="l"><b>' + scopeLabel(s) + '</b></td>' + d.codes.map(c => {
     const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="' + (dep[c] == null ? 'inherit' : dep[c]) + '"') + '></td>'; }).join('') + '</tr>').join('');
   const ref = d.scopes.includes('Department') ? '' : '<tr class="nv"><td class="l">Department (set by the department head)</td>' + d.codes.map(c => '<td>' + (dep[c] == null ? '-' : dep[c]) + '</td>').join('') + '</tr>';
-  $('#view').innerHTML = '<h2 class="pg">My targets ' + d.year + '</h2><p class="lead">Target average level for ' + esc(d.scopes.join(' and ')) + ', per skill (AVG = overall average). A blank section cell inherits the department target. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
+  $('#view').innerHTML = '<h2 class="pg">My targets ' + d.year + '</h2><p class="lead">Target average level for ' + d.scopes.map(x => scopeLabel(x)).join(' and ') + ', per skill (AVG = overall average). A blank section cell inherits the department target. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
     '<div class="tabs">' + (ro ? '' : '<button class="btn pri" id="bMtSave">Save targets</button>') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' + rows + ref + '</tbody></table></div>';
   if (ro) return;
