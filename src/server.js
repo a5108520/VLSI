@@ -204,17 +204,24 @@ function home(year, me) {
   const sections = [...new Set(rows.map(r => secLabel(r, multi)))].map(sec => {
     const rs = rows.filter(r => secLabel(r, multi) === sec);
     const ap = rs.filter(r => r.approved);
-    return { section: sec, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, secScope(rs[0]), 'AVG'),
+    return { section: sec, name: rs[0].section, department: rs[0].department || 'Default', total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, secScope(rs[0]), 'AVG'),
       skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
   const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: targetOf(year, 'Department', 'AVG'),
     skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(approved.map(r => r.finals[k.code]).filter(x => x != null)))])),
     levels: [1, 2, 3, 4, 5].map(l => approved.filter(r => Math.round(r.avg) === l).length) };
+  const depts = [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => {
+    const rs = rows.filter(r => (r.department || 'Default') === dn), ap = rs.filter(r => r.approved);
+    return { department: dn, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, dn === 'Default' ? 'Department' : 'Dept:' + dn, 'AVG'),
+      sections: new Set(rs.map(r => r.section)).size,
+      skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
+      levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
+  });
   return {
     year,
     kpi: {
-      engineers: rows.length, sections: sections.length,
+      engineers: rows.length, sections: sections.length, departments: depts.length,
       avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, 'Department', 'AVG'),
       selfDone: rows.filter(r => r.status !== 'Draft').length,
       reviewDone: rows.filter(r => STATUSES.indexOf(r.status) >= 2).length,
@@ -222,7 +229,7 @@ function home(year, me) {
       overdue: rows.filter(r => r.overdue).length,
       dueSoon: rows.filter(r => r.dueSoon).length,
     },
-    statusCounts: statusCounts(rows), trend, skills, sections, department, ...approvedTrend(rows, year),
+    statusCounts: statusCounts(rows), trend, skills, sections, department, departments: depts, ...approvedTrend(rows, year),
     levelDist: [1, 2, 3, 4, 5].map(l => ({ level: l, engineers: approved.filter(r => Math.round(r.avg) === l).length })),
   };
 }
@@ -254,7 +261,7 @@ function sectionTable(year, me) {
   const mk = (label, rs, scope) => {
     const ap = rs.filter(r => r.approved);
     return {
-      section: label, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionManager(year, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
+      section: label, name: rs[0] ? rs[0].section : label, department: label !== 'ALL' && rs[0] ? rs[0].department || 'Default' : null, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionManager(year, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
       progress: rs.length ? ap.length / rs.length : 0,
       inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed', 'FinalJudged'].includes(r.status)).length,
       draft: rs.filter(r => r.status === 'Draft').length,
@@ -318,10 +325,12 @@ function engineerRow(year, r, codes) {
     const d = a.target_level - r.finals[c];
     if (!best || d > best.d) best = { d, a, c };
   }
+  // no gap to show: the first skill that has an L&D text, else the first skill, so the cell can still be edited (Admin direct edit, or a proposal)
+  const ld = best ? { a: best.a, c: best.c } : (() => { const c = codes.find(k => r.ass[k] && (r.ass[k].ld_plan || r.ass[k].ld_actual)) || codes[0] || null; return { a: c ? r.ass[c] || null : null, c }; })();
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
     status: r.status, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status) : null,
-    ldPlan: best ? best.a.ld_plan : null, ldActual: best ? best.a.ld_actual : null, ldSkill: best ? best.c : null,
+    ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }
 function engineers(year, me, q) {
@@ -354,7 +363,7 @@ function heatmap(year, me) {
     department: avgBy(rows),
     sections: secs.map(s => {
       const rs = rows.filter(r => secLabel(r, multi) === s);
-      return { section: s, manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
+      return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
         engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes)) };
     }),
   };
