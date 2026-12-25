@@ -59,6 +59,14 @@ function create(db, { HttpError }) {
     for (const [st, list] of Object.entries(over)) {
       todo.push({ key: 'over:' + y + ':' + st, kind: 'overdue', crit: true, title: 'Overdue', text: list.length + ' ' + WHAT[st] + ' past deadline (' + cy[DUE[st]] + ')', ts: cy[DUE[st]], href: list.length === 1 ? '#form/' + list[0].code : '#sections/engineer' });
     }
+    {
+      const dp = me.department && me.department !== 'Default' ? me.department : null, sc = [];
+      if (hasRole(me, 'DeptHead')) sc.push(dp ? 'Dept:' + dp : 'Department');
+      if (hasRole(me, 'Approver') && me.section && me.section !== 'All') sc.push(dp ? dp + '/' + me.section : me.section);
+      const miss = sc.filter(s => !one('SELECT 1 x FROM target WHERE year=? AND scope=?', y, s));
+      const nm = s => (s === 'Department' ? 'the department' : s.startsWith('Dept:') ? 'department ' + s.slice(5) : 'section ' + (s.indexOf('/') > 0 ? s.slice(s.indexOf('/') + 1) : s));
+      if (miss.length) todo.push({ key: 'tgt:' + y + ':' + miss.join(','), kind: 'targets', title: 'Set your targets', text: 'No target is set for ' + miss.map(nm).join(' and ') + ' in ' + y + '. Open Team targets.', ts: cy.self_due || '', href: '#mytargets' });
+    }
     const rows = all(`SELECT c.*, e.code ecode, e.name ename, e.department, e.reviewer_id, e.approver_id FROM change_request c JOIN employee e ON e.id=c.employee_id ORDER BY c.id DESC LIMIT 200`);
     for (const c of rows) {
       const emp = { id: c.employee_id, department: c.department, reviewer_id: c.reviewer_id, approver_id: c.approver_id };

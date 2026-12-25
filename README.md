@@ -73,7 +73,7 @@ Each engineer and year moves through **Draft, Self-evaluated, Reviewed, Final ju
 - Everyone rates each **sub-skill** 1-5. The skill level is the weighted mean of its sub-skills (by share), **rounded half up**; the approver may override it with a comment. A final that differs from the reviewer by 2 or more needs a comment; a gap (reviewer minus self) of 1 or more is flagged.
 - Engineer average = mean of the skill finals. Section average = mean of its approved engineers. Department average = mean of all approved engineers (not the mean of sections). One decimal.
 - Progress = approved / total. Overdue = the deadline of the stage the engineer is in has passed and the engineer is not approved. Due soon = within 7 days.
-- The form (`#form/<code>`) also has L&D plan / actual boxes per skill and a "My target" column (`assessment.target_level`, also for a section manager who is an Engineer). **Level definitions** (Admin > Level scale; for all skills, one skill or one sub-skill) show under the form and in the cell panel. **Fill from past year:** while you can edit the form, pick one of the engineer's earlier approved years and click Fill; the final levels (skills and sub-skills), target and L&D plan / actual of that year are copied into EMPTY fields only, nothing is saved until you click Save draft, and you can change everything first. Notes are not copied (`GET /api/form/<code>/past?from=<year>`).
+- The form (`#form/<code>`) also has L&D plan / actual boxes per skill and a "Personal goal" column (`assessment.target_level`, a person's own goal level, not the section target, also for a section manager who is an Engineer). **Level definitions** (Admin > Level scale; for all skills, one skill or one sub-skill) show under the form and in the cell panel. **Fill from past year:** while you can edit the form, pick one of the engineer's earlier approved years and click Fill; the final levels (skills and sub-skills), target and L&D plan / actual of that year are copied into EMPTY fields only, nothing is saved until you click Save draft, and you can change everything first. Notes are not copied (`GET /api/form/<code>/past?from=<year>`).
 
 ### 3.3 Pages
 | Page | Content |
@@ -85,7 +85,7 @@ Each engineer and year moves through **Draft, Self-evaluated, Reviewed, Final ju
 | `#form/<code>` | the assessment form for the current stage |
 | `#requests` | change requests: approve, reject, cancel, revise |
 | `#audit` | audit log (Admin and department head) |
-| `#mytargets` | My targets (Approver, DeptHead) |
+| `#mytargets` | Team targets (Approver: own section, DeptHead: own department; the bell asks them to set it when nothing is set) |
 | `#admin/...` | Admin console (3.8) |
 
 **Department rows and labels.** A department row always shows its stats: engineers, approved, avg / target, overdue, gaps. With ONE department (everybody in `Default`) the screens look as before plus that row. With two or more departments sections are labelled `Department/Section`, the Engineers list and the skill table get a **Department filter**, and `/api/sections`, `/api/heatmap` and `/api/home` return `department` and the plain section `name`. The hash route keeps `Department/Section` in one piece.
