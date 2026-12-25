@@ -58,7 +58,7 @@ async function pageForm(code) {
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
-    (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
+    (f.canEdit && (f.pastYears || []).length ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canApprove ? b('bApprove', 'Approve final level') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th>My target</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
@@ -76,6 +76,21 @@ async function pageForm(code) {
   const act = async (path, body2, msg) => {
     try { await post('/api/form/' + encodeURIComponent(code) + path, body2); await pageForm(code); note(msg, true); }
     catch (err) { note(err.message, false); }
+  };
+  if ($('#bPastFill')) $('#bPastFill').onclick = async () => {
+    try {
+      const p = await api('/api/form/' + encodeURIComponent(code) + '/past?from=' + $('#pastY').value);
+      let n = 0;
+      const put = (el, v) => { if (el && v != null && v !== '' && el.value === '') { el.value = String(v); n++; } };
+      p.skills.forEach(k => {
+        put(document.querySelector('#view select[data-k="' + k.code + '"]:not([data-sub])'), k.final);
+        put(document.querySelector('#view select[data-tg="' + k.code + '"]'), k.target);
+        put(document.querySelector('#view textarea[data-ldp="' + k.code + '"]'), k.ldPlan);
+        put(document.querySelector('#view textarea[data-lda="' + k.code + '"]'), k.ldActual);
+      });
+      document.querySelectorAll('#view select[data-sub]').forEach(s => put(s, p.subs[s.dataset.sub]));
+      note(n ? 'Filled ' + n + ' empty field(s) from ' + p.from + '. Check them, then Save draft.' : 'Nothing to fill: the editable fields are not empty or ' + p.from + ' has no matching values', n > 0);
+    } catch (err) { note(err.message, false); }
   };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = () => act('/submit', { levels: collect() }, 'Submitted');

@@ -269,5 +269,23 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     r = await call('POST', '/api/form/' + drow.code + '/save', HEAD, { levels: { [fk]: { ldPlan: 'not allowed' } } }); check('someone who cannot edit the form cannot write L&D -> 403', r.s === 403, r);
     r = await call('POST', '/api/form/' + drow.code + '/save', drow.email, { levels: { [fk]: { ldPlan: '' } } }); r = await call('GET', '/api/form/' + drow.code, drow.email); check('an empty box clears it', r.j.skills[0].ldPlan === '', r.j.skills[0]);
   } else check('a Draft engineer exists for the form L&D test', false, null);
+  {
+    // ---- the form can fill empty fields from an earlier approved year
+    let r2 = await call('GET', '/api/form/A18', ENG);
+    check('the form lists the earlier approved years', Array.isArray(r2.j.pastYears) && r2.j.pastYears.includes(2025), r2.j && r2.j.pastYears);
+    r2 = await call('GET', '/api/form/A18/past?from=2025', ENG);
+    check('past data of 2025: skills with finals and sub-skill levels', r2.s === 200 && r2.j.from === 2025 && r2.j.skills.length > 0 && Object.keys(r2.j.subs).length > 0, r2.j && Object.keys(r2.j));
+    check('every skill row has code, final, target and L&D fields', r2.j.skills.every(k => k.code && 'final' in k && 'target' in k && 'ldPlan' in k && 'ldActual' in k), r2.j.skills[0]);
+    r2 = await call('GET', '/api/form/A18/past?from=2026', ENG);
+    check('the same year or a later one -> 400', r2.s === 400, r2);
+    r2 = await call('GET', '/api/form/A18/past?from=abc', ENG);
+    check('a year that is not a number -> 400', r2.s === 400, r2);
+    r2 = await call('GET', '/api/form/A18/past?from=1999', ENG);
+    check('a year with no approved record -> 404', r2.s === 404, r2);
+    r2 = await call('GET', '/api/form/A18/past?from=2025', 'eng.a01@example.com');
+    check('another engineer cannot read it -> 404', r2.s === 404, r2);
+    r2 = await call('GET', '/api/form/A18/past?from=2025', MGR);
+    check('the section manager can read it', r2.s === 200, r2);
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

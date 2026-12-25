@@ -73,7 +73,7 @@ Each engineer and year moves through **Draft, Self-evaluated, Reviewed, Final ju
 - Everyone rates each **sub-skill** 1-5. The skill level is the weighted mean of its sub-skills (by share), **rounded half up**; the approver may override it with a comment. A final that differs from the reviewer by 2 or more needs a comment; a gap (reviewer minus self) of 1 or more is flagged.
 - Engineer average = mean of the skill finals. Section average = mean of its approved engineers. Department average = mean of all approved engineers (not the mean of sections). One decimal.
 - Progress = approved / total. Overdue = the deadline of the stage the engineer is in has passed and the engineer is not approved. Due soon = within 7 days.
-- The form (`#form/<code>`) also has L&D plan / actual boxes per skill and a "My target" column (`assessment.target_level`, also for a section manager who is an Engineer). **Level definitions** (Admin > Level scale; for all skills, one skill or one sub-skill) show under the form and in the cell panel.
+- The form (`#form/<code>`) also has L&D plan / actual boxes per skill and a "My target" column (`assessment.target_level`, also for a section manager who is an Engineer). **Level definitions** (Admin > Level scale; for all skills, one skill or one sub-skill) show under the form and in the cell panel. **Fill from past year:** while you can edit the form, pick one of the engineer's earlier approved years and click Fill; the final levels (skills and sub-skills), target and L&D plan / actual of that year are copied into EMPTY fields only, nothing is saved until you click Save draft, and you can change everything first. Notes are not copied (`GET /api/form/<code>/past?from=<year>`).
 
 ### 3.3 Pages
 | Page | Content |

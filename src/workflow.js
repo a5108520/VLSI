@@ -137,6 +137,17 @@ function create(db, { visible }) {
   }
 
   // ---- form (what the editor shows) ----
+  function formPast(code, year, me, q) {
+    const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", code);
+    if (!e || !visible(me, e)) throw err(404, 'engineer not found or not permitted');
+    const from = Number(q.get('from'));
+    if (!Number.isInteger(from) || from >= year) throw err(400, 'choose an earlier year');
+    const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, from);
+    if (!st || st.status !== 'Approved') throw err(404, 'no approved record in ' + from);
+    const skills = all('SELECT a.final_level, a.target_level, a.ld_plan, a.ld_actual, k.code FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, from).map(a => ({ code: a.code, final: a.final_level ?? null, target: a.target_level ?? null, ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '' }));
+    const subs = Object.fromEntries(all('SELECT subskill_id id, final_level lv FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.lv ?? null]));
+    return { from, skills, subs };
+  }
   function form(code, year, me) {
     const x = ctx(code, year, me), { e, cy, st } = x;
     const stage = STAGE[st.status] || null;
@@ -147,7 +158,7 @@ function create(db, { visible }) {
     const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const lr = one("SELECT ts,actor,after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + year);
     return {
-      year, cycleState: cy.state,
+      year, cycleState: cy.state, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'FinalJudged',
       canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'FinalJudged',
@@ -397,6 +408,7 @@ function create(db, { visible }) {
     let m;
     if (method === 'GET') {
       if ((m = p.match(/^\/api\/form\/([^/]+)$/))) return form(decodeURIComponent(m[1]), year, me);
+      if ((m = p.match(/^\/api\/form\/([^/]+)\/past$/))) return formPast(decodeURIComponent(m[1]), year, me, q);
       if (p === '/api/cell-info') return cellInfo(me, year, q);
       if (p === '/api/change-requests') return crList(me);
       if (p === '/api/audit') return auditList(me, q);
