@@ -56,12 +56,18 @@ if ("$FQDN" !~ *.* && "$DOMAIN" != "") set FQDN = "${FQDN}.${DOMAIN}"
 ##   off      nothing is sent
 ##   dry-run  writes every mail as a file in DATA_DIR/mail-dryrun, sends nothing (read them first)
 ##   on       sends with sendmail
-setenv SKILL_MAIL dry-run
+# setenv SKILL_MAIL dry-run
 ## agent    the server only queues mails; tools/mail_agent.js on a host that can send (cron) fetches and sends them (see README 3.12).
 ##          Make the same token on both hosts:  openssl rand -hex 24 > ~/.skill_mail_token ; chmod 600 ~/.skill_mail_token
 ##          then replace the line above with these two:
-# setenv SKILL_MAIL agent
-# setenv SKILL_MAIL_TOKEN_FILE $HOME/.skill_mail_token
+setenv SKILL_MAIL agent
+setenv SKILL_MAIL_TOKEN_FILE $HOME/.skill_mail_token
+if (! -e $SKILL_MAIL_TOKEN_FILE) then
+  ( umask 077 ; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $SKILL_MAIL_TOKEN_FILE )
+  echo ""
+  echo "Created the mail token in $SKILL_MAIL_TOKEN_FILE . Start tools/mail_agent.csh on the host that can send mail and paste this token when it asks:"
+  cat $SKILL_MAIL_TOKEN_FILE ; echo ""
+endif
 setenv SKILL_MAIL_FROM "bao.phan.uj@renesas.com"
 setenv SKILL_BASE_URL "http://${FQDN}:${PORT}"
 

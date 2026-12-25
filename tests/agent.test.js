@@ -66,5 +66,17 @@ const find = (r, to) => r.j.mails.find(x => x.to === to);
   check('status counts sent and failed, shows the agent was seen', r.s === 200 && r.j.counts.sent >= 1 && r.j.counts.failed >= 1 && !!r.j.agentSeen, r.j && { c: r.j.counts, seen: r.j.agentSeen });
   r = await adm('POST', '/api/admin/mail/test', { to: 'x@example.com' });
   check('a placeholder @example.com address is still never queued in agent mode', r.s === 409, r);
+  // plain-text endpoint for the csh agent (curl + sendmail only)
+  r = await fetch(base + '/api/mail/next');
+  check('next without a token -> 401', r.status === 401, r.status);
+  await adm('POST', '/api/admin/mail/test', { to: TO });
+  const nx = async () => { const x = await fetch(base + '/api/mail/next', { headers: { Authorization: 'Bearer ' + TOKEN } }); const raw = x.status === 200 ? await x.text() : ''; return { s: x.status, id: x.headers.get('x-mail-id'), to: x.headers.get('x-mail-to'), raw }; };
+  const n1 = await nx();
+  check('next returns one mail as plain text with id and recipient headers', n1.s === 200 && /^\d+$/.test(n1.id) && /@/.test(n1.to) && /^From: .+\nTo: /m.test(n1.raw) && /Subject: /.test(n1.raw), n1);
+  const n1b = await nx();
+  check('next does not consume it', n1b.s === 200 && n1b.id === n1.id, n1b);
+  let guard = 0, last = n1;
+  while (last.s === 200 && guard++ < 30) { await ag('POST', '/api/mail/result', { results: [{ id: Number(last.id), ok: true }] }); last = await nx(); }
+  check('after reporting them all, next answers 204 (nothing to send)', last.s === 204, last);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

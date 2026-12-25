@@ -505,6 +505,12 @@ function mailAgentRoute(req, res, url) {
   const a = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')), b = Buffer.from(tok);
   if (a.length !== b.length || !require('node:crypto').timingSafeEqual(a, b)) return send(res, 401, { error: 'bad token' });
   if (req.method === 'GET' && url.pathname === '/api/mail/pending') return send(res, 200, mail.pending(url.searchParams.get('limit')));
+  if (req.method === 'GET' && url.pathname === '/api/mail/next') {   // ONE mail as plain text for tools/mail_agent.csh (curl + sendmail, no JSON parsing); not consumed until reported
+    const m = mail.pending(1).mails[0];
+    if (!m) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Mail-Id': String(m.id), 'X-Mail-To': m.to });
+    return res.end(m.raw);
+  }
   if (req.method === 'POST' && url.pathname === '/api/mail/result') {
     if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
     let raw = '', big = false;
