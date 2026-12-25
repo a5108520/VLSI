@@ -54,7 +54,7 @@ async function pageForm(code) {
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
-    '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.status) + '</h2>' +
+    '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
     '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '. Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.</p>' +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +

@@ -297,7 +297,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     g = await setGoalDue(cyc.selfDue);
     check('goal deadline saved on the open cycle -> 200', g.s === 200, g);
     check('the cycle list returns it', (await call('GET', '/api/admin/cycles', AD)).j.cycles.find(c => c.year === 2026).goalDue === cyc.selfDue, null);
-    const drafts = (await call('GET', '/api/engineers?status=Draft', AD)).j.engineers.filter(e => e.code !== 'A18');
+    const drafts = (await call('GET', '/api/engineers?status=GoalsSet', AD)).j.engineers.filter(e => e.code !== 'A18');
     const E = drafts[0];
     check('a Draft engineer exists for the goal test', !!E, drafts.length);
     if (E) {
@@ -310,6 +310,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       check('reopening twice -> 409', q.s === 409, q);
       let f2 = (await call('GET', cd, EM)).j;
       check('the form is in the goal stage and editable', f2.stage === 'goal' && f2.canEdit === true && f2.goalFlow === true, [f2.stage, f2.canEdit, f2.goalFlow]);
+      check('goals open: shown as Not started with the goal tooltip flag', f2.engineer.dstatus === 'Draft' && f2.engineer.goalStage === true, f2.engineer);
       q = await call('GET', '/api/notifications', EM);
       check('the bell asks for the goals', q.s === 200 && JSON.stringify(q.j).includes('"kind":"goal"'), q.j);
       const selfBefore = JSON.stringify(f2.skills.map(k => k.subs.map(b => b.self)));
@@ -328,6 +329,13 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       f2 = (await call('GET', cd, EM)).j;
       check('self-evaluation stage now; every sub goal is 3 and the skill goal is the mean', f2.stage === 'self' && f2.skills.every(k => k.target === 3 && k.subs.every(b => b.goal === 3)), [f2.stage, f2.skills[0].target]);
       check('the goals can be reopened', f2.canReopenGoals === true, f2.canReopenGoals);
+      check('goals submitted: shown as Goals set', f2.engineer.dstatus === 'GoalsSet' && f2.engineer.goalStage === false, f2.engineer);
+      q = await call('GET', '/api/engineers?status=GoalsSet', AD);
+      check('the Goals set filter lists the engineer', q.s === 200 && q.j.engineers.some(x => x.code === E.code && x.dstatus === 'GoalsSet'), q.j && q.j.engineers && q.j.engineers.length);
+      q = await call('GET', '/api/home', AD);
+      check('home status counts include Goals set', q.s === 200 && q.j.statusCounts.GoalsSet >= 1 && q.j.statusCounts.Draft >= 0, q.j && q.j.statusCounts);
+      q = await call('GET', '/api/engineer/' + E.code, AD);
+      check('the engineer panel carries the display state', q.s === 200 && q.j.engineer.dstatus === 'GoalsSet', q.j && q.j.engineer);
       await call('POST', cd + '/save', EM, { levels: { [f2.skills[0].code]: { goals: { [f2.skills[0].subs[0].id]: 5 } } } });
       f2 = (await call('GET', cd, EM)).j;
       check('goals are locked in the self-evaluation stage', f2.skills[0].subs[0].goal === 3, f2.skills[0].subs[0].goal);

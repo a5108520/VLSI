@@ -126,7 +126,7 @@ function loadRows(year, me) {
     const finals = approved ? (F.get(e.id) || {}) : {};
     const lv = A.get(e.id) || {};
     const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
-    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, ...dueInfo(cy, e.status, e.goal_done === 0) };
+    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, dstatus: e.status === 'Draft' ? (cy && cy.goal_due && e.goal_done === 1 ? 'GoalsSet' : 'Draft') : e.status, ...dueInfo(cy, e.status, e.goal_done === 0) };
   });
 }
 
@@ -150,8 +150,8 @@ function meta(me, year) {
 }
 
 function statusCounts(rows) {
-  const c = Object.fromEntries(STATUSES.map(s => [s, 0]));
-  rows.forEach(r => c[r.status]++);
+  const c = Object.fromEntries(['Draft', 'GoalsSet'].concat(STATUSES.slice(1)).map(s => [s, 0]));
+  rows.forEach(r => c[r.dstatus || r.status]++);
   return c;
 }
 
@@ -335,7 +335,7 @@ function engineerRow(year, r, codes) {
   const ld = best ? { a: best.a, c: best.c } : (() => { const c = codes.find(k => r.ass[k] && (r.ass[k].ld_plan || r.ass[k].ld_actual)) || codes[0] || null; return { a: c ? r.ass[c] || null : null, c }; })();
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
-    status: r.status, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done === 0) : null,
+    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done === 0) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }
@@ -345,7 +345,7 @@ function engineers(year, me, q) {
   if (q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
   if (q.get('department') && q.get('department') !== 'All') rows = rows.filter(r => (r.department || 'Default') === q.get('department'));
   if (q.get('manager') && q.get('manager') !== 'All') rows = rows.filter(r => r.manager_email === q.get('manager'));
-  if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => r.status === q.get('status'));
+  if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => (r.dstatus || r.status) === q.get('status'));
   if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
   if (q.get('lte')) rows = rows.filter(r => Object.values(r.finals).some(v => v <= Number(q.get('lte'))));
   return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes)) };
@@ -391,8 +391,8 @@ function empAt(code, year) {
 function engineerDetail(code, year, me) {
   const e0 = empAt(code, year);
   if (!e0) return null;
-  const st0 = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e0.id, year);
-  const e = { ...e0, status: st0 ? st0.status : null };
+  const st0 = one('SELECT status, goal_done FROM assessment_status WHERE employee_id=? AND year=?', e0.id, year);
+  const e = { ...e0, status: st0 ? st0.status : null, goal_done: st0 ? st0.goal_done : 1 };
   if (!visible(me, e)) return null;
   const approved = e.status === 'Approved';
   const skills = skillsOf(year);
@@ -420,7 +420,7 @@ function engineerDetail(code, year, me) {
         final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
-  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status },
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 1 ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
     avg: r1(mean(fin)), skills: rows };
 }
 

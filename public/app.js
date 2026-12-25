@@ -6,9 +6,10 @@ const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(),
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
-const STAT = { Draft: 'Draft', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
-const SCOL = { Draft: '#94a3b8', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
+const STAT = { Draft: 'Not started', GoalsSet: 'Goals set', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', FinalJudged: 'Final judged', Approved: 'Approved' };
+const SCOL = { Draft: '#94a3b8', GoalsSet: '#14b8a6', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', FinalJudged: '#f59e0b', Approved: '#059669' };
 const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];
+const DORDER = ['Draft', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'FinalJudged', 'Approved'];   // display states: Draft = Not started, GoalsSet = goals submitted, self-evaluation still to do
 const QF = { selfDone: e => e.status !== 'Draft', reviewDone: e => ORDER.indexOf(e.status) >= 2, approved: e => e.status === 'Approved', overdue: e => !!e.overdue, dueSoon: e => !!e.dueSoon };
 const QL = { selfDone: 'Self-evaluation submitted', reviewDone: 'Review done', approved: 'Approved (final level set)', overdue: 'Overdue: past the deadline of their current stage', dueSoon: 'Due in the next 7 days' };
 const DUEWHAT = { Draft: 'self-evaluation', SelfEvaluated: 'review', Reviewed: 'final judgement', FinalJudged: 'approval' };
@@ -18,7 +19,8 @@ const fmt = v => (v == null ? '-' : (Math.round(v * 10) / 10).toFixed(1));
 const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(v))));
 const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + v + '</td>');
 const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
-const pill = s => '<span class="badge" style="background:' + SCOL[s] + '">' + STAT[s] + '</span>';
+const STATTIP = { Draft: 'Waiting for the engineer: the self-evaluation', GoalsSet: 'Goals submitted: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final judgement', FinalJudged: 'Waiting for the approver: approval', Approved: 'Approved: the final levels are official' };
+const pill = (s, e) => '<span class="badge" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
 const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
 const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
 
@@ -89,7 +91,7 @@ function lineChart(pts, target) {
   });
   return s + '</svg>';
 }
-const statusLegend = () => '<div class="legend">' + ORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
+const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
 const levelDefs = skillCodes => {
   const defs = M.levelDefs || []; if (!defs.length) return '';
   const grp = (title, list) => list.length ? '<div class="ldef"><h4>' + esc(title) + '</h4><ul>' + list.map(d => '<li><b>' + d.level + (d.sub ? ' &rsaquo; ' + esc(d.sub) : '') + (d.title ? ' ' + esc(d.title) : '') + '</b>: ' + esc(d.body) + '</li>').join('') + '</ul></div>' : '';
@@ -156,7 +158,7 @@ async function pageHome() {
   const kp = (l, big, sub, cls, go, q, tip) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
   const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
-  const parts = ORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
+  const parts = DORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
   const K = h.skills.length || 1, idx = {};
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
@@ -168,7 +170,7 @@ async function pageHome() {
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
-    sec = secs.map(s => row(s, stk(ORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
+    sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
     leg = statusLegend();
   } else if (S.homeView === 'level') {
     cap = 'Approved engineers by final level &middot; label = avg / target';
@@ -220,7 +222,7 @@ async function pageSections(tab) {
   const gm = d.sections.length > 0;
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
-    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
+    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
   
 const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
@@ -234,7 +236,7 @@ const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.s
   const draw = () => {
     $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">' + (guest ? 'Bars show the share of engineers with an approved final level.' : 'Click a section row to expand its engineers on this page, and an engineer to open the detail panel. Bars show the share of engineers with an approved final level.') + '</p>' + tabs('section') +
       (guest ? '' : '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button></div>') +
-      '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
+      '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Not submitted</th><th>Overdue</th><th>Gaps &ge;1</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
       row(d.total, true) + d.sections.map((s, i) => (gm && (i === 0 || d.sections[i - 1].department !== s.department) ? '<tr class="dhead"><td class="l" colspan="' + (9 + hh.skills.length) + '"><b>Department ' + esc(s.department) + '</b>' + (() => { const x = (d.departments || []).find(z => z.department === s.department); return x ? ' &middot; ' + x.total + ' engineers, ' + x.approved + ' approved &middot; avg ' + fmt(x.avg) + ' / ' + x.target : ''; })() + '</td></tr>' : '') + row(s, false)).join('') + '</tbody></table></div>' +
       '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more.</p>';
     document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-sx="' + s + '"]'); }));
@@ -350,12 +352,12 @@ async function pageEngineers(mode, focus) {
   const [d, sc] = await Promise.all([api('/api/heatmap'), api('/api/sections')]); const sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm), f = S.flt;
   const cnt = {}; sc.sections.forEach(x => { cnt[x.section] = x; });
   const expAvg = list => { const v = list.map(e => e.exp).filter(x => x != null); return v.length ? '<span data-tip="Average experience (years)">' + (Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10) + '</span>' : '-'; };
-  const chips = sec => { const c = sec === '__all' ? sc.total : sec.startsWith('__d:') ? (sc.departments || []).find(z => z.department === sec.slice(4)) : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' draft</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
+  const chips = sec => { const c = sec === '__all' ? sc.total : sec.startsWith('__d:') ? (sc.departments || []).find(z => z.department === sec.slice(4)) : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' not submitted</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
   { const hit = d.sections.find(s => s.section === focus) || d.sections.find(s => s.department + '/' + s.name === focus) || d.sections.find(s => s.name === focus); if (focus && hit) S.exp.add(hit.section); }
   const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
-  const pass = e => (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
+  const pass = e => (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || (e.dstatus || e.status) === f.status) &&
     (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
-  const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? ORDER.indexOf(e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
+  const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? DORDER.indexOf(e.dstatus || e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
   const sorter = (k, dir) => (a, b) => { const x = val(a, k), y = val(b, k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : String(x).localeCompare(String(y)) * 0) * dir; };
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
   const arrow = k => (S.esort.k === k ? (S.esort.dir > 0 ? ' &uarr;' : ' &darr;') : '');
@@ -367,7 +369,7 @@ async function pageEngineers(mode, focus) {
     const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
     return v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, '') : '') + '>-</td>' :
       '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>';
-  };  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + dueNote(e) + '</td>' +
+  };  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
@@ -391,7 +393,7 @@ async function pageEngineers(mode, focus) {
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
-      '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + ORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
+      '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + DORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
       '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
       '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') + '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
       '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
@@ -458,7 +460,7 @@ function drHistLd(h) {
 function drawerHtml() {
   const d = drData, e = d.engineer;
   const body = drView === 'history' ? (drHist ? drHistBody(drHist) : '<p class="lead">Loading...</p>') : drDetailBody(d);
-  return '<div class="dr-h"><div><b class="dr-t">' + esc(e.name) + '</b> ' + pill(e.status) + '<div class="dr-s">' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' yrs &middot; Section ' + esc(e.section) + '</div></div><button class="btn" data-dclose="1">&times; Close</button></div>' +
+  return '<div class="dr-h"><div><b class="dr-t">' + esc(e.name) + '</b> ' + pill(e.dstatus || e.status, e) + '<div class="dr-s">' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' yrs &middot; Section ' + esc(e.section) + '</div></div><button class="btn" data-dclose="1">&times; Close</button></div>' +
     '<div class="dr-b"><div class="sumbar"><b>Avg final ' + fmt(d.avg) + '</b> &middot; ' + esc(STAT[e.status]) + ' &middot; target = next-cycle target per skill, set by Admin</div>' +
     '<div class="tabs"><button class="tab' + (drView === 'detail' ? ' on' : '') + '" data-dview="detail">Detail</button><button class="tab' + (drView === 'history' ? ' on' : '') + '" data-dview="history">History</button><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a></div>' +
     body + '</div>';
