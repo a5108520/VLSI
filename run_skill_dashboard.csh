@@ -99,16 +99,17 @@ if ("$SKILL_TEAMS" == "agent" && $TEAMS_AGENT == 1) then
   setenv SKILL_AGENT_PIDFILE "$TEAMS_PIDF"
   setenv SKILL_AGENT_DELAY 8
   setenv SKILL_URL "$SKILL_BASE_URL"
-  set PROXY_WARN = ""
-  if ($?https_proxy) then
-    if ("$https_proxy" != "") set PROXY_WARN = "https_proxy=$https_proxy"
-  endif
-  if ("$PROXY_WARN" == "" && $?HTTPS_PROXY) then
-    if ("$HTTPS_PROXY" != "") set PROXY_WARN = "HTTPS_PROXY=$HTTPS_PROXY"
-  endif
-  if ("$PROXY_WARN" != "") then
-    echo "  WARNING: $PROXY_WARN is set in this terminal. Teams Power Automate webhooks may fail with HTTP 403 from the proxy."
-    echo "           If delivery fails, run 'source ~/.cshrc' first, then launch 'csh -f run_skill_dashboard.csh'."
+  ## Bypass corporate proxy for Power Automate / Teams webhooks (set to "" to route through the proxy instead).
+  set TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"
+  if ("$TEAMS_NO_PROXY" != "") then
+    set CUR_NP = ""
+    if ($?no_proxy) set CUR_NP = "$no_proxy"
+    if ("$CUR_NP" == "") then
+      setenv no_proxy "localhost,127.0.0.1,.eda.renesas.com,$TEAMS_NO_PROXY"
+    else if ("$CUR_NP" !~ *environment.api.powerplatform.com*) then
+      setenv no_proxy "${CUR_NP},${TEAMS_NO_PROXY}"
+    endif
+    setenv NO_PROXY "$no_proxy"
   endif
   csh -f tools/teams_agent.csh >>& "$HOME/skill_teams_agent.log" &
   echo "  Teams agent started in the background (log: $HOME/skill_teams_agent.log); it stops with the dashboard."
