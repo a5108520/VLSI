@@ -129,6 +129,8 @@ document.addEventListener('click', async e => {
 const SKC = { RTL: '#2563eb', SYN: '#7c3aed', VER: '#0891b2', AI: '#f59e0b', SCR: '#64748b', COL: '#059669' };
 const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i % 4];
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
+S.homeDept = 'All';
+document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; route(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; route(); } });
 
 function heroTrend(h) {
@@ -149,7 +151,7 @@ function heroTrend(h) {
 }
 
 async function pageHome() {
-  const h = await api('/api/home'), k = h.kpi, v = $('#view');
+  const h = await api('/api/home' + (S.homeDept && S.homeDept !== 'All' ? '?department=' + encodeURIComponent(S.homeDept) : '')), k = h.kpi, v = $('#view');
   const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
   const kp = (l, big, sub, cls, go, q, tip) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
@@ -159,8 +161,10 @@ async function pageHome() {
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
   const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
-  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' : 'Section ' + esc(s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
-  const secs = h.department ? h.sections.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : h.sections;
+  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' + (s.dname ? ' ' + esc(s.dname) : '') : 'Section ' + esc(multiD && s.name ? s.name : s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  const multiD = (h.departments || []).length > 1;
+  const base = multiD ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department })].concat(h.sections.filter(s => s.department === dp.department))) : h.sections;
+  const secs = h.department ? base.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : base;
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
@@ -179,10 +183,11 @@ async function pageHome() {
   const skillRows = h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span><i class="chip" style="background:' + col(s.code) + '">' + esc(String(s.name).charAt(0).toUpperCase()) + '</i>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + s.target + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>' +
     (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('');
   const t0 = h.trend.length ? h.trend[0].year : h.year;
+  const deptBar = (M.departments || []).length > 1 ? '<div class="flt"><label>Department</label> <span class="sg">' + ['All'].concat(M.departments).map(dn => '<button class="' + ((S.homeDept || 'All') === dn ? 'on' : '') + '" data-hdept="' + esc(dn) + '">' + esc(dn) + '</button>').join('') + '</span></div>' : '';
   v.innerHTML =
     '' +
-    '<div class="kpis">' +
-    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections', '', '#sections/section', '', 'Click to open the section table') +
+    deptBar + '<div class="kpis">' +
+    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections' + (k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +
     kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok', '#sections/skill', '', 'Click to see the averages by skill') +
     kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted', '', '#sections/flat', 'selfDone', 'Click to list the ' + k.selfDone + ' engineers who submitted') +
     kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed', '', '#sections/flat', 'reviewDone', 'Click to list the ' + k.reviewDone + ' engineers whose review is done') +
@@ -212,6 +217,7 @@ async function pageSections(tab) {
   const guest = M.me.role === 'Guest';
   const [d, hm, hh] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap'), api('/api/home')]);
   const hs = {}; if (hm) hm.sections.forEach(s => { hs[s.section] = s; });
+  const gm = new Set(d.sections.map(s => s.department)).size > 1;
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
     s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
@@ -229,7 +235,7 @@ const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.s
     $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">' + (guest ? 'Bars show the share of engineers with an approved final level.' : 'Click a section row to expand its engineers on this page, and an engineer to open the detail panel. Bars show the share of engineers with an approved final level.') + '</p>' + tabs('section') +
       (guest ? '' : '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button></div>') +
       '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
-      row(d.total, true) + d.sections.map(s => row(s, false)).join('') + '</tbody></table></div>' +
+      row(d.total, true) + d.sections.map((s, i) => (gm && (i === 0 || d.sections[i - 1].department !== s.department) ? '<tr class="dhead"><td class="l" colspan="' + (9 + hh.skills.length) + '"><b>Department ' + esc(s.department) + '</b></td></tr>' : '') + row(s, false)).join('') + '</tbody></table></div>' +
       '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more.</p>';
     document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-sx="' + s + '"]'); }));
     if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); smoothDraw(draw, null, null, true); }; $('#coAll').onclick = () => { S.exp.clear(); smoothDraw(draw, [...document.querySelectorAll('.tblw tr.sub, .tblw tr.subrow')]); }; }
@@ -366,6 +372,7 @@ async function pageEngineers(mode, focus) {
   const draw = () => {
     const flat = S.emode === 'flat';
     let body = '', shown = 0;
+    const multiD = new Set(d.sections.map(s => s.department)).size > 1; let lastDept = null;
     if (flat) {
       let list = d.sections.flatMap(s => s.engineers).filter(pass);
       const k = S.esort.k || 'avg', dir = S.esort.k ? S.esort.dir : 1;
@@ -373,6 +380,7 @@ async function pageEngineers(mode, focus) {
       body = list.map(e => engRow(e, false)).join('');
     } else {
       d.sections.forEach(s => {
+        if (multiD && s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); body += '<tr class="dhead"><td class="l" colspan="' + (9 + cols.length) + '"><b>Department ' + esc(s.department) + '</b> &middot; ' + ds.length + ' sections &middot; ' + ds.reduce((n, x) => n + x.total, 0) + ' engineers, ' + ds.reduce((n, x) => n + x.approved, 0) + ' approved</td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
         body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.section) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
@@ -501,7 +509,7 @@ async function pageHistory(code) {
 // ---------- shell ----------
 async function route() {
   if (!M) return;
-  const [p, a] = (location.hash.slice(1) || 'home').split('/');
+  const hsh = location.hash.slice(1) || 'home', sl = hsh.indexOf('/'), p = sl < 0 ? hsh : hsh.slice(0, sl), a = sl < 0 ? undefined : hsh.slice(sl + 1);   // keep a "Department/Section" label in one piece
   document.querySelectorAll('#nav a').forEach(el => el.classList.toggle('on', el.dataset.p === (p === 'engineer' || p === 'history' || p === 'form' || p === 'heatmap' ? 'sections' : p)));
   $('#banner').hidden = true;
   $('#banner').removeAttribute('style');

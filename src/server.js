@@ -180,8 +180,10 @@ function approvedTrend(rows, year) {
   const total = rows.length;
   return { spark, ptsYoY, prevYear, ptsWeek: total ? Math.round((cnt(endT) - cnt(endT - 7 * DAY)) / total * 1000) / 10 : null };
 }
-function home(year, me) {
-  const rows = loadRows(year, me);
+function home(year, me, q) {
+  const dsel = q && q.get('department') && q.get('department') !== 'All' ? q.get('department') : null;   // the home page for ONE department
+  const dsc = dsel && dsel !== 'Default' ? 'Dept:' + dsel : 'Department';
+  const rows = loadRows(year, me).filter(r => !dsel || (r.department || 'Default') === dsel);
   const F = finalsOf(year), P = finalsOf(year - 1);
   const ids = new Set(rows.map(r => r.id));
   const approved = rows.filter(r => r.approved);
@@ -192,12 +194,12 @@ function home(year, me) {
   const trend = years.map(y => {
     const f = finalsOf(y);
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
-    return { year: y, avg: r1(mean(a)), n: a.length, target: targetOf(y, 'Department', 'AVG') };
+    return { year: y, avg: r1(mean(a)), n: a.length, target: targetOf(y, dsc, 'AVG') };
   });
   const SBh = subsBySkill(year);
   const skills = skillsOf(year).map(k => {
     const v = approved.map(r => r.finals[k.code]).filter(x => x != null);
-    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, 'Department', k.code),
+    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, dsc, k.code),
       subs: (SBh[k.code] || []).map(b => { const v2 = approved.map(r => r.subFinals[b.id]).filter(x => x != null); return { id: b.id, name: b.name, avg: r1(mean(v2)), n: v2.length }; }) };
   });
   const multi = multiDept(rows);
@@ -208,7 +210,7 @@ function home(year, me) {
       skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
-  const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: targetOf(year, 'Department', 'AVG'),
+  const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: targetOf(year, dsc, 'AVG'),
     skills: Object.fromEntries(skillsOf(year).map(k => [k.code, r1(mean(approved.map(r => r.finals[k.code]).filter(x => x != null)))])),
     levels: [1, 2, 3, 4, 5].map(l => approved.filter(r => Math.round(r.avg) === l).length) };
   const depts = [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => {
@@ -222,7 +224,7 @@ function home(year, me) {
     year,
     kpi: {
       engineers: rows.length, sections: sections.length, departments: depts.length,
-      avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, 'Department', 'AVG'),
+      avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, dsc, 'AVG'),
       selfDone: rows.filter(r => r.status !== 'Draft').length,
       reviewDone: rows.filter(r => STATUSES.indexOf(r.status) >= 2).length,
       approved: approved.length,
@@ -470,7 +472,7 @@ function api(url, res, method = 'GET', body = null) {
     }
   }
   if (p === '/api/meta') out = meta(me, year);
-  else if (p === '/api/home') out = home(year, me);
+  else if (p === '/api/home') out = home(year, me, q);
   else if (p === '/api/sections') out = sectionTable(year, me);
   else if (p === '/api/skills') out = skillTable(year, me, q);
   else if (p === '/api/engineers') out = engineers(year, me, q);

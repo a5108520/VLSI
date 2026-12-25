@@ -372,6 +372,7 @@ em.ldv.ce:hover { border-bottom:1px dotted #2563eb; }
 
 /* ---- department row ---- */
 .srow.dept { border-top:2px solid #cbd5e1; margin-top:6px; padding-top:8px; font-weight:800; }
+ tr.dhead td { background:#e8eefc; color:#16256b; border-top:3px solid #16256b; font-size:.9rem; padding:8px 10px; }
 
 /* ---- clickable cues ---- */
 [data-go] { cursor:pointer; }
