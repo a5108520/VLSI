@@ -10,7 +10,7 @@ const net = require('node:net');
 const root = path.join(__dirname, '..');
 const [maj, min] = process.versions.node.split('.').map(Number);
 const flags = maj === 22 && min < 13 ? ['--experimental-sqlite'] : [];   // node:sqlite is unflagged from 22.13
-const suites = ['guest', 'workflow', 'admin', 'notify', 'empty', 'mail'];
+const suites = ['guest', 'workflow', 'admin', 'notify', 'empty', 'mail', 'dept'];
 
 const freePort = () => new Promise((res, rej) => {
   const s = net.createServer(); s.on('error', rej);
