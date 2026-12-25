@@ -1,4 +1,4 @@
-#!/bin/csh
+#!/bin/csh -f
 ### Skill Dashboard server (same idea as run_dashboard_server.csh of Redmine-HTML) ###
 ### Run this on the Linux host, then open the URL it prints from the browser on your PC.
 ### Sign-in is by email only (NOT authentication): use on a trusted intranet only until SSO is connected.
