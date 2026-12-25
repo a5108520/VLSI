@@ -80,8 +80,15 @@ set EXIT = 0
 set LAST = ""
 onintr done
 
+set PX = "direct"
+if ($?https_proxy) then
+  if ("$https_proxy" != "") set PX = "proxy=$https_proxy"
+endif
+if ("$PX" == "direct" && $?HTTPS_PROXY) then
+  if ("$HTTPS_PROXY" != "") set PX = "proxy=$HTTPS_PROXY"
+endif
 set NOW = `date '+%Y-%m-%d %H:%M:%S'`
-echo "$NOW teams agent started: $URL   (Ctrl+C to stop)"
+echo "$NOW teams agent started: $URL ($PX)   (Ctrl+C to stop)"
 if ($DRY) echo "$NOW -dry: nothing will be posted"
 
 while (1)
