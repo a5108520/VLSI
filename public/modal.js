@@ -6,7 +6,7 @@ function mDialog(o) {
     const ov = document.createElement('div'); ov.className = 'mov';
     const fh = f => {
       const id = 'mf_' + f.id;
-      if (f.type === 'select') return '<select id="' + id + '">' + (f.options || []).map(x => '<option value="' + esc(x.v) + '">' + esc(x.l) + '</option>').join('') + '</select>';
+      if (f.type === 'select') return '<select id="' + id + '">' + (f.options || []).map(x => '<option value="' + esc(x.v) + '"' + (f.value != null && String(f.value) === String(x.v) ? ' selected' : '') + '>' + esc(x.l) + '</option>').join('') + '</select>';
       if (f.type === 'textarea') return '<textarea id="' + id + '" rows="3" maxlength="1000" placeholder="' + esc(f.placeholder || '') + '">' + esc(f.value || '') + '</textarea>';
       return '<input id="' + id + '" type="' + (f.type || 'text') + '" value="' + esc(f.value || '') + '" placeholder="' + esc(f.placeholder || '') + '" autocomplete="off">';
     };

@@ -319,6 +319,54 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('roles of 2025 restored', r.s === 200, r);
 
   {
+    // ---- bulk change of people and targets: preview first, all or nothing
+    const BC = b => A('POST', '/api/admin/people/bulk-change', b);
+    r = await A('POST', '/api/admin/people/add', { email: 'bc1.test@example.com', name: 'BC One', roles: ['Reviewer'], section: 'Y', department: 'BC' });
+    const bc1 = r.j && r.j.code;
+    r = await A('POST', '/api/admin/people/add', { email: 'bc2.test@example.com', name: 'BC Two', roles: ['Reviewer'], section: 'Y', department: 'BC' });
+    const bc2 = r.j && r.j.code;
+    r = await call('POST', '/api/admin/people/bulk-change', HEAD, { filter: { department: 'BC' }, field: 'department', to: 'BD' });
+    check('dept head cannot bulk change -> 403', r.s === 403, r);
+    r = await BC({ filter: { department: 'BC' }, field: 'nonsense', to: 'x' });
+    check('bulk change: unknown field -> 400', r.s === 400, r);
+    r = await BC({ filter: { department: 'BC' }, field: 'department', to: '' });
+    check('bulk change: missing new value -> 400', r.s === 400, r);
+    r = await BC({ filter: { department: 'BC' }, field: 'department', to: 'BD' });
+    check('preview: 2 people would change, nothing applied', r.s === 200 && r.j.applied === false && r.j.matched === 2 && r.j.changed === 2 && r.j.errors === 0, r.j);
+    pm = await pp(bc1);
+    check('the preview changed nothing', !!pm && pm.department === 'BC', pm);
+    r = await BC({ filter: { department: 'BC' }, field: 'department', to: 'BD', apply: true });
+    check('apply without a reason -> 400', r.s === 400, r);
+    r = await BC({ filter: { department: 'BC' }, field: 'department', from: 'BC', to: 'BD', apply: true, reason: 'bulk test' });
+    check('apply: both people move to BD', r.s === 200 && r.j.applied === true && r.j.changed === 2, r.j);
+    pm = await pp(bc2);
+    check('person 2 is in BD', !!pm && pm.department === 'BD', pm);
+    r = await BC({ filter: { department: 'BD' }, field: 'roles_add', to: 'Approver', apply: true, reason: 'x' });
+    check('two Approvers for one section are refused as a whole', r.s === 200 && r.j.applied === false && r.j.errors === 1, r.j);
+    pm = await pp(bc1);
+    check('all or nothing: person 1 did not get the role', !!pm && !pm.roles.includes('Approver'), pm);
+    r = await BC({ filter: { department: 'BD' }, field: 'exp_add', to: '1', apply: true, reason: 'x' });
+    check('people without experience are skipped', r.s === 200 && r.j.changed === 0, r.j);
+    r = await BC({ filter: { department: 'BD' }, field: 'active', to: 'off', apply: true, reason: 'bulk test' });
+    check('deactivate both people in one go', r.s === 200 && r.j.applied === true && r.j.changed === 2, r.j);
+    r = await A('GET', '/api/admin/people');
+    check('both are in the inactive list', r.j.inactive.some(x => x.code === bc1) && r.j.inactive.some(x => x.code === bc2), r.j.inactive.length);
+    r = await A('GET', '/api/audit');
+    check('the bulk change is audited', r.s === 200 && r.j.entries.some(e => e.action === 'Bulk change of people'), r.j.entries.slice(0, 5).map(e => e.action));
+    const T0 = (await A('GET', '/api/admin/targets')).j, secs = T0.scopes.filter(s => s !== 'Department' && !s.startsWith('Dept:'));
+    r = await A('POST', '/api/admin/targets/bulk', { code: 'AVG', scope: 'sections', value: 4.1 });
+    check('targets preview: every section row would be set, nothing applied', r.s === 200 && r.j.applied === false && r.j.cells === secs.length && r.j.changed >= 1, r.j);
+    r = await A('POST', '/api/admin/targets/bulk', { code: 'AVG', scope: 'sections', value: 9 });
+    check('targets: a value above 5 -> 400', r.s === 400, r);
+    r = await A('POST', '/api/admin/targets/bulk', { code: 'AVG', scope: 'sections', value: 4.1, apply: true });
+    check('targets apply -> 200', r.s === 200 && r.j.applied === true, r);
+    const T1 = (await A('GET', '/api/admin/targets')).j;
+    check('every section AVG target is 4.1, the Department row is untouched', secs.every(s => T1.cells[s].AVG === 4.1) && T1.cells.Department.AVG === T0.cells.Department.AVG, T1.cells);
+    r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: secs.map(s => ({ scope: s, code: 'AVG', value: T0.cells[s].AVG ?? '' })) });
+    check('section targets restored', r.s === 200, r);
+  }
+
+  {
   // ---- apply level scale / skill names / targets to past years
   const sc0 = (await A('GET', '/api/admin/scale')).j.levels, lv3 = sc0.find(l => l.level === 3);
   const sc1 = sc0.map(l => ({ ...l, name: l.level === 3 ? 'Mid Test' : l.name }));

@@ -14,6 +14,33 @@ const scopeDept = s => (s === 'Department' ? null : s.startsWith('Dept:') ? s.sl
 const scopeRowLabel = s => (s === 'Department' ? 'Everybody <small>(default for every row below)</small>' : s.startsWith('Dept:') ? 'Whole department' : 'Section ' + esc(s.indexOf('/') > 0 ? s.slice(s.indexOf('/') + 1) : s));
 const scopeSort = list => list.slice().sort((a, b) => { const da = scopeDept(a) || '', db = scopeDept(b) || ''; if (da !== db) return da < db ? -1 : 1; const ra = a.startsWith('Dept:') || a === 'Department' ? 0 : 1, rb = b.startsWith('Dept:') || b === 'Department' ? 0 : 1; return ra - rb || (a < b ? -1 : a > b ? 1 : 0); });
 const scopeHead = (list, i, n) => { const g = scopeDept(list[i]); if (i && scopeDept(list[i - 1]) === g) return ''; return '<tr class="dhead"><td class="l" colspan="' + n + '"><b>' + (g == null ? 'All departments' : 'Department ' + esc(g)) + '</b></td></tr>'; };
+const parseYears = s => { s = String(s || '').trim().toLowerCase(); if (!s || s === 'none') return 'none'; if (s === 'all') return 'all'; return s.split(/[ ,;]+/).filter(Boolean).map(Number); };
+// Bulk change of people: who (filters) + one field + from/to + past years. Preview first (nothing saved), then one reason and apply (all or nothing).
+async function bulkChangeDialog(c) {
+  const opts = (arr, first) => (first ? [{ v: '', l: first }] : []).concat(arr.map(x => ({ v: x, l: x })));
+  const FIELDS = [['department', 'Department: set (or replace From with To)'], ['section', 'Section: set (or replace From with To)'], ['roles_add', 'Roles: add the role in To'], ['roles_remove', 'Roles: remove the role in To'], ['reviewer', 'Reviewer: set To (or replace From with To), email'], ['approver', 'Approver: set To (or replace From with To), email'], ['backup', 'Backup approver: set To (or replace From with To), email'], ['exp_add', 'Experience: add the years in To (for example 1)'], ['active', 'Active: To = off (deactivate) or on (reactivate)']];
+  const v = await mDialog({ title: 'Bulk change of people', text: 'Choose who, what and the new value. You see a preview first and nothing is saved until you confirm. To rename a department together with its targets use "Rename a department" on the Past years tab.', ok: 'Preview', fields: [
+    { id: 'fd', label: 'Who: department', type: 'select', options: opts(c.departments, 'Any') },
+    { id: 'fs', label: 'Who: section (blank = any)' },
+    { id: 'fr', label: 'Who: role', type: 'select', options: opts(c.roles, 'Any') },
+    { id: 'field', label: 'What to change', type: 'select', options: FIELDS.map(x => ({ v: x[0], l: x[1] })), value: c.preset || 'department' },
+    { id: 'from', label: 'From (blank = everybody selected)' },
+    { id: 'to', label: 'To (new value)' },
+    { id: 'yrs', label: 'Also apply to past years: all, none, or a list like 2024,2025', value: 'none' }] });
+  if (!v) return;
+  const body = { filter: { department: v.fd, section: v.fs, role: v.fr }, field: v.field, from: v.from, to: v.to, years: parseYears(v.yrs), apply: false };
+  let pv;
+  try { pv = await post('/api/admin/people/bulk-change', body); } catch (e) { return note(e.message, false); }
+  const lines = pv.people.slice(0, 12).map(p => p.code + ': ' + (p.error ? 'ERROR ' + p.error : p.change + (p.pastRows ? ' (+' + p.pastRows + ' past rows)' : ''))).join('\n') + (pv.people.length > 12 ? '\n... ' + (pv.people.length - 12) + ' more' : '');
+  const sum = pv.changed + ' of ' + pv.matched + ' people change' + (pv.pastRows ? ', ' + pv.pastRows + ' past-year rows' : '') + (pv.errors ? ', ' + pv.errors + ' with errors' : '') + '.';
+  if (pv.errors) { await mConfirm('Cannot apply', sum + '\nNothing was changed.\n' + lines, 'OK'); return; }
+  if (!pv.changed) { note('Nothing to change (' + pv.matched + ' people matched)', true); return; }
+  let done = null;
+  const rv = await mDialog({ title: 'Apply the bulk change?', text: sum + '\n' + lines, ok: 'Apply', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }],
+    submit: async x => { done = await post('/api/admin/people/bulk-change', Object.assign({}, body, { apply: true, reason: x.r })); if (!done.applied) throw new Error('Not applied'); } });
+  if (!rv) return;
+  if (c.done) await c.done('Bulk change: ' + done.changed + ' people changed');
+}
 // returns {} when no past year is chosen, {applyYears, reason} when one is, null when the reason dialog is cancelled
 async function pastReason() {
   const y = pastPick();
@@ -178,7 +205,7 @@ async function adPeople() {
     const rows = d.people.filter(p => (sec === 'All' || p.section === sec) && (dep === 'All' || (p.department || 'Default') === dep)).sort((a, b) => String(a.department || 'Default').localeCompare(String(b.department || 'Default')) || String(a.section).localeCompare(String(b.section)) || String(a.code).localeCompare(String(b.code)));
     const depHead = ri => { const g = rows[ri].department || 'Default'; if (ri && (rows[ri - 1].department || 'Default') === g) return ''; return '<tr class="dhead"><td class="l" colspan="11"><b>Department ' + esc(g) + '</b> &middot; ' + rows.filter(x => (x.department || 'Default') === g).length + ' people</td></tr>'; };
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
-      addPanel() + '<div class="flt"><label>Department <select id="fDepA"><option>All</option>' + deps.map(x => '<option' + (x === dep ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> ' + pastSel() + ' <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
+      addPanel() + '<div class="flt"><label>Department <select id="fDepA"><option>All</option>' + deps.map(x => '<option' + (x === dep ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> ' + pastSel() + ' <button class="btn" id="bBulk" title="Change one field for many people at once, with a preview">Bulk change...</button> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Dept</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
       rows.map((p, ri) => depHead(ri) + (p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
@@ -188,6 +215,7 @@ async function adPeople() {
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
         '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>')).join('') + '</tbody></table></div>';
     const pyears = pastPick;
+    $('#bBulk').onclick = () => bulkChangeDialog({ departments: deps, roles: d.allRoles, done: refresh });
     $('#bSaveAll').onclick = async () => {
       const items = [], names = [];
       for (const p of rows) {
@@ -278,7 +306,7 @@ async function adMail() {
 async function adTargets() {
   const d = await api('/api/admin/targets'), ro = d.state == null;
   $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. A blank cell inherits from the row above it: a section from its department, a department from the "All departments" row. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
-    '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
+    '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bTBulk" title="Set one target on many rows at once, with a preview">Bulk change...</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
     scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l">' + scopeRowLabel(s) + '</td>' + d.codes.map(c => {
       const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
@@ -288,6 +316,22 @@ async function adTargets() {
     if (!cells.length) return note('No changes', true);
     const pa = await pastReason(); if (pa === null) return;
     try { const r = await post('/api/admin/targets/save', Object.assign({ year: d.year, cells }, pa)); await adTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
+  };
+  $('#bTBulk').onclick = async () => {
+    const depts = [...new Set(d.scopes.filter(s => s !== 'Department').map(scopeDept))].sort();
+    const v = await mDialog({ title: 'Bulk change of targets ' + d.year, text: 'Sets one target on many rows. You see a preview first.', ok: 'Preview', fields: [
+      { id: 'code', label: 'Skill', type: 'select', options: [{ v: '*', l: 'All skills and AVG' }].concat(d.codes.map(c => ({ v: c, l: c }))) },
+      { id: 'scope', label: 'Rows', type: 'select', options: [{ v: 'all', l: 'All rows' }, { v: 'departments', l: 'Department rows only' }, { v: 'sections', l: 'Section rows only' }].concat(depts.map(x => ({ v: 'dept:' + x, l: 'Department ' + x + ' and its sections' }))) },
+      { id: 'value', label: 'Target 1-5 (blank = inherit; the All departments row cannot be blank)', type: 'number' },
+      { id: 'yrs', label: 'Also apply to past years: all, none, or a list like 2024,2025', value: 'none' }] });
+    if (!v) return;
+    const body = { year: d.year, code: v.code, scope: v.scope, value: v.value, years: parseYears(v.yrs), apply: false };
+    let pv; try { pv = await post('/api/admin/targets/bulk', body); } catch (e) { return note(e.message, false); }
+    if (!pv.changed) return note('Nothing to change (' + pv.cells + ' cells already have that value)', true);
+    const rv = await mDialog({ title: 'Apply the bulk change?', text: pv.changed + ' of ' + pv.cells + ' target cells change in ' + d.year + (pv.years.length ? ' and in ' + pv.years.join(', ') : '') + '.', ok: 'Apply', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }],
+      submit: x => post('/api/admin/targets/bulk', Object.assign({}, body, { apply: true, reason: x.r })) });
+    if (!rv) return;
+    await adTargets(); note('Bulk change applied', true);
   };
   $('#bCopy').onclick = async () => {
     if (!(await mConfirm('Copy targets', 'Replace every target of ' + d.year + ' with the targets of ' + (d.year - 1) + '?', 'Replace'))) return;

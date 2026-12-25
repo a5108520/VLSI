@@ -829,6 +829,84 @@ function peopleAdd(me, body) {
       return { ok: true, changed: changed.length };
     });
   }
+  // Admin: change ONE field for many people at once (department, section, roles, reviewer/approver/backup, experience, active), for the current data and chosen past years.
+  // Runs peopleSave / peopleActive for every person in one transaction. apply:false = preview (rolled back); any error = nothing is saved.
+  function peopleBulkChange(me, body) {
+    needAdmin(me);
+    const f = body.filter || {}, field = String(body.field || '');
+    if (!['department', 'section', 'roles_add', 'roles_remove', 'reviewer', 'approver', 'backup', 'active', 'exp_add'].includes(field)) throw err(400, 'unknown field');
+    const apply = body.apply === true, reason = String(body.reason || '').trim();
+    if (apply && !reason) throw err(400, 'a reason is required');
+    const from = String(body.from == null ? '' : body.from).trim(), to = String(body.to == null ? '' : body.to).trim();
+    if (['department', 'section', 'roles_add', 'roles_remove', 'exp_add', 'active'].includes(field) && !to) throw err(400, 'the new value is required');
+    if (field === 'department' && to.length > 40) throw err(400, 'department: max 40 characters');
+    if ((field === 'roles_add' || field === 'roles_remove') && !ALL_ROLES.includes(to)) throw err(400, 'unknown role ' + to);
+    if (field === 'active' && !['on', 'off'].includes(to)) throw err(400, 'to must be on or off');
+    const delta = field === 'exp_add' ? Number(to) : 0;
+    if (field === 'exp_add' && (!Number.isInteger(delta) || delta === 0)) throw err(400, 'years to add must be a whole number, not 0');
+    const pyrs = pastYearsOf(body.years);
+    const want = field === 'active' ? (to === 'on' ? 0 : 1) : (f.status === 'inactive' ? 0 : 1);
+    let rows = all('SELECT * FROM employee WHERE active=? ORDER BY department, section, code', want);
+    if (f.department && f.department !== 'All') rows = rows.filter(e => (e.department || 'Default') === f.department);
+    if (f.section) rows = rows.filter(e => String(e.section).toUpperCase() === String(f.section).trim().toUpperCase());
+    if (f.role) rows = rows.filter(e => rolesOf(e).includes(f.role));
+    if (Array.isArray(f.codes) && f.codes.length) rows = rows.filter(e => f.codes.includes(e.code));
+    const emOf = id => (id == null ? '' : ((one('SELECT email FROM employee WHERE id=?', id) || {}).email || ''));
+    const out = [], stop = {};
+    try {
+      tx(() => {
+        for (const e of rows) {
+          const cur = rolesOf(e), curDep = e.department || 'Default';
+          let patch = null, label = '';
+          if (field === 'department') { if ((from && curDep !== from) || curDep === to) continue; patch = { department: to }; label = 'department ' + curDep + ' -> ' + to; }
+          else if (field === 'section') { const sec = to.toUpperCase(); if (e.section === 'All' || (from && String(e.section).toUpperCase() !== from.toUpperCase()) || String(e.section).toUpperCase() === sec) continue; patch = { section: sec }; label = 'section ' + e.section + ' -> ' + sec; }
+          else if (field === 'roles_add') { if (cur.includes(to)) continue; patch = { roles: cur.concat(to) }; label = 'roles ' + cur.join('+') + ' -> ' + cur.concat(to).join('+'); }
+          else if (field === 'roles_remove') { if (!cur.includes(to)) continue; const rest = cur.filter(r => r !== to); if (!rest.length) { out.push({ code: e.code, name: e.name, change: 'remove ' + to, error: 'would leave no role' }); continue; } patch = { roles: rest }; label = 'roles ' + cur.join('+') + ' -> ' + rest.join('+'); }
+          else if (field === 'reviewer' || field === 'approver' || field === 'backup') {
+            if (!cur.includes('Engineer')) continue;
+            const key = field === 'reviewer' ? 'reviewer_id' : field === 'approver' ? 'approver_id' : 'backup_approver_id', ce = emOf(e[key]);
+            if ((from && ce.toLowerCase() !== from.toLowerCase()) || ce.toLowerCase() === to.toLowerCase()) continue;
+            patch = { [field + 'Email']: to }; label = field + ' ' + (ce || '-') + ' -> ' + (to || '-');
+          }
+          else if (field === 'exp_add') { if (e.exp_years == null) continue; patch = { expYears: e.exp_years + delta }; label = 'experience ' + e.exp_years + ' -> ' + (e.exp_years + delta); }
+          else if (field === 'active') label = to === 'on' ? 'reactivate' : 'deactivate';
+          try {
+            const r = field === 'active' ? peopleActive(me, { code: e.code, active: to === 'on' })
+              : peopleSave(me, Object.assign({ code: e.code }, patch, { reason: reason || 'preview', force: body.force === true, applyYears: pyrs.length ? pyrs : undefined }));
+            out.push({ code: e.code, name: e.name, change: label, pastRows: (r && r.pastRows) || 0 });
+          } catch (ex) { out.push({ code: e.code, name: e.name, change: label, error: ex.message }); }
+        }
+        const nerr = out.filter(x => x.error).length;
+        const rep = { ok: true, applied: apply && !nerr, matched: rows.length, changed: out.filter(x => !x.error).length, errors: nerr, pastRows: out.reduce((n, x) => n + (x.pastRows || 0), 0), people: out.slice(0, 300) };
+        if (rep.applied) audit(me.email, 'Bulk change of people', field + (from ? ' ' + from : '') + ' -> ' + to, '-', rep.changed + ' people' + (pyrs.length ? ', past years ' + pyrs.join(', ') : '') + ' (' + reason.slice(0, 200) + ')');
+        if (!rep.applied) { stop.rep = rep; throw stop; }
+        stop.rep = rep;
+      });
+    } catch (e) { if (e !== stop) throw e; }
+    return stop.rep;
+  }
+  // Admin: set one target (or all skills) on many rows at once: all rows, department rows, section rows, or one department with its sections. apply:false = preview.
+  function targetsBulk(me, year, body) {
+    needAdmin(me);
+    const y = Number(body.year) || year;
+    if (!one('SELECT 1 x FROM cycle WHERE year=?', y)) throw err(404, 'cycle not found');
+    const g = targetsData(y), code = String(body.code || '');
+    const codes = code === '*' ? g.codes : [code];
+    if (!codes.every(c => g.codes.includes(c))) throw err(400, 'unknown skill ' + code);
+    const val = body.value === '' || body.value == null ? null : Math.round(Number(body.value) * 10) / 10;
+    if (val !== null && !(val >= 1 && val <= 5)) throw err(400, 'target must be between 1 and 5');
+    const sel = String(body.scope || 'all');
+    const isDept = s => s === 'Department' || s.startsWith('Dept:');
+    const dOf = s => (s.startsWith('Dept:') ? s.slice(5) : s.indexOf('/') > 0 ? s.slice(0, s.indexOf('/')) : 'Default');
+    const inSel = s => sel === 'all' || (sel === 'departments' && isDept(s)) || (sel === 'sections' && !isDept(s)) || (sel.startsWith('dept:') && s !== 'Department' && dOf(s) === sel.slice(5));
+    const cells = [];
+    for (const s of g.scopes) if (inSel(s)) for (const c of codes) { if (s === 'Department' && val === null) continue; cells.push({ scope: s, code: c, value: val }); }
+    if (!cells.length) throw err(400, 'nothing selected');
+    const pyrs = pastYearsOf(body.years);
+    if (body.apply !== true) return { ok: true, applied: false, cells: cells.length, changed: cells.filter(c => (g.cells[c.scope][c.code] ?? null) !== val).length, years: pyrs };
+    const r = targetsSave(me, y, { year: y, cells, applyYears: body.years, reason: body.reason });
+    return { ok: true, applied: true, cells: cells.length, changed: r.changed, years: pyrs };
+  }
   // Admin: rename a department for the current people and/or chosen past years (body.years: 'all', one year, a list, or 'none'). Targets of the old name follow.
   function departmentRename(me, body) {
     needAdmin(me);
@@ -991,6 +1069,8 @@ function peopleAdd(me, body) {
       case 'GET /api/admin/past-people': return pastPeopleGet(me, q.get('py'));
       case 'POST /api/admin/past-people/save': return pastPersonSave(me, body);
       case 'POST /api/admin/departments/rename': return departmentRename(me, body);
+      case 'POST /api/admin/people/bulk-change': return peopleBulkChange(me, body);
+      case 'POST /api/admin/targets/bulk': return targetsBulk(me, year, body);
       case 'POST /api/admin/direct-edit-bulk': return directEditBulk(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
