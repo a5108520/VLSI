@@ -70,6 +70,9 @@ function create(db, { HttpError, snapshot, mail }) {
   function skillsSave(me, body) {
     needAdmin(me);
     if (!Array.isArray(body.skills) || !body.skills.length) throw err(400, 'skills list required');
+    const pyrs = pastYearsOf(body.applyYears); let pastTouched = 0;   // names, weights and shares are also written into the skill tree stored by these closed years
+    if (pyrs.length && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change past years');
+    const forPast = fn => pyrs.forEach(py => { pastTouched += Number(fn(py).changes); });
     const oy = openYear();
     if (oy != null && body.confirm !== true) throw err(409, 'confirmation required: cycle ' + oy + ' is running');
     const ny = nextYear(), cur = oy != null ? oy : ny - 1;
@@ -129,8 +132,8 @@ function create(db, { HttpError, snapshot, mail }) {
             changes.push([o.code + ' code', o.code, nc]);
             code = nc;
           }
-          if (o.name !== name) changes.push([code + ' name', o.name, name]);
-          if (Number(o.weight) !== w) changes.push([code + ' weight', o.weight + '%', w + '%']);
+          if (o.name !== name) { changes.push([code + ' name', o.name, name]); forPast(py => run('UPDATE cycle_skill SET name=? WHERE year=? AND skill_id=?', name, py, o.id)); }
+          if (Number(o.weight) !== w) { changes.push([code + ' weight', o.weight + '%', w + '%']); forPast(py => run('UPDATE cycle_skill SET weight=? WHERE year=? AND skill_id=?', w, py, o.id)); }
           const afo = yearOf(k.activeFrom, code); if (afo != null && afo !== o.active_from) { run('UPDATE skill SET active_from=? WHERE id=?', afo, id); changes.push([code + ' active from', o.active_from, afo]); }
           let rf = o.retired_from;
           if (retired && rf == null) { rf = ny; changes.push([code + ' retired', 'active', 'retired from ' + ny]); }
@@ -150,8 +153,8 @@ function create(db, { HttpError, snapshot, mail }) {
           if (so) {
             if (so.skill_id !== id) throw err(400, 'sub-skill ' + so.name + ' belongs to another skill');
             const lab = code + ' / ' + so.name;
-            if (so.name !== sn) changes.push([lab + ' name', so.name, sn]);
-            if (Number(so.share) !== sh) changes.push([lab + ' share', so.share + '%', sh + '%']);
+            if (so.name !== sn) { changes.push([lab + ' name', so.name, sn]); forPast(py => run('UPDATE cycle_subskill SET name=? WHERE year=? AND subskill_id=?', sn, py, so.id)); }
+            if (Number(so.share) !== sh) { changes.push([lab + ' share', so.share + '%', sh + '%']); forPast(py => run('UPDATE cycle_subskill SET share=? WHERE year=? AND subskill_id=?', sh, py, so.id)); }
             if (!!so.retired !== sr) changes.push([lab + (sr ? ' retired' : ' restored'), sr ? 'active' : 'retired', sr ? 'retired' : 'active']);
             const saf = yearOf(s.activeFrom, lab); if (saf != null && saf !== so.active_from) { run('UPDATE subskill SET active_from=? WHERE id=?', saf, so.id); changes.push([lab + ' active from', so.active_from, saf]); }
             run('UPDATE subskill SET name=?, share=?, retired=? WHERE id=?', sn, sh, sr ? 1 : 0, so.id);
@@ -162,6 +165,7 @@ function create(db, { HttpError, snapshot, mail }) {
         });
       });
       changes.forEach(c => audit(me.email, 'Changed skill tree', c[0], c[1], c[2]));
+      if (pyrs.length && pastTouched) audit(me.email, 'Applied to past years', 'Skill tree', '-', pastTouched + ' stored rows in ' + pyrs.join(', ') + ' (' + String(body.reason).slice(0, 200) + ')');
       all("SELECT year FROM cycle WHERE state='Closed'").forEach(c => fillRows(c.year));   // a skill that now exists in a past year gets its (empty) cells there
       return { ok: true, changes: changes.length, nextYear: ny };
     });
@@ -589,6 +593,8 @@ function peopleAdd(me, body) {
     if (only && cy.state === 'Closed') throw err(409, 'this year is closed: ask Admin to change its targets');
     // Admin may set the targets of a closed (past) year too
     const g = targetsData(y);
+    const pyrs = only ? [] : pastYearsOf(body.applyYears).filter(py => py !== y);   // the same cells are also written into these closed years
+    if (pyrs.length && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change past years');
     return tx(() => {
       let n = 0;
       if (body.copyFrom != null) {
@@ -613,6 +619,11 @@ function peopleAdd(me, body) {
         if (v === null) run('DELETE FROM target WHERE year=? AND scope=? AND skill_code=?', y, c.scope, c.code);
         else run('INSERT INTO target(year,scope,skill_code,value) VALUES (?,?,?,?) ON CONFLICT(year,scope,skill_code) DO UPDATE SET value=excluded.value', y, c.scope, c.code, v);
         audit(me.email, 'Changed target', c.scope + ' ' + c.code + ' ' + y, before === undefined ? 'inherit' : before, v === null ? 'inherit' : v);
+        for (const py of pyrs) {
+          if (v === null) run('DELETE FROM target WHERE year=? AND scope=? AND skill_code=?', py, c.scope, c.code);
+          else run('INSERT INTO target(year,scope,skill_code,value) VALUES (?,?,?,?) ON CONFLICT(year,scope,skill_code) DO UPDATE SET value=excluded.value', py, c.scope, c.code, v);
+          audit(me.email, 'Changed target', c.scope + ' ' + c.code + ' ' + py, '-', (v === null ? 'inherit' : v) + ' (' + String(body.reason).slice(0, 200) + ')');
+        }
         n++;
       }
       return { ok: true, changed: n };
@@ -660,6 +671,8 @@ function peopleAdd(me, body) {
   function scaleSave(me, body) {
     needAdmin(me);
     if (!Array.isArray(body.levels) || body.levels.length !== 5) throw err(400, 'all five levels are required');
+    const pyrs = pastYearsOf(body.applyYears);   // the same change is also written into the level names stored by these closed years
+    if (pyrs.length && !String(body.reason || '').trim()) throw err(400, 'a reason is required to change past years');
     const seen = new Set(), old = Object.fromEntries(all('SELECT * FROM level_scale').map(l => [l.level, l]));
     body.levels.forEach(l => {
       const n = Number(l.level);
@@ -676,6 +689,7 @@ function peopleAdd(me, body) {
         const o = old[Number(l.level)], nv = { name: String(l.name).trim(), descriptor: String(l.descriptor).trim(), evidence: String(l.evidence || '').trim(), color: String(l.color).toLowerCase() };
         for (const k of Object.keys(nv)) if ((o[k] || '') !== nv[k]) { audit(me.email, 'Changed level scale', 'Level ' + o.level + ' ' + k, o[k], nv[k]); n++; }
         run('UPDATE level_scale SET name=?, descriptor=?, evidence=?, color=? WHERE level=?', nv.name, nv.descriptor, nv.evidence, nv.color, o.level);
+        for (const k of Object.keys(nv)) if ((o[k] || '') !== nv[k]) for (const py of pyrs) { run('UPDATE cycle_level SET ' + k + '=? WHERE year=? AND level=?', nv[k], py, o.level); audit(me.email, 'Applied to past years', 'Level ' + o.level + ' ' + k + ' ' + py, o[k], nv[k] + ' (' + String(body.reason).slice(0, 200) + ')'); }
       });
       return { ok: true, changed: n };
     });

@@ -301,6 +301,43 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/departments/rename', { from: 'D8', to: 'Default', years: 'all', current: false, reason: 'back' });
   check('rename back to Default on all past years', r.s === 200 && r.j.pastRows === 1, r);
 
+  {
+  // ---- apply level scale / skill names / targets to past years
+  const sc0 = (await A('GET', '/api/admin/scale')).j.levels, lv3 = sc0.find(l => l.level === 3);
+  const sc1 = sc0.map(l => ({ ...l, name: l.level === 3 ? 'Mid Test' : l.name }));
+  const lvName = async y => { const m = await call('GET', '/api/meta', ADM, undefined, y); const l = m.j.scale.find(x => x.level === 3); return l && l.name; };
+  r = await A('POST', '/api/admin/scale/save', { levels: sc1, applyYears: [2025] });
+  check('scale save for past years needs a reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/scale/save', { levels: sc1, applyYears: [2025], reason: 'scale test' });
+  check('scale save applied to 2025 -> 200', r.s === 200 && r.j.changed >= 1, r);
+  check('2025 shows the new level name', (await lvName(2025)) === 'Mid Test', await lvName(2025));
+  check('2024 keeps the old level name', (await lvName(2024)) === lv3.name, await lvName(2024));
+  r = await A('POST', '/api/admin/scale/save', { levels: sc0, applyYears: [2025], reason: 'scale revert' });
+  check('scale reverted, also in 2025', r.s === 200 && (await lvName(2025)) === lv3.name, r);
+  const sk0 = (await A('GET', '/api/admin/skills')).j.skills;
+  const skName = async y => { const h = await call('GET', '/api/home', ADM, undefined, y); const k = h.j.skills.find(x => x.code === sk0[0].code); return k && k.name; };
+  const skNew = JSON.parse(JSON.stringify(sk0)); skNew[0].name = 'Skill Test Name';
+  r = await A('POST', '/api/admin/skills/save', { skills: skNew, confirm: true, applyYears: [2025] });
+  check('skills save for past years needs a reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/skills/save', { skills: skNew, confirm: true, applyYears: [2025], reason: 'skill test' });
+  check('skill rename applied to 2025 -> 200', r.s === 200, r);
+  check('2025 shows the new skill name', (await skName(2025)) === 'Skill Test Name', await skName(2025));
+  check('2024 keeps the old skill name', (await skName(2024)) === sk0[0].name, await skName(2024));
+  r = await A('POST', '/api/admin/skills/save', { skills: sk0, confirm: true, applyYears: [2025], reason: 'skill revert' });
+  check('skill name reverted, also in 2025', r.s === 200 && (await skName(2025)) === sk0[0].name, r);
+  const tg = async y => (await call('GET', '/api/admin/targets', ADM, undefined, y)).j.cells.Department.AVG;
+  const t26 = await tg(2026), t25 = await tg(2025), t24 = await tg(2024);
+  r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: [{ scope: 'Department', code: 'AVG', value: 4.4 }], applyYears: [2025] });
+  check('targets for past years need a reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: [{ scope: 'Department', code: 'AVG', value: 4.4 }], applyYears: [2025], reason: 'target test' });
+  check('target applied to 2025 -> 200', r.s === 200, r);
+  check('2025 has the new target, 2024 and 2026 as expected', (await tg(2025)) === 4.4 && (await tg(2024)) === t24 && (await tg(2026)) === 4.4, [await tg(2025), await tg(2024), await tg(2026)]);
+  r = await A('POST', '/api/admin/targets/save', { year: 2026, cells: [{ scope: 'Department', code: 'AVG', value: t26 }] });
+  check('2026 target restored', r.s === 200 && (await tg(2026)) === t26, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2025, cells: [{ scope: 'Department', code: 'AVG', value: t25 }] });
+  check('2025 target restored', r.s === 200 && (await tg(2025)) === t25, r);
+  }
+
   // ---- section managers and the department head set their own targets (same table as the Admin Targets tab)
   const ENG = 'eng.a01@example.com';
   r = await call('GET', '/api/my-targets', ENG);
