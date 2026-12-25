@@ -420,7 +420,7 @@ function engineerDetail(code, year, me) {
         final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
-  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, manager: e.manager_email, exp: e.exp_years, status: e.status },
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status },
     avg: r1(mean(fin)), skills: rows };
 }
 
@@ -442,7 +442,7 @@ function history(code, year, me) {
     return { id: b.id, name: b.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null }; }); });
   const avgs = years.map(y => r1(engAvg(Object.keys(F[y]).length ? F[y] : null)));
   const na = avgs.filter(x => x != null);
-  return { engineer: { code: e.code, name: e.name, section: e.section }, years, skills: rows, avg: avgs,
+  return { engineer: { code: e.code, name: e.name, section: e.section, department: e.department || 'Default' }, years, skills: rows, avg: avgs,
     avgChange: na.length > 1 ? r1(na[na.length - 1] - na[na.length - 2]) : null };
 }
 

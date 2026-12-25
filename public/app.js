@@ -351,7 +351,7 @@ async function pageEngineers(mode, focus) {
   const cnt = {}; sc.sections.forEach(x => { cnt[x.section] = x; });
   const expAvg = list => { const v = list.map(e => e.exp).filter(x => x != null); return v.length ? '<span data-tip="Average experience (years)">' + (Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10) + '</span>' : '-'; };
   const chips = sec => { const c = sec === '__all' ? sc.total : sec.startsWith('__d:') ? (sc.departments || []).find(z => z.department === sec.slice(4)) : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' draft</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
-  if (focus && d.sections.some(s => s.section === focus)) S.exp.add(focus);
+  { const hit = d.sections.find(s => s.section === focus) || d.sections.find(s => s.department + '/' + s.name === focus) || d.sections.find(s => s.name === focus); if (focus && hit) S.exp.add(hit.section); }
   const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
   const pass = e => (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || e.status === f.status) &&
     (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
@@ -497,12 +497,12 @@ window.addEventListener('hashchange', () => { if (!/^#(engineer|history)\//.test
 window.addEventListener('sd:changed', () => { if (drCode) openDrawer(drCode, null, drView); });
 async function pageEngineer(code) {
   const d = await api('/api/engineer/' + encodeURIComponent(code));
-  await pageHeatmap(d.engineer.section);
+  await pageHeatmap((d.engineer.department ? d.engineer.department + '/' : '') + d.engineer.section);
   await openDrawer(code, d, 'detail');
 }
 async function pageHistory(code) {
   const d = await api('/api/engineer/' + encodeURIComponent(code));
-  await pageHeatmap(d.engineer.section);
+  await pageHeatmap((d.engineer.department ? d.engineer.department + '/' : '') + d.engineer.section);
   await openDrawer(code, d, 'history');
 }
 
