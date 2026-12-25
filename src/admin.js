@@ -4,7 +4,7 @@
 
 const { rolesOf, hasRole, split: splitRoles, sqlHas, ALL: ALL_ROLES } = require('./roles.js');
 
-function create(db, { HttpError, snapshot, mail }) {
+function create(db, { HttpError, snapshot, mail, teams }) {
   const err = (c, m) => new HttpError(c, m);
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
@@ -1031,6 +1031,23 @@ function peopleAdd(me, body) {
     if (!n) throw err(409, 'that address is not deliverable (a placeholder @example.com address in real mode, an opted-out or inactive person)');
     return { ok: true, queued: n };
   }
+  // Teams: personal webhook links. A link is a secret: it is stored, never returned (only "set" / "not set") and never written to the audit log.
+  function teamsGet(me) { needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded'); return teams.adminView(); }
+  function teamsPerson(body) { const e = one('SELECT * FROM employee WHERE code=?', String(body.code || '')); if (!e) throw err(404, 'person not found'); return e; }
+  function teamsHook(me, body) {
+    needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded');
+    const e = teamsPerson(body), url = String(body.url == null ? '' : body.url).trim();
+    if (url && !(url.length <= 2000 && /^https:\/\/[\x21-\x7e]+$/.test(url))) throw err(400, 'the webhook must be an https:// link (no spaces, plain ASCII)');
+    teams.setHook(e.id, url || null);
+    audit(me.email, url ? 'Teams webhook set' : 'Teams webhook removed', e.name, '-', '-');
+    return { ok: true, set: !!url };
+  }
+  function teamsTest(me, body) {
+    needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded');
+    const n = teams.queueTest(teamsPerson(body));
+    if (!n) throw err(409, 'nothing queued: SKILL_TEAMS is not agent, or the person is not deliverable (placeholder @example.com address, opted out)');
+    return { ok: true, queued: n };
+  }
   function mailOptout(me, body) {
     needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
@@ -1080,6 +1097,9 @@ function peopleAdd(me, body) {
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);
       case 'POST /api/admin/mail/optout': return mailOptout(me, body);
+      case 'GET /api/admin/teams': return teamsGet(me);
+      case 'POST /api/admin/teams/hook': return teamsHook(me, body);
+      case 'POST /api/admin/teams/test': return teamsTest(me, body);
       case 'GET /api/my-targets': return myTargetsGet(me, year);
       case 'POST /api/my-targets/save': return targetsSave(me, year, body, myScopesOrThrow(me));
       case 'GET /api/admin/targets': return targetsGet(me, year);

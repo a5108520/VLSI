@@ -23,8 +23,9 @@ const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
 const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'snapshot') });
 const mail = require('./mail.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'mail-dryrun') });
-const admin = require('./admin.js')(db, { HttpError, snapshot, mail });
 const notify = require('./notify.js')(db, { HttpError });
+const teams = require('./teams.js')(db, { build: notify.build });
+const admin = require('./admin.js')(db, { HttpError, snapshot, mail, teams });
 
 // ---------- identity and visibility ----------
 const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', roles: ['Guest'], section: null };
@@ -121,12 +122,13 @@ function loadRows(year, me) {
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
   const F = finalsOf(year), SF = subFinalsOf(year);
+  const GS = new Set(all('SELECT DISTINCT employee_id id FROM sub_assessment WHERE year=? AND goal_level IS NOT NULL', year).map(r => r.id));   // people who really saved goals
   return emps.map(e => {
     const approved = e.status === 'Approved';
     const finals = approved ? (F.get(e.id) || {}) : {};
     const lv = A.get(e.id) || {};
     const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
-    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, dstatus: e.status === 'Draft' ? (cy && cy.goal_due && e.goal_done === 1 ? 'GoalsSet' : 'Draft') : e.status, ...dueInfo(cy, e.status, e.goal_done === 0) };
+    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, dstatus: e.status === 'Draft' ? (cy && cy.goal_due && e.goal_done === 1 && GS.has(e.id) ? 'GoalsSet' : 'Draft') : e.status, ...dueInfo(cy, e.status, e.goal_done === 0) };
   });
 }
 
@@ -420,7 +422,7 @@ function engineerDetail(code, year, me) {
         final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
-  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 1 ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
     avg: r1(mean(fin)), skills: rows };
 }
 
@@ -525,11 +527,41 @@ function mailAgentRoute(req, res, url) {
   }
   send(res, 404, { error: 'not found' });
 }
+// Teams agent (SKILL_TEAMS=agent): same secret token as the mail agent (Authorization: Bearer), NOT the email sign-in.
+function teamsAgentRoute(req, res, url) {
+  const tok = mail.token();
+  if (teams.mode() !== 'agent') return send(res, 409, { error: 'SKILL_TEAMS is not agent' });
+  if (!tok) return send(res, 503, { error: 'no agent token configured (SKILL_MAIL_TOKEN or SKILL_MAIL_TOKEN_FILE)' });
+  const a = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')), b = Buffer.from(tok);
+  if (a.length !== b.length || !require('node:crypto').timingSafeEqual(a, b)) return send(res, 401, { error: 'bad token' });
+  if (req.method === 'GET' && url.pathname === '/api/teams/next') {   // ONE card as JSON, not consumed until reported; 204 when nothing is queued
+    const m = teams.next();
+    if (!m) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+    const hh = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Teams-Id': String(m.id), 'X-Teams-To': m.to_email };
+    if (m.hook) hh['X-Teams-Hook'] = m.hook;   // the personal webhook link set by Admin (secret, only for the token holder)
+    res.writeHead(200, hh);
+    return res.end(m.card);
+  }
+  if (req.method === 'POST' && url.pathname === '/api/teams/result') {
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+    let raw = '', big = false;
+    req.on('data', c => { raw += c; if (raw.length > 200000) { big = true; req.destroy(); } });
+    req.on('end', () => {
+      if (big) return;
+      let body;
+      try { body = raw ? JSON.parse(raw) : {}; } catch (e) { return send(res, 400, { error: 'invalid JSON' }); }
+      try { send(res, 200, teams.result(body.results)); } catch (e) { console.error(e); send(res, 500, { error: String(e.message || e) }); }
+    });
+    return;
+  }
+  send(res, 404, { error: 'not found' });
+}
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { v: dataVersion() });
     if (url.pathname.startsWith('/api/mail/')) return mailAgentRoute(req, res, url);
+    if (url.pathname.startsWith('/api/teams/')) return teamsAgentRoute(req, res, url);
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
       let raw = '', big = false;

@@ -1,0 +1,80 @@
+// Teams agent: SKILL_TEAMS=agent. The server queues cards, never posts; token-protected endpoints hand them to tools/teams_agent.csh.
+const base = process.argv[2]; let pass = 0, fail = 0;
+const TOKEN = 'test-token-123';
+const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { fail++; console.log('FAIL', n, JSON.stringify(x)); } };
+async function nx(tok, p) {   // tok: undefined = the right token, null = no header
+  const h = {}; if (tok !== null) h.Authorization = 'Bearer ' + (tok === undefined ? TOKEN : tok);
+  const r = await fetch(base + (p || '/api/teams/next'), { headers: h });
+  const text = r.status === 200 ? await r.text() : '';
+  return { s: r.status, id: r.headers.get('x-teams-id'), to: r.headers.get('x-teams-to'), hook: r.headers.get('x-teams-hook'), text };
+}
+async function res(items, tok) {
+  const h = { 'Content-Type': 'application/json' }; if (tok !== null) h.Authorization = 'Bearer ' + (tok === undefined ? TOKEN : tok);
+  const r = await fetch(base + '/api/teams/result', { method: 'POST', headers: h, body: JSON.stringify({ results: items }) });
+  let j = null; try { j = await r.json(); } catch (e) {} return { s: r.status, j };
+}
+(async () => {
+  let r = await nx(null);
+  check('next without a token -> 401', r.s === 401, r);
+  r = await nx('wrong-token');
+  check('next with a wrong token -> 401', r.s === 401, r);
+  r = await res([], 'wrong-token');
+  check('result with a wrong token -> 401', r.s === 401, r);
+  r = await nx(undefined, '/api/teams/nothing');
+  check('unknown teams path -> 404', r.s === 404, r);
+
+  const first = await nx();
+  let card = null; try { card = JSON.parse(first.text); } catch (e) { /* not JSON */ }
+  check('next returns one card with id and recipient headers', first.s === 200 && /^\d+$/.test(first.id) && /@/.test(first.to) && !!card, first);
+  check('it is an Adaptive Card message with a digest text', !!card && card.type === 'message' && card.attachments[0].contentType === 'application/vnd.microsoft.card.adaptive' && /Skill Dashboard/.test(first.text) && /open item/.test(first.text), first.text.slice(0, 300));
+  const again = await nx();
+  check('next does not consume it', again.s === 200 && again.id === first.id, again);
+
+  r = await res([{ id: Number(first.id), ok: false, skip: true, error: 'no webhook for this person' }]);
+  check('a person without a webhook is reported as skipped', r.s === 200 && r.j.skipped === 1, r.j);
+  const second = await nx();
+  check('the skipped one is not offered again', second.s === 200 && second.id !== first.id, [first.id, second.id]);
+
+  for (let i = 0; i < 4; i++) r = await res([{ id: Number(second.id), ok: false, error: 'Teams answered HTTP 500' }]);
+  check('failed posts are requeued', r.s === 200 && r.j.requeued === 1, r.j);
+  r = await res([{ id: Number(second.id), ok: false, error: 'Teams answered HTTP 500' }]);
+  check('the fifth failure marks it failed', r.s === 200 && r.j.failed === 1, r.j);
+
+  // webhook links stored by Admin: Admin only, https only, never shown again, handed to the agent in a header
+  const adm = async (m, p, b) => { const x = await fetch(base + p + '?as=admin.1%40example.com&year=2026', { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined }); const tx = await x.text(); let j = null; try { j = JSON.parse(tx); } catch (e) { /* not JSON */ } return { s: x.status, j, tx }; };
+  r = await fetch(base + '/api/admin/teams?as=eng.a01%40example.com&year=2026');
+  check('an engineer cannot open the Teams admin page -> 403', r.status === 403, r.status);
+  const nxt = await nx();
+  check('a card is still queued for the webhook test', nxt.s === 200, nxt);
+  let v = await adm('GET', '/api/admin/teams');
+  const person = v.j && v.j.people && v.j.people.find(p => p.email === nxt.to);
+  check('the Teams admin page lists people and shows no link', v.s === 200 && !!person && person.hasWebhook === false && v.j.mode === 'agent', v.tx.slice(0, 200));
+  let w = await adm('POST', '/api/admin/teams/hook', { code: person.code, url: 'http://insecure.example/hook' });
+  check('a link that is not https -> 400', w.s === 400, w);
+  w = await adm('POST', '/api/admin/teams/hook', { code: person.code, url: 'https://hooks.example.test/flow?sig=SECRET123' });
+  check('an https link is saved', w.s === 200 && w.j.set === true, w);
+  v = await adm('GET', '/api/admin/teams');
+  check('the link is never returned, only set / not set', v.s === 200 && v.j.people.find(p => p.code === person.code).hasWebhook === true && !v.tx.includes('SECRET123'), v.tx.slice(0, 200));
+  const au = await adm('GET', '/api/audit');
+  check('the audit log notes the change but not the link', au.s === 200 && au.tx.includes('Teams webhook set') && !au.tx.includes('SECRET123'), au.tx.slice(0, 200));
+  const withHook = await nx();
+  check('the agent gets the personal link together with the card', withHook.s === 200 && withHook.id === nxt.id && withHook.hook === 'https://hooks.example.test/flow?sig=SECRET123', [withHook.id, nxt.id, withHook.hook]);
+  w = await adm('POST', '/api/admin/teams/hook', { code: person.code, url: '' });
+  check('removing the link works', w.s === 200 && w.j.set === false, w);
+  const noHook = await nx();
+  check('without a link no hook header is sent', noHook.s === 200 && !noHook.hook, noHook);
+  w = await adm('POST', '/api/admin/teams/hook', { code: 'NOPE', url: '' });
+  check('unknown person -> 404', w.s === 404, w);
+  const seen = [], recipients = []; let guard = 0, cur = await nx();
+  while (cur.s === 200 && guard++ < 400) { seen.push(cur.text); recipients.push(cur.to); await res([{ id: Number(cur.id), ok: true }]); cur = await nx(); }
+  check('the queue drains: 204 when nothing is left', cur.s === 204 && seen.length >= 3, [cur.s, seen.length]);
+  check('one digest per person', new Set(recipients).size === recipients.length, recipients);
+  check('cards carry no values or arrows (titles, counts and a link only)', seen.every(t => !/->/.test(t) && !/final_level/.test(t) && !/Reason/.test(t)), seen.find(t => /->|final_level|Reason/.test(t)));
+  r = await res([{ id: Number(first.id), ok: true }, { id: 999999, ok: true }, null]);
+  check('reports for done or unknown ids are ignored', r.s === 200 && r.j.ignored === 3 && r.j.sent === 0, r.j);
+  w = await adm('POST', '/api/admin/teams/test', { code: person.code });
+  check('a test message can be queued for a person', w.s === 200 && w.j.queued === 1, w);
+  const tm = await nx();
+  check('the test message is the next card for that person', tm.s === 200 && tm.to === person.email && /Test message/.test(tm.text), tm);
+  console.log('RESULT pass=' + pass + ' fail=' + fail);
+})().catch(e => console.log('TEST CRASH', e));

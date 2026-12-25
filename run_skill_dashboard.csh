@@ -60,15 +60,20 @@ if ("$FQDN" !~ *.* && "$DOMAIN" != "") set FQDN = "${FQDN}.${DOMAIN}"
 ##            (needs only csh, curl and sendmail; asks for the token once; checks every 60 s; Ctrl+C stops it; see README 3.12).
 ##            Mails stay queued while that script is not running. For no mail at all, use dry-run: swap the two lines below.
 ##            The token below is created on the first start and printed once: paste it when mail_agent.csh asks.
-# setenv SKILL_MAIL dry-run
-setenv SKILL_MAIL agent
+setenv SKILL_MAIL dry-run
+# setenv SKILL_MAIL agent   (no host is allowed to send mail, so mail stays in dry-run; see HANDOFF)
 setenv SKILL_MAIL_TOKEN_FILE $HOME/.skill_mail_token
 if (! -e $SKILL_MAIL_TOKEN_FILE) then
   ( umask 077 ; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $SKILL_MAIL_TOKEN_FILE )
   echo ""
-  echo "Created the mail token in $SKILL_MAIL_TOKEN_FILE . Start tools/mail_agent.csh on the host that can send mail and paste this token when it asks:"
+  echo "Created the mail token in $SKILL_MAIL_TOKEN_FILE . Start tools/teams_agent.csh on the host that can reach Teams and paste this token when it asks:"
   cat $SKILL_MAIL_TOKEN_FILE ; echo ""
 endif
+## Teams notifications: a daily digest per person (working days 08:30, only when something is open) plus a message when a change request is decided or a record approved.
+##   agent  this server only QUEUES the cards. On a host that can reach Teams run:  csh tools/teams_agent.csh   (needs only csh and curl; Ctrl+C stops it)
+##          It posts to the personal webhook of each person, set by Admin in the dashboard (Admin > Teams; fallback: ~/.teams_webhook on that host). People without a link are skipped.
+##   off    no Teams messages
+setenv SKILL_TEAMS agent
 setenv SKILL_MAIL_FROM "bao.phan.uj@renesas.com"
 setenv SKILL_BASE_URL "http://${FQDN}:${PORT}"
 

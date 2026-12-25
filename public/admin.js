@@ -1,6 +1,6 @@
 'use strict';
 // Admin console UI (Admin role only). Uses globals from app.js and workflow.js: $, esc, S, M, api, post, note, loadMeta, exportBar.
-const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['past', 'Past years']];
+const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['teams', 'Teams'], ['past', 'Past years']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
 // Target scope -> text: Department = everybody, Dept:<name> = one department, <dept>/<section> = a section of another department, plain name = a section of the Default department
@@ -53,7 +53,7 @@ async function pageAdmin(tab) {
   tab = tab || 'overview';
   $('#view').oninput = null; $('#view').onchange = null;
   if (!M || !(M.me.roles || [M.me.role]).includes('Admin')) throw new Error('Admin only');
-  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail, past: adPast }[tab];
+  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail, teams: adTeams, past: adPast }[tab];
   if (!fn) { location.hash = '#admin/overview'; return; }
   $('#banner').removeAttribute('style');
   await fn();
@@ -301,6 +301,20 @@ async function adMail() {
   $('#bTest').onclick = async () => { try { const r = await post('/api/admin/mail/test', { to: $('#mTo').value.trim() }); await again('Test mail queued (' + r.queued + ')'); } catch (e) { note(e.message, false); } };
   $('#bOut').onclick = async () => { try { await post('/api/admin/mail/optout', { code: $('#mCode').value.trim(), optOut: true }); await again('Opted out'); } catch (e) { note(e.message, false); } };
   document.querySelectorAll('[data-in]').forEach(b => { b.onclick = async () => { try { await post('/api/admin/mail/optout', { code: b.dataset.in, optOut: false }); await again('Opted in'); } catch (e) { note(e.message, false); } }; });
+}
+
+async function adTeams() {
+  const d = await api('/api/admin/teams');
+  const cnt = Object.keys(d.counts).map(k => esc(k) + ' ' + d.counts[k]).join(', ') || 'no messages yet';
+  const rows = d.people.map(p => '<tr><td class="l">' + esc(p.name) + '</td><td class="l">' + esc(p.email) + '</td><td>' + (p.hasWebhook ? 'set' : '<span class="nv">not set</span>') + '</td><td class="l"><input type="password" autocomplete="off" data-url="' + esc(p.code) + '" placeholder="paste the Teams webhook link" style="width:300px"> <button class="btn" data-save="' + esc(p.code) + '">Save</button>' + (p.hasWebhook ? ' <button class="btn" data-rm="' + esc(p.code) + '">Remove</button> <button class="btn" data-test="' + esc(p.code) + '">Send test</button>' : '') + '</td></tr>').join('');
+  const recent = d.recent.map(m => '<tr><td>' + m.id + '</td><td class="l">' + esc(m.to_email) + '</td><td class="l">' + esc(m.title) + '</td><td>' + esc(m.status) + '</td><td>' + m.attempts + '</td><td class="l">' + esc(m.last_error || '') + '</td><td>' + esc(m.created_at || '') + '</td><td>' + esc(m.sent_at || '') + '</td></tr>').join('');
+  $('#view').innerHTML = '<h2 class="pg">Teams</h2><p class="lead">Mode <b>' + esc(d.mode) + '</b> (set by SKILL_TEAMS: off or agent). The server only queues the messages; <b>tools/teams_agent.csh</b> on a host that can reach Teams posts them. Agent last seen: ' + esc(d.agentSeen || 'never') + '. Messages: ' + cnt + '. A webhook link works like a password: it is stored in the database, never shown again (only set / not set) and handed only to the agent with the token. People without a link get nothing.</p>' + adTabs('teams') +
+    '<div class="tblw"><table><thead><tr><th class="l">Person</th><th class="l">Email</th><th>Webhook</th><th class="l">Set a new link</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<h3>Recent messages (' + d.recent.length + ')</h3><div class="tblw"><table><thead><tr><th>#</th><th class="l">To</th><th class="l">Message</th><th>Status</th><th>Tries</th><th class="l">Last error</th><th>Created</th><th>Sent</th></tr></thead><tbody>' + (recent || '<tr><td colspan="8" class="nv">no messages yet</td></tr>') + '</tbody></table></div>';
+  const again = async msg => { await adTeams(); if (msg) note(msg, true); };
+  document.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => { const v = document.querySelector('[data-url="' + b.dataset.save + '"]').value.trim(); if (!v) { note('Paste the link first', false); return; } try { await post('/api/admin/teams/hook', { code: b.dataset.save, url: v }); await again('Webhook saved'); } catch (e) { note(e.message, false); } }; });
+  document.querySelectorAll('[data-rm]').forEach(b => { b.onclick = async () => { try { await post('/api/admin/teams/hook', { code: b.dataset.rm, url: '' }); await again('Webhook removed'); } catch (e) { note(e.message, false); } }; });
+  document.querySelectorAll('[data-test]').forEach(b => { b.onclick = async () => { try { await post('/api/admin/teams/test', { code: b.dataset.test }); await again('Test message queued'); } catch (e) { note(e.message, false); } }; });
 }
 
 async function adTargets() {

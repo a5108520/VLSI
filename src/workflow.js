@@ -191,7 +191,7 @@ function create(db, { visible }) {
     const lr = one("SELECT ts,actor,after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + year);
     return {
       year, cycleState: cy.state, goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
-      engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus: st.status === 'Draft' ? (cy.goal_due && st.goal_done === 1 ? 'GoalsSet' : 'Draft') : st.status, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
+      engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus: st.status === 'Draft' ? (cy.goal_due && st.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : st.status, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'FinalJudged',
       canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'FinalJudged', canReopenGoals: cy.state === 'Open' && !!cy.goal_due && st.status === 'Draft' && st.goal_done === 1 && (me.id === e.id || hasRole(me, 'Admin')),
       sentBack: lr && lr.after && lr.after.startsWith(st.status + ':') ? { ts: lr.ts, by: lr.actor, comment: lr.after.slice(st.status.length + 2) } : null,

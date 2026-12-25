@@ -107,7 +107,7 @@ function create(db, { HttpError }) {
     if (method === 'POST' && p === '/api/notifications/read') return markRead(me, body && typeof body === 'object' ? body : {});
     return undefined;
   }
-  return { handle };
+  return { handle, build };
 }
 
 module.exports = create;
