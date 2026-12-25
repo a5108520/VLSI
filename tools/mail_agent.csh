@@ -9,8 +9,12 @@
 # Run only ONE copy at a time, otherwise a mail can be sent twice.
 
 set URL = "http://mlsl006.eda.renesas.com:8766"
-if ($?SKILL_URL) set URL = "$SKILL_URL"
-set URL = `echo "$URL" | sed 's:/*$::'`
+if ($?SKILL_URL) then
+  set URL = "$SKILL_URL"
+endif
+if ("$URL" =~ */) then
+  set URL = "$URL:h"
+endif
 set EVERY = 60
 set ONCE = 0
 set DRY = 0
@@ -31,7 +35,9 @@ end
 
 # --- token: read it, or ask for it once and keep it (chmod 600)
 set TF = "$HOME/.skill_mail_token"
-if ($?SKILL_MAIL_TOKEN_FILE) set TF = "$SKILL_MAIL_TOKEN_FILE"
+if ($?SKILL_MAIL_TOKEN_FILE) then
+  set TF = "$SKILL_MAIL_TOKEN_FILE"
+endif
 if (! -e "$TF") then
   echo "There is no token file $TF yet."
   echo "On the dashboard host it was created when the dashboard started; show it there with:  cat ~/.skill_mail_token"
@@ -52,7 +58,9 @@ endif
 
 # --- sendmail
 set SM = ""
-if ($?SKILL_SENDMAIL) set SM = "$SKILL_SENDMAIL"
+if ($?SKILL_SENDMAIL) then
+  set SM = "$SKILL_SENDMAIL"
+endif
 if ("$SM" == "") then
   foreach d ($path /usr/sbin /usr/lib /usr/libexec)
     if (-x "$d/sendmail") then
