@@ -276,7 +276,11 @@ function sectionTable(year, me) {
   };
   const multi = multiDept(rows);
   const secs = [...new Set(rows.map(r => secLabel(r, multi)))].sort();
-  return { year, total: mk('ALL', rows, 'Department'), sections: secs.map(s => { const rs = rows.filter(r => secLabel(r, multi) === s); return mk(s, rs, secScope(rs[0])); }) };
+  const depts = [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => {
+    const drs = rows.filter(r => (r.department || 'Default') === dn);
+    return { ...mk(dn, drs, dn === 'Default' ? 'Department' : 'Dept:' + dn), department: dn, name: null, manager: null };
+  });
+  return { year, total: mk('ALL', rows, 'Department'), departments: depts, sections: secs.map(s => { const rs = rows.filter(r => secLabel(r, multi) === s); return mk(s, rs, secScope(rs[0])); }) };
 }
 
 function skillTable(year, me, q) {

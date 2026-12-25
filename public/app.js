@@ -161,10 +161,10 @@ async function pageHome() {
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
   const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
-  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' + (s.dname ? ' ' + esc(s.dname) : '') : 'Section ' + esc(multiD && s.name ? s.name : s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' + (s.dname ? ' ' + esc(s.dname) : '') : 'Section ' + esc(s.name || s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
   const multiD = (h.departments || []).length > 1;
-  const base = multiD ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department })].concat(h.sections.filter(s => s.department === dp.department))) : h.sections;
-  const secs = h.department ? base.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : base;
+  const base = (h.departments || []).length ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department })].concat(h.sections.filter(s => s.department === dp.department))) : h.sections;
+  const secs = h.department && multiD ? base.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : base;
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
@@ -217,7 +217,7 @@ async function pageSections(tab) {
   const guest = M.me.role === 'Guest';
   const [d, hm, hh] = await Promise.all([api('/api/sections'), guest ? null : api('/api/heatmap'), api('/api/home')]);
   const hs = {}; if (hm) hm.sections.forEach(s => { hs[s.section] = s; });
-  const gm = new Set(d.sections.map(s => s.department)).size > 1;
+  const gm = d.sections.length > 0;
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
     s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.status) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
@@ -235,7 +235,7 @@ const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.s
     $('#view').innerHTML = '<h2 class="pg">Section table - progress by section</h2><p class="lead">' + (guest ? 'Bars show the share of engineers with an approved final level.' : 'Click a section row to expand its engineers on this page, and an engineer to open the detail panel. Bars show the share of engineers with an approved final level.') + '</p>' + tabs('section') +
       (guest ? '' : '<div class="tabs"><button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button></div>') +
       '<div class="tblw"><table><thead><tr><th class="l">Section</th><th>Progress</th><th>Total</th><th>Approved</th><th>In review</th><th>Draft</th><th>Overdue</th><th>Gaps &ge;1</th><th>Avg level / 5</th>' + hh.skills.map(k => '<th>' + esc(k.code) + '</th>').join('') + '</tr></thead><tbody>' +
-      row(d.total, true) + d.sections.map((s, i) => (gm && (i === 0 || d.sections[i - 1].department !== s.department) ? '<tr class="dhead"><td class="l" colspan="' + (9 + hh.skills.length) + '"><b>Department ' + esc(s.department) + '</b></td></tr>' : '') + row(s, false)).join('') + '</tbody></table></div>' +
+      row(d.total, true) + d.sections.map((s, i) => (gm && (i === 0 || d.sections[i - 1].department !== s.department) ? '<tr class="dhead"><td class="l" colspan="' + (9 + hh.skills.length) + '"><b>Department ' + esc(s.department) + '</b>' + (() => { const x = (d.departments || []).find(z => z.department === s.department); return x ? ' &middot; ' + x.total + ' engineers, ' + x.approved + ' approved &middot; avg ' + fmt(x.avg) + ' / ' + x.target : ''; })() + '</td></tr>' : '') + row(s, false)).join('') + '</tbody></table></div>' +
       '<p class="lead" style="margin-top:10px">Each section has one manager. Gaps &ge;1 = engineers with at least one skill gap of 1 level or more.</p>';
     document.querySelectorAll('[data-sx]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.sx, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-sx="' + s + '"]'); }));
     if ($('#exAll')) { $('#exAll').onclick = () => { d.sections.forEach(s => S.exp.add(s.section)); smoothDraw(draw, null, null, true); }; $('#coAll').onclick = () => { S.exp.clear(); smoothDraw(draw, [...document.querySelectorAll('.tblw tr.sub, .tblw tr.subrow')]); }; }
@@ -372,7 +372,7 @@ async function pageEngineers(mode, focus) {
   const draw = () => {
     const flat = S.emode === 'flat';
     let body = '', shown = 0;
-    const multiD = new Set(d.sections.map(s => s.department)).size > 1; let lastDept = null;
+    let lastDept = null; const deptAvg = dn => { const x = (sc.departments || []).find(z => z.department === dn); return x ? ' &middot; avg ' + fmt(x.avg) + ' / ' + x.target + ' &middot; ' + x.overdue + ' overdue &middot; ' + x.gaps + ' gaps' : ''; };
     if (flat) {
       let list = d.sections.flatMap(s => s.engineers).filter(pass);
       const k = S.esort.k || 'avg', dir = S.esort.k ? S.esort.dir : 1;
@@ -380,7 +380,7 @@ async function pageEngineers(mode, focus) {
       body = list.map(e => engRow(e, false)).join('');
     } else {
       d.sections.forEach(s => {
-        if (multiD && s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); body += '<tr class="dhead"><td class="l" colspan="' + (9 + cols.length) + '"><b>Department ' + esc(s.department) + '</b> &middot; ' + ds.length + ' sections &middot; ' + ds.reduce((n, x) => n + x.total, 0) + ' engineers, ' + ds.reduce((n, x) => n + x.approved, 0) + ' approved</td></tr>'; }
+        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); body += '<tr class="dhead"><td class="l" colspan="' + (9 + cols.length) + '"><b>Department ' + esc(s.department) + '</b> &middot; ' + ds.length + ' sections &middot; ' + ds.reduce((n, x) => n + x.total, 0) + ' engineers, ' + ds.reduce((n, x) => n + x.approved, 0) + ' approved' + deptAvg(s.department) + '</td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
         body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.section) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
