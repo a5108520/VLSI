@@ -66,11 +66,12 @@ setenv SKILL_MAIL_TOKEN_FILE $HOME/.skill_mail_token
 if (! -e $SKILL_MAIL_TOKEN_FILE) then
   ( umask 077 ; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $SKILL_MAIL_TOKEN_FILE )
   echo ""
-  echo "Created the mail token in $SKILL_MAIL_TOKEN_FILE . Start tools/teams_agent.csh on the host that can reach Teams and paste this token when it asks:"
+  echo "Created the mail token in $SKILL_MAIL_TOKEN_FILE . The Teams agent below uses it. Only if you run tools/teams_agent.csh on ANOTHER host, paste this token there when it asks:"
   cat $SKILL_MAIL_TOKEN_FILE ; echo ""
 endif
-## Teams notifications: a daily digest per person (working days 08:30, only when something is open) plus a message when a change request is decided or a record approved.
-##   agent  this server only QUEUES the cards. On a host that can reach Teams run:  csh tools/teams_agent.csh   (needs only csh and curl; Ctrl+C stops it)
+## Teams notifications: a message when a change request is decided or levels are approved. The daily digest (working days 08:30, only when something is open) is OFF;
+## to switch it on add the line:  setenv SKILL_TEAMS_DIGEST on      People can be opted out in Admin > Teams.
+##   agent  this server only QUEUES the cards; the Teams agent (tools/teams_agent.csh, csh + curl) posts them. It is started below in the background and stops with the dashboard.
 ##          It posts to the personal webhook of each person, set by Admin in the dashboard (Admin > Teams; fallback: ~/.teams_webhook on that host). People without a link are skipped.
 ##   off    no Teams messages
 setenv SKILL_TEAMS agent
@@ -82,4 +83,34 @@ echo ""
 echo "  Open this link in your browser:   http://${FQDN}:${PORT}/"
 echo ""
 cd `dirname $0`
-exec ./start.sh
+
+## Teams agent: started in the background on THIS host (log: ~/skill_teams_agent.log) and stopped when the dashboard stops (Ctrl+C or kill).
+## Set TEAMS_AGENT to 0 to run it yourself (csh tools/teams_agent.csh) or on another host.
+set TEAMS_AGENT = 1
+set TEAMS_PIDF = "$HOME/.skill_teams_agent.pid"
+if ("$SKILL_TEAMS" == "agent" && $TEAMS_AGENT == 1) then
+  if (-e "$TEAMS_PIDF") then
+    set OLD = `cat "$TEAMS_PIDF"`
+    if ("$OLD" != "") then
+      if (`ps -p $OLD -o args= | grep -c teams_agent.csh` > 0) kill $OLD
+    endif
+    rm -f "$TEAMS_PIDF"
+  endif
+  setenv SKILL_AGENT_PIDFILE "$TEAMS_PIDF"
+  setenv SKILL_AGENT_DELAY 8
+  setenv SKILL_URL "$SKILL_BASE_URL"
+  csh -f tools/teams_agent.csh >>& "$HOME/skill_teams_agent.log" &
+  echo "  Teams agent started in the background (log: $HOME/skill_teams_agent.log); it stops with the dashboard."
+  echo ""
+endif
+
+onintr cleanup
+./start.sh
+
+cleanup:
+if (-e "$TEAMS_PIDF") then
+  set OLD = `cat "$TEAMS_PIDF"`
+  if ("$OLD" != "") kill $OLD
+  rm -f "$TEAMS_PIDF"
+endif
+exit 0

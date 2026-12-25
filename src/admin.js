@@ -1042,6 +1042,13 @@ function peopleAdd(me, body) {
     audit(me.email, url ? 'Teams webhook set' : 'Teams webhook removed', e.name, '-', '-');
     return { ok: true, set: !!url };
   }
+  function teamsOptout(me, body) {
+    needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded');
+    const e = teamsPerson(body), on = body.optOut === true;
+    teams.setOptOut(e.id, on);
+    audit(me.email, on ? 'Teams opt-out' : 'Teams opt-in', e.name, '-', '-');
+    return { ok: true, optOut: on };
+  }
   function teamsTest(me, body) {
     needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded');
     const n = teams.queueTest(teamsPerson(body));
@@ -1100,6 +1107,7 @@ function peopleAdd(me, body) {
       case 'GET /api/admin/teams': return teamsGet(me);
       case 'POST /api/admin/teams/hook': return teamsHook(me, body);
       case 'POST /api/admin/teams/test': return teamsTest(me, body);
+      case 'POST /api/admin/teams/optout': return teamsOptout(me, body);
       case 'GET /api/my-targets': return myTargetsGet(me, year);
       case 'POST /api/my-targets/save': return targetsSave(me, year, body, myScopesOrThrow(me));
       case 'GET /api/admin/targets': return targetsGet(me, year);

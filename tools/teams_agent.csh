@@ -65,6 +65,13 @@ if ($?SKILL_TEAMS_WEBHOOK_FILE) then
 endif
 
 
+if ($?SKILL_AGENT_DELAY) then
+  sleep $SKILL_AGENT_DELAY
+endif
+if ($?SKILL_AGENT_PIDFILE) then
+  echo $$ > "$SKILL_AGENT_PIDFILE"
+endif
+
 set TMP = "/tmp/skill_teams_agent.$$"
 set HDR = "$TMP.hdr"
 set BODY = "$TMP.body"
@@ -158,4 +165,7 @@ end
 
 done:
 rm -f "$HDR" "$BODY" "$PAY"
+if ($?SKILL_AGENT_PIDFILE) then
+  rm -f "$SKILL_AGENT_PIDFILE"
+endif
 exit $EXIT

@@ -21,6 +21,8 @@ function create(db, { build }) {
   const setState = (k, v) => run('INSERT OR REPLACE INTO mail_state(k,v) VALUES (?,?)', k, v);
   const every = () => { const raw = process.env.SKILL_TEAMS_SCAN_EVERY, v = Number(raw); return raw !== undefined && raw !== '' && Number.isFinite(v) ? v : 50; };
   let lastScan = null, lastAgent = null;
+  db.exec('CREATE TABLE IF NOT EXISTS teams_optout (employee_id INTEGER PRIMARY KEY REFERENCES employee(id))');   // people who get no Teams messages (separate from the e-mail opt-out)
+  const digestMode = () => String(process.env.SKILL_TEAMS_DIGEST || 'off').toLowerCase() === 'on';   // the daily digest is OFF unless switched on
 
   function card(heading, lines, href) {
     const body = [{ type: 'TextBlock', text: 'Skill Dashboard', size: 'Medium', weight: 'Bolder', color: 'Accent', wrap: true },
@@ -43,7 +45,7 @@ function create(db, { build }) {
     const e = String(p.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(e)) return false;
     if (/@example\.com$/.test(e) && process.env.SKILL_TEAMS_ALLOW_EXAMPLE !== '1') return false;   // placeholder people
-    if (one('SELECT 1 x FROM mail_optout WHERE employee_id=?', p.id)) return false;
+    if (one('SELECT 1 x FROM teams_optout WHERE employee_id=?', p.id)) return false;
     return true;
   }
   const queue = (key, p, title, cardObj, status) => Number(run('INSERT OR IGNORE INTO teams_outbox(tkey,to_email,title,card,status,created_at) VALUES (?,?,?,?,?,?)',
@@ -64,7 +66,7 @@ function create(db, { build }) {
         const im = immediateCard(it);
         n += queue('imm:' + it.key, p, im.title, im.card, base ? 'skipped' : 'queued');
       }
-      if (digestOn && b.todo.length) n += queue('digest:' + day, p, 'Daily digest (' + b.todo.length + ')', digestCard(p, b.todo), 'queued');
+      if (digestOn && digestMode() && b.todo.length) n += queue('digest:' + day, p, 'Daily digest (' + b.todo.length + ')', digestCard(p, b.todo), 'queued');
     }
     if (base) setState('teams_baseline', stamp());
     return { mode: 'agent', queued: n, baseline: base };
@@ -72,6 +74,7 @@ function create(db, { build }) {
   function next() {
     lastAgent = stamp();
     if (lastScan == null || Date.now() - lastScan > every() * 1000) scan();
+    run("UPDATE teams_outbox SET status='skipped', last_error='opted out' WHERE status='queued' AND to_email IN (SELECT lower(e.email) FROM teams_optout o JOIN employee e ON e.id=o.employee_id)");
     return one("SELECT t.id, t.to_email, t.title, t.card, (SELECT w.url FROM teams_webhook w JOIN employee e ON e.id=w.employee_id WHERE lower(e.email)=t.to_email) hook FROM teams_outbox t WHERE t.status='queued' ORDER BY t.id LIMIT 1") || null;
   }
   function result(items) {
@@ -96,18 +99,21 @@ function create(db, { build }) {
   }
   function adminView() {
     const st = status();
-    return { mode: st.mode, agentSeen: st.agentSeen, counts: st.counts,
-      people: all('SELECT e.code, e.name, e.email, EXISTS(SELECT 1 FROM teams_webhook w WHERE w.employee_id=e.id) has FROM employee e WHERE e.active=1 ORDER BY e.name').map(p => ({ code: p.code, name: p.name, email: p.email, hasWebhook: !!p.has })),
+    return { mode: st.mode, digest: digestMode(), agentSeen: st.agentSeen, counts: st.counts,
+      people: all('SELECT e.code, e.name, e.email, EXISTS(SELECT 1 FROM teams_webhook w WHERE w.employee_id=e.id) has, EXISTS(SELECT 1 FROM teams_optout o WHERE o.employee_id=e.id) oo FROM employee e WHERE e.active=1 ORDER BY e.name').map(p => ({ code: p.code, name: p.name, email: p.email, hasWebhook: !!p.has, optOut: !!p.oo })),
       recent: all('SELECT id, to_email, title, status, attempts, last_error, created_at, sent_at FROM teams_outbox ORDER BY id DESC LIMIT 30') };
   }
   function setHook(id, url) {
     if (url) run('INSERT OR REPLACE INTO teams_webhook(employee_id,url,updated_at) VALUES (?,?,?)', id, url, stamp());
     else run('DELETE FROM teams_webhook WHERE employee_id=?', id);
   }
+  function setOptOut(id, on) {
+    if (on) run('INSERT OR IGNORE INTO teams_optout(employee_id) VALUES (?)', id); else run('DELETE FROM teams_optout WHERE employee_id=?', id);
+  }
   function queueTest(p) {
     if (mode() !== 'agent' || !reachable(p)) return 0;
     return queue('test:' + Date.now() + ':' + Math.random(), p, 'Test message', card('Test message', ['If you can read this, Teams messages from the Skill Dashboard work for you.'], ''), 'queued');
   }
-  return { mode, scan, next, result, status, adminView, setHook, queueTest };
+  return { mode, scan, next, result, status, adminView, setHook, setOptOut, queueTest };
 }
 module.exports = create;

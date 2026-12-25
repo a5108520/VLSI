@@ -72,6 +72,14 @@ async function res(items, tok) {
   check('cards carry no values or arrows (titles, counts and a link only)', seen.every(t => !/->/.test(t) && !/final_level/.test(t) && !/Reason/.test(t)), seen.find(t => /->|final_level|Reason/.test(t)));
   r = await res([{ id: Number(first.id), ok: true }, { id: 999999, ok: true }, null]);
   check('reports for done or unknown ids are ignored', r.s === 200 && r.j.ignored === 3 && r.j.sent === 0, r.j);
+  w = await adm('POST', '/api/admin/teams/optout', { code: person.code, optOut: true });
+  check('opt-out is saved', w.s === 200 && w.j.optOut === true, w);
+  v = await adm('GET', '/api/admin/teams');
+  check('the Teams page shows the opt-out and the digest setting', v.s === 200 && v.j.people.find(p => p.code === person.code).optOut === true && v.j.digest === true, v.tx.slice(0, 200));
+  w = await adm('POST', '/api/admin/teams/test', { code: person.code });
+  check('an opted-out person gets no test message -> 409', w.s === 409, w);
+  w = await adm('POST', '/api/admin/teams/optout', { code: person.code, optOut: false });
+  check('opt back in', w.s === 200 && w.j.optOut === false, w);
   w = await adm('POST', '/api/admin/teams/test', { code: person.code });
   check('a test message can be queued for a person', w.s === 200 && w.j.queued === 1, w);
   const tm = await nx();
