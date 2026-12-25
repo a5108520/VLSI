@@ -47,7 +47,7 @@ function create(db, { HttpError, snapshot, mail }) {
       skills: sk.length, subskills: one('SELECT COUNT(*) c FROM subskill WHERE retired=0').c,
       weightTotal: r2(sk.reduce((a, k) => a + k.weight, 0)),
       engineers: one("SELECT COUNT(*) c FROM employee WHERE role='Engineer' AND active=1").c,
-      sections: one("SELECT COUNT(DISTINCT section) c FROM employee WHERE role='Engineer' AND active=1").c,
+      sections: one("SELECT COUNT(DISTINCT department || '/' || section) c FROM employee WHERE role='Engineer' AND active=1").c,
       missingAssignments: missingAssign().length,
       cycles: all('SELECT year,state FROM cycle ORDER BY year DESC'),
       pendingRequests: one("SELECT COUNT(*) c FROM change_request WHERE decision='Pending'").c,

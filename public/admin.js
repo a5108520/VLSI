@@ -39,9 +39,9 @@ async function adOverview() {
     '<div class="kpis">' +
     c('#admin/skills', 'Skills', d.skills, d.subskills + ' sub-skills, weights ' + d.weightTotal + '%', Math.abs(d.weightTotal - 100) < 0.01 ? 'ok' : 'bad') +
     c('#admin/cycles', 'Cycles', d.openYear == null ? 'none open' : d.openYear + ' open', d.cycles.map(x => x.year + ' ' + x.state.toLowerCase()).join(', '), d.openYear == null ? 'warn' : 'ok') +
-    c('#admin/people', 'People', d.engineers, d.sections + ' sections', d.missingAssignments ? 'bad' : '') +
+    c('#admin/people', 'People', d.engineers, d.departments + ' departments, ' + d.sections + ' sections', d.missingAssignments ? 'bad' : '') +
     c('#admin/people', 'Missing assignments', d.missingAssignments, 'reviewer or approver', d.missingAssignments ? 'bad' : 'ok') +
-    c('#admin/targets', 'Targets', 'per year', 'default 3.5') +
+    c('#admin/past', 'Past years', d.closedYears, 'closed years: edit people, rename a department') +
     c('#requests', 'Pending requests', d.pendingRequests, d.auditEntries + ' audit entries', d.pendingRequests ? 'warn' : '') + '</div>';
 }
 
@@ -149,7 +149,7 @@ async function adCycles() {
 
 async function adPeople() {
   const d = await api('/api/admin/people');
-  let sec = 'All';
+  let sec = 'All', dep = 'All';
   let secs = [...new Set(d.people.map(p => p.section))].sort();
   const opts = (list, cur) => { const l = cur && !list.includes(cur) ? list.concat(cur) : list; return '<option value=""></option>' + l.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join(''); };
   const draw = () => {
@@ -174,17 +174,19 @@ async function adPeople() {
     const depIn = p => '<input type="text" maxlength="40" style="width:96px" data-p="' + esc(p.code) + '" data-f="department" value="' + esc(p.department || 'Default') + '">';
     const emIn = p => '<input type="text" style="width:190px" data-p="' + esc(p.code) + '" data-f="email" value="' + esc(p.email) + '">';
     const cdIn = p => '<input type="text" maxlength="12" style="width:84px" data-p="' + esc(p.code) + '" data-f="ecode" value="' + esc(p.code) + '">';
-    const rows = d.people.filter(p => sec === 'All' || p.section === sec);
+    const deps = [...new Set(d.people.map(p => p.department || 'Default'))].sort();
+    const rows = d.people.filter(p => (sec === 'All' || p.section === sec) && (dep === 'All' || (p.department || 'Default') === dep)).sort((a, b) => String(a.department || 'Default').localeCompare(String(b.department || 'Default')) || String(a.section).localeCompare(String(b.section)) || String(a.code).localeCompare(String(b.code)));
+    const depHead = ri => { const g = rows[ri].department || 'Default'; if (ri && (rows[ri - 1].department || 'Default') === g) return ''; return '<tr class="dhead"><td class="l" colspan="11"><b>Department ' + esc(g) + '</b> &middot; ' + rows.filter(x => (x.department || 'Default') === g).length + ' people</td></tr>'; };
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
-      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> <label title="Ctrl-click to choose several years. The change you save is also written into the people records stored by those closed years (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (d.pastYears || []).map(y => '<option value="' + y + '">' + y + '</option>').join('') + '</select></label> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
+      addPanel() + '<div class="flt"><label>Department <select id="fDepA"><option>All</option>' + deps.map(x => '<option' + (x === dep ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> <label title="Ctrl-click to choose several years. The change you save is also written into the people records stored by those closed years (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (d.pastYears || []).map(y => '<option value="' + y + '">' + y + '</option>').join('') + '</select></label> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Dept</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
-      rows.map(p => p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
+      rows.map((p, ri) => depHead(ri) + (p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
         '<td><input type="number" class="n" min="0" max="60" data-p="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
-        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
+        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>')).join('') + '</tbody></table></div>';
     const pyears = () => { const o = [...document.querySelectorAll('#pyrs input:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
     $('#bSaveAll').onclick = async () => {
       const items = [], names = [];
@@ -212,6 +214,7 @@ async function adPeople() {
         note('Saved ' + r.saved + ' of ' + items.length + ' people' + (r.warning ? '. ' + r.warning : ''), true);
       } catch (e) { note(e.message, false); }
     };
+    $('#fDepA').onchange = ev => { dep = ev.target.value; draw(); };
     $('#fSecA').onchange = ev => { sec = ev.target.value; draw(); };
     $('#bAddU').onclick = () => { S.addOpen = !S.addOpen; draw(); };
     if ($('#bPh')) $('#bPh').onclick = async () => { const cv = await mDialog({ title: 'Deactivate placeholder people', text: 'This deactivates every @example.com person. They are kept for history, not deleted.', ok: 'Deactivate', danger: true, fields: [{ id: 't', label: 'Type DEACTIVATE example.com to confirm', must: 'DEACTIVATE example.com', required: true }] }); if (!cv) return; const t = cv.t; try { const r = await post('/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: t }); await refresh('Deactivated ' + r.deactivated + ' people' + (r.orphans ? '; ' + r.orphans + ' active engineers still point to a deactivated reviewer or approver' : '')); } catch (e) { note(e.message, false); } };
@@ -316,7 +319,7 @@ async function adScale() {
 async function pageMyTargets() {
   const d = await api('/api/my-targets');
   const ro = !d.editable, dep = d.department || {};
-  const rows = d.scopes.map(s => '<tr><td class="l"><b>' + scopeLabel(s) + '</b></td>' + d.codes.map(c => {
+  const rows = scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l"><b>' + scopeRowLabel(s) + '</b></td>' + d.codes.map(c => {
     const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="' + (dep[c] == null ? 'inherit' : dep[c]) + '"') + '></td>'; }).join('') + '</tr>').join('');
   const ref = d.scopes.includes('Department') ? '' : '<tr class="nv"><td class="l">Department (set by the department head)</td>' + d.codes.map(c => '<td>' + (dep[c] == null ? '-' : dep[c]) + '</td>').join('') + '</tr>';
   $('#view').innerHTML = '<h2 class="pg">My targets ' + d.year + '</h2><p class="lead">Target average level for ' + d.scopes.map(x => scopeLabel(x)).join(' and ') + ', per skill (AVG = overall average). A blank section cell inherits the department target. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
