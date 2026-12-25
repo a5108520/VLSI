@@ -269,6 +269,38 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/people/active', { code: B2, active: false });
   check('bulk test person 2 deactivated', r.s === 200, r);
 
+  // ---- apply a change of a person to past years; edit the stored record of one past year; rename a department
+  r = await SV({ code: 'MGRA', name: 'Manager A Renamed', applyYears: [2025], reason: 'past years test' });
+  check('save with applyYears [2025]: 200 and one past row changed', r.s === 200 && r.j.pastRows === 1, r);
+  r = await A('GET', '/api/admin/past-people?py=2025');
+  let pr = r.j && r.j.people && r.j.people.find(p => p.code === 'MGRA');
+  check('2025 stores the new name', !!pr && pr.name === 'Manager A Renamed', pr);
+  r = await A('GET', '/api/admin/past-people?py=2024');
+  pr = r.j && r.j.people && r.j.people.find(p => p.code === 'MGRA');
+  check('2024 keeps the old name', !!pr && pr.name === 'Manager A', pr);
+  r = await SV({ code: 'MGRA', name: 'Manager A', applyYears: [1999], reason: 'x' });
+  check('a year that is not closed -> 400', r.s === 400, r);
+  r = await SV({ code: 'MGRA', name: 'Manager A', applyYears: 'all' });
+  check('applying to past years needs a reason -> 400', r.s === 400, r);
+  r = await SV({ code: 'MGRA', name: 'Manager A', applyYears: 'all', reason: 'revert' });
+  check('revert the name on all past years', r.s === 200 && r.j.pastRows >= 3, r);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2025, code: 'MGRA', department: 'D9', reason: 'past person test' });
+  check('edit the stored department of one person in 2025 -> 200, 1 change', r.s === 200 && r.j.changed === 1, r);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2025, code: 'MGRA', department: 'D8' });
+  check('past edit without a reason -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2026, code: 'MGRA', department: 'D8', reason: 'x' });
+  check('an open year is not edited there -> 409', r.s === 409, r);
+  r = await call('POST', '/api/admin/past-people/save', HEAD, { year: 2025, code: 'MGRA', department: 'D8', reason: 'x' });
+  check('dept head cannot edit past people -> 403', r.s === 403, r);
+  r = await A('POST', '/api/admin/departments/rename', { from: 'D9', to: 'D8', years: [2025], current: false, reason: 'rename test' });
+  check('rename a department in 2025 only -> 200, 1 past row, no current person', r.s === 200 && r.j.pastRows === 1 && r.j.people === 0, r);
+  r = await A('POST', '/api/admin/departments/rename', { from: 'D8', to: 'D8', years: [2025], reason: 'x' });
+  check('rename to the same name -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/departments/rename', { from: 'D8', to: 'D7', years: 'none', current: false, reason: 'x' });
+  check('rename with nothing selected -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/departments/rename', { from: 'D8', to: 'Default', years: 'all', current: false, reason: 'back' });
+  check('rename back to Default on all past years', r.s === 200 && r.j.pastRows === 1, r);
+
   // ---- section managers and the department head set their own targets (same table as the Admin Targets tab)
   const ENG = 'eng.a01@example.com';
   r = await call('GET', '/api/my-targets', ENG);

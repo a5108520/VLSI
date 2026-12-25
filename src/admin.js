@@ -371,7 +371,19 @@ function create(db, { HttpError, snapshot, mail }) {
     const lab = { name: 'name', email: 'email', code: 'code', role: 'role', section: 'section', department: 'department', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
     return tx(() => {
       run('UPDATE employee SET name=?, role=?, extra_roles=?, section=?, department=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=?, email=?, code=? WHERE id=?', next.name, next.role, next.extra_roles, next.section, next.department, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, next.email, next.code, e.id);
-      if (next.email !== e.email) run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);   // engineers point to their manager by email
+      if (next.email !== e.email) run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);
+      // apply the same change to the people rows stored by the chosen past years (name, email, department, section, reviewer, approver, backup; role and experience are specific to a year)
+      let pastRows = 0; const pyrs = pastYearsOf(body.applyYears);
+      if (pyrs.length) {
+        if (!String(body.reason || '').trim()) throw err(400, 'a reason is required to change past years');
+        const pmap = { name: 'name', email: 'email', department: 'department', section: 'section', reviewer_id: 'reviewer_id', approver_id: 'approver_id', backup_approver_id: 'backup_approver_id' };
+        const pcols = Object.keys(pmap).filter(k => changed.includes(k));
+        for (const y of pyrs) {
+          if (pcols.length) pastRows += Number(run('UPDATE cycle_employee SET ' + pcols.map(k => pmap[k] + '=?').join(', ') + ' WHERE year=? AND employee_id=?', ...pcols.map(k => next[k]), y, e.id).changes);
+          if (next.email !== e.email) run('UPDATE cycle_employee SET manager_email=? WHERE year=? AND lower(manager_email)=lower(?)', next.email, y, e.email);
+        }
+        if (pcols.length) audit(me.email, 'Applied to past years', e.name, pcols.join(', '), pyrs.join(', ') + ' (' + String(body.reason).slice(0, 200) + ')');
+      }   // engineers point to their manager by email
       if (rolesChanged) {   // assignments that pointed to this person and no longer fit the new role are removed (the Admin confirmed it)
         let cleared = 0;
         if (!qualApp) cleared += Number(run('UPDATE employee SET approver_id=NULL WHERE approver_id=? AND id<>?', e.id, e.id).changes) + Number(run('UPDATE employee SET backup_approver_id=NULL WHERE backup_approver_id=? AND id<>?', e.id, e.id).changes);
@@ -390,7 +402,7 @@ function create(db, { HttpError, snapshot, mail }) {
         const idc = /_id$/.test(k);
         audit(me.email, 'Changed ' + lab[k], e.name, idc ? em(e[k]) : e[k], (idc ? em(next[k]) : next[k]) + (body.reason && idc ? ' (' + String(body.reason).slice(0, 200) + ')' : ''));
       });
-      return { ok: true, changed: changed.length,
+      return { ok: true, changed: changed.length, pastRows,
         warning: [next.reviewer_id != null && next.reviewer_id === next.approver_id ? 'Reviewer and approver are the same person; the department head will approve' : null].concat(warns).filter(Boolean).join('. ') || null };
     });
   }
@@ -409,7 +421,7 @@ function peopleSaveBulk(me, body) {
     let saved = 0; const warns = [];
     for (const it of items) {
       try {
-        const r = peopleSave(me, { ...it, reason: body.reason, force: body.force === true });
+        const r = peopleSave(me, { ...it, reason: body.reason, force: body.force === true, applyYears: body.applyYears });
         if (r.changed) saved++;
         if (r.warning) warns.push(it.code + ': ' + r.warning);
       } catch (e) { e.message = String(it.code) + ': ' + e.message; throw e; }
@@ -748,6 +760,96 @@ function peopleAdd(me, body) {
       return { ok: true, year: y, code: e.code, name: e.name, wasRole: ex ? ex.role : null };
     });
   }
+  // ---------- Admin: the stored people rows of past years, and renaming a department ----------
+  const deptName = v => { const s = String(v == null ? '' : v).trim(); if (!s || s.length > 40) throw err(400, 'department is required (max 40 characters)'); return s; };
+  const closedYears = () => all("SELECT year FROM cycle WHERE state='Closed' ORDER BY year").map(r => r.year);
+  // years chosen for "apply to past years": 'all', one year, a list, or none ('none', empty). A year that is not closed is refused.
+  const pastYearsOf = v => {
+    const closed = closedYears();
+    if (v === 'all') return closed;
+    if (v == null || v === '' || v === 'none') return [];
+    const list = (Array.isArray(v) ? v : [v]).map(Number);
+    const bad = list.filter(y => !closed.includes(y));
+    if (bad.length) throw err(400, 'not a closed year: ' + bad.join(', '));
+    return [...new Set(list)];
+  };
+  function pastPeopleGet(me, py) {
+    needAdmin(me);
+    const ys = closedYears();
+    const y = ys.includes(Number(py)) ? Number(py) : (ys.length ? ys[ys.length - 1] : null);
+    const people = y == null ? [] : all(`SELECT e.code, c.name, c.email, c.department, c.section, c.role, c.manager_email manager, c.active, r.email rev, a.email app, b.email bak
+      FROM cycle_employee c JOIN employee e ON e.id=c.employee_id LEFT JOIN employee r ON r.id=c.reviewer_id LEFT JOIN employee a ON a.id=c.approver_id LEFT JOIN employee b ON b.id=c.backup_approver_id
+      WHERE c.year=? ORDER BY c.department, c.section, e.code`, y).map(p => ({ code: p.code, name: p.name, email: p.email, department: p.department || 'Default', section: p.section, role: p.role, manager: p.manager, active: !!p.active, reviewer: p.rev, approver: p.app, backup: p.bak }));
+    const departments = [...new Set(all('SELECT department d FROM employee UNION SELECT department d FROM cycle_employee').map(r => r.d))].sort();
+    return { year: y, years: ys, departments, roles: ALL_ROLES, people };
+  }
+  // Admin: edit the record a closed year stores for one person. Reason required, audited.
+  function pastPersonSave(me, body) {
+    needAdmin(me);
+    const y = Number(body.year), c = one('SELECT state FROM cycle WHERE year=?', y);
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state !== 'Closed') throw err(409, 'only a closed (past) year is edited here; open years use Roles & assignments');
+    const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
+    const e = one('SELECT id, name FROM employee WHERE code=?', String(body.code || ''));
+    if (!e) throw err(404, 'person not found');
+    const cur = one('SELECT * FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
+    if (!cur) throw err(404, 'this person is not stored in ' + y + ' (use Add person in Cycles & deadlines)');
+    const next = { name: cur.name, department: cur.department || 'Default', section: cur.section, role: cur.role, manager_email: cur.manager_email, reviewer_id: cur.reviewer_id, approver_id: cur.approver_id, backup_approver_id: cur.backup_approver_id };
+    if (body.name !== undefined) { const nm = String(body.name || '').trim(); if (!nm || nm.length > 60) throw err(400, 'name is required (max 60 characters)'); next.name = nm; }
+    if (body.department !== undefined) next.department = deptName(body.department);
+    if (body.section !== undefined) { const s = String(body.section || '').trim().toUpperCase(); if (!/^[A-Z0-9_-]{1,10}$/.test(s)) throw err(400, 'section is required (letters or digits, max 10)'); if (s !== String(cur.section).toUpperCase()) next.section = s; }
+    if (body.role !== undefined) { if (!ALL_ROLES.includes(body.role)) throw err(400, 'unknown role'); next.role = body.role; }
+    if (body.managerEmail !== undefined) next.manager_email = String(body.managerEmail || '').trim().toLowerCase() || null;
+    const pid = (v, label) => { const s = String(v || '').trim().toLowerCase(); if (!s) return null; const p = one('SELECT id FROM employee WHERE lower(email)=?', s); if (!p) throw err(400, label + ' ' + s + ' not found'); return p.id; };
+    if (body.reviewerEmail !== undefined) next.reviewer_id = pid(body.reviewerEmail, 'reviewer');
+    if (body.approverEmail !== undefined) next.approver_id = pid(body.approverEmail, 'approver');
+    if (body.backupEmail !== undefined) next.backup_approver_id = pid(body.backupEmail, 'backup approver');
+    const lab = { name: 'name', department: 'department', section: 'section', role: 'role', manager_email: 'manager', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver' };
+    const changed = Object.keys(next).filter(k => (next[k] ?? null) !== (cur[k] ?? null) && !(k === 'department' && next[k] === 'Default' && !cur[k]));
+    if (!changed.length) return { ok: true, changed: 0 };
+    const em = id => (id == null ? null : (one('SELECT email FROM employee WHERE id=?', id) || {}).email);
+    return tx(() => {
+      run('UPDATE cycle_employee SET name=?, department=?, section=?, role=?, manager_email=?, reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?', next.name, next.department, next.section, next.role, next.manager_email, next.reviewer_id, next.approver_id, next.backup_approver_id, y, e.id);
+      if (next.role === 'Engineer' && cur.role !== 'Engineer') { run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00'); fillPerson(y, e.id); }
+      for (const k of changed) { const idc = /_id$/.test(k); audit(me.email, 'Direct edit (closed year)', e.name + ' - ' + lab[k] + ' ' + y, idc ? em(cur[k]) : cur[k], (idc ? em(next[k]) : next[k]) + ' (' + reason.slice(0, 200) + ')'); }
+      return { ok: true, changed: changed.length };
+    });
+  }
+  // Admin: rename a department for the current people and/or chosen past years (body.years: 'all', one year, a list, or 'none'). Targets of the old name follow.
+  function departmentRename(me, body) {
+    needAdmin(me);
+    const from = deptName(body.from), to = deptName(body.to);
+    if (from === to) throw err(400, 'the new name is the same as the old one');
+    const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
+    const closed = closedYears();
+    const yrs = pastYearsOf(body.years);
+
+    const cur = body.current !== false;
+    if (!cur && !yrs.length) throw err(400, 'nothing selected: tick the current people or choose a past year');
+    const nCur = one('SELECT COUNT(*) c FROM employee WHERE department=?', from).c, nPast = one('SELECT COUNT(*) c FROM cycle_employee WHERE department=?', from).c;
+    if (!nCur && !nPast) throw err(404, 'nobody is in department ' + from);
+    if (cur) {
+      const ap = all('SELECT section, department FROM employee WHERE active=1 AND (department=? OR department=?) AND ' + sqlHas('Approver'), from, to);
+      const cnt = {}; ap.forEach(r => { cnt[r.section] = (cnt[r.section] || 0) + 1; });
+      const bad = Object.keys(cnt).filter(s => cnt[s] > 1 && ap.some(r => r.section === s && r.department === from));
+      if (bad.length) throw err(409, 'renaming ' + from + ' to ' + to + ' would give section ' + bad.join(', ') + ' two Approvers (one per section)');
+    }
+    const fromSecs = [...new Set(all('SELECT section s FROM employee WHERE department=? UNION SELECT section s FROM cycle_employee WHERE department=?', from, from).map(r => r.s))];
+    return tx(() => {
+      let people = 0, pastRows = 0, targets = 0;
+      if (cur) people = Number(run('UPDATE employee SET department=? WHERE department=?', to, from).changes);
+      for (const y of yrs) pastRows += Number(run('UPDATE cycle_employee SET department=? WHERE department=? AND year=?', to, from, y).changes);
+      const tyrs = [...new Set(yrs.concat(cur ? all("SELECT year FROM cycle WHERE state<>'Closed'").map(r => r.year) : []))];
+      const sco = (dep, s) => (dep === 'Default' ? s : dep + '/' + s);
+      for (const y of tyrs) {
+        const mv = (a, b) => { targets += Number(run('UPDATE OR IGNORE target SET scope=? WHERE year=? AND scope=?', b, y, a).changes); };
+        if (from !== 'Default' && to !== 'Default') mv('Dept:' + from, 'Dept:' + to);
+        fromSecs.forEach(s => mv(sco(from, s), sco(to, s)));
+      }
+      audit(me.email, 'Renamed department', from + ' -> ' + to, '-', people + ' people, ' + pastRows + ' past rows' + (yrs.length ? ' (' + yrs.join(', ') + ')' : '') + ', ' + targets + ' targets (' + reason.slice(0, 200) + ')');
+      return { ok: true, people, pastRows, targets, years: yrs };
+    });
+  }
   function directEdit(me, body) {
     needAdmin(me);
     const y = Number(body.year), c = one('SELECT * FROM cycle WHERE year=?', y);
@@ -872,6 +974,9 @@ function peopleAdd(me, body) {
       case 'POST /api/admin/cycles/syncpast': return cyclesSyncPast(me, body);
       case 'POST /api/admin/cycles/addperson': return cyclesAddPerson(me, body);
       case 'POST /api/admin/direct-edit': return directEdit(me, body);
+      case 'GET /api/admin/past-people': return pastPeopleGet(me, q.get('py'));
+      case 'POST /api/admin/past-people/save': return pastPersonSave(me, body);
+      case 'POST /api/admin/departments/rename': return departmentRename(me, body);
       case 'POST /api/admin/direct-edit-bulk': return directEditBulk(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
