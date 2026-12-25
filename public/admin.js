@@ -3,6 +3,16 @@
 const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['past', 'Past years']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
+// "Also apply to past years": a multi-select of the closed years and, when something is chosen, a reason dialog. The same change is then written into those years.
+const pastSel = () => '<label title="Ctrl-click to choose several years. The change you save is also written into the closed years you choose (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (M.years || []).filter(c => c.state === 'Closed').map(c => '<option value="' + c.year + '">' + c.year + '</option>').join('') + '</select></label>';
+const pastPick = () => { const o = [...document.querySelectorAll('#pyrs option:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
+// returns {} when no past year is chosen, {applyYears, reason} when one is, null when the reason dialog is cancelled
+async function pastReason() {
+  const y = pastPick();
+  if (Array.isArray(y) && !y.length) return {};
+  const v = await mDialog({ title: 'Also apply to past years', text: 'The same change is written into ' + (y === 'all' ? 'ALL closed years' : y.join(', ')) + '. Audited.', ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] });
+  return v ? { applyYears: y, reason: v.r } : null;
+}
 
 async function pageAdmin(tab) {
   tab = tab || 'overview';
@@ -58,7 +68,7 @@ async function adSkills() {
       });
     });
     $('#view').innerHTML = '<h2 class="pg">Skills &amp; sub-skills</h2><p class="lead">Weights of active skills must total 100%, and sub-skill shares 100% per skill. Changes apply from cycle ' + d.nextYear + '; closed years keep their skills. Retiring keeps history. A skill code can be renamed (targets and pending requests follow).</p>' + adTabs('skills') +
-      '<div class="tabs"><button class="btn" id="bAdd">+ Add skill</button><button class="btn" id="bSave">Save changes</button><span id="wTot"></span></div>' +
+      '<div class="tabs"><button class="btn" id="bAdd">+ Add skill</button><button class="btn" id="bSave">Save changes</button><span id="wTot"></span> ' + pastSel() + '</div>' +
       '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Code</th><th>Weight / share</th><th>Active from</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     document.querySelectorAll('[data-addsub]').forEach(b => { b.onclick = () => { model[+b.dataset.addsub].subs.push({ id: null, name: '', share: 0, retired: false, activeFrom: null }); draw(); }; });
     $('#bAdd').onclick = () => { model.push({ id: null, code: '', name: '', weight: 0, retired: false, retiredFrom: null, activeFrom: null, subs: [] }); draw(); };
@@ -72,6 +82,7 @@ async function adSkills() {
         body2.confirmRaise = true;
       }
       if (d.openYear != null) { if (!(await mConfirm('Save skill changes', 'Cycle ' + d.openYear + ' is running. Changes apply from cycle ' + d.nextYear + '.', 'Save'))) return; body2.confirm = true; }
+      const pa = await pastReason(); if (pa === null) return; Object.assign(body2, pa);
       try { const r = await post('/api/admin/skills/save', body2); await loadMeta(); await adSkills(); note('Saved ' + r.changes + ' change(s), effective from cycle ' + r.nextYear, true); }
       catch (e) { note(e.message, false); }
     };
@@ -256,7 +267,7 @@ async function adMail() {
 async function adTargets() {
   const d = await api('/api/admin/targets'), ro = d.state == null;
   $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. Blank cells inherit the department target. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
-    '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button>') + '</div>' +
+    '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
     d.scopes.map(s => '<tr><td class="l">' + (s === 'Department' ? 'Department' : 'Section ' + esc(s)) + '</td>' + d.codes.map(c => {
       const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
@@ -264,7 +275,8 @@ async function adTargets() {
   $('#bSave').onclick = async () => {
     const cells = [...document.querySelectorAll('input[data-s]')].filter(i => i.value !== i.dataset.o).map(i => ({ scope: i.dataset.s, code: i.dataset.c, value: i.value }));
     if (!cells.length) return note('No changes', true);
-    try { const r = await post('/api/admin/targets/save', { year: d.year, cells }); await adTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
+    const pa = await pastReason(); if (pa === null) return;
+    try { const r = await post('/api/admin/targets/save', Object.assign({ year: d.year, cells }, pa)); await adTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
   };
   $('#bCopy').onclick = async () => {
     if (!(await mConfirm('Copy targets', 'Replace every target of ' + d.year + ' with the targets of ' + (d.year - 1) + '?', 'Replace'))) return;
@@ -275,7 +287,7 @@ async function adTargets() {
 async function adScale() {
   const d = await api('/api/admin/scale');
   $('#view').innerHTML = '<h2 class="pg">Level scale</h2><p class="lead">Names and descriptors shown in forms and legends (5 = highest). The scale has exactly five levels.</p>' + adTabs('scale') +
-    '<div class="tabs"><button class="btn" id="bSave">Save changes</button></div>' +
+    '<div class="tabs"><button class="btn" id="bSave">Save changes</button> ' + pastSel() + '</div>' +
     '<div class="tblw"><table><thead><tr><th>Level</th><th class="l">Name</th><th class="l">Descriptor</th><th class="l">Evidence example</th><th>Colour</th></tr></thead><tbody>' +
     d.levels.map(l => '<tr data-l="' + l.level + '"><td class="c">' + l.level + '</td><td><input type="text" class="w" data-f="name" maxlength="30" value="' + esc(l.name) + '"></td><td><input type="text" class="w" data-f="descriptor" maxlength="120" value="' + esc(l.descriptor) + '"></td><td><input type="text" class="w" data-f="evidence" maxlength="200" value="' + esc(l.evidence) + '"></td><td><input type="color" data-f="color" value="' + esc(l.color) + '"></td></tr>').join('') + '</tbody></table></div>';
   const defRow = x => { const cur = (x.skill || '') + '|' + (x.subId || ''); const opt = (v, label) => '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + label + '</option>'; const scope = opt('|', 'All skills') + (d.skills || []).map(c => opt(c + '|', esc(c) + ' (whole skill)') + (d.subs || []).filter(s => s.skill === c).map(s => opt(c + '|' + s.id, esc(c) + ' &rsaquo; ' + esc(s.name))).join('')).join(''); return '<tr data-d="' + (x.id || '') + '"><td><select data-df="level">' + [5, 4, 3, 2, 1].map(n => '<option' + (n === x.level ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></td><td><select data-df="scope">' + scope + '</select></td><td><input type="text" class="w" data-df="title" maxlength="60" value="' + esc(x.title || '') + '"></td><td><input type="text" class="w" style="width:420px" data-df="body" maxlength="600" value="' + esc(x.body || '') + '"></td><td><button class="btn" data-ddel="1">Delete</button></td></tr>'; };
@@ -288,7 +300,8 @@ async function adScale() {
   };
   $('#bSave').onclick = async () => {
     const levels = [...document.querySelectorAll('tr[data-l]')].map(tr => { const g = f => tr.querySelector('[data-f="' + f + '"]').value; return { level: Number(tr.dataset.l), name: g('name'), descriptor: g('descriptor'), evidence: g('evidence'), color: g('color') }; });
-    try { const r = await post('/api/admin/scale/save', { levels }); await loadMeta(); await adScale(); note('Saved ' + r.changed + ' change(s)', true); } catch (e) { note(e.message, false); }
+    const pa = await pastReason(); if (pa === null) return;
+    try { const r = await post('/api/admin/scale/save', Object.assign({ levels }, pa)); await loadMeta(); await adScale(); note('Saved ' + r.changed + ' change(s)', true); } catch (e) { note(e.message, false); }
   };
 }
 
