@@ -119,14 +119,18 @@ while (1)
         else if ($DRY) then
           echo "$NOW would post card $ID to $TO"
         else
-          set PC = `curl -s -m 30 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$BODY" "$HOOK"`
+          rm -f "$TMP.err" "$TMP.code"
+          ( curl -sS -m 30 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$BODY" "$HOOK" > "$TMP.code" ) >& "$TMP.err"
+          set PC = `cat "$TMP.code"`
+          if ("$PC" == "") set PC = 000
           if ("$PC" == "200" || "$PC" == "201" || "$PC" == "202") then
             set JSON = '{"results":[{"id":'$ID',"ok":true}]}'
             set more = 1
             echo "$NOW posted card $ID to $TO"
           else
-            set JSON = '{"results":[{"id":'$ID',"ok":false,"error":"Teams answered HTTP '$PC'"}]}'
-            echo "$NOW FAILED card $ID to $TO (Teams answered HTTP $PC)"
+            set CERR = `tr '\r\n"' '   ' < "$TMP.err" | sed 's/  */ /g' | cut -c1-180`
+            set JSON = '{"results":[{"id":'$ID',"ok":false,"error":"Teams answered HTTP '$PC' '"$CERR"'"}]}'
+            echo "$NOW FAILED card $ID to $TO (Teams answered HTTP $PC $CERR)"
           endif
           set REPORT = 1
         endif
@@ -164,7 +168,7 @@ while (1)
 end
 
 done:
-rm -f "$HDR" "$BODY" "$PAY"
+rm -f "$HDR" "$BODY" "$PAY" "$TMP.err" "$TMP.code"
 if ($?SKILL_AGENT_PIDFILE) then
   rm -f "$SKILL_AGENT_PIDFILE"
 endif

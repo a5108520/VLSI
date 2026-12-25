@@ -273,6 +273,17 @@ const MIGRATIONS = [
     db.exec("UPDATE assessment_status SET status='Reviewed' WHERE status='FinalJudged'");
     db.exec("UPDATE cycle SET goal_due=self_due WHERE goal_due IS NULL AND self_due IS NOT NULL");
   } },
+  { v: 15, name: 'unlock personal goals for existing Draft records that have no goals set yet', up: db => {
+    db.exec(`UPDATE assessment_status SET goal_done=0
+      WHERE status='Draft' AND goal_done=1
+        AND year IN (SELECT year FROM cycle WHERE state='Open' AND goal_due IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM assessment a WHERE a.employee_id=assessment_status.employee_id AND a.year=assessment_status.year AND a.target_level IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM sub_assessment sa WHERE sa.employee_id=assessment_status.employee_id AND sa.year=assessment_status.year AND sa.goal_level IS NOT NULL)`);
+  } },
+  { v: 16, name: 'sub-skill L&D plan and actual columns on sub_assessment', up: db => {
+    if (!hasCol(db, 'sub_assessment', 'ld_plan')) db.exec('ALTER TABLE sub_assessment ADD COLUMN ld_plan TEXT');
+    if (!hasCol(db, 'sub_assessment', 'ld_actual')) db.exec('ALTER TABLE sub_assessment ADD COLUMN ld_actual TEXT');
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

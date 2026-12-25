@@ -104,7 +104,8 @@ function create(db, { build }) {
       recent: all('SELECT id, to_email, title, status, attempts, last_error, created_at, sent_at FROM teams_outbox ORDER BY id DESC LIMIT 30') };
   }
   function setHook(id, url) {
-    if (url) run('INSERT OR REPLACE INTO teams_webhook(employee_id,url,updated_at) VALUES (?,?,?)', id, url, stamp());
+    const clean = String(url || '').replace(/\s+/g, '');
+    if (clean) run('INSERT OR REPLACE INTO teams_webhook(employee_id,url,updated_at) VALUES (?,?,?)', id, clean, stamp());
     else run('DELETE FROM teams_webhook WHERE employee_id=?', id);
   }
   function setOptOut(id, on) {

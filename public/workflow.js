@@ -48,7 +48,10 @@ async function pageForm(code) {
       lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
       const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td><td></td><td></td>' + (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : cell(b.goal)) + rq('final_sub:' + b.id, b.final) + '</tr>';
+      const subLd = f.canEdit
+        ? '<td class="wrap"><textarea class="ta" data-sub-ldp="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td><td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
+        : '<td class="wrap">' + esc(b.ldPlan || '-') + '</td><td class="wrap">' + esc(b.ldActual || '-') + '</td>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : cell(b.goal)) + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -73,6 +76,8 @@ async function pageForm(code) {
     document.querySelectorAll('#view textarea[data-n]').forEach(t => { const c = t.dataset.n; o[c] = o[c] || {}; o[c].note = t.value; });
     document.querySelectorAll('#view textarea[data-ldp]').forEach(t => { const c = t.dataset.ldp; o[c] = o[c] || {}; o[c].ldPlan = t.value; });
     document.querySelectorAll('#view textarea[data-lda]').forEach(t => { const c = t.dataset.lda; o[c] = o[c] || {}; o[c].ldActual = t.value; });
+    document.querySelectorAll('#view textarea[data-sub-ldp]').forEach(t => { const c = t.dataset.k; o[c] = o[c] || {}; o[c].subLdPlan = o[c].subLdPlan || {}; o[c].subLdPlan[t.dataset.subLdp] = t.value; });
+    document.querySelectorAll('#view textarea[data-sub-lda]').forEach(t => { const c = t.dataset.k; o[c] = o[c] || {}; o[c].subLdActual = o[c].subLdActual || {}; o[c].subLdActual[t.dataset.subLda] = t.value; });
     return o;
   };
   const act = async (path, body2, msg) => {
@@ -94,6 +99,8 @@ async function pageForm(code) {
         put(document.querySelector('#view textarea[data-lda="' + k.code + '"]'), k.ldActual);
       });
       document.querySelectorAll('#view select[data-sub]').forEach(s => put(s, p.subs[s.dataset.sub]));
+      document.querySelectorAll('#view textarea[data-sub-ldp]').forEach(t => put(t, p.subLdPlan && p.subLdPlan[t.dataset.subLdp]));
+      document.querySelectorAll('#view textarea[data-sub-lda]').forEach(t => put(t, p.subLdActual && p.subLdActual[t.dataset.subLda]));
       note(n ? 'Filled ' + n + ' empty field(s) from ' + p.from + '. Check them, then Save draft.' : 'Nothing to fill: the editable fields are not empty or ' + p.from + ' has no matching values', n > 0);
     } catch (err) { note(err.message, false); }
   };

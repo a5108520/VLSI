@@ -109,6 +109,17 @@ function create(db, { visible }) {
         run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', x.e.id, x.year, k.id);
         run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', String(v[key]).trim().slice(0, 500) || null, x.e.id, x.year, k.id);
       }
+      if (subs.length) {
+        const okSub = new Set(subs.map(b => String(b.id)));
+        for (const [skey, scol] of [['subLdPlan', 'ld_plan'], ['subLdActual', 'ld_actual']]) {
+          if (!v[skey] || typeof v[skey] !== 'object') continue;
+          for (const [sid, txt] of Object.entries(v[skey])) {
+            if (!okSub.has(sid)) throw err(400, 'unknown sub-skill ' + sid + ' for ' + c);
+            run('INSERT INTO sub_assessment(employee_id,year,subskill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,subskill_id) DO NOTHING', x.e.id, x.year, Number(sid));
+            run('UPDATE sub_assessment SET ' + scol + '=? WHERE employee_id=? AND year=? AND subskill_id=?', String(txt == null ? '' : txt).trim().slice(0, 500) || null, x.e.id, x.year, Number(sid));
+          }
+        }
+      }
       if (stage === 'goal') { goalWrite(x, k, v, subs, c); continue; }
       if ('target' in v && stage === 'self' && !x.cy.goal_due) setSkillCol(x, k, 'target_level', parseLevel(v.target, 'target for ' + c));   // the person's own target level for the skill, set in the self-evaluation
       if (!subs.length) {   // a skill without sub-skills is rated directly
@@ -178,7 +189,9 @@ function create(db, { visible }) {
     const skills = all('SELECT a.final_level, a.target_level, a.ld_plan, a.ld_actual, k.code FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, from).map(a => ({ code: a.code, final: a.final_level ?? null, target: a.target_level ?? null, ldPlan: a.ld_plan ?? '', ldActual: a.ld_actual ?? '' }));
     const subs = Object.fromEntries(all('SELECT subskill_id id, final_level lv FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.lv ?? null]));
     const subGoals = Object.fromEntries(all('SELECT subskill_id id, goal_level lv FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.lv ?? null]));
-    return { from, skills, subs, subGoals };
+    const subLdPlan = Object.fromEntries(all('SELECT subskill_id id, ld_plan v FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.v ?? '']));
+    const subLdActual = Object.fromEntries(all('SELECT subskill_id id, ld_actual v FROM sub_assessment WHERE employee_id=? AND year=?', e.id, from).map(s => [s.id, s.v ?? '']));
+    return { from, skills, subs, subGoals, subLdPlan, subLdActual };
   }
   function form(code, year, me) {
     const x = ctx(code, year, me), { e, cy, st } = x;
@@ -198,7 +211,7 @@ function create(db, { visible }) {
       skills: activeSkills(year).map(k => {
         const a = A[k.code] || {};
         const subs = subsOf(year, k.id).map(b => { const s = SA[b.id] || {};
-          return { id: b.id, name: b.name, share: b.share, goal: s.goal_level ?? null, self: s.self_level ?? null, reviewer: hide ? null : s.reviewer_level ?? null, final: hide ? null : s.final_level ?? null }; });
+          return { id: b.id, name: b.name, share: b.share, goal: s.goal_level ?? null, self: s.self_level ?? null, reviewer: hide ? null : s.reviewer_level ?? null, final: hide ? null : s.final_level ?? null, ldPlan: s.ld_plan ?? '', ldActual: s.ld_actual ?? '' }; });
         const dF = subs.length && !hide ? derivedLevel(x, k, 'final_level') : null;
         return { code: k.code, name: k.name, self: a.self_level ?? null, selfNote: a.self_note ?? '',
           reviewer: hide ? null : a.reviewer_level ?? null, reviewerNote: hide ? '' : a.reviewer_note ?? '',
