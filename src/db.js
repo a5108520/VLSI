@@ -284,6 +284,9 @@ const MIGRATIONS = [
     if (!hasCol(db, 'sub_assessment', 'ld_plan')) db.exec('ALTER TABLE sub_assessment ADD COLUMN ld_plan TEXT');
     if (!hasCol(db, 'sub_assessment', 'ld_actual')) db.exec('ALTER TABLE sub_assessment ADD COLUMN ld_actual TEXT');
   } },
+  { v: 17, name: 'auto opt-out already-deactivated users from mail_optout', up: db => {
+    db.exec('INSERT OR IGNORE INTO mail_optout(employee_id) SELECT id FROM employee WHERE active=0');
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

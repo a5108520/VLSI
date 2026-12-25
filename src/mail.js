@@ -117,11 +117,15 @@ function create(db, { dir }) {
       p.stdin.end(message(r));
     });
   }
+  function skipBlocked() {
+    run("UPDATE mail_outbox SET status='skipped', last_error='opted out' WHERE status='queued' AND to_email IN (SELECT lower(email) FROM employee WHERE active=0 UNION SELECT lower(e.email) FROM mail_optout o JOIN employee e ON e.id=o.employee_id)");
+  }
   let busy = false;
   async function flush() {
     if (busy) return; busy = true;
     try {
       const m = mode(); if (m === 'off' || m === 'agent') return;   // agent mode: the queue is left for the agent
+      skipBlocked();
       let lastId = 0, batch;
       while ((batch = all("SELECT * FROM mail_outbox WHERE status='queued' AND id>? ORDER BY id LIMIT 50", lastId)).length) for (const r of batch) {
         lastId = r.id;
@@ -148,6 +152,7 @@ function create(db, { dir }) {
   };
   function pending(limit) {
     lastAgent = stamp();
+    skipBlocked();
     const lim = Math.max(1, Math.min(100, Number(limit) || 20));
     return { from: FROM(), mails: all("SELECT id, to_email, subject, attempts, body FROM mail_outbox WHERE status='queued' ORDER BY id LIMIT ?", lim).map(r => ({ id: r.id, to: r.to_email, subject: r.subject, attempts: r.attempts, raw: message(r) })) };
   }

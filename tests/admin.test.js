@@ -687,12 +687,16 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('cannot deactivate a reviewer who still has engineers -> 409', r.s === 409, r);
   r = await A('POST', '/api/admin/people/active', { code: 'NEW_ENG', active: false });
   check('deactivate the new engineer', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/admin/mail');
+  check('deactivated engineer is auto opted-out of mail', r.s === 200 && r.j.optOut.some(p => p.code === 'NEW_ENG'), r.j && r.j.optOut);
   r = await A('GET', '/api/engineers', undefined, 2027);
   check('48 engineers after deactivation', r.j.engineers.length === 48, r.j.engineers.length);
   r = await call('GET', '/api/meta', 'new.eng@renesas.com');
   check('deactivated person cannot sign in -> 401', r.s === 401, r);
   r = await A('POST', '/api/admin/people/active', { code: 'NEW_ENG', active: true });
   check('reactivate the engineer', r.s === 200 && r.j.changed === 1, r);
+  r = await A('GET', '/api/admin/teams');
+  check('deactivated engineer was auto opted-out of Teams', r.s === 200 && r.j.people.some(p => p.code === 'NEW_ENG' && p.optOut === true), r.j && r.j.people && r.j.people.find(p => p.code === 'NEW_ENG'));
   r = await A('GET', '/api/engineers', undefined, 2027);
   check('49 engineers again', r.j.engineers.length === 49, r.j.engineers.length);
   r = await A('POST', '/api/admin/people/deactivate-domain', { domain: 'example.com', confirm: 'nope' });

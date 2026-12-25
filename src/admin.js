@@ -539,6 +539,11 @@ function peopleAdd(me, body) {
       });
     } catch (e) { if (e === stop) return stop.rep; throw e; }
   }
+  function autoOptOut(id) {
+    run('INSERT OR IGNORE INTO mail_optout(employee_id) VALUES (?)', id);
+    run("UPDATE mail_outbox SET status='skipped', last_error='deactivated' WHERE status='queued' AND to_email IN (SELECT lower(email) FROM employee WHERE id=?)", id);
+    if (teams) teams.setOptOut(id, true);
+  }
   function peopleActive(me, body) {
     needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
@@ -551,6 +556,7 @@ function peopleAdd(me, body) {
     } else if (hasRole(e, 'Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=? AND id<>?", e.section, e.department, e.id)) throw err(409, 'section ' + e.section + ' of department ' + e.department + ' already has a manager (one per section)');
     return tx(() => {
       run('UPDATE employee SET active=? WHERE id=?', on ? 1 : 0, e.id);
+      if (!on) autoOptOut(e.id);
       syncManagers();
       const oy = openYear();
       if (on && e.role === 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
@@ -565,7 +571,9 @@ function peopleAdd(me, body) {
     if (String(body.confirm || '') !== 'DEACTIVATE ' + dom) throw err(400, 'type "DEACTIVATE ' + dom + '" to confirm');
     if (me.id > 0 && String(me.email).toLowerCase().endsWith('@' + dom)) throw err(409, 'you cannot deactivate your own domain');
     return tx(() => {
+      const ids = all('SELECT id FROM employee WHERE active=1 AND lower(email) LIKE ?', '%@' + dom);
       const n = Number(run('UPDATE employee SET active=0 WHERE active=1 AND lower(email) LIKE ?', '%@' + dom).changes);
+      for (const r of ids) autoOptOut(r.id);
       const orphans = one("SELECT COUNT(*) c FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IN (SELECT id FROM employee WHERE active=0) OR approver_id IN (SELECT id FROM employee WHERE active=0))").c;
       audit(me.email, 'Deactivated users by domain', '@' + dom, '-', n + ' people');
       return { ok: true, deactivated: n, orphans };
