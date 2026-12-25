@@ -301,6 +301,23 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   r = await A('POST', '/api/admin/departments/rename', { from: 'D8', to: 'Default', years: 'all', current: false, reason: 'back' });
   check('rename back to Default on all past years', r.s === 200 && r.j.pastRows === 1, r);
 
+  // ---- a closed year keeps ALL roles of a person (extra_roles), editable as a list
+  r = await A('GET', '/api/admin/past-people?py=2025');
+  pr = r.j && r.j.people && r.j.people.find(p => p.code === 'MGRA');
+  check('past people carry a roles list', !!pr && Array.isArray(pr.roles) && pr.roles.includes('Approver'), pr);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2025, code: 'MGRA', roles: ['Approver', 'Reviewer'], reason: 'roles test' });
+  check('edit the roles of one person in 2025 -> 200', r.s === 200 && r.j.changed >= 1, r);
+  r = await A('GET', '/api/admin/past-people?py=2025');
+  pr = r.j.people.find(p => p.code === 'MGRA');
+  check('2025 stores both roles, primary Approver', !!pr && pr.role === 'Approver' && pr.roles.join() === 'Approver,Reviewer', pr);
+  r = await A('GET', '/api/admin/past-people?py=2024');
+  pr = r.j.people.find(p => p.code === 'MGRA');
+  check('2024 is unchanged', !!pr && pr.roles.join() === 'Approver', pr);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2025, code: 'MGRA', roles: [], reason: 'x' });
+  check('an empty role list -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/past-people/save', { year: 2025, code: 'MGRA', roles: ['Approver'], reason: 'roles revert' });
+  check('roles of 2025 restored', r.s === 200, r);
+
   {
   // ---- apply level scale / skill names / targets to past years
   const sc0 = (await A('GET', '/api/admin/scale')).j.levels, lv3 = sc0.find(l => l.level === 3);

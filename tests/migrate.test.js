@@ -35,6 +35,8 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('migration 8: level_def has subskill_id', r.out === 'true', r);
   r = js(a, OPEN + "const has=t=>d.prepare('PRAGMA table_info('+t+')').all().find(c=>c.name==='department');process.stdout.write(JSON.stringify({e:!!has('employee'),c:!!has('cycle_employee'),dflt:has('employee')&&has('employee').dflt_value,v:m.SCHEMA_VERSION}))");
   check('migration 11: employee and cycle_employee have department (default Default)', !!parse(r) && parse(r).e === true && parse(r).c === true && parse(r).dflt === "'Default'" && parse(r).v >= 11, r);
+  r = js(a, OPEN + "process.stdout.write(String(d.prepare('PRAGMA table_info(cycle_employee)').all().some(c=>c.name==='extra_roles')))");
+  check('migration 12: cycle_employee has extra_roles', r.out === 'true', r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);

@@ -265,7 +265,7 @@ function create(db, { HttpError, snapshot, mail }) {
       const canc = run("UPDATE change_request SET decision='Cancelled', decided_at=?, decision_comment='Cycle closed' WHERE year=? AND decision='Pending'", stamp(), y).changes;
       run("UPDATE cycle SET state='Closed' WHERE year=?", y);
       // freeze the people data of this year: closed years read only from cycle_employee
-      run('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
+      run('INSERT OR REPLACE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
       audit(me.email, 'Closed cycle', 'Cycle ' + y, 'Open', 'Closed (' + left + ' not approved, ' + canc + ' requests cancelled)');
       return { ok: true, notApproved: left, cancelledRequests: Number(canc) };
     });
@@ -707,7 +707,7 @@ function peopleAdd(me, body) {
     for (const e of all("SELECT employee_id id FROM cycle_employee WHERE year=? AND role='Engineer'", y)) fillPerson(y, e.id, skills);
   }
   function fillPeople(y) {
-    run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
+    run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
     run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) SELECT id, ?, 'Draft', 0, 0, ? FROM employee WHERE role='Engineer'", y, y + '-12-31 12:00');
   }
   function deriveSkill(id, y, skillId) {   // skill level = weighted mean of the entered sub-skill finals, rounded half up (same formula as the form)
@@ -767,7 +767,7 @@ function peopleAdd(me, body) {
       const ex = one('SELECT role FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
       if (ex && ex.role === 'Engineer') throw err(409, e.name + ' is already an engineer in ' + y);
       if (ex) run("UPDATE cycle_employee SET role='Engineer', reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?", e.reviewer_id, e.approver_id, e.backup_approver_id, y, e.id);
-      else run('INSERT INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
+      else run('INSERT INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=?', y, e.id);
       run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
       fillPerson(y, e.id);
       audit(me.email, 'Added person to past year', e.name + ' ' + y, ex ? ex.role : '-', 'Engineer (' + reason.slice(0, 200) + ')');
@@ -791,9 +791,9 @@ function peopleAdd(me, body) {
     needAdmin(me);
     const ys = closedYears();
     const y = ys.includes(Number(py)) ? Number(py) : (ys.length ? ys[ys.length - 1] : null);
-    const people = y == null ? [] : all(`SELECT e.code, c.name, c.email, c.department, c.section, c.role, c.manager_email manager, c.active, r.email rev, a.email app, b.email bak
+    const people = y == null ? [] : all(`SELECT e.code, c.name, c.email, c.department, c.section, c.role, c.extra_roles, c.manager_email manager, c.active, r.email rev, a.email app, b.email bak
       FROM cycle_employee c JOIN employee e ON e.id=c.employee_id LEFT JOIN employee r ON r.id=c.reviewer_id LEFT JOIN employee a ON a.id=c.approver_id LEFT JOIN employee b ON b.id=c.backup_approver_id
-      WHERE c.year=? ORDER BY c.department, c.section, e.code`, y).map(p => ({ code: p.code, name: p.name, email: p.email, department: p.department || 'Default', section: p.section, role: p.role, manager: p.manager, active: !!p.active, reviewer: p.rev, approver: p.app, backup: p.bak }));
+      WHERE c.year=? ORDER BY c.department, c.section, e.code`, y).map(p => ({ code: p.code, name: p.name, email: p.email, department: p.department || 'Default', section: p.section, role: p.role, roles: rolesOf(p), manager: p.manager, active: !!p.active, reviewer: p.rev, approver: p.app, backup: p.bak }));
     const departments = [...new Set(all('SELECT department d FROM employee UNION SELECT department d FROM cycle_employee').map(r => r.d))].sort();
     return { year: y, years: ys, departments, roles: ALL_ROLES, people };
   }
@@ -808,22 +808,22 @@ function peopleAdd(me, body) {
     if (!e) throw err(404, 'person not found');
     const cur = one('SELECT * FROM cycle_employee WHERE year=? AND employee_id=?', y, e.id);
     if (!cur) throw err(404, 'this person is not stored in ' + y + ' (use Add person in Cycles & deadlines)');
-    const next = { name: cur.name, department: cur.department || 'Default', section: cur.section, role: cur.role, manager_email: cur.manager_email, reviewer_id: cur.reviewer_id, approver_id: cur.approver_id, backup_approver_id: cur.backup_approver_id };
+    const next = { name: cur.name, department: cur.department || 'Default', section: cur.section, role: cur.role, extra_roles: cur.extra_roles || '', manager_email: cur.manager_email, reviewer_id: cur.reviewer_id, approver_id: cur.approver_id, backup_approver_id: cur.backup_approver_id };
     if (body.name !== undefined) { const nm = String(body.name || '').trim(); if (!nm || nm.length > 60) throw err(400, 'name is required (max 60 characters)'); next.name = nm; }
     if (body.department !== undefined) next.department = deptName(body.department);
     if (body.section !== undefined) { const s = String(body.section || '').trim().toUpperCase(); if (!/^[A-Z0-9_-]{1,10}$/.test(s)) throw err(400, 'section is required (letters or digits, max 10)'); if (s !== String(cur.section).toUpperCase()) next.section = s; }
-    if (body.role !== undefined) { if (!ALL_ROLES.includes(body.role)) throw err(400, 'unknown role'); next.role = body.role; }
+    const prl = parseRoles(body); if (prl) { next.role = prl.role; next.extra_roles = prl.extra; }
     if (body.managerEmail !== undefined) next.manager_email = String(body.managerEmail || '').trim().toLowerCase() || null;
     const pid = (v, label) => { const s = String(v || '').trim().toLowerCase(); if (!s) return null; const p = one('SELECT id FROM employee WHERE lower(email)=?', s); if (!p) throw err(400, label + ' ' + s + ' not found'); return p.id; };
     if (body.reviewerEmail !== undefined) next.reviewer_id = pid(body.reviewerEmail, 'reviewer');
     if (body.approverEmail !== undefined) next.approver_id = pid(body.approverEmail, 'approver');
     if (body.backupEmail !== undefined) next.backup_approver_id = pid(body.backupEmail, 'backup approver');
-    const lab = { name: 'name', department: 'department', section: 'section', role: 'role', manager_email: 'manager', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver' };
+    const lab = { name: 'name', department: 'department', section: 'section', role: 'role', extra_roles: 'extra roles', manager_email: 'manager', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver' };
     const changed = Object.keys(next).filter(k => (next[k] ?? null) !== (cur[k] ?? null) && !(k === 'department' && next[k] === 'Default' && !cur[k]));
     if (!changed.length) return { ok: true, changed: 0 };
     const em = id => (id == null ? null : (one('SELECT email FROM employee WHERE id=?', id) || {}).email);
     return tx(() => {
-      run('UPDATE cycle_employee SET name=?, department=?, section=?, role=?, manager_email=?, reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?', next.name, next.department, next.section, next.role, next.manager_email, next.reviewer_id, next.approver_id, next.backup_approver_id, y, e.id);
+      run('UPDATE cycle_employee SET name=?, department=?, section=?, role=?, extra_roles=?, manager_email=?, reviewer_id=?, approver_id=?, backup_approver_id=? WHERE year=? AND employee_id=?', next.name, next.department, next.section, next.role, next.extra_roles, next.manager_email, next.reviewer_id, next.approver_id, next.backup_approver_id, y, e.id);
       if (next.role === 'Engineer' && cur.role !== 'Engineer') { run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00'); fillPerson(y, e.id); }
       for (const k of changed) { const idc = /_id$/.test(k); audit(me.email, 'Direct edit (closed year)', e.name + ' - ' + lab[k] + ' ' + y, idc ? em(cur[k]) : cur[k], (idc ? em(next[k]) : next[k]) + ' (' + reason.slice(0, 200) + ')'); }
       return { ok: true, changed: changed.length };
@@ -875,7 +875,7 @@ function peopleAdd(me, body) {
     const field = String(body.field || ''), raw = body.newValue, blank = raw === null || raw === undefined || String(raw).trim() === '';
     const level = () => { if (blank || Number(raw) === 0) return null; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 5) throw err(400, 'level must be 1-5 (0 or blank clears it)'); return n; };
     return tx(() => {
-      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
+      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
       if (closed) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, y + '-12-31 12:00');
       fillPerson(y, e.id);
       let old = null, now = null, label = field, lvl = false, m;

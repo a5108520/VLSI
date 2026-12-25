@@ -248,7 +248,7 @@ function sectionManager(year, section, rs) {
   const closed = !!cy && cy.state === 'Closed';
   const dept = (rs.find(r => r.department) || {}).department || 'Default';   // a section name is unique only inside its department
   const a = closed
-    ? one("SELECT email FROM cycle_employee WHERE year=? AND section=? AND department=? AND role='Approver' AND active=1 ORDER BY employee_id LIMIT 1", year, section, dept)
+    ? one("SELECT email FROM cycle_employee WHERE year=? AND section=? AND department=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) AND active=1 ORDER BY employee_id LIMIT 1", year, section, dept)
     : one("SELECT email FROM employee WHERE active=1 AND section=? AND department=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) ORDER BY id LIMIT 1", section, dept);
   if (a && a.email) return a.email;
   const n = new Map();

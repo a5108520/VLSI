@@ -252,6 +252,18 @@ const MIGRATIONS = [
     if (!hasCol(db, 'employee', 'department')) db.exec("ALTER TABLE employee ADD COLUMN department TEXT NOT NULL DEFAULT 'Default'");
     if (!hasCol(db, 'cycle_employee', 'department')) db.exec("ALTER TABLE cycle_employee ADD COLUMN department TEXT NOT NULL DEFAULT 'Default'");
   } },
+  { v: 12, name: 'cycle_employee.extra_roles (a closed year keeps all roles of a person; filled for existing closed years from the current roles when they still include the stored role)', up: db => {
+    if (!hasCol(db, 'cycle_employee', 'extra_roles')) db.exec("ALTER TABLE cycle_employee ADD COLUMN extra_roles TEXT NOT NULL DEFAULT ''");
+    const emp = new Map(db.prepare('SELECT id, role, extra_roles FROM employee').all().map(e => [e.id, e]));
+    const upd = db.prepare('UPDATE cycle_employee SET extra_roles=? WHERE year=? AND employee_id=?');
+    for (const c of db.prepare("SELECT year, employee_id, role FROM cycle_employee WHERE year IN (SELECT year FROM cycle WHERE state='Closed')").all()) {
+      const e = emp.get(c.employee_id); if (!e) continue;
+      const cur = [e.role].concat(String(e.extra_roles || '').split(',').filter(Boolean));
+      if (!cur.includes(c.role)) continue;
+      const extra = cur.filter(r => r !== c.role);
+      if (extra.length) upd.run(extra.join(','), c.year, c.employee_id);
+    }
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {

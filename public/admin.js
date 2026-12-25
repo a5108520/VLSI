@@ -337,7 +337,7 @@ async function adPast() {
   const d = await api('/api/admin/past-people' + (S.pastYear ? '?py=' + encodeURIComponent(S.pastYear) : ''));
   S.pastYear = d.year;
   const inp = (p, f, v, w) => '<input type="text" style="width:' + w + 'px" data-pp="' + esc(p.code) + '" data-f="' + f + '" value="' + esc(v || '') + '">';
-  const rolesel = p => '<select data-pp="' + esc(p.code) + '" data-f="role">' + d.roles.map(r => '<option' + (r === p.role ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>';
+  const rolesel = p => '<span class="rolebox">' + d.roles.map(r => '<label><input type="checkbox" data-pp="' + esc(p.code) + '" data-f="roles" value="' + r + '"' + ((p.roles || [p.role]).includes(r) ? ' checked' : '') + '>' + r + '</label>').join('') + '</span>';
   $('#view').innerHTML = '<h2 class="pg">Past years</h2><p class="lead">The people records a closed year stores (name, department, section, role, manager, reviewer, approver, backup). Edit one person here, or rename a department for the current people and any past years. A reason is required and every change is audited. Levels, L&amp;D and experience of a past year are edited in the Engineers list (click a cell, Edit directly). You can also tick &quot;Also apply to past years&quot; when saving people in Roles &amp; assignments.</p>' + adTabs('past') +
     (d.year == null ? '<p class="lead">There is no closed year yet. Add one in Cycles &amp; deadlines.</p>' :
     '<div class="flt"><label>Year <select id="pyY">' + d.years.map(y => '<option' + (y === d.year ? ' selected' : '') + '>' + y + '</option>').join('') + '</select></label><span>' + d.people.length + ' people stored</span> <button class="btn pri" id="bRen">Rename a department...</button></div>' +
@@ -347,7 +347,8 @@ async function adPast() {
   $('#pyY').onchange = ev => { S.pastYear = Number(ev.target.value); adPast(); };
   document.querySelectorAll('[data-ps]').forEach(b => { b.onclick = async () => {
     const code = b.dataset.ps, g = f => { const el = document.querySelector('[data-pp="' + code + '"][data-f="' + f + '"]'); return el ? el.value : ''; };
-    const body = { year: d.year, code, name: g('name'), department: g('department'), section: g('section'), role: g('role'), managerEmail: g('managerEmail'), reviewerEmail: g('reviewerEmail'), approverEmail: g('approverEmail'), backupEmail: g('backupEmail') };
+    const body = { year: d.year, code, name: g('name'), department: g('department'), section: g('section'), roles: [...document.querySelectorAll('input[data-pp="' + code + '"][data-f="roles"]:checked')].map(i => i.value), managerEmail: g('managerEmail'), reviewerEmail: g('reviewerEmail'), approverEmail: g('approverEmail'), backupEmail: g('backupEmail') };
+    if (!body.roles.length) return note('Tick at least one role', false);
     const rv = await mDialog({ title: 'Edit ' + code + ' in ' + d.year, text: 'Saved into the record that ' + d.year + ' stores for this person. Audited.', ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] });
     if (!rv) return; body.reason = rv.r;
     try { const r = await post('/api/admin/past-people/save', body); await adPast(); note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + code + ' in ' + d.year : 'No changes', true); } catch (e) { note(e.message, false); } }; });
