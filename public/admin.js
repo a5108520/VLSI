@@ -1,6 +1,6 @@
 'use strict';
 // Admin console UI (Admin role only). Uses globals from app.js and workflow.js: $, esc, S, M, api, post, note, loadMeta, exportBar.
-const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail']];
+const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['past', 'Past years']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
 
@@ -8,7 +8,7 @@ async function pageAdmin(tab) {
   tab = tab || 'overview';
   $('#view').oninput = null; $('#view').onchange = null;
   if (!M || !(M.me.roles || [M.me.role]).includes('Admin')) throw new Error('Admin only');
-  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail }[tab];
+  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail, past: adPast }[tab];
   if (!fn) { location.hash = '#admin/overview'; return; }
   $('#banner').removeAttribute('style');
   await fn();
@@ -157,7 +157,7 @@ async function adPeople() {
     const cdIn = p => '<input type="text" maxlength="12" style="width:84px" data-p="' + esc(p.code) + '" data-f="ecode" value="' + esc(p.code) + '">';
     const rows = d.people.filter(p => sec === 'All' || p.section === sec);
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
-      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
+      addPanel() + '<div class="flt"><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> <label title="Ctrl-click to choose several years. The change you save is also written into the people records stored by those closed years (a reason is required).">Also apply to past years <select id="pyrs" multiple size="4"><option value="all">All past years</option>' + (d.pastYears || []).map(y => '<option value="' + y + '">' + y + '</option>').join('') + '</select></label> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Dept</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
       rows.map(p => p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
         '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
@@ -166,6 +166,7 @@ async function adPeople() {
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
         '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>').join('') + '</tbody></table></div>';
+    const pyears = () => { const o = [...document.querySelectorAll('#pyrs option:checked')].map(x => x.value); return o.includes('all') ? 'all' : o.map(Number); };
     $('#bSaveAll').onclick = async () => {
       const items = [], names = [];
       for (const p of rows) {
@@ -179,7 +180,7 @@ async function adPeople() {
       if (!items.length) return note('No changes to save', true);
       const rv = await mDialog({ title: 'Save ' + items.length + ' changed people', text: names.slice(0, 15).join(', ') + (names.length > 15 ? ' ... (' + (names.length - 15) + ' more)' : ''), ok: 'Save all', fields: [{ id: 'r', label: 'Reason (one for all rows)', type: 'textarea', required: true }] });
       if (!rv) return;
-      const send = force => post('/api/admin/people/save-bulk', { items, reason: rv.r, force });
+      const send = force => post('/api/admin/people/save-bulk', { items, reason: rv.r, force, applyYears: pyears() });
       try {
         let r;
         try { r = await send(false); }
@@ -227,7 +228,7 @@ async function adPeople() {
         if (msgs.length) { if (!(await mConfirm('Confirm this change', msgs.join('\n'), 'Apply anyway'))) return; body.force = true; } }
       if (changed) { const rv = await mDialog({ title: 'Change assignment', text: p.name, ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] }); if (!rv) return; body.reason = rv.r; }
       try {
-        const r = await post('/api/admin/people/save', body);
+        body.applyYears = pyears(); const r = await post('/api/admin/people/save', body);
         if (String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }   // you changed your own address: keep signing in as yourself
         await refresh();
         note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes', true);
@@ -308,4 +309,30 @@ async function pageMyTargets() {
   };
 }
 
+async function adPast() {
+  const d = await api('/api/admin/past-people' + (S.pastYear ? '?py=' + encodeURIComponent(S.pastYear) : ''));
+  S.pastYear = d.year;
+  const inp = (p, f, v, w) => '<input type="text" style="width:' + w + 'px" data-pp="' + esc(p.code) + '" data-f="' + f + '" value="' + esc(v || '') + '">';
+  const rolesel = p => '<select data-pp="' + esc(p.code) + '" data-f="role">' + d.roles.map(r => '<option' + (r === p.role ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>';
+  $('#view').innerHTML = '<h2 class="pg">Past years</h2><p class="lead">The people records a closed year stores (name, department, section, role, manager, reviewer, approver, backup). Edit one person here, or rename a department for the current people and any past years. A reason is required and every change is audited. Levels, L&amp;D and experience of a past year are edited in the Engineers list (click a cell, Edit directly). You can also tick &quot;Also apply to past years&quot; when saving people in Roles &amp; assignments.</p>' + adTabs('past') +
+    (d.year == null ? '<p class="lead">There is no closed year yet. Add one in Cycles &amp; deadlines.</p>' :
+    '<div class="flt"><label>Year <select id="pyY">' + d.years.map(y => '<option' + (y === d.year ? ' selected' : '') + '>' + y + '</option>').join('') + '</select></label><span>' + d.people.length + ' people stored</span> <button class="btn pri" id="bRen">Rename a department...</button></div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Name</th><th class="l">Email</th><th>Code</th><th>Dept</th><th>Sec.</th><th>Role</th><th class="l">Manager</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup</th><th></th></tr></thead><tbody>' +
+    d.people.map(p => '<tr><td class="l">' + inp(p, 'name', p.name, 150) + '</td><td class="l">' + esc(p.email) + '</td><td>' + esc(p.code) + '</td><td>' + inp(p, 'department', p.department, 90) + '</td><td>' + inp(p, 'section', p.section, 66) + '</td><td>' + rolesel(p) + '</td><td class="l">' + inp(p, 'managerEmail', p.manager, 170) + '</td><td class="l">' + inp(p, 'reviewerEmail', p.reviewer, 170) + '</td><td class="l">' + inp(p, 'approverEmail', p.approver, 170) + '</td><td class="l">' + inp(p, 'backupEmail', p.backup, 170) + '</td><td><button class="btn" data-ps="' + esc(p.code) + '">Save</button></td></tr>').join('') + '</tbody></table></div>');
+  if (d.year == null) return;
+  $('#pyY').onchange = ev => { S.pastYear = Number(ev.target.value); adPast(); };
+  document.querySelectorAll('[data-ps]').forEach(b => { b.onclick = async () => {
+    const code = b.dataset.ps, g = f => { const el = document.querySelector('[data-pp="' + code + '"][data-f="' + f + '"]'); return el ? el.value : ''; };
+    const body = { year: d.year, code, name: g('name'), department: g('department'), section: g('section'), role: g('role'), managerEmail: g('managerEmail'), reviewerEmail: g('reviewerEmail'), approverEmail: g('approverEmail'), backupEmail: g('backupEmail') };
+    const rv = await mDialog({ title: 'Edit ' + code + ' in ' + d.year, text: 'Saved into the record that ' + d.year + ' stores for this person. Audited.', ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] });
+    if (!rv) return; body.reason = rv.r;
+    try { const r = await post('/api/admin/past-people/save', body); await adPast(); note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + code + ' in ' + d.year : 'No changes', true); } catch (e) { note(e.message, false); } }; });
+  $('#bRen').onclick = async () => {
+    const opts = [['curall', 'Current people and ALL past years'], ['cur', 'Current people only'], ['cury', 'Current people and ' + d.year], ['all', 'ALL past years only'], ['y', d.year + ' only']].map(x => ({ v: x[0], l: x[1] }));
+    const v = await mDialog({ title: 'Rename a department', text: 'Renames the department in the people records you choose. Targets of that department follow the new name. Refused when it would give a section two Approvers.', ok: 'Rename', fields: [{ id: 'from', label: 'Old name', type: 'select', options: d.departments.map(x => ({ v: x, l: x })) }, { id: 'to', label: 'New name', required: true }, { id: 'sc', label: 'Apply to', type: 'select', options: opts }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }] });
+    if (!v) return;
+    const body = { from: v.from, to: v.to, reason: v.reason, current: v.sc.startsWith('cur'), years: v.sc === 'curall' || v.sc === 'all' ? 'all' : v.sc === 'cury' || v.sc === 'y' ? [d.year] : 'none' };
+    try { const r = await post('/api/admin/departments/rename', body); await loadMeta(); await adPast(); note('Renamed: ' + r.people + ' current people, ' + r.pastRows + ' past rows, ' + r.targets + ' targets', true); } catch (e) { note(e.message, false); }
+  };
+}
 window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin, mytargets: pageMyTargets });

@@ -289,7 +289,7 @@ function create(db, { HttpError, snapshot, mail }) {
     }));
     return {
       people,
-      allRoles: ALL_ROLES, inactive: all('SELECT code,name,email,role,section FROM employee WHERE active=0 ORDER BY name'), placeholderCount: one("SELECT COUNT(*) c FROM employee WHERE active=1 AND lower(email) LIKE '%@example.com'").c, domains: DOMAINS,
+      allRoles: ALL_ROLES, pastYears: closedYears(), inactive: all('SELECT code,name,email,role,section FROM employee WHERE active=0 ORDER BY name'), placeholderCount: one("SELECT COUNT(*) c FROM employee WHERE active=1 AND lower(email) LIKE '%@example.com'").c, domains: DOMAINS,
       reviewers: all("SELECT email,name FROM employee WHERE active=1 AND NOT (role='Admin' AND extra_roles='') ORDER BY name").map(r => r.email),
       approvers: all("SELECT email,name FROM employee WHERE active=1 AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + ") ORDER BY name").map(r => r.email),
     };
