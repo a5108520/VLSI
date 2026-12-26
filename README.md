@@ -79,23 +79,84 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 
 ## 4. Assessment Workflow & Scoring
 
-Each active engineer moves through **5 states** per cycle (internal DB values in parentheses; hover any status pill to see who the record is waiting on):
+Each active engineer moves through **5 display states** per cycle (internal DB values in parentheses; hover any status pill to see who the record is waiting on).
+
+### 4.1 Workflow Diagram & States
+
+```text
+  [Admin: Open cycle (goal_due <= self_due, self_due, review_due, final_due)]
+                                     |
+                                     v
+                        Not started (Draft, goal_done=0)
+                   Engineer sets Personal goals + L&D plan
+                          |                        ^
+                    Submit goals              Reopen goals
+                          |             (before self-eval submit,
+                          v              or Reviewer send-back)
+                        Goals set (Draft, goal_done=1)
+                 Engineer rates Self + evidence + L&D actual
+                          |                        ^
+                  Submit self-eval          Send back (comment)
+                          |                        |
+                          v                        |
+                      Self-eval. (SelfEvaluated) --+
+                Reviewer rates Reviewer + notes (hidden from engineer)
+                          |                        ^
+                    Submit review           Send back (comment)
+                          |                        |
+                          v                        |
+                       Reviewed (Reviewed) --------+
+             Approver sets Final levels & approves (one step)
+                          |
+                   Final & Approve
+                          v
+                      Approved (Approved)  --> Official & locked
+                          |
+         +----------------+----------------+
+         |                                 |
+  Post-approval edits                Admin: Close cycle
+  (Change requests -> Approver       (freezes cycle_employee,
+   decision, or Admin direct edit)    cancels pending requests)
+```
+
+### 4.2 Step-by-Step Stages & Field Editability
 
 | Step | Actor | Action | Resulting status |
 |---|---|---|---|
 | **0. Open cycle** | Admin | Set mandatory `goal_due` (≤ `self_due`), `self_due`, `review_due`, and `final_due`, then **Open**. Creates `Draft` records (`goal_done=0`) and copies targets. | **Not started** (`Draft`, `goal_done=0`) |
-| **1. Personal goals** *(mandatory)* | Engineer | Set a goal level (1–5) for every sub-skill (skill goal = weighted mean) and fill in **L&D plan** (skill and/or sub-skill, optional), then click **Submit goals**. Self-evaluation and **L&D actual** stay locked until submitted. Engineer may **Reopen goals** until self-evaluation is submitted. | **Goals set** (`Draft`, `goal_done=1`) |
+| **1. Personal goals** *(mandatory)* | Engineer | Set a goal level (1–5) for every sub-skill (skill goal = weighted mean) and fill in **L&D plan** (skill and/or sub-skill, optional), then click **Submit goals**. Self-evaluation and **L&D actual** stay locked until submitted. | **Goals set** (`Draft`, `goal_done=1`) |
 | **2. Self-evaluation** | Engineer | Rate each sub-skill 1–5, enter notes/evidence, and update **L&D actual** (learning completed), then **Submit** (locks stage). **L&D plan** stays locked with Personal goals (click **Reopen goals** to edit). | **Self-evaluated** (`SelfEvaluated`) |
-| **3. Review** | Reviewer | Enter reviewer levels and notes per sub-skill, then **Submit**. Hidden from the engineer until approved. | **Reviewed** (`Reviewed`) |
-| **4. Final & Approve** | Approver *(or own DeptHead if reviewer = approver)* | Set final sub-skill levels (comment required if `\|final - reviewer\| >= 2`) and approve in **one step**, locking the record and making levels official. | **Approved** (`Approved`) |
+| **3. Review** | Reviewer | Enter reviewer levels and notes per sub-skill, then **Submit**. Ratings and notes remain hidden from the engineer until **Approved**. | **Reviewed** (`Reviewed`) |
+| **4. Final & Approve** | Approver *(or own DeptHead if reviewer = approver)* | Review/adjust final sub-skill levels (comment required if `\|final - reviewer\| >= 2` or overriding a calculated skill level) and click **Final & Approve** to lock the record and make levels official in one step. | **Approved** (`Approved`) |
 
-- **Send back:** From `SelfEvaluated` onward, the current stage owner can send the record back one step (comment required). A reviewer sending back to the engineer allows reopening goals.
-- **Safeguards & lifecycle:** Nobody reviews or approves their own record. Admin alone cannot review or approve. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only and cancels pending change requests. Every transition is recorded in `audit_log`.
-- **Deadlines:** Every stage has a deadline (`goal_due`, `self_due`, `review_due`, `final_due`). *Overdue* = current stage deadline has passed while not approved; *Due soon* = within 7 days. Surfaced in lists, the bell, and the optional Teams digest.
-- **Scoring:** Sub-skills are rated 1–5. Skill level = weighted mean of sub-skills (by share), **rounded half up** (approver may override with a comment). Reviewer − self gap `>= 1` is flagged. Engineer average = mean of skill finals; section/department average = mean of **approved** engineers (1 decimal; missing shows `-`, never `0`).
-- **L&D plan & actual:** Available **per skill** (`assessment.ld_plan` / `ld_actual`) and **per sub-skill** (`sub_assessment.ld_plan` / `ld_actual`), stage-gated by workflow step: **L&D plan** is editable in **Personal goals** (and locks on submit; reopen goals to revise), while **L&D actual** is editable in **Self-evaluation** (both locked during Review and Final & Approve). Stage-gated only—text is not forced on every row.
-- **Fill from past year:** While editing `#form/<code>`, choose an earlier approved year and click **Fill** to copy values into **empty editable fields only** (`GET /api/form/<code>/past?from=<year>`): during **Personal goals**, fills goal levels and skill/sub-skill **L&D plan**; during **Self-evaluation**, fills final levels, personal target, and skill/sub-skill **L&D actual** (notes are not copied; nothing is saved until you click Save draft).
-- **Level definitions:** Extra level definitions from Admin > Level scale (`level_def`, scoped to all skills, one skill, or one sub-skill) display beneath the form and in the cell details panel.
+**Field editability by stage** *(open cycle with mandatory `goal_due`; Admin can always direct-edit cells outside the form with a reason)*:
+
+| Stage | Actor | Personal goal | L&D plan | Self + note | L&D actual | Reviewer + note | Final + note |
+|---|---|---|---|---|---|---|---|
+| **Personal goals** | Engineer | **Editable** | **Editable** | Locked | Locked | Hidden | Hidden |
+| **Self-evaluation** | Engineer | Locked | Locked *(Reopen goals)* | **Editable** | **Editable** | Hidden | Hidden |
+| **Review** | Reviewer | Read-only | Read-only | Read-only | Read-only | **Editable** | — |
+| **Final & Approve** | Approver / DeptHead | Read-only | Read-only | Read-only | Read-only | Read-only | Default = Reviewer, **Editable** |
+| **Approved** | All | Locked | Locked *(change request)* | Locked | Locked *(change request)* | Visible to all | Visible, Locked *(change request)* |
+
+### 4.3 Visibility, Send-Back, Escalation & Deadlines
+
+- **Why Review is hidden until Approved:** Reviewer levels/notes and draft Final levels are hidden from the engineer in both the form and the engineer side panel until the record reaches **Approved**. This lets reviewers provide candid feedback and lets approvers calibrate across the team before releasing one official result. Once approved, the engineer sees Self, Reviewer, Final, and notes together, and can submit a **Change request** if anything needs correction.
+- **Reopen goals & Send back:**
+  - While in **Goals set** (before submitting self-evaluation), the engineer (or Admin) can click **Reopen goals** to edit Personal goals and **L&D plan** again.
+  - From **Self-evaluated** onward, the current stage owner (Reviewer or Approver) can click **Send back** to return the record one step; a **comment is required**. When a Reviewer sends a record back to the engineer, they can also tick *"Also reopen the personal goals?"* to unlock goals and **L&D plan**.
+  - Send-backs display a banner on the form and trigger an in-app bell notification (`Sent back by <actor>: <comment>`).
+- **Conflict of interest & escalation:** Nobody may review or approve their own record. Admin *alone* has no review/approval rights (Admin combined with another role does). If an engineer's Reviewer and Approver are the same person, approval automatically escalates to the **DeptHead** of that engineer's department. A **backup approver** shares full approval rights with the primary approver.
+- **Deadlines & cycle close:** Each stage has its own deadline (`goal_due` ≤ `self_due`, `review_due`, `final_due`). *Overdue* = the deadline of the engineer's current stage has passed while not approved; *Due soon* = within 7 days. Both appear in tables, the bell, and the optional Teams digest. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only (`cycle_employee`), blocks edits, and cancels pending change requests.
+- **Audit trail:** Every state transition (`Submitted goals`, `Reopened goals`, `Submitted self level`, `Submitted review level`, `Approved final level`, `Sent back`) and change request action is logged in `audit_log` with actor, timestamp, before/after summary, and version.
+
+### 4.4 Scoring, Fill from Past Year & Level Definitions
+
+- **Scoring rules:** Sub-skills are rated **1–5** (5 = highest). A skill level is the weighted mean of its sub-skills (by share), **rounded half up** (`floor((2*sum + total) / (2*total))`). Approvers may override a calculated skill level with a mandatory comment. A `|final - reviewer| >= 2` difference also requires a comment. A `reviewer - self >= 1` gap is flagged.
+- **Averages:** Engineer average = mean of skill finals. Section and department averages = mean of **Approved** engineers only (1 decimal; missing values show `-`, never `0`).
+- **L&D plan & actual:** Available **per skill** (`assessment.ld_plan` / `ld_actual`) and **per sub-skill** (`sub_assessment.ld_plan` / `ld_actual`). Stage-gated by workflow step: **L&D plan** in **Personal goals** (locked on submit), **L&D actual** in **Self-evaluation** (both locked during Review and Final & Approve). Stage-gated only—text is not forced on every row.
+- **Fill from past year:** While editing `#form/<code>`, choose an earlier approved year and click **Fill** to copy values into **empty editable fields only** (`GET /api/form/<code>/past?from=<year>`): during **Personal goals**, fills goal levels and skill/sub-skill **L&D plan**; during **Self-evaluation**, fills final levels, personal target, and skill/sub-skill **L&D actual**. Notes are not copied, and nothing is saved until you click **Save draft**.
+- **Level definitions:** Extra definitions configured in **Admin > Level scale** (`level_def`, scoped to all skills, one skill, or one sub-skill) render beneath the assessment form as a collapsible **Sub-skill × Level (`L1`–`L5`) matrix table** (with deduplicated level headers, color-coded badges, sticky sub-skill column, and multi-skill filter pills) and inside the cell details panel.
 
 ## 5. UI, Inline Editing & Change Requests
 
