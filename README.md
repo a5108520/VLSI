@@ -327,7 +327,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (742 assertions)** — `migrate 16`, `guest 38`, `workflow 163`, `admin 309`, `notify 39`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (745 assertions)** — `migrate 16`, `guest 38`, `workflow 166`, `admin 309`, `notify 39`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

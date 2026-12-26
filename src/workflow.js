@@ -39,6 +39,36 @@ function create(db, { visible }) {
     if (e.reviewer_id === e.approver_id) return hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department); // Reviewer = Approver: the head of the engineer's own department approves
     return me.id === e.approver_id || me.id === e.backup_approver_id;
   }
+  const personInfo = id => (id ? one('SELECT id, name, email FROM employee WHERE id=? AND active=1', id) : null);
+  function approverInfo(e) {
+    if (e.reviewer_id === e.approver_id) {
+      const heads = all('SELECT id, name, email, role, extra_roles, department FROM employee WHERE active=1').filter(p => p.id !== e.id && hasRole(p, 'DeptHead') && (p.department == null || e.department == null || p.department === e.department));
+      return { role: 'Department Head', name: heads.map(h => h.name).join(', ') || 'Department Head', email: heads.map(h => h.email).join(', ') };
+    }
+    const ap = personInfo(e.approver_id);
+    const bk = e.backup_approver_id && e.backup_approver_id !== e.approver_id ? personInfo(e.backup_approver_id) : null;
+    const name = ap ? (bk ? ap.name + ' (backup: ' + bk.name + ')' : ap.name) : (bk ? bk.name : 'Approver');
+    const email = [ap, bk].filter(Boolean).map(p => p.email).join(', ');
+    return { role: 'Approver', name, email };
+  }
+  function receiverFor(e, stage) {
+    if (stage === 'goal') return { role: 'Engineer (Self-evaluation)', name: e.name, email: e.email };
+    if (stage === 'self') {
+      const rev = personInfo(e.reviewer_id);
+      return { role: 'Reviewer', name: rev ? rev.name : 'Unassigned reviewer', email: rev ? rev.email : '' };
+    }
+    if (stage === 'review') return approverInfo(e);
+    if (stage === 'final') return { role: 'Engineer', name: e.name, email: e.email };
+    return null;
+  }
+  function rejectReceiver(e, toStatus) {
+    if (toStatus === 'Draft') return { role: 'Engineer', name: e.name, email: e.email };
+    if (toStatus === 'SelfEvaluated') {
+      const rev = personInfo(e.reviewer_id);
+      return { role: 'Reviewer', name: rev ? rev.name : 'Unassigned reviewer', email: rev ? rev.email : '' };
+    }
+    return null;
+  }
   const isActor = (stage, me, e) =>
     (stage === 'self' || stage === 'goal') ? me.id === e.id : stage === 'review' ? canReview(me, e) : stage === 'final' ? canApprove(me, e) : false;
 
@@ -204,9 +234,11 @@ function create(db, { visible }) {
     const A = Object.fromEntries(all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year).map(a => [a.skill, a]));
     const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const lr = one("SELECT ts,actor,after FROM audit_log WHERE action='Sent back' AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + year);
+    const rev = personInfo(e.reviewer_id);
     return {
       year, cycleState: cy.state, goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus: st.status === 'Draft' ? (cy.goal_due && st.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : st.status, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
+      routing: { reviewer: rev ? { name: rev.name, email: rev.email } : null, approver: approverInfo(e), nextReceiver: receiverFor(e, stage) },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'Reviewed',
       canEditLdPlan: edit && (stage === 'goal' || (stage === 'self' && !cy.goal_due)),
       canEditLdActual: edit && stage === 'self',
@@ -237,13 +269,13 @@ function create(db, { visible }) {
     if (stage === 'goal') {
       needGoals(x);
       run('UPDATE assessment_status SET goal_done=1, updated_at=? WHERE employee_id=? AND year=?', stamp(), x.e.id, x.year);
-      return { ok: true, status: x.st.status, goalsSubmitted: true, version: audit(me.email, 'Submitted goals', x.e.name + ' ' + x.year, 'goals open', goalSummary(x)) };
+      return { ok: true, status: x.st.status, goalsSubmitted: true, receiver: receiverFor(x.e, 'goal'), version: audit(me.email, 'Submitted goals', x.e.name + ' ' + x.year, 'goals open', goalSummary(x)) };
     }
     needComplete(x, stage);
     const to = NEXT[x.st.status];
     setStatus(x, to, to === 'SelfEvaluated' ? ', opened=0, updated_after_review=0' : to === 'Reviewed' ? ', opened=1' : '');
     const v = audit(me.email, 'Submitted ' + stage + ' level', x.e.name + ' ' + x.year, x.st.status, to);
-    return { ok: true, status: to, version: v };
+    return { ok: true, status: to, receiver: receiverFor(x.e, stage), version: v };
   });
   const reject = (code, year, me, body) => tx(() => {
     const x = ctx(code, year, me); gate(x, me);
@@ -251,7 +283,7 @@ function create(db, { visible }) {
     const comment = String(body.comment || '').trim(); if (!comment) throw err(400, 'a comment is required to send back');
     setStatus(x, to, ', opened=0' + (to === 'Draft' && body.reopenGoals === true && x.cy.goal_due ? ', goal_done=0' : ''));
     const v = audit(me.email, 'Sent back', x.e.name + ' ' + x.year, x.st.status, to + ': ' + comment.slice(0, 500));
-    return { ok: true, status: to, version: v };
+    return { ok: true, status: to, receiver: rejectReceiver(x.e, to), version: v };
   });
   const reopenGoals = (code, year, me) => tx(() => {
     const x = ctx(code, year, me);
@@ -277,7 +309,7 @@ function create(db, { visible }) {
     needComplete(x, 'final');
     setStatus(x, 'Approved');
     const v = audit(me.email, 'Approved final level', x.e.name + ' ' + x.year, 'Reviewed', 'Approved');
-    return { ok: true, status: 'Approved', version: v };
+    return { ok: true, status: 'Approved', receiver: receiverFor(x.e, 'final'), version: v };
   }
   const approve = (code, year, me, body) => tx(() => _approve(code, year, me, body));
 

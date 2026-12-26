@@ -68,10 +68,17 @@ async function pageForm(code) {
     : f.stage === 'self'
       ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals.' : '')
       : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
+  const fmtRec = r => (r && r.name ? r.name + (r.email ? ' (' + r.email + ')' : '') : '');
+  const rt = f.routing || {};
+  const routeParts = [];
+  if (rt.reviewer && rt.reviewer.name) routeParts.push('Reviewer: <b>' + esc(rt.reviewer.name) + '</b>');
+  if (rt.approver && rt.approver.name) routeParts.push(esc(rt.approver.role || 'Approver') + ': <b>' + esc(rt.approver.name) + '</b>');
+  if (f.canSubmit && rt.nextReceiver && f.stage !== 'goal') routeParts.push('Submit sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
     '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
+    (routeParts.length ? '<p class="lead" style="margin-top:-8px">' + routeParts.join(' &middot; ') + '</p>' : '') +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
@@ -94,7 +101,7 @@ async function pageForm(code) {
     return o;
   };
   const act = async (path, body2, msg) => {
-    try { await post('/api/form/' + encodeURIComponent(code) + path, body2); await pageForm(code); note(msg, true); }
+    try { const res = await post('/api/form/' + encodeURIComponent(code) + path, body2); await pageForm(code); note(typeof msg === 'function' ? msg(res) : msg, true); }
     catch (err) { note(err.message, false); }
   };
   if ($('#bPastFill')) $('#bPastFill').onclick = async () => {
@@ -122,9 +129,27 @@ async function pageForm(code) {
   };
   if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'The self-evaluation is locked until you submit the goals again. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
-  if ($('#bSubmit')) $('#bSubmit').onclick = () => act('/submit', { levels: collect() }, 'Submitted');
-  if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Final & Approve', 'Set final levels and approve for ' + e.name + '? The record will be locked.', 'Final & Approve')) act('/approve', { levels: collect() }, 'Approved'); };
-  if ($('#bReject')) $('#bReject').onclick = async () => { const v = await mDialog({ title: 'Send back one step', text: 'The owner is notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) }); if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, 'Sent back one step'); };
+  if ($('#bSubmit')) $('#bSubmit').onclick = async () => {
+    const rec = rt.nextReceiver;
+    if (f.stage === 'goal') {
+      const ok = await mConfirm('Submit personal goals', 'Submit personal goals and L&D plan for ' + e.name + '?\n\nNext step: Self-evaluation unlocked for ' + e.name + (rt.reviewer ? '.\nAssigned reviewer (next stage): ' + fmtRec(rt.reviewer) : '.'), 'Submit goals');
+      if (ok) act('/submit', { levels: collect() }, () => 'Personal goals submitted — Self-evaluation is now unlocked for ' + e.name);
+    } else if (f.stage === 'self') {
+      const ok = await mConfirm('Submit self-evaluation', 'Submit self-evaluation for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour self-evaluation will be locked until reviewed.', 'Submit');
+      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' : 'Submitted'));
+    } else if (f.stage === 'review') {
+      const ok = await mConfirm('Submit review', 'Submit review for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour review will be sent for final approval.', 'Submit');
+      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' : 'Submitted'));
+    } else {
+      act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) : 'Submitted'));
+    }
+  };
+  if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Final & Approve', 'Set final levels and approve for ' + e.name + '?\n\nFinal levels will become official and visible to ' + e.name + '. The record will be locked.', 'Final & Approve')) act('/approve', { levels: collect() }, r => (r.receiver ? 'Approved — final levels released to ' + fmtRec(r.receiver) : 'Approved')); };
+  if ($('#bReject')) $('#bReject').onclick = async () => {
+    const target = f.stage === 'review' ? e.name + ' (Engineer)' : (f.stage === 'final' && rt.reviewer ? fmtRec(rt.reviewer) + ' (Reviewer)' : 'the previous owner');
+    const v = await mDialog({ title: 'Send back one step', text: 'Will be sent back to ' + target + '. They will be notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) });
+    if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) : 'Sent back one step'));
+  };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;
     const rv = await mDialog({ title: 'Request an edit', text: e.name + ' (final level now ' + (el.dataset.old || '-') + '). Nothing changes until the approver accepts it.', ok: 'Send request', fields: [{ id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }] }); if (!rv) return; const nv = rv.nv;
