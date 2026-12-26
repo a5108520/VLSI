@@ -93,7 +93,8 @@ svg .sl { transition:stroke-width .18s, opacity .18s; } svg .sl:hover { stroke-w
 svg text { font-family:inherit; }
 @media print { .top, .ctl, .tabs .btn, .flt, footer { display:none !important; } .tblw { max-height:none; overflow:visible; } body { background:#fff; } }textarea.ta { width:100%; min-width:220px; min-height:44px; font:inherit; font-size:.8rem; border:1px solid var(--s300); border-radius:8px; padding:4px 6px; resize:vertical; }
 td select { padding:3px 6px; border-radius:6px; border:1px solid var(--s300); font-weight:700; font:inherit; }
-.sent { background:#fef3c7; color:#92400e; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-weight:600; }td input[type=text], td input[type=number], td input[type=date] { padding:4px 6px; border:1px solid var(--s300); border-radius:6px; font:inherit; font-size:.82rem; }
+.sent { background:#fef3c7; color:#92400e; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-weight:600; }
+.gfb { background:#dbeafe; color:#1e3a8a; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-weight:600; }td input[type=text], td input[type=number], td input[type=date] { padding:4px 6px; border:1px solid var(--s300); border-radius:6px; font:inherit; font-size:.82rem; }
 td input.w { width:100%; min-width:160px; } td input.n { width:84px; }
 td input[type=color] { width:44px; height:28px; border:1px solid var(--s300); border-radius:6px; padding:0; }
 .okc { color:var(--green); font-weight:700; } #wTot { font-weight:700; margin-left:12px; }

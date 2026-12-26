@@ -21,7 +21,7 @@ async function pageForm(code) {
   $('#banner').removeAttribute('style');
   const f = await api('/api/form/' + encodeURIComponent(code)), e = f.engineer;
   const key = { self: ['self', 'selfNote'], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
-  const stageName = { goal: 'Personal goals', self: 'Self-evaluation', review: 'Review', final: 'Final & Approve' }[f.stage] || 'Locked';
+  const stageName = { goal: 'Personal goals', goal_review: 'Goal review', self: 'Self-evaluation', review: 'Review', final: 'Final & Approve' }[f.stage] || 'Locked';
   const optList = (v, blank) => '<option value="">' + (blank || '-') + '</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + n + '</option>').join('');
   const sel = (attrs, v, blank) => '<select ' + attrs + '>' + optList(v, blank) + '</select>';
   const canReq = f.cycleState === 'Open' && e.status === 'Approved';
@@ -64,24 +64,31 @@ async function pageForm(code) {
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
   const stageHelp = f.stage === 'goal'
-    ? ' Set your personal goal (1-5) for every sub-skill and fill in your L&amp;D plan; L&amp;D actual unlocks in Self-evaluation.'
-    : f.stage === 'self'
-      ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals.' : '')
-      : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
+    ? ' Set your personal goal (1-5) for every sub-skill and fill in your L&amp;D plan, then submit for reviewer confirmation; L&amp;D actual unlocks in Self-evaluation.'
+    : f.stage === 'goal_review'
+      ? (f.canConfirmGoals
+        ? ' Review the engineer&#39;s personal goals and L&amp;D plan, then Confirm goals (with optional feedback) or Send back with comments.'
+        : ' Personal goals and L&amp;D plan are awaiting reviewer confirmation before Self-evaluation opens.')
+      : f.stage === 'self'
+        ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals (requires re-confirmation).' : '')
+        : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
   const fmtRec = r => (r && r.name ? r.name + (r.email ? ' (' + r.email + ')' : '') : '');
   const rt = f.routing || {};
   const routeParts = [];
   if (rt.reviewer && rt.reviewer.name) routeParts.push('Reviewer: <b>' + esc(rt.reviewer.name) + '</b>');
   if (rt.approver && rt.approver.name) routeParts.push(esc(rt.approver.role || 'Approver') + ': <b>' + esc(rt.approver.name) + '</b>');
-  if (f.canSubmit && rt.nextReceiver && f.stage !== 'goal') routeParts.push('Submit sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
+  if (f.canConfirmGoals && rt.nextReceiver) routeParts.push('Confirm sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
+  else if (f.canSubmit && rt.nextReceiver) routeParts.push('Submit sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
-    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
+    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
     (routeParts.length ? '<p class="lead" style="margin-top:-8px">' + routeParts.join(' &middot; ') + '</p>' : '') +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
+    (f.goalFeedback ? '<div class="gfb">Goal confirmed by ' + esc(f.goalFeedback.by) + ' (' + esc(f.goalFeedback.ts) + '): ' + esc(f.goalFeedback.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
+    (f.canConfirmGoals ? '<button class="btn blue" id="bConfirmGoals">Confirm goals</button>' : '') +
     (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Final & Approve') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
     '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
@@ -127,13 +134,13 @@ async function pageForm(code) {
       note(n ? 'Filled ' + n + ' empty field(s) from ' + p.from + '. Check them, then Save draft.' : 'Nothing to fill: the editable fields are not empty or ' + p.from + ' has no matching values', n > 0);
     } catch (err) { note(err.message, false); }
   };
-  if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'The self-evaluation is locked until you submit the goals again. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
+  if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'Personal goals and L&D plan will reopen for editing and require reviewer confirmation again before self-evaluation. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = async () => {
     const rec = rt.nextReceiver;
     if (f.stage === 'goal') {
-      const ok = await mConfirm('Submit personal goals', 'Submit personal goals and L&D plan for ' + e.name + '?\n\nNext step: Self-evaluation unlocked for ' + e.name + (rt.reviewer ? '.\nAssigned reviewer (next stage): ' + fmtRec(rt.reviewer) : '.'), 'Submit goals');
-      if (ok) act('/submit', { levels: collect() }, () => 'Personal goals submitted — Self-evaluation is now unlocked for ' + e.name);
+      const ok = await mConfirm('Submit personal goals', 'Submit personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour reviewer will check and confirm them before Self-evaluation opens.', 'Submit goals');
+      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Personal goals submitted to ' + fmtRec(r.receiver) + ' for confirmation' : 'Personal goals submitted for confirmation'));
     } else if (f.stage === 'self') {
       const ok = await mConfirm('Submit self-evaluation', 'Submit self-evaluation for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour self-evaluation will be locked until reviewed.', 'Submit');
       if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' : 'Submitted'));
@@ -144,8 +151,18 @@ async function pageForm(code) {
       act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) : 'Submitted'));
     }
   };
+  if ($('#bConfirmGoals')) $('#bConfirmGoals').onclick = async () => {
+    const rec = rt.nextReceiver;
+    const v = await mDialog({ title: 'Confirm personal goals', text: 'Confirm personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) : '') + '\nSelf-evaluation will unlock for ' + e.name + '.', ok: 'Confirm goals', fields: [{ id: 'c', label: 'Feedback (optional)', type: 'textarea' }] });
+    if (v) act('/confirm-goals', { comment: v.c }, r => (r.receiver ? 'Personal goals confirmed — Self-evaluation unlocked for ' + fmtRec(r.receiver) : 'Personal goals confirmed'));
+  };
   if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Final & Approve', 'Set final levels and approve for ' + e.name + '?\n\nFinal levels will become official and visible to ' + e.name + '. The record will be locked.', 'Final & Approve')) act('/approve', { levels: collect() }, r => (r.receiver ? 'Approved — final levels released to ' + fmtRec(r.receiver) : 'Approved')); };
   if ($('#bReject')) $('#bReject').onclick = async () => {
+    if (f.stage === 'goal_review') {
+      const v = await mDialog({ title: 'Send back personal goals', text: 'Will be sent back to ' + e.name + ' (Engineer) to revise personal goals and L&D plan.', ok: 'Send back', fields: [{ id: 'c', label: 'Feedback / comment', type: 'textarea', required: true }] });
+      if (v) act('/reject', { comment: v.c }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) : 'Sent back'));
+      return;
+    }
     const target = f.stage === 'review' ? e.name + ' (Engineer)' : (f.stage === 'final' && rt.reviewer ? fmtRec(rt.reviewer) + ' (Reviewer)' : 'the previous owner');
     const v = await mDialog({ title: 'Send back one step', text: 'Will be sent back to ' + target + '. They will be notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) });
     if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) : 'Sent back one step'));
