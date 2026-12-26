@@ -211,7 +211,7 @@ export interface Finding {
 
 export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string }
 export interface WaiverEntry extends Waiver { index: number; covers: number; expired: boolean }
-export interface WaiversInfo { file: string | null; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number }
+export interface WaiversInfo { file: string | null; files?: string[]; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number; added?: string }
 export interface CheckHelp { check: string; title: string; category: string; what: string; why: string; fix: string }
 
 export interface FileText {
@@ -352,3 +352,45 @@ export interface DrawnWire {
 }
 
 export const NEW_PIN = "__new__";
+
+export interface InstanceConnPeer {
+  instance: string;
+  definition: string;
+  kind: "instance" | "top_port" | "constant" | "logic" | "unconnected";
+  in_count: number;
+  out_count: number;
+  total_links: number;
+  ports: string[];
+}
+
+export interface InstanceConnRow {
+  target_port: string;
+  target_direction: string;
+  width: number | null;
+  link_direction: "in" | "out" | "inout";
+  net: string;
+  expression: string;
+  peer_kind: "instance" | "top_port" | "constant" | "logic" | "unconnected";
+  peer_instance: string;
+  peer_definition: string;
+  peer_port: string;
+  from_instance: string;
+  from_port: string;
+  to_instance: string;
+  to_port: string;
+  hops: number;
+  via: string[];
+  mapping: string;
+}
+
+export interface InstanceConnectivity {
+  instance: string;
+  name: string;
+  definition: string;
+  is_top: boolean;
+  mode: "resolved" | "direct";
+  peer_count: number;
+  port_count: number;
+  peers: InstanceConnPeer[];
+  rows: InstanceConnRow[];
+}

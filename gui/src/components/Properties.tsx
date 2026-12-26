@@ -13,6 +13,7 @@ interface Props {
   onConnect: (port: string) => void;
   onDesign?: (kind: "replace" | "remove" | "param", instance: string) => void;
   onPortMap?: (instance: string) => void;
+  onConnectivity?: (instance: string) => void;
   onIoStudio?: (instance: string) => void;
   onChangeSet?: (module: string, instance: string) => void;
   onPathFrom?: (endpoint: string) => void;
@@ -33,7 +34,7 @@ function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?:
   );
 }
 
-function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onIoStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
+function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onConnectivity, onIoStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
   const [d, setD] = useState<InstanceDetail | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -71,6 +72,7 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
         <button data-testid="btn-open-rtl" onClick={() => onOpenSource(d.path)}>Open RTL</button>
         {d.children > 0 && <button data-testid="btn-drill" onClick={() => onDrill(d.path)}>Drill in</button>}
         {onPortMap && <button data-testid="btn-portmap" onClick={() => onPortMap(d.path)}>Port map</button>}
+        {onConnectivity && <button data-testid="btn-connectivity" title="Show all connected instances/cells and their port/net table" onClick={() => onConnectivity(d.path)}>Connectivity</button>}
         {onIoStudio && <button data-testid="btn-iostudio" title="The .io definition of this instance's module" onClick={() => onIoStudio(d.path)}>IO Studio</button>}
         {onChangeSet && <button data-testid="btn-addport" title={`add a port to module ${d.definition} (queued in the Change set)`} onClick={() => onChangeSet(d.definition, d.path)}>Add port…</button>}
         {onChangeSet && <button data-testid="btn-changeset" onClick={() => onChangeSet(d.definition, d.path)}>Change set…</button>}
@@ -237,7 +239,7 @@ export function Properties(p: Props) {
     <div className="panel props" data-testid="properties">
       <div className="props-body">
         {!sel && <div className="empty">Select an instance, connection or port.</div>}
-        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onIoStudio={p.onIoStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} onEdit={p.onEdit} onConnect={p.onConnect} />}
+        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onConnectivity={p.onConnectivity} onIoStudio={p.onIoStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} onEdit={p.onEdit} onConnect={p.onConnect} />}
         {sel?.type === "endpoint" && <EndpointProps path={sel.path} onTrace={p.onTrace} onOpenSource={p.onOpenSource} onConnect={p.onConnect} onPathFrom={p.onPathFrom} onBulkFrom={p.onBulkFrom} onEdit={p.onEdit} />}
         {sel?.type === "edge" && <EdgeProps edge={sel.edge} onSelectEndpoint={p.onSelectEndpoint} />}
       </div>

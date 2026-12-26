@@ -180,7 +180,7 @@ export interface Ctx {
   run: (s: EditSpec) => void; fail: (msg: string) => void;
   onConnect: (port: string) => void; onTrace: (ep: string, dir: string) => void; onOpenSource: (obj: string) => void;
   onSelectPinList: (p: string[]) => void; onSelectNodes: (p: string[]) => void; onDrill: (p: string) => void;
-  onProps: (sel: { type: "instance" | "endpoint"; path: string }) => void; onPortMap: (p: string) => void; onIoStudio?: (p: string) => void;
+  onProps: (sel: { type: "instance" | "endpoint"; path: string }) => void; onPortMap: (p: string) => void; onConnectivity?: (p: string) => void; onIoStudio?: (p: string) => void;
   onDesign: (kind: "replace" | "remove" | "param", inst: string) => void; onSearch: (query: string | null, source: string) => void;
   onUp: () => void; onAddIp: () => void; onToggleView: () => void; detail: boolean; instDef: (path: string) => Promise<{ definition: string; ports: { name: string; connected: boolean; direction: string }[] }>;
 }
@@ -453,6 +453,7 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
     { id: "node-drill", label: "Drill in", disabled: node.children ? undefined : "no children", run: () => c.onDrill(inst) },
     { id: "node-rtl", label: "Open RTL", run: () => c.onOpenSource(inst) },
     { id: "node-ports", label: "Port map", run: () => c.onPortMap(inst) },
+    ...(c.onConnectivity ? [{ id: "node-conn", label: "Connectivity trace (connected instances)", run: () => c.onConnectivity!(inst) }] : []),
     ...(c.onIoStudio ? [{ id: "node-io", label: "IO Studio (.io)…", run: () => c.onIoStudio!(inst) }] : []), "-",
     { id: "node-addport", label: `Add port to ${def}…`, run: () => c.run({
       title: `Add a port to module ${def}`, lines: [`every instance of ${def} gets the port (unconnected)`],

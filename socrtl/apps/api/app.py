@@ -690,7 +690,21 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 ws, err = [], str(exc)
             ap = apply(q.model.check_findings, ws)
             model = q.model if not ap.waived else q.model.model_copy(update={"check_findings": tuple(ap.active)})
-            hit = {"file": wf, "waivers": ws, "applied": ap, "error": err, "model": model}
+            inst_issues: dict[str, dict[str, int]] = {}
+            for f in ap.active:
+                ip = f.instance_path or ""
+                if not ip:
+                    continue
+                sev = f.severity.value
+                parts = ip.split(".")
+                for k in range(1, len(parts) + 1):
+                    anc = ".".join(parts[:k])
+                    bucket = inst_issues.get(anc)
+                    if bucket is None:
+                        inst_issues[anc] = {sev: 1}
+                    else:
+                        bucket[sev] = bucket.get(sev, 0) + 1
+            hit = {"file": wf, "waivers": ws, "applied": ap, "error": err, "model": model, "inst_issues": inst_issues}
             wcache.clear()
             wcache[key] = hit
         return hit
@@ -815,6 +829,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                   group: bool = True, snapshot: Snap = None) -> list[dict]:
         return guard(lambda: svc(snapshot).hierarchy(depth=depth, root=root, group_replicated=group))
 
+    @app.get("/api/hierarchy/search", tags=["query"])
+    def hierarchy_search(q: str, limit: Annotated[int, Query(ge=1, le=2000)] = 300,
+                         snapshot: Snap = None) -> dict[str, Any]:
+        from socrtl.services.pattern import PatternError
+
+        try:
+            return guard(lambda: svc(snapshot).hierarchy_search(q, limit=limit))
+        except PatternError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.get("/api/children", tags=["query"])
     def children(path: str, snapshot: Snap = None) -> list[dict]:
         q = svc(snapshot)
@@ -832,11 +856,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             buckets: dict[str, list[dict[str, Any]]] = {g: [] for g in GROUPS}
             for p in ports:
                 buckets[port_group(p.name, p.direction)].append(p.model_dump())
-            issues: dict[str, int] = {}
-            for f in active_model(q).check_findings:
-                ip = f.instance_path or ""
-                if ip == path or ip.startswith(path + "."):
-                    issues[f.severity.value] = issues.get(f.severity.value, 0) + 1
+            issues = dict(waiver_view(q)["inst_issues"].get(path, {}))
             try:
                 s = q.get_source(info.instance.id)
                 src = SourceRef(object=path, rel_path=s.rel_path, start_line=s.start_line,
@@ -852,6 +872,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 issues=issues, source=src)
 
         return guard(build)
+
+    @app.get("/api/instance/connectivity", tags=["query"])
+    def instance_connectivity(path: str, mode: str = "resolved", snapshot: Snap = None) -> dict[str, Any]:
+        """All instances/cells connected to ``path``, with a per-port net / from / to detail table."""
+        if mode not in ("resolved", "direct"):
+            raise HTTPException(422, "mode must be 'resolved' or 'direct'")
+        return guard(lambda: svc(snapshot).instance_connectivity(path, mode=mode))
 
     @app.get("/api/endpoint", tags=["query"])
     def endpoint(path: str, snapshot: Snap = None) -> dict[str, Any]:
@@ -1333,7 +1360,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         a, z, ins = edit
         if "\r\n" in text:
             ins = ins.replace("\n", "\r\n")
-        pf.write_bytes((text[:a] + ins + text[z:]).encode("utf-8"))
+        with lock:
+            pf.write_bytes((text[:a] + ins + text[z:]).encode("utf-8"))
+            wcache.clear()   # never trust the file's time stamp right after writing it (network shares cache it)
         log_activity(pf.parent, f"waiver file added to project.yaml waivers: {rel}")
         return {**waivers_payload(svc(None)), "added": rel}
 

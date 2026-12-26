@@ -22,6 +22,7 @@ editing that statement changes ALL of them - the selection is never broadened si
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import re
 import threading
 from dataclasses import dataclass, field
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from socrtl.model.schema import DesignModel, EdgeKind, EndpointKind
-from socrtl.services.pattern import PatternError, compile_pattern, scope_matcher
+from socrtl.services.pattern import PatternError, compile_pattern, is_pattern, scope_matcher
 
 _IDX = re.compile(r"\[\d+\]")
 KINDS = ("port", "net", "variable", "signal", "instance")
@@ -144,9 +145,15 @@ class _Ctx:
         self.summary = {s.endpoint_id: s for s in model.endpoint_summaries}
         self.defs = {d.id: d for d in model.definitions}
         self._lines: dict[str, list[str]] = {}
+        self._where_cache: dict[str, dict[str, Any] | None] = {}
+        self._inst_group: dict[str, str] = {}
         self._drivers: dict[str, list[str]] | None = None
         self._eps_sorted: list[Any] | None = None
         self._inst_sorted: list[Any] | None = None
+        self._insts_dot_sorted: list[Any] | None = None
+        self._eps_by_kind: dict[EndpointKind, list[Any]] | None = None
+        self._eps_by_inst: dict[str, list[Any]] | None = None
+        self._eps_by_name_lower: dict[str, list[Any]] | None = None
         self._by_path: dict[str, Any] | None = None
         self._members: dict[str, list[str]] | None = None
 
@@ -160,6 +167,47 @@ class _Ctx:
         if self._inst_sorted is None:
             self._inst_sorted = sorted(self.m.instances, key=lambda x: x.path)
         return self._inst_sorted
+
+    def instances_dot_sorted(self) -> list[Any]:
+        if self._insts_dot_sorted is None:
+            self._insts_dot_sorted = sorted(self.m.instances, key=lambda x: x.path + ".")
+        return self._insts_dot_sorted
+
+    def eps_by_kind(self, kind_str: str) -> list[Any]:
+        if self._eps_by_kind is None:
+            by_k: dict[EndpointKind, list[Any]] = {}
+            for ep in self.endpoints_sorted():
+                by_k.setdefault(ep.kind, []).append(ep)
+            self._eps_by_kind = by_k
+        if kind_str == "signal":
+            return self.endpoints_sorted()
+        want = next(iter(_EP_KINDS[kind_str]))
+        return self._eps_by_kind.get(want, [])
+
+    def eps_by_inst(self) -> dict[str, list[Any]]:
+        if self._eps_by_inst is None:
+            by_i: dict[str, list[Any]] = {}
+            for ep in self.endpoints_sorted():
+                by_i.setdefault(ep.instance_id, []).append(ep)
+            self._eps_by_inst = by_i
+        return self._eps_by_inst
+
+    def eps_by_name_lower(self) -> dict[str, list[Any]]:
+        if self._eps_by_name_lower is None:
+            by_n: dict[str, list[Any]] = {}
+            for ep in self.endpoints_sorted():
+                by_n.setdefault(ep.name.lower(), []).append(ep)
+            self._eps_by_name_lower = by_n
+        return self._eps_by_name_lower
+
+    def group_of_inst(self, inst_id: str, fallback_path: str) -> str:
+        cached = self._inst_group.get(inst_id)
+        if cached is not None:
+            return cached
+        inst = self.inst.get(inst_id)
+        g = _IDX.sub("[*]", inst.path) if inst is not None else group_of(fallback_path)
+        self._inst_group[inst_id] = g
+        return g
 
     def eps_by_path(self) -> dict[str, Any]:
         if self._by_path is None:
@@ -187,24 +235,50 @@ class _Ctx:
             r = self.regions.get(p.region_id or "")
             if r is not None and p.kind.value != "continuous_assign":
                 procs.setdefault(r.file_id, []).append((r.start_byte, r.end_byte, p.kind.value))
+        proc_starts: dict[str, list[int]] = {}
+        for fid, plist in procs.items():
+            plist.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+            proc_starts[fid] = [x[0] for x in plist]
+        region_kind: dict[str, str] = {}
         out: dict[str, set[str]] = {}
         for e in self.m.edges:
             if e.kind == EdgeKind.CONTINUOUS_ASSIGNMENT:
                 out.setdefault(e.target_id, set()).add("assign")
             elif e.kind == EdgeKind.PROCEDURAL_ASSIGNMENT:
-                r = self.regions.get(e.region_id or "")
-                kind = "always"
-                if r is not None:   # the innermost process containing the assignment
-                    inside = [p for p in procs.get(r.file_id, ()) if p[0] <= r.start_byte < p[1]]
-                    if inside:
-                        kind = min(inside, key=lambda p: p[1] - p[0])[2]
+                rid = e.region_id
+                if rid is None:
+                    kind = "always"
+                elif rid in region_kind:
+                    kind = region_kind[rid]
+                else:
+                    kind = "always"
+                    r = self.regions.get(rid)
+                    if r is not None:   # the innermost process containing the assignment
+                        plist = procs.get(r.file_id)
+                        if plist:
+                            idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
+                            best_span = None
+                            while idx >= 0:
+                                ps, pe, pk = plist[idx]
+                                if r.start_byte < pe:
+                                    span = pe - ps
+                                    if best_span is None or span < best_span:
+                                        best_span = span
+                                        kind = pk
+                                idx -= 1
+                    region_kind[rid] = kind
                 out.setdefault(e.target_id, set()).add(kind)
         self._drivers = {k: sorted(v) for k, v in out.items()}
         return self._drivers
 
     def where(self, region_id: str | None) -> dict[str, Any] | None:
-        r = self.regions.get(region_id or "")
+        if not region_id:
+            return None
+        if region_id in self._where_cache:
+            return self._where_cache[region_id]
+        r = self.regions.get(region_id)
         if r is None:
+            self._where_cache[region_id] = None
             return None
         f = self.files[r.file_id]
         if f.path not in self._lines:
@@ -214,7 +288,9 @@ class _Ctx:
                 self._lines[f.path] = []
         lines = self._lines[f.path]
         text = lines[r.start_line - 1].strip() if 0 < r.start_line <= len(lines) else ""
-        return {"key": f"{f.rel_path}:{r.start_line}:{r.start_col}", "file": f.rel_path, "line": r.start_line, "text": text}
+        res = {"key": f"{f.rel_path}:{r.start_line}:{r.start_col}", "file": f.rel_path, "line": r.start_line, "text": text}
+        self._where_cache[region_id] = res
+        return res
 
     def template_of(self, ep) -> dict[str, Any] | None:
         inst = self.inst.get(ep.instance_id)
@@ -258,25 +334,91 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
     def in_scope(path: str) -> bool:
         return m_scope is None or m_scope(path)
 
+    def_cache: dict[str | None, bool] = {}
+
     def ok_def(d: str | None) -> bool:
-        return m_def is None or (d is not None and m_def(d))
+        if m_def is None:
+            return True
+        res = def_cache.get(d)
+        if res is None:
+            res = d is not None and m_def(d)
+            def_cache[d] = res
+        return res
+
+    total = 0
+    groups: dict[str, dict[str, Any]] = {}
+    templates: dict[str, dict[str, Any]] = {}
+
+    def _record_meta(grp: str, state: str, path: str, tpl: dict[str, Any] | None) -> None:
+        g = groups.get(grp)
+        if g is None:
+            groups[grp] = {"group": grp, "count": 1, "states": {state: 1}, "paths": [path]}
+        else:
+            g["count"] += 1
+            g["states"][state] = g["states"].get(state, 0) + 1
+            if len(g["paths"]) < 200:
+                g["paths"].append(path)
+        if tpl is not None:
+            tk = tpl["key"]
+            e = templates.get(tk)
+            if e is None:
+                templates[tk] = {**tpl, "count": 1}
+            else:
+                e["count"] += 1
 
     if q.kind == "instance":
         for i in ctx.instances_sorted():
             if not (ok_name(i.name) and in_scope(i.path)) or not ok_def(i.definition_name):
                 continue
             syn = ctx.isyn.get(i.id)
-            hits.append({"path": i.path, "name": i.name, "kind": "instance", "direction": None, "width": None, "definition": i.definition_name,
-                         "state": "Elaborated", "group": group_of(i.path), "template": ctx.where(syn.statement_region_id) if syn else None})
+            tpl = ctx.where(syn.statement_region_id) if syn else None
+            grp = group_of(i.path)
+            total += 1
+            _record_meta(grp, "Elaborated", i.path, tpl)
+            if len(hits) < limit:
+                hits.append({"path": i.path, "name": i.name, "kind": "instance", "direction": None, "width": None,
+                             "definition": i.definition_name, "state": "Elaborated", "group": grp, "template": tpl})
     else:
         want = _EP_KINDS[q.kind]
-        drv = ctx.drivers()
-        for ep in ctx.endpoints_sorted():
-            if ep.kind not in want or not ok_name(ep.name) or not in_scope(ep.path):
+        drv = ctx.drivers() if q.driver is not None else None
+        inst_scope_cache: dict[str, bool] = {}
+        name_literal = q.name is not None and not is_pattern(q.name)
+        scope_literal = q.scope is not None and not is_pattern(q.scope)
+        scope_low = q.scope.lower() if scope_literal and q.scope is not None else ""
+        if name_literal and q.name is not None:
+            candidates = ctx.eps_by_name_lower().get(q.name.lower(), ())
+        elif q.definition or scope_literal:
+            by_inst = ctx.eps_by_inst()
+            cands: list[Any] = []
+            for inst in ctx.instances_dot_sorted():
+                if not ok_def(inst.definition_name):
+                    continue
+                if scope_literal:
+                    ip = inst.path.lower()
+                    if not (ip == scope_low or ip.startswith(scope_low + ".") or ip.startswith(scope_low + "[")
+                            or scope_low.startswith(ip + ".") or scope_low.startswith(ip + "[")):
+                        continue
+                eps_i = by_inst.get(inst.id)
+                if eps_i:
+                    cands.extend(eps_i)
+            candidates = cands
+        else:
+            candidates = ctx.eps_by_kind(q.kind)
+        for ep in candidates:
+            if ep.kind not in want:
                 continue
-            kinds = drv.get(ep.id, [])
-            if q.driver is not None and (kinds if q.driver == "none" else DRIVERS[q.driver] not in kinds):
+            if not name_literal and not ok_name(ep.name):
                 continue
+            if name_literal and m_words and not all(w(ep.name) for w in m_words):
+                continue
+            if m_scope is not None:
+                iok = inst_scope_cache.get(ep.instance_id)
+                if iok is None:
+                    inst_o = ctx.inst.get(ep.instance_id)
+                    iok = bool(inst_o and m_scope(inst_o.path))
+                    inst_scope_cache[ep.instance_id] = iok
+                if not iok and not m_scope(ep.path):
+                    continue
             if q.direction and (ep.direction is None or ep.direction.value != q.direction):
                 continue
             if q.width is not None and ep.width != q.width:
@@ -284,30 +426,33 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
             inst = ctx.inst.get(ep.instance_id)
             if not ok_def(inst.definition_name if inst else None):
                 continue
+            if q.driver is not None:
+                assert drv is not None
+                kinds = drv.get(ep.id, [])
+                if q.driver == "none":
+                    if kinds:
+                        continue
+                elif DRIVERS[q.driver] not in kinds:
+                    continue
             st = ctx.state_of(ep)
             if q.state and st.lower() != q.state:
                 continue
-            decl = ctx.where(ep.region_id)
-            hits.append({"path": ep.path, "name": ep.name, "kind": ep.kind.value.lower(), "direction": ep.direction.value if ep.direction else None,
-                         "width": ep.width, "range": f"[{ep.msb}:{ep.lsb}]" if ep.msb is not None and ep.lsb is not None else None,
-                         "definition": inst.definition_name if inst else None, "state": st, "driver": kinds,
-                         "declared": decl and {"file": decl["file"], "line": decl["line"]},
-                         "group": group_of(ep.path), "template": ctx.template_of(ep)})
-    total = len(hits)
-    groups: dict[str, dict[str, Any]] = {}
-    for h in hits:
-        g = groups.setdefault(h["group"], {"group": h["group"], "count": 0, "states": {}, "paths": []})
-        g["count"] += 1
-        g["states"][h["state"]] = g["states"].get(h["state"], 0) + 1
-        if len(g["paths"]) < 200:
-            g["paths"].append(h["path"])
-    templates: dict[str, dict[str, Any]] = {}
-    for h in hits:
-        t = h["template"]
-        if t:
-            e = templates.setdefault(t["key"], {**t, "count": 0})
-            e["count"] += 1
-    return {"query": q.describe(), "total": total, "truncated": total > limit, "hits": hits[:limit],
+            grp = ctx.group_of_inst(ep.instance_id, ep.path)
+            tpl = ctx.template_of(ep)
+            total += 1
+            _record_meta(grp, st, ep.path, tpl)
+            if len(hits) < limit:
+                if drv is None:
+                    drv = ctx.drivers()
+                kinds = drv.get(ep.id, [])
+                decl = ctx.where(ep.region_id)
+                hits.append({"path": ep.path, "name": ep.name, "kind": ep.kind.value.lower(),
+                             "direction": ep.direction.value if ep.direction else None,
+                             "width": ep.width, "range": f"[{ep.msb}:{ep.lsb}]" if ep.msb is not None and ep.lsb is not None else None,
+                             "definition": inst.definition_name if inst else None, "state": st, "driver": kinds,
+                             "declared": decl and {"file": decl["file"], "line": decl["line"]},
+                             "group": grp, "template": tpl})
+    return {"query": q.describe(), "total": total, "truncated": total > limit, "hits": hits,
             "groups": sorted(groups.values(), key=lambda g: g["group"]),
             "templates": sorted(templates.values(), key=lambda t: (t["file"], t["line"]))}
 

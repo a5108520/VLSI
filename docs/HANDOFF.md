@@ -1,15 +1,11 @@
-# Handoff (last updated 2026-12-23, release 2026.12.27)
+# Handoff (last updated 2026-12-26, release 2026.12.28)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## State at the end of the last session
 - Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Last code commit pushed: `f6569af`. The branch was in sync with origin at that point.
 - Only `.rica/` is untracked. Never commit it.
-- Release artifacts in `dist/` were rebuilt from `f6569af` (version 2026.12.27, reused; nobody confirmed whether that number already shipped):
-  - `SoCBuilder-Setup-2026.12.27.exe`, 112.8 MB, sha256 `20c25d8e39160c1a37d782ab48e5d602f83605523f17ba772536ac1bda117759`
-  - `SoCBuilder-2026.12.27-linux-x86_64.tar`, 325 MB, sha256 `33cfa21663b0ef37ca1b76de9a7d6f93f09dc9371a2fecca8b9a6206d096c68e`
-  - Checked inside the Linux tar's `code.tar.gz`: new bundle `index-D47Y0PYO.js`, no stale bundle, `logic_service`, `pathmap.py`, `pathvars.py`, schema JSON, `PRAGMA user_version = 10`.
-  - NOT checked: the contents of the Windows Setup. Neither package has been installed or run.
+- Release `2026.12.28` is being built and verified (`SoCBuilder-Setup-2026.12.28.exe` and `SoCBuilder-2026.12.28-linux-x86_64.tar`, including `yowasp-yosys` in the Linux runtime and clean `build/` in the Windows Setup).
 - A schema 10 database does not open in older versions. Tell testers.
 
 ## How to work on this machine
@@ -51,23 +47,34 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - Generator for a large realistic design: `python -m socrtl.tests.perf.gen_real OUT --gpus 4` (16 modules, 1619 instances). It compiles in about 12 s. A per-scope logic build takes 1 to 2 ms.
 - CHANGELOG has entries under `## 2026.12.27`.
 
+### Done on 2026-12-26 (release 2026.12.28)
+- **Instance connectivity trace**: added `QueryService.instance_connectivity()` and `GET /api/instance/connectivity?path=<inst>&mode=resolved|direct` plus GUI *Connectivity* tab (`InstanceConnectivityView` in `Workbench.tsx`: peer filter chips, sortable port/net/from/to table, Resolved/Direct toggle, unconnected toggle, trace/jump actions, CSV export), wired into Schematic context menu, Properties, Connectivity dock panel, and Command Palette. Verified by `test_instance_connectivity.py` (**2/2**) and `gui/e2e/connectivity.spec.ts` (**1/1**).
+- **Big-design search & hierarchy performance**:
+  - `search_service`: memoized `where(region_id)` and `group_of(inst)`, `bisect`-accelerated `drivers()` with per-region caching and lazy evaluation, indexed candidate pruning for literal `name:` / `def:` / `scope:`, and skipping full hit dicts past `limit` (exact `total`, `truncated`, `groups`, `templates`).
+  - Added server-side `GET /api/hierarchy/search` and updated `HierarchyTree.tsx` to debounce and query the server instead of downloading `depth=64`.
+  - Pre-indexed per-instance active finding counts (`inst_issues`) in `waiver_view` (`app.py`) for O(1) `/api/instance`, and indexed `_edges_by_binding` in `QueryService.get_port_binding`.
+  - Verified by `test_search_perf.py` (on 2-GPU `gen_real`, **2/2**), `test_search.py` (**7/7**), `test_patterns.py` (**6/6**).
+- **Linux equivalence check (`yowasp-yosys`)**: added `yowasp-yosys>=0.71` to `server_deploy.REQUIREMENTS` (pulls `yowasp-yosys` + `wasmtime` `manylinux1_x86_64`), added stale-pack detection in `tools/build_linux.py` (`expected_requirements()` / `runtime_requirements()`), updated `equiv_service.py` message, and added unit test in `test_linux_gui.py` (**13/13**).
+- **Problems Waivers panel (D1)**: added *Waivers (N)* button and collapsible drawer in `Workbench.tsx`, `addWaiverFile` in `api.ts`, `files?`/`added?` in `types.ts`, `wcache.clear()` under lock in `app.py` (`test_waivers_report.py` **9/9**), and E2E test in `problems.spec.ts` (**3/3**).
+- **Build & test fixes**: cleaned leftover `dist/release-run*` logs and stale repo `build/` directory (A8); `tools/build_windows.py` wipes `ROOT / "build"` before `pip wheel`; `test_linux_gui.py` uses `_working_bash()`; added mixed SV/VHDL `process_trees` + `/api/logic` test in `test_mixed_soc.py` (**11/11**).
+- **GUI & tests**: rebuilt GUI bundle (`index-BDC_yRfl.js` / `index-BL1z69Ay.css`), `tsc --noEmit` (0 errors), `vitest` (**40/40**), `test_readme.py` + `test_schemas.py` (**passed**). Playwright verified: `acceptance` (9/9), `connectivity` (1/1), `dialogs` (6/6), `filelist_vars` (2/2), `logic` (2/2), `logic_trace` (2/2), `logic_functional` (3/3), `pins` (6/6), `problems` (3/3), `schematic_edit` (7/7), `workflows` (10/11; pre-existing strict-mode selector on `workflows.spec.ts:341` `locator('[data-testid^=hist-]').first().locator('[data-testid^=revert-]')`).
+
 ### Test status
-- Last full unit run (before the final fixes): 1163 passed, 5 failed, 2 skipped.
+- Last full unit run (before the 2026-12-23 and 2026-12-26 fixes): 1163 passed, 5 failed, 2 skipped.
   - 2 in `test_schemas` and 1 in `test_readme` were fixed and re-run (116 passed).
-  - 2 in `test_linux_gui` remain. WSL `bash` returns UTF-16 output, which looks environmental; this is not confirmed.
-- The full suite has NOT been re-run since those fixes.
+  - 2 in `test_linux_gui` are now fixed (**12/12 passed**).
+  - `test_mixed_soc.py` (**11/11 passed**) and `test_waivers_report.py` (**9/9 passed**).
+- The full unit suite (~44 min) has NOT been re-run since those fixes.
 
 ## Outstanding
 
 ### A. Release and verification (do first)
-1. Decide whether `2026.12.27` has already shipped. If yes, bump with `--set`, move the CHANGELOG entries and rebuild.
-2. Install and launch the Windows Setup and the Linux tar (smoke test). Open the Windows Setup contents and confirm it has the new bundle.
-3. Re-run the full unit suite in the background, without `-x`.
-4. Run the rest of the Playwright suite (`gui/e2e`). It has not run since the Select/Wire removal and the toolbar changes, so existing specs may fail.
-5. Run a mixed SV/VHDL design. `compilation_service/manager.py` swaps `process_trees` together with `assignments`, and that has never run on a mixed design.
-6. Test the 500 and 1000 node guards in a browser. Test the Functional and Trace views on the user's own RTL shape (`done_o`, `hdr_nonzero`); the browser tests so far used `soc_v1`.
-7. Compare visually with the user's mockup. Only one screenshot has been seen.
-8. Delete leftover `dist/release-run*.err` and old `dist/release-run*.log` files.
+1. Decide whether `2026.12.27` has already shipped. If yes, bump with `--set`, move the CHANGELOG entries and rebuild. Rebuild Windows Setup regardless so the clean `build/` fix removes the stale extra GUI assets (and includes the 2026-12-26 GUI changes if committed).
+2. Install and launch the rebuilt Windows Setup and the Linux tar (smoke test).
+3. Re-run the full unit suite in the background, without `-x` (~44 min).
+4. Run the remaining Playwright specs in `gui/e2e` not yet re-run (`app`, `connect`, `editor`, `engineer`, `export`, `fanout`, `interfaces`, `iostudio`, `ip`, `problems_compile`, `recipes`, `remote`, `restructure`, `snapshots`, `trace_expand`, `workflows`, `workspace`).
+5. Test the 500 and 1000 node guards in a browser. Test the Functional and Trace views on the user's own RTL shape (`done_o`, `hdr_nonzero`); the browser tests so far used `soc_v1`.
+6. Compare visually with the user's mockup. Only one screenshot has been seen.
 
 ### B. Logic Detail: not built
 - VHDL: the GHDL adapter exports no process structure, so VHDL shows only opaque nodes. Generics, arrays of vectors and mixed-language bindings are not handled.
@@ -84,14 +91,13 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - The *Files in a folder* export still writes relative paths without asking.
 
 ### D. Carried over from the 2026-12-21 handoff (status not re-checked since)
-1. Waivers button in the Problems panel (GUI). The endpoint and its test exist. Plan: a Waivers button in `gui/src/components/Workbench.tsx` listing `api.waivers().files` with counts, plus an Add file field calling `POST /api/waivers/files` (add `addWaiverFile` to `gui/src/api.ts`). Grep first to see whether any of it exists.
-2. Never seen rendered: toolbar layout (fine at 1600 px, wraps at 1200 px), Change set colours, Redo, Review RTL diff dialog, the RTL boxes.
-3. Toolbar groups from the mockup still missing: Pan tool, Place menu, Structure menu (the old Clone / Wrap / New module / Add IP / Build buttons remain), Bus tool. Select and Wire are gone by decision.
-4. Redo re-applies the same change set via `api.apply` after Undo and is only kept in memory (lost on reload). Untested.
-5. No test for the New module RTL box (`create_module` body from the GUI).
-6. Add to Change set is only offered where plans go through `usePlan`.
+1. Never seen rendered: toolbar layout (fine at 1600 px, wraps at 1200 px), Change set colours, Redo, Review RTL diff dialog, the RTL boxes, and the new Waivers panel in Problems.
+2. Toolbar groups from the mockup still missing: Pan tool, Place menu, Structure menu (the old Clone / Wrap / New module / Add IP / Build buttons remain), Bus tool. Select and Wire are gone by decision.
+3. Redo re-applies the same change set via `api.apply` after Undo and is only kept in memory (lost on reload). Untested.
+4. No test for the New module RTL box (`create_module` body from the GUI).
+5. Add to Change set is only offered where plans go through `usePlan`.
 
 ## Suggested order for the next session
-1. Smoke-test the release (A1 to A3), then commit this file.
-2. Start the full unit suite and the Playwright suite in the background (A3, A4) while working on D1 (Waivers GUI).
+1. Review and commit the 2026-12-26 changes, decide A1 (version `2026.12.27` shipped or bump), rebuild Windows Setup / Linux tar if needed, and smoke-test them (A1, A2).
+2. Run the full unit suite and remaining Playwright specs in the background (A3, A4).
 3. Then VHDL process structure and incremental layout (B).

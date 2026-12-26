@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type SnapRow, api } from "../api";
-import type { EndpointInfo, InstanceDetail, InterfaceLink, Selection } from "../types";
+import type { EndpointInfo, InstanceConnectivity, InstanceDetail, InterfaceLink, Selection } from "../types";
 
 /* Side panels of the workbench: left dock (Explorer, Interfaces, Selection sets, Snapshots), right dock (Outline,
    Connectivity) and the bottom Output log. Everything here reads the real backend; nothing is mocked. */
@@ -177,11 +177,40 @@ export function OutlinePanel({ selection, onSelect }: { selection: Selection; on
   );
 }
 
-export function ConnectivityPanel({ selection }: { selection: Selection }) {
+export function ConnectivityPanel({ selection, onOpenInstanceConnectivity }: { selection: Selection; onOpenInstanceConnectivity?: (path: string) => void }) {
   const path = selection?.type === "endpoint" ? selection.path : null;
+  const instPath = selection?.type === "instance" ? selection.path : null;
   const [e, setE] = useState<EndpointInfo | null>(null);
+  const [ic, setIc] = useState<InstanceConnectivity | null>(null);
   useEffect(() => { setE(null); if (path) api.endpoint(path).then(setE).catch(() => setE(null)); }, [path]);
-  if (!path) return <div className="empty">Select a port or net to see its connectivity.</div>;
+  useEffect(() => { setIc(null); if (instPath) api.instanceConnectivity(instPath).then(setIc).catch(() => setIc(null)); }, [instPath]);
+  if (instPath) {
+    if (!ic) return <div className="empty">loading…</div>;
+    return (
+      <div data-testid="connectivity-panel">
+        <div className="outline-head"><b>{ic.name}</b> <span className="muted">{ic.peer_count} connected peer{ic.peer_count === 1 ? "" : "s"}</span></div>
+        <div style={{ padding: "4px 10px" }}>
+          {onOpenInstanceConnectivity && (
+            <button className="primary small" data-testid="cp-open-iconn" onClick={() => onOpenInstanceConnectivity(ic.instance)}>
+              Open connectivity table
+            </button>
+          )}
+        </div>
+        {ic.peers.length === 0 ? <div className="empty">No connected instances.</div> : (
+          <table className="grid"><thead><tr><th>Peer</th><th className="num">In</th><th className="num">Out</th></tr></thead><tbody>
+            {ic.peers.slice(0, 30).map((p) => (
+              <tr key={`${p.kind}:${p.instance}`} title={p.definition ? `${p.instance} (${p.definition})` : p.instance}>
+                <td><code>{p.instance.split(".").pop() || p.instance}</code></td>
+                <td className="num">{p.in_count}</td>
+                <td className="num">{p.out_count}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        )}
+      </div>
+    );
+  }
+  if (!path) return <div className="empty">Select an instance, port or net to see its connectivity.</div>;
   if (!e) return <div className="empty">loading…</div>;
   const s = e.summary;
   return (

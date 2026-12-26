@@ -179,3 +179,45 @@ def test_vhdl_led_twin_elaborates_the_sv_module_under_the_vhdl_instance(design, 
     assert ("vsoc.u_crc.d", "vsoc.u_crc.q") in inside                   # the SV process, re-rooted at the VHDL instance
     top = next(i for i in m.instances if i.path == "vsoc")
     assert top.parameter_values["channels"] == "2"
+
+
+# ------------------------------------------------------------------------------------ logic view & process_trees
+def test_logic_graph_and_process_trees_across_mixed_languages(design, tmp_path):
+    root, db, _ = build(design, tmp_path)
+    c = client(root, db, tmp_path)
+    for inst_path in ("msoc_top.u_cfg", "msoc_top.g_lane[0].u_lane"):
+        r = c.get("/api/logic", params={"instance": inst_path})
+        assert r.status_code == 200, r.text
+        nodes = r.json()["graph"]["nodes"]
+        assert nodes, f"expected logic nodes for {inst_path}"
+        assert any(n["op"] == "DFF" for n in nodes), (inst_path, [n["op"] for n in nodes])
+    r_vhdl = c.get("/api/logic", params={"instance": "msoc_top.u_fifo"})
+    assert r_vhdl.status_code == 200, r_vhdl.text
+    assert isinstance(r_vhdl.json()["graph"], dict)
+
+    sub = tmp_path / "vhdl_led"
+    sub.mkdir()
+    root2, db2, m2 = build(design, sub, name="mixed_vhdl_led")
+    u_crc = next(i for i in m2.instances if i.path == "vsoc.u_crc")
+    crc_trees = [t for t in m2.process_trees if t.instance_id == u_crc.id]
+    assert crc_trees, "re-rooted SV child under VHDL top should preserve process_trees"
+    crc_expr_ids = {e.id for e in m2.expressions if e.id.startswith(f"{u_crc.id}/")}
+    def _check_refs(node):
+        if isinstance(node, dict):
+            for k in ("cond_expression_id", "expression_id", "iff_expression_id"):
+                if node.get(k) is not None:
+                    assert node[k] in crc_expr_ids, node
+            if node.get("assignment_id") is not None:
+                assert node["assignment_id"].startswith(f"{u_crc.id}/proc:"), node
+            for v in node.values():
+                _check_refs(v)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _check_refs(item)
+    _check_refs([t.model_dump() for t in crc_trees])
+    c2 = client(root2, db2, sub)
+    r_crc = c2.get("/api/logic", params={"instance": "vsoc.u_crc"})
+    assert r_crc.status_code == 200, r_crc.text
+    crc_nodes = r_crc.json()["graph"]["nodes"]
+    assert any(n["op"] == "DFF" for n in crc_nodes), [n["op"] for n in crc_nodes]
+    assert not any(n["op"] == "UNKNOWN" for n in crc_nodes), crc_nodes

@@ -173,7 +173,11 @@ export const api = {
   summary: () => get<Summary>("summary"),
   hierarchy: (root: string | undefined, depth: number) =>
     get<HierarchyRow[]>("hierarchy", { root, depth, group: false }),
+  hierarchySearch: (q: string, limit = 300) =>
+    get<{ rows: HierarchyRow[]; matches: number; truncated: boolean }>("hierarchy/search", { q, limit }),
   instance: (path: string) => get<InstanceDetail>("instance", { path }),
+  instanceConnectivity: (path: string, mode: "resolved" | "direct" = "resolved") =>
+    get<import("./types").InstanceConnectivity>("instance/connectivity", { path, mode }),
   graph: (scope: string, expand: string[] = [], detail = false) =>
     get<SchGraph>("graph", { scope, expand: expand.join(","), max_nodes: 500, detail }),
   /** The operator-level logic graph of one instance (extracted on demand, cached on the server). `only` continues after a boundary. */
@@ -198,6 +202,7 @@ export const api = {
   appNewEmpty: (b: { folder: string; top?: string; name?: string }) => post<AppOpened & { created: string }>("app/new-empty", b),
   waivers: () => get<WaiversInfo>("waivers"),
   addWaiver: (w: Waiver) => post<WaiversInfo>("waivers", w),
+  addWaiverFile: (path: string) => post<WaiversInfo>("waivers/files", { path }),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
   ipList: (search?: string) => get<{ ips: IpSummary[]; problems: { path: string; message: string }[] }>("ip", { search }),
   ipGet: (name: string, version?: string) => get<IpDetail>(`ip/${encodeURIComponent(name)}`, { version }),

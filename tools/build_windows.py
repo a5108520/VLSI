@@ -89,6 +89,7 @@ def stage(build: Path, cache: Path, version: str) -> Path:
         marker.unlink()
     # 2. SoC Builder (not editable) + dependencies + GHDL
     say("installing SoC Builder and its dependencies into it")
+    shutil.rmtree(ROOT / "build", ignore_errors=True)
     wheels = build / "wheel"
     shutil.rmtree(wheels, ignore_errors=True)
     run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(wheels), str(ROOT)])

@@ -518,6 +518,21 @@ select[data-testid="tb-snapshot"] { min-width: 270px; max-width: 340px; }
 .issue .pb-row-waive { display: none; position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font-size: 11px; padding: 1px 8px; }
 .issue:hover .pb-row-waive, .issue.sel .pb-row-waive { display: inline-block; }
 .pb-note.ok { color: var(--port-out); border-color: var(--port-out); }
+.pb-waivers-btn.on { border-color: var(--accent, #0e639c); background: var(--sel); }
+.pb-waivers { max-height: 220px; overflow: auto; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.pb-waivers-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pb-waivers-files { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
+.pb-waiver-file code { font-family: Consolas, monospace; font-size: 11px; color: var(--ink2); }
+.pb-waivers-list { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); padding-top: 4px; }
+.pb-waiver-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.pb-waiver-scope { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); }
+.pb-waiver-reason { flex: 1 1 180px; color: var(--ink); }
+.pb-waiver-cnt { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.pb-waiver-tag { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; border: 1px solid; }
+.pb-waiver-tag.stale { color: var(--warn); border-color: var(--warn); }
+.pb-waiver-tag.expired { color: var(--err); border-color: var(--err); }
+.pb-waivers-add { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 5px; }
+.pb-waivers-add input { flex: 1 1 260px; max-width: 460px; }
 .pb-menu { background: var(--menu-bg); border: 1px solid var(--bd); border-radius: 6px; box-shadow: var(--shadow); padding: 4px 0; min-width: 200px; }
 .pb-menu .mi { padding: 5px 14px; cursor: pointer; } .pb-menu .mi:hover { background: var(--sel); } .pb-menu .mi.disabled { opacity: .5; cursor: default; }
 
@@ -832,3 +847,12 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .logic-tracebar { position: absolute; left: 8px; top: 8px; right: 300px; background: var(--sidebar, #1a2230); border: 1px solid #2ee6d6; border-radius: 6px; padding: 4px 8px; font-size: 11px; z-index: 5; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lop.op-group { border-width: 2px; border-color: #6a8fd8; cursor: pointer; text-align: center; }
 .logic-groupbar { position: absolute; left: 8px; bottom: 28px; background: var(--sidebar, #1a2230); border: 1px solid var(--bd, #3b4a63); border-radius: 6px; padding: 3px 8px; font-size: 11px; z-index: 5; display: flex; gap: 8px; align-items: center; }
+
+/* Instance connectivity trace table */
+.ic { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.ic-peers { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.ic-chip { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.ic-chip:hover { background: var(--sel); }
+.ic-chip.on { border-color: var(--accent, #0e639c); background: var(--sel); font-weight: 600; }
+.ic-table { flex: 1; overflow: auto; }
+.ic-table table.grid td { vertical-align: middle; }

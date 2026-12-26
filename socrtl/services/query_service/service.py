@@ -108,6 +108,7 @@ class QueryService:
         self._expr = {x.id: x for x in m.expressions}
         self._graph: Graph | None = None
         self._smap: SourceMap | None = None
+        self._edges_by_binding: dict[str, list[ConnectivityEdge]] | None = None
         self._ep_by_inst: dict[str, list[Endpoint]] = {}
         for e in m.endpoints:
             self._ep_by_inst.setdefault(e.instance_id, []).append(e)
@@ -200,6 +201,241 @@ class QueryService:
             visit(t, 0)
         return rows
 
+    def hierarchy_search(self, query: str, limit: int = 300) -> dict:
+        """Server-side hierarchy search: returns matched instances + their ancestor chains as flat depth-first rows."""
+        from socrtl.services.pattern import compile_pattern
+
+        q = query.strip()
+        if not q:
+            return {"rows": [], "matches": 0, "truncated": False}
+        m = compile_pattern(q, "substring")
+        keep: set[str] = set()
+        matches = 0
+        truncated = False
+
+        def walk(inst: Instance, ancestors: list[str]) -> None:
+            nonlocal matches, truncated
+            if m(inst.name) or m(inst.path) or m(inst.definition_name):
+                if matches >= limit:
+                    truncated = True
+                    return
+                matches += 1
+                keep.update(ancestors)
+                keep.add(inst.id)
+            ancestors.append(inst.id)
+            for k in self._children.get(inst.id, ()):
+                walk(k, ancestors)
+            ancestors.pop()
+
+        for t in self.get_top():
+            walk(t, [])
+
+        rows: list[dict] = []
+
+        def emit(inst: Instance, d: int) -> None:
+            if inst.id not in keep:
+                return
+            kids = self._children.get(inst.id, [])
+            rows.append({"path": inst.path, "name": inst.name,
+                         "definition": inst.definition_name, "depth": d,
+                         "child_count": len(kids), "group_size": 1})
+            for k in kids:
+                emit(k, d + 1)
+
+        for t in self.get_top():
+            emit(t, 0)
+        return {"rows": rows, "matches": matches, "truncated": truncated}
+
+    def instance_connectivity(self, instance_path: str, mode: str = "resolved", max_hops: int = 64) -> dict:
+        """All instances/cells connected to ``instance_path``, with a per-port net / from / to detail table.
+
+        ``mode="resolved"`` traces through transparent pass-through hierarchy to the real connected cell ports;
+        ``mode="direct"`` stops at immediate sibling / parent ports.
+        """
+        if mode not in ("resolved", "direct"):
+            raise QueryError("mode must be 'resolved' or 'direct'")
+        info = self.get_instance(instance_path)
+        target = info.instance
+        ports = self.list_ports(target.path)
+        g = self.graph
+
+        def _is_inside(ep_inst_path: str) -> bool:
+            return ep_inst_path == target.path or ep_inst_path.startswith(target.path + ".")
+
+        rows: list[dict] = []
+        seen_rows: set[tuple] = set()
+
+        def _add_row(p: PortInfo, link_dir: str, net: str, peer_kind: str, peer_inst: str, peer_def: str,
+                     peer_port: str, hops: int, via: tuple[str, ...], mapping: str) -> None:
+            if peer_kind == "unconnected":
+                from_inst, from_port, to_inst, to_port = ("", "", target.path, p.name) if link_dir == "in" else (target.path, p.name, "", "")
+            elif link_dir == "in":
+                from_inst, from_port, to_inst, to_port = peer_inst, peer_port, target.path, p.name
+            else:
+                from_inst, from_port, to_inst, to_port = target.path, p.name, peer_inst, peer_port
+            key = (p.name, link_dir, net, peer_kind, peer_inst, peer_port)
+            if key in seen_rows:
+                return
+            seen_rows.add(key)
+            rows.append({
+                "target_port": p.name,
+                "target_direction": p.direction,
+                "width": p.width,
+                "link_direction": link_dir,
+                "net": net,
+                "expression": p.expression or "",
+                "peer_kind": peer_kind,
+                "peer_instance": peer_inst,
+                "peer_definition": peer_def,
+                "peer_port": peer_port,
+                "from_instance": from_inst,
+                "from_port": from_port,
+                "to_instance": to_inst,
+                "to_port": to_port,
+                "hops": hops,
+                "via": list(via),
+                "mapping": mapping,
+            })
+
+        def _next_edges(ep_id: str, trace_dir: str) -> list[tuple[ConnectivityEdge, Endpoint]]:
+            edges = g.out_all if trace_dir == "loads" else g.in_all
+            out = []
+            for e in edges.get(ep_id, ()):
+                rev = (e.kind == EdgeKind.BIDIRECTIONAL and
+                       ((trace_dir == "loads" and e.target_id == ep_id) or
+                        (trace_dir == "drivers" and e.source_id == ep_id)))
+                nb_id = (e.source_id if rev else e.target_id) if trace_dir == "loads" else (
+                    e.target_id if rev else e.source_id)
+                nb_ep = self._ep_by_id.get(nb_id)
+                if nb_ep is not None:
+                    out.append((e, nb_ep))
+            return out
+
+        for p in ports:
+            ep = self._ep.get(f"{target.path}.{p.name}")
+            if target.is_top:
+                dirs = ([("loads", "out")] if p.direction == "input"
+                        else [("drivers", "in")] if p.direction == "output"
+                        else [("drivers", "in"), ("loads", "out")])
+            else:
+                dirs = ([("drivers", "in")] if p.direction == "input"
+                        else [("loads", "out")] if p.direction == "output"
+                        else [("drivers", "in"), ("loads", "out")])
+            found_any = False
+            if ep is not None:
+                for trace_dir, link_dir in dirs:
+                    q: deque[tuple[str, int, str, tuple[str, ...], str]] = deque([(ep.id, 0, "", (), "DIRECT")])
+                    visited: set[str] = {ep.id}
+                    while q:
+                        cur_id, hops, first_net, via, last_map = q.popleft()
+                        for e, nb in _next_edges(cur_id, trace_dir):
+                            nb_inst = self._inst_by_id.get(nb.instance_id)
+                            if nb_inst is None:
+                                continue
+                            if cur_id == ep.id:
+                                if not target.is_top and _is_inside(nb_inst.path):
+                                    continue
+                                if target.is_top and not _is_inside(nb_inst.path):
+                                    continue
+                            net_path = first_net or (nb.path if nb.kind in (EndpointKind.NET, EndpointKind.VARIABLE) else "")
+                            mp = e.mapping.value if hasattr(e.mapping, "value") else str(e.mapping)
+                            if e.kind == EdgeKind.CONSTANT_DRIVE or nb.kind == EndpointKind.CONSTANT:
+                                _add_row(p, link_dir, net_path or p.expression or "", "constant", "<const>", "",
+                                         e.detail or nb.name or p.expression or "const", hops + 1, via, mp)
+                                found_any = True
+                                continue
+                            if nb.kind == EndpointKind.PORT:
+                                if nb_inst.id == target.id:
+                                    _add_row(p, link_dir, net_path or p.expression or "", "instance",
+                                             nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                    found_any = True
+                                    continue
+                                if nb_inst.is_top:
+                                    _add_row(p, link_dir, net_path or p.expression or "", "top_port",
+                                             nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                    found_any = True
+                                    continue
+                                if mode == "direct" and (
+                                    nb_inst.parent_id == target.parent_id
+                                    or nb_inst.id == target.parent_id
+                                    or (target.is_top and nb_inst.parent_id == target.id)
+                                ):
+                                    _add_row(p, link_dir, net_path or p.expression or "", "instance",
+                                             nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                    found_any = True
+                                    continue
+                                if mode == "resolved" and hops + 1 < max_hops:
+                                    nxt = [(ne, nn) for ne, nn in _next_edges(nb.id, trace_dir) if nn.id != cur_id]
+                                    if nxt and any(is_transparent(ne) for ne, _ in nxt):
+                                        if nb.id not in visited:
+                                            visited.add(nb.id)
+                                            q.append((nb.id, hops + 1, net_path, (*via, nb.path), mp))
+                                        continue
+                                _add_row(p, link_dir, net_path or p.expression or "", "instance",
+                                         nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                found_any = True
+                                continue
+                            # NET / VARIABLE
+                            if is_transparent(e) and hops + 1 < max_hops:
+                                nxt = [(ne, nn) for ne, nn in _next_edges(nb.id, trace_dir) if nn.id != cur_id]
+                                if nxt:
+                                    if any(is_transparent(ne) for ne, _ in nxt):
+                                        if nb.id not in visited:
+                                            visited.add(nb.id)
+                                            q.append((nb.id, hops + 1, net_path, via, mp))
+                                    else:
+                                        _add_row(p, link_dir, net_path or nb.path, "logic",
+                                                 nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                        found_any = True
+                                    continue
+                            elif not is_transparent(e):
+                                _add_row(p, link_dir, net_path or nb.path, "logic",
+                                         nb_inst.path, nb_inst.definition_name, nb.name, hops + 1, via, mp)
+                                found_any = True
+            if not found_any:
+                link_dir = ("out" if p.direction == "input" else "in") if target.is_top else (
+                    "in" if p.direction == "input" else "out")
+                _add_row(p, link_dir, p.expression or "", "unconnected", "", "", "", 0, (), "")
+
+        peer_map: dict[tuple[str, str, str], dict] = {}
+        for r in rows:
+            if r["peer_kind"] == "unconnected":
+                continue
+            pk = (r["peer_instance"], r["peer_definition"], r["peer_kind"])
+            pm = peer_map.get(pk)
+            if pm is None:
+                pm = {
+                    "instance": r["peer_instance"],
+                    "definition": r["peer_definition"],
+                    "kind": r["peer_kind"],
+                    "in_count": 0,
+                    "out_count": 0,
+                    "total_links": 0,
+                    "ports": [],
+                }
+                peer_map[pk] = pm
+            pm["total_links"] += 1
+            if r["link_direction"] == "in":
+                pm["in_count"] += 1
+            else:
+                pm["out_count"] += 1
+            if len(pm["ports"]) < 12 and r["target_port"] not in pm["ports"]:
+                pm["ports"].append(r["target_port"])
+
+        peers = sorted(peer_map.values(), key=lambda x: (-x["total_links"], x["instance"]))
+        rows.sort(key=lambda r: (_natural(r["target_port"]), r["link_direction"], r["peer_instance"], r["peer_port"]))
+        return {
+            "instance": target.path,
+            "name": target.name,
+            "definition": info.definition.name,
+            "is_top": target.is_top,
+            "mode": mode,
+            "peer_count": len(peers),
+            "port_count": len(ports),
+            "peers": peers,
+            "rows": rows,
+        }
+
     def list_ports(self, instance_path: str) -> list[PortInfo]:
         info = self.get_instance(instance_path)
         i = info.instance
@@ -246,7 +482,13 @@ class QueryService:
             names = [p.name for p in self._ports_by_def.get(i.definition_id, ())]
             raise self._suggest(port, names, f"port of {i.path}")
         expr = self._expr.get(c.expression_id) if c.expression_id else None
-        edges = tuple(e for e in self.model.edges if e.binding_id == c.id)
+        if self._edges_by_binding is None:
+            idx: dict[str, list[ConnectivityEdge]] = {}
+            for e in self.model.edges:
+                if e.binding_id:
+                    idx.setdefault(e.binding_id, []).append(e)
+            self._edges_by_binding = idx
+        edges = tuple(self._edges_by_binding.get(c.id, ()))
         return BindingInfo(instance=i.path, port=port, connection=c,
                            expression_text=expr.text if expr else None,
                            unconnected=c.expression_id is None, edges=edges)

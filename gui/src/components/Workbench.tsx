@@ -4,7 +4,7 @@ import { api, localTime, reportUrl, type EcrRecord, type PathsResult } from "../
 import { refLabel } from "./Ecr";
 import { ChangeReports } from "./ReviewReport";
 import { sortFindings } from "../model";
-import type { CheckHelp, Finding, HierarchyRow, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
+import type { CheckHelp, Finding, HierarchyRow, InstanceConnRow, InstanceConnectivity, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
 import { Icon } from "./Icons";
 
 /* Engineer workbench views: command palette / quick open, design overview, port map, connection path finder,
@@ -264,6 +264,145 @@ export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource }: {
   );
 }
 
+// ------------------------------------------------------------------------------------------------ instance connectivity
+export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInstance, onOpenConnectivity, onTrace, onOpenSource }: {
+  path: string;
+  onSelectEndpoint: (p: string) => void;
+  onSelectInstance: (p: string) => void;
+  onOpenConnectivity: (p: string) => void;
+  onTrace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean) => void;
+  onOpenSource: (o: string) => void;
+}) {
+  const [mode, setMode] = useState<"resolved" | "direct">("resolved");
+  const [data, setData] = useState<InstanceConnectivity | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [dir, setDir] = useState("all");
+  const [peerFilter, setPeerFilter] = useState<string | null>(null);
+  const [showUnconn, setShowUnconn] = useState(true);
+  useEffect(() => {
+    setData(null); setErr(null); setPeerFilter(null);
+    api.instanceConnectivity(path, mode).then(setData).catch((e) => setErr(e.message));
+  }, [path, mode]);
+  const rows = data?.rows ?? [];
+  const pm = anyMatcher(q);
+  const shown = useMemo(() => rows.filter((r) =>
+    (showUnconn || r.peer_kind !== "unconnected")
+    && (!peerFilter || `${r.peer_kind}:${r.peer_instance}` === peerFilter)
+    && (dir === "all" || r.link_direction === dir)
+    && pm([r.target_port, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_definition])
+  ), [rows, showUnconn, peerFilter, dir, pm]);
+  const { sorted, th } = useSort<InstanceConnRow>(shown, "target_port");
+  if (err) return <div className="err">{err}</div>;
+  if (!data) return <div className="empty">loading connectivity for {path}…</div>;
+  const connectedLinks = rows.filter((r) => r.peer_kind !== "unconnected").length;
+  const peerLabel = (inst: string) => (inst === "<const>" ? "<const>" : inst.split(".").pop() || inst);
+  return (
+    <div className="ic" data-testid="inst-connectivity">
+      <div className="pm-head">
+        <b>{data.name}</b> <span className="muted">{data.definition} · <code>{path}</code></span>
+        <span className="pm-count" data-testid="ic-summary">
+          {data.peer_count} connected peer{data.peer_count === 1 ? "" : "s"} · {connectedLinks} link{connectedLinks === 1 ? "" : "s"} ({shown.length} shown)
+        </span>
+      </div>
+      <div className="pm-bar">
+        <input data-testid="ic-filter" className={patternError(q) ? "bad" : ""} placeholder="filter port / net / instance (glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
+        <select data-testid="ic-dir" value={dir} onChange={(e) => setDir(e.target.value)}>
+          <option value="all">all directions</option><option value="in">incoming</option><option value="out">outgoing</option><option value="inout">inout</option>
+        </select>
+        <label className="small"><input type="checkbox" data-testid="ic-unconn" checked={showUnconn} onChange={(e) => setShowUnconn(e.target.checked)} /> show unconnected</label>
+        <span className="seg">
+          <button data-testid="ic-mode-resolved" className={mode === "resolved" ? "on" : ""} title="Trace through transparent pass-through hierarchy to the real connected cell ports" onClick={() => setMode("resolved")}>Resolved</button>
+          <button data-testid="ic-mode-direct" className={mode === "direct" ? "on" : ""} title="Stop at immediate sibling or parent ports" onClick={() => setMode("direct")}>Direct</button>
+        </span>
+        <button data-testid="ic-csv" onClick={() => downloadCsv(`${data.name}_connectivity_${mode}.csv`, [
+          ["target_port", "target_direction", "link_direction", "width", "net", "expression", "from_instance", "from_port", "to_instance", "to_port", "peer_kind", "peer_definition", "hops", "via"],
+          ...sorted.map((r) => [r.target_port, r.target_direction, r.link_direction, r.width, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_kind, r.peer_definition, r.hops, r.via.join(" > ")]),
+        ])}>Export CSV</button>
+        <button onClick={() => onOpenSource(path)}>Open RTL</button>
+      </div>
+      {data.peers.length > 0 && (
+        <div className="ic-peers" data-testid="ic-peers">
+          <button className={`ic-chip${peerFilter === null ? " on" : ""}`} data-testid="ic-peer-all" onClick={() => setPeerFilter(null)}>
+            All ({connectedLinks})
+          </button>
+          {data.peers.map((p, i) => {
+            const key = `${p.kind}:${p.instance}`;
+            return (
+              <button key={key} className={`ic-chip${peerFilter === key ? " on" : ""}`} data-testid={`ic-peer-${i}`}
+                title={`${p.instance}${p.definition ? ` (${p.definition})` : ""} — ports: ${p.ports.join(", ")}`}
+                onClick={() => setPeerFilter(peerFilter === key ? null : key)}>
+                <code>{peerLabel(p.instance)}</code>
+                {p.definition && <span className="muted">{p.definition}</span>}
+                <span className="muted">{p.in_count}↓ {p.out_count}↑</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="ic-table">
+        <table className="grid" data-testid="ic-table">
+          <thead>
+            <tr>
+              {th("target_port", "Target Port")}
+              {th("link_direction", "Dir")}
+              {th("width", "Width", "num")}
+              {th("net", "Net")}
+              {th("from_instance", "From (Instance : Port)")}
+              {th("to_instance", "To (Instance : Port)")}
+              {th("peer_definition", "Peer Cell")}
+              {th("hops", "Hops", "num")}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r, i) => {
+              const canOpenPeer = (r.peer_kind === "instance" || r.peer_kind === "top_port") && !!r.peer_instance && r.peer_instance !== path;
+              return (
+                <tr key={`${r.target_port}:${r.link_direction}:${r.net}:${r.peer_kind}:${r.peer_instance}:${r.peer_port}:${i}`} data-testid={`ic-row-${i}`}
+                    className={r.peer_kind === "unconnected" ? "attn" : ""}>
+                  <td><code className="click" onClick={() => onSelectEndpoint(`${path}.${r.target_port}`)}>{r.target_port}</code></td>
+                  <td className={`dir ${r.target_direction}`}>{r.link_direction}</td>
+                  <td className="num">{r.width ?? "?"}</td>
+                  <td><code>{r.net || r.expression || "—"}</code></td>
+                  <td>
+                    {r.from_instance ? (
+                      <>
+                        {r.from_instance !== "<const>" ? (
+                          <a onClick={() => onSelectInstance(r.from_instance)}><code>{r.from_instance}</code></a>
+                        ) : <code>&lt;const&gt;</code>}
+                        {r.from_port ? <> : <code>{r.from_port}</code></> : null}
+                      </>
+                    ) : <span className="muted">—</span>}
+                  </td>
+                  <td>
+                    {r.to_instance ? (
+                      <>
+                        {r.to_instance !== "<const>" ? (
+                          <a onClick={() => onSelectInstance(r.to_instance)}><code>{r.to_instance}</code></a>
+                        ) : <code>&lt;const&gt;</code>}
+                        {r.to_port ? <> : <code>{r.to_port}</code></> : null}
+                      </>
+                    ) : <span className="muted">—</span>}
+                  </td>
+                  <td className="muted">{r.peer_kind === "unconnected" ? "unconnected" : r.peer_definition || r.peer_kind}</td>
+                  <td className="num" title={r.via.length ? r.via.join(" › ") : undefined}>{r.hops || ""}</td>
+                  <td className="row-act">
+                    <button title="Trace drivers" onClick={() => onTrace(`${path}.${r.target_port}`, "drivers", true, mode === "resolved")}>◀</button>
+                    <button title="Trace loads" onClick={() => onTrace(`${path}.${r.target_port}`, "loads", true, mode === "resolved")}>▶</button>
+                    {canOpenPeer && <button title={`Open connectivity table for ${r.peer_instance}`} onClick={() => onOpenConnectivity(r.peer_instance)}>⇄</button>}
+                  </td>
+                </tr>
+              );
+            })}
+            {!sorted.length && <tr><td colSpan={9} className="muted">No connections match the filter.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ path finder
 export function PathFinderView({ from, onShow, onSelectEndpoint }: { from: string; onShow: (t: TraceResult) => void; onSelectEndpoint: (p: string) => void }) {
   const [src, setSrc] = useState(from);
@@ -397,6 +536,10 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const [sel, setSel] = useState<string | null>(null);
   const [help, setHelp] = useState<Record<string, CheckHelp>>({});
   const [winfo, setWinfo] = useState<WaiversInfo | null>(null);
+  const [showWaivers, setShowWaivers] = useState(false);
+  const [wfPath, setWfPath] = useState("");
+  const [wfBusy, setWfBusy] = useState(false);
+  const [wfErr, setWfErr] = useState<string | null>(null);
   const [waiveNow, setWaiveNow] = useState(0);            // bumped by a row's Waive… (opens the form in the details pane)
   const [menu, setMenu] = useState<{ x: number; y: number; f: Finding } | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -437,6 +580,18 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   if (!findings.length) return <div className="empty" data-testid="no-issues">No findings.</div>;
   const stale = winfo?.stale.length ?? 0;
   const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
+  const waiverFiles = winfo?.files?.length ? winfo.files : (winfo?.file ? [winfo.file] : []);
+  const addWaiverFile = () => {
+    const p = wfPath.trim();
+    if (!p || wfBusy || readOnly) return;
+    setWfBusy(true); setWfErr(null);
+    api.addWaiverFile(p).then((r) => {
+      setWinfo(r);
+      setWfPath("");
+      setDone(`Added waiver file: ${r.added ?? p}`);
+      onChanged?.();
+    }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
+  };
   let idx = 0;
   return (
     <div className="pb" data-testid="problems">
@@ -450,6 +605,14 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers/waivers.yaml); they do not fail the check">
           <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> show waived ({nWaived})</label>
         <span className="muted small">{rows.length} of {findings.length}</span>
+        <button
+          className={`pb-waivers-btn${showWaivers ? " on" : ""}`}
+          data-testid="pb-waivers-btn"
+          title="View loaded waiver files and add a waiver file to project.yaml"
+          onClick={() => setShowWaivers((v) => !v)}
+        >
+          Waivers{winfo ? ` (${winfo.waivers.length})` : ""}
+        </button>
         <span className="pb-export">
           <a data-testid="pb-report-html" href={reportUrl("html")} download title="Self-contained HTML report: summary by check with explanations, every finding with its RTL lines, waivers">Report</a>
           <a data-testid="pb-report-csv" href={reportUrl("csv")} download title="CSV for spreadsheets">CSV</a>
@@ -460,6 +623,57 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         <div className={`pb-note ${winfo?.error ? "bad" : ""}`} data-testid="pb-waiver-note">
           {winfo?.error ? `waivers file ignored: ${winfo.error}` : `${stale} waiver(s) in ${winfo?.file} match no finding any more: ${staleText}`}
         </div>)}
+      {showWaivers && (
+        <div className="pb-waivers" data-testid="pb-waivers-panel">
+          <div className="pb-waivers-head" data-testid="pb-waivers-summary">
+            <span>
+              <b>Waivers</b> · {waiverFiles.length} file{waiverFiles.length === 1 ? "" : "s"} · {winfo?.waivers.length ?? 0} entr{(winfo?.waivers.length ?? 0) === 1 ? "y" : "ies"} · {winfo?.waived ?? 0} covered · {stale} stale · {winfo?.expired.length ?? 0} expired
+            </span>
+            <button className="pbd-x" title="Close" onClick={() => setShowWaivers(false)}>×</button>
+          </div>
+          <div className="pb-waivers-files" data-testid="pb-waiver-files">
+            {waiverFiles.length > 0
+              ? waiverFiles.map((wf) => <div key={wf} className="pb-waiver-file"><code>{wf}</code></div>)
+              : <div className="muted small">No waiver files configured.</div>}
+          </div>
+          {winfo && winfo.waivers.length > 0 && (
+            <div className="pb-waivers-list">
+              {winfo.waivers.map((w) => {
+                const isStale = winfo.stale.includes(w.index);
+                return (
+                  <div key={w.index} className="pb-waiver-row">
+                    <span className="cid">{w.check}</span>
+                    <span className="pb-waiver-scope">{w.where ?? w.fingerprint ?? "all"}</span>
+                    <span className="pb-waiver-reason">{w.reason}</span>
+                    <span className="pb-waiver-cnt">{w.covers} covered</span>
+                    {isStale && <span className="pb-waiver-tag stale">stale</span>}
+                    {w.expired && <span className="pb-waiver-tag expired">expired</span>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="pb-waivers-add" data-testid="pb-waiver-file-form">
+            <input
+              data-testid="pb-waiver-file-input"
+              placeholder="Add waiver file path (e.g. waivers/team.yaml)"
+              value={wfPath}
+              onChange={(e) => { setWfPath(e.target.value); setWfErr(null); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && wfPath.trim() && !wfBusy && !readOnly) addWaiverFile(); }}
+              disabled={!!readOnly || wfBusy}
+            />
+            <button
+              data-testid="pb-waiver-file-add"
+              className="primary"
+              disabled={!!readOnly || wfBusy || !wfPath.trim()}
+              onClick={addWaiverFile}
+            >
+              Add file
+            </button>
+          </div>
+          {wfErr && <div className="error small" data-testid="pb-waiver-file-err">{wfErr}</div>}
+        </div>
+      )}
       <div className="pb-main">
         <div className="issues" data-testid="issues-list">
           {groups.map(([g, fs]) => (

@@ -59,7 +59,7 @@ def available() -> str | None:
     try:
         import yowasp_yosys  # noqa: F401
     except ImportError:
-        return "the equivalence check needs yowasp-yosys (pip install yowasp-yosys; it is part of the Windows installer)"
+        return "the equivalence check needs yowasp-yosys (pip install yowasp-yosys; it is part of the Windows and Linux installers)"
     return None
 
 

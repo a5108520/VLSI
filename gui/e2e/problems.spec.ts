@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { expect, test } from "@playwright/test";
 
 // Error reports that are easy to use and check: finding details (what / why / how to fix, evidence, actions), waive a
@@ -83,4 +85,35 @@ test("waive from the list: the row's Waive… button and the right-click menu op
   const dup = await page.request.post("/api/waivers", { data: { check: "CONN005", reason: "again" } });
   expect(dup.status()).toBe(422);
   expect((await dup.json()).detail).toContain("already waived");
+});
+
+test("waivers panel lists files with counts and adds a new waiver file to project.yaml", async ({ page }) => {
+  await page.goto("/");
+  const summary = await (await page.request.get("/api/summary")).json();
+  const projectDir = process.env.E2E_PROJECT9 ? path.dirname(process.env.E2E_PROJECT9) : summary.project_dir;
+  const extraPath = path.join(projectDir, "extra_waivers.yaml");
+  fs.writeFileSync(
+    extraPath,
+    "waivers:\n  - check: CONN001\n    reason: extra waiver file (e2e)\n",
+    "utf-8",
+  );
+
+  await page.getByTestId("tab-issues").click();
+  const beforeWaived = (await (await page.request.get("/api/summary")).json()).waived;
+  await page.getByTestId("pb-waivers-btn").click();
+  await expect(page.getByTestId("pb-waivers-panel")).toBeVisible();
+  await expect(page.getByTestId("pb-waiver-files")).toContainText("waivers.yaml");
+  await expect(page.getByTestId("pb-waivers-summary")).toContainText(`${beforeWaived} covered`);
+
+  await page.getByTestId("pb-waiver-file-input").fill("does_not_exist.yaml");
+  await page.getByTestId("pb-waiver-file-add").click();
+  await expect(page.getByTestId("pb-waiver-file-err")).toContainText("not found");
+
+  await page.getByTestId("pb-waiver-file-input").fill("extra_waivers.yaml");
+  await page.getByTestId("pb-waiver-file-add").click();
+  await expect(page.getByTestId("pb-waived-msg")).toContainText("extra_waivers.yaml");
+  await expect(page.getByTestId("pb-waiver-files")).toContainText("extra_waivers.yaml");
+  await expect
+    .poll(async () => (await (await page.request.get("/api/summary")).json()).waived)
+    .toBeGreaterThan(beforeWaived);
 });

@@ -18,6 +18,28 @@ from socrtl.apps.cli.main import app, verdi_argv
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def _working_bash() -> str | None:
+    candidates: list[str] = []
+    found = shutil.which("bash")
+    if found:
+        candidates.append(found)
+    if sys.platform == "win32":
+        candidates.extend([
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+        ])
+    for cand in candidates:
+        if not Path(cand).is_file():
+            continue
+        try:
+            r = subprocess.run([cand, "-c", "true"], capture_output=True, timeout=10)
+            if r.returncode == 0:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
 def test_verdi_style_command_lines():
     assert verdi_argv(["-gui"]) == ["app"]
     assert verdi_argv(["-gui", "-project", "p.yaml", "-rebuild"]) == ["app", "--project", "p.yaml", "--rebuild"]
@@ -131,7 +153,7 @@ def test_linux_install_picks_real_library_packages_and_writes_a_valid_installer(
     sh = BL.install_sh("2099.01.01", "r" * 12, "c" * 12, "g" * 12)
     assert 'B="$SB_BASE"' in sh and "/__SB_BASE__" not in sh
     assert "doctor --gui --no-compile" in sh and "gui-gggggggggggg/lib" in sh and 'exec "\\$R/python/bin/python3"' in sh
-    bash = shutil.which("bash")
+    bash = _working_bash()
     if bash:
         r = subprocess.run([bash, "-n"], input=sh, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
@@ -228,7 +250,7 @@ def test_the_vhdl_wheel_is_installed_under_its_real_name(tmp_path):
     so the 2026.12.18 install had no pyGHDL. The installer now gives pip the real name and shows pip's error."""
     from socrtl.services import server_deploy as SD
 
-    bash = shutil.which("bash")
+    bash = _working_bash()
     if not bash:
         pytest.skip("no bash")
     sh = SD.install_runtime_script("/x", "r" * 12)
@@ -248,3 +270,27 @@ def test_the_vhdl_wheel_is_installed_under_its_real_name(tmp_path):
                     "vhdl.try/pyghdl-5.0.0-cp312-cp312-manylinux_2_28_x86_64.whl"]
     assert "SB_WARN VHDL wheel pyghdl-6.1.0" in r.stdout and "not a supported wheel" in r.stdout
     assert "SB_VHDL_WHEEL pyghdl-5.0.0" in r.stdout
+
+
+def test_linux_runtime_includes_yowasp_yosys_and_detects_stale_pack(tmp_path):
+    import io
+    import tarfile
+
+    from socrtl.services import server_deploy as SD
+
+    exp = SD.expected_requirements()
+    assert "yowasp-yosys" in exp
+
+    def _make_pack(name: str, reqs: set[str]) -> Path:
+        p = tmp_path / name
+        data = ("\n".join(sorted(reqs)) + "\n").encode("utf-8")
+        with tarfile.open(p, "w") as tf:
+            ti = tarfile.TarInfo("requirements.txt")
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+        return p
+
+    stale = _make_pack("stale.tar", exp - {"yowasp-yosys"})
+    fresh = _make_pack("fresh.tar", exp)
+    assert not (exp <= SD.runtime_requirements(stale))
+    assert exp <= SD.runtime_requirements(fresh)

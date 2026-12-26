@@ -7,7 +7,7 @@ Everything is inside - nothing is installed from the network or with root on the
     SoCBuilder-<version>-linux-x86_64/
       install.sh          sh install.sh /folder/you/choose        (no root, no internet, any login shell)
       README-LINUX.txt
-      runtime.tar         CPython 3.12 + the dependencies' wheels + GHDL for VHDL + its own C runtime
+      runtime.tar         CPython 3.12 + the dependencies' wheels + GHDL for VHDL + Yosys (yowasp-yosys, equivalence check) + its own C runtime
                           (the same pack File > Connect to Server uses: socrtl/services/server_deploy.py)
       code.tar.gz         this SoC Builder (socrtl + the built GUI)
       gui/wheels/         PySide6 (Qt 6 + Qt WebEngine) for the native window (manylinux_2_28: RHEL 8 and newer)
@@ -531,7 +531,7 @@ commands without a window, socbuilder -batch ..., also run on RHEL 7). It needs 
 ssh -X) or in an LSF job with the display forwarded, the same way you start Verdi. Closing the window stops SoC Builder.
 Check the installation any time:  socbuilder doctor --gui
 
-Inside: Python 3.12, SoC Builder's dependencies, GHDL (VHDL), Qt {qt} (PySide6) and every library the window
+Inside: Python 3.12, SoC Builder's dependencies, GHDL (VHDL), Yosys (yowasp-yosys, equivalence check), Qt {qt} (PySide6) and every library the window
 needs except glibc / libstdc++ (from Debian 10, built on glibc 2.28 = RHEL 8; a few from Debian 11, each checked to
 need glibc 2.28 or older), and the DejaVu fonts.
 Bundled packages: see qt-packages.txt.
@@ -540,7 +540,8 @@ Bundled packages: see qt-packages.txt.
 
 def build(out_dir: Path, version: str) -> Path:
     cached = ROOT / "dist" / "server" / SD.PACK_NAME          # built once by tools/release.py, reused
-    pack = cached if cached.is_file() else SD.build_runtime(cached, say=say)
+    pack = (cached if cached.is_file() and SD.expected_requirements() <= SD.runtime_requirements(cached)
+            else SD.build_runtime(cached, say=say))
     rid = SD.runtime_id(pack)
     cid = SD.code_id()
     wheels = pyside_wheels()

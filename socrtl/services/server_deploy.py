@@ -43,7 +43,7 @@ PY_RELEASE = "20261201"
 PY_ASSET = "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 PY_BASE = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PY_RELEASE}"
 REQUIREMENTS = ["pydantic>=2.6", "typer>=0.12", "pyyaml>=6.0", "jsonschema>=4.20", "pyslang>=12,<13", "fastapi>=0.110",
-                "uvicorn>=0.29", "pyTooling", "pyVHDLModel"]
+                "uvicorn>=0.29", "pyTooling", "pyVHDLModel", "yowasp-yosys>=0.71"]
 PLATFORMS = ["manylinux_2_28_x86_64", "manylinux_2_27_x86_64", "manylinux_2_17_x86_64", "manylinux2014_x86_64",
              "manylinux_2_12_x86_64", "manylinux2010_x86_64", "manylinux_2_5_x86_64", "manylinux1_x86_64"]
 _GHDL = "https://github.com/ghdl/ghdl/releases/download"
@@ -87,6 +87,21 @@ def runtime_id(pack: Path) -> str:
         if f is None:
             raise DeployError(f"{pack}: not a SoC Builder server runtime (no RUNTIME_ID)")
         return f.read().decode().strip()
+
+
+def expected_requirements() -> set[str]:
+    return {re.split(r"[<>=]", r)[0] for r in REQUIREMENTS}
+
+
+def runtime_requirements(pack: Path) -> set[str]:
+    try:
+        with tarfile.open(pack) as tf:
+            f = tf.extractfile("requirements.txt")
+            if f is None:
+                return set()
+            return {ln.strip() for ln in f.read().decode("utf-8", "replace").splitlines() if ln.strip()}
+    except (OSError, tarfile.TarError):
+        return set()
 
 
 def _download(url: str, dst: Path, say: Callable[[str], None]) -> None:

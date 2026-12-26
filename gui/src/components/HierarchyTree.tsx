@@ -1,7 +1,7 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { PATTERN_HELP } from "../pattern";
-import { filterTreeInfo, rowToTree, worstSeverity, type TreeNode } from "../model";
+import { rowToTree, worstSeverity, type TreeNode } from "../model";
 import type { HierarchyRow } from "../types";
 
 interface Props {
@@ -43,9 +43,11 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
   const [root, setRoot] = useState<TreeNode | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
-  const [fullyLoaded, setFullyLoaded] = useState(false);
+  const [searchRes, setSearchRes] = useState<{ tree: TreeNode | null; matches: number; truncated: boolean } | null>(null);
+  const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const searchSeq = useRef(0);
 
   useEffect(() => {
     api.hierarchy(undefined, 1).then((rows) => {
@@ -72,18 +74,36 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
     setOpen(next);
   }, [open, loadChildren]);
 
-  // Searching needs the whole hierarchy once (lazy browsing otherwise).
+  // Server-side hierarchy search: never downloads the whole 100k+ instance tree.
   useEffect(() => {
-    if (!query || fullyLoaded) return;
-    api.hierarchy(undefined, 64).then((rows) => {
-      const t = treeFromRows(rows);
-      if (t) { setRoot(t); setFullyLoaded(true); }
-    }).catch((e) => setErr(e.message));
-  }, [query, fullyLoaded]);
+    const q = query.trim();
+    if (!q) {
+      searchSeq.current++;
+      setSearchRes(null);
+      setSearching(false);
+      setErr(null);
+      return;
+    }
+    const n = ++searchSeq.current;
+    setSearching(true);
+    const t = setTimeout(() => {
+      api.hierarchySearch(q).then((r) => {
+        if (n !== searchSeq.current) return;
+        setErr(null);
+        setSearchRes({ tree: treeFromRows(r.rows), matches: r.matches, truncated: r.truncated });
+      }).catch((e) => {
+        if (n !== searchSeq.current) return;
+        setSearchRes({ tree: null, matches: 0, truncated: false });
+        setErr(e.message);
+      }).finally(() => {
+        if (n === searchSeq.current) setSearching(false);
+      });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [query]);
 
-  const q = useDeferredValue(query);   // typing stays responsive on a 125k-instance tree
-  const found = useMemo(() => (root ? filterTreeInfo(root, q) : null), [root, q]);
-  const shown = found?.tree ?? null;
+  const q = query.trim();
+  const shown = q ? (searchRes?.tree ?? null) : root;
 
   const row = (n: TreeNode, depth: number): React.ReactNode => {
     const isOpen = query ? true : open.has(n.path);
@@ -112,8 +132,8 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
              data-testid="tree-search" onChange={(e) => setQuery(e.target.value)} />
       <div className="tree-body">
         {err && <div className="err">{err}</div>}
-        {q && found?.truncated && <div className="muted small tree-note" data-testid="tree-truncated">first {found.matches} matches shown: type more to narrow it</div>}
-        {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{query ? "no match" : loaded
+        {q && searchRes?.truncated && <div className="muted small tree-note" data-testid="tree-truncated">first {searchRes.matches} matches shown: type more to narrow it</div>}
+        {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{q ? (searching ? "searching..." : "no match") : loaded
           ? "No design: the last build elaborated nothing (the compile failed). See the errors in Problems / the compile log." : "loading..."}</div>}
       </div>
     </div>

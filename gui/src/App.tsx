@@ -3,7 +3,7 @@ import { PATTERN_HELP } from "./pattern";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type SnapRow, api, localTime, setViewSnapshot } from "./api";
 import { Connections, Trace } from "./components/BottomPanel";
-import { CommandPalette, OverviewView, PathFinderView, PortMapView, ProblemsView, SnapshotDiffView, type PaletteCommand } from "./components/Workbench";
+import { CommandPalette, InstanceConnectivityView, OverviewView, PathFinderView, PortMapView, ProblemsView, SnapshotDiffView, type PaletteCommand } from "./components/Workbench";
 import { ConnectPanel, queueBridge } from "./components/ConnectPanel";
 import { HierarchyTree } from "./components/HierarchyTree";
 import { DesignDialog, type DialogKind } from "./components/Dialogs";
@@ -39,7 +39,7 @@ const SourceView = lazy(() => import("./components/SourceView"));   // Monaco is
    Snapshots), tabbed editor area with an optional split (Schematic, RTL files, Trace, Connection composer), bottom dock
    (Problems / Output / Connections), right inspector (Properties / Outline / Connectivity), status bar. */
 
-type TabKind = "schematic" | "rtl" | "trace" | "connect" | "overview" | "ports" | "path" | "diff" | "changes" | "edit";
+type TabKind = "schematic" | "rtl" | "trace" | "connect" | "overview" | "ports" | "iconn" | "path" | "diff" | "changes" | "edit";
 interface TabDef { id: string; kind: TabKind; title: string; source?: SourceRef; uid?: number; arg?: string }   // uid: stable React key (a tab that follows navigation changes its id)
 type LeftPanel = "explorer" | "hierarchy" | "ip" | "interfaces" | "sets" | "snapshots" | "recipes";
 type RightTab = "properties" | "outline" | "connectivity";
@@ -214,6 +214,7 @@ export default function App() {
   const openComposer = useCallback(() => openTab({ id: "connect", kind: "connect", title: "Connection composer" }), [openTab]);
   const openOverview = useCallback(() => openTab({ id: "overview", kind: "overview", title: "Design overview" }), [openTab]);
   const openPortMap = useCallback((p: string) => openTab({ id: `ports:${p}`, kind: "ports", title: `Ports: ${p.split(".").pop()}`, arg: p }), [openTab]);
+  const openInstConnectivity = useCallback((p: string) => openTab({ id: `iconn:${p}`, kind: "iconn", title: `Connectivity: ${p.split(".").pop()}`, arg: p }), [openTab]);
   const openPathFinder = useCallback((from?: string) => openTab({ id: "path", kind: "path", title: "Path finder", arg: from ?? "" }), [openTab]);
   const openDiff = useCallback(() => openTab({ id: "diff", kind: "diff", title: "Compare snapshots" }), [openTab]);
   const [queue, setQueue] = useState<Op[]>([]);
@@ -458,7 +459,7 @@ export default function App() {
     scope: scope ?? "", scopeDef, scopeParent: scope ? parentPath(scope) : null, graph, selPins, selNodes, detail, run: runEdit, fail: (m) => setToast(m),
     onConnect, onTrace: (ep, dir) => onTrace(ep, dir, true, false), onOpenSource,
     onSelectPinList: setSelPins, onSelectNodes: setSelNodes, onDrill,
-    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onIoStudio: (p: string) => setIoOpen(p),
+    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onConnectivity: openInstConnectivity, onIoStudio: (p: string) => setIoOpen(p),
     onDesign: (k, i) => openDesign(k, i), onSearch: (query, source) => { setSearchInit({ query: query ?? undefined, source }); setSearchOpen(true); },
     onUp: () => { if (scope) setScopeTo(parentPath(scope) ?? scope); }, onAddIp: () => { setLeftPanel("ip"); setLeftOpen(true); },
     onToggleView: () => setDetail((d) => !d),
@@ -629,6 +630,7 @@ export default function App() {
     { id: "c-diff", label: "View: Compare snapshots", run: openDiff },
     { id: "c-path", label: "Trace: Find connection path", run: () => openPathFinder(selection?.type === "endpoint" ? selection.path : "") },
     { id: "c-ports", label: "Design: Port map of the selected instance", hint: selectedInstance ?? "select an instance first", disabled: !selectedInstance, run: () => { if (selectedInstance) openPortMap(selectedInstance); } },
+    { id: "c-iconn", label: "Trace: Instance connectivity table (connected instances)", hint: selectedInstance ?? "select an instance first", disabled: !selectedInstance, run: () => { if (selectedInstance) openInstConnectivity(selectedInstance); } },
     { id: "c-changes", label: "Design: Change set", run: () => openChangeSet() },
     { id: "c-recipes", label: "Design: Recipes (replay saved changes)", run: () => { setLeftPanel("recipes"); setLeftOpen(true); } },
     { id: "c-history", label: "Design: Applied changes (undo)", run: () => { setLeftPanel("snapshots"); setLeftOpen(true); } },
@@ -661,6 +663,10 @@ export default function App() {
         onFilterProblems={filterProblems} onShowSeverity={problemsOfSeverity} /></div>;
     if (t.kind === "ports") return <div className="tab-body"><PortMapView path={t.arg ?? ""} onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
+    if (t.kind === "iconn") return <div className="tab-body"><InstanceConnectivityView path={t.arg ?? ""}
+        onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
+        onSelectInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); }}
+        onOpenConnectivity={openInstConnectivity} onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
     if (t.kind === "path") return <div className="tab-body"><PathFinderView from={t.arg ?? ""} onSelectEndpoint={onSelectEndpoint}
         onShow={(r) => { setTrace(r); setA1("schematic"); logOut(`Path ${r.root}: ${r.edges.length} hop(s) highlighted.`); }} /></div>;
     if (t.kind === "changes") return <div className="tab-body"><ChangeSetView queue={queue} setQueue={setQueue} prefill={prefill} onApplied={onApplied} readOnly={viewingOld} /></div>;
@@ -681,7 +687,7 @@ export default function App() {
           <button key={t.id} className={`etab ${cur === t.id ? "on" : ""}`}
                   data-testid={t.kind === "schematic" ? "ctab-schematic" : t.kind === "rtl" ? (cur === t.id ? "tab-source" : undefined) : `tab-${t.kind}`}
                   title={t.source?.rel_path ?? t.title} onClick={() => (group === 1 ? setA1(t.id) : setA2(t.id))}>
-            <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}{t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
+            <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", iconn: "route", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}{t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
             {t.kind !== "schematic" && <span className="eclose" data-testid={`close-${t.id}`} onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</span>}
           </button>))}
         {group === 1 && <button className="etab-act right" data-testid="split-toggle" title="Split editor" onClick={toggleSplit}>{split ? "▣" : "◫"}</button>}
@@ -922,10 +928,10 @@ export default function App() {
               <div className="dock-body">
                 {rightTab === "properties" && <Properties key={`props-${epoch}`} selection={selection} onSelectEndpoint={onSelectEndpoint} onTrace={onTrace}
                   onOpenSource={onOpenSource} onDrill={onDrill} onConnect={onConnect} onDesign={(k, i) => openDesign(k, i)}
-                  onPortMap={openPortMap} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
+                  onPortMap={openPortMap} onConnectivity={openInstConnectivity} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
                   onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} onEdit={viewingOld ? undefined : runEdit} />}
                 {rightTab === "outline" && <OutlinePanel selection={selection} onSelect={(p) => { onSelectEndpoint(p); setRightTab("connectivity"); }} />}
-                {rightTab === "connectivity" && <ConnectivityPanel selection={selection} />}
+                {rightTab === "connectivity" && <ConnectivityPanel selection={selection} onOpenInstanceConnectivity={openInstConnectivity} />}
               </div>
             </aside>
           </>
