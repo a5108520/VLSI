@@ -94,11 +94,86 @@ function lineChart(pts, target) {
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
 const levelDefs = skillCodes => {
   const defs = M.levelDefs || []; if (!defs.length) return '';
-  const grp = (title, list) => list.length ? '<div class="ldef"><h4>' + esc(title) + '</h4><ul>' + list.map(d => '<li><b>' + d.level + (d.sub ? ' &rsaquo; ' + esc(d.sub) : '') + (d.title ? ' ' + esc(d.title) : '') + '</b>: ' + esc(d.body) + '</li>').join('') + '</ul></div>' : '';
-  let h = grp('All skills', defs.filter(d => !d.skill));
-  (skillCodes || []).forEach(c => { const k = (M.skills || []).find(x => x.code === c); h += grp(c + (k ? ' - ' + k.name : ''), defs.filter(d => d.skill === c)); });
-  return h ? '<div class="card ldefs"><h3>Level definitions</h3>' + h + '</div>' : '';
+  const LEVELS = [1, 2, 3, 4, 5];
+  const groups = [];
+  const allList = defs.filter(d => !d.skill);
+  if (allList.length) groups.push({ key: '__all__', tab: 'All skills', title: 'All skills', skill: null, list: allList });
+  (skillCodes || []).forEach(c => {
+    const list = defs.filter(d => d.skill === c);
+    if (!list.length) return;
+    const k = (M.skills || []).find(x => x.code === c);
+    const title = !k || !k.name || k.name.trim().toLowerCase() === c.trim().toLowerCase() ? c : c + ' — ' + k.name;
+    groups.push({ key: c, tab: c, title, skill: k || null, list });
+  });
+  if (!groups.length) return '';
+  const renderGroup = g => {
+    const shared = {}, hTitle = {};
+    LEVELS.forEach(lv => {
+      const items = g.list.filter(d => d.level === lv);
+      const titles = [...new Set(items.map(d => (d.title || '').trim()).filter(Boolean))];
+      if (items.length && items.every(d => (d.title || '').trim() === titles[0]) && titles.length === 1) {
+        shared[lv] = titles[0]; hTitle[lv] = titles[0];
+      } else {
+        shared[lv] = null;
+        const sc = (M.scale || []).find(x => x.level === lv);
+        hTitle[lv] = sc ? sc.name : '';
+      }
+    });
+    const map = new Map();
+    g.list.forEach(d => {
+      const rk = d.subId != null ? 'id:' + d.subId : (d.sub ? 'nm:' + d.sub : 'gen');
+      if (!map.has(rk)) map.set(rk, { key: rk, label: d.sub || '', share: null, byLv: { 1: [], 2: [], 3: [], 4: [], 5: [] } });
+      const row = map.get(rk);
+      if (row.byLv[d.level]) row.byLv[d.level].push(d);
+    });
+    const hasSub = [...map.keys()].some(rk => rk !== 'gen');
+    const rows = [], used = new Set();
+    if (map.has('gen')) {
+      const r = map.get('gen'); r.label = hasSub ? 'General' : g.title;
+      rows.push(r); used.add('gen');
+    }
+    ((g.skill && g.skill.subs) || []).forEach(b => {
+      const rk = map.has('id:' + b.id) ? 'id:' + b.id : (map.has('nm:' + b.name) ? 'nm:' + b.name : null);
+      if (rk && !used.has(rk)) {
+        const r = map.get(rk); r.label = r.label || b.name; r.share = b.share;
+        rows.push(r); used.add(rk);
+      }
+    });
+    map.forEach((r, rk) => { if (!used.has(rk)) rows.push(r); });
+    const countLabel = hasSub
+      ? (rows.filter(r => r.key !== 'gen').length === 1 ? '1 sub-skill' : rows.filter(r => r.key !== 'gen').length + ' sub-skills')
+      : (g.list.length === 1 ? '1 item' : g.list.length + ' items');
+    const thead = '<thead><tr><th class="ldm-sub">' + (hasSub ? 'Sub-skill' : 'Scope') + '</th>' +
+      LEVELS.map(lv => '<th class="ldm-lv ldm-l' + lv + '"><div class="ldm-lh"><span class="ldm-badge l' + lv + '">L' + lv + '</span>' + (hTitle[lv] ? '<span class="ldm-ltitle">' + esc(hTitle[lv]) + '</span>' : '') + '</div></th>').join('') +
+      '</tr></thead>';
+    const tbody = '<tbody>' + rows.map(r => '<tr><td class="ldm-sub"><span class="ldm-sname">' + esc(r.label) + '</span>' + (r.share != null ? '<small class="ldm-sh">' + esc(r.share) + '%</small>' : '') + '</td>' +
+      LEVELS.map(lv => {
+        const entries = r.byLv[lv] || [];
+        if (!entries.length) return '<td class="ldm-empty">&ndash;</td>';
+        return '<td>' + entries.map(d => {
+          const t = (d.title || '').trim();
+          const showT = t && t !== shared[lv];
+          return '<div class="ldm-item">' + (showT ? '<div class="ldm-ct">' + esc(t) + '</div>' : '') + '<div class="ldm-cb">' + esc(d.body).replace(/\n/g, '<br>') + '</div></div>';
+        }).join('') + '</td>';
+      }).join('') + '</tr>').join('') + '</tbody>';
+    return '<details class="ldef-sec" data-ldsec="' + esc(g.key) + '" open><summary class="ldef-sum"><span class="ldef-name">' + esc(g.title) + '</span><small class="ldef-cnt">' + esc(countLabel) + '</small></summary><div class="ldm-wrap"><table class="ldm">' + thead + tbody + '</table></div></details>';
+  };
+  const tabs = groups.length > 1
+    ? '<span class="ldm-tabs"><button type="button" class="ldm-tab on" data-ldtab="all">All</button>' + groups.map(g => '<button type="button" class="ldm-tab" data-ldtab="' + esc(g.key) + '">' + esc(g.tab) + '</button>').join('') + '</span>'
+    : '';
+  return '<div class="card ldefs"><h3>Level definitions' + tabs + '</h3>' + groups.map(renderGroup).join('') + '</div>';
 };
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-ldtab]'); if (!b) return;
+  const card = b.closest('.ldefs'); if (!card) return;
+  const key = b.dataset.ldtab;
+  card.querySelectorAll('.ldm-tab').forEach(t => t.classList.toggle('on', t === b));
+  card.querySelectorAll('.ldef-sec').forEach(sec => {
+    const show = key === 'all' || sec.dataset.ldsec === key;
+    sec.hidden = !show;
+    if (show) sec.open = true;
+  });
+});
 const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return '<span><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>'; }).join('') + '</div>';
 
 // ---------- export ----------
