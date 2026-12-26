@@ -309,6 +309,11 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       check('reopening twice -> 409', q.s === 409, q);
       let f2 = (await call('GET', cd, EM)).j;
       check('the form is in the goal stage and editable', f2.stage === 'goal' && f2.canEdit === true && f2.goalFlow === true, [f2.stage, f2.canEdit, f2.goalFlow]);
+      check('goal stage allows L&D plan only (L&D actual locked)', f2.canEditLdPlan === true && f2.canEditLdActual === false, [f2.canEditLdPlan, f2.canEditLdActual]);
+      const ldSk = f2.skills[0].code, ldSub = f2.skills[0].subs[0].id;
+      await call('POST', cd + '/save', EM, { levels: { [ldSk]: { ldPlan: 'goal skill plan', ldActual: 'blocked in goal', subLdPlan: { [ldSub]: 'goal sub plan' }, subLdActual: { [ldSub]: 'blocked sub actual' } } } });
+      f2 = (await call('GET', cd, EM)).j;
+      check('goal stage saves L&D plan and ignores L&D actual', f2.skills[0].ldPlan === 'goal skill plan' && f2.skills[0].subs[0].ldPlan === 'goal sub plan' && f2.skills[0].ldActual !== 'blocked in goal' && f2.skills[0].subs[0].ldActual !== 'blocked sub actual', [f2.skills[0].ldPlan, f2.skills[0].ldActual, f2.skills[0].subs[0].ldPlan, f2.skills[0].subs[0].ldActual]);
       check('goals open: shown as Not started with the goal tooltip flag', f2.engineer.dstatus === 'Draft' && f2.engineer.goalStage === true, f2.engineer);
       q = await call('GET', '/api/notifications', EM);
       check('the bell asks for the goals', q.s === 200 && JSON.stringify(q.j).includes('"kind":"goal"'), q.j);
@@ -327,6 +332,10 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       check('submit goals -> 200', q.s === 200 && q.j.goalsSubmitted === true, q);
       f2 = (await call('GET', cd, EM)).j;
       check('self-evaluation stage now; every sub goal is 3 and the skill goal is the mean', f2.stage === 'self' && f2.skills.every(k => k.target === 3 && k.subs.every(b => b.goal === 3)), [f2.stage, f2.skills[0].target]);
+      check('self-eval allows L&D actual only (L&D plan locked)', f2.canEditLdPlan === false && f2.canEditLdActual === true, [f2.canEditLdPlan, f2.canEditLdActual]);
+      await call('POST', cd + '/save', EM, { levels: { [ldSk]: { ldPlan: 'blocked in self', ldActual: 'self skill actual', subLdPlan: { [ldSub]: 'blocked sub plan' }, subLdActual: { [ldSub]: 'self sub actual' } } } });
+      f2 = (await call('GET', cd, EM)).j;
+      check('self-eval keeps L&D plan locked and saves L&D actual', f2.skills[0].ldPlan === 'goal skill plan' && f2.skills[0].subs[0].ldPlan === 'goal sub plan' && f2.skills[0].ldActual === 'self skill actual' && f2.skills[0].subs[0].ldActual === 'self sub actual', [f2.skills[0].ldPlan, f2.skills[0].ldActual, f2.skills[0].subs[0].ldPlan, f2.skills[0].subs[0].ldActual]);
       check('the goals can be reopened', f2.canReopenGoals === true, f2.canReopenGoals);
       check('goals submitted: shown as Goals set', f2.engineer.dstatus === 'GoalsSet' && f2.engineer.goalStage === false, f2.engineer);
       q = await call('GET', '/api/engineers?status=GoalsSet', AD);
@@ -350,6 +359,11 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       q = await call('POST', cd + '/reopen-goals', EM, {});
       check('after the self-evaluation is submitted the engineer cannot reopen -> 409', q.s === 409, q);
       const pl = (await call('GET', '/api/admin/people', AD)).j.people.find(p => p.code === E.code);
+      const rf = (await call('GET', cd, pl.reviewer)).j;
+      check('review stage locks both L&D plan and L&D actual', rf.canEditLdPlan === false && rf.canEditLdActual === false, [rf.canEditLdPlan, rf.canEditLdActual]);
+      await call('POST', cd + '/save', pl.reviewer, { levels: { [ldSk]: { ldPlan: 'rev blocked plan', ldActual: 'rev blocked actual', subLdPlan: { [ldSub]: 'rev blocked sub plan' }, subLdActual: { [ldSub]: 'rev blocked sub actual' } } } });
+      const rf2 = (await call('GET', cd, pl.reviewer)).j;
+      check('reviewer save cannot overwrite L&D plan or actual', rf2.skills[0].ldPlan === 'goal skill plan' && rf2.skills[0].ldActual === 'self skill actual' && rf2.skills[0].subs[0].ldPlan === 'goal sub plan' && rf2.skills[0].subs[0].ldActual === 'self sub actual', [rf2.skills[0].ldPlan, rf2.skills[0].ldActual, rf2.skills[0].subs[0].ldPlan, rf2.skills[0].subs[0].ldActual]);
       q = await call('POST', cd + '/reject', pl.reviewer, { comment: 'goals too low', reopenGoals: true });
       check('the reviewer sends back and reopens the goals -> 200', q.s === 200 && q.j.status === 'Draft', q);
       f2 = (await call('GET', cd, EM)).j;

@@ -104,15 +104,17 @@ function create(db, { visible }) {
       if (!v || typeof v !== 'object') throw err(400, 'invalid entry for ' + c);
       const subs = subsOf(x.year, k.id);
       if (v.note != null && nc) setSkillCol(x, k, nc, String(v.note).slice(0, 1000));
-      for (const [key, col] of [['ldPlan', 'ld_plan'], ['ldActual', 'ld_actual']]) {   // L&D text: written by whoever may edit the form at this stage
-        if (v[key] == null) continue;
+      const canPlan = stage === 'goal' || (stage === 'self' && !x.cy.goal_due);
+      const canActual = stage === 'self';
+      for (const [key, col, allow] of [['ldPlan', 'ld_plan', canPlan], ['ldActual', 'ld_actual', canActual]]) {   // L&D plan in goal stage (locked once submitted); L&D actual in self-eval
+        if (!allow || v[key] == null) continue;
         run('INSERT OR IGNORE INTO assessment(employee_id,year,skill_id) VALUES (?,?,?)', x.e.id, x.year, k.id);
         run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', String(v[key]).trim().slice(0, 500) || null, x.e.id, x.year, k.id);
       }
       if (subs.length) {
         const okSub = new Set(subs.map(b => String(b.id)));
-        for (const [skey, scol] of [['subLdPlan', 'ld_plan'], ['subLdActual', 'ld_actual']]) {
-          if (!v[skey] || typeof v[skey] !== 'object') continue;
+        for (const [skey, scol, allow] of [['subLdPlan', 'ld_plan', canPlan], ['subLdActual', 'ld_actual', canActual]]) {
+          if (!allow || !v[skey] || typeof v[skey] !== 'object') continue;
           for (const [sid, txt] of Object.entries(v[skey])) {
             if (!okSub.has(sid)) throw err(400, 'unknown sub-skill ' + sid + ' for ' + c);
             run('INSERT INTO sub_assessment(employee_id,year,subskill_id) VALUES (?,?,?) ON CONFLICT(employee_id,year,subskill_id) DO NOTHING', x.e.id, x.year, Number(sid));
@@ -206,6 +208,8 @@ function create(db, { visible }) {
       year, cycleState: cy.state, goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus: st.status === 'Draft' ? (cy.goal_due && st.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : st.status, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'Reviewed',
+      canEditLdPlan: edit && (stage === 'goal' || (stage === 'self' && !cy.goal_due)),
+      canEditLdActual: edit && stage === 'self',
       canReject: edit && st.status !== 'Draft', canApprove: edit && st.status === 'Reviewed', canReopenGoals: cy.state === 'Open' && !!cy.goal_due && st.status === 'Draft' && st.goal_done === 1 && (me.id === e.id || hasRole(me, 'Admin')),
       sentBack: lr && lr.after && lr.after.startsWith(st.status + ':') ? { ts: lr.ts, by: lr.actor, comment: lr.after.slice(st.status.length + 2) } : null,
       skills: activeSkills(year).map(k => {

@@ -33,9 +33,14 @@ async function pageForm(code) {
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
   let body = '';
-  const ldCells = k => (f.canEdit
-    ? '<td class="wrap"><textarea class="ta" data-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td><td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
-    : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td><td class="wrap">' + esc(k.ldActual || '-') + '</td>');
+  const canLdPlan = f.canEdit && (f.stage === 'goal' || (f.stage === 'self' && !f.goalFlow));
+  const canLdActual = f.canEdit && f.stage === 'self';
+  const ldCells = k => (canLdPlan
+    ? '<td class="wrap"><textarea class="ta" data-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td>'
+    : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td>') +
+    (canLdActual
+      ? '<td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
+      : '<td class="wrap">' + esc(k.ldActual || '-') + '</td>');
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
     const tg = (goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : cell(k.target);
@@ -48,17 +53,25 @@ async function pageForm(code) {
       lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
       const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      const subLd = f.canEdit
-        ? '<td class="wrap"><textarea class="ta" data-sub-ldp="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td><td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
-        : '<td class="wrap">' + esc(b.ldPlan || '-') + '</td><td class="wrap">' + esc(b.ldActual || '-') + '</td>';
+      const subLd = (canLdPlan
+        ? '<td class="wrap"><textarea class="ta" data-sub-ldp="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td>'
+        : '<td class="wrap">' + esc(b.ldPlan || '-') + '</td>') +
+        (canLdActual
+          ? '<td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
+          : '<td class="wrap">' + esc(b.ldActual || '-') + '</td>');
       body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : cell(b.goal)) + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
+  const stageHelp = f.stage === 'goal'
+    ? ' Set your personal goal (1-5) for every sub-skill and fill in your L&amp;D plan; L&amp;D actual unlocks in Self-evaluation.'
+    : f.stage === 'self'
+      ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals.' : '')
+      : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
-    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '. Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.</p>' +
+    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
@@ -89,8 +102,11 @@ async function pageForm(code) {
       const p = await api('/api/form/' + encodeURIComponent(code) + '/past?from=' + $('#pastY').value);
       let n = 0;
       const put = (el, v) => { if (el && v != null && v !== '' && el.value === '') { el.value = String(v); n++; } };
-      if (f.stage === 'goal') {   // goal step: last year's goal, else last year's final level
-        p.skills.forEach(k => put(document.querySelector('#view select[data-tg="' + k.code + '"]'), k.target != null ? k.target : k.final));
+      if (f.stage === 'goal') {   // goal step: last year's goal, else last year's final level; plus L&D plan
+        p.skills.forEach(k => {
+          put(document.querySelector('#view select[data-tg="' + k.code + '"]'), k.target != null ? k.target : k.final);
+          put(document.querySelector('#view textarea[data-ldp="' + k.code + '"]'), k.ldPlan);
+        });
         document.querySelectorAll('#view select[data-goal]').forEach(s => put(s, p.subGoals && p.subGoals[s.dataset.goal] != null ? p.subGoals[s.dataset.goal] : p.subs[s.dataset.goal]));
       } else p.skills.forEach(k => {
         put(document.querySelector('#view select[data-k="' + k.code + '"]:not([data-sub])'), k.final);

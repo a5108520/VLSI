@@ -84,8 +84,8 @@ Each active engineer moves through **5 states** per cycle (internal DB values in
 | Step | Actor | Action | Resulting status |
 |---|---|---|---|
 | **0. Open cycle** | Admin | Set mandatory `goal_due` (≤ `self_due`), `self_due`, `review_due`, and `final_due`, then **Open**. Creates `Draft` records (`goal_done=0`) and copies targets. | **Not started** (`Draft`, `goal_done=0`) |
-| **1. Personal goals** *(mandatory)* | Engineer | Set a goal level (1–5) for every sub-skill (skill goal = weighted mean) and click **Submit goals**. Self-evaluation stays locked until submitted. Engineer may **Reopen goals** until self-evaluation is submitted. | **Goals set** (`Draft`, `goal_done=1`) |
-| **2. Self-evaluation** | Engineer | Rate each sub-skill 1–5, enter notes and skill/sub-skill L&D plan & actual, then **Submit** (locks stage). | **Self-evaluated** (`SelfEvaluated`) |
+| **1. Personal goals** *(mandatory)* | Engineer | Set a goal level (1–5) for every sub-skill (skill goal = weighted mean) and fill in **L&D plan** (skill and/or sub-skill, optional), then click **Submit goals**. Self-evaluation and **L&D actual** stay locked until submitted. Engineer may **Reopen goals** until self-evaluation is submitted. | **Goals set** (`Draft`, `goal_done=1`) |
+| **2. Self-evaluation** | Engineer | Rate each sub-skill 1–5, enter notes/evidence, and update **L&D actual** (learning completed), then **Submit** (locks stage). **L&D plan** stays locked with Personal goals (click **Reopen goals** to edit). | **Self-evaluated** (`SelfEvaluated`) |
 | **3. Review** | Reviewer | Enter reviewer levels and notes per sub-skill, then **Submit**. Hidden from the engineer until approved. | **Reviewed** (`Reviewed`) |
 | **4. Final & Approve** | Approver *(or own DeptHead if reviewer = approver)* | Set final sub-skill levels (comment required if `\|final - reviewer\| >= 2`) and approve in **one step**, locking the record and making levels official. | **Approved** (`Approved`) |
 
@@ -93,8 +93,8 @@ Each active engineer moves through **5 states** per cycle (internal DB values in
 - **Safeguards & lifecycle:** Nobody reviews or approves their own record. Admin alone cannot review or approve. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only and cancels pending change requests. Every transition is recorded in `audit_log`.
 - **Deadlines:** Every stage has a deadline (`goal_due`, `self_due`, `review_due`, `final_due`). *Overdue* = current stage deadline has passed while not approved; *Due soon* = within 7 days. Surfaced in lists, the bell, and the optional Teams digest.
 - **Scoring:** Sub-skills are rated 1–5. Skill level = weighted mean of sub-skills (by share), **rounded half up** (approver may override with a comment). Reviewer − self gap `>= 1` is flagged. Engineer average = mean of skill finals; section/department average = mean of **approved** engineers (1 decimal; missing shows `-`, never `0`).
-- **L&D plan & actual:** Editable **per skill** (`assessment.ld_plan` / `ld_actual`) and **per sub-skill** (`sub_assessment.ld_plan` / `ld_actual`).
-- **Fill from past year:** While editing `#form/<code>`, choose an earlier approved year and click **Fill** to copy final levels (or goal levels during the goal step), personal target (`assessment.target_level`), and skill + sub-skill L&D plan/actual into **empty fields only** (`GET /api/form/<code>/past?from=<year>`). Notes are not copied; nothing is saved until you click Save draft.
+- **L&D plan & actual:** Available **per skill** (`assessment.ld_plan` / `ld_actual`) and **per sub-skill** (`sub_assessment.ld_plan` / `ld_actual`), stage-gated by workflow step: **L&D plan** is editable in **Personal goals** (and locks on submit; reopen goals to revise), while **L&D actual** is editable in **Self-evaluation** (both locked during Review and Final & Approve). Stage-gated only—text is not forced on every row.
+- **Fill from past year:** While editing `#form/<code>`, choose an earlier approved year and click **Fill** to copy values into **empty editable fields only** (`GET /api/form/<code>/past?from=<year>`): during **Personal goals**, fills goal levels and skill/sub-skill **L&D plan**; during **Self-evaluation**, fills final levels, personal target, and skill/sub-skill **L&D actual** (notes are not copied; nothing is saved until you click Save draft).
 - **Level definitions:** Extra level definitions from Admin > Level scale (`level_def`, scoped to all skills, one skill, or one sub-skill) display beneath the form and in the cell details panel.
 
 ## 5. UI, Inline Editing & Change Requests
@@ -266,7 +266,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (736 assertions)** — `migrate 16`, `guest 38`, `workflow 157`, `admin 309`, `notify 39`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (742 assertions)** — `migrate 16`, `guest 38`, `workflow 163`, `admin 309`, `notify 39`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
