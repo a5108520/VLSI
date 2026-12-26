@@ -5,7 +5,12 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## State at the end of the last session
 - Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Last code commit pushed: `f6569af`. The branch was in sync with origin at that point.
 - Only `.rica/` is untracked. Never commit it.
-- Release `2026.12.28` is being built and verified (`SoCBuilder-Setup-2026.12.28.exe` and `SoCBuilder-2026.12.28-linux-x86_64.tar`, including `yowasp-yosys` in the Linux runtime and clean `build/` in the Windows Setup).
+- Release `2026.12.28` built from `8d73890` and verified in `dist/`:
+  - `SoCBuilder-Setup-2026.12.28.exe`, 112.4 MB, sha256 `af643b9debc3857aca89fd0e4e3f052c34504d26f3141b087e9def8d679cd0d1`
+    - Staged runtime verified: `socrtl 2026.12.28`, `pyslang 12.3.0`, `libgnat-16.dll`, `GHDL 6.1.0`, `yowasp_yosys OK`, only the 10 fresh GUI assets (`index-BDC_yRfl.js`, zero stale bundles).
+  - `SoCBuilder-2026.12.28-linux-x86_64.tar`, 355 MB, sha256 `f886783f57b6d9f98d44faabda4ba767e345ac84b4aa79861e3009efe1278b4e` (runtime `35193a55389a`, code `922dd37f183f`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
+    - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `yowasp_runtime-1.96-py3-none-any.whl`, `wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl` in `wheels/`; `code.tar.gz` has only the 10 fresh GUI assets (`index-BDC_yRfl.js`).
+  - Neither installer package has been installed/run on a target machine yet.
 - A schema 10 database does not open in older versions. Tell testers.
 
 ## How to work on this machine
