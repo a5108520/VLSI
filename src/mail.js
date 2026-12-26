@@ -56,10 +56,10 @@ function create(db, { dir }) {
         body: 'Hello,\n\nThe ' + y + ' skill assessment is open. Review deadline: ' + (c.review_due || '-') + ', final approval deadline: ' + (c.final_due || '-') + '. You will get a mail whenever an engineer is waiting for you.' + link('#sections/section') });
       for (const e of rows) {
         const link1 = link('#form/' + e.code);
-        if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)], subject: 'Goal confirmation needed: ' + e.name,
-          body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for your confirmation.' + link1 });
-        if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)], subject: 'Review needed: ' + e.name,
-          body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review.' + link1 });
+        if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Goal confirmation needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation (approver copied as watcher).' + link1 });
+        if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Review needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review (approver copied as watcher).' + link1 });
         if (e.st === 'Reviewed') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
           body: e.name + ' (section ' + e.section + ') is waiting for final approval of the ' + y + ' levels.' + link1 });
         if (e.st === 'Approved') out.push({ key: 'done:' + y + ':' + e.code + ':' + e.upd, to: [e.email], subject: 'Your ' + y + ' skill levels were approved',
@@ -71,7 +71,7 @@ function create(db, { dir }) {
           const dt = new Date(due + 'T23:59:59'), days = (dt - t) / 86400000;
           const what = goal ? 'personal goals' : goalRev ? 'personal goal confirmation' : e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final approval';
           const owners = goalRev || e.st === 'SelfEvaluated' ? [em(e.reviewer_id)] : e.st === 'Draft' ? [e.email] : approversOf(e);
-          const to = owners.concat([e.manager_email]);
+          const to = owners.concat([e.manager_email]).concat(approversOf(e));
           const okey = goalRev ? 'GoalsReview' : e.st;
           if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + okey + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,
             body: 'The ' + what + ' of ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.' + link1 });

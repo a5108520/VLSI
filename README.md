@@ -156,7 +156,11 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
   - At **Goal review**, the Reviewer can click **Send back** with mandatory feedback to return goals to the engineer.
   - From **Self-evaluated** onward, the current stage owner (Reviewer or Approver) can click **Send back** to return the record one step; a **comment is required**. When a Reviewer sends a record back to the engineer, they can also tick *"Also reopen the personal goals?"* to unlock goals and **L&D plan**.
   - Send-backs display a banner on the form and trigger an in-app bell notification (`Sent back by <actor>: <comment>`).
-- **Receiver visibility:** Every submit, goal confirmation, approve, and send-back dialog and banner names the exact receiver (Reviewer, Engineer, Approver + backup, or escalated DeptHead).
+- **Receiver & Approver-as-Watcher visibility:** Every submit, goal confirmation, approve, and send-back dialog and banner names the exact receiver (Reviewer, Engineer, Approver + backup, or escalated DeptHead). The **Approver** (plus backup approver, or **DeptHead** when Reviewer = Approver) is automatically attached as a **Watcher** on every step:
+  - Has read access at every stage (including cross-section/cross-department assignments).
+  - Shown as `Watcher (Approver)` in the form routing bar and in submit/confirm/send-back dialogs & banners (deduplicated when the Approver is already the active receiver).
+  - Receives bell **Sent / updates** entries (`kind: 'watcher'`) for goal submissions, goal confirmations, self-evaluation submissions, send-backs, and approvals without inflating the **To do** action badge.
+  - Receives overdue alerts (bell + e-mail) at every stage including **Personal goals** and **Goal review**, and is copied on **Goal confirmation** and **Self-evaluation** e-mails.
 - **Conflict of interest & escalation:** Nobody may review or approve their own record. Admin *alone* has no review/approval rights (Admin combined with another role does). If an engineer's Reviewer and Approver are the same person, approval automatically escalates to the **DeptHead** of that engineer's department. A **backup approver** shares full approval rights with the primary approver.
 - **Deadlines & cycle close:** Each stage has its own deadline (`goal_due` ≤ `self_due` covers both Personal goals and Goal review, plus `review_due` and `final_due`). *Overdue* = the deadline of the engineer's current stage has passed while not approved; *Due soon* = within 7 days. Both appear in tables, the bell, and the optional Teams digest. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only (`cycle_employee`), blocks edits, and cancels pending change requests.
 - **Audit trail:** Every state transition (`Submitted goals`, `Confirmed goals`, `Reopened goals`, `Submitted self level`, `Submitted review level`, `Approved final level`, `Sent back`) and change request action is logged in `audit_log` with actor, timestamp, before/after summary, and version.
@@ -232,7 +236,7 @@ Because no host is allowed to send SMTP mail, Teams is the active notification c
 E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site hosts cannot deliver mail via `sendmail`.
 
 - **Modes:** `off`, `dry-run`, `on` (`sendmail`), or `agent` (`tools/mail_agent.csh` or `tools/mail_agent.js` using `~/.skill_mail_token`, checking every 60s; options `-dry`, `-once`).
-- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval, change request waiting/decided, levels approved, due in 7 days, and overdue (sent to action owner and engineer's manager; no send-back mail; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
+- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), change request waiting/decided, levels approved, due in 7 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no send-back mail; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
 
 ## 8. Data Storage, Schema & Maintenance
 
@@ -338,7 +342,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (757 assertions)** — `migrate 16`, `guest 38`, `workflow 178`, `admin 309`, `notify 39`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (760 assertions)** — `migrate 16`, `guest 38`, `workflow 180`, `admin 309`, `notify 40`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

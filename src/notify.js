@@ -11,6 +11,7 @@ function create(db, { HttpError }) {
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isReviewer = (me, e) => me.id === e.reviewer_id && me.id !== e.id;
   const isApprover = (me, e) => me.id !== e.id && (e.reviewer_id === e.approver_id ? hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department) : me.id === e.approver_id);
+  const isWatcher = (me, e) => (isApprover(me, e) || (me.id !== e.id && me.id === e.backup_approver_id)) && me.id !== e.reviewer_id;
   const DUE = { Goal: 'goal_due', GoalReview: 'goal_due', Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due' };
   const WHAT = { Goal: 'personal goals', GoalReview: 'personal goal confirmations', Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final approvals' };
   const ownerOf = (status, e) => (status === 'Draft' || status === 'Goal' ? e.id : status === 'SelfEvaluated' || status === 'GoalReview' ? e.reviewer_id : e.approver_id);
@@ -66,8 +67,26 @@ function create(db, { HttpError }) {
           else if (e.goal_done === 1 && sb.after.startsWith('Draft: ')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });
         }
       }
+      if (isWatcher(me, e)) {
+        if (goalReview(e)) sent.push({ key: 'watch:grev:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' submitted personal goals', text: e.name + ' submitted personal goals and L&D plan for reviewer confirmation.', ts, href: '#form/' + e.code });
+        if (e.status === 'Draft' && e.goal_done === 1 && cy.goal_due) {
+          const gc = one("SELECT ts, actor, action, after FROM audit_log WHERE action IN ('Confirmed goals','Reopened goals','Submitted goals') AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
+          if (gc && gc.action === 'Confirmed goals') {
+            const fb = gc.after && gc.after.startsWith('Confirmed: ') ? ' Feedback: ' + gc.after.slice(11) : '';
+            sent.push({ key: 'watch:gok:' + y + ':' + e.id + ':' + gc.ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' personal goals confirmed', text: gc.actor + ' confirmed personal goals for ' + e.name + '. Self-evaluation is now open.' + fb, ts: gc.ts, href: '#form/' + e.code });
+          }
+        }
+        if (e.status === 'SelfEvaluated') sent.push({ key: 'watch:self:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' submitted self-evaluation', text: e.name + ' submitted the ' + y + ' self-evaluation (waiting for review).' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
+        if (e.status === 'Draft') {
+          const sb = one("SELECT ts, actor, action, after FROM audit_log WHERE action IN ('Sent back','Submitted goals','Confirmed goals','Submitted self level','Submitted review level') AND object=? ORDER BY id DESC LIMIT 1", e.name + ' ' + y);
+          if (sb && sb.action === 'Sent back' && sb.after && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: ')) && me.email !== sb.actor) {
+            sent.push({ key: 'watch:sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' sent back', text: sb.actor + ' sent back ' + e.name + ': ' + sb.after.slice(sb.after.indexOf(': ') + 2), ts: sb.ts, href: '#form/' + e.code });
+          }
+        }
+        if (e.status === 'Approved') sent.push({ key: 'watch:pub:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' approved', text: e.name + "'s " + y + ' final levels were approved.', ts, href: '#engineer/' + e.code });
+      }
       const sk = goalOpen(e) ? 'Goal' : goalReview(e) ? 'GoalReview' : e.status, col = DUE[sk];
-      if (col && cy[col] && new Date(cy[col] + 'T23:59:59') < t && (me.id === ownerOf(sk, e) || (sk !== 'Goal' && sk !== 'GoalReview' && isApprover(me, e)))) (over[sk] = over[sk] || []).push(e);
+      if (col && cy[col] && new Date(cy[col] + 'T23:59:59') < t && (me.id === ownerOf(sk, e) || isApprover(me, e))) (over[sk] = over[sk] || []).push(e);
     }
     for (const [st, list] of Object.entries(over)) {
       todo.push({ key: 'over:' + y + ':' + st, kind: 'overdue', crit: true, title: 'Overdue', text: list.length + ' ' + WHAT[st] + ' past deadline (' + cy[DUE[st]] + ')', ts: cy[DUE[st]], href: list.length === 1 ? '#form/' + list[0].code : '#sections/engineer' });

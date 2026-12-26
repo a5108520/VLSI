@@ -52,7 +52,10 @@ function getMe(url) {
 function visible(me, e) {
   const r = rolesOf(me);   // the union of everything the person's roles allow
   if (r.includes('DeptHead') || r.includes('Admin')) return true;
-  return (r.includes('Engineer') && e.id === me.id) || (r.includes('Reviewer') && e.reviewer_id === me.id) || (r.includes('Approver') && e.section === me.section && (e.department == null || me.department == null || e.department === me.department));
+  return (r.includes('Engineer') && e.id === me.id)
+    || (r.includes('Reviewer') && e.reviewer_id === me.id)
+    || e.approver_id === me.id || e.backup_approver_id === me.id
+    || (r.includes('Approver') && e.section === me.section && (e.department == null || me.department == null || e.department === me.department));
 }
 
 // ---------- data helpers ----------

@@ -73,10 +73,13 @@ async function pageForm(code) {
         ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals (requires re-confirmation).' : '')
         : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
   const fmtRec = r => (r && r.name ? r.name + (r.email ? ' (' + r.email + ')' : '') : '');
+  const watchNote = (w, rec) => (w && w.name && (!rec || rec.email !== w.email) ? '\nWatcher (' + (w.role || 'Approver') + '): ' + fmtRec(w) : '');
+  const watchSuffix = (w, rec) => (w && w.name && (!rec || rec.email !== w.email) ? ' · Watcher: ' + w.name : '');
   const rt = f.routing || {};
   const routeParts = [];
   if (rt.reviewer && rt.reviewer.name) routeParts.push('Reviewer: <b>' + esc(rt.reviewer.name) + '</b>');
-  if (rt.approver && rt.approver.name) routeParts.push(esc(rt.approver.role || 'Approver') + ': <b>' + esc(rt.approver.name) + '</b>');
+  const wt = rt.watcher || rt.approver;
+  if (wt && wt.name) routeParts.push('Watcher (' + esc(wt.role || 'Approver') + '): <b>' + esc(wt.name) + '</b>');
   if (f.canConfirmGoals && rt.nextReceiver) routeParts.push('Confirm sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
   else if (f.canSubmit && rt.nextReceiver) routeParts.push('Submit sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
   $('#view').innerHTML =
@@ -137,13 +140,13 @@ async function pageForm(code) {
   if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'Personal goals and L&D plan will reopen for editing and require reviewer confirmation again before self-evaluation. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');
   if ($('#bSubmit')) $('#bSubmit').onclick = async () => {
-    const rec = rt.nextReceiver;
+    const rec = rt.nextReceiver, w = rt.watcher || rt.approver;
     if (f.stage === 'goal') {
-      const ok = await mConfirm('Submit personal goals', 'Submit personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour reviewer will check and confirm them before Self-evaluation opens.', 'Submit goals');
-      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Personal goals submitted to ' + fmtRec(r.receiver) + ' for confirmation' : 'Personal goals submitted for confirmation'));
+      const ok = await mConfirm('Submit personal goals', 'Submit personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + watchNote(w, rec) + '\nYour reviewer will check and confirm them before Self-evaluation opens.', 'Submit goals');
+      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Personal goals submitted to ' + fmtRec(r.receiver) + ' for confirmation' + watchSuffix(r.watcher, r.receiver) : 'Personal goals submitted for confirmation'));
     } else if (f.stage === 'self') {
-      const ok = await mConfirm('Submit self-evaluation', 'Submit self-evaluation for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour self-evaluation will be locked until reviewed.', 'Submit');
-      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' : 'Submitted'));
+      const ok = await mConfirm('Submit self-evaluation', 'Submit self-evaluation for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + watchNote(w, rec) + '\nYour self-evaluation will be locked until reviewed.', 'Submit');
+      if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' + watchSuffix(r.watcher, r.receiver) : 'Submitted'));
     } else if (f.stage === 'review') {
       const ok = await mConfirm('Submit review', 'Submit review for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) + ' (' + rec.role + ')' : '') + '\nYour review will be sent for final approval.', 'Submit');
       if (ok) act('/submit', { levels: collect() }, r => (r.receiver ? 'Submitted to ' + fmtRec(r.receiver) + ' (' + r.receiver.role + ')' : 'Submitted'));
@@ -152,20 +155,22 @@ async function pageForm(code) {
     }
   };
   if ($('#bConfirmGoals')) $('#bConfirmGoals').onclick = async () => {
-    const rec = rt.nextReceiver;
-    const v = await mDialog({ title: 'Confirm personal goals', text: 'Confirm personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) : '') + '\nSelf-evaluation will unlock for ' + e.name + '.', ok: 'Confirm goals', fields: [{ id: 'c', label: 'Feedback (optional)', type: 'textarea' }] });
-    if (v) act('/confirm-goals', { comment: v.c }, r => (r.receiver ? 'Personal goals confirmed — Self-evaluation unlocked for ' + fmtRec(r.receiver) : 'Personal goals confirmed'));
+    const rec = rt.nextReceiver, w = rt.watcher || rt.approver;
+    const v = await mDialog({ title: 'Confirm personal goals', text: 'Confirm personal goals and L&D plan for ' + e.name + '?' + (rec ? '\n\nReceiver: ' + fmtRec(rec) : '') + watchNote(w, rec) + '\nSelf-evaluation will unlock for ' + e.name + '.', ok: 'Confirm goals', fields: [{ id: 'c', label: 'Feedback (optional)', type: 'textarea' }] });
+    if (v) act('/confirm-goals', { comment: v.c }, r => (r.receiver ? 'Personal goals confirmed — Self-evaluation unlocked for ' + fmtRec(r.receiver) + watchSuffix(r.watcher, r.receiver) : 'Personal goals confirmed'));
   };
   if ($('#bApprove')) $('#bApprove').onclick = async () => { if (await mConfirm('Final & Approve', 'Set final levels and approve for ' + e.name + '?\n\nFinal levels will become official and visible to ' + e.name + '. The record will be locked.', 'Final & Approve')) act('/approve', { levels: collect() }, r => (r.receiver ? 'Approved — final levels released to ' + fmtRec(r.receiver) : 'Approved')); };
   if ($('#bReject')) $('#bReject').onclick = async () => {
+    const w = rt.watcher || rt.approver;
     if (f.stage === 'goal_review') {
-      const v = await mDialog({ title: 'Send back personal goals', text: 'Will be sent back to ' + e.name + ' (Engineer) to revise personal goals and L&D plan.', ok: 'Send back', fields: [{ id: 'c', label: 'Feedback / comment', type: 'textarea', required: true }] });
-      if (v) act('/reject', { comment: v.c }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) : 'Sent back'));
+      const v = await mDialog({ title: 'Send back personal goals', text: 'Will be sent back to ' + e.name + ' (Engineer) to revise personal goals and L&D plan.' + watchNote(w, { email: e.email }), ok: 'Send back', fields: [{ id: 'c', label: 'Feedback / comment', type: 'textarea', required: true }] });
+      if (v) act('/reject', { comment: v.c }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) + watchSuffix(r.watcher, r.receiver) : 'Sent back'));
       return;
     }
     const target = f.stage === 'review' ? e.name + ' (Engineer)' : (f.stage === 'final' && rt.reviewer ? fmtRec(rt.reviewer) + ' (Reviewer)' : 'the previous owner');
-    const v = await mDialog({ title: 'Send back one step', text: 'Will be sent back to ' + target + '. They will be notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) });
-    if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) : 'Sent back one step'));
+    const recEmail = f.stage === 'review' ? e.email : (rt.reviewer ? rt.reviewer.email : '');
+    const v = await mDialog({ title: 'Send back one step', text: 'Will be sent back to ' + target + '.' + watchNote(w, { email: recEmail }) + ' They will be notified and must resubmit.', ok: 'Send back', fields: [{ id: 'c', label: 'Comment', type: 'textarea', required: true }].concat(f.goalFlow && f.stage === 'review' ? [{ id: 'g', label: 'Also reopen the personal goals?', type: 'select', options: [{ v: 'no', l: 'No' }, { v: 'yes', l: 'Yes' }] }] : []) });
+    if (v) act('/reject', { comment: v.c, reopenGoals: v.g === 'yes' }, r => (r.receiver ? 'Sent back to ' + fmtRec(r.receiver) + watchSuffix(r.watcher, r.receiver) : 'Sent back one step'));
   };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;

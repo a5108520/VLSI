@@ -310,7 +310,7 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       const pl = (await call('GET', '/api/admin/people', AD)).j.people.find(p => p.code === E.code);
       let f2 = (await call('GET', cd, EM)).j;
       check('the form is in the goal stage and editable', f2.stage === 'goal' && f2.canEdit === true && f2.goalFlow === true, [f2.stage, f2.canEdit, f2.goalFlow]);
-      check('form routing carries reviewer, approver, and nextReceiver', !!f2.routing && !!f2.routing.approver && !!f2.routing.nextReceiver && f2.routing.nextReceiver.email === pl.reviewer && f2.routing.nextReceiver.role === 'Reviewer', f2.routing);
+      check('form routing carries reviewer, approver, and nextReceiver', !!f2.routing && !!f2.routing.approver && !!f2.routing.watcher && !!f2.routing.nextReceiver && f2.routing.nextReceiver.email === pl.reviewer && f2.routing.nextReceiver.role === 'Reviewer', f2.routing);
       check('goal stage allows L&D plan only (L&D actual locked)', f2.canEditLdPlan === true && f2.canEditLdActual === false, [f2.canEditLdPlan, f2.canEditLdActual]);
       const ldSk = f2.skills[0].code, ldSub = f2.skills[0].subs[0].id;
       await call('POST', cd + '/save', EM, { levels: { [ldSk]: { ldPlan: 'goal skill plan', ldActual: 'blocked in goal', subLdPlan: { [ldSub]: 'goal sub plan' }, subLdActual: { [ldSub]: 'blocked sub actual' } } } });
@@ -331,7 +331,12 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       q = await call('POST', cd + '/save', EM, { levels: { [f2.skills[0].code]: { goals: { [f2.skills[0].subs[0].id]: 9 } } } });
       check('goal 9 -> 400', q.s === 400, q);
       q = await call('POST', cd + '/submit', EM, { levels: gp(3) });
-      check('submit goals -> 200 to reviewer for confirmation', q.s === 200 && q.j.goalsSubmitted === true && q.j.receiver && q.j.receiver.email === pl.reviewer && q.j.receiver.role === 'Reviewer', q);
+      check('submit goals -> 200 to reviewer for confirmation', q.s === 200 && q.j.goalsSubmitted === true && q.j.receiver && q.j.receiver.email === pl.reviewer && q.j.receiver.role === 'Reviewer' && !!q.j.watcher, q);
+      const watchEmail = pl.approver && pl.approver !== pl.reviewer ? pl.approver : null;
+      if (watchEmail) {
+        q = await call('GET', '/api/notifications', watchEmail);
+        check('approver watcher sees personal goals submitted update', q.s === 200 && q.j.sent.some(i => i.kind === 'watcher' && /submitted personal goals/.test(i.title) && i.href === '#form/' + E.code), q.j && q.j.sent.slice(0, 5));
+      }
       f2 = (await call('GET', cd, EM)).j;
       check('engineer sees goals in review (read-only)', f2.stage === 'goal_review' && f2.engineer.dstatus === 'GoalsReview' && f2.canEdit === false && f2.canConfirmGoals === false && f2.canReopenGoals === true, [f2.stage, f2.engineer.dstatus, f2.canEdit, f2.canConfirmGoals]);
       q = await call('POST', cd + '/submit', EM, { levels: payload(f2, 3) });
@@ -351,7 +356,11 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       q = await call('POST', cd + '/submit', EM, { levels: gp(3) });
       check('resubmit goals -> 200 to goal_review', q.s === 200 && q.j.goalsSubmitted === true, q);
       q = await call('POST', cd + '/confirm-goals', pl.reviewer, { comment: 'Looks solid' });
-      check('reviewer confirms goals -> 200 to engineer', q.s === 200 && q.j.goalsConfirmed === true && q.j.receiver && q.j.receiver.email === EM, q);
+      check('reviewer confirms goals -> 200 to engineer', q.s === 200 && q.j.goalsConfirmed === true && q.j.receiver && q.j.receiver.email === EM && !!q.j.watcher, q);
+      if (watchEmail) {
+        q = await call('GET', '/api/notifications', watchEmail);
+        check('approver watcher sees personal goals confirmed update', q.s === 200 && q.j.sent.some(i => i.kind === 'watcher' && /personal goals confirmed/.test(i.title) && i.href === '#form/' + E.code), q.j && q.j.sent.slice(0, 5));
+      }
       f2 = (await call('GET', cd, EM)).j;
       check('self-evaluation stage now; goals confirmed with feedback; every sub goal is 3', f2.stage === 'self' && f2.sentBack === null && !!f2.goalFeedback && f2.goalFeedback.comment === 'Looks solid' && f2.skills.every(k => k.target === 3 && k.subs.every(b => b.goal === 3)), [f2.stage, f2.goalFeedback, f2.skills[0].target]);
       q = await call('GET', '/api/notifications', EM);

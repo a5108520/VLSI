@@ -86,6 +86,8 @@ const MGR = 'manager.a@example.com', A01 = 'eng.a01@example.com';
   const withNote = txt => { const o = JSON.parse(JSON.stringify(PN)); o.RTL.note = txt; return o; };
   r = await call('POST', '/api/form/A18/submit', 'eng.a18@example.com', { levels: withNote('Built the CDC checker') });
   check('A18 submits self-evaluation with a note', r.s === 200, r);
+  r = await call('GET', '/api/notifications', MGR);
+  check('approver watcher sees self-eval submitted update without inflating todo badge', r.j.sent.some(i => i.kind === 'watcher' && /A18/.test(i.title) && /submitted self-evaluation/.test(i.title)) && r.j.todo.filter(i => i.kind === 'watcher').length === 0, r.j.sent.slice(0, 5));
   r = await call('GET', '/api/notifications', 'reviewer.a1@example.com');
   check('review request shows the self-evaluation notes', r.j.todo.some(i => i.kind === 'review' && /A18/.test(i.text) && /Self-evaluation notes - RTL: Built the CDC checker/.test(i.text)), r.j.todo.map(i => i.text));
   r = await call('POST', '/api/form/A18/submit', 'reviewer.a1@example.com', { levels: withNote('Saw the demo, solid') });
