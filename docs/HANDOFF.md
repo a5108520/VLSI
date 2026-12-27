@@ -1,20 +1,21 @@
-# Handoff (last updated 2026-12-27, release 2026.12.28 + local Waves 1–3)
+# Handoff (last updated 2026-12-27, release 2026.12.29)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## State at the end of the last session
-- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Last code commit pushed: `f6569af`.
-- **Unpushed local commits on `HDL_BOX`** (all 3 local commits await user call on `git push`, Priority 3 work, and release `2026.12.29` build):
+- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Latest release code commit: `13002c6` (pushed to `origin/HDL_BOX`).
+- **Commits pushed to `origin/HDL_BOX` since `e7fc819`:**
   - `cb7fde7` — Wave 1: backend scale/correctness fixes and leaf GUI UX upgrades (38 files).
   - `47ded6c` — Wave 2: API/GUI integration for waivers, async equiv, diff, trace bits, UX fixes, rebuilt GUI bundle, and E2E verification.
-  - Wave 3 (HEAD) — SV restructuring expressions/slices (`flatten-fixer`), IP & Waivers on-app disk browser (`browse-ui`, rebuilt GUI bundle `index-CSxUbv0z.js` / `index-BRT7b54w.css`), and big-design validation/workspace/diff/search perf (`perf-validator`).
+  - `dfbf1e2` — Wave 3: SV restructuring expressions/slices (`flatten-fixer`), IP & Waivers on-app disk browser (`browse-ui`, rebuilt GUI bundle `index-CSxUbv0z.js` / `index-BRT7b54w.css`), and big-design validation/workspace/diff/search perf (`perf-validator`).
+  - `7bb08b0` — Priority 3: CLI parity (`connectivity`, `logic`, `blackbox`, `waivers`), `desktop.py` `SOCBUILDER_DB` support, `docs/` + `socrtl/guides/` + `README.md` updates, and `gui/e2e/workflows.spec.ts` strict-mode selector fix.
+  - `13002c6` — Release `2026.12.29`: version bump (`socrtl/__init__.py`, `pyproject.toml`) and `CHANGELOG.md`.
 - Only `.rica/` is untracked (never commit `.rica/` or `dist/`).
-- Release `2026.12.28` built from `8d73890` (pre-Wave 1/2) and verified in `dist/`:
-  - `SoCBuilder-Setup-2026.12.28.exe`, 112.4 MB, sha256 `af643b9debc3857aca89fd0e4e3f052c34504d26f3141b087e9def8d679cd0d1`
-    - Staged runtime verified: `socrtl 2026.12.28`, `pyslang 12.3.0`, `libgnat-16.dll`, `GHDL 6.1.0`, `yowasp_yosys OK`, only the 10 fresh GUI assets (`index-BDC_yRfl.js`, zero stale bundles).
-  - `SoCBuilder-2026.12.28-linux-x86_64.tar`, 355 MB, sha256 `f886783f57b6d9f98d44faabda4ba767e345ac84b4aa79861e3009efe1278b4e` (runtime `35193a55389a`, code `922dd37f183f`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
-    - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `yowasp_runtime-1.96-py3-none-any.whl`, `wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl` in `wheels/`; `code.tar.gz` has only the 10 fresh GUI assets (`index-BDC_yRfl.js`).
-  - Neither installer package has been installed/run on a target machine yet.
+- Release `2026.12.29` built from `13002c6` and verified in `dist/`:
+  - `SoCBuilder-Setup-2026.12.29.exe`, **143.1 MB** (`143,143,085` bytes), sha256 `4ee5c12c3a59c0ba8c785d5bc75b2140f78e52dbee896bb01898bba06115fa76` (`.sha256` verified; staged with `libghdl 6.1.0`, clean `build/`).
+  - `SoCBuilder-2026.12.29-linux-x86_64.tar`, **372.5 MB / 355 MiB** (`372,541,440` bytes), sha256 `9876037aa0870a3553bccade65e1dcd962182aef6769069744bc1edfadde4e32` (`.sha256` verified; runtime `35193a55389a`, code `2e6f465a1c51`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
+    - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `wheels/yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `wheels/yowasp_runtime-1.96-py3-none-any.whl`, `wheels/wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl`; `code.tar.gz` has only the 10 fresh GUI assets (`index-CSxUbv0z.js` / `index-BRT7b54w.css`) + `index.html` (zero stale bundles).
+  - Neither `2026.12.29` installer package has been installed/smoke-tested on a target machine yet.
 - A schema 10 database does not open in older versions. Tell testers.
 
 ## How to work on this machine
@@ -68,7 +69,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - **Build & test fixes**: cleaned leftover `dist/release-run*` logs and stale repo `build/` directory (A8); `tools/build_windows.py` wipes `ROOT / "build"` before `pip wheel`; `test_linux_gui.py` uses `_working_bash()`; added mixed SV/VHDL `process_trees` + `/api/logic` test in `test_mixed_soc.py` (**11/11**).
 - **GUI & tests**: rebuilt GUI bundle (`index-BDC_yRfl.js` / `index-BL1z69Ay.css`), `tsc --noEmit` (0 errors), `vitest` (**40/40**), `test_readme.py` + `test_schemas.py` (**passed**). Playwright verified: `acceptance` (9/9), `connectivity` (1/1), `dialogs` (6/6), `filelist_vars` (2/2), `logic` (2/2), `logic_trace` (2/2), `logic_functional` (3/3), `pins` (6/6), `problems` (3/3), `schematic_edit` (7/7), `workflows` (10/11; pre-existing strict-mode selector on `workflows.spec.ts:341` `locator('[data-testid^=hist-]').first().locator('[data-testid^=revert-]')`).
 
-### Done on 2026-12-27 (Waves 1–3 — committed locally on `HDL_BOX`, not pushed)
+### Done on 2026-12-27 (Waves 1–3 + Priority 3 + Release 2026.12.29 — committed and pushed)
 - **Wave 1 (`cb7fde7`)**:
   - Backend scale/correctness: read-only `SnapshotStore` mode (`read_only=True`, `ensure_writable()`), `logic_service` cache/index pruning & `region_table`, `QueryService` trace/path options (`stop_at_ff`, `ignore_clk_rst`, `src_bits`, `dst_bits`, `TraceNode.port_direction`), `waiver_service` CRUD/prune (`remove_waiver`, `update_waiver`, `prune_stale`, `file`/`file_index`), `SnapshotDiff` 5-tuple findings + `instance_parameters_changed`, `can_reapply` + change-set trace, cancellable `equiv_service.check`, `export_service` `path_style`/`new_variables`/`apply_variables`, and `CONN001`/`CONN005` SV blackbox `INOUT` guard.
   - Leaf GUI UX upgrades across `HierarchyTree`, `ConnectivityPanel`, `SetsPanel`, `SourceView`, `Welcome`, `LogicView`, `TraceSchematic`, `EquivBox`, and `Schematic` (Alt-gated drag-to-move).
@@ -82,6 +83,12 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
   - **SV restructuring expressions & slices (`flatten-fixer`)**: added SV expression tokenizer + constant/slice folding + split-slice bus ports in `boundary.py`, wired `parent_binds`/`pin_rewrites` across `restructure.py` and `restructure2.py`, fixed `plan_flatten_instance` and `plan_move_instance_out` for concatenations (input/output/inout), outer expressions, 2-pass constant slice folding + proxy net fallback, multi-dim & indexed part-selects, pure-constant pass-through, implicit `.sig` connections, and resolved `localparam`s, and wired `expr_ports` + `inout` verification in `verify.py`. Added `test_restructure_flatten_expr.py` (9) + `test_restructure_sv_patterns.py` (7).
   - **Big-design validation, workspace, diff & search perf (`perf-validator`)**: added in-memory `CompilationManager(None).compile_project(..., persist=False)` path so `validate_plan(store=None)` skips throwaway SQLite serialization/compression and `record_inputs()` I/O (`0.565s -> 0.000s` on 5k-inst model); directory-linked clean subdirectories (symlinks / Windows NTFS junctions, including `+incdir+.` subtrees and clean IP dirs) + `_WorkspaceProject.rel()` lexical path preservation + `_remap_export_paths()` in `workspace.py`/`manager.py` (**32x faster** vs `copy2`, **8.1x faster** vs hardlink `copytree` on 1,000 files); single-pass `diff_snapshots()` (**1.39x faster**, `0.166s` on 5k insts / 20k eps); O(A log P) prefix-max-end `drivers()` (**262x faster** on 2k procs / 4k assigns) and zero-disk-read `template_members()` in `search_service`. Added `test_validation_perf.py` (7).
   - **Wave 3 verified**: combined cross-check `pytest` across 9 files (`test_restructure_flatten_expr`, `test_restructure_sv_patterns`, `test_restructure`, `test_restructure2`, `test_move_out`, `test_browse_ip_waivers`, `test_waivers_report`, `test_wave2_api`, `test_validation_perf`) -> **71 passed, 0 failed**; plus validation/compile/search/review/add_ip suite -> **62 passed, 0 failed**; `vitest` **43/43 passed**.
+- **Priority 3 (`7bb08b0`) & Release `2026.12.29` (`13002c6`)**:
+  - **CLI parity (`socrtl/apps/cli/main.py`)**: added `connectivity <instance>` (`--direction all|in|out|inout`, `--mode resolved|direct`, `--limit`, `--csv <path>`, `--json`), `logic <target>` (instance or endpoint driving cones & process trees, `--max-ops`, `--only`, `--skip`, `--json`), `blackbox` (`list`, `add <module>... [--missing-file]`, `remove <module>...`, supporting both managed and hand-written `project.yaml` blocks), and `waivers` (`waivers` listing, `add-file <path> [--idempotent]`, `remove-file <path>`, `remove <index>`, `prune [--dry-run]`).
+  - **Desktop `SOCBUILDER_DB` support (`socrtl/apps/desktop.py`)**: added `project_db(project)` honoring `$SOCBUILDER_DB` and updated `run_app()` to use it directly (both `--no-window` and window mode, keeping browser/Qt profiles in `app_home()` and skipping running-server handoff when `$SOCBUILDER_DB` is set).
+  - **Playwright selector fix (`gui/e2e/workflows.spec.ts`)**: narrowed `[data-testid^=hist-]` (which matched outer `hist-list` container holding 6 revert buttons) to `.sc-row[data-testid^=hist-]` on lines 319 and 342.
+  - **Documentation updates (`README.md`, `docs/SOC_BUILDER.md`, `socrtl/guides/*.md`)**: documented Waves 1–3 and Priority 3 features, fixed stale claims, preserved `tar -xvf` wording.
+  - **Priority 3 verified**: `py_compile` passed; `pytest` across `test_cli_parity.py` (6), `test_cli.py`, `test_cli_query.py`, `test_desktop_app.py`, `test_readme.py` (122) -> **168 passed, 0 failed**; plus `test_linux_gui.py` -> **13 passed, 0 failed** (total **181 passed, 0 failed**).
 
 ### Test status
 - Last full unit run (before the 2026-12-23 and 2026-12-26 fixes): 1163 passed, 5 failed, 2 skipped.
@@ -122,6 +129,6 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 5. Add to Change set is only offered where plans go through `usePlan`.
 
 ## Suggested order for the next session
-1. User decision on pushing Waves 1–3 (`cb7fde7`, `47ded6c`, and Wave 3 HEAD) to `origin/HDL_BOX`, Priority 3 items, and building release `2026.12.29` (Windows Setup / Linux tar with the new GUI bundle `index-CSxUbv0z.js`) + smoke-testing them (A1, A2).
-2. Run the full unit suite and remaining Playwright specs in the background (A3, A4; `restructure` and `trace_expand` are now verified).
+1. Install and smoke-test the `2026.12.29` Windows Setup (`SoCBuilder-Setup-2026.12.29.exe`) and Linux tar (`SoCBuilder-2026.12.29-linux-x86_64.tar`) on target machines (A2).
+2. Run the full unit suite and remaining Playwright specs in the background (A3, A4; `workflows.spec.ts` strict-mode selector is now fixed).
 3. Then VHDL process structure and incremental layout (B).
