@@ -153,6 +153,7 @@ export interface TraceNode {
   width: number | null;
   depth: number;
   direction: string | null;
+  port_direction?: string | null;
 }
 
 export interface TraceEdge {
@@ -209,8 +210,8 @@ export interface Finding {
   waiver?: Waiver | null;
 }
 
-export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string }
-export interface WaiverEntry extends Waiver { index: number; covers: number; expired: boolean }
+export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string; file?: string }
+export interface WaiverEntry extends Omit<Waiver, "file"> { index: number; covers: number; expired: boolean; file?: string | null; file_index?: number | null }
 export interface WaiversInfo { file: string | null; files?: string[]; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number; added?: string }
 export interface CheckHelp { check: string; title: string; category: string; what: string; why: string; fix: string }
 
@@ -381,6 +382,8 @@ export interface InstanceConnRow {
   hops: number;
   via: string[];
   mapping: string;
+  target_range?: string | null;
+  peer_range?: string | null;
 }
 
 export interface InstanceConnectivity {
@@ -393,4 +396,5 @@ export interface InstanceConnectivity {
   port_count: number;
   peers: InstanceConnPeer[];
   rows: InstanceConnRow[];
+  truncated?: boolean;
 }

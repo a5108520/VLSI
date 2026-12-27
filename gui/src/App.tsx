@@ -22,7 +22,7 @@ import { Icon } from "./components/Icons";
 import { IP_DRAG, IpPanel, type IpDrop } from "./components/IpPanel";
 import { ConnectivityPanel, InterfacesPanel, OutlinePanel, OutputPanel, SetsPanel, SnapshotsPanel } from "./components/Panels";
 import { SearchDialog } from "./components/SearchDialog";
-import { Properties } from "./components/Properties";
+import { Properties, type TraceOpts } from "./components/Properties";
 import { ExplorerPanel } from "./components/Explorer";
 import { resetCompletions } from "./editorIntel";
 import { LogicView } from "./components/LogicView";
@@ -86,8 +86,11 @@ export default function App() {
   // ---- workbench state
   const uidSeq = useRef(0);
   const [tabs, setTabs] = useState<TabDef[]>([SCHEMATIC]);
+  const [dirtyTabs, setDirtyTabs] = useState<Record<string, boolean>>({});
   const [a1, setA1] = useState("schematic");                 // active tab of the primary group
   const [split, setSplit] = useState(false);
+  const [splitPct, setSplitPct] = useState(50);
+  const editorsRef = useRef<HTMLDivElement>(null);
   const [a2, setA2] = useState<string | null>(null);         // active tab of the secondary group
   const [leftPanel, setLeftPanel] = useState<LeftPanel>("hierarchy");
   const [leftOpen, setLeftOpen] = useState(true);
@@ -100,7 +103,10 @@ export default function App() {
   const logOut = useCallback((m: string) => setLog((l) => [...l.slice(-199), `[${new Date().toTimeString().slice(0, 8)}] ${m}`]), []);
 
   const [trace, setTrace] = useState<TraceResult | null>(null);
+  const [traceParams, setTraceParams] = useState<TraceOpts>({});
   const [traceError, setTraceError] = useState<string | null>(null);
+  const [schHelpOpen, setSchHelpOpen] = useState(false);
+  const [scopeHist, setScopeHist] = useState<{ stack: string[]; idx: number }>({ stack: [], idx: -1 });
   const [edge, setEdge] = useState<SchEdge | null>(null);
   const [graph, setGraph] = useState<SchGraph | null>(null);
   const dossierSch = useRef<import("./components/Schematic").DossierSchematic | null>(null);
@@ -163,7 +169,7 @@ export default function App() {
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
   useEffect(() => {
     Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
-      setSummary(s); setFindings(f); setScope(s.top);
+      setSummary(s); setFindings(f); setScope(s.top); setScopeHist({ stack: [s.top], idx: 0 });
       logOut(`Loaded ${s.project}: top ${s.top}, snapshot ${s.snapshot_id}, ${s.compile_pass ? "compile PASS" : "compile FAIL"}.`);
       // what project.yaml pulls in (waiver files, IP catalogs, listed recipes) is loaded now, not at first use
       api.projectInputs().then((pi) => {
@@ -206,10 +212,23 @@ export default function App() {
   }, []);
   const closeTab = useCallback((id: string) => {
     if (id === "schematic") return;
-    setTabs((cur) => cur.filter((x) => x.id !== id));
-    setA1((a) => (a === id ? "schematic" : a));
-    setA2((a) => (a === id ? null : a));
-  }, []);
+    if (dirtyTabs[id] && !window.confirm("This file has unsaved changes. Close anyway?")) return;
+    if (id === "trace") setTrace(null);
+    setDirtyTabs((m) => { if (!m[id]) return m; const n = { ...m }; delete n[id]; return n; });
+    setTabs((cur) => {
+      const next = cur.filter((x) => x.id !== id);
+      const nonSch = next.filter((x) => x.kind !== "schematic");
+      setA1((a) => (a === id ? "schematic" : a));
+      setA2((a) => {
+        if (a !== id) return nonSch.length ? a : null;
+        const fallback = nonSch[nonSch.length - 1]?.id ?? null;
+        if (!fallback) setSplit(false);
+        return fallback;
+      });
+      if (!nonSch.length) setSplit(false);
+      return next;
+    });
+  }, [dirtyTabs]);
   const openTrace = useCallback(() => openTab({ id: "trace", kind: "trace", title: "Trace" }), [openTab]);
   const openComposer = useCallback(() => openTab({ id: "connect", kind: "connect", title: "Connection composer" }), [openTab]);
   const openOverview = useCallback(() => openTab({ id: "overview", kind: "overview", title: "Design overview" }), [openTab]);
@@ -239,10 +258,13 @@ export default function App() {
       else if ((e.ctrlKey || e.metaKey) && e.altKey && k === "b") { e.preventDefault(); setRightOpen((v) => !v); }
       else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === "b") { e.preventDefault(); setLeftOpen((v) => !v); }
       else if ((e.ctrlKey || e.metaKey) && k === "j") { e.preventDefault(); setBottomOpen((v) => !v); }
+      else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "w") {
+        if (a1 !== "schematic") { e.preventDefault(); closeTab(a1); }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [a1, closeTab]);
   const openRtl = useCallback((s: SourceRef) => openTab({ id: `rtl:${s.rel_path}`, kind: "rtl", title: s.rel_path.split("/").pop() ?? s.rel_path, source: s }), [openTab]);
   const navigateRtl = useCallback((fromId: string, s: SourceRef) => {
     // go to definition / back inside an RTL tab: the tab follows the file (a tab already showing it is used instead)
@@ -259,13 +281,50 @@ export default function App() {
     if (lastRtl) setA1(lastRtl.id); else { setLeftOpen(true); setLeftPanel("explorer"); }
   }, [lastRtl]);
 
-  const setScopeTo = useCallback((s: string) => {
+  const setScopeTo = useCallback((s: string, push = true) => {
     setScope(s); setEdge(null); setExpanded([]);
+    if (push) {
+      setScopeHist((h) => {
+        if (h.stack[h.idx] === s) return h;
+        const head = h.stack.slice(0, h.idx + 1);
+        const next = [...head, s].slice(-64);
+        return { stack: next, idx: next.length - 1 };
+      });
+    }
   }, []);
+
+  const canScopeBack = scopeHist.idx > 0;
+  const canScopeFwd = scopeHist.idx >= 0 && scopeHist.idx < scopeHist.stack.length - 1;
+  const scopeBack = useCallback(() => {
+    setScopeHist((h) => {
+      if (h.idx <= 0) return h;
+      const ni = h.idx - 1;
+      const target = h.stack[ni];
+      setScope(target); setEdge(null); setExpanded([]);
+      return { ...h, idx: ni };
+    });
+  }, []);
+  const scopeForward = useCallback(() => {
+    setScopeHist((h) => {
+      if (h.idx < 0 || h.idx >= h.stack.length - 1) return h;
+      const ni = h.idx + 1;
+      const target = h.stack[ni];
+      setScope(target); setEdge(null); setExpanded([]);
+      return { ...h, idx: ni };
+    });
+  }, []);
+
+  const openLogicDetail = useCallback((path: string) => {
+    setSelection({ type: "instance", path });
+    setScopeTo(path);
+    setLogicLevel("functional");
+    setA1("schematic");
+  }, [setScopeTo]);
 
   const onTreeSelect = useCallback((path: string, childCount: number) => {
     setSelection({ type: "instance", path });
     setScopeTo(scopeFor(path, childCount));
+    setLogicLevel("abstract");
     setA1("schematic");
   }, [setScopeTo]);
 
@@ -314,7 +373,8 @@ export default function App() {
   }, [snaps, logOut]);
 
   // after an applied change set the design was recompiled: reload everything that is derived from it
-  const onApplied = useCallback(() => {
+  const onApplied = useCallback((keepRedo = false) => {
+    if (!keepRedo) setRedoStack([]);
     setViewSnapshot(undefined); setViewSnap(null);
     api.snapshots().then(setSnaps).catch(() => undefined);
     Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
@@ -346,9 +406,13 @@ export default function App() {
     setDrawn(w); setConnectPort(null); openComposer();
   }, [openComposer, selPins, graph, scope, scopeDef, runEdit]);
 
-  const onTrace = useCallback((endpoint: string, direction: string, collapse: boolean, resolved: boolean) => {
+  const onTrace = useCallback((endpoint: string, direction: string, collapse: boolean, resolved: boolean, opts?: TraceOpts) => {
     setTraceError(null);
-    api.trace(endpoint, direction, collapse, resolved).then((t) => { setTrace(t); openTrace(); logOut(`Trace ${direction} of ${endpoint}: ${t.nodes.length} nodes, ${t.edges.length} edges.`); })
+    const depth = opts?.depth ?? 10;
+    const nextParams: TraceOpts = { bits: opts?.bits, stop_at_ff: opts?.stop_at_ff, ignore_clk_rst: opts?.ignore_clk_rst, depth };
+    setTraceParams(nextParams);
+    api.trace(endpoint, direction, collapse, resolved, depth, 500, nextParams)
+      .then((t) => { setTrace(t); openTrace(); logOut(`Trace ${direction} of ${endpoint}: ${t.nodes.length} nodes, ${t.edges.length} edges.`); })
       .catch((e) => { setTrace(null); setTraceError(e.message); openTrace(); logOut(`Trace failed: ${e.message}`); });
   }, [openTrace, logOut]);
 
@@ -358,7 +422,7 @@ export default function App() {
     expand: (pin: string, direction: "loads" | "drivers", full: boolean) => {
       if (!trace) return;
       setTraceBusy(pin);
-      api.trace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved", full ? 64 : 10, full ? 2000 : 500)
+      api.trace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved", full ? 64 : 10, full ? 2000 : 500, traceParams)
         .then((t) => {
           setTrace((cur) => (cur ? mergeTrace(cur, t, pin, direction) : t));
           logOut(`Trace ${direction} of ${pin}${full ? " to the end" : ""}: +${t.nodes.length - 1} pins${t.truncated ? " (stopped at the limit: + marks where)" : ""}.`);
@@ -367,9 +431,9 @@ export default function App() {
         .finally(() => setTraceBusy(null));
     },
     fresh: (pin: string, direction: "loads" | "drivers") => {
-      if (trace) onTrace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved");
+      if (trace) onTrace(pin, direction, trace.mode === "collapsed", trace.mode === "resolved", traceParams);
     },
-  }), [trace, onTrace, logOut]);
+  }), [trace, traceParams, onTrace, logOut]);
 
   // RTL opened while the schematic is showing goes BESIDE it (second editor group): both stay visible
   const openRtlBeside = useCallback((s: SourceRef) => {
@@ -384,8 +448,9 @@ export default function App() {
 
   const openLogicRtl = useCallback((file: string, line: number) => openRtlBeside({ object: "", rel_path: file, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false }), [openRtlBeside]);
   const onOpenFile = useCallback((rel: string) => {
-    openRtl({ object: "", rel_path: rel, start_line: 1, start_col: 1, end_line: 1, end_col: 1, origin: "direct", text: "", stale: false });
-  }, [openRtl]);
+    const s: SourceRef = { object: "", rel_path: rel, start_line: 1, start_col: 1, end_line: 1, end_col: 1, origin: "direct", text: "", stale: false };
+    if (split) openRtlBeside(s); else openRtl(s);
+  }, [openRtl, openRtlBeside, split]);
 
   // a finding: show WHERE it is - the schematic goes to the instance (its parent scope, node selected and zoomed,
   // the pin selected) and stays visible; the RTL opens beside it in the second editor group
@@ -399,6 +464,7 @@ export default function App() {
     }
     if (f.endpoint_path) { setSelectedPin(f.endpoint_path); setSelection({ type: "endpoint", path: f.endpoint_path }); }
     else if (inst) setSelection({ type: "instance", path: inst });
+    setLogicLevel("abstract");
     setA1("schematic");
     api.source(f.id).then(openRtlBeside).catch(() => logOut(`No source location for ${f.check_id} (${f.instance_path ?? f.endpoint_path ?? f.id}).`));
   }, [summary, setScopeTo, logOut, openRtlBeside]);
@@ -412,6 +478,7 @@ export default function App() {
     if (kind === "port" || kind === "signal") { setSelectedPin(path); setSelection({ type: "endpoint", path }); }
     else setSelection({ type: "instance", path: inst });
     if (a1.startsWith("rtl:")) { setSplit(true); setA2(a1); }
+    setLogicLevel("abstract");
     setA1("schematic");
   }, [summary, setScopeTo, a1]);
   const inspect = useCallback((path: string, kind: string) => {
@@ -429,19 +496,29 @@ export default function App() {
     if (first) onOpenFinding(first);
   }, [activeFindings, onOpenFinding]);
 
-  const [redo, setRedo] = useState<{ plan_id: string; refs: string; reason: string } | null>(null);
+  const [redoStack, setRedoStack] = useState<{ plan_id: string; refs: string; reason: string; override_reason?: string }[]>([]);
+  const redoTop = redoStack.length ? redoStack[redoStack.length - 1] : null;
   const redoLast = useCallback(() => {
-    if (!redo) return;
-    if (!window.confirm(`Redo the undone change (${redo.plan_id})? It is applied again exactly as planned; it is refused if the files changed since.`)) return;
-    api.apply(redo.plan_id, undefined, { refs: redo.refs, reason: redo.reason }).then(() => api.recompile())
-      .then(() => { setRedo(null); setToast(`Redone: ${redo.plan_id}`); onApplied(); }).catch((e) => setToast(e.message));
-  }, [redo, onApplied]);
+    if (!redoTop) return;
+    if (!window.confirm(`Redo the undone change (${redoTop.plan_id})? It is applied again exactly as planned; it is refused if the files changed since.`)) return;
+    api.apply(redoTop.plan_id, redoTop.override_reason, { refs: redoTop.refs, reason: redoTop.reason }).then(() => api.recompile())
+      .then(() => { setRedoStack((s) => s.slice(0, -1)); setToast(`Redone: ${redoTop.plan_id}`); onApplied(true); }).catch((e) => setToast(e.message));
+  }, [redoTop, onApplied]);
   const undoLast = useCallback(() => {
     api.history().then((h) => {
       const last = h.find((x: any) => x.state === "applied");
       if (!last) { setToast("Nothing to undo: no change applied through the GUI."); return; }
       if (!window.confirm(`Undo the last applied change (${last.plan_id}, ${last.files.length} file(s))?`)) return;
-      api.revert(last.plan_id).then(() => api.recompile()).then(() => { setRedo({ plan_id: last.plan_id, refs: (last.trace?.refs ?? []).join(" "), reason: last.trace?.reason ?? "" }); setToast(`Undone: ${last.plan_id} (Redo puts it back)`); onApplied(); }).catch((e) => setToast(e.message));
+      api.revert(last.plan_id).then(() => api.recompile()).then(() => {
+        setRedoStack((s) => [...s, {
+          plan_id: last.plan_id,
+          refs: (last.trace?.refs ?? []).join(" "),
+          reason: last.trace?.reason ?? "",
+          override_reason: last.override_reason || last.override || undefined,
+        }]);
+        setToast(`Undone: ${last.plan_id} (Redo puts it back)`);
+        onApplied(true);
+      }).catch((e) => setToast(e.message));
     }).catch((e) => setToast(e.message));
   }, [onApplied]);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -456,10 +533,10 @@ export default function App() {
   }, [onApplied, logOut]);
   const openDesign = useCallback((kind: DialogKind, instance?: string) => setDialog({ kind, instance: instance ?? selectedInstance }), [selectedInstance]);
   const editCtx: Ctx = {
-    scope: scope ?? "", scopeDef, scopeParent: scope ? parentPath(scope) : null, graph, selPins, selNodes, detail, run: runEdit, fail: (m) => setToast(m),
+    scope: scope ?? "", scopeDef, scopeParent: scope ? parentPath(scope) : null, graph, selPins, selNodes, detail, readOnly: viewingOld, run: runEdit, fail: (m) => setToast(m),
     onConnect, onTrace: (ep, dir) => onTrace(ep, dir, true, false), onOpenSource,
     onSelectPinList: setSelPins, onSelectNodes: setSelNodes, onDrill,
-    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onConnectivity: openInstConnectivity, onIoStudio: (p: string) => setIoOpen(p),
+    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onConnectivity: openInstConnectivity, onLogicDetail: openLogicDetail, onIoStudio: (p: string) => setIoOpen(p),
     onDesign: (k, i) => openDesign(k, i), onSearch: (query, source) => { setSearchInit({ query: query ?? undefined, source }); setSearchOpen(true); },
     onUp: () => { if (scope) setScopeTo(parentPath(scope) ?? scope); }, onAddIp: () => { setLeftPanel("ip"); setLeftOpen(true); },
     onToggleView: () => setDetail((d) => !d),
@@ -468,7 +545,6 @@ export default function App() {
   const ctxRef = useRef(editCtx); ctxRef.current = editCtx;
   const onContext = useCallback((t: Parameters<NonNullable<React.ComponentProps<typeof Schematic>["onContext"]>>[0], x: number, y: number) => {
     const c = ctxRef.current;
-    if (viewingOld) { setToast("read-only: viewing an older snapshot"); return; }
     if (t.kind === "pin") {
       const multi = c.selPins.length > 1 && c.selPins.includes(t.path);
       setMenu({ x, y, title: multi ? `${c.selPins.length} pins` : t.path.split(".").slice(-2).join("."), items: pinMenu(c, t.path) });
@@ -477,7 +553,7 @@ export default function App() {
     } else if (t.kind === "edge") {
       setMenu({ x, y, title: `wire ${t.edge.label}`, items: edgeMenu(c, t.edge) });
     } else setMenu({ x, y, title: c.scopeDef || c.scope, items: paneMenu(c) });
-  }, [viewingOld]);
+  }, []);
   const onPinClick = useCallback((path: string, add: boolean) => {
     setSelPins((cur) => (add ? (cur.includes(path) ? cur.filter((x) => x !== path) : [...cur, path]) : [path]));
     setSelectedPin(path); setSelection({ type: "endpoint", path });
@@ -506,14 +582,22 @@ export default function App() {
   const onNodeSelect = useCallback((id: string, add: boolean) => {
     setSelNodes((cur) => (add ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
   }, []);
-  // keyboard on the schematic: Del = disconnect the selection, Esc = clear, Ctrl+Z = undo the last applied change
+  // keyboard on the schematic: Del = disconnect, Esc = clear selection/trace, Ctrl+Z = undo, Ctrl+Y/Ctrl+Shift+Z = redo, Alt+Arrows = scope nav
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.closest("input, textarea, select, [contenteditable=true], .monaco-editor"))) return;
       const c = ctxRef.current;
-      if (e.key === "Escape") { setSelPins([]); setSelNodes([]); setMenu(null); return; }
+      if (e.key === "Escape") { setSelPins([]); setSelNodes([]); setMenu(null); setSchHelpOpen(false); setTrace(null); return; }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === "ArrowLeft") { e.preventDefault(); scopeBack(); return; }
+        if (e.key === "ArrowRight") { e.preventDefault(); scopeForward(); return; }
+        if (e.key === "ArrowUp") { e.preventDefault(); if (c.scope) setScopeTo(parentPath(c.scope) ?? c.scope); return; }
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (!viewingOld) undoLast(); return; }
+      if ((e.ctrlKey || e.metaKey) && ((e.shiftKey && e.key.toLowerCase() === "z") || (!e.shiftKey && e.key.toLowerCase() === "y"))) {
+        e.preventDefault(); if (!viewingOld) redoLast(); return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g" && !viewingOld && a1 === "schematic") {
         e.preventDefault();
         const ids = c.selNodes.length ? c.selNodes : selection?.type === "instance" ? [selection.path] : [];
@@ -523,7 +607,7 @@ export default function App() {
         if (typeof s === "string") setToast(s); else runEdit(s);
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && !viewingOld) {
+      if (e.key === "Delete" && !viewingOld) {
         if (c.selPins.length > 1) { const it = multiPinMenu(c)[0]; if (it !== "-" && !it.disabled) { e.preventDefault(); it.run?.(); } return; }
         if (c.selPins.length === 1) { const it = pinMenu(c, c.selPins[0]).find((x) => x !== "-" && x.id === "pin-disconnect"); if (it && it !== "-" && !it.disabled) { e.preventDefault(); it.run?.(); } return; }
         if (selection?.type === "edge") { const it = edgeMenu(c, selection.edge)[0]; if (it !== "-" && !it.disabled) { e.preventDefault(); it.run?.(); } return; }
@@ -532,7 +616,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewingOld, undoLast, selection, summary, a1, openDesign, runEdit]);
+  }, [viewingOld, undoLast, redoLast, scopeBack, scopeForward, setScopeTo, selection, summary, a1, openDesign, runEdit]);
   const toggleSplit = useCallback(() => {
     setSplit((s) => {
       if (!s) setA2((cur) => cur ?? tabs.find((t) => t.kind !== "schematic" && t.id !== a1)?.id ?? null);
@@ -618,7 +702,14 @@ export default function App() {
       { id: "menu-h-about", label: "About SoC Builder", run: () => window.alert(`SoC Builder v${summary?.version}\nCompiler-backed SoC query, check and safe-edit platform.`) }] },
   ];
 
-  if (appState?.app && !appState.current) return <Welcome state={appState} />;   // desktop app with no project open
+  if (appState?.app && !appState.current) return <Welcome state={appState} onOpenRecent={(project) => {
+    api.appOpen(project)
+      .then((r) => {
+        if (!r.needs_blackbox && !r.needs_compat && !r.stale) reloadOnProject();
+        else window.location.assign(`${window.location.pathname}?open=${encodeURIComponent(project)}`);
+      })
+      .catch(() => window.location.assign(`${window.location.pathname}?open=${encodeURIComponent(project)}`));
+  }} />;   // desktop app with no project open
   if (fatal && appState === undefined) return <div className="fatal">Loading…</div>;
   if (fatal) return <div className="fatal" data-testid="fatal">Cannot load the design: {fatal}</div>;
   if (!summary || !scope) return <div className="fatal">Loading…</div>;
@@ -647,31 +738,45 @@ export default function App() {
   const active2 = split ? tabs.find((t) => t.id === a2 && t.kind !== "schematic") ?? null : null;
   const activeFile = active1.kind === "rtl" ? active1.source?.rel_path ?? null : null;
 
+  const jumpToInstance = (p: string) => {
+    setSelection({ type: "instance", path: p });
+    setScopeTo(parentPath(p) ?? p);
+    setFocus({ path: p, n: Date.now() });
+    setLogicLevel("abstract");
+    setA1("schematic");
+  };
+
   const tabContent = (t: TabDef) => {
     if (t.kind === "rtl") return (
       <Suspense fallback={<div className="empty">loading editor…</div>}>
         <SourceView key={t.uid ?? t.id} source={t.source ?? null} onApplied={onApplied} readOnlyView={viewingOld}
+                    theme={theme}
+                    onDirtyChange={(dirty) => setDirtyTabs((m) => { if (!!m[t.id] === dirty) return m; const n = { ...m }; if (dirty) n[t.id] = true; else delete n[t.id]; return n; })}
+                    onShowInLogic={openLogicDetail}
                     onNavigate={(s) => navigateRtl(t.id, s)}
-                    actions={{ onTrace: (ep, dir) => onTrace(ep, dir, false, false), onShowInSchematic: showInSchematic, onInspect: inspect,
+                    actions={{ onTrace: (ep, dir) => onTrace(ep, dir, false, false), onShowInSchematic: showInSchematic, onShowInLogic: openLogicDetail, onInspect: inspect,
                                onConnect: viewingOld ? undefined : (p) => onConnect(p) }} />
       </Suspense>);
     if (t.kind === "trace") return <div className="tab-body"><Trace trace={trace} error={traceError} onSelectEndpoint={onSelectEndpoint} actions={traceActions} busy={traceBusy}
-      onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setFocus({ path: p, n: Date.now() }); setA1("schematic"); }} /></div>;
+      onOpenInstance={jumpToInstance} onOpenSource={onOpenSource} onPathFrom={openPathFinder} traceParams={traceParams}
+      onRerun={(p) => { if (trace) onTrace(trace.root, p.direction, p.collapse, p.resolved, { bits: p.bits, stop_at_ff: p.stop_at_ff, ignore_clk_rst: p.ignore_clk_rst, depth: p.depth }); }} /></div>;
     if (t.kind === "overview") return <div className="tab-body"><OverviewView summary={summary} findings={allFindings}
-        onSelectInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); }}
+        onSelectInstance={jumpToInstance}
         onOpenFile={(rel, line) => openRtl({ object: "", rel_path: rel, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false })}
         onFilterProblems={filterProblems} onShowSeverity={problemsOfSeverity} /></div>;
     if (t.kind === "ports") return <div className="tab-body"><PortMapView path={t.arg ?? ""} onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
     if (t.kind === "iconn") return <div className="tab-body"><InstanceConnectivityView path={t.arg ?? ""}
         onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
-        onSelectInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); }}
+        onSelectInstance={jumpToInstance}
         onOpenConnectivity={openInstConnectivity} onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
     if (t.kind === "path") return <div className="tab-body"><PathFinderView from={t.arg ?? ""} onSelectEndpoint={onSelectEndpoint}
-        onShow={(r) => { setTrace(r); setA1("schematic"); logOut(`Path ${r.root}: ${r.edges.length} hop(s) highlighted.`); }} /></div>;
+        onShow={(r) => { setTrace(r); setLogicLevel("abstract"); setA1("schematic"); logOut(`Path ${r.root}: ${r.edges.length} hop(s) highlighted.`); }} /></div>;
     if (t.kind === "changes") return <div className="tab-body"><ChangeSetView queue={queue} setQueue={setQueue} prefill={prefill} onApplied={onApplied} readOnly={viewingOld} /></div>;
-    if (t.kind === "diff") return <div className="tab-body"><SnapshotDiffView snaps={snaps} current={summary.snapshot_id} /></div>;
-    if (t.kind === "connect") return <div className="tab-body"><ConnectPanel port={connectPort} drawn={drawn} onApplied={onApplied} /></div>;
+    if (t.kind === "diff") return <div className="tab-body"><SnapshotDiffView snaps={snaps} current={summary.snapshot_id}
+        onSelectInstance={jumpToInstance}
+        onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }} /></div>;
+    if (t.kind === "connect") return <div className="tab-body"><ConnectPanel port={connectPort} drawn={drawn} onApplied={onApplied} readOnly={viewingOld} /></div>;
     if (t.kind === "edit") return <div className="tab-body">{editSpec ? <EditPanel spec={editSpec} onApplied={onApplied} readOnly={viewingOld}
         onQueue={(ops) => { setQueue((q) => [...q, ...ops]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); }} />
       : <div className="empty">Right-click a pin, a wire, an instance or the canvas of the schematic.</div>}</div>;
@@ -687,7 +792,9 @@ export default function App() {
           <button key={t.id} className={`etab ${cur === t.id ? "on" : ""}`}
                   data-testid={t.kind === "schematic" ? "ctab-schematic" : t.kind === "rtl" ? (cur === t.id ? "tab-source" : undefined) : `tab-${t.kind}`}
                   title={t.source?.rel_path ?? t.title} onClick={() => (group === 1 ? setA1(t.id) : setA2(t.id))}>
-            <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", iconn: "route", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}{t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
+            <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", iconn: "route", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}
+            {dirtyTabs[t.id] && <span className="tab-dirty" data-testid={`dirty-${t.id}`} title="Unsaved changes">●</span>}
+            {t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
             {t.kind !== "schematic" && <span className="eclose" data-testid={`close-${t.id}`} onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</span>}
           </button>))}
         {group === 1 && <button className="etab-act right" data-testid="split-toggle" title="Split editor" onClick={toggleSplit}>{split ? "▣" : "◫"}</button>}
@@ -720,10 +827,10 @@ export default function App() {
           <span className={`snapchip ${stale.length && !viewSnap ? "stale" : ""}`} data-testid="snap-chip" title={`Snapshot ${summary.snapshot_id}`}>
             <span className="dot" /> {viewingOld ? "read-only snapshot" : stale.length && !viewSnap ? "files changed — rebuild" : "elaborated"}</span>
           <span className="grow" />
-          <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level"><Icon name="back" size={15} /></button>
+          <button className="tbtn" data-testid="tb-hist-back" disabled={!canScopeBack} onClick={scopeBack} title="Back in scope history (Alt+←)">←</button>
+          <button className="tbtn" data-testid="tb-hist-fwd" disabled={!canScopeFwd} onClick={scopeForward} title="Forward in scope history (Alt+→)">→</button>
+          <button className="tbtn" data-testid="tb-back" disabled={!scope || scope === summary.top} onClick={() => setScopeTo(parentPath(scope) ?? summary.top)} title="Up one level (Alt+↑)"><Icon name="back" size={15} /></button>
           <button className="tbtn run" data-testid="tb-build" disabled={building} onClick={build} title="Build &amp; Check"><Icon name="play" size={13} /> <span>Build &amp; Check</span></button>
-          <button className={`tbtn cs-btn ${queue.length ? "has-items" : ""}`} data-testid="tb-changeset" onClick={() => openChangeSet()} title="Change set: the changes you queued. Preview and apply them all at once (also Design > Change set)">
-            <Icon name="layers" size={13} /> <span>Change set ({queue.length})</span></button>
           <button className="tbtn run equiv" data-testid="tb-equiv" disabled={building || viewingOld} onClick={() => setEquivOpen(true)}
                   title="Equivalence check: does each module whose RTL changed since a build still behave the same? (formal, per module; sub-instances as black boxes)">
             <Icon name="compare" size={13} /> <span>Equivalence</span></button>
@@ -768,7 +875,7 @@ export default function App() {
       {equivOpen && <div className="xmodal-bg" onClick={() => setEquivOpen(false)}>
         <div className="xmodal dlg wide" data-testid="dlg-equiv" role="dialog" onClick={(e) => e.stopPropagation()}>
           <div className="dlg-head"><h4>Equivalence check</h4><button data-testid="dlg-equiv-close" onClick={() => setEquivOpen(false)}>✕</button></div>
-          <EquivBox bare />
+          <EquivBox bare initialScope={scope} />
         </div></div>}
       <div className="workbench" data-testid="workbench">
         {/* ------------------------------------------------------------ activity bar */}
@@ -789,12 +896,15 @@ export default function App() {
                 <button className="dock-x" title="Close" onClick={() => setLeftOpen(false)}>‹</button></div>
               <div className="dock-body">
                 {leftPanel === "explorer" && <ExplorerPanel onOpenFile={onOpenFile} active={activeFile} runEdit={runEdit} onBuild={build} readOnly={viewingOld} />}
-                {leftPanel === "hierarchy" && <HierarchyTree key={`tree-${epoch}`} selectedPath={selectedInstance} issuesByPath={issuesByPath} onSelect={onTreeSelect} />}
-                {leftPanel === "ip" && <IpPanel scope={scope} onApplied={onApplied} drop={ipDrop} />}
+                {leftPanel === "hierarchy" && <HierarchyTree key={`tree-${epoch}`} selectedPath={selectedInstance} issuesByPath={issuesByPath} onSelect={onTreeSelect}
+                  onOpenRtl={onOpenSource} onPortMap={openPortMap} onConnectivity={openInstConnectivity} onLogicDetail={openLogicDetail} />}
+                {leftPanel === "ip" && <IpPanel scope={scope} onApplied={onApplied} drop={ipDrop} readOnly={viewingOld} />}
                 {leftPanel === "interfaces" && <InterfacesPanel onSelect={(p) => { setSelection({ type: "endpoint", path: p }); setRightTab("connectivity"); setRightOpen(true); }}
                   onProblems={filterProblems} />}
-                {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)} />}
-                {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} />}
+                {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)}
+                  onOpenBulk={(item) => { setSearchInit({ query: item.query, source: "" }); setSearchOpen(true); }}
+                  onDeleteBulk={(name) => { api.deleteBulkSelection(name).then(() => setToast(`Deleted selection “${name}”`)).catch((e) => setToast(e.message)); }} />}
+                {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} readOnly={viewingOld} />}
                 {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld} onIoStudio={(i, r) => { setIoRecipe(r); setIoOpen(i); }}
                   onLoadOps={(ops) => { setQueue((q) => [...q, ...ops]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); }} />}
                 {leftPanel === "snapshots" && <SnapshotsPanel snaps={snaps} current={summary.snapshot_id} latest={latestId} onSwitch={switchSnapshot}
@@ -807,8 +917,8 @@ export default function App() {
 
         {/* ------------------------------------------------------------ editors + bottom dock */}
         <section className="centercol">
-          <div className="editors">
-            <div className="egroup" data-testid="group-1">
+          <div className="editors" ref={editorsRef}>
+            <div className="egroup" data-testid="group-1" style={split ? { flex: `0 0 ${splitPct}%` } : undefined}>
               {tabStrip(1)}
               <div className="egbody">
                 <div className={`schem-wrap${ipOver ? " ip-over" : ""}`} style={{ display: active1.kind === "schematic" ? "flex" : "none" }} data-testid="schem-wrap"
@@ -830,9 +940,10 @@ export default function App() {
                   <div className="toolbar edit-toolbar" data-testid="edit-toolbar">
                     <span className="toolbar-tools">
                       <span className="tb-group"><button className="tool-btn" data-testid="tb-undo" disabled={viewingOld} title="Undo the last applied change (Ctrl+Z): reverts its change set and recompiles" onClick={undoLast}>Undo</button>
-                      <button className="tool-btn" data-testid="tb-redo" disabled={viewingOld || !redo} title={redo ? `Redo: apply ${redo.plan_id} again (it was undone)` : "Nothing to redo: Redo puts back a change you just undid"} onClick={redoLast}>Redo</button>
-                      <button className={`tool-btn cs-btn ${queue.length ? "has-items" : ""}`} data-testid="tb-pending" disabled={viewingOld} title="Pending changes: edits you added to the Change set and have not applied yet. Click to review, validate and apply them all at once" onClick={() => openChangeSet()}>Pending ({queue.length})</button>
-                      <button className={`tool-btn cs-btn cs-validate ${queue.length ? "has-items" : ""}`} data-testid="tb-validate" disabled={viewingOld || !queue.length} title={queue.length ? "Open the Change set to preview, validate and apply the pending changes" : "Nothing pending: use Add to Change set on an edit first"} onClick={() => openChangeSet()}>Validate</button><button className="tool-btn" data-testid="tb-review-diff" title="Review RTL diff: every change to the design's files since the baseline build, by SoC Builder or outside it" onClick={() => setReviewOpen(true)}>Review RTL diff</button></span>
+                      <button className="tool-btn" data-testid="tb-redo" disabled={viewingOld || !redoTop} title={redoTop ? `Redo (Ctrl+Y / Ctrl+Shift+Z): apply ${redoTop.plan_id} again (${redoStack.length} in stack)` : "Nothing to redo: Redo puts back an undone change"} onClick={redoLast}>Redo{redoStack.length > 1 ? ` (${redoStack.length})` : ""}</button>
+                      <button className={`tool-btn cs-btn ${queue.length ? "has-items cs-validate" : ""}`} data-testid="tb-pending" disabled={viewingOld} title="Pending Change set: review, validate and apply queued changes all at once" onClick={() => openChangeSet()}>Pending ({queue.length}){queue.length ? " · Validate" : ""}</button>
+                      <button className="tool-btn" data-testid="tb-review-diff" title="Review RTL diff: every change to the design's files since the baseline build, by SoC Builder or outside it" onClick={() => setReviewOpen(true)}>Review RTL diff</button></span>
+                      {trace && <button className="tool-btn trace-clear-btn" data-testid="tb-clear-trace" title="Clear trace highlight on the schematic (Esc)" onClick={() => setTrace(null)}>Clear highlight ×</button>}
                       {toolActions(editCtx).map((a) => <button key={a.id} className="tool-btn" data-testid={`tb-${a.id}`} disabled={viewingOld || !!a.disabled} title={a.disabled ?? a.title} onClick={a.run}>{a.label}</button>)}
                       <button data-testid="tb-build-menu" disabled={viewingOld} title="Build structure: clone, wrap in a new module, group, new module (select instances with Ctrl+click; the same actions are in the right-click menus)"
                               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 2, title: "Build structure", items: buildMenu(editCtx) }); }}>Build {"\u25be"}</button>
@@ -864,10 +975,26 @@ export default function App() {
                             onChange={(e) => setUnconnectedOnly(e.target.checked)} /> unconnected only</label>
                         </>
                       )}
-                      <span className="muted sch-hint" data-testid="sch-hint"
-                            title={"Right-click a pin, wire, instance or the canvas for edit actions.\nCtrl+click: multi-select pins / instances.\nDrag pin → pin: connect; drop onto a selected pin: fan out to the whole selection.\nDrag an instance onto a sibling: move it into it; onto the parent breadcrumb: move it out one level.\nCtrl+G: group the selected instances · Ctrl+Shift+G: ungroup (flatten) the selected instance.\nDel: disconnect the selection · Esc: clear · Ctrl+Z: undo the last applied change."}>
-                        {detail ? "right-click: edit · Ctrl+click: select · drag pin: connect · drag instance: regroup · Ctrl+G · Del · Ctrl+Z"
-                          : "right-click: edit · Ctrl+click: select · drag instance: regroup · Ctrl+G / Ctrl+Shift+G"}</span>
+                      <span className="sch-help-wrap">
+                        <button className={`tool-btn sch-help-btn${schHelpOpen ? " on" : ""}`} data-testid="sch-help-btn"
+                                title="Schematic shortcuts & editing tips" onClick={() => setSchHelpOpen((v) => !v)}>?</button>
+                        {schHelpOpen && (
+                          <div className="sch-help-pop" data-testid="sch-hint" onMouseLeave={() => setSchHelpOpen(false)}>
+                            <div className="sch-help-title">Schematic shortcuts <button className="pbd-x" onClick={() => setSchHelpOpen(false)}>×</button></div>
+                            <ul>
+                              <li><b>Right-click</b> pin, wire, instance or canvas: edit &amp; inspect actions</li>
+                              <li><b>Ctrl+click</b>: multi-select pins or instances</li>
+                              <li><b>Ctrl+F</b>: find on schematic</li>
+                              <li><b>Drag pin → pin</b> (Pins view): connect; drop on selected pin: fan out</li>
+                              <li><b>Alt+drag instance</b> onto sibling / parent crumb: move into / out</li>
+                              <li><b>Ctrl+G / Ctrl+Shift+G</b>: group / ungroup selected instances</li>
+                              <li><b>Alt+← / Alt+→ / Alt+↑</b>: scope Back / Forward / Up</li>
+                              <li><b>Del</b>: disconnect / remove · <b>Esc</b>: clear selection &amp; highlight</li>
+                              <li><b>Ctrl+Z / Ctrl+Y</b>: undo / redo · <b>Ctrl+W</b>: close tab</li>
+                            </ul>
+                          </div>
+                        )}
+                      </span>
                     </span>
                   </div>
                   <SelectionBar c={editCtx} onMenu={setMenu} />
@@ -881,15 +1008,22 @@ export default function App() {
                              onSelectPin={onSelectPin} onDraw={onDraw} onIssues={onIssues} focus={focus}
                              onShowRtl={(p) => { setSelection({ type: "endpoint", path: p }); onOpenSource(p); }} />
                   </div>
-                  {logicLevel !== "abstract" && scope && (<div className="schematic" data-testid="logic-pane"><LogicView key={scope} level={logicLevel} instance={scope} onOpenRtl={openLogicRtl} /></div>)}
+                  {logicLevel !== "abstract" && scope && (<div className="schematic" data-testid="logic-pane">
+                    <LogicView key={scope} level={logicLevel} instance={scope} onOpenRtl={openLogicRtl}
+                               onSelectNode={(node) => { if (node && scope && node.op === "SIGNAL" && node.label) setSelection({ type: "endpoint", path: `${scope}.${node.label}` }); }} />
+                  </div>)}
                 </div>
                 {active1.kind !== "schematic" && tabContent(active1)}
               </div>
             </div>
             {split && (
               <>
-                <div className="splitv" />
-                <div className="egroup" data-testid="group-2">
+                <div className="splitv" title="Drag to resize split" onMouseDown={(e) => {
+                  const pct0 = splitPct;
+                  const totalW = editorsRef.current?.getBoundingClientRect().width || 1000;
+                  drag((dx) => setSplitPct(Math.max(20, Math.min(80, pct0 + (dx / totalW) * 100))))(e);
+                }} />
+                <div className="egroup" data-testid="group-2" style={{ flex: "1 1 0" }}>
                   {tabStrip(2)}
                   <div className="egbody">{active2 ? tabContent(active2) : <div className="empty">Open a file from the Explorer, or pick a tab above, to show it here.</div>}</div>
                 </div>
@@ -928,10 +1062,10 @@ export default function App() {
               <div className="dock-body">
                 {rightTab === "properties" && <Properties key={`props-${epoch}`} selection={selection} onSelectEndpoint={onSelectEndpoint} onTrace={onTrace}
                   onOpenSource={onOpenSource} onDrill={onDrill} onConnect={onConnect} onDesign={(k, i) => openDesign(k, i)}
-                  onPortMap={openPortMap} onConnectivity={openInstConnectivity} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
+                  onPortMap={openPortMap} onConnectivity={openInstConnectivity} onLogicDetail={openLogicDetail} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
                   onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} onEdit={viewingOld ? undefined : runEdit} />}
                 {rightTab === "outline" && <OutlinePanel selection={selection} onSelect={(p) => { onSelectEndpoint(p); setRightTab("connectivity"); }} />}
-                {rightTab === "connectivity" && <ConnectivityPanel selection={selection} onOpenInstanceConnectivity={openInstConnectivity} />}
+                {rightTab === "connectivity" && <ConnectivityPanel selection={selection} onOpenInstanceConnectivity={openInstConnectivity} onSelectEndpoint={onSelectEndpoint} />}
               </div>
             </aside>
           </>
@@ -946,6 +1080,7 @@ export default function App() {
         <span className="right muted">{scope}</span>
       </footer>
       {searchOpen && scope && <SearchDialog scope={scope} readOnly={viewingOld} onApplied={onApplied} init={searchInit ?? undefined}
+        onSelectObject={(p, kind) => showInSchematic(p, kind)}
         onClose={() => { setSearchOpen(false); setSearchInit(null); }} onTrace={(p) => onTrace(p, "drivers", true, false)} />}
       {reviewOpen && <div className="xmodal-bg" onClick={() => setReviewOpen(false)}>
           <div className="xmodal dlg wide" data-testid="review-diff-dlg" onClick={(e) => e.stopPropagation()}>
@@ -959,7 +1094,7 @@ export default function App() {
       {remoteDlg && <RemoteDialog onClose={() => setRemoteDlg(false)} />}
       {dialog && <DesignDialog kind={dialog.kind} instance={dialog.instance} onClose={() => setDialog(null)} onApplied={onApplied} />}
       {palette && <CommandPalette mode={palette} onClose={() => setPalette(null)} commands={commands}
-        onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}
+        onOpenInstance={(p) => { setSelection({ type: "instance", path: p }); setScopeTo(parentPath(p) ?? p); setLogicLevel("abstract"); setA1("schematic"); setRightTab("properties"); setRightOpen(true); }}
         onOpenFile={onOpenFile} />}
       {vsysOpen && <VirtualSystem start={selectedInstance ?? undefined} onApplied={onApplied} hidden={vsysHidden} onClose={() => { setVsysOpen(false); setVsysHidden(false); }} onHelp={setHelpDoc}
         onIoStudio={(i) => { setVsysHidden(true); setIoRecipe(undefined); setIoOpen(i); }} />}

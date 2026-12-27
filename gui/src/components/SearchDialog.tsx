@@ -43,7 +43,15 @@ const PRESETS: { label: string; q: string; file: string }[] = [
   { label: "Every instance", q: "kind:instance", file: "instances" },
 ];
 
-export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, init }: { onClose: () => void; onTrace: (endpoint: string) => void; scope: string; onApplied: () => void; readOnly?: boolean; init?: { query?: string; source: string } }) {
+export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplied, readOnly, init }: {
+  onClose: () => void;
+  onTrace: (endpoint: string) => void;
+  onSelectObject?: (path: string, kind: string) => void;
+  scope: string;
+  onApplied: () => void;
+  readOnly?: boolean;
+  init?: { query?: string; source: string };
+}) {
   const [q, setQ] = useState(init?.query ?? lastQuery);
   const [groupBy, setGroupBy] = useState<GroupBy>("hierarchy");
   const [res, setRes] = useState<Result | null>(null);
@@ -126,6 +134,11 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
     }
     return [...m.values()].sort((a, b) => a.group.localeCompare(b.group));
   }, [res, groupBy]);
+  const hitByPath = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const h of res?.hits ?? []) m.set(h.path, h);
+    return m;
+  }, [res]);
   const strategy = bStrategy === "AUTO" ? (bSource.includes(".") ? "PROMOTE_THROUGH_PORTS" : "SAME_SCOPE") : bStrategy;
 
   const seq = useRef(0);
@@ -214,11 +227,38 @@ export function SearchDialog({ onClose, onTrace, scope, onApplied, readOnly, ini
                 <tr key={g.group} data-testid={`sr-group-${i}`}>
                   <td><input type="checkbox" data-testid={`sr-gcheck-${i}`} checked={groupState(g) === "all"} ref={(el) => { if (el) el.indeterminate = groupState(g) === "some"; }}
                              onChange={(e) => toggle(g.paths, e.target.checked)} /></td>
-                  <td><span className="twisty" onClick={() => setOpen({ ...open, [g.group]: !open[g.group] })}>{open[g.group] ? "▾" : "▸"}</span> <code>{g.group}</code></td>
+                  <td><span className="twisty" onClick={() => setOpen({ ...open, [g.group]: !open[g.group] })}>{open[g.group] ? "▾" : "▸"}</span> <code>{g.group}</code>
+                    {g.count > g.paths.length && <span className="warnicon small" data-testid={`sr-group-cap-${i}`} title={`Only the first ${g.paths.length} of ${g.count} paths in this group are listed`}> ⚠ showing {g.paths.length} of {g.count}</span>}</td>
                   <td>{g.count}</td><td>{stateText(g)}</td></tr>
-                {open[g.group] && g.paths.map((p) => (
-                  <tr key={p} className="sub" data-testid={`sr-item`}><td><input type="checkbox" checked={sel.has(p)} onChange={(e) => toggle([p], e.target.checked)} /></td>
-                    <td colSpan={3}><code>{p}</code></td></tr>))}
+                {open[g.group] && g.paths.map((p) => {
+                  const h = hitByPath.get(p);
+                  const meta = [
+                    h?.direction,
+                    h?.width != null ? `[${h.width}b]` : null,
+                    h?.state,
+                    h?.driver ? `drv:${h.driver}` : null,
+                  ].filter(Boolean);
+                  return (
+                    <tr key={p} className="sub" data-testid={`sr-item`}>
+                      <td><input type="checkbox" checked={sel.has(p)} onChange={(e) => toggle([p], e.target.checked)} /></td>
+                      <td colSpan={2}>
+                        {onSelectObject ? (
+                          <a href="#" className="click" title="Jump to this object in the schematic & inspector"
+                             onClick={(e) => { e.preventDefault(); onSelectObject(p, h?.kind ?? "port"); onClose(); }}><code>{p}</code></a>
+                        ) : <code>{p}</code>}
+                      </td>
+                      <td className="muted small">{meta.join(" · ")}</td>
+                    </tr>
+                  );
+                })}
+                {open[g.group] && g.count > g.paths.length && (
+                  <tr key={`${g.group}:cap`} className="sub">
+                    <td />
+                    <td colSpan={3} className="warnicon small">
+                      ⚠ Display capped at {g.paths.length} of {g.count} objects in this group. Narrow your query or use Export to get all matches.
+                    </td>
+                  </tr>
+                )}
               </>))}
               {res && !groups.length && <tr><td colSpan={4} className="muted">Nothing matches.</td></tr>}</tbody></table>
         </div>

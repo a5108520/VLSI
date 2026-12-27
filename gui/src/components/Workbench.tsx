@@ -61,42 +61,58 @@ export function CommandPalette({ mode, onClose, commands, onOpenInstance, onOpen
   const [q, setQ] = useState(mode === "command" ? ">" : "");
   const [sel, setSel] = useState(0);
   const [insts, setInsts] = useState<HierarchyRow[] | null>(null);
-  const [files, setFiles] = useState<{ rel_path: string; language: string }[]>([]);
+  const [files, setFiles] = useState<{ rel_path: string; language: string }[] | null>(null);
+  const [searching, setSearching] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const seqRef = useRef(0);
   useEffect(() => { input.current?.focus(); }, []);
+  const isCmd = q.startsWith(">");
+  const term = (isCmd ? q.slice(1) : q).trim();
   useEffect(() => {
-    api.hierarchy(undefined, 64).then(setInsts).catch(() => setInsts([]));
+    if (isCmd || files !== null) return;
     api.files().then(setFiles).catch(() => setFiles([]));
-  }, []);
+  }, [isCmd, files]);
+  useEffect(() => {
+    if (isCmd) return;
+    const n = ++seqRef.current;
+    setSearching(true);
+    const delay = term ? 150 : 0;
+    const timer = window.setTimeout(() => {
+      const req = term
+        ? api.hierarchySearch(term, 120).then((r) => r.rows)
+        : api.hierarchy(undefined, 2);
+      req.then((rows) => { if (n === seqRef.current) { setInsts(rows); setSearching(false); } })
+         .catch(() => { if (n === seqRef.current) { setInsts([]); setSearching(false); } });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [isCmd, term]);
   const items = useMemo<PItem[]>(() => {
-    const cmd = q.startsWith(">");
-    const t = (cmd ? q.slice(1) : q).trim();
     const out: PItem[] = [];
-    if (cmd) {
+    if (isCmd) {
       for (const c of commands) {
         if (c.disabled) continue;
-        const s = fuzzy(t, c.label);
+        const s = fuzzy(term, c.label);
         if (s >= 0) out.push({ kind: "command", label: c.label, detail: c.hint ?? "", run: c.run, score: s });
       }
     } else {
       for (const r of insts ?? []) {
-        const s = fuzzy(t, r.path);
+        const s = term ? fuzzy(term, `${r.path} ${r.definition}`) : 0;
         if (s >= 0) out.push({ kind: "instance", label: r.name, detail: `${r.path} · ${r.definition}`, run: () => onOpenInstance(r.path), score: s + 0.5 });
       }
-      for (const f of files) {
-        const s = fuzzy(t, f.rel_path);
+      for (const f of files ?? []) {
+        const s = fuzzy(term, f.rel_path);
         if (s >= 0) out.push({ kind: "file", label: f.rel_path.split("/").pop() ?? f.rel_path, detail: f.rel_path, run: () => onOpenFile(f.rel_path), score: s });
       }
     }
     return out.sort((a, b) => a.score - b.score).slice(0, 60);
-  }, [q, insts, files, commands, onOpenInstance, onOpenFile]);
+  }, [isCmd, term, insts, files, commands, onOpenInstance, onOpenFile]);
   useEffect(() => setSel(0), [q]);
   const go = (it?: PItem) => { if (!it) return; onClose(); it.run(); };
   return (
     <div className="palette-bg" onMouseDown={onClose}>
       <div className="palette" data-testid="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input ref={input} data-testid="palette-input" value={q} spellCheck={false}
-               placeholder={q.startsWith(">") ? "Type a command" : "Search instances and files by name — type > for commands"}
+               placeholder={isCmd ? "Type a command" : "Search instances and files by name — type > for commands"}
                onChange={(e) => setQ(e.target.value)}
                onKeyDown={(e) => {
                  if (e.key === "Escape") onClose();
@@ -105,14 +121,14 @@ export function CommandPalette({ mode, onClose, commands, onOpenInstance, onOpen
                  else if (e.key === "Enter") go(items[sel]);
                }} />
         <div className="palette-list">
-          {!q.startsWith(">") && insts === null && <div className="palette-empty">indexing the hierarchy…</div>}
+          {!isCmd && searching && items.length === 0 && <div className="palette-empty">searching…</div>}
           {items.map((it, i) => (
             <div key={`${it.kind}:${it.detail}:${it.label}`} className={`palette-item ${i === sel ? "sel" : ""}`} data-testid="palette-item"
                  onMouseEnter={() => setSel(i)} onClick={() => go(it)}>
               <span className={`pk ${it.kind}`}><Icon name={it.kind === "file" ? "files" : it.kind === "instance" ? "hierarchy" : "chevronRight"} size={14} /></span>
               <span className="pl">{it.label}</span><span className="pd">{it.detail}</span>
             </div>))}
-          {items.length === 0 && (insts !== null || q.startsWith(">")) && <div className="palette-empty">No matches.</div>}
+          {items.length === 0 && (!searching || isCmd) && <div className="palette-empty">No matches.</div>}
         </div>
       </div>
     </div>
@@ -264,6 +280,9 @@ export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource }: {
   );
 }
 
+const CLK_RST_RX = /(^|_)(clk|clock|rst|reset|arst|srst|por)(_|$|\d)/i;
+const DFT_RX = /(^|_)(dft|scan|mbist|bist|jtag|tck|tms|tdi|tdo|trst|test_?mode|test_?en|atpg)(_|$|\d)/i;
+
 // ------------------------------------------------------------------------------------------------ instance connectivity
 export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInstance, onOpenConnectivity, onTrace, onOpenSource }: {
   path: string;
@@ -278,6 +297,9 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [dir, setDir] = useState("all");
+  const [peerKind, setPeerKind] = useState("all");
+  const [hideClkRst, setHideClkRst] = useState(false);
+  const [hideDft, setHideDft] = useState(false);
   const [peerFilter, setPeerFilter] = useState<string | null>(null);
   const [showUnconn, setShowUnconn] = useState(true);
   useEffect(() => {
@@ -288,10 +310,13 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const pm = anyMatcher(q);
   const shown = useMemo(() => rows.filter((r) =>
     (showUnconn || r.peer_kind !== "unconnected")
+    && (peerKind === "all" || r.peer_kind === peerKind)
+    && (!hideClkRst || (!CLK_RST_RX.test(r.target_port) && !CLK_RST_RX.test(r.net || "")))
+    && (!hideDft || (!DFT_RX.test(r.target_port) && !DFT_RX.test(r.net || "")))
     && (!peerFilter || `${r.peer_kind}:${r.peer_instance}` === peerFilter)
-    && (dir === "all" || r.link_direction === dir)
-    && pm([r.target_port, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_definition])
-  ), [rows, showUnconn, peerFilter, dir, pm]);
+    && (dir === "all" || (dir === "inout" ? (r.target_direction === "inout" || r.link_direction === "inout") : r.link_direction === dir))
+    && pm([r.target_port, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_definition, r.mapping, r.target_range, r.peer_range])
+  ), [rows, showUnconn, peerKind, hideClkRst, hideDft, peerFilter, dir, pm]);
   const { sorted, th } = useSort<InstanceConnRow>(shown, "target_port");
   if (err) return <div className="err">{err}</div>;
   if (!data) return <div className="empty">loading connectivity for {path}…</div>;
@@ -304,20 +329,31 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
         <span className="pm-count" data-testid="ic-summary">
           {data.peer_count} connected peer{data.peer_count === 1 ? "" : "s"} · {connectedLinks} link{connectedLinks === 1 ? "" : "s"} ({shown.length} shown)
         </span>
+        {data.truncated && <span className="badge warning" data-testid="ic-truncated" title="Result hit the server row/fanout limit; some links may be omitted">truncated</span>}
       </div>
       <div className="pm-bar">
         <input data-testid="ic-filter" className={patternError(q) ? "bad" : ""} placeholder="filter port / net / instance (glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
         <select data-testid="ic-dir" value={dir} onChange={(e) => setDir(e.target.value)}>
           <option value="all">all directions</option><option value="in">incoming</option><option value="out">outgoing</option><option value="inout">inout</option>
         </select>
+        <select data-testid="ic-peerkind" value={peerKind} onChange={(e) => setPeerKind(e.target.value)}>
+          <option value="all">all peer kinds</option>
+          <option value="instance">instance</option>
+          <option value="top_port">top port</option>
+          <option value="constant">constant</option>
+          <option value="logic">logic</option>
+          <option value="unconnected">unconnected</option>
+        </select>
         <label className="small"><input type="checkbox" data-testid="ic-unconn" checked={showUnconn} onChange={(e) => setShowUnconn(e.target.checked)} /> show unconnected</label>
+        <label className="small" title="Hide clock and reset ports/nets"><input type="checkbox" data-testid="ic-hide-clkrst" checked={hideClkRst} onChange={(e) => setHideClkRst(e.target.checked)} /> hide Clk/Rst</label>
+        <label className="small" title="Hide DFT / scan / BIST / JTAG ports/nets"><input type="checkbox" data-testid="ic-hide-dft" checked={hideDft} onChange={(e) => setHideDft(e.target.checked)} /> hide DFT</label>
         <span className="seg">
           <button data-testid="ic-mode-resolved" className={mode === "resolved" ? "on" : ""} title="Trace through transparent pass-through hierarchy to the real connected cell ports" onClick={() => setMode("resolved")}>Resolved</button>
           <button data-testid="ic-mode-direct" className={mode === "direct" ? "on" : ""} title="Stop at immediate sibling or parent ports" onClick={() => setMode("direct")}>Direct</button>
         </span>
         <button data-testid="ic-csv" onClick={() => downloadCsv(`${data.name}_connectivity_${mode}.csv`, [
-          ["target_port", "target_direction", "link_direction", "width", "net", "expression", "from_instance", "from_port", "to_instance", "to_port", "peer_kind", "peer_definition", "hops", "via"],
-          ...sorted.map((r) => [r.target_port, r.target_direction, r.link_direction, r.width, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_kind, r.peer_definition, r.hops, r.via.join(" > ")]),
+          ["target_port", "target_range", "target_direction", "link_direction", "width", "net", "expression", "from_instance", "from_port", "to_instance", "to_port", "peer_range", "peer_kind", "peer_definition", "mapping", "hops", "via"],
+          ...sorted.map((r) => [r.target_port, r.target_range ?? "", r.target_direction, r.link_direction, r.width, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_range ?? "", r.peer_kind, r.peer_definition, r.mapping, r.hops, r.via.join(" > ")]),
         ])}>Export CSV</button>
         <button onClick={() => onOpenSource(path)}>Open RTL</button>
       </div>
@@ -345,11 +381,14 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
           <thead>
             <tr>
               {th("target_port", "Target Port")}
+              {th("target_range", "Target Bits")}
               {th("link_direction", "Dir")}
               {th("width", "Width", "num")}
               {th("net", "Net")}
               {th("from_instance", "From (Instance : Port)")}
               {th("to_instance", "To (Instance : Port)")}
+              {th("peer_range", "Peer Bits")}
+              {th("mapping", "Mapping")}
               {th("peer_definition", "Peer Cell")}
               {th("hops", "Hops", "num")}
               <th />
@@ -359,9 +398,10 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
             {sorted.map((r, i) => {
               const canOpenPeer = (r.peer_kind === "instance" || r.peer_kind === "top_port") && !!r.peer_instance && r.peer_instance !== path;
               return (
-                <tr key={`${r.target_port}:${r.link_direction}:${r.net}:${r.peer_kind}:${r.peer_instance}:${r.peer_port}:${i}`} data-testid={`ic-row-${i}`}
+                <tr key={`${r.target_port}:${r.link_direction}:${r.net}:${r.peer_kind}:${r.peer_instance}:${r.peer_port}:${r.target_range ?? ""}:${r.peer_range ?? ""}:${i}`} data-testid={`ic-row-${i}`}
                     className={r.peer_kind === "unconnected" ? "attn" : ""}>
                   <td><code className="click" onClick={() => onSelectEndpoint(`${path}.${r.target_port}`)}>{r.target_port}</code></td>
+                  <td className="muted"><code>{r.target_range || ""}</code></td>
                   <td className={`dir ${r.target_direction}`}>{r.link_direction}</td>
                   <td className="num">{r.width ?? "?"}</td>
                   <td><code>{r.net || r.expression || "—"}</code></td>
@@ -385,6 +425,8 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
                       </>
                     ) : <span className="muted">—</span>}
                   </td>
+                  <td className="muted"><code>{r.peer_range || ""}</code></td>
+                  <td className="muted small">{r.mapping && r.mapping !== "DIRECT" ? r.mapping.toLowerCase().replace(/_/g, " ") : r.mapping || ""}</td>
                   <td className="muted">{r.peer_kind === "unconnected" ? "unconnected" : r.peer_definition || r.peer_kind}</td>
                   <td className="num" title={r.via.length ? r.via.join(" › ") : undefined}>{r.hops || ""}</td>
                   <td className="row-act">
@@ -395,7 +437,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
                 </tr>
               );
             })}
-            {!sorted.length && <tr><td colSpan={9} className="muted">No connections match the filter.</td></tr>}
+            {!sorted.length && <tr><td colSpan={12} className="muted">No connections match the filter.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -469,24 +511,105 @@ const SECTIONS: [string, string][] = [
   ["instances_added", "Instances added"], ["instances_removed", "Instances removed"],
   ["definitions_added", "Modules added"], ["definitions_removed", "Modules removed"],
   ["ports_added", "Ports added"], ["ports_removed", "Ports removed"], ["ports_changed", "Ports changed"],
-  ["connections_changed", "Connections changed"], ["parameters_changed", "Parameters changed"],
+  ["connections_changed", "Connections changed"], ["edges_added", "Edges added"], ["edges_removed", "Edges removed"],
+  ["endpoints_changed", "Endpoints changed"],
+  ["parameters_changed", "Parameters changed"], ["instance_parameters_changed", "Instance parameters changed"],
   ["signals_added", "Signals added"], ["signals_removed", "Signals removed"], ["files_changed", "Files changed"],
   ["findings_added", "Findings added"], ["findings_removed", "Findings resolved"],
 ];
 
-export function SnapshotDiffView({ snaps, current }: { snaps: { snapshot_id: string; created_at: string }[]; current: string }) {
+function diffRowText(x: any): string {
+  if (typeof x === "string") return x;
+  if (x.instance !== undefined && x.parameter !== undefined) return `${x.instance}.${x.parameter}: ${x.old ?? "—"} -> ${x.new ?? "—"}`;
+  if (x.port !== undefined && x.old !== undefined) return `${x.port}: ${x.old ?? "unconnected"} -> ${x.new ?? "unconnected"}`;
+  if (x.endpoint !== undefined && x.old !== undefined) return `${x.endpoint}: ${x.old ?? "—"} -> ${x.new ?? "—"}`;
+  if (x.parameter !== undefined) return `${x.parameter}: ${x.old ?? "—"} -> ${x.new ?? "—"}`;
+  if (x.source !== undefined && x.target !== undefined) return `${x.source} -> ${x.target}${x.kind ? ` (${x.kind})` : ""}`;
+  if (x.check !== undefined) return `${x.check} ${x.severity ?? ""} ${x.instance ?? ""} ${x.endpoint ?? ""} ${x.message ?? ""}`.trim();
+  return JSON.stringify(x);
+}
+
+export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEndpoint }: {
+  snaps: { snapshot_id: string; created_at: string }[];
+  current: string;
+  onSelectInstance?: (path: string) => void;
+  onSelectEndpoint?: (path: string) => void;
+}) {
   const ids = snaps.map((s) => s.snapshot_id);
   const [a, setA] = useState(ids.length > 1 ? ids[ids.length - 2] : ids[0] ?? current);
   const [b, setB] = useState(ids[ids.length - 1] ?? current);
   const [res, setRes] = useState<any | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [q, setQ] = useState("");
   const compare = () => { setErr(null); setRes(null); api.snapDiff(a, b).then((r) => { setRes(r); setOpen({}); }).catch((e) => setErr(e.message)); };
   const label = (s: { snapshot_id: string; created_at: string }) => `${localTime(s.created_at)}  (${s.snapshot_id})`;
-  const cell = (x: any) => (typeof x === "string" ? <code>{x}</code> : x.port !== undefined && x.old !== undefined
-    ? <><code>{x.port}</code>: <span className="del">{x.old ?? "unconnected"}</span> → <span className="add">{x.new ?? "unconnected"}</span></>
-    : x.parameter !== undefined ? <><code>{x.parameter}</code>: <span className="del">{x.old ?? "—"}</span> → <span className="add">{x.new ?? "—"}</span></>
-    : x.check !== undefined ? <><span className={`sev ${x.severity}`}>{x.check}</span> <code>{x.endpoint ?? ""}</code></> : JSON.stringify(x));
+  const dm = anyMatcher(q);
+
+  const rowTarget = (sec: string, x: any): (() => void) | undefined => {
+    if (!onSelectInstance && !onSelectEndpoint) return undefined;
+    if (typeof x === "string") {
+      if ((sec === "instances_added" || sec === "instances_removed") && onSelectInstance) return () => onSelectInstance(x);
+      if ((sec === "ports_added" || sec === "ports_removed" || sec === "signals_added" || sec === "signals_removed") && onSelectEndpoint) return () => onSelectEndpoint(x);
+      return undefined;
+    }
+    if (x.port && onSelectEndpoint) return () => onSelectEndpoint(x.port);
+    if (x.endpoint && onSelectEndpoint) return () => onSelectEndpoint(x.endpoint);
+    if (x.source && onSelectEndpoint) return () => onSelectEndpoint(x.source);
+    if (x.instance && onSelectInstance) return () => onSelectInstance(x.instance);
+    return undefined;
+  };
+
+  const cell = (x: any) => {
+    if (typeof x === "string") return <code>{x}</code>;
+    if (x.instance !== undefined && x.parameter !== undefined) {
+      return <><code>{x.instance}.{x.parameter}</code>: <span className="del">{x.old ?? "—"}</span> → <span className="add">{x.new ?? "—"}</span></>;
+    }
+    if (x.port !== undefined && x.old !== undefined) {
+      return <><code>{x.port}</code>: <span className="del">{x.old ?? "unconnected"}</span> → <span className="add">{x.new ?? "unconnected"}</span></>;
+    }
+    if (x.endpoint !== undefined && x.old !== undefined) {
+      return <><code>{x.endpoint}</code>: <span className="del">{String(x.old ?? "—")}</span> → <span className="add">{String(x.new ?? "—")}</span></>;
+    }
+    if (x.parameter !== undefined) {
+      return <><code>{x.parameter}</code>: <span className="del">{x.old ?? "—"}</span> → <span className="add">{x.new ?? "—"}</span></>;
+    }
+    if (x.source !== undefined && x.target !== undefined) {
+      return <><code>{x.source}</code> → <code>{x.target}</code>{x.kind ? <span className="muted small"> ({x.kind})</span> : null}</>;
+    }
+    if (x.check !== undefined) {
+      return (
+        <>
+          <span className={`sev ${x.severity}`}>{x.check}</span>{" "}
+          {x.endpoint ? <code>{x.endpoint}</code> : x.instance ? <code>{x.instance}</code> : null}
+          {x.instance && x.endpoint && <span className="muted small"> ({x.instance})</span>}
+          {x.message && <span className="muted small"> — {x.message}</span>}
+        </>
+      );
+    }
+    return JSON.stringify(x);
+  };
+
+  const filteredSections = useMemo(() => {
+    if (!res) return [] as { key: string; title: string; rows: any[]; total: number; truncated: boolean }[];
+    return SECTIONS.map(([k, t]) => {
+      const raw: any[] = Array.isArray(res[k]) ? res[k] : [];
+      const rows = q.trim() ? raw.filter((x) => dm([diffRowText(x)])) : raw;
+      const total = typeof res.totals?.[k] === "number" ? res.totals[k] : raw.length;
+      const truncated = !!res.truncated?.[k];
+      return { key: k, title: t, rows, total, truncated, rawCount: raw.length };
+    }).filter((s) => s.rawCount > 0);
+  }, [res, q, dm]);
+
+  const exportCsv = () => {
+    if (!res) return;
+    const rows: (string | number | null)[][] = [["section", "detail"]];
+    for (const s of filteredSections) {
+      for (const x of s.rows) rows.push([s.key, diffRowText(x)]);
+    }
+    downloadCsv(`diff_${a.slice(0, 8)}_to_${b.slice(0, 8)}.csv`, rows);
+  };
+
   return (
     <div className="sd" data-testid="snapdiff">
       <div className="pf-bar">
@@ -494,20 +617,49 @@ export function SnapshotDiffView({ snaps, current }: { snaps: { snapshot_id: str
         <button title="swap" onClick={() => { setA(b); setB(a); }}>⇄</button>
         <label>To</label><select data-testid="sd-b" value={b} onChange={(e) => setB(e.target.value)}>{snaps.map((s) => <option key={s.snapshot_id} value={s.snapshot_id}>{label(s)}</option>)}</select>
         <button className="primary" data-testid="sd-go" onClick={compare}>Compare</button>
+        {res && (
+          <>
+            <input data-testid="sd-filter" className={`sd-filter ${patternError(q) ? "bad" : ""}`}
+                   placeholder="Filter diff (glob, re:)" title={patternError(q) ?? PATTERN_HELP}
+                   value={q} onChange={(e) => setQ(e.target.value)} />
+            <button data-testid="sd-csv" onClick={exportCsv}>Export CSV</button>
+          </>
+        )}
       </div>
       {snaps.length < 2 && <div className="muted small pf-help">Only one snapshot exists: apply an edit or rebuild after changing files to have something to compare.</div>}
       {err && <div className="err">{err}</div>}
       {res && (
         <div data-testid="sd-result">
           <div className="sd-chips">
-            {SECTIONS.map(([k, t]) => res[k]?.length ? <span key={k} className="chip" onClick={() => setOpen({ ...open, [k]: true })}><b>{res[k].length}</b> {t.toLowerCase()}</span> : null)}
-            {SECTIONS.every(([k]) => !res[k]?.length) && <span className="muted">No differences.</span>}
+            {filteredSections.map((s) => (
+              <span key={s.key} className="chip" onClick={() => setOpen({ ...open, [s.key]: true })}>
+                <b>{s.rows.length}{s.truncated ? `+/${s.total}` : ""}</b> {s.title.toLowerCase()}
+              </span>
+            ))}
+            {filteredSections.length === 0 && <span className="muted">No differences.</span>}
           </div>
-          {SECTIONS.filter(([k]) => res[k]?.length).map(([k, t]) => (
-            <div key={k} className="sd-sec" data-testid={`sd-section-${k}`}>
-              <div className="sd-title" onClick={() => setOpen({ ...open, [k]: !open[k] })}>{open[k] === false ? "▸" : "▾"} {t} <span className="muted">({res[k].length})</span></div>
-              {open[k] !== false && <div className="sd-list">{res[k].map((x: any, i: number) => <div key={i} className="sd-row">{cell(x)}</div>)}</div>}
-            </div>))}
+          {filteredSections.map((s) => (
+            <div key={s.key} className="sd-sec" data-testid={`sd-section-${s.key}`}>
+              <div className="sd-title" onClick={() => setOpen({ ...open, [s.key]: !open[s.key] })}>
+                {open[s.key] === false ? "▸" : "▾"} {s.title}{" "}
+                <span className="muted">({s.rows.length}{q.trim() ? ` / ${res[s.key].length}` : ""})</span>
+                {s.truncated && <span className="badge warning sd-trunc" data-testid={`sd-trunc-${s.key}`}>truncated ({res[s.key].length} of {s.total})</span>}
+              </div>
+              {open[s.key] !== false && (
+                <div className="sd-list">
+                  {s.rows.map((x: any, i: number) => {
+                    const go = rowTarget(s.key, x);
+                    return (
+                      <div key={i} className={`sd-row${go ? " click" : ""}`} onClick={go} title={go ? "Click to jump to schematic / inspector" : undefined}>
+                        {cell(x)}
+                      </div>
+                    );
+                  })}
+                  {s.rows.length === 0 && <div className="sd-row muted small">No items match filter.</div>}
+                </div>
+              )}
+            </div>
+          ))}
         </div>)}
     </div>
   );
@@ -592,6 +744,35 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
       onChanged?.();
     }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
   };
+  const removeWaiverFile = (path: string) => {
+    if (wfBusy || readOnly) return;
+    if (!window.confirm(`Remove waiver file "${path}" from project.yaml?`)) return;
+    setWfBusy(true); setWfErr(null);
+    api.deleteWaiverFile(path).then((r) => {
+      setWinfo(r);
+      setDone(`Removed waiver file: ${path}`);
+      onChanged?.();
+    }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
+  };
+  const deleteWaiver = (index: number) => {
+    if (wfBusy || readOnly) return;
+    setWfBusy(true); setWfErr(null);
+    api.deleteWaiver(index).then((r) => {
+      setWinfo(r);
+      setDone(`Removed waiver #${index + 1}`);
+      onChanged?.();
+    }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
+  };
+  const pruneWaivers = () => {
+    if (wfBusy || readOnly || !stale) return;
+    if (!window.confirm(`Prune ${stale} stale waiver(s) that match no current finding?`)) return;
+    setWfBusy(true); setWfErr(null);
+    api.pruneWaivers().then((r) => {
+      setWinfo(r);
+      setDone(`Pruned ${stale} stale waiver(s)`);
+      onChanged?.();
+    }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
+  };
   let idx = 0;
   return (
     <div className="pb" data-testid="problems">
@@ -629,11 +810,26 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
             <span>
               <b>Waivers</b> · {waiverFiles.length} file{waiverFiles.length === 1 ? "" : "s"} · {winfo?.waivers.length ?? 0} entr{(winfo?.waivers.length ?? 0) === 1 ? "y" : "ies"} · {winfo?.waived ?? 0} covered · {stale} stale · {winfo?.expired.length ?? 0} expired
             </span>
-            <button className="pbd-x" title="Close" onClick={() => setShowWaivers(false)}>×</button>
+            <span className="pb-waivers-head-act">
+              {stale > 0 && (
+                <button className="small" data-testid="pb-waivers-prune" disabled={!!readOnly || wfBusy}
+                        title={readOnly ? "read-only snapshot" : "Remove all stale waivers that match no finding"}
+                        onClick={pruneWaivers}>Prune stale ({stale})</button>
+              )}
+              <button className="pbd-x" title="Close" onClick={() => setShowWaivers(false)}>×</button>
+            </span>
           </div>
           <div className="pb-waivers-files" data-testid="pb-waiver-files">
             {waiverFiles.length > 0
-              ? waiverFiles.map((wf) => <div key={wf} className="pb-waiver-file"><code>{wf}</code></div>)
+              ? waiverFiles.map((wf, i) => (
+                  <div key={wf} className="pb-waiver-file">
+                    <code>{wf}</code>
+                    <button className="small pb-waiver-del" data-testid={`pb-waiver-file-del-${i}`}
+                            disabled={!!readOnly || wfBusy}
+                            title={readOnly ? "read-only snapshot" : `Remove ${wf} from project.yaml`}
+                            onClick={() => removeWaiverFile(wf)}>Remove</button>
+                  </div>
+                ))
               : <div className="muted small">No waiver files configured.</div>}
           </div>
           {winfo && winfo.waivers.length > 0 && (
@@ -641,13 +837,20 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
               {winfo.waivers.map((w) => {
                 const isStale = winfo.stale.includes(w.index);
                 return (
-                  <div key={w.index} className="pb-waiver-row">
+                  <div key={w.index} className="pb-waiver-row" data-testid={`pb-waiver-row-${w.index}`}>
                     <span className="cid">{w.check}</span>
                     <span className="pb-waiver-scope">{w.where ?? w.fingerprint ?? "all"}</span>
                     <span className="pb-waiver-reason">{w.reason}</span>
+                    {w.by && <span className="pb-waiver-meta muted small" title="Reviewed by">by {w.by}</span>}
+                    {w.until && <span className="pb-waiver-meta muted small" title="Expires">until {w.until}</span>}
+                    {w.file && <span className="pb-waiver-meta muted small" title={w.file}><code>{w.file.split(/[\\/]/).pop()}</code></span>}
                     <span className="pb-waiver-cnt">{w.covers} covered</span>
                     {isStale && <span className="pb-waiver-tag stale">stale</span>}
                     {w.expired && <span className="pb-waiver-tag expired">expired</span>}
+                    <button className="small pb-waiver-del" data-testid={`pb-waiver-del-${w.index}`}
+                            disabled={!!readOnly || wfBusy}
+                            title={readOnly ? "read-only snapshot" : "Delete this waiver"}
+                            onClick={() => deleteWaiver(w.index)}>Delete</button>
                   </div>
                 );
               })}
@@ -704,6 +907,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
           onTrace={onTrace} cannotWaive={noWaive(current)} waiveNow={waiveNow}
+          waiverFiles={waiverFiles} defaultWaiverFile={winfo?.file ?? undefined}
           onWaived={(n, file) => { setDone(`Waived ${n} finding${n === 1 ? "" : "s"} - recorded in ${file}`); onChanged?.(); }} />}
         {menu && <div className="ctx-menu pb-menu" data-testid="pb-menu" style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 60 }} onClick={(e) => e.stopPropagation()}>
           {!menu.f.waived && <div className={`mi${noWaive(menu.f) ? " disabled" : ""}`} data-testid="pb-mi-waive" title={noWaive(menu.f) ?? ""}
@@ -717,24 +921,41 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   );
 }
 
-function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaive, waiveNow }: {
+function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaive, waiveNow, waiverFiles = [], defaultWaiverFile }: {
   f: Finding; help?: CheckHelp; onClose: () => void; onOpen: () => void; onTrace?: (ep: string) => void;
   onWaived: (n: number, file: string) => void; cannotWaive: string | null; waiveNow: number;
+  waiverFiles?: string[]; defaultWaiverFile?: string;
 }) {
   const [waiving, setWaiving] = useState(false);
   const [scope, setScope] = useState<"one" | "inst" | "all">("one");
+  const [whereVal, setWhereVal] = useState(f.instance_path ?? f.endpoint_path ?? "");
   const [reason, setReason] = useState("");
   const [by, setBy] = useState("");
+  const [until, setUntil] = useState("");
+  const [targetFile, setTargetFile] = useState(defaultWaiverFile ?? waiverFiles[0] ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setWaiving(false); setErr(null); setReason(""); setScope("one"); }, [f.id]);
+  useEffect(() => {
+    setWaiving(false); setErr(null); setReason(""); setScope("one");
+    setWhereVal(f.instance_path ?? f.endpoint_path ?? "");
+    setUntil("");
+  }, [f.id, f.instance_path, f.endpoint_path]);
+  useEffect(() => {
+    if (!targetFile && (defaultWaiverFile || waiverFiles[0])) setTargetFile(defaultWaiverFile ?? waiverFiles[0] ?? "");
+  }, [defaultWaiverFile, waiverFiles, targetFile]);
   useEffect(() => { if (waiveNow && !f.waived && !cannotWaive) setWaiving(true); }, [waiveNow]);  // eslint-disable-line react-hooks/exhaustive-deps
   const submit = () => {
-    const w: Waiver = { check: f.check_id, reason: reason.trim(), by: by.trim() || undefined };
+    const w: Waiver = {
+      check: f.check_id,
+      reason: reason.trim(),
+      by: by.trim() || undefined,
+      until: until.trim() || undefined,
+      file: targetFile.trim() || undefined,
+    };
     if (scope === "one") w.fingerprint = f.fingerprint;
-    if (scope === "inst" && f.instance_path) w.where = f.instance_path;
+    if (scope === "inst" && whereVal.trim()) w.where = whereVal.trim();
     setBusy(true); setErr(null);
-    api.addWaiver(w).then((r) => { setWaiving(false); onWaived(r.covered ?? 1, r.file ?? "waivers/waivers.yaml"); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.addWaiver(w).then((r) => { setWaiving(false); onWaived(r.covered ?? 1, r.file ?? (targetFile || "waivers/waivers.yaml")); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const ev = Object.keys(f.evidence ?? {});
   return (
@@ -770,12 +991,27 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
         <div className="pbd-waive" data-testid="waive-form">
           <label><input type="radio" checked={scope === "one"} onChange={() => setScope("one")} /> this finding only</label>
           {f.instance_path && <label><input type="radio" checked={scope === "inst"} onChange={() => setScope("inst")} /> every {f.check_id} in {f.instance_path} and below</label>}
+          {!f.instance_path && <label><input type="radio" checked={scope === "inst"} onChange={() => setScope("inst")} /> matching path / pattern</label>}
           <label><input type="radio" checked={scope === "all"} onChange={() => setScope("all")} /> every {f.check_id} in the design</label>
+          {scope === "inst" && (
+            <input data-testid="waive-where" placeholder="Where (instance / endpoint path or glob)" value={whereVal}
+                   onChange={(e) => setWhereVal(e.target.value)} />
+          )}
           <input data-testid="waive-reason" autoFocus placeholder="Reason (required): why this is acceptable" value={reason} onChange={(e) => setReason(e.target.value)}
                  onKeyDown={(e) => { if (e.key === "Enter" && reason.trim() && !busy) submit(); }} />
-          <input placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
+          <div className="pbd-waive-row">
+            <input data-testid="waive-by" placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
+            <input data-testid="waive-until" type="date" title="Optional expiry date (YYYY-MM-DD)" value={until} onChange={(e) => setUntil(e.target.value)} />
+          </div>
+          {waiverFiles.length > 0 && (
+            <label className="small">Target file{" "}
+              <select data-testid="waive-file" value={targetFile} onChange={(e) => setTargetFile(e.target.value)}>
+                {waiverFiles.map((wf) => <option key={wf} value={wf}>{wf}</option>)}
+              </select>
+            </label>
+          )}
           <div><button data-testid="waive-ok" className="primary" disabled={!reason.trim() || busy} onClick={submit}>Waive</button>
-            <span className="muted small"> recorded in waivers/waivers.yaml next to the project; no recompile needed</span></div>
+            <span className="muted small"> recorded in {targetFile || "waivers/waivers.yaml"}; no recompile needed</span></div>
           {err && <div className="error small" data-testid="waive-error">{err}</div>}
         </div>)}
     </div>

@@ -134,6 +134,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   const [pathStyle, setPathStyle] = useState("RELATIVE");                       // how each file is written: RELATIVE | ABSOLUTE | VARIABLE
   const [newVar, setNewVar] = useState<{ name: string; folder: string } | null>(null);   // a new project.yaml env: variable for the files no variable contains
   const [varSave, setVarSave] = useState(false);                               // write it to project.yaml (only when the filelist is made, never by the preview)
+  const [flWritten, setFlWritten] = useState<string | null>(null);
 
   // ---------------------------------------------------------------- files: selected blocks + new top
   const [strategy, setStrategy] = useState("GENERATED_WRAPPER");
@@ -218,19 +219,23 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     return out;
   }, [acts]);
 
-  const body1 = (): Record<string, unknown> => ({
-        ...common, mode: mode1, selection: mode1 === "SELECTION" ? roots : [], output_directory: dirFor(sub1),
+  const body1 = (apply = false): Record<string, unknown> => ({
+    ...common, mode: mode1, selection: mode1 === "SELECTION" ? roots : [], output_directory: dirFor(sub1),
     baseline_snapshot_id: mode1 === "CHANGED" ? baseline : undefined,
     baseline_directory: mode1 === "CHANGED" ? baselineDir || undefined : undefined,
     include_patch: patch, include_provenance: prov,
+    ...pathBody(apply),
   });
-  const body3 = (): Record<string, unknown> => ({
+  const body3 = (apply = false): Record<string, unknown> => ({
     ...common, mode: "STANDALONE", selection: roots, output_directory: dirFor("standalone"), wrapper_name: topName || undefined,
     top_strategy: strategy, boundary_reviewed: reviewed, boundary_actions: netActions(r3?.plan ?? null),
+    ...pathBody(apply),
   });
-  const body4 = (): Record<string, unknown> => ({ ...common, mode: "FULL", selection: [], output_directory: dirFor("full"), materialization: mat4,
-    baseline_snapshot_id: mat4 !== "COPY" && baseline ? baseline : undefined });
-  const key3 = () => JSON.stringify(body3());
+  const body4 = (apply = false): Record<string, unknown> => ({ ...common, mode: "FULL", selection: [], output_directory: dirFor("full"), materialization: mat4,
+    baseline_snapshot_id: mat4 !== "COPY" && baseline ? baseline : undefined,
+    ...pathBody(apply),
+  });
+  const key3 = () => JSON.stringify(body3(false));
 
   const run = async <T,>(tag: string, fn: () => Promise<T>, ok: (x: T) => void, bad: (m: string | null) => void) => {
     setBusy(tag); bad(null);
@@ -259,7 +264,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
   }, [flKey]);
 
     // the new-top plan refreshes when its inputs change (so the boundary table is always current)
-  const p3Key = JSON.stringify([want.FILES, mode1, source, roots, strategy, topName, acts, reviewed]);
+  const p3Key = JSON.stringify([want.FILES, mode1, source, roots, strategy, topName, acts, reviewed, pathStyle, newVar]);
   const p3Seq = useRef(0);
   useEffect(() => {
     if (!want.FILES || mode1 !== "STANDALONE" || !roots.length) { setR3(null); return; }
@@ -374,7 +379,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
     try {
       const p = await ensureRun();
       if (want.FILES) {
-        const [b, sub] = mode1 === "STANDALONE" ? [body3(), "standalone"] : mode1 === "FULL" ? [body4(), "full"] : [body1(), sub1];
+        const [b, sub] = mode1 === "STANDALONE" ? [body3(true), "standalone"] : mode1 === "FULL" ? [body4(true), "full"] : [body1(true), sub1];
         const r = await withRun(b, sub as string, false);
         if (!r.validation?.passed) throw new Error(`The exported files did not validate (${r.plan.status.toLowerCase()}); nothing else was made`);
         done.push(`files in export/${sub}`);
@@ -394,6 +399,44 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
       setMkErr(`${errText(e)}${done.length ? ` (already made: ${done.join(", ")})` : ""}`);
     } finally { setBusy(null); }
   };
+
+  const writeFilelist = () => {
+    setFlWritten(null);
+    run("w2", async () => {
+      const p = await ensureRun();
+      const r = await api.filelist({ ...common, selection: roots, output_format: fmt, closure_mode: closure, top_strategy: roots.length > 1 ? "NO_TOP" : undefined, boundary_reviewed: true, run: p, ...pathBody(true) });
+      setFl(r);
+      return p;
+    }, (p) => setFlWritten(`Filelist written to ${p}/filelist/`), setE2);
+  };
+
+  const renderPathVars = (prefix: string) => (
+    <>
+      <div className="xrow"><label>Paths:</label>
+        <select data-testid={`${prefix}-paths`} value={pathStyle} title="How each file is written in the generated filelist"
+                onChange={(e) => { setPathStyle(e.target.value); setNewVar(null); setVarSave(false); }}>
+          <option value="RELATIVE">Relative to the filelist (portable)</option>
+          <option value="ABSOLUTE">Absolute</option>
+          <option value="VARIABLE">{"With a variable: ${NAME}/... (from project.yaml env:)"}</option></select></div>
+      {pathStyle === "VARIABLE" && (
+        <div className="xnote info small" data-testid={`${prefix}-vars`}>
+          {fp ? (
+            <>
+              {declaredVars.length ? `Variables in project.yaml env: ${declaredVars.join(", ")}. ` : "project.yaml defines no variables (env:). "}
+              {fp.unmapped.length > 0 && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion && !newVar &&
+                <button data-testid={`${prefix}-var-new`} onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}…</button>}</>}
+            </>
+          ) : "Files inside a project.yaml env: folder are written as ${NAME}/... "}
+          {!newVar && !fp?.suggestion && <button data-testid={`${prefix}-var-add`} onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable…</button>}
+          {newVar && <span> New variable <input data-testid={`${prefix}-var-name`} value={newVar.name} style={{ width: 140 }}
+            onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <input data-testid={`${prefix}-var-folder`} value={newVar.folder} style={{ width: 300 }} placeholder="folder the variable stands for, e.g. /proj/ip or ip/gpu"
+            title="The folder the variable stands for (absolute, or relative to the project folder). Files inside it are written as ${NAME}/..."
+            onChange={(e) => setNewVar({ ...newVar, folder: e.target.value })} />
+            <label className="chk"><input type="checkbox" data-testid={`${prefix}-var-save`} checked={varSave} onChange={(e) => setVarSave(e.target.checked)} /> Keep it in project.yaml (env:)</label>
+            {!varSave && <span className="muted"> (used for this export only)</span>}<button data-testid={`${prefix}-var-remove`} onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
+        </div>)}
+    </>
+  );
 
   return (
     <div className="xw" data-testid="export-workspace" role="dialog" aria-label="Export and filelists">
@@ -424,6 +467,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
         {want.FILES && (
           <Step n={2} id="xp-how" title="How much?">
             <Choices name="x1mode" items={MODES} value={mode1} onPick={pickMode} testid="x1-mode" idPrefix="x1-mode-" />
+            {renderPathVars("x1")}
           </Step>
         )}
 
@@ -492,9 +536,9 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
           </div>
           <div className="xfoot">
             <span className="muted">ⓘ Your project is not changed: everything goes into the folder above. Export checks that the copy builds.</span>
-            <button data-testid="x1-preview" disabled={!!busy || (mode1 === "SELECTION" && !roots.length)} onClick={() => run("p1", () => api.exportPlan(body1()), (r) => { setR1(r); }, setE1)}>Preview</button>
+            <button data-testid="x1-preview" disabled={!!busy || (mode1 === "SELECTION" && !roots.length)} onClick={() => run("p1", () => api.exportPlan(body1(false)), (r) => { setR1(r); }, setE1)}>Preview</button>
             <button className="primary" data-testid="x1-export" disabled={!!busy || !r1 || r1.plan.status === "BLOCKED"}
-                    onClick={() => run("e1", () => withRun(body1(), sub1), setR1, setE1)}>Export…</button>
+                    onClick={() => run("e1", () => withRun(body1(true), sub1), setR1, setE1)}>Export…</button>
           </div>
           {r1?.validation && <div className={`xnote ${r1.validation.passed ? "ok" : "bad"}`} data-testid="x1-result">
             Export {r1.plan.status.toLowerCase()}: {r1.validation.passed ? "validated (it builds)" : "validation FAILED (it does not build)"} → <code>{r1.plan.request.output_directory}</code></div>}
@@ -513,25 +557,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
                         title="How far to follow what the blocks use">
                   <option value="DEFINITION">Only the blocks' own files</option><option value="ELABORATED">Their files + everything instantiated below</option>
                   <option value="COMPILATION">Everything needed to compile them (recommended)</option><option value="STANDALONE">Everything, strictly self-contained</option></select></div>
-                  <div className="xrow"><label>Paths:</label>
-                    <select data-testid="x2-paths" value={pathStyle} title="How each file is written in the filelist"
-                            onChange={(e) => { setPathStyle(e.target.value); setNewVar(null); setVarSave(false); }}>
-                      <option value="RELATIVE">Relative to the filelist (portable)</option>
-                      <option value="ABSOLUTE">Absolute</option>
-                      <option value="VARIABLE">{"With a variable: ${NAME}/... (from project.yaml env:)"}</option></select></div>
-                  {pathStyle === "VARIABLE" && fp && (
-                    <div className="xnote info small" data-testid="x2-vars">
-                      {declaredVars.length ? `Variables in project.yaml env: ${declaredVars.join(", ")}. ` : "project.yaml defines no variables (env:). "}
-                      {fp.unmapped.length > 0 && <>{fp.unmapped.length} file(s) are in no variable's folder and are written relative. {fp.suggestion && !newVar &&
-                        <button data-testid="x2-var-new" onClick={() => setNewVar(fp.suggestion)}>Define variable {fp.suggestion.name}…</button>}</>}
-                      {!newVar && !fp.suggestion && <button data-testid="x2-var-add" onClick={() => setNewVar({ name: "", folder: "" })}>Define a variable…</button>}
-    {newVar && <span> New variable <input data-testid="x2-var-name" value={newVar.name} style={{ width: 140 }}
-                          onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} /> = <input data-testid="x2-var-folder" value={newVar.folder} style={{ width: 300 }} placeholder="folder the variable stands for, e.g. /proj/ip or ip/gpu"
-        title="The folder the variable stands for (absolute, or relative to the project folder). Files inside it are written as ${NAME}/..."
-        onChange={(e) => setNewVar({ ...newVar, folder: e.target.value })} />
-                        <label className="chk"><input type="checkbox" data-testid="x2-var-save" checked={varSave} onChange={(e) => setVarSave(e.target.checked)} /> Keep it in project.yaml (env:)</label>
-                        {!varSave && <span className="muted"> (used for this filelist only)</span>}<button data-testid="x2-var-remove" onClick={() => { setNewVar(null); setVarSave(false); }}>Remove</button></span>}
-                    </div>)}
+                  {renderPathVars("x2")}
 
           {e2 && <div className="err" data-testid="x2-error">{e2}</div>}
           <div className="xtable-title">Files in the filelist</div>
@@ -547,8 +573,9 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
             {fl?.plan.blockers?.length ? <span className="err"> {fl.plan.blockers[0]}</span> : null}</div>
           <div className="xfoot"><span className="muted">ⓘ Defines, include folders and compile order are kept as in the project.</span>
             <button data-testid="x2-explain" disabled={flPending} onClick={explain} title="Click a file in the table, then this">Why is this file needed?…</button>
-                    
-        <button className="primary" data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist", text: fl?.text ?? "" })}>Show filelist…</button></div>
+            <button data-testid="x2-preview" disabled={!fl?.text || flPending} onClick={() => setViewer({ title: "Filelist", text: fl?.text ?? "" })}>Show filelist…</button>
+            <button className="primary" data-testid="x2-write" disabled={!!busy || !fl?.text || flPending || !!fl?.plan?.blockers?.length} onClick={writeFilelist}>Write filelist</button></div>
+          {flWritten && <div className="xnote ok" data-testid="x2-written">{flWritten}</div>}
                   </Step>
                 )}
 
@@ -601,9 +628,9 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
             <button data-testid="x3-review" disabled={!r3?.plan?.boundary?.length} onClick={() => setViewer({ title: REVIEW, text: "" })}>Review signals…</button>
             <button data-testid="x3-validate" disabled={!!busy || !r3 || !!r3.plan.blockers?.length}
                     title="Builds the result in a temporary folder; nothing is written to the output yet"
-                    onClick={() => { const k = key3(); run("v3", () => api.exportValidate(body3()), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setValidatedKey(k); }, setE3); }}>Check it builds</button>
+                    onClick={() => { const k = key3(); run("v3", () => api.exportValidate(body3(false)), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setValidatedKey(k); }, setE3); }}>Check it builds</button>
             <button className="primary" data-testid="x3-export" disabled={!!busy || !validated3}
-                    onClick={() => run("e3", () => withRun(body3(), "standalone"), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setE3(null); setViewer({ title: "Export done", text: `${r.plan.status}\n${r.plan.request.output_directory}\nstandalone: ${r.plan.standalone ? "yes (it builds on its own)" : "no"}` }); }, setE3)}>Export…</button>
+                    onClick={() => run("e3", () => withRun(body3(true), "standalone"), (r) => { setR3({ ...r3!, validation: r.validation, files: r.files }); setE3(null); setViewer({ title: "Export done", text: `${r.plan.status}\n${r.plan.request.output_directory}\nstandalone: ${r.plan.standalone ? "yes (it builds on its own)" : "no"}` }); }, setE3)}>Export…</button>
           </div>
         
           </Step>
@@ -647,9 +674,9 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
             </div>
           </div>
           <div className="xfoot">
-            <button data-testid="x4-preview" disabled={!!busy} onClick={() => run("p4", () => api.exportPlan(body4()), setR4, setE4)}>Preview</button>
+            <button data-testid="x4-preview" disabled={!!busy} onClick={() => run("p4", () => api.exportPlan(body4(false)), setR4, setE4)}>Preview</button>
             <button className="primary" data-testid="x4-export" disabled={!!busy || !r4 || r4.plan.status === "BLOCKED"}
-                    onClick={() => run("e4", () => withRun(body4(), "full"), setR4, setE4)}>Export…</button>
+                    onClick={() => run("e4", () => withRun(body4(true), "full"), setR4, setE4)}>Export…</button>
             <button data-testid="x4-manifest" disabled={!r4?.files?.["export.yaml"]} title="export.yaml: how to build the exported folder" onClick={() => setViewer({ title: "Build settings (export.yaml)", text: r4?.files?.["export.yaml"] ?? "" })}>Build settings…</button>
             <button data-testid="x4-provenance" disabled={!r4?.files?.["export.lock.json"]} title="export.lock.json: design version, tool version, file checksums" onClick={() => setViewer({ title: "How it was made (export.lock.json)", text: r4?.files?.["export.lock.json"] ?? "" })}>How it was made…</button>
             <button className="primary" data-testid="x4-open" disabled={!r4?.validation?.passed} onClick={() => { copy(r4!.plan.request.output_directory); setViewer({ title: "Output folder", text: `${r4!.plan.request.output_directory}\n\n(path copied to the clipboard; a browser cannot open a folder on the server)` }); }}>Copy folder path</button>

@@ -18,12 +18,12 @@ from threading import RLock
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import socrtl
-from socrtl.model.persistence import SnapshotStore
+from socrtl.model.persistence import SnapshotStore, StoreError
 from socrtl.model.schema import Severity, SnapshotStatus
 from socrtl.services.check_service import filter_findings, sort_for_display
 from socrtl.services.compilation_service import CompilationManager
@@ -65,6 +65,9 @@ class ExportBody(BaseModel):
     baseline_snapshot_id: str | None = None
     baseline_directory: str | None = None
     overwrite_policy: str = "FAIL"
+    path_style: str | None = None
+    new_variables: dict[str, str] = {}
+    apply_variables: bool = False
     snapshot: str | None = None
 
 class DossierBody(BaseModel):
@@ -331,6 +334,14 @@ class WaiverIn(BaseModel):
     fingerprint: str | None = None
     by: str | None = None
     until: str | None = None
+    file: str | None = None
+
+
+class WaiverUpdateIn(BaseModel):
+    reason: str | None = None
+    where: str | None = None
+    until: str | None = None
+    by: str | None = None
 
 
 class SourceRef(BaseModel):
@@ -547,6 +558,11 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     threading.Thread(target=code_fingerprint, name="code-fingerprint", daemon=True).start()
     app = FastAPI(title="SoC Builder API", version=socrtl.__version__,
                   description="Compiler-backed SoC query/check API over immutable design snapshots.")
+
+    @app.exception_handler(StoreError)
+    async def _store_error(_request: Request, exc: StoreError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": f"database error: {exc}"})
+
     lock = RLock()
     cache: dict[tuple[str, str], QueryService] = {}
     explicit = Path(db_path) if db_path else None
@@ -583,9 +599,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         hit = latest_memo.get(str(path))
         if stamp is not None and hit is not None and hit[0] == stamp:
             return hit[1]
-        store = SnapshotStore(path)
+        try:
+            store = SnapshotStore(path, read_only=True)
+        except StoreError as exc:
+            raise HTTPException(409, f"database error: {exc}") from exc
         try:
             sid = store.latest_snapshot_id()
+        except StoreError as exc:
+            raise HTTPException(409, f"database error: {exc}") from exc
         finally:
             store.close()
         if stamp is not None:
@@ -604,7 +625,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             if key in cache:
                 cache[key] = cache.pop(key)   # most recently used last: no database access at all
                 return cache[key]
-            store = SnapshotStore(path)
+            try:
+                store = SnapshotStore(path, read_only=True)
+            except StoreError as exc:
+                raise HTTPException(409, f"database error: {exc}") from exc
             try:
                 if key not in cache:
                     # a design's model takes GBs: keep the two last used (latest + one being compared / viewed)
@@ -617,18 +641,27 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 return cache[key]
             except QueryError as exc:
                 raise HTTPException(404, str(exc)) from exc
+            except StoreError as exc:
+                raise HTTPException(409, f"database error: {exc}") from exc
             finally:
                 store.close()
 
     def prune_search() -> None:
-        """Search lookup contexts only for the designs the model cache still holds: a context keeps its design alive (GBs)."""
+        """Search lookup contexts and logic caches only for the designs the model cache still holds (GBs)."""
+        keep = {k[1] for k in cache}
         try:
             from socrtl.services import search_service as _SS
 
-            keep = {k[1] for k in cache}
             with _SS._CTX_LOCK:
                 for s in [s for s in _SS._CTX_CACHE if s not in keep]:
                     _SS._CTX_CACHE.pop(s, None)
+        except Exception:  # noqa: BLE001 - only memory housekeeping
+            pass
+        try:
+            from socrtl.services.logic_service import service as _LS
+
+            _LS.prune_cache(keep)
+            _LS.prune_index(keep)
         except Exception:  # noqa: BLE001 - only memory housekeeping
             pass
 
@@ -750,7 +783,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         next compile), and ``protected`` (why it is never cleaned up, or null)."""
         from socrtl.services import snapshot_service as SS
 
-        with SnapshotStore(db()) as s:
+        with SnapshotStore(db(), read_only=True) as s:
             return SS.listing(s)
 
     @app.get("/api/snapshots/usage", tags=["meta"])
@@ -758,14 +791,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """Database size, free space inside it, the auto-snapshot setting, and every snapshot with an estimated size."""
         from socrtl.services import snapshot_service as SS
 
-        with SnapshotStore(db()) as s:
+        with SnapshotStore(db(), read_only=True) as s:
             return {**s.file_usage(), "database": str(db()), "settings": SS.settings(s), "snapshots": SS.listing(s, sizes=True)}
 
     @app.get("/api/snapshots/settings", tags=["meta"])
     def snapshots_settings() -> dict[str, Any]:
         from socrtl.services import snapshot_service as SS
 
-        with SnapshotStore(db()) as s:
+        with SnapshotStore(db(), read_only=True) as s:
             return SS.settings(s)
 
     @app.post("/api/snapshots/settings", tags=["meta"])
@@ -786,13 +819,14 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         kw = {"keep_last": b.keep_last, "older_than_days": b.older_than_days,
               "include_checkpoints": b.include_checkpoints, "keep_auto": b.keep_auto, "ids": b.snapshot_ids}
-        with lock, SnapshotStore(db()) as s:
+        with lock, SnapshotStore(db(), read_only=b.dry_run) as s:
             try:
                 p = SS.plan_clean(s, **kw) if b.dry_run else SS.clean(s, compact=b.compact, **kw)
             except SS.SnapshotPolicyError as exc:
                 raise HTTPException(422, str(exc)) from exc
         if not b.dry_run:
             cache.clear()
+            prune_search()
         return p.as_dict()
 
     @app.get("/api/summary", response_model=Summary, tags=["meta"])
@@ -819,7 +853,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         from socrtl.buildinfo import built_by_older
 
         try:
-            with SnapshotStore(db()) as s:
+            with SnapshotStore(db(), read_only=True) as s:
                 return built_by_older(s, sid)
         except Exception:  # noqa: BLE001 - informational only
             return False
@@ -915,24 +949,35 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         return cache_stats()
 
+    def _parse_bits(bits: str | None, name: str = "bits") -> tuple[int, int] | None:
+        if not bits or not bits.strip():
+            return None
+        text = bits.strip()
+        try:
+            if ":" in text:
+                hi_s, lo_s = text.split(":", 1)
+                hi, lo = int(hi_s), int(lo_s)
+                if hi < lo or lo < 0:
+                    raise ValueError
+                return (lo, hi - lo + 1)
+            b = int(text)
+            if b < 0:
+                raise ValueError
+            return (b, 1)
+        except ValueError:
+            raise HTTPException(422, f"{name} must be 'msb:lsb' or 'bit'") from None
+
     @app.get("/api/trace", tags=["query"])
     def trace(endpoint: str, direction: str = "both", depth: Annotated[int, Query(ge=0, le=64)] = 10,
               max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
               collapse: bool = False, resolved: bool = False, bits: str | None = None,
+              stop_at_ff: bool = False, ignore_clk_rst: bool = False,
               snapshot: Snap = None) -> dict[str, Any]:
-        rng = None
-        if bits:
-            try:
-                if ":" in bits:
-                    hi, lo = (int(x) for x in bits.split(":"))
-                    rng = (lo, hi - lo + 1)
-                else:
-                    rng = (int(bits), 1)
-            except ValueError:
-                raise HTTPException(422, "bits must be 'msb:lsb' or 'bit'") from None
+        rng = _parse_bits(bits, "bits")
         t = guard(lambda: svc(snapshot).trace_connectivity(
             endpoint, direction=direction, max_depth=depth, max_nodes=max_nodes,
-            preserve_hierarchy=not resolved, collapse_passthrough=collapse, bits=rng))
+            preserve_hierarchy=not resolved, collapse_passthrough=collapse, bits=rng,
+            stop_at_ff=stop_at_ff, ignore_clk_rst=ignore_clk_rst))
         return t.model_dump(mode="json")
 
     @app.get("/api/drivers", tags=["query"])
@@ -944,17 +989,20 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return [h.model_dump() for h in guard(lambda: svc(snapshot).find_loads(endpoint, None, resolved))]
 
     @app.get("/api/path", tags=["query"])
-    def path(src: str, dst: str, snapshot: Snap = None) -> dict[str, Any]:
+    def path(src: str, dst: str, src_bits: str | None = None, dst_bits: str | None = None,
+             snapshot: Snap = None) -> dict[str, Any]:
         """Shortest connection path. ``src`` / ``dst`` may be patterns (glob ``*`` ``**`` ``?``, regex ``re:...`` or
         ``/.../``): then every matching pair is searched and the answer is ``{"paths": [...], ...}`` (see /api/paths)."""
         from socrtl.services.pattern import PatternError, is_pattern
 
+        sb = _parse_bits(src_bits, "src_bits")
+        db_rng = _parse_bits(dst_bits, "dst_bits")
         if is_pattern(src) or is_pattern(dst):
             try:
                 return guard(lambda: svc(snapshot).find_paths(src, dst))
             except PatternError as exc:
                 raise HTTPException(422, str(exc)) from exc
-        return guard(lambda: svc(snapshot).get_connection_path(src, dst)).model_dump(mode="json")
+        return guard(lambda: svc(snapshot).get_connection_path(src, dst, src_bits=sb, dst_bits=db_rng)).model_dump(mode="json")
 
     @app.get("/api/paths", tags=["query"])
     def paths(src: str, dst: str, max_paths: Annotated[int, Query(ge=1, le=2000)] = 200,
@@ -998,10 +1046,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     @app.get("/api/snapshots/diff", tags=["meta"])
     def snapshots_diff(a: str, b: str, limit: Annotated[int, Query(ge=1, le=5000)] = 500) -> dict[str, Any]:
         """What changed from snapshot ``a`` to snapshot ``b`` (ECO review): hierarchy, ports, connections, parameters,
-        files and findings. Lists are sorted and capped at ``limit``."""
+        instance parameters, endpoints, edges, files and findings. Lists are sorted and capped at ``limit``."""
         from socrtl.services.validation_service.diff import diff_snapshots
 
-        with SnapshotStore(db()) as st:
+        with SnapshotStore(db(), read_only=True) as st:
             ids = {x["snapshot_id"] for x in st.list_snapshots()}
             for sid in (a, b):
                 if sid not in ids:
@@ -1012,8 +1060,47 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def cap(xs):
             xs = sorted(xs, key=str)
             return xs[:limit]
+
+        def _edge_key(e: tuple) -> tuple:
+            return (str(e[1]), str(e[3]), str(e[0]), -1 if e[2] is None else int(e[2]),
+                    -1 if e[4] is None else int(e[4]), -1 if e[5] is None else int(e[5]))
+
+        def _edge_row(e: tuple) -> dict[str, Any]:
+            return {"kind": e[0], "source": e[1], "source_lsb": e[2], "target": e[3], "target_lsb": e[4],
+                    "width": e[5], "target_width": e[6], "mapping": e[7]}
+
+        def _ep_fmt(t: tuple) -> str:
+            parts = [str(t[0])]
+            if t[1]:
+                parts.append(str(t[1]))
+            if t[2] is not None:
+                parts.append(f"{t[2]}b")
+            return " ".join(parts)
+
+        totals = {
+            "instances_added": len(d.instances_added),
+            "instances_removed": len(d.instances_removed),
+            "definitions_added": len(d.definitions_added),
+            "definitions_removed": len(d.definitions_removed),
+            "ports_added": len(d.ports_added),
+            "ports_removed": len(d.ports_removed),
+            "ports_changed": len(d.ports_changed),
+            "connections_changed": len(d.connections_changed),
+            "parameters_changed": len(d.parameters_changed),
+            "instance_parameters_changed": len(d.instance_parameters_changed),
+            "signals_added": len(d.signals_added),
+            "signals_removed": len(d.signals_removed),
+            "endpoints_changed": len(d.endpoints_changed),
+            "edges_added": len(d.edges_added),
+            "edges_removed": len(d.edges_removed),
+            "files_changed": len(d.files_changed),
+            "findings_added": len(d.findings_added),
+            "findings_removed": len(d.findings_removed),
+        }
+        truncated = {k: n > limit for k, n in totals.items()}
         return {
             "a": a, "b": b, "summary": d.summary(),
+            "totals": totals, "truncated": truncated,
             "instances_added": cap(d.instances_added), "instances_removed": cap(d.instances_removed),
             "definitions_added": cap(d.definitions_added), "definitions_removed": cap(d.definitions_removed),
             "ports_added": [f"{m}.{n}" for m, n in cap(d.ports_added)],
@@ -1025,11 +1112,20 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                                     for k, v in sorted(d.connections_changed.items())[:limit]],
             "parameters_changed": [{"parameter": f"{k[0]}.{k[1]}", "old": v[0], "new": v[1]}
                                    for k, v in sorted(d.parameters_changed.items(), key=lambda kv: str(kv[0]))[:limit]],
+            "instance_parameters_changed": [{"instance": k[0], "parameter": k[1], "old": v[0], "new": v[1]}
+                                            for k, v in sorted(d.instance_parameters_changed.items(),
+                                                               key=lambda kv: (kv[0][0], kv[0][1]))[:limit]],
             "signals_added": [f"{m}.{n}" for m, n in cap(d.signals_added)],
             "signals_removed": [f"{m}.{n}" for m, n in cap(d.signals_removed)],
+            "endpoints_changed": [{"endpoint": k, "old": _ep_fmt(v[0]), "new": _ep_fmt(v[1])}
+                                  for k, v in sorted(d.endpoints_changed.items())[:limit]],
+            "edges_added": [_edge_row(e) for e in sorted(d.edges_added, key=_edge_key)[:limit]],
+            "edges_removed": [_edge_row(e) for e in sorted(d.edges_removed, key=_edge_key)[:limit]],
             "files_changed": cap(d.files_changed),
-            "findings_added": [{"check": v[0], "endpoint": v[1], "severity": v[2]} for v in cap(d.findings_added.values())],
-            "findings_removed": [{"check": v[0], "endpoint": v[1], "severity": v[2]} for v in cap(d.findings_removed.values())],
+            "findings_added": [{"check": v[0], "endpoint": v[1], "severity": v[2], "instance": v[3], "message": v[4]}
+                               for v in cap(d.findings_added.values())],
+            "findings_removed": [{"check": v[0], "endpoint": v[1], "severity": v[2], "instance": v[3], "message": v[4]}
+                                 for v in cap(d.findings_removed.values())],
         }
 
     @app.get("/api/source", response_model=SourceRef, tags=["source"])
@@ -1153,7 +1249,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/bulk_selections", tags=["query"])
     def bulk_selections() -> list[dict[str, Any]]:
-        with SnapshotStore(db()) as st:
+        with SnapshotStore(db(), read_only=True) as st:
             return st.list_artifacts("bulk_selection")
 
     @app.post("/api/bulk_selections", tags=["query"])
@@ -1165,6 +1261,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         with SnapshotStore(db()) as st:
             st.put_artifact("bulk_selection", b.name, {"paths": b.paths, "query": b.query})
         return {"name": b.name, "count": len(b.paths)}
+
+    @app.delete("/api/bulk_selections/{name}", tags=["query"])
+    def bulk_selection_delete(name: str) -> dict[str, Any]:
+        with SnapshotStore(db()) as st:
+            if not st.delete_artifact("bulk_selection", name):
+                raise HTTPException(404, f"no bulk selection {name!r}")
+        return {"deleted": name}
 
     # IDE sync, polled every few seconds: never re-read a big design's files on each poll (3000+ files on a share took
     # minutes, and overlapping polls then held every server thread). One scan at a time, in the background; a file is
@@ -1284,7 +1387,8 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         for _, w in ap.waived:
             counts[w.index] = counts.get(w.index, 0) + 1
         return {"file": str(wv["file"]) if wv["file"] else None, "files": [str(x) for x in waiver_paths(q)], "error": wv["error"],
-                "waivers": [{**w.as_dict(), "index": w.index, "covers": counts.get(w.index, 0), "expired": w.expired}
+                "waivers": [{**w.as_dict(), "index": w.index, "file": w.file, "file_index": w.file_index,
+                             "covers": counts.get(w.index, 0), "expired": w.expired}
                             for w in wv["waivers"]],
                 "waived": len(ap.waived), "stale": [w.index for w in ap.stale], "expired": [w.index for w in ap.expired]}
 
@@ -1302,13 +1406,27 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         wv = waiver_view(q)
         if wv["error"]:
             raise HTTPException(409, f"fix the waivers file first: {wv['error']}")
-        if wv["file"] is None:
+        target_file = wv["file"]
+        if req.file and req.file.strip():
+            cand = Path(req.file.strip())
+            if not cand.is_absolute():
+                base_dir = explicit_project.parent if explicit_project else Path(q.model.project.root_dir)
+                cand = base_dir / cand
+            allowed = {Path(p).resolve() for p in waiver_paths(q)}
+            if wv["file"] is not None:
+                allowed.add(Path(wv["file"]).resolve())
+            if cand.resolve() not in allowed:
+                raise HTTPException(422, f"waiver file '{req.file}' is not an active waiver file of this project")
+            target_file = cand
+        if target_file is None:
             raise HTTPException(409, "no waivers file: start the server with --project")
-        entry = req.model_dump()
+        entry = req.model_dump(exclude={"file"})
         try:
             w = _make(len(wv["waivers"]), {k: v for k, v in entry.items() if v})
         except WaiverError as exc:
             raise HTTPException(422, str(exc)) from None
+        if w.expired:
+            raise HTTPException(422, f"waiver expiry date {w.until} is already in the past")
         covered = [f for f, x in apply(q.model.check_findings, [w]).rows if x is not None]
         if not covered:
             raise HTTPException(422, "this waiver covers no finding of the snapshot")
@@ -1317,11 +1435,37 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(422, f"already waived: the {len(covered)} finding(s) it covers are waived by waivers.yaml")
         with lock:
             try:
-                add(wv["file"], entry)
+                add(target_file, entry)
             except WaiverError as exc:
                 raise HTTPException(422, str(exc)) from None
             wcache.clear()   # never trust the file's time stamp right after writing it (network shares cache it)
         return {**waivers_payload(q), "covered": len(covered)}
+
+    @app.post("/api/waivers/prune", tags=["checks"])
+    def prune_waivers(snapshot: Snap = None) -> dict[str, Any]:
+        """Remove all stale waivers (waivers covering zero findings in this snapshot) across their files."""
+        from socrtl.services.waiver_service import WaiverError, prune_stale
+
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        if wv["error"]:
+            raise HTTPException(409, f"fix the waivers file first: {wv['error']}")
+        by_file: dict[str, list[int]] = {}
+        for w in wv["applied"].stale:
+            if w.file is not None and w.file_index is not None:
+                by_file.setdefault(w.file, []).append(w.file_index)
+        removed = 0
+        with lock:
+            try:
+                for fpath, indices in by_file.items():
+                    removed += len(prune_stale(Path(fpath), indices))
+            except WaiverError as exc:
+                raise HTTPException(422, str(exc)) from None
+            if removed:
+                wcache.clear()
+        if removed and explicit_project is not None:
+            log_activity(explicit_project.parent, f"pruned {removed} stale waiver(s)")
+        return {**waivers_payload(q), "removed": removed}
 
     @app.post("/api/waivers/files", tags=["checks"])
     def add_waiver_file(b: WaiverFileIn) -> dict[str, Any]:
@@ -1365,6 +1509,132 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             wcache.clear()   # never trust the file's time stamp right after writing it (network shares cache it)
         log_activity(pf.parent, f"waiver file added to project.yaml waivers: {rel}")
         return {**waivers_payload(svc(None)), "added": rel}
+
+    @app.delete("/api/waivers/files", tags=["checks"])
+    def remove_waiver_file(path: str, snapshot: Snap = None) -> dict[str, Any]:
+        """Remove a waiver file entry from project.yaml ``waivers:`` preserving comments and layout."""
+        import yaml as _yaml
+        from yaml.nodes import ScalarNode, SequenceNode
+        from socrtl.services.transformation_service.projectfile import (
+            ProjectFileError, _get, _leaf_end, _line_span, _line_start, _root,
+        )
+
+        if not explicit_project:
+            raise HTTPException(409, "no project.yaml: open the design as a project first")
+        pf = explicit_project
+        raw = path.strip()
+        if not raw:
+            raise HTTPException(422, "give the path of a waiver file to remove")
+        text = pf.read_bytes().decode("utf-8")
+        try:
+            root_node = _root(text)
+        except ProjectFileError as exc:
+            raise HTTPException(409, f"project.yaml cannot be edited safely: {exc}") from None
+        lst = _get(root_node, "waivers")
+        if not isinstance(lst, SequenceNode) or not lst.value:
+            raise HTTPException(404, f"waiver file '{raw}' is not listed under waivers: in project.yaml")
+        raw_p = Path(raw)
+        raw_res = (raw_p if raw_p.is_absolute() else pf.parent / raw_p).resolve()
+        env_map: dict[str, str] | None = None
+
+        def _matches_entry(val: str) -> bool:
+            nonlocal env_map
+            if val == raw or val.replace("\\", "/") == raw.replace("\\", "/"):
+                return True
+            cand_str = val
+            if "$" in val:
+                try:
+                    from types import SimpleNamespace
+                    from socrtl.services.project_service.filelist import _expand
+                    from socrtl.services.project_service.loader import manifest_env
+
+                    if env_map is None:
+                        env_map = manifest_env(SimpleNamespace(manifest_path=pf))
+                    cand_str = _expand(val, str(pf), env_map)
+                except Exception:  # noqa: BLE001
+                    return False
+            cp = Path(cand_str)
+            try:
+                return (cp if cp.is_absolute() else pf.parent / cp).resolve() == raw_res
+            except OSError:
+                return False
+
+        gone = [n for n in lst.value if isinstance(n, ScalarNode) and _matches_entry(n.value)]
+        if not gone:
+            raise HTTPException(404, f"waiver file '{raw}' is not listed under waivers: in project.yaml")
+        matched_val = gone[0].value
+        key = next(k for k, v in root_node.value if v is lst)
+        if len(gone) == len(lst.value):
+            end_pos = max(_leaf_end(lst), lst.end_mark.index) if lst.flow_style else _leaf_end(lst)
+            a, b = _line_span(text, key.start_mark.index, end_pos)
+            if a > 0 and not text[b:].strip():
+                pa = _line_start(text, a - 1)
+                if not text[pa:a].strip():
+                    a = pa
+            new_text = text[:a] + text[b:]
+        elif lst.flow_style:
+            kept = [n for n in lst.value if n not in gone]
+            items_src = ", ".join(text[n.start_mark.index:n.end_mark.index] for n in kept)
+            new_text = text[:lst.start_mark.index] + f"[{items_src}]" + text[lst.end_mark.index:]
+        else:
+            spans = sorted((_line_span(text, n.start_mark.index, n.end_mark.index) for n in gone), reverse=True)
+            new_text = text
+            for a, b in spans:
+                new_text = new_text[:a] + new_text[b:]
+        try:
+            _yaml.safe_load(new_text)
+        except _yaml.YAMLError as exc:
+            raise HTTPException(409, f"refusing to edit project.yaml: result is not valid YAML ({exc})") from None
+        with lock:
+            pf.write_bytes(new_text.encode("utf-8"))
+            wcache.clear()
+        log_activity(pf.parent, f"waiver file removed from project.yaml waivers: {matched_val}")
+        return {**waivers_payload(svc(snapshot)), "removed": matched_val}
+
+    @app.put("/api/waivers/{index}", tags=["checks"])
+    def update_waiver_ep(index: int, req: WaiverUpdateIn, snapshot: Snap = None) -> dict[str, Any]:
+        """Update fields (reason, where, until, by) on the waiver at global ``index``."""
+        from socrtl.services.waiver_service import WaiverError, update_waiver
+
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        if wv["error"]:
+            raise HTTPException(409, f"fix the waivers file first: {wv['error']}")
+        target = next((w for w in wv["waivers"] if w.index == index), None)
+        if target is None or target.file is None or target.file_index is None:
+            raise HTTPException(404, f"no waiver at index {index}")
+        patch = req.model_dump(exclude_unset=True)
+        with lock:
+            try:
+                update_waiver(Path(target.file), target.file_index, patch)
+            except WaiverError as exc:
+                raise HTTPException(422, str(exc)) from None
+            wcache.clear()
+        if explicit_project is not None:
+            log_activity(explicit_project.parent, f"waiver #{index} ({target.check}) updated")
+        return waivers_payload(q)
+
+    @app.delete("/api/waivers/{index}", tags=["checks"])
+    def delete_waiver_ep(index: int, snapshot: Snap = None) -> dict[str, Any]:
+        """Remove the waiver at global ``index`` from its waivers file."""
+        from socrtl.services.waiver_service import WaiverError, remove_waiver
+
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        if wv["error"]:
+            raise HTTPException(409, f"fix the waivers file first: {wv['error']}")
+        target = next((w for w in wv["waivers"] if w.index == index), None)
+        if target is None or target.file is None or target.file_index is None:
+            raise HTTPException(404, f"no waiver at index {index}")
+        with lock:
+            try:
+                remove_waiver(Path(target.file), target.file_index)
+            except WaiverError as exc:
+                raise HTTPException(422, str(exc)) from None
+            wcache.clear()
+        if explicit_project is not None:
+            log_activity(explicit_project.parent, f"waiver #{index} ({target.check}) removed")
+        return waivers_payload(q)
 
     @app.get("/api/report", tags=["checks"])
     def report(format: str = "html", snapshot: Snap = None) -> Response:  # noqa: A002 - query parameter name
@@ -1434,7 +1704,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         if not roots and os.environ.get("SOCBUILDER_IP_PATH"):
             roots = [Path(p) for p in os.environ["SOCBUILDER_IP_PATH"].split(os.pathsep) if p]
         if not roots:
-            with SnapshotStore(db()) as store:
+            with SnapshotStore(db(), read_only=True) as store:
                 sid = store.latest_snapshot_id()
                 if sid is not None:
                     try:
@@ -1459,7 +1729,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     # ---- New IP wizard (an IP that is not in any catalog yet: from RTL of this design / any files, or a template)
     def ip_project_root() -> Path:
-        with SnapshotStore(db()) as store:
+        with SnapshotStore(db(), read_only=True) as store:
             sid = store.latest_snapshot_id()
             if sid is None:
                 raise HTTPException(503, "no design compiled yet")
@@ -1468,7 +1738,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def ip_catalog_dirs() -> list[Path]:
         if explicit_catalogs:
             return list(explicit_catalogs)
-        with SnapshotStore(db()) as store:
+        with SnapshotStore(db(), read_only=True) as store:
             sid = store.latest_snapshot_id()
             return list(project_for(store.load_head(sid)).ip_catalogs) if sid is not None else []
 
@@ -1696,7 +1966,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def edit_plan(req: EditRequest) -> dict[str, Any]:
         """Semantic operations -> atomic plan -> (optionally) validation in a temporary workspace.
         Nothing in the project is modified. The change set is stored for review/apply."""
-        with lock, SnapshotStore(db()) as store:
+        with lock, SnapshotStore(db(), read_only=True) as store:
             sid = req.snapshot or store.latest_snapshot_id()
             if sid is None:
                 raise HTTPException(404, "no snapshots in the database")
@@ -1768,20 +2038,31 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         VALIDATED change set whose base files are unchanged. Recompile afterwards."""
         if not req.confirm:
             raise HTTPException(400, "not applied: send confirm=true after reviewing the patch")
+        pdir = plan_dir(req.plan_id)
         try:
-            plan = load_change_set(plan_dir(req.plan_id))
+            plan = load_change_set(pdir)
         except ChangeSetError as exc:
             raise HTTPException(404, str(exc)) from exc
-        with lock, SnapshotStore(db()) as store:
-            if not store.exists(plan.base_snapshot):
-                raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
-            project = project_for(store.load_head(plan.base_snapshot))
+        with lock, SnapshotStore(db(), read_only=True) as store:
+            if store.exists(plan.base_snapshot):
+                project = project_for(store.load_head(plan.base_snapshot))
+            else:
+                from socrtl.services.validation_service.changes import can_reapply
+
+                latest = store.latest_snapshot_id()
+                if latest is None:
+                    raise HTTPException(404, f"base snapshot {plan.base_snapshot} is not in the database")
+                project = project_for(store.load_head(latest))
+                ok, reason = can_reapply(pdir, project.root_dir)
+                if not ok:
+                    raise HTTPException(
+                        409, f"base snapshot {plan.base_snapshot} is not in the database and change set cannot be reapplied: {reason}")
             try:
                 trace = TR.check(TR.settings(project), req.refs, req.reason or req.override_reason)
             except TR.TraceError as exc:
                 raise HTTPException(422, str(exc)) from exc
             try:
-                written = apply_change_set(plan, project.root_dir, plan_dir(req.plan_id), override_reason=req.override_reason,
+                written = apply_change_set(plan, project.root_dir, pdir, override_reason=req.override_reason,
                                            trace=trace)
             except ChangeSetError as exc:
                 raise HTTPException(409, str(exc)) from exc
@@ -1938,6 +2219,120 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         its sub-instances as black boxes. Per module: EQUIVALENT, NOT PROVEN (signals listed), INTERFACE CHANGED,
         NOT CHECKED (reason). Written to reports/equiv/equiv_<scope>_<date_time>/."""
         return run_equiv(b)
+
+    equiv_lock = threading.Lock()
+    equiv_state: dict[str, Any] = {
+        "job_id": None,
+        "running": False,
+        "done": False,
+        "progress": [],
+        "result": None,
+        "error": None,
+        "cancelled": False,
+        "started": None,
+        "finished": None,
+        "cancel": threading.Event(),
+    }
+
+    @app.post("/api/equiv/start", tags=["review"])
+    def equiv_start(b: EquivIn) -> dict[str, Any]:
+        """Start an equivalence check in a background thread without holding the global API lock. Poll
+        ``GET /api/equiv/progress`` and cancel with ``POST /api/equiv/cancel``."""
+        import time as _t
+        import uuid
+
+        from socrtl.services import equiv_service as EQ
+        from socrtl.services import outputs as OUT
+
+        proj = project_for(svc(None).model)
+        dbp = db()
+        ch_root = changes_root()
+        run_used = OUT.run_dir(proj.root_dir, b.run, b.scope or "design") if b.run else None
+        job_id = uuid.uuid4().hex[:12]
+        cancel_ev = threading.Event()
+        with equiv_lock:
+            if equiv_state["running"]:
+                raise HTTPException(409, "an equivalence check is already running (cancel it first)")
+            equiv_state.update(
+                job_id=job_id,
+                running=True,
+                done=False,
+                progress=[],
+                result=None,
+                error=None,
+                cancelled=False,
+                started=_t.time(),
+                finished=None,
+                cancel=cancel_ev,
+            )
+
+        def _say(msg: str) -> None:
+            with equiv_lock:
+                equiv_state["progress"] = [*equiv_state["progress"][-199:], str(msg)]
+
+        def _worker() -> None:
+            try:
+                r = EQ.check(
+                    proj, dbp, ch_root,
+                    scope=b.scope, since=b.since, depth=max(1, min(b.depth, 64)),
+                    out_root=OUT.part(run_used, "equiv") if run_used is not None else None,
+                    say=_say, cancel=cancel_ev,
+                )
+                if run_used is not None:
+                    OUT.record(run_used, "equiv", r["folder"], r["scope"] or "")
+                s = r["summary"]
+                log_activity(Path(proj.root_dir),
+                             f"equivalence check of {r['scope']}: {s['EQUIVALENT']} equivalent, "
+                             f"{s['NOT PROVEN']} not proven, {s['INTERFACE CHANGED']} interface changed, "
+                             f"{s['NOT CHECKED']} not checked ({r['folder']})")
+                with equiv_lock:
+                    equiv_state["result"] = r
+                    equiv_state["cancelled"] = cancel_ev.is_set()
+            except EQ.EquivError as exc:
+                with equiv_lock:
+                    equiv_state["error"] = str(exc)
+                    equiv_state["cancelled"] = cancel_ev.is_set()
+            except Exception as exc:  # noqa: BLE001
+                with equiv_lock:
+                    equiv_state["error"] = f"{type(exc).__name__}: {exc}"
+                    equiv_state["cancelled"] = cancel_ev.is_set()
+            finally:
+                with equiv_lock:
+                    equiv_state["running"] = False
+                    equiv_state["done"] = True
+                    equiv_state["finished"] = _t.time()
+
+        threading.Thread(target=_worker, name=f"equiv-{job_id}", daemon=True).start()
+        return {"job_id": job_id}
+
+    @app.get("/api/equiv/progress", tags=["review"])
+    def equiv_progress() -> dict[str, Any]:
+        """Status, log lines, and result/error of the running (or last) async equivalence check."""
+        import time as _t
+
+        with equiv_lock:
+            st = equiv_state
+            end = st["finished"] or _t.time()
+            return {
+                "job_id": st["job_id"],
+                "running": st["running"],
+                "done": st["done"],
+                "progress": list(st["progress"]),
+                "result": st["result"],
+                "error": st["error"],
+                "cancelled": st["cancelled"],
+                "elapsed": round(end - st["started"], 1) if st["started"] else None,
+            }
+
+    @app.post("/api/equiv/cancel", tags=["review"])
+    def equiv_cancel() -> dict[str, Any]:
+        """Request cancellation of the running async equivalence check."""
+        with equiv_lock:
+            if not equiv_state["running"]:
+                return {"cancelled": False, "running": False}
+            equiv_state["cancel"].set()
+            equiv_state["cancelled"] = True
+            return {"cancelled": True, "running": True}
 
     @app.get("/api/review/reports", tags=["review"])
     def review_reports() -> dict[str, Any]:
@@ -2452,7 +2847,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         if not b.plan:
             return {**res, "operations": ops, "plan": None}
         ta = _TA(_Op)
-        with lock, SnapshotStore(db()) as store:
+        with lock, SnapshotStore(db(), read_only=True) as store:
             base = svc(store.latest_snapshot_id()).model
             project = project_for(base)
             plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan([ta.validate_python(o) for o in ops])
@@ -2613,7 +3008,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     # ------------------------------------------------------------------ recipes (re-playable change sets)
     def recipe_project() -> Path:
-        with SnapshotStore(db()) as store:
+        with SnapshotStore(db(), read_only=True) as store:
             sid = store.latest_snapshot_id()
             if sid is None:
                 raise HTTPException(404, "no snapshots in the database")
@@ -2866,7 +3261,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         ta = _TA(_Op)
 
         def plan_step(ops: list[dict[str, Any]]):
-            with lock, SnapshotStore(db()) as store:
+            with lock, SnapshotStore(db(), read_only=True) as store:
                 base = svc(store.latest_snapshot_id()).model
                 project = project_for(base)
                 plan = TransformationEngine(base, project.root_dir, project, ip_catalog()).plan([ta.validate_python(o) for o in ops])
@@ -2950,7 +3345,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def resolve_sel(model, entries: list[str], set_name: str | None, whole: bool = False):
         try:
             if set_name:
-                with SnapshotStore(db()) as st:
+                with SnapshotStore(db(), read_only=True) as st:
                     return load_set(st, model, set_name)
             return selection_from(model, entries, whole)
         except (SetError, ValueError, Exception) as exc:  # SelectionError is a plain Exception
@@ -2991,20 +3386,25 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             if req.mode == ExportMode.CHANGED and not b.baseline_snapshot_id:
                 raise HTTPException(422, "CHANGED needs baseline_snapshot_id")
             if b.baseline_snapshot_id:   # any mode: with a baseline every source file is tagged O (original) / M (modified) / A (new)
-                with SnapshotStore(db()) as st:
-                    from socrtl.model.persistence import StoreError
+                with SnapshotStore(db(), read_only=True) as st:
                     try:
                         base = st.load(b.baseline_snapshot_id)
                     except StoreError as exc:   # an unknown / stale id is a bad request, not a server error
                         raise HTTPException(422, f"baseline snapshot: {exc}") from exc
             files: dict[str, str] = {}
+            exp_kw = {
+                "path_style": b.path_style,
+                "new_variables": b.new_variables or None,
+                "db_path": db(),
+            }
             try:
                 if scratch:  # validate: build + validate in a throw-away directory, publish nothing
                     import shutil
                     import tempfile
                     tmp = Path(tempfile.mkdtemp(prefix="socb-validate-"))
                     try:
-                        plan, v = run_export(model, graph, req.model_copy(update={"output_directory": str(tmp / "out"), "overwrite_policy": "REPLACE"}), sel, base)
+                        plan, v = run_export(model, graph, req.model_copy(update={"output_directory": str(tmp / "out"), "overwrite_policy": "REPLACE"}),
+                                             sel, base, apply_variables=False, **exp_kw)
                         files = read_artifacts(tmp / "out", tmp / "out.failed")
                     finally:
                         shutil.rmtree(tmp, ignore_errors=True)
@@ -3012,14 +3412,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 elif write:
                     if not req.output_directory:
                         raise HTTPException(422, "output_directory is required")
-                    plan, v = run_export(model, graph, req, sel, base)
+                    plan, v = run_export(model, graph, req, sel, base, apply_variables=b.apply_variables, **exp_kw)
                     files = read_artifacts(Path(req.output_directory), Path(req.output_directory + ".failed"))
                     if b.run and (Path(b.run) / "run.yaml").is_file():
                         from socrtl.services import outputs as OUT
                         OUT.record(b.run, "export", req.output_directory, req.mode.value, passed=bool(v and v.passed))
                 else:
-                    planned = plan_export(model, graph, req, sel, base)
+                    planned = plan_export(model, graph, req, sel, base, apply_variables=b.apply_variables, **exp_kw)
                     plan, v, files = planned.plan, None, dict(planned.contents)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
             except ExportError as exc:
                 raise HTTPException(409, str(exc)) from exc
             if not scratch:
@@ -3153,7 +3555,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/selection_sets", tags=["export"])
     def selection_sets() -> list[dict[str, Any]]:
-        with SnapshotStore(db()) as st:
+        with SnapshotStore(db(), read_only=True) as st:
             return st.list_artifacts("selection_set")
 
     @app.post("/api/selection_sets", tags=["export"])
@@ -3176,7 +3578,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/export/plans", tags=["export"])
     def export_plans() -> list[dict[str, Any]]:
-        with SnapshotStore(db()) as st:
+        with SnapshotStore(db(), read_only=True) as st:
             return st.list_artifacts("export_plan")
 
     @app.get("/api/export/explain", tags=["export"])
@@ -3266,7 +3668,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 stale: dict[str, Any] | None = None
                 needs_bb: dict[str, Any] | None = None
                 needs_cp: dict[str, Any] | None = None
-                if rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf):   # also after a tool update
+                try:
+                    must_build = rebuild or not dbf.is_file() or desktop.needs_rebuild(dbf)   # also after a tool update
+                except StoreError as exc:
+                    raise HTTPException(
+                        409, f"cannot open database for {project.name}: {exc} (reopen with Rebuild to recreate it)") from exc
+                if must_build:
                     try:
                         compile_logged(project, dbf, home)
                     except MissingSourcesError as exc:
@@ -3276,6 +3683,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                                 "needs_blackbox": {"modules": [], "missing_files": exc.missing}}
                     except desktop.CompileCancelled as exc:
                         raise HTTPException(409, f"{project.name}: {exc}") from exc
+                    except StoreError as exc:
+                        raise HTTPException(
+                            409, f"cannot open database for {project.name}: {exc}") from exc
                     except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
                         where = f" (log: {progress['log']})" if progress["log"] else ""
                         raise HTTPException(422, f"cannot compile {project.name}: {exc}{where}") from exc
@@ -3292,6 +3702,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                                     lines=["checking the design for changes since the last build ..."])
                     try:
                         chk = desktop.check_inputs(project, dbf)
+                    except StoreError as exc:
+                        raise HTTPException(
+                            409, f"cannot open database for {project.name}: {exc} (reopen with Rebuild to recreate it)") from exc
                     finally:
                         progress.update(running=False, finished=_t.time())
                     if not chk.up_to_date:
@@ -3302,6 +3715,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                         needs_cp = desktop.compat_candidates(dbf)
                 explicit, explicit_project, explicit_changes = dbf, project, home / "changes"
                 cache.clear()
+                prune_search()
                 wcache.clear()
             desktop.remember(project)
             desktop.activity(project.parent, f"opened {project}" + (" (compiled)" if compiled else "")

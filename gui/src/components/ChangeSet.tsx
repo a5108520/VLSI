@@ -140,7 +140,8 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {!queue.length && <div className="empty">Empty. Add operations on the left, or use “Change set…” in Properties.</div>}
           <ol className="cs-list" data-testid="cs-list">{queue.map((op, i) => (
             <li key={i} data-testid={`cs-op-${i}`}><span>{describe(op)}</span>
-              <button title="move up" disabled={i === 0} onClick={() => { const q = [...queue]; [q[i - 1], q[i]] = [q[i], q[i - 1]]; setQueue(q); P.reset(); }}>↑</button>
+              <button title="move up" data-testid={`cs-up-${i}`} disabled={i === 0} onClick={() => { const q = [...queue]; [q[i - 1], q[i]] = [q[i], q[i - 1]]; setQueue(q); P.reset(); }}>↑</button>
+              <button title="move down" data-testid={`cs-down-${i}`} disabled={i === queue.length - 1} onClick={() => { const q = [...queue]; [q[i], q[i + 1]] = [q[i + 1], q[i]]; setQueue(q); P.reset(); }}>↓</button>
               <button title="remove" data-testid={`cs-del-${i}`} onClick={() => { setQueue(queue.filter((_, j) => j !== i)); P.reset(); }}>×</button></li>))}</ol>
           <div className="dlg-actions" style={{ gap: 8 }}>
             <button data-testid="cs-clear" disabled={!queue.length} onClick={() => { setQueue([]); P.reset(); }}>Clear</button>
@@ -162,7 +163,7 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
 /* the History panel is re-mounted after every recompile (App epoch): the reports box the user opened stays open */
 let histReports: ReportTab | null = null;
 
-export function HistoryList({ onReverted }: { onReverted: () => void }) {
+export function HistoryList({ onReverted, readOnly }: { onReverted: () => void; readOnly?: boolean }) {
   const [h, setH] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -172,6 +173,7 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
   const load = () => api.history().then(setH).catch(() => setH([]));
   useEffect(() => { load(); }, []);
   const revert = (id: string) => {
+    if (readOnly) return;
     if (!window.confirm(`Revert change set ${id}? The files it wrote are restored and the design is recompiled.`)) return;
     setBusy(id); setErr(null);
     api.revert(id).then(() => api.recompile()).then(() => { load(); onReverted(); }).catch((e) => setErr(e.message)).finally(() => setBusy(null));
@@ -188,7 +190,7 @@ export function HistoryList({ onReverted }: { onReverted: () => void }) {
       {reports && <ChangeReports initial={reports} onClose={() => setReports(null)} />}
       {err && <div className="err">{err}</div>}
       {!h.length && <div className="empty">No change applied through the GUI yet.</div>}
-      <HistoryBody h={h} busy={busy} onRevert={revert} load={load} />
+      <HistoryBody h={h} busy={busy} onRevert={revert} load={load} readOnly={readOnly} />
     </div>
   );
 }
@@ -213,7 +215,7 @@ function splitPatch(patch: string): { file: string; added: boolean; lines: strin
   return out;
 }
 
-function HistoryBody({ h, busy, onRevert, load }: { h: any[]; busy: string | null; onRevert: (id: string) => void; load: () => void }) {
+function HistoryBody({ h, busy, onRevert, load, readOnly }: { h: any[]; busy: string | null; onRevert: (id: string) => void; load: () => void; readOnly?: boolean }) {
   const ecrSet = useEcrSettings();
   const [flt, setFlt] = useState("");
   const [show, setShow] = useState<"all" | "applied" | "reverted">("all");
@@ -239,13 +241,13 @@ function HistoryBody({ h, busy, onRevert, load }: { h: any[]; busy: string | nul
       {[...days.entries()].map(([day, xs]) => (
         <div key={day}>
           <div className="sc-group">{day} <span className="sc-count">{xs.length}</span></div>
-          {xs.map((x) => <HistoryRow key={x.plan_id + x.state} x={x} busy={busy} onRevert={onRevert} load={load} ecrSet={ecrSet} />)}
+          {xs.map((x) => <HistoryRow key={x.plan_id + x.state} x={x} busy={busy} onRevert={onRevert} load={load} ecrSet={ecrSet} readOnly={readOnly} />)}
         </div>))}
     </div>
   );
 }
 
-function HistoryRow({ x, busy, onRevert, load, ecrSet }: { x: any; busy: string | null; onRevert: (id: string) => void; load: () => void; ecrSet: any }) {
+function HistoryRow({ x, busy, onRevert, load, ecrSet, readOnly }: { x: any; busy: string | null; onRevert: (id: string) => void; load: () => void; ecrSet: any; readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const [parts, setParts] = useState<{ file: string; added: boolean; lines: string[] }[] | null>(null);
   const [perr, setPerr] = useState<string | null>(null);
@@ -263,7 +265,7 @@ function HistoryRow({ x, busy, onRevert, load, ecrSet }: { x: any; busy: string 
         <span className={`sc-badge ${applied ? "ok" : "rev"}`} title={applied ? "applied" : `reverted ${x.reverted_at}`}>{applied ? "A" : "R"}</span>
         <span className="sc-title">{(x.summary?.[0] as string) ?? x.operations?.join(", ")}{x.summary?.length > 1 && <span className="muted"> +{x.summary.length - 1}</span>}</span>
         <span className="sc-meta muted small">{x.files.length} file{x.files.length === 1 ? "" : "s"}</span>
-        {applied && <button className="small sc-act" data-testid={`revert-${x.plan_id}`} disabled={busy !== null} title="Restore the files this change wrote and recompile"
+        {applied && <button className="small sc-act" data-testid={`revert-${x.plan_id}`} disabled={busy !== null || !!readOnly} title={readOnly ? "read-only: viewing an older snapshot" : "Restore the files this change wrote and recompile"}
                             onClick={(e) => { e.stopPropagation(); onRevert(x.plan_id); }}>{busy === x.plan_id ? "Reverting..." : "Revert"}</button>}
       </div>
       <div className="sc-sub muted small">{applied ? `applied ${x.applied_at}` : `reverted ${x.reverted_at}`}{x.trace?.by && <> {"\u00b7"} {x.trace.by}</>}

@@ -1,11 +1,14 @@
-# Handoff (last updated 2026-12-26, release 2026.12.28)
+# Handoff (last updated 2026-12-27, release 2026.12.28 + local Wave 1 & Wave 2)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## State at the end of the last session
-- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Last code commit pushed: `f6569af`. The branch was in sync with origin at that point.
-- Only `.rica/` is untracked. Never commit it.
-- Release `2026.12.28` built from `8d73890` and verified in `dist/`:
+- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Last code commit pushed: `f6569af`.
+- **Unpushed local commits on `HDL_BOX`** (awaiting user call on `git push`, Priority 3 work, and release rebuild):
+  - `cb7fde7` — Wave 1: backend scale/correctness fixes and leaf GUI UX upgrades (38 files).
+  - Wave 2 (HEAD) — API/GUI integration for waivers, async equiv, diff, trace bits, UX fixes, rebuilt GUI bundle (`index-Dt1bdvTM.js` / `index-CTCYrzc_.css`), and E2E verification.
+- Only `.rica/` is untracked (never commit `.rica/` or `dist/`).
+- Release `2026.12.28` built from `8d73890` (pre-Wave 1/2) and verified in `dist/`:
   - `SoCBuilder-Setup-2026.12.28.exe`, 112.4 MB, sha256 `af643b9debc3857aca89fd0e4e3f052c34504d26f3141b087e9def8d679cd0d1`
     - Staged runtime verified: `socrtl 2026.12.28`, `pyslang 12.3.0`, `libgnat-16.dll`, `GHDL 6.1.0`, `yowasp_yosys OK`, only the 10 fresh GUI assets (`index-BDC_yRfl.js`, zero stale bundles).
   - `SoCBuilder-2026.12.28-linux-x86_64.tar`, 355 MB, sha256 `f886783f57b6d9f98d44faabda4ba767e345ac84b4aa79861e3009efe1278b4e` (runtime `35193a55389a`, code `922dd37f183f`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
@@ -64,6 +67,16 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - **Build & test fixes**: cleaned leftover `dist/release-run*` logs and stale repo `build/` directory (A8); `tools/build_windows.py` wipes `ROOT / "build"` before `pip wheel`; `test_linux_gui.py` uses `_working_bash()`; added mixed SV/VHDL `process_trees` + `/api/logic` test in `test_mixed_soc.py` (**11/11**).
 - **GUI & tests**: rebuilt GUI bundle (`index-BDC_yRfl.js` / `index-BL1z69Ay.css`), `tsc --noEmit` (0 errors), `vitest` (**40/40**), `test_readme.py` + `test_schemas.py` (**passed**). Playwright verified: `acceptance` (9/9), `connectivity` (1/1), `dialogs` (6/6), `filelist_vars` (2/2), `logic` (2/2), `logic_trace` (2/2), `logic_functional` (3/3), `pins` (6/6), `problems` (3/3), `schematic_edit` (7/7), `workflows` (10/11; pre-existing strict-mode selector on `workflows.spec.ts:341` `locator('[data-testid^=hist-]').first().locator('[data-testid^=revert-]')`).
 
+### Done on 2026-12-27 (Wave 1 + Wave 2 — committed locally on `HDL_BOX`, not pushed)
+- **Wave 1 (`cb7fde7`)**:
+  - Backend scale/correctness: read-only `SnapshotStore` mode (`read_only=True`, `ensure_writable()`), `logic_service` cache/index pruning & `region_table`, `QueryService` trace/path options (`stop_at_ff`, `ignore_clk_rst`, `src_bits`, `dst_bits`, `TraceNode.port_direction`), `waiver_service` CRUD/prune (`remove_waiver`, `update_waiver`, `prune_stale`, `file`/`file_index`), `SnapshotDiff` 5-tuple findings + `instance_parameters_changed`, `can_reapply` + change-set trace, cancellable `equiv_service.check`, `export_service` `path_style`/`new_variables`/`apply_variables`, and `CONN001`/`CONN005` SV blackbox `INOUT` guard.
+  - Leaf GUI UX upgrades across `HierarchyTree`, `ConnectivityPanel`, `SetsPanel`, `SourceView`, `Welcome`, `LogicView`, `TraceSchematic`, `EquivBox`, and `Schematic` (Alt-gated drag-to-move).
+  - Verified: `py_compile` (21/21), `tsc --noEmit` (0 errors), `vitest` (5 files, **40/40**), targeted `pytest` (32 files: **335 passed, 2 skipped, 0 failed**; re-run `test_blackbox.py` + `test_checks.py`: **30/30**).
+- **Wave 2 (local HEAD)**:
+  - Backend API & CLI (`app.py`, `main.py`, `export.py`, `README.md`, `test_wave2_api.py`): read-only `SnapshotStore` opens + HTTP 409 `StoreError` handler, `logic_service` cache pruning on snapshot clean/switch, waiver CRUD/prune/file-remove endpoints, `DELETE /api/bulk_selections/{name}`, `GET /api/trace` (`stop_at_ff`, `ignore_clk_rst`, `bits`) & `GET /api/path` (`src_bits`, `dst_bits`), expanded `GET /api/snapshots/diff` (`instance_parameters_changed`, `endpoints_changed`, `edges_added`/`removed`, `totals`/`truncated`, 5-tuple findings), `can_reapply` redo after pruned snapshot, async non-blocking equivalence (`POST /api/equiv/start`, `GET /api/equiv/progress`, `POST /api/equiv/cancel`), `path_style`/variables forwarding on export + `VariableForm.text` fix, and CLI `StoreError` handling + `app --db`.
+  - GUI integration & rebuilt bundle (`App.tsx`, `api.ts`, `types.ts`, `Workbench.tsx`, `Properties.tsx`, `BottomPanel.tsx`, `TraceSchematic.tsx`, `SearchDialog.tsx`, `ExportWorkspace.tsx`, `ChangeSet.tsx`, `theme.css`, `restructure.spec.ts`, `socrtl/apps/api/static` -> `index-Dt1bdvTM.js` / `index-CTCYrzc_.css`): wired all Wave 1 props, scope back/forward history, multi-step redo, trace highlight clear (`Esc`/button/close), dirty RTL tab badges, draggable split-editor divider, debounced `CommandPalette` quick-open search, `InstanceConnectivityView` bit ranges & clk/rst/DFT filters, `ProblemsView` waiver CRUD/prune/`until`/target file, `SnapshotDiffView` filter/CSV/clickable rows, inline `Trace` controls (`Dir`/`Mode`/`Depth`/`Bits`/`stop at FF`/`ignore clk/rst`/CSV), `ExportWorkspace` `FILES` path style + `Write filelist`, and `TraceSchematic` `fitView` for normal traces (`<=80` nodes) + compact `.trace-controls` layout so instance headers remain clickable.
+  - Verified: `py_compile` (passed), targeted `pytest` (**165 passed, 0 failed** across 7 files including 10 new tests in `test_wave2_api.py`, plus `test_export.py`), `tsc --noEmit` (0 errors), `vitest` (5 files, **40/40 passed**), Playwright E2E across 12 specs (**47/47 passed, 0 failed**: `acceptance` 9/9, `connectivity` 1/1, `dialogs` 6/6, `filelist_vars` 2/2, `logic` 2/2, `logic_functional` 3/3, `logic_trace` 2/2, `pins` 6/6, `problems` 3/3, `restructure` 5/5, `schematic_edit` 7/7, `trace_expand` 1/1).
+
 ### Test status
 - Last full unit run (before the 2026-12-23 and 2026-12-26 fixes): 1163 passed, 5 failed, 2 skipped.
   - 2 in `test_schemas` and 1 in `test_readme` were fixed and re-run (116 passed).
@@ -103,6 +116,6 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 5. Add to Change set is only offered where plans go through `usePlan`.
 
 ## Suggested order for the next session
-1. Review and commit the 2026-12-26 changes, decide A1 (version `2026.12.27` shipped or bump), rebuild Windows Setup / Linux tar if needed, and smoke-test them (A1, A2).
-2. Run the full unit suite and remaining Playwright specs in the background (A3, A4).
+1. User decision on pushing Wave 1 (`cb7fde7`) + Wave 2 to `origin/HDL_BOX`, Priority 3 items, and rebuilding Windows Setup / Linux tar with the new GUI bundle (`index-Dt1bdvTM.js`) + smoke-testing them (A1, A2).
+2. Run the full unit suite and remaining Playwright specs in the background (A3, A4; `restructure` and `trace_expand` are now verified).
 3. Then VHDL process structure and incremental layout (B).

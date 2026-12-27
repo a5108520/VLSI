@@ -19,7 +19,7 @@ from typing import Annotated
 import typer
 
 import socrtl
-from socrtl.model.persistence import SnapshotStore
+from socrtl.model.persistence import SnapshotStore, StoreError
 from socrtl.model.schema import DesignModel, Severity
 from socrtl.apps.cli.edit import apply_cmd, diff_cmd, edit_app, replay_cmd, revert_cmd
 from socrtl.apps.cli.ip import ip_app
@@ -89,12 +89,15 @@ def query_db(db: Path | None) -> Path:
 
 
 def open_query(db: Path | None, snapshot: str | None) -> tuple[QueryService, SnapshotStore]:
-    store = SnapshotStore(query_db(db))
+    try:
+        store = SnapshotStore(query_db(db), read_only=True)
+    except StoreError as exc:
+        raise fail(str(exc)) from None
     try:
         return QueryService.from_store(store, snapshot), store
-    except QueryError as exc:
+    except (QueryError, StoreError) as exc:
         store.close()
-        raise fail(str(exc)) from exc
+        raise fail(str(exc)) from None
 
 
 def parse_bits(text: str | None) -> tuple[int, int] | None:
@@ -191,6 +194,10 @@ def compile(
         if clog:
             clog.finish(error=str(exc))
         raise fail(str(exc), 3) from exc
+    except StoreError as exc:
+        if clog:
+            clog.finish(error=str(exc))
+        raise fail(str(exc), 2) from exc
     except CompilationError as exc:
         if clog:
             clog.finish(error=str(exc))
@@ -267,6 +274,7 @@ def app_cmd(
                                                     "File > Open Project lists the built-in demo and the recent ones).")] = None,
     project_opt: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (the same as PROJECT; "
                                                      "Verdi style: socbuilder -gui -project P.yaml).")] = None,
+    db: DbOpt = None,
     catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable).")] = None,
     rebuild: Annotated[bool, typer.Option("--rebuild", help="Compile again before opening.")] = False,
     no_window: Annotated[bool, typer.Option("--no-window", help="Only serve; print the URL.")] = False,
@@ -290,10 +298,12 @@ def app_cmd(
         raise fail("no project: --no-window needs PATH/TO/project.yaml (without --no-window the window starts with no project)")
     if p is not None and not p.is_file():
         raise fail(f"project file not found: {p}")
+    if db is not None:
+        os.environ["SOCBUILDER_DB"] = str(db.resolve())
     try:
         code = run_app(p, catalog, rebuild=rebuild, window=not no_window, say=typer.echo, port=port,
                        exit_on_stdin_close=exit_on_stdin_close)
-    except (ProjectError, CompilationError, UnsupportedProjectError) as exc:
+    except (ProjectError, CompilationError, UnsupportedProjectError, StoreError) as exc:
         raise fail(str(exc)) from None
     raise typer.Exit(code)
 
@@ -327,9 +337,12 @@ def snapshots(ctx: typer.Context, db: DbOpt = None,
         return
     from socrtl.services import snapshot_service as SS
 
-    with SnapshotStore(query_db(db)) as s:
-        rows = SS.listing(s, sizes=sizes)
-        use, st = s.file_usage(), SS.settings(s)
+    try:
+        with SnapshotStore(query_db(db), read_only=True) as s:
+            rows = SS.listing(s, sizes=sizes)
+            use, st = s.file_usage(), SS.settings(s)
+    except StoreError as exc:
+        raise fail(str(exc)) from None
     for r in rows:
         typer.echo(f"{r['snapshot_id']}  {r['created_at'][:19]}  {r['kind']:<10} {r['status']:6} "
                    + (f"{SS.mb(r['bytes']):>10}  " if sizes else "") + f"{r['project_name']}  top={r['top']}"
@@ -356,11 +369,14 @@ def snapshots_clean(
 
     kw = {"keep_last": keep_last, "older_than_days": older_than, "include_checkpoints": include_checkpoints, "keep_auto": keep_auto,
           "ids": list(ids) if ids else None}
-    with SnapshotStore(query_db(db)) as s:
-        try:
-            p = SS.clean(s, compact=not no_compact, **kw) if yes else SS.plan_clean(s, **kw)
-        except SS.SnapshotPolicyError as exc:
-            raise fail(str(exc)) from exc
+    try:
+        with SnapshotStore(query_db(db), read_only=not yes) as s:
+            try:
+                p = SS.clean(s, compact=not no_compact, **kw) if yes else SS.plan_clean(s, **kw)
+            except SS.SnapshotPolicyError as exc:
+                raise fail(str(exc)) from exc
+    except StoreError as exc:
+        raise fail(str(exc)) from None
     for r in p.remove:
         typer.echo(f"  {'removed' if yes else 'would remove'}  {r['snapshot_id']}  {r['created_at'][:19]}  {r['kind']:<10} {SS.mb(r['bytes'])}")
     if not yes:
@@ -375,12 +391,15 @@ def snapshots_auto(state: Annotated[str | None, typer.Argument(help="on | off (o
     """Auto snapshot: keep a snapshot of every applied change (off: only Build & Check / compile make one to keep)."""
     from socrtl.services import snapshot_service as SS
 
-    with SnapshotStore(query_db(db)) as s:
-        if state is not None:
-            if state not in ("on", "off"):
-                raise fail("state must be on or off")
-            SS.set_auto(s, state == "on")
-        typer.echo(f"auto snapshot {'on' if SS.settings(s)['auto'] else 'off'}")
+    try:
+        with SnapshotStore(query_db(db), read_only=(state is None)) as s:
+            if state is not None:
+                if state not in ("on", "off"):
+                    raise fail("state must be on or off")
+                SS.set_auto(s, state == "on")
+            typer.echo(f"auto snapshot {'on' if SS.settings(s)['auto'] else 'off'}")
+    except StoreError as exc:
+        raise fail(str(exc)) from None
 
 
 # ------------------------------------------------------------------- query
@@ -866,14 +885,14 @@ def review_cmd(
         try:
             eq = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", since=since or "baseline",
                           say=lambda m: typer.echo(m, err=True))
-        except EQ.EquivError as exc:
+        except (EQ.EquivError, StoreError) as exc:
             typer.echo(f"error: equivalence check: {exc}", err=True)
             raise typer.Exit(2) from exc
     try:
         r = RV.report(proj.root_dir, dbp, changes or dbp.resolve().parent / "changes",
                       out or RV.default_out(proj.root_dir, proj.reports_dir), since=since, title=title,
                       structure=not no_structure, equiv=eq, ref=ref, trace=_trace_settings(proj))
-    except RV.ReviewError as exc:
+    except (RV.ReviewError, StoreError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from exc
     if as_json:
@@ -930,7 +949,7 @@ def ecr_cmd(
         try:
             r = RV.report(proj.root_dir, dbp, changes or dbp.resolve().parent / "changes",
                           RV.default_out(proj.root_dir, proj.reports_dir), ref=ref, trace=TR.settings(proj))
-        except RV.ReviewError as exc:
+        except (RV.ReviewError, StoreError) as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from exc
         files = {"html": r["html"], "csv": f"{r['folder']}/change-log.csv", "yaml": f"{r['folder']}/report.yaml"}
@@ -982,9 +1001,12 @@ def _review_project(dbp: Path, project: Path | None):
     """--project, else ./project.yaml, else the latest snapshot's project folder (review, equiv)."""
     pf = project or (Path("project.yaml") if Path("project.yaml").is_file() else None)
     if pf is None:
-        with SnapshotStore(dbp) as store:
-            sid = store.latest_snapshot_id()
-            pf = Path(store.load(sid).project.root_dir) / "project.yaml" if sid else None
+        try:
+            with SnapshotStore(dbp, read_only=True) as store:
+                sid = store.latest_snapshot_id()
+                pf = Path(store.load_head(sid).project.root_dir) / "project.yaml" if sid else None
+        except StoreError as exc:
+            raise fail(str(exc)) from None
     if pf is None or not Path(pf).is_file():
         typer.echo("error: cannot find project.yaml: pass --project, or run from the project folder", err=True)
         raise typer.Exit(2)
@@ -1027,7 +1049,7 @@ def equiv_cmd(
     try:
         r = EQ.check(proj, dbp, changes or dbp.resolve().parent / "changes", scope=scope, since=since,
                      out_root=out, depth=depth, jobs=jobs, say=(lambda m: None) if as_json else typer.echo)
-    except EQ.EquivError as exc:
+    except (EQ.EquivError, StoreError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from exc
     if as_json:
@@ -1111,7 +1133,11 @@ def verdi_argv(argv: list[str]) -> list[str]:
 def main() -> None:
     """The ``socbuilder`` command (also ``python -m socrtl.apps.cli.main``): Verdi-style single-dash options accepted."""
     sys.argv[1:] = verdi_argv(sys.argv[1:])
-    app()
+    try:
+        app()
+    except StoreError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise SystemExit(2) from None
 
 
 if __name__ == "__main__":

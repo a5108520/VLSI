@@ -39,11 +39,16 @@ async function settled(page: Page, id: string) {
 
 async function dragTo(page: Page, from: string, to: string) {
   const a = await settled(page, from), b = await settled(page, to);
-  await page.mouse.move(a.x + a.width / 2, a.y + 12);
-  await page.mouse.down();
-  await page.mouse.move(a.x + a.width / 2 + 20, a.y + 30, { steps: 5 });
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
-  await page.mouse.up();
+  await page.keyboard.down("Alt");
+  try {
+    await page.mouse.move(a.x + a.width / 2, a.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(a.x + a.width / 2 + 20, a.y + 30, { steps: 5 });
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+    await page.mouse.up();
+  } finally {
+    await page.keyboard.up("Alt");
+  }
 }
 
 async function applyPlan(page: Page) {

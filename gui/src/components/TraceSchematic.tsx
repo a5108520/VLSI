@@ -147,7 +147,7 @@ export function TraceSchematic({ trace, onSelectEndpoint, onOpenInstance, onOpen
       <Ctx.Provider value={ctx}>
       <ReactFlowProvider>
         <ReactFlow nodes={laid.nodes} edges={laid.edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.08, maxZoom: 1.2 }}
-                   onInit={(rf) => { const r = laid.rootAt; if (r) setTimeout(() => rf.setCenter(r.x + 220, r.y + 60, { zoom: 0.95 }), 60); }}
+                   onInit={(rf) => { const r = laid.rootAt; if (r && laid.nodes.length > 80) setTimeout(() => rf.setCenter(r.x + 220, r.y, { zoom: 0.9 }), 60); }}
                    minZoom={0.05} maxZoom={2.5} nodesDraggable={false} nodesConnectable={false} proOptions={{ hideAttribution: true }}
                    onNodeClick={(_, n) => { if (n.type === "tpin") onSelectEndpoint(n.data.path); }}
                    onNodeContextMenu={(e, n) => {

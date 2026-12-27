@@ -408,7 +408,7 @@ def emit_build_files(model: DesignModel, graph: BuildGraph, fplan: FilelistPlan,
             from socrtl.services.project_service.pathmap import variable_forms
             forms = variable_forms(norm_path(abs_candidate), var_paths)
             if forms:
-                return forms[0]
+                return forms[0].text
         if pstyle == PathStyle.ABSOLUTE and abs_candidate is not None:
             return abs_candidate.as_posix()
         return path_str

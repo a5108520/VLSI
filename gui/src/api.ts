@@ -158,6 +158,18 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+async function del<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const r = await fetch(`api/${path}${q.toString() ? "?" + q : ""}`, { method: "DELETE" });
+  if (!r.ok) {
+    let detail = r.statusText;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* not json */ }
+    throw new ApiError(r.status, typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return r.json() as Promise<T>;
+}
+
 /** New IP wizard: files (none = an empty template), top module, identity, the edited ip.yaml, the catalog folder */
 export interface IpNewBody { rtl_text?: string | null; files: string[]; module: string; name: string; version: string; vendor: string | null;
   description: string; manifest_text: string | null; catalog: string | null }
@@ -184,8 +196,26 @@ export const api = {
   logic: (instance: string, opts: { maxOps?: number; only?: string[]; skip?: string[] } = {}) =>
     get<LogicResp>("logic", { instance, max_ops: opts.maxOps, only: opts.only?.join(","), skip: opts.skip?.join(",") }),
   endpoint: (path: string) => get<EndpointInfo>("endpoint", { path }),
-  trace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean, depth = 10, max_nodes = 500) =>
-    get<TraceResult>("trace", { endpoint, direction, collapse, resolved, depth, max_nodes }),
+  trace: (
+    endpoint: string,
+    direction: string,
+    collapse: boolean,
+    resolved: boolean,
+    depth = 10,
+    max_nodes = 500,
+    opts?: { bits?: string; stop_at_ff?: boolean; ignore_clk_rst?: boolean },
+  ) =>
+    get<TraceResult>("trace", {
+      endpoint,
+      direction,
+      collapse,
+      resolved,
+      depth,
+      max_nodes,
+      bits: opts?.bits || undefined,
+      stop_at_ff: opts?.stop_at_ff ? true : undefined,
+      ignore_clk_rst: opts?.ignore_clk_rst ? true : undefined,
+    }),
   source: (object: string) => get<SourceRef>("source", { object }),
   file: (rel_path: string) => get<FileText>("file", { rel_path }),
   files: () => get<{ rel_path: string; language: string; origin: string; writable: boolean; size_bytes: number }[]>("files"),
@@ -202,7 +232,12 @@ export const api = {
   appNewEmpty: (b: { folder: string; top?: string; name?: string }) => post<AppOpened & { created: string }>("app/new-empty", b),
   waivers: () => get<WaiversInfo>("waivers"),
   addWaiver: (w: Waiver) => post<WaiversInfo>("waivers", w),
+  deleteWaiver: (index: number) => del<WaiversInfo>(`waivers/${index}`),
+  updateWaiver: (index: number, patch: { reason?: string; where?: string; until?: string; by?: string }) =>
+    put<WaiversInfo>(`waivers/${index}`, patch),
+  pruneWaivers: () => post<WaiversInfo>("waivers/prune", {}),
   addWaiverFile: (path: string) => post<WaiversInfo>("waivers/files", { path }),
+  deleteWaiverFile: (path: string) => del<WaiversInfo>("waivers/files", { path }),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
   ipList: (search?: string) => get<{ ips: IpSummary[]; problems: { path: string; message: string }[] }>("ip", { search }),
   ipGet: (name: string, version?: string) => get<IpDetail>(`ip/${encodeURIComponent(name)}`, { version }),
@@ -253,6 +288,7 @@ export const api = {
   },
   impact: (paths: string[]) => post<any>("search/impact", { paths }),
   saveBulk: (name: string, paths: string[], query: string) => post<{ name: string; count: number }>("bulk_selections", { name, paths, query }),
+  deleteBulkSelection: (name: string) => del<{ deleted?: string; ok?: boolean }>(`bulk_selections/${encodeURIComponent(name)}`),
   editorLint: (rel_path: string, text: string, compile: boolean) => post<{ hints: import("./editorIntel").LintItem[]; diagnostics: import("./editorIntel").LintItem[];
     compiled: boolean; other_files?: number; reason?: string; status?: string }>("editor/lint", { rel_path, text, compile }),
   completions: (rel_path: string) => get<import("./editorIntel").Completions>("completions", { rel_path }),
@@ -269,6 +305,9 @@ export const api = {
     runProjectRecipes: (dry_run: boolean) => post<{ ok: boolean; results: any[] }>("project-recipes/run", { dry_run }),
   reviewCreate: (b: { since?: string; title?: string; structure?: boolean; equiv?: boolean; ref?: string; run?: string }) => post<ReviewResult>("review", b),
   equivCheck: (b: { scope?: string; since?: string; depth?: number; run?: string }) => post<EquivResult>("equiv", b),
+  equivStart: (b: { scope?: string; since?: string; depth?: number; run?: string }) => post<{ job_id: string }>("equiv/start", b),
+  equivProgress: () => get<{ running: boolean; done: boolean; progress?: any; result?: EquivResult | null; error?: string | null }>("equiv/progress"),
+  equivCancel: () => post<{ cancelled: boolean }>("equiv/cancel", {}),
   reviewReports: () => get<{ folder: string; reports: ReviewRow[] }>("review/reports"),
   recipes: () => get<{ dir: string; root: string; recipes: import("./components/Recipes").RecipeRow[]; io_dir: string;
     io: import("./components/Recipes").IoRecipeRow[] }>("recipes"),
