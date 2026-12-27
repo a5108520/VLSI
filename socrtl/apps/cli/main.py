@@ -49,6 +49,8 @@ from socrtl.apps.cli.io import io_app  # noqa: E402
 app.add_typer(io_app, name="io")
 from socrtl.apps.cli.export import build_graph_cmd, export_app, filelist_cmd  # noqa: E402
 app.add_typer(export_app, name="export")
+from socrtl.apps.cli.spec import spec_app  # noqa: E402
+app.add_typer(spec_app, name="spec")
 app.command("filelist")(filelist_cmd)
 app.command("build-graph")(build_graph_cmd)
 app.command("apply")(apply_cmd)

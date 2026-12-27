@@ -1,0 +1,196 @@
+"""Spec Studio, step 1: the section template and the creation of ``spec/<ip>/``. See docs/SPEC_STUDIO_DESIGN.md."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from socrtl.model.schema import DesignModel
+
+TEMPLATE_FILE = "spec_template.yaml"
+TYPES = ("text", "generated", "table")
+
+DEFAULT_TEMPLATE = """\
+version: 1
+levels:
+  ip:
+    - {id: overview,  type: text,      title: Overview, required: true, guide: "Purpose, place in the SoC, main use cases."}
+    - {id: features,  type: table,     title: Features and requirements, columns: [ID, Feature, Requirement ref, Block]}
+    - {id: diagram,   type: generated, source: schematic, title: Block diagram}
+    - {id: ifs,       type: generated, source: interfaces, title: Interfaces and I/O}
+    - {id: clocks,    type: generated, source: clocks_resets, title: Clocks and resets}
+    - {id: params,    type: generated, source: parameters, title: Parameters}
+    - {id: function,  type: text,      title: Functional description, required: true, guide: "Each function: inputs, processing, outputs, corner cases."}
+    - {id: operation, type: text,      title: Operation, required: true, guide: "Modes, reset and initialization, programming sequence, normal flow, stop and abort. Add timing diagrams."}
+    - id: blocks
+      type: text
+      title: Detailed design
+      required: true
+      per_block: [Function, Operation, State machine (states and transitions), Datapath and buffers, Control and handshake, Timing and latency, Corner cases and errors]
+    - {id: registers, type: table,     title: Registers, columns: [Offset, Name, Bits, Access, Reset, Description]}
+    - {id: errors,    type: table,     title: Interrupts and errors, columns: [Source, Condition, Hardware action, Software recovery]}
+    - {id: perf,      type: text,      title: Performance and timing, guide: "Throughput, latency, clock target, critical paths, clock domain crossings."}
+    - {id: powerdft,  type: text,      title: Low power and DFT, guide: "Clock gating, power domains, scan and test considerations."}
+    - {id: verif,     type: table,     title: Verification points, columns: [ID, Feature ID, Scenario, Expected result]}
+    - {id: limits,    type: text,      title: Limitations and open issues}
+"""
+
+
+class SpecError(Exception):
+    pass
+
+
+def load_template(root: Path, level: str = "ip") -> tuple[int, list[dict[str, Any]]]:
+    """(version, sections) of ``spec/spec_template.yaml``, or of the built-in default when there is none."""
+    path = root / "spec" / TEMPLATE_FILE
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_TEMPLATE)
+    except (OSError, yaml.YAMLError) as exc:
+        raise SpecError(f"{path}: {exc}") from exc
+    sections = ((data or {}).get("levels") or {}).get(level) if isinstance(data, dict) else None
+    if not isinstance(sections, list) or not sections:
+        raise SpecError(f"{path}: no sections for level '{level}'")
+    seen: set[str] = set()
+    for s in sections:
+        sid = str(s.get("id", "")) if isinstance(s, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or sid in seen:
+            raise SpecError(f"{path}: every section needs a unique id (letters, digits, _ -): {s}")
+        if s.get("type") not in TYPES:
+            raise SpecError(f"{path}: section '{sid}': type must be one of {', '.join(TYPES)}")
+        seen.add(sid)
+    return int(data.get("version", 1)), sections
+
+
+def _value(x: Any) -> str:
+    return str(getattr(x, "value", x) or "")
+
+
+def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """(module name, direct sub-blocks, ports) of the instance at ``path``."""
+    inst = next((i for i in model.instances if i.path == path), None)
+    if inst is None:
+        raise SpecError(f"no instance '{path}' in the snapshot")
+    below = sorted((i for i in model.instances if i.path.startswith(path + ".")), key=lambda i: i.path)
+    paths = {i.path for i in below}
+
+    def direct(p: str) -> bool:   # no other instance in between (generate scopes are not instances)
+        parts = p.split(".")
+        return not any(".".join(parts[:n]) in paths for n in range(path.count(".") + 2, len(parts)))
+
+    blocks = [{"name": i.path[len(path) + 1:], "module": i.definition_name, "state": "real", "rtl": i.path,
+               "review": "ok"} for i in below if direct(i.path)]
+    pdef = {p.id: p for p in model.ports}
+    ends = [e for e in model.endpoints if e.instance_id == inst.id and _value(e.kind).lower() == "port"]
+    ends.sort(key=lambda e: (getattr(pdef.get(e.port_id or ""), "index", 1 << 30), e.name))
+    ports = [{"name": e.name, "state": "real", "direction": _value(e.direction).lower(), "width": str(e.width or 1),
+              "description": ""} for e in ends]
+    return inst.definition_name, blocks, ports
+
+
+def new_spec(model: DesignModel, root: Path, ip: str, instance: str | None = None) -> Path:
+    """Create ``spec/<ip>/`` (spec.yaml + one file per written or table section). An existing spec is refused."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", ip):
+        raise SpecError(f"'{ip}': a spec name has letters, digits, _ and - only")
+    folder = root / "spec" / ip
+    if folder.exists():
+        raise SpecError(f"{folder} already exists: nothing written")
+    version, sections = load_template(root)
+    module, blocks, ports = _facts(model, instance or model.project.top)
+    data = {"module": module, "instance": instance or model.project.top, "level": "ip", "template_version": version,
+            "status": "draft", "blocks": blocks, "ports": ports, "history": []}
+    (folder / "sections").mkdir(parents=True)
+    (folder / "spec.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    for s in sections:
+        if s["type"] == "generated":
+            continue
+        text = f"# {s.get('title') or s['id']}\n\n"
+        if s.get("guide"):
+            text += f"<!-- {s['guide']} -->\n\n"
+        if s.get("per_block"):   # one detail skeleton per direct sub-block; a leaf module describes itself
+            for name, mod in [(b["name"], b["module"]) for b in blocks] or [(module, module)]:
+                text += f"## {name} ({mod})\n\n" + "".join(f"### {h}\n\nTODO\n\n" for h in s["per_block"])
+        cols = s.get("columns") or []
+        if s["type"] == "table" and cols:
+            text += "| " + " | ".join(map(str, cols)) + " |\n" + "|---" * len(cols) + "|\n"
+        (folder / "sections" / f"{s['id']}.md").write_text(text, encoding="utf-8")
+    return folder
+
+
+def _load(root: Path, ip: str) -> tuple[Path, dict[str, Any]]:
+    folder = root / "spec" / ip
+    try:
+        data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8-sig"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SpecError(f"{folder / 'spec.yaml'} is empty or not a mapping")
+    return folder, data
+
+
+def _compare(model: DesignModel, data: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any] | None]]:
+    """(kind, name, message, fact from RTL) for every difference between spec.yaml and the snapshot."""
+    _module, blocks, ports = _facts(model, data.get("instance") or model.project.top)
+    diffs: list[tuple[str, str, str, dict[str, Any] | None]] = []
+    for kind, key, fields, facts in (("port", "ports", ("direction", "width"), ports),
+                                     ("block", "blocks", ("module",), blocks)):
+        have = {x["name"]: x for x in data.get(key) or []}
+        for f in facts:
+            old = have.pop(f["name"], None)
+            if old is None:
+                diffs.append((kind, f["name"], "in the RTL, not in the spec", f))
+                continue
+            what = [f"{n}: {old.get(n)} in spec, {f[n]} in RTL" for n in fields if str(old.get(n)) != str(f[n])]
+            if old.get("state") == "planned":
+                what.insert(0, "planned, now in the RTL")
+            if what:
+                diffs.append((kind, f["name"], "; ".join(what), f))
+        for name, old in have.items():
+            if old.get("state") != "planned":
+                diffs.append((kind, name, "in the spec, not in the RTL", None))
+    return diffs
+
+
+def check_spec(model: DesignModel, root: Path, ip: str) -> list[str]:
+    """Problems of spec/<ip>/: differences from the RTL, blocks to review, required sections not written."""
+    folder, data = _load(root, ip)
+    out = [f"{kind} {name}: {msg}" for kind, name, msg, _f in _compare(model, data)]
+    out += [f"block {b['name']}: needs review" for b in data.get("blocks") or [] if b.get("review") == "needs_review"]
+    for s in load_template(root)[1]:
+        if not s.get("required") or s["type"] == "generated":
+            continue
+        path = folder / "sections" / f"{s['id']}.md"
+        text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+        body = [x for x in text.splitlines() if x.strip() and not x.startswith("#")]
+        todo = sum(1 for x in body if x.strip() == "TODO")
+        if todo:
+            out.append(f"section {s['id']}: {todo} TODO left")
+        elif not body:
+            out.append(f"section {s['id']}: not written")
+    return out
+
+
+def refresh_spec(model: DesignModel, root: Path, ip: str) -> list[str]:
+    """Bring the facts of spec.yaml up to date. Descriptions and section files are kept; nothing is deleted."""
+    folder, data = _load(root, ip)
+    done = []
+    for kind, name, msg, fact in _compare(model, data):
+        done.append(f"{kind} {name}: {msg}")
+        items = data.get(kind + "s") or []
+        data[kind + "s"] = items
+        old = next((x for x in items if x["name"] == name), None)
+        if fact is None:
+            old["missing"] = True
+        elif old is None:
+            items.append({**fact, "review": "needs_review"} if kind == "block" else fact)
+        else:
+            old.update({k: v for k, v in fact.items() if k not in ("description", "review")})
+            old.pop("missing", None)
+            if kind == "block":
+                old["review"] = "needs_review"
+    if done:
+        (folder / "spec.yaml").write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return done

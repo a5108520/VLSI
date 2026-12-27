@@ -28,7 +28,16 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - Design for no-RTL use from step 1: blocks and ports are `planned` or `real`; `generated` sections can be filled by hand; create and export without a compiled design.
 - Order: (1) spec for existing designs, (2) draft without RTL, (3) module shells and spec-vs-RTL comparison, (4) planned blocks in a diagram editor. Later: human-style auto diagrams, SoC page, logic / gate views, AI-drafted text (needs an approved model).
 - Concept pictures, drawn by hand: `spec_studio_mockup.html` (four levels), `spec_studio_example.html` (IP-level spec).
-- **Next step:** write the step 1 design document (folder layout, template format, commands, GUI changes, tests) for review with designers. No code yet.
+- Step 1 design: `docs/SPEC_STUDIO_DESIGN.md` (draft, not yet reviewed with designers). No code yet.
+- Defaults accepted for step 1: HTML only; registers as a hand-filled table; edit Markdown files first, GUI panel after.
+- Still open: are the sections right for designers / RTL / DV, and which IP is the pilot.
+- Done: dossier sections are now providers (`SECTION_PROVIDERS`, `DOSSIER_SECTIONS` in `dossier.py`). Dossier HTML for `soc_v1` (CLI, no schematic) is identical before and after apart from timestamps; `test_dossier.py` 7 passed. The full suite and the GUI export with a schematic were not run.
+- Done: template loader and `socbuilder spec new` (`socrtl/services/spec_service.py`, `socrtl/apps/cli/spec.py`, README row). The spec is an implementation spec: function, operation, per-sub-block detailed design, registers, errors, verification points. `test_readme.py` and `test_dossier.py`: 135 passed. 
+- Done: `socbuilder spec export` (`socrtl/services/spec_export.py`, `spec` added to output `KINDS`, README row) and `socrtl/tests/unit/test_spec.py`. `test_spec.py` + `test_output_runs.py` 5 passed; `test_readme.py` / `test_dossier.py` passed in the run before the test fix. Full suite not run.
+- Not yet in `spec export`: block diagram, ECR history filled automatically, the Spec / Dossier mode choice.
+- Done: `spec check` / `spec refresh`. `test_spec.py`, `test_readme.py`, `test_dossier.py`, `test_output_runs.py`: 144 passed. Full suite not run.
+- Warning: `README.md` was found truncated (645 lines lost) after an editor-tool edit; restored from git plus the four `spec` rows. After editing a large file, check `git diff --numstat`.
+- **Next step:** block diagram in `spec export`.
 
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.

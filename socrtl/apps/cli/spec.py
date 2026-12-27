@@ -1,0 +1,90 @@
+"""`socbuilder spec`: design specifications kept in ``spec/<ip>/`` next to project.yaml."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail
+from socrtl.services.spec_export import export_spec
+from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
+
+spec_app = typer.Typer(help="Design specifications (spec/<ip>/ next to project.yaml).", no_args_is_help=True)
+
+
+@spec_app.command("new")
+def new(
+    ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],
+    instance: Annotated[str | None, typer.Option("--instance", help="Instance to describe (default: the top).")] = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+) -> None:
+    """Create spec/<IP>/ from the section template and the compiled design. An existing spec is never overwritten."""
+    model, _graph = _ctx(db, snapshot, project)
+    root = Path(project).resolve().parent if project else Path.cwd()
+    if not (root / "project.yaml").is_file() and not project:
+        raise _fail("no project.yaml here: run in the project folder or pass --project")
+    try:
+        folder = new_spec(model, root, ip, instance)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"created {folder}")
+
+
+@spec_app.command("export")
+def export(
+    ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Write here instead of out/out_<IP>_<date>/spec/.")] = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+) -> None:
+    """Write the specification as one self-contained HTML page. An existing file is never overwritten."""
+    model, _graph = _ctx(db, snapshot, project)
+    root = Path(project).resolve().parent if project else Path.cwd()
+    try:
+        path = export_spec(model, root, ip, out)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"wrote {path}")
+
+
+@spec_app.command("check")
+def check(
+    ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+) -> None:
+    """Differences from the RTL, blocks to review and required sections not written (exit 1 if any)."""
+    model, _graph = _ctx(db, snapshot, project)
+    try:
+        problems = check_spec(model, Path(project).resolve().parent if project else Path.cwd(), ip)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    for p in problems:
+        typer.echo(p)
+    typer.echo(f"{len(problems)} problem(s)")
+    if problems:
+        raise typer.Exit(1)
+
+
+@spec_app.command("refresh")
+def refresh(
+    ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+) -> None:
+    """Update ports and blocks in spec.yaml from the RTL; descriptions and section files are kept."""
+    model, _graph = _ctx(db, snapshot, project)
+    try:
+        done = refresh_spec(model, Path(project).resolve().parent if project else Path.cwd(), ip)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    for d in done:
+        typer.echo(d)
+    typer.echo(f"{len(done)} change(s) from the RTL")

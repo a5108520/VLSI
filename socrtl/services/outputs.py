@@ -4,7 +4,7 @@
         index.html                         every run, newest first
         out_<what>_<YYYY-MM-DD_HHMM>/      one run = one designer session / handoff
             README.txt  run.yaml           what is in it; snapshot, tool, every output written
-            export/ filelist/ dossier/ changes/ equiv/ checks/ io/
+            export/ filelist/ dossier/ changes/ equiv/ checks/ io/ spec/
 
 Nothing is overwritten: an existing run name gets _2, _3, ... State (db/, changes/, recipes/) is not an output.
 """
@@ -22,7 +22,7 @@ import yaml
 
 import socrtl
 
-KINDS = ("export", "filelist", "dossier", "changes", "equiv", "checks", "io", "rtl")
+KINDS = ("export", "filelist", "dossier", "changes", "equiv", "checks", "io", "rtl", "spec")
 PREFIX = "out_"
 
 
@@ -132,7 +132,7 @@ def _save(run: Path, d: dict[str, Any]) -> None:
              f"Project:  {d.get('project', '')}",
              f"Snapshot: {d.get('snapshot') or '-'}    Scope: {d.get('scope') or 'whole design'}", "",
              "Folders: export/ (copied RTL, generated top, export.yaml), filelist/ (.f), dossier/ (open dossier.html),",
-             "         changes/ (open report.html), equiv/, checks/, io/ - only those that were used.",
+             "         changes/ (open report.html), equiv/, checks/, io/, spec/ - only those that were used.",
              "run.yaml lists every output written into this run.", "", "Outputs:"]
     lines += [f"  {o.get('kind', ''):<9} {o.get('path', '')}" + (f"  - {o['what']}" if o.get("what") else "")
               for o in d.get("outputs", [])] or ["  (none yet)"]

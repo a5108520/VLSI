@@ -679,6 +679,66 @@ def _donut(parts: list[tuple[str, int, str]], center: str, sub: str) -> str:
             f'<div class="lgs">{leg}</div></div>')
 
 
+# ---- section providers: each returns (body, subtitle, open) from the render context. A template picks them by name.
+def _p_io(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return c["io_html"], f"{c['label']} ports only · {c['n_io']} port(s) · submodule pins not listed", True
+
+
+def _p_interfaces(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return _top_interfaces(c["model"], c["root"]), "", False
+
+
+def _p_schematic(c: dict[str, Any]) -> tuple[str, str, bool]:
+    if c["schematic"]:
+        zoom = "".join(f'<button class="chip zb{" on" if k == "0" else ""}" onclick="dxZoom({k},this)">{t}</button>'
+                       for k, t in (("0", "Fit"), ("0.5", "50%"), ("1", "100%"), ("1.5", "150%"), ("2", "200%")))
+        schem = f'<div class="tb">{zoom}</div><div class="sch" id="sch">{render_svg(from_payload(c["schematic"]))}</div>'
+    else:
+        schem = ('<div class="empty">No schematic picture: open this scope in the schematic view, then make the dossier '
+                 'from there.</div>')
+    return schem, c["label"], True
+
+
+def _p_findings(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return _findings_v2(c["model"], c["scope"]), c["chk_sub"], True
+
+
+def _p_changes(c: dict[str, Any]) -> tuple[str, str, bool]:
+    report = c["change_report_html"]
+    return _changes_v2(c["review"], report), "same as the change report" if report else "", bool(report)
+
+
+def _p_hierarchy(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return _hier_v2(c["model"], c["scope"]), f"{len(c['insts'])} instance(s)", False
+
+
+def _p_parameters(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return _params_v2(c["model"], c["scope"]), "", False
+
+
+def _p_filelist(c: dict[str, Any]) -> tuple[str, str, bool]:
+    return _filelist_v2(c["filelist_text"]), "compile closure (.f)", False
+
+
+SECTION_PROVIDERS = {"io": _p_io, "interfaces": _p_interfaces, "schematic": _p_schematic, "findings": _p_findings,
+                     "changes": _p_changes, "hierarchy": _p_hierarchy, "parameters": _p_parameters,
+                     "filelist": _p_filelist}
+
+# (html id, provider name, title), in page order
+DOSSIER_SECTIONS = (("sec-io", "io", "Boundary I/O"), ("sec-if", "interfaces", "Interfaces on the boundary"),
+                    ("sec-sch", "schematic", "Block diagram"), ("sec-chk", "findings", "Errors & findings"),
+                    ("sec-chg", "changes", "Change & review report"), ("sec-hier", "hierarchy", "Elaborated hierarchy"),
+                    ("sec-par", "parameters", "Module parameters"), ("sec-fl", "filelist", "Filelist"))
+
+
+def _render_sections(sections: tuple[tuple[str, str, str], ...], ctx: dict[str, Any]) -> str:
+    out = []
+    for no, (sid, source, title) in enumerate(sections, 1):
+        body, sub, open_ = SECTION_PROVIDERS[source](ctx)
+        out.append(_sec(sid, no, title, body, sub, open_=open_))
+    return "".join(out)
+
+
 def render_dossier(
         model: DesignModel, scope: str | None = None, *, scope_kind: str = "real",
         schematic: dict[str, Any] | None = None, filelist_text: str | None = None,
@@ -728,25 +788,10 @@ def render_dossier(
             + _kpi("Compile errors", comp_err, f"{comp_warn} warning(s) · design-wide", "bad" if comp_err else "ok")
             + _kpi("Check errors", chk_err, f"{chk_warn} warning(s) · {chk_note} note(s)", "bad" if chk_err else "ok")
             + chg + "</div></header>")
-    if schematic:
-        zoom = "".join(f'<button class="chip zb{" on" if k == "0" else ""}" onclick="dxZoom({k},this)">{t}</button>'
-                       for k, t in (("0", "Fit"), ("0.5", "50%"), ("1", "100%"), ("1.5", "150%"), ("2", "200%")))
-        schem = f'<div class="tb">{zoom}</div><div class="sch" id="sch">{render_svg(from_payload(schematic))}</div>'
-    else:
-        schem = ('<div class="empty">No schematic picture: open this scope in the schematic view, then make the dossier '
-                 'from there.</div>')
-    body = "".join([
-        _sec("sec-io", 1, "Boundary I/O", io_html, f"{label} ports only · {n_io} port(s) · submodule pins not listed"),
-        _sec("sec-if", 2, "Interfaces on the boundary", _top_interfaces(model, root), open_=False),
-        _sec("sec-sch", 3, "Block diagram", schem, label),
-        _sec("sec-chk", 4, "Errors & findings", _findings_v2(model, scope),
-             f"{chk_err} error(s) · {chk_warn} warning(s) · {chk_note} note(s)"),
-        _sec("sec-chg", 5, "Change & review report", _changes_v2(review, change_report_html),
-             "same as the change report" if change_report_html else "", open_=bool(change_report_html)),
-        _sec("sec-hier", 6, "Elaborated hierarchy", _hier_v2(model, scope), f"{len(insts)} instance(s)", open_=False),
-        _sec("sec-par", 7, "Module parameters", _params_v2(model, scope), open_=False),
-        _sec("sec-fl", 8, "Filelist", _filelist_v2(filelist_text), "compile closure (.f)", open_=False),
-    ])
+    body = _render_sections(DOSSIER_SECTIONS, {
+        "model": model, "scope": scope, "root": root, "label": label, "insts": insts, "io_html": io_html, "n_io": n_io,
+        "chk_sub": f"{chk_err} error(s) · {chk_warn} warning(s) · {chk_note} note(s)", "schematic": schematic,
+        "review": review, "change_report_html": change_report_html, "filelist_text": filelist_text})
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{_esc(model.project.name)} · {_esc(label)} · design dossier</title>'
