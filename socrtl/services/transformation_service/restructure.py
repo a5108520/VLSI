@@ -86,7 +86,7 @@ def plan_extract_hierarchy(ctx: PlanContext, op: ExtractHierarchy) -> None:
     ctx.check("boundary", "the boundary is plain names, selects and constants", gen is not None, "; ".join(problems[:4]))
     assert gen is not None
     ports = [b for b in boundary.items if b.direction != "INTERNAL" and b.action == BoundaryAction.EXPOSE_AS_PORT]
-    pins = ",\n".join(f"        .{b.port_name or b.net}({b.net})" for b in ports)
+    pins = ",\n".join(f"        .{b.port_name or b.net}({boundary.parent_binds.get(b.net, b.net)})" for b in ports)
 
     # ---- register the new file: next to the parent's file in its .f, or in project.yaml
     preg = ctx.regions.get(pdef.region_id) if pdef.region_id else None

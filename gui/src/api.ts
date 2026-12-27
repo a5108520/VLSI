@@ -1,6 +1,6 @@
 import type { LogicResp } from "./logicTypes";
 import type {
-  CandidateList, ConnectOp, DrawProposal, IpDetail, IpSummary, PlanResult,
+  CandidateList, ConnectOp, DrawProposal, FsBrowseResult, IpDetail, IpSummary, PlanResult,
   EndpointInfo, FileText, Finding, HierarchyRow, InstanceDetail, InterfaceLink, SchGraph, SourceRef,
   Summary, TraceResult, CheckHelp, Waiver, WaiversInfo,
 } from "./types";
@@ -47,7 +47,7 @@ export class ApiError extends Error {
 let viewSnapshot: string | undefined;
 export function setViewSnapshot(id: string | undefined) { viewSnapshot = id; }
 export function getViewSnapshot() { return viewSnapshot; }
-const SNAP_FREE = new Set(["help", "app/state", "app/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history", "review/reports", "ecr"]);
+const SNAP_FREE = new Set(["help", "app/state", "app/browse", "fs/browse", "workspace/text", "workspace/skeleton", "snapshots", "snapshots/diff", "selection_sets", "ip", "stale", "edit/history", "review/reports", "ecr"]);
 
 /** A review report (POST /api/review): every change since a build, each file by SoC Builder / outside SoC Builder. */
 export interface ReviewResult {
@@ -223,6 +223,12 @@ export const api = {
   checks: () => get<CheckHelp[]>("checks"),
   appState: () => get<AppState>("app/state"),
   appBrowse: (path?: string) => get<AppBrowse>("app/browse", { path }),
+  fsBrowse: (opts?: { path?: string; mode?: "dir" | "file"; exts?: string[] }) =>
+    get<FsBrowseResult>("fs/browse", {
+      path: opts?.path,
+      mode: opts?.mode ?? "dir",
+      exts: opts?.exts?.length ? opts.exts.join(",") : undefined,
+    }),
   appProgress: () => get<AppProgress>("app/progress"),
   appCancel: () => post<{ cancelled: boolean; running: boolean }>("app/cancel", {}),
   appOpen: (project: string, rebuild = false) => post<AppOpened>("app/open", { project, rebuild }),
@@ -236,7 +242,7 @@ export const api = {
   updateWaiver: (index: number, patch: { reason?: string; where?: string; until?: string; by?: string }) =>
     put<WaiversInfo>(`waivers/${index}`, patch),
   pruneWaivers: () => post<WaiversInfo>("waivers/prune", {}),
-  addWaiverFile: (path: string) => post<WaiversInfo>("waivers/files", { path }),
+  addWaiverFile: (path: string, idempotent = false) => post<WaiversInfo>("waivers/files", { path, idempotent }),
   deleteWaiverFile: (path: string) => del<WaiversInfo>("waivers/files", { path }),
   interfaceLinks: () => get<InterfaceLink[]>("interface_links"),
   ipList: (search?: string) => get<{ ips: IpSummary[]; problems: { path: string; message: string }[] }>("ip", { search }),

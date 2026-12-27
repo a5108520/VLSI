@@ -239,6 +239,7 @@ class _Ctx:
         self.defs = {d.id: d for d in model.definitions}
         self._lines: dict[str, list[str]] = {}
         self._where_cache: dict[str, dict[str, Any] | None] = {}
+        self._key_cache: dict[str, str | None] = {}
         self._inst_group: dict[str, str] = {}
         self._drivers: dict[str, list[str]] | None = None
         self._eps_sorted: list[Any] | None = None
@@ -318,14 +319,42 @@ class _Ctx:
         syn = self.isyn.get(inst.id)
         return self.where(syn.statement_region_id) if syn is not None else None
 
+    def _region_key(self, region_id: str | None) -> str | None:
+        """Statement key ``rel_path:line:col`` without reading the source file from disk."""
+        if not region_id:
+            return None
+        if region_id in self._key_cache:
+            return self._key_cache[region_id]
+        r = self.regions.get(region_id)
+        if r is None:
+            self._key_cache[region_id] = None
+            return None
+        f = self.files[r.file_id]
+        key = f"{f.rel_path}:{r.start_line}:{r.start_col}"
+        self._key_cache[region_id] = key
+        return key
+
+    def _template_key(self, ep) -> str | None:
+        inst = self.inst.get(ep.instance_id)
+        if inst is None:
+            return None
+        if ep.kind == EndpointKind.PORT and inst.parent_id is not None:
+            c = self.conn.get((inst.id, ep.name))
+            if c is not None and c.region_id:
+                return self._region_key(c.region_id)
+            syn = self.isyn.get(inst.id)
+            if syn is not None:
+                return self._region_key(syn.statement_region_id)
+        return None
+
     def template_members(self) -> dict[str, list[str]]:
         """statement key -> every elaborated endpoint it binds (model order), for the 'affected' counts."""
         if self._members is None:
             by_key: dict[str, list[str]] = {}
             for ep in self.m.endpoints:
-                t = self.template_of(ep)
-                if t:
-                    by_key.setdefault(t["key"], []).append(ep.path)
+                k = self._template_key(ep)
+                if k:
+                    by_key.setdefault(k, []).append(ep.path)
             self._members = by_key
         return self._members
 
@@ -334,9 +363,10 @@ class _Ctx:
         if self._inst_members is None:
             by_key: dict[str, list[str]] = {}
             for inst in self.m.instances:
-                t = self.inst_template_of(inst)
-                if t:
-                    by_key.setdefault(t["key"], []).append(inst.path)
+                syn = self.isyn.get(inst.id)
+                k = self._region_key(syn.statement_region_id) if syn is not None else None
+                if k:
+                    by_key.setdefault(k, []).append(inst.path)
             self._inst_members = by_key
         return self._inst_members
 
@@ -351,9 +381,17 @@ class _Ctx:
             if r is not None and p.kind.value != "continuous_assign":
                 procs.setdefault(r.file_id, []).append((r.start_byte, r.end_byte, p.kind.value))
         proc_starts: dict[str, list[int]] = {}
+        proc_max_ends: dict[str, list[int]] = {}
         for fid, plist in procs.items():
             plist.sort(key=lambda x: (x[0], -(x[1] - x[0])))
             proc_starts[fid] = [x[0] for x in plist]
+            max_ends: list[int] = []
+            cur_max = -1
+            for _, pe, _ in plist:
+                if pe > cur_max:
+                    cur_max = pe
+                max_ends.append(cur_max)
+            proc_max_ends[fid] = max_ends
         region_kind: dict[str, str] = {}
         out: dict[str, set[str]] = {}
         for e in self.m.edges:
@@ -372,10 +410,12 @@ class _Ctx:
                         plist = procs.get(r.file_id)
                         if plist:
                             idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
+                            max_ends = proc_max_ends[r.file_id]
                             best_span = None
-                            while idx >= 0:
+                            sb = r.start_byte
+                            while idx >= 0 and max_ends[idx] > sb:
                                 ps, pe, pk = plist[idx]
-                                if r.start_byte < pe:
+                                if sb < pe:
                                     span = pe - ps
                                     if best_span is None or span < best_span:
                                         best_span = span

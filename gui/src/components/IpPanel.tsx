@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type IpNewInfo } from "../api";
 import type { IpDetail, IpSummary } from "../types";
 import { PlanView, queueBridge, usePlan } from "./ConnectPanel";
+import { PathBrowser, relOrFullPath } from "./PathBrowser";
 
 /** drag type of an IP catalog row (dropped onto the schematic) */
 export const IP_DRAG = "application/x-socbuilder-ip";
@@ -25,7 +26,10 @@ export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<{ ip: IpSummary; parent: string; seq: number } | null>(null);
   const [wizard, setWizard] = useState(false);
+  const [addCatBrowse, setAddCatBrowse] = useState(false);
+  const [addCatTarget, setAddCatTarget] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const addCatPlan = usePlan(() => { onApplied(); setReload((n) => n + 1); });
 
   useEffect(() => { const t = setTimeout(() => setQLive(q), 250); return () => clearTimeout(t); }, [q]);
   useEffect(() => {
@@ -38,6 +42,14 @@ export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
     setOpen({ ip: r ?? ({ name: drop.name, version: drop.version } as IpSummary), parent: drop.parent, seq: drop.seq });
   }, [drop?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const onPickCatalog = (picked: string, info?: { relPath: string | null; projectRoot: string | null }) => {
+    const chosen = relOrFullPath(picked, info?.projectRoot);
+    setAddCatBrowse(false);
+    setAddCatTarget(chosen);
+    addCatPlan.reset();
+    addCatPlan.preview([{ operation: "add_catalog", path: chosen }]);
+  };
+
   if (err) return <div className="err" data-testid="ip-error">{err}</div>;
   return (
     <div className="ip-list" data-testid="ip-panel">
@@ -48,6 +60,9 @@ export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
       <div className="xrow small ip-list-bar">
         <span className="muted">{rows?.length ?? 0} IP(s)</span><span className="grow" />
         <button data-testid="ip-refresh" title="Reload IP catalogs from disk" onClick={() => setReload((n) => n + 1)}>↻</button>
+        <button data-testid="ip-add-catalog" disabled={readOnly}
+                title={readOnly ? "read-only: viewing an older snapshot" : "Browse disk for an IP catalog folder and register it in project.yaml"}
+                onClick={() => setAddCatBrowse(true)}>＋ Catalog…</button>
         <button data-testid="ip-new" disabled={readOnly} title={readOnly ? "read-only: viewing an older snapshot" : "Make an IP that is not in the catalog yet: from a module of this design, from RTL files, or an empty template"}
                 onClick={() => setWizard(true)}>＋ New IP…</button>
       </div>
@@ -58,8 +73,11 @@ export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
         </div>
       )}
       {rows && rows.length === 0 && (
-        <div className="empty">No IP found. Make one with <b>＋ New IP…</b>, add catalogs to project.yaml
-          (<code>ip: {"{"}catalogs: [...]{"}"}</code>), or start <code>socbuilder serve --catalog DIR</code>.</div>
+        <div className="empty">No IP found. Make one with <b>＋ New IP…</b>, register a folder with{" "}
+          <button className="small" data-testid="ip-empty-add-catalog" disabled={readOnly}
+                  title={readOnly ? "read-only: viewing an older snapshot" : "Browse disk for an IP catalog folder"}
+                  onClick={() => setAddCatBrowse(true)}>＋ Catalog…</button>
+          , or start <code>socbuilder serve --catalog DIR</code>.</div>
       )}
       <table className="grid ip-rows">
         <thead><tr><th>IP</th><th>Version</th><th>Description</th></tr></thead>
@@ -78,6 +96,37 @@ export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
       {wizard && <NewIpWizard onClose={() => setWizard(false)} onApplied={onApplied} readOnly={readOnly}
                               onCreated={() => setReload((n) => n + 1)}
                               onOpen={(name, version) => { setWizard(false); setOpen({ ip: { name, version } as IpSummary, parent: scope, seq: Date.now() }); }} />}
+      {addCatBrowse && (
+        <PathBrowser
+          mode="dir"
+          title="Add IP catalog folder"
+          subtitle="Pick a folder on disk containing IP manifests (ip.yaml) to register under project.yaml ip.catalogs."
+          confirmLabel="Add catalog"
+          onPick={onPickCatalog}
+          onClose={() => setAddCatBrowse(false)}
+        />
+      )}
+      {addCatTarget && (
+        <div className="xmodal-bg" onClick={() => { if (!addCatPlan.busy) { setAddCatTarget(null); addCatPlan.reset(); } }}>
+          <div className="xmodal dlg wide" role="dialog" data-testid="ip-add-catalog-dlg" onClick={(e) => e.stopPropagation()}>
+            <div className="dlg-head">
+              <h4>Register IP catalog</h4>
+              <button data-testid="ip-add-catalog-close" disabled={addCatPlan.busy}
+                      onClick={() => { setAddCatTarget(null); addCatPlan.reset(); }}>✕</button>
+            </div>
+            <div className="muted dlg-sub">Catalog path: <code>{addCatTarget}</code></div>
+            {addCatPlan.busy && !addCatPlan.plan && (
+              <div className="muted small" data-testid="ip-cat-progress">{addCatPlan.progressText ?? "Validating plan…"}</div>
+            )}
+            {addCatPlan.err && <div className="err" data-testid="ip-cat-error">{addCatPlan.err}</div>}
+            {addCatPlan.done && <div className="okbox" data-testid="ip-cat-done">{addCatPlan.done}</div>}
+            {addCatPlan.plan && (
+              <PlanView plan={addCatPlan.plan} busy={addCatPlan.busy} onApply={addCatPlan.apply}
+                        progressText={addCatPlan.progressText} readOnly={readOnly} />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -201,7 +250,7 @@ type Made = IpNewInfo & { dest: string; catalog: string; registered: boolean };
  *  template -> the inferred ip.yaml, verified against the RTL, editable -> created in a catalog (registered if needed). */
 function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onClose: () => void; onApplied: () => void; onCreated: () => void;
   onOpen: (name: string, version: string) => void; readOnly?: boolean }) {
-  const [ctx, setCtx] = useState<{ catalogs: string[]; default_catalog: string; modules: string[] } | null>(null);
+  const [ctx, setCtx] = useState<{ root?: string; catalogs: string[]; default_catalog: string; modules: string[] } | null>(null);
   const [src, setSrc] = useState<Src>("module");
   const [module, setModule] = useState("");
   const [files, setFiles] = useState("");
@@ -217,15 +266,17 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onCl
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [made, setMade] = useState<Made | null>(null);
+  const [browse, setBrowse] = useState<null | "catalog" | "files">(null);
   const P = usePlan(() => { onApplied(); onCreated(); });
 
   useEffect(() => {
     api.ipNewContext().then((c) => { setCtx(c); setCatalog(c.default_catalog); }).catch((e) => setErr(e.message));
   }, []);
   useEffect(() => {
+    if (browse) return;
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, browse]);
   const stale = () => { setPv(null); setMade(null); };
   const pickModule = (mod: string) => {
     if (!name || name === module) setName(mod);
@@ -272,8 +323,14 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onCl
           <datalist id="ipw-mods">{(ctx?.modules ?? []).map((m) => <option key={m} value={m} />)}</datalist>
         </div>
         {src !== "empty" && (
-          <label className="ipw-files">RTL files <small className="muted">(one per line, relative to the project folder; {src === "module"
-            ? "the module's file and those of the modules below it - add packages / includes it needs" : "the IP's top module must be in them"})</small>
+          <label className="ipw-files">
+            <span className="ipw-files-head">
+              <span>RTL files <small className="muted">(one per line, relative to the project folder; {src === "module"
+                ? "the module's file and those of the modules below it - add packages / includes it needs" : "the IP's top module must be in them"})</small></span>
+              <button type="button" className="small" data-testid="ipw-browse-files"
+                      title="Browse disk for an RTL file (.sv, .v, .vh, .vhd, .vhdl)"
+                      onClick={(e) => { e.preventDefault(); setBrowse("files"); }}>Browse…</button>
+            </span>
             <textarea data-testid="ipw-files" rows={4} value={files} onChange={(e) => { setFiles(e.target.value); stale(); }} spellCheck={false} />
           </label>
         )}
@@ -289,8 +346,15 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onCl
           <label>version <input data-testid="ipw-version" style={{ width: 80 }} value={version} onChange={(e) => { setVersion(e.target.value); stale(); }} /></label>
           <label>vendor <input data-testid="ipw-vendor" value={vendor} onChange={(e) => { setVendor(e.target.value); stale(); }} /></label>
           <label>description <input data-testid="ipw-desc" style={{ width: 260 }} value={desc} onChange={(e) => { setDesc(e.target.value); stale(); }} /></label>
-          <label>catalog <input data-testid="ipw-catalog" list="ipw-cats" value={catalog} onChange={(e) => { setCatalog(e.target.value); setMade(null); }}
-                                title="A catalog folder (relative to the project folder); not one of project.yaml's yet = register it after creating" /></label>
+          <label>catalog
+            <span className="ipw-cat-row">
+              <input data-testid="ipw-catalog" list="ipw-cats" value={catalog} onChange={(e) => { setCatalog(e.target.value); setMade(null); }}
+                     title="A catalog folder (relative to the project folder); not one of project.yaml's yet = register it after creating" />
+              <button type="button" className="small" data-testid="ipw-browse-catalog"
+                      title="Browse disk for a catalog folder"
+                      onClick={(e) => { e.preventDefault(); setBrowse("catalog"); }}>Browse…</button>
+            </span>
+          </label>
           <datalist id="ipw-cats">{(ctx?.catalogs ?? []).map((c) => <option key={c} value={c} />)}</datalist>
         </div>
         {ctx && catalog.trim() && !ctx.catalogs.includes(catalog.trim()) &&
@@ -332,6 +396,40 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onCl
           <button data-testid="ipw-open-reg" onClick={() => onOpen(made.name, made.version)}>Add it to the design…</button></div>}
         {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
       </div>
+      {browse === "catalog" && (
+        <PathBrowser
+          mode="dir"
+          title="Select IP catalog folder"
+          subtitle="Choose the catalog folder where this IP will be created."
+          initialPath={catalog.trim() || ctx?.root}
+          confirmLabel="Use folder"
+          onPick={(p, info) => {
+            setCatalog(relOrFullPath(p, ctx?.root ?? info?.projectRoot));
+            setMade(null);
+            setBrowse(null);
+          }}
+          onClose={() => setBrowse(null)}
+        />
+      )}
+      {browse === "files" && (
+        <PathBrowser
+          mode="file"
+          exts={[".sv", ".svh", ".v", ".vh", ".vhd", ".vhdl"]}
+          title="Add RTL file"
+          subtitle="Pick an RTL source file (.sv, .svh, .v, .vh, .vhd, .vhdl) to add to the IP."
+          initialPath={ctx?.root}
+          confirmLabel="Add file"
+          onPick={(p, info) => {
+            const rel = relOrFullPath(p, ctx?.root ?? info?.projectRoot);
+            const cur = files.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            if (!cur.includes(rel)) cur.push(rel);
+            setFiles(cur.join("\n"));
+            stale();
+            setBrowse(null);
+          }}
+          onClose={() => setBrowse(null)}
+        />
+      )}
     </div>
   );
 }

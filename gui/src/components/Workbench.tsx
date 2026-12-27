@@ -6,6 +6,7 @@ import { ChangeReports } from "./ReviewReport";
 import { sortFindings } from "../model";
 import type { CheckHelp, Finding, HierarchyRow, InstanceConnRow, InstanceConnectivity, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
 import { Icon } from "./Icons";
+import { PathBrowser, relOrFullPath } from "./PathBrowser";
 
 /* Engineer workbench views: command palette / quick open, design overview, port map, connection path finder,
    snapshot compare and the problems triage list. All of them read the real backend. */
@@ -692,6 +693,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const [wfPath, setWfPath] = useState("");
   const [wfBusy, setWfBusy] = useState(false);
   const [wfErr, setWfErr] = useState<string | null>(null);
+  const [wfBrowse, setWfBrowse] = useState(false);
   const [waiveNow, setWaiveNow] = useState(0);            // bumped by a row's Waive… (opens the form in the details pane)
   const [menu, setMenu] = useState<{ x: number; y: number; f: Finding } | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -733,17 +735,19 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const stale = winfo?.stale.length ?? 0;
   const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
   const waiverFiles = winfo?.files?.length ? winfo.files : (winfo?.file ? [winfo.file] : []);
-  const addWaiverFile = () => {
-    const p = wfPath.trim();
-    if (!p || wfBusy || readOnly) return;
+  const attachWaiverFile = (rawPath: string, idempotent = false): Promise<WaiversInfo | null> => {
+    const p = rawPath.trim();
+    if (!p || wfBusy || readOnly) return Promise.resolve(null);
     setWfBusy(true); setWfErr(null);
-    api.addWaiverFile(p).then((r) => {
+    return api.addWaiverFile(p, idempotent).then((r) => {
       setWinfo(r);
       setWfPath("");
-      setDone(`Added waiver file: ${r.added ?? p}`);
+      setDone(r.already_listed ? `Waiver file already attached: ${r.added ?? p}` : `Attached waiver file: ${r.added ?? p}`);
       onChanged?.();
-    }).catch((e) => setWfErr(e.message)).finally(() => setWfBusy(false));
+      return r;
+    }).catch((e) => { setWfErr(e.message); return null; }).finally(() => setWfBusy(false));
   };
+  const addWaiverFile = () => { attachWaiverFile(wfPath, false); };
   const removeWaiverFile = (path: string) => {
     if (wfBusy || readOnly) return;
     if (!window.confirm(`Remove waiver file "${path}" from project.yaml?`)) return;
@@ -830,7 +834,13 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
                             onClick={() => removeWaiverFile(wf)}>Remove</button>
                   </div>
                 ))
-              : <div className="muted small">No waiver files configured.</div>}
+              : <div className="pb-waiver-empty muted small">
+                  <span>No waiver files configured.</span>
+                  <button className="small" data-testid="waiver-browse-file-empty"
+                          disabled={!!readOnly || wfBusy}
+                          title={readOnly ? "read-only: viewing an older snapshot" : "Browse disk for an existing waiver .yaml/.yml file"}
+                          onClick={() => setWfBrowse(true)}>Attach file…</button>
+                </div>}
           </div>
           {winfo && winfo.waivers.length > 0 && (
             <div className="pb-waivers-list">
@@ -866,6 +876,14 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
               disabled={!!readOnly || wfBusy}
             />
             <button
+              data-testid="waiver-browse-file"
+              disabled={!!readOnly || wfBusy}
+              title={readOnly ? "read-only: viewing an older snapshot" : "Browse disk for an existing waiver .yaml/.yml file to attach"}
+              onClick={() => setWfBrowse(true)}
+            >
+              Browse file…
+            </button>
+            <button
               data-testid="pb-waiver-file-add"
               className="primary"
               disabled={!!readOnly || wfBusy || !wfPath.trim()}
@@ -876,6 +894,20 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
           </div>
           {wfErr && <div className="error small" data-testid="pb-waiver-file-err">{wfErr}</div>}
         </div>
+      )}
+      {wfBrowse && (
+        <PathBrowser
+          mode="file"
+          exts={[".yaml", ".yml"]}
+          title="Attach waiver file"
+          subtitle="Pick an existing waiver .yaml/.yml file on disk to register in project.yaml waivers: and load immediately."
+          confirmLabel="Attach file"
+          onPick={(p, info) => {
+            setWfBrowse(false);
+            attachWaiverFile(relOrFullPath(p, info?.projectRoot), true);
+          }}
+          onClose={() => setWfBrowse(false)}
+        />
       )}
       <div className="pb-main">
         <div className="issues" data-testid="issues-list">
@@ -908,6 +940,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
           onTrace={onTrace} cannotWaive={noWaive(current)} waiveNow={waiveNow}
           waiverFiles={waiverFiles} defaultWaiverFile={winfo?.file ?? undefined}
+          onAttachFile={readOnly ? undefined : (p) => attachWaiverFile(p, true)}
           onWaived={(n, file) => { setDone(`Waived ${n} finding${n === 1 ? "" : "s"} - recorded in ${file}`); onChanged?.(); }} />}
         {menu && <div className="ctx-menu pb-menu" data-testid="pb-menu" style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 60 }} onClick={(e) => e.stopPropagation()}>
           {!menu.f.waived && <div className={`mi${noWaive(menu.f) ? " disabled" : ""}`} data-testid="pb-mi-waive" title={noWaive(menu.f) ?? ""}
@@ -921,10 +954,11 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   );
 }
 
-function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaive, waiveNow, waiverFiles = [], defaultWaiverFile }: {
+function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaive, waiveNow, waiverFiles = [], defaultWaiverFile, onAttachFile }: {
   f: Finding; help?: CheckHelp; onClose: () => void; onOpen: () => void; onTrace?: (ep: string) => void;
   onWaived: (n: number, file: string) => void; cannotWaive: string | null; waiveNow: number;
   waiverFiles?: string[]; defaultWaiverFile?: string;
+  onAttachFile?: (path: string) => Promise<WaiversInfo | null>;
 }) {
   const [waiving, setWaiving] = useState(false);
   const [scope, setScope] = useState<"one" | "inst" | "all">("one");
@@ -933,6 +967,7 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
   const [by, setBy] = useState("");
   const [until, setUntil] = useState("");
   const [targetFile, setTargetFile] = useState(defaultWaiverFile ?? waiverFiles[0] ?? "");
+  const [browseTarget, setBrowseTarget] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -1003,16 +1038,46 @@ function FindingDetail({ f, help, onClose, onOpen, onTrace, onWaived, cannotWaiv
             <input data-testid="waive-by" placeholder="Reviewed by (optional)" value={by} onChange={(e) => setBy(e.target.value)} />
             <input data-testid="waive-until" type="date" title="Optional expiry date (YYYY-MM-DD)" value={until} onChange={(e) => setUntil(e.target.value)} />
           </div>
-          {waiverFiles.length > 0 && (
-            <label className="small">Target file{" "}
-              <select data-testid="waive-file" value={targetFile} onChange={(e) => setTargetFile(e.target.value)}>
-                {waiverFiles.map((wf) => <option key={wf} value={wf}>{wf}</option>)}
-              </select>
-            </label>
+          {(waiverFiles.length > 0 || onAttachFile) && (
+            <div className="pbd-file-row small">
+              <span>Target file</span>
+              {waiverFiles.length > 0 && (
+                <select data-testid="waive-file" value={targetFile} onChange={(e) => setTargetFile(e.target.value)}>
+                  {waiverFiles.map((wf) => <option key={wf} value={wf}>{wf}</option>)}
+                </select>
+              )}
+              {onAttachFile && (
+                <button type="button" className="small" data-testid="waive-file-browse"
+                        title="Browse disk for another waiver .yaml/.yml file to attach and target"
+                        onClick={() => setBrowseTarget(true)}>Browse…</button>
+              )}
+            </div>
           )}
           <div><button data-testid="waive-ok" className="primary" disabled={!reason.trim() || busy} onClick={submit}>Waive</button>
             <span className="muted small"> recorded in {targetFile || "waivers/waivers.yaml"}; no recompile needed</span></div>
           {err && <div className="error small" data-testid="waive-error">{err}</div>}
+          {browseTarget && onAttachFile && (
+            <PathBrowser
+              mode="file"
+              exts={[".yaml", ".yml"]}
+              title="Choose target waiver file"
+              subtitle="Pick an existing waiver .yaml/.yml file to attach and record this waiver into."
+              confirmLabel="Use file"
+              onPick={(p, info) => {
+                setBrowseTarget(false);
+                const chosen = relOrFullPath(p, info?.projectRoot);
+                onAttachFile(chosen).then((res) => {
+                  if (res?.files?.length) {
+                    const matched = res.files.find((x) => x.replace(/\\/g, "/").endsWith(chosen.replace(/\\/g, "/"))) ?? res.added ?? chosen;
+                    setTargetFile(matched);
+                  } else if (res?.added) {
+                    setTargetFile(res.added);
+                  }
+                });
+              }}
+              onClose={() => setBrowseTarget(false)}
+            />
+          )}
         </div>)}
     </div>
   );

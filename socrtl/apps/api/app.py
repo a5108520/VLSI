@@ -325,6 +325,7 @@ class NewProjectIn(BaseModel):
 
 class WaiverFileIn(BaseModel):
     path: str
+    idempotent: bool = False
 
 
 class WaiverIn(BaseModel):
@@ -1468,7 +1469,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return {**waivers_payload(q), "removed": removed}
 
     @app.post("/api/waivers/files", tags=["checks"])
-    def add_waiver_file(b: WaiverFileIn) -> dict[str, Any]:
+    def add_waiver_file(b: WaiverFileIn, request: Request) -> dict[str, Any]:
         """Add a waiver file to project.yaml ``waivers:`` (it must exist and parse). The next view applies it, no recompile."""
         from socrtl.services.transformation_service.projectfile import ProjectFileError, waivers_file_edit
         from socrtl.services.waiver_service import WaiverError, load
@@ -1481,9 +1482,13 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             raise HTTPException(422, "give the path of a waiver file")
         if "${" in raw:
             raise HTTPException(422, "a ${VAR} path cannot be checked here: add it to project.yaml waivers: by hand")
-        p = Path(raw)
+        p = Path(raw).expanduser()
         if not p.is_absolute():
             p = pf.parent / p
+        try:
+            p.resolve().relative_to(pf.parent.resolve())
+        except ValueError:
+            local_only(request)
         if not p.is_file():
             raise HTTPException(422, f"waiver file not found: {p}")
         try:
@@ -1500,6 +1505,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         except ProjectFileError as exc:
             raise HTTPException(409, f"project.yaml cannot be edited safely: {exc}") from None
         if edit is None:
+            if b.idempotent:
+                with lock:
+                    wcache.clear()
+                return {**waivers_payload(svc(None)), "added": rel, "already_listed": True}
             raise HTTPException(409, f"{rel} is already listed under waivers:")
         a, z, ins = edit
         if "\r\n" in text:
@@ -2373,6 +2382,154 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         host = request.client.host if request.client else ""
         if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
             raise HTTPException(403, "only from this machine")
+
+    def _browse_project_root() -> Path | None:
+        if explicit_project is not None:
+            try:
+                return explicit_project.parent.resolve()
+            except OSError:
+                return explicit_project.parent
+        try:
+            return Path(svc().model.project.root_dir).resolve()
+        except Exception:  # noqa: BLE001 - no project open yet
+            return None
+
+    def _dir_hint(entry: Path, shallow_catalog_scan: bool) -> str | None:
+        """Fast O(children) shallow hint for a directory in /api/fs/browse (never deep recursion)."""
+        try:
+            if (entry / "ip.yaml").is_file() or (entry / "ip.yml").is_file():
+                return "ip.yaml"
+            if (entry / "project.yaml").is_file() or (entry / "project.yml").is_file():
+                return "project.yaml"
+            if not shallow_catalog_scan:
+                return None
+            count = 0
+            checked = 0
+            for child in entry.iterdir():
+                if child.name.startswith("."):
+                    continue
+                checked += 1
+                if checked > 32:
+                    break
+                if not child.is_dir():
+                    continue
+                if (child / "ip.yaml").is_file() or (child / "ip.yml").is_file():
+                    count += 1
+                    continue
+                vchecked = 0
+                for ver in child.iterdir():
+                    if ver.name.startswith("."):
+                        continue
+                    vchecked += 1
+                    if vchecked > 8:
+                        break
+                    if ver.is_dir() and ((ver / "ip.yaml").is_file() or (ver / "ip.yml").is_file()):
+                        count += 1
+            if count > 0:
+                return f"catalog ({count} IP{'s' if count != 1 else ''})"
+        except OSError:
+            return None
+        return None
+
+    @app.get("/api/fs/browse", tags=["meta"])
+    def fs_browse(request: Request, path: str = "", mode: str = "dir", exts: str = "") -> dict[str, Any]:
+        """Browse folders/files on the machine running SoC Builder (works locally and over SSH tunnel).
+
+        ``mode``: ``dir`` (folders only) or ``file`` (folders + files matching comma-separated ``exts``).
+        """
+        import string
+        import sys as _sys
+
+        local_only(request)
+        if mode not in ("dir", "file"):
+            raise HTTPException(422, "mode must be 'dir' or 'file'")
+        proj_root = _browse_project_root()
+        raw = path.strip().strip('"').strip("'")
+        if not raw:
+            base = proj_root if (proj_root is not None and proj_root.is_dir()) else Path.home()
+        else:
+            cand = Path(raw).expanduser()
+            if not cand.is_absolute() and proj_root is not None:
+                cand = proj_root / cand
+            base = cand
+        try:
+            if not base.exists():
+                raise HTTPException(404, f"folder not found: {base}")
+            if not base.is_dir():
+                raise HTTPException(404, f"not a folder: {base}")
+            target = base.resolve()
+        except HTTPException:
+            raise
+        except PermissionError:
+            raise HTTPException(403, f"permission denied: {base}") from None
+        except OSError as exc:
+            raise HTTPException(404, f"cannot access {base}: {exc.strerror or exc}") from None
+
+        try:
+            raw_entries = sorted(target.iterdir(), key=lambda e: e.name.lower())
+        except PermissionError:
+            raise HTTPException(403, f"permission denied: {target}") from None
+        except OSError as exc:
+            raise HTTPException(404, f"cannot list {target}: {exc.strerror or exc}") from None
+
+        ext_set = {
+            (e if e.startswith(".") else "." + e)
+            for e in (s.strip().lower() for s in exts.split(","))
+            if e
+        }
+
+        visible_dirs: list[Path] = []
+        visible_files: list[Path] = []
+        for e in raw_entries[:2000]:
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_dir():
+                    visible_dirs.append(e)
+                elif mode == "file" and e.is_file():
+                    if not ext_set or e.suffix.lower() in ext_set:
+                        visible_files.append(e)
+            except OSError:
+                continue
+
+        shallow_scan = len(visible_dirs) <= 40
+        dirs = []
+        for d in visible_dirs:
+            row: dict[str, Any] = {"name": d.name, "path": d.as_posix()}
+            hint = _dir_hint(d, shallow_scan)
+            if hint:
+                row["hint"] = hint
+            dirs.append(row)
+        files = [{"name": f.name, "path": f.as_posix()} for f in visible_files]
+
+        roots: list[str] = []
+        try:
+            roots.append(Path.home().resolve().as_posix())
+        except OSError:
+            pass
+        if _sys.platform == "win32":
+            for letter in string.ascii_uppercase:
+                drv = Path(f"{letter}:\\")
+                try:
+                    if drv.exists():
+                        p_str = drv.as_posix()
+                        if p_str not in roots:
+                            roots.append(p_str)
+                except OSError:
+                    continue
+        else:
+            if "/" not in roots:
+                roots.append("/")
+
+        parent = target.parent.as_posix() if target.parent != target else None
+        return {
+            "path": target.as_posix(),
+            "parent": parent,
+            "project_root": proj_root.as_posix() if proj_root is not None else None,
+            "roots": roots,
+            "dirs": dirs,
+            "files": files,
+        }
 
     # ------------------------------------------------------------------ IO Studio (.io definitions per module)
     def io_ctx(snapshot: str | None = None):

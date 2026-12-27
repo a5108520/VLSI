@@ -894,3 +894,29 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 .pb-waiver-del { margin-left: auto; }
 .pbd-waive-row { display: flex; gap: 6px; }
 .pbd-waive-row input { flex: 1; min-width: 0; }
+.pbd-file-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pbd-file-row select { flex: 1 1 160px; min-width: 0; }
+.pb-waiver-empty { display: flex; align-items: center; gap: 8px; }
+
+/* Reusable disk PathBrowser modal (IP Catalog + Waivers) */
+.pb-modal-bg { z-index: 80; }
+.pb-dlg { width: min(720px, 94vw); max-height: 86vh; display: flex; flex-direction: column; gap: 6px; }
+.pb-nav { margin: 2px 0; }
+.pb-filter-row { display: flex; align-items: center; gap: 8px; }
+.pb-filter-row input { flex: 1; min-width: 0; }
+.pb-entries { height: 280px; max-height: 46vh; overflow: auto; background: var(--editor); }
+.pb-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 8px; user-select: none; }
+.pb-entry.sel { background: var(--sel); color: var(--ink); }
+.pb-entry.pb-file { font-weight: 500; }
+.pb-entry-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-hint { flex: none; font-size: 10px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--bd); color: var(--muted); }
+.pb-entry.sel .pb-hint { color: var(--ink2); border-color: var(--ink2); }
+.pb-empty { padding: 8px; }
+.pb-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.pb-picked { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.pb-picked code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.pb-rel-hint { flex: none; font-size: 10px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--accent, #0e639c); color: var(--accent, #4a8cff); }
+
+/* IP wizard browse controls */
+.ipw-cat-row { display: inline-flex; align-items: center; gap: 4px; }
+.ipw-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }

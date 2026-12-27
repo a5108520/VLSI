@@ -347,13 +347,16 @@ def _remapped(a, b, mapped, extra_before: dict[str, str] | None = None, gone: se
             bad.append(f"{e.path} has no counterpart {mp}")
             continue
         x, y = sa.get(e.id), sb.get(q.id)
-        side = (expr_ports or {}).get(e.path)   # bound to an expression that was materialised as one net: the drivers (input) /
-        if x and y and side == "input":          # loads (output) of that port legitimately become one; the other side must be kept
+        side = (expr_ports or {}).get(e.path)   # bound to an expression that was materialised as one net or substituted in-place
+        if x and y and side == "input":          # driver count of an expression input may change; loads must be kept
             if x.out_edges != y.out_edges:
                 bad.append(f"{e.path}: loads {x.out_edges} -> {y.out_edges}")
-        elif x and y and side == "output":
+        elif x and y and side == "output":       # load count of an expression output may change; drivers must be kept
             if x.in_edges != y.in_edges:
                 bad.append(f"{e.path}: drivers {x.in_edges} -> {y.in_edges}")
+        elif x and y and side == "inout":
+            if (x.in_edges > 0) != (y.in_edges > 0) or (x.out_edges > 0) != (y.out_edges > 0):
+                bad.append(f"{e.path}: drivers/loads {x.in_edges}/{x.out_edges} -> {y.in_edges}/{y.out_edges}")
         elif x and y and (x.in_edges, x.out_edges) != (y.in_edges, y.out_edges):
             bad.append(f"{e.path}: drivers/loads {x.in_edges}/{x.out_edges} -> {y.in_edges}/{y.out_edges}")
     del ib
@@ -384,7 +387,7 @@ def _hierarchy_flattened(exp, a, b) -> list[str]:
             if p == old or p.startswith(old + "."):
                 return new + p[len(old):]
         return p
-    return _remapped(a, b, mapped, gone={X})
+    return _remapped(a, b, mapped, gone={X}, expr_ports=exp.get("expression_ports"))
 
 
 def _hierarchy_moved(exp, a, b) -> list[str]:

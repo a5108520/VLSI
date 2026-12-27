@@ -85,11 +85,16 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
         stage("workspace", True, f"{len(new)} file(s) modified in a temporary copy; original untouched")
 
         # 3. parse / compile / elaborate / snapshot -----------------------------------------
-        # a throwaway store: the workspace's paths must never leak into the user's database
-        # (the id is path independent, so recompiling the real tree later yields the same id)
-        scratch = store if store is not None else SnapshotStore(":memory:")
+        # When no store is provided, compile purely in memory (persist=False) so we skip
+        # serializing/compressing the entire DesignModel into a throwaway SQLite DB and ensure
+        # workspace paths never leak into the user's database (snapshot_id is path-independent).
         say("compiling the edited copy ...")
-        outcome = CompilationManager(scratch).compile_project(ws.project, progress=say)
+        if store is not None:
+            outcome = CompilationManager(store).compile_project(
+                ws.project, progress=say, source_root=ws.source_root)
+        else:
+            outcome = CompilationManager(None).compile_project(
+                ws.project, progress=say, persist=False, source_root=ws.source_root)
         b = outcome.model
         res.result_snapshot = b.snapshot_id
         by_stage = {"parse": [], "elaborate": []}
@@ -147,7 +152,5 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
         res.passed = all(s.status == "PASS" for s in stages)
         return res
     finally:
-        if store is None:
-            scratch.close()
         if not keep_workspace:
             ws.cleanup()

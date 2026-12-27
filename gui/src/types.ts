@@ -212,8 +212,19 @@ export interface Finding {
 
 export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string; file?: string }
 export interface WaiverEntry extends Omit<Waiver, "file"> { index: number; covers: number; expired: boolean; file?: string | null; file_index?: number | null }
-export interface WaiversInfo { file: string | null; files?: string[]; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number; added?: string }
+export interface WaiversInfo { file: string | null; files?: string[]; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number; added?: string; already_listed?: boolean }
 export interface CheckHelp { check: string; title: string; category: string; what: string; why: string; fix: string }
+
+export interface FsBrowseDir { name: string; path: string; hint?: string }
+export interface FsBrowseFile { name: string; path: string }
+export interface FsBrowseResult {
+  path: string;
+  parent: string | null;
+  project_root: string | null;
+  roots: string[];
+  dirs: FsBrowseDir[];
+  files: FsBrowseFile[];
+}
 
 export interface FileText {
   rel_path: string;

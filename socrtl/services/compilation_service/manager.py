@@ -52,7 +52,7 @@ class CompilationOutcome:
 
 
 class CompilationManager:
-    def __init__(self, store: SnapshotStore, isolation: Isolation = "inprocess",
+    def __init__(self, store: SnapshotStore | None = None, isolation: Isolation = "inprocess",
                  worker_timeout_s: int | None = None) -> None:
         self.store = store
         self.isolation = isolation
@@ -64,31 +64,45 @@ class CompilationManager:
 
     def compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
                         force: bool = False,
-                        notice: Callable[[str, dict[str, Any]], None] | None = None) -> CompilationOutcome:
+                        notice: Callable[[str, dict[str, Any]], None] | None = None,
+                        persist: bool = True,
+                        source_root: Path | None = None) -> CompilationOutcome:
         """See :meth:`_compile_project`. The garbage collector is paused meanwhile: a compile makes millions of objects
         and no garbage cycles worth collecting; the collector rescanning them made it about 30% slower (same peak memory)."""
         from socrtl.model.gc_pause import paused
 
         with paused():
-            return self._compile_project(project, progress, force, notice)
+            return self._compile_project(project, progress, force, notice,
+                                         persist=persist, source_root=source_root)
 
     def _compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
                          force: bool = False,
-                         notice: Callable[[str, dict[str, Any]], None] | None = None) -> CompilationOutcome:
+                         notice: Callable[[str, dict[str, Any]], None] | None = None,
+                         persist: bool = True,
+                         source_root: Path | None = None) -> CompilationOutcome:
         """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save).
         ``notice`` (optional) gets ``(kind, data)`` as soon as something needs the designer, while the compile goes on:
         ``("compat", {case_statements, suggestions})`` when the VHDL step reports case statements GHDL rejects.
 
         When no input changed since the latest snapshot (see :mod:`.inputs`: configuration, compiler and SoC Builder
         versions, the content of every file the compilers read, the folders they are in), compiling again would give the
-        same snapshot: it is returned without compiling (``created`` False). ``force`` compiles anyway."""
+        same snapshot: it is returned without compiling (``created`` False). ``force`` compiles anyway.
+        When ``persist`` is False (or ``store`` is None), the compiled :class:`DesignModel` is returned in memory
+        without writing to SQLite or recording build-input artifacts."""
         self._say = progress or (lambda _m: None)
         self._notice = notice or (lambda _k, _d: None)
         self._timings = []
+        do_persist = persist and self.store is not None
         # reuse unchanged compiler runs (not with force: that means compile everything again)
-        self._use_cache = not force and not os.environ.get("SOCRTL_NO_RUN_CACHE") and str(self.store.path) != ":memory:"
+        self._use_cache = (
+            not force
+            and not os.environ.get("SOCRTL_NO_RUN_CACHE")
+            and self.store is not None
+            and str(self.store.path) != ":memory:"
+        )
         try:
-            if not force:
+            if not force and do_persist:
+                assert self.store is not None
                 sid = self.store.latest_snapshot_id()
                 if sid is not None:
                     t0 = time.monotonic()
@@ -107,14 +121,15 @@ class CompilationManager:
                         self._say(f"  changed: {c}")
                     if len(chk.changed) > 10:
                         self._say(f"  ... and {len(chk.changed) - 10} more")
-            return self._keep(project, self._compile(project))
+            out = self._compile(project, persist=do_persist, source_root=source_root)
+            return self._keep(project, out) if do_persist else out
         finally:
             self._say = lambda _m: None
             self._notice = lambda _k, _d: None
 
     def _keep(self, project: ResolvedProject, out: CompilationOutcome) -> CompilationOutcome:
         """project.yaml ``review.keep_sources``: keep a compressed copy of each compiled file version (review reports)."""
-        if not getattr(project, "keep_sources", False) or str(self.store.path) == ":memory:":
+        if not getattr(project, "keep_sources", False) or self.store is None or str(self.store.path) == ":memory:":
             return out
         from socrtl.services.review_service import keep_sources
 
@@ -131,6 +146,8 @@ class CompilationManager:
 
     def check_inputs(self, project: ResolvedProject, snapshot_id: str | None = None) -> InputCheck:
         """Did any input of ``snapshot_id`` (default: the latest) change? Exact, without compiling."""
+        if self.store is None:
+            return InputCheck(False, "no snapshot store")
         sid = snapshot_id or self.store.latest_snapshot_id()
         if sid is None:
             return InputCheck(False, "no snapshot yet")
@@ -144,7 +161,8 @@ class CompilationManager:
                 versions[fe] = "unavailable"
         return check(rec, project, code_fingerprint(), versions)
 
-    def _compile(self, project: ResolvedProject) -> CompilationOutcome:
+    def _compile(self, project: ResolvedProject, *, persist: bool = True,
+                 source_root: Path | None = None) -> CompilationOutcome:
         say = self._say
         started_ns = time.time_ns()
         groups: dict[str, list[SourceSpec]] = {}
@@ -179,6 +197,14 @@ class CompilationManager:
         else:
             exports = [self._run(fe, requests[fe]) for fe in sorted(requests)]
 
+        # When compiling a temporary validation workspace whose untouched files or directories are
+        # symlinked / junctioned to the original project root, frontends that canonicalize paths
+        # (e.g. Slang) report the original root path; map those back to the workspace root so
+        # rel_path, source_origins, and snapshot_id stay identical to a real-tree compile.
+        alias_root = source_root if source_root is not None else getattr(project, "source_root", None)
+        if alias_root is not None:
+            _remap_export_paths(exports, alias_root, project.root_dir)
+
         ctx = NormalizationContext(
             project_name=project.name,
             top=project.top,
@@ -212,6 +238,8 @@ class CompilationManager:
             model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
             model = model.model_copy(update={"check_findings": run_checks(model)})
             self._timings.append(("interfaces + design checks", time.monotonic() - t_chk))
+        if not persist or self.store is None:
+            return CompilationOutcome(model=model, created=True, timings=tuple(self._timings))
         say("saving the snapshot ...")
         t_save = time.monotonic()
         saved = self.store.save(model)
@@ -378,7 +406,7 @@ class CompilationManager:
         what = f" top {request.top}" if request.top else ""
         t0 = time.monotonic()
         key = cache_dir = None
-        if self._use_cache:
+        if self._use_cache and self.store is not None:
             try:
                 version = create_frontend(frontend).version()
             except Exception:  # noqa: BLE001 - not loadable: run it (and report that)
@@ -515,3 +543,142 @@ def _sv_param(v: Any) -> str | None:
         return str(int(t, 0))
     except ValueError:
         return None
+
+
+def _remap_export_paths(exports: list[FrontendExport], source_root: Path, ws_root: Path) -> None:
+    """Rewrite file paths inside ``exports`` that resolved through symlinks/junctions back into
+    ``source_root`` so they sit under ``ws_root`` (in place).
+
+    No-op in O(num_files) when no exported file resolved to ``source_root``. Paths already under
+    ``ws_root`` (e.g. when the workspace lives at ``<source_root>/.socrtl/validate/...``) and paths
+    outside ``source_root`` are left untouched.
+    """
+    src_prefix = source_root.resolve().as_posix().rstrip("/") + "/"
+    ws_prefix = ws_root.resolve().as_posix().rstrip("/") + "/"
+    if src_prefix == ws_prefix:
+        return
+    has_alias = False
+    for exp in exports:
+        for rf in exp.files:
+            p = rf.path
+            if not p.startswith(ws_prefix) and p.startswith(src_prefix):
+                has_alias = True
+                break
+        if has_alias:
+            break
+    if not has_alias:
+        return
+
+    src_len = len(src_prefix)
+
+    def fix_loc(loc: Any) -> None:
+        if loc is not None:
+            p = loc.file
+            if not p.startswith(ws_prefix) and p.startswith(src_prefix):
+                loc.file = ws_prefix + p[src_len:]
+
+    def fix_expr(expr: Any) -> None:
+        if expr is None:
+            return
+        stack = [expr]
+        while stack:
+            e = stack.pop()
+            if e.location is not None:
+                fix_loc(e.location)
+            if e.operands:
+                stack.extend(e.operands)
+
+    def fix_stmt(stmt: Any) -> None:
+        if stmt is None:
+            return
+        stack = [stmt]
+        while stack:
+            s = stack.pop()
+            if s.location is not None:
+                fix_loc(s.location)
+            if s.cond is not None:
+                fix_expr(s.cond)
+            if s.children:
+                stack.extend(s.children)
+            if s.then_ is not None:
+                stack.append(s.then_)
+            if s.else_ is not None:
+                stack.append(s.else_)
+            if s.default_ is not None:
+                stack.append(s.default_)
+            for it in s.items:
+                for lb in it.labels:
+                    fix_expr(lb)
+                if it.body is not None:
+                    stack.append(it.body)
+
+    for exp in exports:
+        for rf in exp.files:
+            p = rf.path
+            if not p.startswith(ws_prefix) and p.startswith(src_prefix):
+                rf.path = ws_prefix + p[src_len:]
+        for d in exp.diagnostics:
+            fix_loc(d.location)
+        for rd in exp.definitions:
+            fix_loc(rd.location)
+            for p_ in rd.ports:
+                fix_loc(p_.location)
+            for p_ in rd.parameters:
+                fix_loc(p_.location)
+            for s_ in rd.signals:
+                fix_loc(s_.location)
+            for pr in rd.processes:
+                fix_loc(pr.location)
+            for ref in rd.references:
+                fix_loc(ref.location)
+            sx = rd.syntax
+            if sx is not None:
+                fix_loc(sx.header)
+                fix_loc(sx.name)
+                fix_loc(sx.open_paren)
+                fix_loc(sx.close_paren)
+                fix_loc(sx.semi)
+                fix_loc(sx.endmodule)
+                fix_loc(sx.begin)
+                fix_loc(sx.context_at)
+                for pi in sx.port_items:
+                    fix_loc(pi.item)
+                    fix_loc(pi.declarator)
+                    fix_loc(pi.comma_after)
+                for dc in sx.declarations:
+                    fix_loc(dc.statement)
+                    for dl in dc.declarators:
+                        fix_loc(dl.location)
+        for ri in exp.instances:
+            fix_loc(ri.location)
+            isx = ri.syntax
+            if isx is not None:
+                fix_loc(isx.statement)
+                fix_loc(isx.module_name)
+                fix_loc(isx.name)
+                fix_loc(isx.open_paren)
+                fix_loc(isx.close_paren)
+                fix_loc(isx.param_block)
+                for pm in isx.param_items:
+                    fix_loc(pm.item)
+                    fix_loc(pm.open_paren)
+                    fix_loc(pm.close_paren)
+                for it in isx.items:
+                    fix_loc(it.item)
+                    fix_loc(it.open_paren)
+                    fix_loc(it.close_paren)
+            for rc in ri.connections:
+                fix_loc(rc.location)
+                fix_expr(rc.expr)
+            for ep in ri.endpoints:
+                fix_loc(ep.location)
+            for ra in ri.assignments:
+                fix_loc(ra.location)
+                fix_expr(ra.target)
+                fix_expr(ra.source)
+            for pt in ri.process_trees:
+                fix_loc(pt.location)
+                for ev in pt.events:
+                    fix_expr(ev.expr)
+                    fix_expr(ev.iff)
+                fix_stmt(pt.body)
