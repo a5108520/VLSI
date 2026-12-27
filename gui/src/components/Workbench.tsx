@@ -284,6 +284,10 @@ export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource }: {
 const CLK_RST_RX = /(^|_)(clk|clock|rst|reset|arst|srst|por)(_|$|\d)/i;
 const DFT_RX = /(^|_)(dft|scan|mbist|bist|jtag|tck|tms|tdi|tdo|trst|test_?mode|test_?en|atpg)(_|$|\d)/i;
 
+const CONN_PAGE_INIT = 200;
+const CONN_PAGE_STEP = 500;
+const EMPTY_CONN_ROWS: InstanceConnRow[] = [];
+
 // ------------------------------------------------------------------------------------------------ instance connectivity
 export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInstance, onOpenConnectivity, onTrace, onOpenSource }: {
   path: string;
@@ -296,6 +300,8 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const [mode, setMode] = useState<"resolved" | "direct">("resolved");
   const [data, setData] = useState<InstanceConnectivity | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const [loadAll, setLoadAll] = useState(false);
   const [q, setQ] = useState("");
   const [dir, setDir] = useState("all");
   const [peerKind, setPeerKind] = useState("all");
@@ -303,12 +309,38 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const [hideDft, setHideDft] = useState(false);
   const [peerFilter, setPeerFilter] = useState<string | null>(null);
   const [showUnconn, setShowUnconn] = useState(true);
+  const [rowLimit, setRowLimit] = useState(CONN_PAGE_INIT);
+  const prevScopeRef = useRef("");
+
   useEffect(() => {
-    setData(null); setErr(null); setPeerFilter(null);
-    api.instanceConnectivity(path, mode).then(setData).catch((e) => setErr(e.message));
-  }, [path, mode]);
-  const rows = data?.rows ?? [];
-  const pm = anyMatcher(q);
+    const scopeKey = `${path}#${mode}`;
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      setData(null);
+      setPeerFilter(null);
+      setRowLimit(CONN_PAGE_INIT);
+      if (loadAll) {
+        setLoadAll(false);
+        return; // re-run effect with loadAll=false
+      }
+    }
+    let cancel = false;
+    setErr(null);
+    setReloading(true);
+    const opts = {
+      ...(loadAll ? { max_rows: 0, max_peers_per_port: 0 } : {}),
+      ...(hideClkRst ? { ignore_clk_rst: true } : {}),
+    };
+    api.instanceConnectivity(path, mode, opts)
+      .then((res) => { if (!cancel) setData(res); })
+      .catch((e) => { if (!cancel) setErr(e.message); })
+      .finally(() => { if (!cancel) setReloading(false); });
+    return () => { cancel = true; };
+  }, [path, mode, loadAll, hideClkRst]);
+
+  const rows = data?.rows ?? EMPTY_CONN_ROWS;
+  const qDeferred = useDeferredValue(q);
+  const pm = useMemo(() => anyMatcher(qDeferred), [qDeferred]);
   const shown = useMemo(() => rows.filter((r) =>
     (showUnconn || r.peer_kind !== "unconnected")
     && (peerKind === "all" || r.peer_kind === peerKind)
@@ -319,19 +351,70 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
     && pm([r.target_port, r.net, r.expression, r.from_instance, r.from_port, r.to_instance, r.to_port, r.peer_definition, r.mapping, r.target_range, r.peer_range])
   ), [rows, showUnconn, peerKind, hideClkRst, hideDft, peerFilter, dir, pm]);
   const { sorted, th } = useSort<InstanceConnRow>(shown, "target_port");
+  useEffect(() => setRowLimit(CONN_PAGE_INIT), [path, mode, sorted]);
+
+  const connectedLinks = useMemo(
+    () => rows.reduce((acc, r) => acc + (r.peer_kind !== "unconnected" ? 1 : 0), 0),
+    [rows],
+  );
+  const peerChips = useMemo(
+    () => (data?.peers ?? []).map((p, i) => ({
+      key: `${p.kind}:${p.instance}`,
+      idx: i,
+      label: p.instance === "<const>" ? "<const>" : p.instance.split(".").pop() || p.instance,
+      title: `${p.instance}${p.definition ? ` (${p.definition})` : ""} — ports: ${p.ports.join(", ")}`,
+      peer: p,
+    })),
+    [data?.peers],
+  );
+  const visibleRows = useMemo(() => sorted.slice(0, rowLimit), [sorted, rowLimit]);
+
   if (err) return <div className="err">{err}</div>;
   if (!data) return <div className="empty">loading connectivity for {path}…</div>;
-  const connectedLinks = rows.filter((r) => r.peer_kind !== "unconnected").length;
-  const peerLabel = (inst: string) => (inst === "<const>" ? "<const>" : inst.split(".").pop() || inst);
+  const truncPorts = data.truncated_ports ?? [];
+  const isTruncated = !!(data.truncated || data.rows_truncated || truncPorts.length > 0);
   return (
     <div className="ic" data-testid="inst-connectivity">
       <div className="pm-head">
         <b>{data.name}</b> <span className="muted">{data.definition} · <code>{path}</code></span>
         <span className="pm-count" data-testid="ic-summary">
           {data.peer_count} connected peer{data.peer_count === 1 ? "" : "s"} · {connectedLinks} link{connectedLinks === 1 ? "" : "s"} ({shown.length} shown)
+          {data.skipped_clk_rst ? ` · ${data.skipped_clk_rst} clk/rst skipped` : ""}
         </span>
-        {data.truncated && <span className="badge warning" data-testid="ic-truncated" title="Result hit the server row/fanout limit; some links may be omitted">truncated</span>}
+        {isTruncated && <span className="badge warning" data-testid="ic-truncated" title="Result hit the server row/fanout limit; some links may be omitted">truncated</span>}
       </div>
+      {isTruncated && (
+        <div className="ic-trunc-banner" data-testid="conn-truncated-banner">
+          <span>
+            <b>High-fanout connectivity capped</b>
+            {truncPorts.length > 0 && (
+              <>
+                {" · capped port"}{truncPorts.length === 1 ? "" : "s"}:{" "}
+                {truncPorts.slice(0, 6).map((tp, idx) => (
+                  <span key={tp.port}>
+                    {idx > 0 ? ", " : ""}
+                    <code>{tp.port}</code> ({tp.shown}/{tp.limit})
+                  </span>
+                ))}
+                {truncPorts.length > 6 ? ` +${truncPorts.length - 6} more` : ""}
+              </>
+            )}
+            {data.rows_truncated && ` · row limit (${data.max_rows ?? rows.length}) reached`}
+          </span>
+          <span className="ic-trunc-acts">
+            {!hideClkRst && (
+              <button data-testid="conn-hide-clkrst" disabled={reloading} onClick={() => setHideClkRst(true)}>
+                Hide Clk/Rst
+              </button>
+            )}
+            {!loadAll && (
+              <button data-testid="conn-load-all" disabled={reloading} onClick={() => setLoadAll(true)}>
+                {reloading ? "Loading…" : "Load all rows"}
+              </button>
+            )}
+          </span>
+        </div>
+      )}
       <div className="pm-bar">
         <input data-testid="ic-filter" className={patternError(q) ? "bad" : ""} placeholder="filter port / net / instance (glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
         <select data-testid="ic-dir" value={dir} onChange={(e) => setDir(e.target.value)}>
@@ -346,7 +429,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
           <option value="unconnected">unconnected</option>
         </select>
         <label className="small"><input type="checkbox" data-testid="ic-unconn" checked={showUnconn} onChange={(e) => setShowUnconn(e.target.checked)} /> show unconnected</label>
-        <label className="small" title="Hide clock and reset ports/nets"><input type="checkbox" data-testid="ic-hide-clkrst" checked={hideClkRst} onChange={(e) => setHideClkRst(e.target.checked)} /> hide Clk/Rst</label>
+        <label className="small" title="Hide clock and reset ports/nets (also skips clk/rst fanout on the server)"><input type="checkbox" data-testid="ic-hide-clkrst" checked={hideClkRst} onChange={(e) => setHideClkRst(e.target.checked)} /> hide Clk/Rst</label>
         <label className="small" title="Hide DFT / scan / BIST / JTAG ports/nets"><input type="checkbox" data-testid="ic-hide-dft" checked={hideDft} onChange={(e) => setHideDft(e.target.checked)} /> hide DFT</label>
         <span className="seg">
           <button data-testid="ic-mode-resolved" className={mode === "resolved" ? "on" : ""} title="Trace through transparent pass-through hierarchy to the real connected cell ports" onClick={() => setMode("resolved")}>Resolved</button>
@@ -358,23 +441,20 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
         ])}>Export CSV</button>
         <button onClick={() => onOpenSource(path)}>Open RTL</button>
       </div>
-      {data.peers.length > 0 && (
+      {peerChips.length > 0 && (
         <div className="ic-peers" data-testid="ic-peers">
           <button className={`ic-chip${peerFilter === null ? " on" : ""}`} data-testid="ic-peer-all" onClick={() => setPeerFilter(null)}>
             All ({connectedLinks})
           </button>
-          {data.peers.map((p, i) => {
-            const key = `${p.kind}:${p.instance}`;
-            return (
-              <button key={key} className={`ic-chip${peerFilter === key ? " on" : ""}`} data-testid={`ic-peer-${i}`}
-                title={`${p.instance}${p.definition ? ` (${p.definition})` : ""} — ports: ${p.ports.join(", ")}`}
-                onClick={() => setPeerFilter(peerFilter === key ? null : key)}>
-                <code>{peerLabel(p.instance)}</code>
-                {p.definition && <span className="muted">{p.definition}</span>}
-                <span className="muted">{p.in_count}↓ {p.out_count}↑</span>
-              </button>
-            );
-          })}
+          {peerChips.map(({ key, idx, label, title, peer: p }) => (
+            <button key={key} className={`ic-chip${peerFilter === key ? " on" : ""}`} data-testid={`ic-peer-${idx}`}
+              title={title}
+              onClick={() => setPeerFilter(peerFilter === key ? null : key)}>
+              <code>{label}</code>
+              {p.definition && <span className="muted">{p.definition}</span>}
+              <span className="muted">{p.in_count}↓ {p.out_count}↑</span>
+            </button>
+          ))}
         </div>
       )}
       <div className="ic-table">
@@ -396,7 +476,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
             </tr>
           </thead>
           <tbody>
-            {sorted.map((r, i) => {
+            {visibleRows.map((r, i) => {
               const canOpenPeer = (r.peer_kind === "instance" || r.peer_kind === "top_port") && !!r.peer_instance && r.peer_instance !== path;
               return (
                 <tr key={`${r.target_port}:${r.link_direction}:${r.net}:${r.peer_kind}:${r.peer_instance}:${r.peer_port}:${r.target_range ?? ""}:${r.peer_range ?? ""}:${i}`} data-testid={`ic-row-${i}`}
@@ -441,6 +521,17 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
             {!sorted.length && <tr><td colSpan={12} className="muted">No connections match the filter.</td></tr>}
           </tbody>
         </table>
+        {sorted.length > visibleRows.length && (
+          <div className="tbl-pager" data-testid="conn-pager">
+            <span>Showing {visibleRows.length} of {sorted.length} rows</span>
+            <button data-testid="conn-show-more" onClick={() => setRowLimit((n) => n + CONN_PAGE_STEP)}>
+              Show +{Math.min(CONN_PAGE_STEP, sorted.length - visibleRows.length)}
+            </button>
+            <button data-testid="conn-show-all" onClick={() => setRowLimit(sorted.length)}>
+              Show all ({sorted.length})
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -637,6 +728,8 @@ function diffRowText(x: any): string {
   return JSON.stringify(x);
 }
 
+const DIFF_PAGE = 200;
+
 export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEndpoint }: {
   snaps: { snapshot_id: string; created_at: string }[];
   current: string;
@@ -649,10 +742,13 @@ export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEnd
   const [res, setRes] = useState<any | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [secLimits, setSecLimits] = useState<Record<string, number>>({});
   const [q, setQ] = useState("");
-  const compare = () => { setErr(null); setRes(null); api.snapDiff(a, b).then((r) => { setRes(r); setOpen({}); }).catch((e) => setErr(e.message)); };
+  const qDeferred = useDeferredValue(q);
+  const compare = () => { setErr(null); setRes(null); setSecLimits({}); api.snapDiff(a, b).then((r) => { setRes(r); setOpen({}); }).catch((e) => setErr(e.message)); };
   const label = (s: { snapshot_id: string; created_at: string }) => `${localTime(s.created_at)}  (${s.snapshot_id})`;
-  const dm = anyMatcher(q);
+  const dm = useMemo(() => anyMatcher(qDeferred), [qDeferred]);
+  useEffect(() => setSecLimits({}), [res, qDeferred]);
 
   const rowTarget = (sec: string, x: any): (() => void) | undefined => {
     if (!onSelectInstance && !onSelectEndpoint) return undefined;
@@ -702,12 +798,12 @@ export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEnd
     if (!res) return [] as { key: string; title: string; rows: any[]; total: number; truncated: boolean }[];
     return SECTIONS.map(([k, t]) => {
       const raw: any[] = Array.isArray(res[k]) ? res[k] : [];
-      const rows = q.trim() ? raw.filter((x) => dm([diffRowText(x)])) : raw;
+      const rows = qDeferred.trim() ? raw.filter((x) => dm([diffRowText(x)])) : raw;
       const total = typeof res.totals?.[k] === "number" ? res.totals[k] : raw.length;
       const truncated = !!res.truncated?.[k];
       return { key: k, title: t, rows, total, truncated, rawCount: raw.length };
     }).filter((s) => s.rawCount > 0);
-  }, [res, q, dm]);
+  }, [res, qDeferred, dm]);
 
   const exportCsv = () => {
     if (!res) return;
@@ -746,35 +842,56 @@ export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEnd
             ))}
             {filteredSections.length === 0 && <span className="muted">No differences.</span>}
           </div>
-          {filteredSections.map((s) => (
-            <div key={s.key} className="sd-sec" data-testid={`sd-section-${s.key}`}>
-              <div className="sd-title" onClick={() => setOpen({ ...open, [s.key]: !open[s.key] })}>
-                {open[s.key] === false ? "▸" : "▾"} {s.title}{" "}
-                <span className="muted">({s.rows.length}{q.trim() ? ` / ${res[s.key].length}` : ""})</span>
-                {s.truncated && <span className="badge warning sd-trunc" data-testid={`sd-trunc-${s.key}`}>truncated ({res[s.key].length} of {s.total})</span>}
-              </div>
-              {open[s.key] !== false && (
-                <div className="sd-list">
-                  {s.rows.map((x: any, i: number) => {
-                    const go = rowTarget(s.key, x);
-                    return (
-                      <div key={i} className={`sd-row${go ? " click" : ""}`} onClick={go} title={go ? "Click to jump to schematic / inspector" : undefined}>
-                        {cell(x)}
-                      </div>
-                    );
-                  })}
-                  {s.rows.length === 0 && <div className="sd-row muted small">No items match filter.</div>}
+          {filteredSections.map((s) => {
+            const secLim = secLimits[s.key] ?? DIFF_PAGE;
+            const visible = s.rows.slice(0, secLim);
+            return (
+              <div key={s.key} className="sd-sec" data-testid={`sd-section-${s.key}`}>
+                <div className="sd-title" onClick={() => setOpen({ ...open, [s.key]: !open[s.key] })}>
+                  {open[s.key] === false ? "▸" : "▾"} {s.title}{" "}
+                  <span className="muted">({s.rows.length}{q.trim() ? ` / ${res[s.key].length}` : ""})</span>
+                  {s.truncated && <span className="badge warning sd-trunc" data-testid={`sd-trunc-${s.key}`}>truncated ({res[s.key].length} of {s.total})</span>}
                 </div>
-              )}
-            </div>
-          ))}
+                {open[s.key] !== false && (
+                  <div className="sd-list">
+                    {visible.map((x: any, i: number) => {
+                      const go = rowTarget(s.key, x);
+                      return (
+                        <div key={i} className={`sd-row${go ? " click" : ""}`} onClick={go} title={go ? "Click to jump to schematic / inspector" : undefined}>
+                          {cell(x)}
+                        </div>
+                      );
+                    })}
+                    {s.rows.length > visible.length && (
+                      <div className="tbl-pager sd-pager" data-testid={`sd-pager-${s.key}`}>
+                        <span>Showing {visible.length} of {s.rows.length} rows</span>
+                        <button
+                          data-testid={`sd-show-more-${s.key}`}
+                          onClick={() => setSecLimits((m) => ({ ...m, [s.key]: (m[s.key] ?? DIFF_PAGE) + DIFF_PAGE }))}
+                        >
+                          Show +{Math.min(DIFF_PAGE, s.rows.length - visible.length)}
+                        </button>
+                        <button
+                          data-testid={`sd-show-all-${s.key}`}
+                          onClick={() => setSecLimits((m) => ({ ...m, [s.key]: s.rows.length }))}
+                        >
+                          Show all ({s.rows.length})
+                        </button>
+                      </div>
+                    )}
+                    {s.rows.length === 0 && <div className="sd-row muted small">No items match filter.</div>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>)}
     </div>
   );
 }
 
 // ------------------------------------------------------------------------------------------------ problems
-const PAGE = 500;
+const PAGE = 200;
 let CHECK_HELP: Promise<Record<string, CheckHelp>> | null = null;
 function checkHelp(): Promise<Record<string, CheckHelp>> {
   CHECK_HELP ??= api.checks().then((cs) => Object.fromEntries(cs.map((c) => [c.check, c]))).catch(() => { CHECK_HELP = null; return {}; });
@@ -1173,10 +1290,18 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
                   </div>);
               })}
             </div>))}
-          {idx < rows.length && idx >= limit && <div className="pb-more" data-testid="pb-more">
-            {limit} of {rows.length} shown <button onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, rows.length - limit)} more</button>
-            <button onClick={() => setLimit(limit + 10 * PAGE)}>+{10 * PAGE}</button>
-            <span className="muted"> · narrow it with the filter, group by check, or use CSV / Report for all</span></div>}
+          {idx < rows.length && idx >= limit && (
+            <div className="pb-more tbl-pager" data-testid="pb-more">
+              <span>Showing {idx} of {rows.length} findings</span>
+              <button data-testid="pb-show-more" onClick={() => setLimit((n) => n + PAGE)}>
+                Show +{Math.min(PAGE, rows.length - idx)}
+              </button>
+              <button data-testid="pb-show-all" onClick={() => setLimit(rows.length)}>
+                Show all ({rows.length})
+              </button>
+              <span className="muted"> · narrow with filter, group by check, or use CSV / Report for all</span>
+            </div>
+          )}
           {!rows.length && <div className="empty">No finding matches the filter.</div>}
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}

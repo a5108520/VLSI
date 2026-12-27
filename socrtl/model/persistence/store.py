@@ -26,10 +26,12 @@ import sqlite3
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from enum import Enum
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_origin
 
+import pydantic_core
 from pydantic import BaseModel
 
 from socrtl.model.schema.design_model import DesignModel
@@ -224,6 +226,51 @@ class SaveResult:
     created: bool
 
 
+def _is_local_fixed_disk(path: Path) -> bool:
+    """True only when ``path`` is on a local fixed/RAM disk (never UNC/SMB/network share)."""
+    s = str(path)
+    if s == ":memory:" or s.startswith(("\\\\", "//")):
+        return False
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    rs = str(resolved)
+    if rs.startswith(("\\\\", "//")):
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            drive = resolved.drive
+            if not drive:
+                return False
+            dtype = ctypes.windll.kernel32.GetDriveTypeW(drive + "\\")
+            return dtype in (3, 6)  # DRIVE_FIXED (3) or DRIVE_RAMDISK (6)
+        except Exception:  # noqa: BLE001
+            return False
+    return True
+
+
+def _apply_pragmas(conn: sqlite3.Connection, path: Path, read_only: bool) -> None:
+    """Apply safe SQLite performance pragmas (never WAL; mmap_size only on read-only local fixed disks)."""
+    if str(path) == ":memory:":
+        return
+    pragmas = [
+        "PRAGMA cache_size = -65536",
+        "PRAGMA temp_store = MEMORY",
+    ]
+    if read_only:
+        pragmas.append("PRAGMA query_only = ON")
+        if _is_local_fixed_disk(path):
+            pragmas.append("PRAGMA mmap_size = 268435456")
+    for p in pragmas:
+        try:
+            conn.execute(p)
+        except sqlite3.OperationalError:
+            pass
+
+
 class SnapshotStore:
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
@@ -239,6 +286,7 @@ class SnapshotStore:
         else:
             self._conn = sqlite3.connect(str(self.path), isolation_level=None)
             self._conn.execute("PRAGMA foreign_keys = ON")
+        _apply_pragmas(self._conn, self.path, self._read_only)
         self._init_schema()
 
     def close(self) -> None:
@@ -380,20 +428,25 @@ class SnapshotStore:
     def _save_packed(self, sid: str, model: DesignModel) -> None:
         """Every table of ``model`` as compressed chunks (inside the caller's transaction). Objects are sorted by id, as
         rows were loaded, so a snapshot loads back in the same order whatever form it is stored in. Serialising (pydantic
-        core) and compressing run on several threads, one chunk each; chunks are written in order as they finish."""
+        core, GIL-bound) streams directly into background ``zlib.compress`` tasks (GIL-free) so both overlap."""
+        meta: list[tuple[str, int, int, int, Any]] = []
         with ThreadPoolExecutor(max_workers=_workers()) as pool:
             for t in TABLES:
-                items = sorted(getattr(model, t.attr), key=lambda e, a=t.id_attr: getattr(e, a))  # type: ignore[misc]
+                raw_items = getattr(model, t.attr)
+                if not raw_items:
+                    continue
+                items = sorted(raw_items, key=lambda e, a=t.id_attr: getattr(e, a))  # type: ignore[misc]
                 ta = _adapter(t.cls)
-                parts = [items[i:i + CHUNK] for i in range(0, len(items), CHUNK)]
-
-                def pack(part: list[Any], ta: Any = ta) -> tuple[int, int, bytes]:
+                for seq, i in enumerate(range(0, len(items), CHUNK)):
+                    part = items[i:i + CHUNK]
                     raw = ta.dump_json(part)
-                    return len(part), len(raw), zlib.compress(raw, _LEVEL)
-
+                    fut = pool.submit(zlib.compress, raw, _LEVEL)
+                    meta.append((t.attr, seq, len(part), len(raw), fut))
+            if meta:
                 self._conn.executemany(
                     "INSERT INTO snapshot_chunks (snapshot_id, tbl, seq, n, raw_bytes, data) VALUES (?,?,?,?,?,?)",
-                    ((sid, t.attr, seq, n, raw, blob) for seq, (n, raw, blob) in enumerate(pool.map(pack, parts))))
+                    ((sid, attr, seq, n, raw_len, fut.result()) for attr, seq, n, raw_len, fut in meta),
+                )
 
     def is_packed(self, snapshot_id: str) -> bool:
         if not self._has_table("snapshot_chunks"):
@@ -416,19 +469,34 @@ class SnapshotStore:
             return self._load_packed(snapshot_id, set(attrs))
 
     def _load_packed(self, snapshot_id: str, only: set[str] | None = None) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        with ThreadPoolExecutor(max_workers=_workers()) as pool:
-            for t in TABLES:
-                if only is not None and t.attr not in only:
-                    continue
-                blobs = [r[0] for r in self._conn.execute(
-                    "SELECT data FROM snapshot_chunks WHERE snapshot_id = ? AND tbl = ? ORDER BY seq", (snapshot_id, t.attr))]
-                ta = _adapter(t.cls)
-                items: list[Any] = []
-                for part in pool.map(lambda b, ta=ta: ta.validate_json(zlib.decompress(b)), blobs):
-                    items.extend(part)
-                out[t.attr] = tuple(items)
-        return out
+        table_cls = {t.attr: t.cls for t in TABLES if only is None or t.attr in only}
+        if not table_cls:
+            return {}
+        for cls in table_cls.values():
+            _adapter(cls)
+        if only is None:
+            rows = self._conn.execute(
+                "SELECT tbl, seq, data FROM snapshot_chunks WHERE snapshot_id = ? ORDER BY tbl, seq",
+                (snapshot_id,),
+            ).fetchall()
+        else:
+            placeholders = ",".join("?" for _ in table_cls)
+            rows = self._conn.execute(
+                f"SELECT tbl, seq, data FROM snapshot_chunks WHERE snapshot_id = ? AND tbl IN ({placeholders}) ORDER BY tbl, seq",
+                (snapshot_id, *table_cls),
+            ).fetchall()
+        # Filter to known tables (forward-compatible with future tables)
+        filtered = [(tbl, blob) for tbl, _seq, blob in rows if tbl in table_cls]
+        # zlib.decompress releases the GIL completely: decompress all chunks in parallel, then fast-construct models
+        if len(filtered) > 2:
+            with ThreadPoolExecutor(max_workers=min(_workers(), len(filtered))) as pool:
+                raws = list(pool.map(zlib.decompress, (b for _, b in filtered)))
+        else:
+            raws = [zlib.decompress(b) for _, b in filtered]
+        by_tbl: dict[str, list[Any]] = {attr: [] for attr in table_cls}
+        for (tbl, _), raw in zip(filtered, raws):
+            by_tbl[tbl].extend(_decode_chunk(table_cls[tbl], raw))
+        return {attr: tuple(items) for attr, items in by_tbl.items()}
 
     # ------------------------------------------------------------------ compressed storage of older snapshots
     def is_archived(self, snapshot_id: str) -> bool:
@@ -665,7 +733,7 @@ class SnapshotStore:
             "compilation": Compilation.model_validate(head["compilation"]),
         }
         if self.is_packed(snapshot_id):
-            return DesignModel(**fields, **self._load_packed(snapshot_id))
+            return DesignModel.model_construct(**fields, **self._load_packed(snapshot_id))
         for t in TABLES:
             if not self._has_table(t.name):
                 fields[t.attr] = ()
@@ -674,8 +742,12 @@ class SnapshotStore:
             rows = self._conn.execute(
                 f"SELECT data FROM {t.name} WHERE snapshot_id = ?{extra} ORDER BY id", (snapshot_id,)
             ).fetchall()
-            fields[t.attr] = tuple(t.cls.model_validate_json(r[0]) for r in rows)
-        return DesignModel(**fields)
+            if not rows:
+                fields[t.attr] = ()
+            else:
+                raw = ("[" + ",".join(r[0] for r in rows) + "]").encode("utf-8")
+                fields[t.attr] = tuple(_decode_chunk(t.cls, raw))
+        return DesignModel.model_construct(**fields)
 
 
 @dataclass(frozen=True)
@@ -694,6 +766,244 @@ def _adapter(cls: type[BaseModel]) -> Any:
 
         _ADAPTERS[cls] = TypeAdapter(list[cls])  # type: ignore[valid-type]
     return _ADAPTERS[cls]
+
+
+@dataclass(frozen=True)
+class _FastSpec:
+    cls: type[BaseModel]
+    keys: set[str]
+    enum_fields: tuple[tuple[str, dict[Any, Any], bool], ...]
+    tuple_fields: tuple[tuple[str, bool], ...]
+    submodel_tuple_fields: tuple[tuple[str, _FastSpec], ...]
+
+
+_FAST_SPECS: dict[type[BaseModel], _FastSpec | None] = {}
+_SKIP_FAST = {DefinitionSyntax, ProcessTree}  # tiny or recursive AST tables -> use TypeAdapter directly
+
+
+def _unwrap_optional(ann: Any) -> tuple[Any, bool]:
+    origin = get_origin(ann)
+    if origin is None:
+        return ann, False
+    args = get_args(ann)
+    if type(None) in args:
+        non_none = [a for a in args if a is not type(None)]
+        if len(non_none) == 1:
+            return non_none[0], True
+    return ann, False
+
+
+def _build_fast_spec(cls: type[BaseModel]) -> _FastSpec | None:
+    if cls in _SKIP_FAST:
+        return None
+    enum_fields: list[tuple[str, dict[Any, Any], bool]] = []
+    tuple_fields: list[tuple[str, bool]] = []
+    submodel_tuple_fields: list[tuple[str, _FastSpec]] = []
+    for fname, finfo in cls.model_fields.items():
+        ann, allow_none = _unwrap_optional(finfo.annotation)
+        if isinstance(ann, type) and issubclass(ann, Enum):
+            enum_fields.append((fname, {e.value: e for e in ann}, allow_none))
+            continue
+        origin = get_origin(ann)
+        if origin is tuple:
+            targs = get_args(ann)
+            if len(targs) == 2 and targs[1] is Ellipsis:
+                elem = targs[0]
+                if isinstance(elem, type) and issubclass(elem, BaseModel):
+                    sub = _get_fast_spec(elem)
+                    if sub is None:
+                        return None
+                    submodel_tuple_fields.append((fname, sub))
+                elif get_origin(elem) is tuple:
+                    tuple_fields.append((fname, True))
+                else:
+                    tuple_fields.append((fname, False))
+            else:
+                return None
+        elif isinstance(ann, type) and issubclass(ann, BaseModel):
+            return None
+    return _FastSpec(
+        cls=cls,
+        keys=set(cls.model_fields.keys()),
+        enum_fields=tuple(enum_fields),
+        tuple_fields=tuple(tuple_fields),
+        submodel_tuple_fields=tuple(submodel_tuple_fields),
+    )
+
+
+def _get_fast_spec(cls: type[BaseModel]) -> _FastSpec | None:
+    if cls not in _FAST_SPECS:
+        _FAST_SPECS[cls] = _build_fast_spec(cls)
+    return _FAST_SPECS[cls]
+
+
+def _decode_chunk(cls: type[BaseModel], raw: bytes) -> list[Any]:
+    """Fast chunk deserializer using pydantic_core.from_json + model_construct semantics;
+    falls back cleanly to TypeAdapter.validate_json on any schema/type anomaly."""
+    spec = _get_fast_spec(cls)
+    if spec is None or spec.submodel_tuple_fields:
+        return _adapter(cls).validate_json(raw)
+    try:
+        rows = pydantic_core.from_json(raw)
+        if not isinstance(rows, list):
+            return _adapter(cls).validate_json(raw)
+        if not rows:
+            return []
+        keys = spec.keys
+        if rows[0].keys() != keys:
+            return _adapter(cls).validate_json(raw)
+        nkeys = len(keys)
+        ef = spec.enum_fields
+        tf = spec.tuple_fields
+        _new = cls.__new__
+        _set = object.__setattr__
+        out: list[Any] = []
+        append = out.append
+
+        # Specialized fast paths for the hottest entity shapes (zero inner loops, shared fields_set on frozen entities)
+        if not ef and not tf:
+            for d in rows:
+                if len(d) != nkeys:
+                    append(cls.model_validate(d))
+                    continue
+                obj = _new(cls)
+                _set(obj, "__dict__", d)
+                _set(obj, "__pydantic_fields_set__", keys)
+                _set(obj, "__pydantic_extra__", None)
+                _set(obj, "__pydantic_private__", None)
+                append(obj)
+            return out
+
+        if not ef and len(tf) == 1:
+            fn, is_2d = tf[0]
+            if not is_2d:
+                for d in rows:
+                    if len(d) != nkeys:
+                        append(cls.model_validate(d))
+                        continue
+                    v = d[fn]
+                    d[fn] = tuple(v) if v else ()
+                    obj = _new(cls)
+                    _set(obj, "__dict__", d)
+                    _set(obj, "__pydantic_fields_set__", keys)
+                    _set(obj, "__pydantic_extra__", None)
+                    _set(obj, "__pydantic_private__", None)
+                    append(obj)
+                return out
+            for d in rows:
+                if len(d) != nkeys:
+                    append(cls.model_validate(d))
+                    continue
+                v = d[fn]
+                d[fn] = tuple(tuple(x) for x in v) if v else ()
+                obj = _new(cls)
+                _set(obj, "__dict__", d)
+                _set(obj, "__pydantic_fields_set__", keys)
+                _set(obj, "__pydantic_extra__", None)
+                _set(obj, "__pydantic_private__", None)
+                append(obj)
+            return out
+
+        if len(ef) == 1 and not tf:
+            fn0, lut0, opt0 = ef[0]
+            for d in rows:
+                if len(d) != nkeys:
+                    append(cls.model_validate(d))
+                    continue
+                v0 = d[fn0]
+                if v0 is not None:
+                    d[fn0] = lut0[v0]
+                elif not opt0:
+                    raise KeyError(fn0)
+                obj = _new(cls)
+                _set(obj, "__dict__", d)
+                _set(obj, "__pydantic_fields_set__", keys)
+                _set(obj, "__pydantic_extra__", None)
+                _set(obj, "__pydantic_private__", None)
+                append(obj)
+            return out
+
+        if len(ef) == 2 and not tf:
+            (fn0, lut0, opt0), (fn1, lut1, opt1) = ef
+            for d in rows:
+                if len(d) != nkeys:
+                    append(cls.model_validate(d))
+                    continue
+                v0 = d[fn0]
+                if v0 is not None:
+                    d[fn0] = lut0[v0]
+                elif not opt0:
+                    raise KeyError(fn0)
+                v1 = d[fn1]
+                if v1 is not None:
+                    d[fn1] = lut1[v1]
+                elif not opt1:
+                    raise KeyError(fn1)
+                obj = _new(cls)
+                _set(obj, "__dict__", d)
+                _set(obj, "__pydantic_fields_set__", keys)
+                _set(obj, "__pydantic_extra__", None)
+                _set(obj, "__pydantic_private__", None)
+                append(obj)
+            return out
+
+        if len(ef) == 3 and len(tf) == 1 and not tf[0][1]:
+            (fn0, lut0, opt0), (fn1, lut1, opt1), (fn2, lut2, opt2) = ef
+            tfn = tf[0][0]
+            for d in rows:
+                if len(d) != nkeys:
+                    append(cls.model_validate(d))
+                    continue
+                v0 = d[fn0]
+                if v0 is not None:
+                    d[fn0] = lut0[v0]
+                elif not opt0:
+                    raise KeyError(fn0)
+                v1 = d[fn1]
+                if v1 is not None:
+                    d[fn1] = lut1[v1]
+                elif not opt1:
+                    raise KeyError(fn1)
+                v2 = d[fn2]
+                if v2 is not None:
+                    d[fn2] = lut2[v2]
+                elif not opt2:
+                    raise KeyError(fn2)
+                vt = d[tfn]
+                d[tfn] = tuple(vt) if vt else ()
+                obj = _new(cls)
+                _set(obj, "__dict__", d)
+                _set(obj, "__pydantic_fields_set__", keys)
+                _set(obj, "__pydantic_extra__", None)
+                _set(obj, "__pydantic_private__", None)
+                append(obj)
+            return out
+
+        for d in rows:
+            if len(d) != nkeys:
+                append(cls.model_validate(d))
+                continue
+            for fn, lut, allow_none in ef:
+                v = d[fn]
+                if v is not None:
+                    d[fn] = lut[v]
+                elif not allow_none:
+                    raise KeyError(fn)
+            for fn, is_2d in tf:
+                v = d[fn]
+                if v:
+                    d[fn] = tuple(tuple(x) for x in v) if is_2d else tuple(v)
+                else:
+                    d[fn] = ()
+            obj = _new(cls)
+            _set(obj, "__dict__", d)
+            _set(obj, "__pydantic_fields_set__", keys)
+            _set(obj, "__pydantic_extra__", None)
+            _set(obj, "__pydantic_private__", None)
+            append(obj)
+        return out
+    except (KeyError, TypeError, ValueError):
+        return _adapter(cls).validate_json(raw)
 
 
 def _workers() -> int:

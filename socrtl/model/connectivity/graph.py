@@ -15,6 +15,7 @@ the collapsed views of the trace API. The HIERARCHICAL layer is never altered.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from socrtl.model.schema import ids
@@ -90,7 +91,7 @@ class Reach:
 @dataclass
 class Graph:
     endpoints: dict[str, Endpoint]
-    edges: list[ConnectivityEdge]
+    edges: Sequence[ConnectivityEdge]
     t_out: dict[str, list[ConnectivityEdge]] = field(default_factory=dict)
     t_in: dict[str, list[ConnectivityEdge]] = field(default_factory=dict)
     out_all: dict[str, list[ConnectivityEdge]] = field(default_factory=dict)
@@ -98,18 +99,65 @@ class Graph:
     by_id: dict[str, ConnectivityEdge] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for e in self.edges:
-            if e.layer != EdgeLayer.HIERARCHICAL:
+        edges = self.edges
+        if len(edges) > 1000:
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._build(edges)
+        else:
+            self._build(edges)
+
+    def _build(self, edges: Sequence[ConnectivityEdge]) -> None:
+        by_id = self.by_id
+        out_all = self.out_all
+        in_all = self.in_all
+        t_out = self.t_out
+        t_in = self.t_in
+        HIER = EdgeLayer.HIERARCHICAL
+        BIDIR = EdgeKind.BIDIRECTIONAL
+        UNK = MappingKind.UNKNOWN
+        TK = TRANSPARENT_KINDS
+        for e in edges:
+            if e.layer != HIER:
                 continue
-            self.by_id[e.id] = e
-            self.out_all.setdefault(e.source_id, []).append(e)
-            self.in_all.setdefault(e.target_id, []).append(e)
-            if e.kind == EdgeKind.BIDIRECTIONAL:  # flows both ways
-                self.out_all.setdefault(e.target_id, []).append(e)
-                self.in_all.setdefault(e.source_id, []).append(e)
-            if is_transparent(e):
-                self.t_out.setdefault(e.source_id, []).append(e)
-                self.t_in.setdefault(e.target_id, []).append(e)
+            by_id[e.id] = e
+            src = e.source_id
+            dst = e.target_id
+            lst = out_all.get(src)
+            if lst is None:
+                out_all[src] = [e]
+            else:
+                lst.append(e)
+            lst = in_all.get(dst)
+            if lst is None:
+                in_all[dst] = [e]
+            else:
+                lst.append(e)
+            k = e.kind
+            if k == BIDIR:  # flows both ways
+                lst = out_all.get(dst)
+                if lst is None:
+                    out_all[dst] = [e]
+                else:
+                    lst.append(e)
+                lst = in_all.get(src)
+                if lst is None:
+                    in_all[src] = [e]
+                else:
+                    lst.append(e)
+            elif (k in TK and e.mapping != UNK and e.width is not None
+                  and e.source_lsb is not None and e.target_lsb is not None):
+                lst = t_out.get(src)
+                if lst is None:
+                    t_out[src] = [e]
+                else:
+                    lst.append(e)
+                lst = t_in.get(dst)
+                if lst is None:
+                    t_in[dst] = [e]
+                else:
+                    lst.append(e)
 
     # ------------------------------------------------------------ predicates
     def is_driver(self, ep: str) -> bool:

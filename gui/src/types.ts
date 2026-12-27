@@ -401,6 +401,12 @@ export interface InstanceConnRow {
   peer_range?: string | null;
 }
 
+export interface TruncatedPortInfo {
+  port: string;
+  shown: number;
+  limit: number;
+}
+
 export interface InstanceConnectivity {
   instance: string;
   name: string;
@@ -412,4 +418,10 @@ export interface InstanceConnectivity {
   peers: InstanceConnPeer[];
   rows: InstanceConnRow[];
   truncated?: boolean;
+  truncated_ports?: TruncatedPortInfo[];
+  rows_truncated?: boolean;
+  max_rows?: number;
+  max_peers_per_port?: number;
+  ignore_clk_rst?: boolean;
+  skipped_clk_rst?: number;
 }

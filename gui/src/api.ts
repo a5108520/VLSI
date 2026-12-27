@@ -188,8 +188,18 @@ export const api = {
   hierarchySearch: (q: string, limit = 300) =>
     get<{ rows: HierarchyRow[]; matches: number; truncated: boolean }>("hierarchy/search", { q, limit }),
   instance: (path: string) => get<InstanceDetail>("instance", { path }),
-  instanceConnectivity: (path: string, mode: "resolved" | "direct" = "resolved") =>
-    get<import("./types").InstanceConnectivity>("instance/connectivity", { path, mode }),
+  instanceConnectivity: (
+    path: string,
+    mode: "resolved" | "direct" = "resolved",
+    opts?: { max_rows?: number; max_peers_per_port?: number; ignore_clk_rst?: boolean },
+  ) =>
+    get<import("./types").InstanceConnectivity>("instance/connectivity", {
+      path,
+      mode,
+      max_rows: opts?.max_rows,
+      max_peers_per_port: opts?.max_peers_per_port,
+      ignore_clk_rst: opts?.ignore_clk_rst ? true : undefined,
+    }),
   graph: (scope: string, expand: string[] = [], detail = false) =>
     get<SchGraph>("graph", { scope, expand: expand.join(","), max_nodes: 500, detail }),
   /** The operator-level logic graph of one instance (extracted on demand, cached on the server). `only` continues after a boundary. */

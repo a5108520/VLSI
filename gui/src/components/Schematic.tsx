@@ -4,7 +4,10 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { api } from "../api";
-import { layoutDetail, layoutGraph, nodePasses, visiblePins, type Laid, type NodeData, type PinFilter } from "../layout";
+import {
+  cancelElkLayout, LayoutCancelledError, layoutDetail, layoutGraph, nodePasses, visiblePins,
+  type Laid, type NodeData, type PinFilter,
+} from "../layout";
 import { matcher, parsePinQuery } from "../pattern";
 import { highlightFromTrace, signalKey } from "../model";
 import type { DrawnWire, SchEdge, SchGraph, SchNode, TraceResult } from "../types";
@@ -43,21 +46,9 @@ interface Props {
 }
 
 const NO_NODES: string[] = [];
-// laid-out scopes, most recent first: going back to a scope (or re-applying the same view) skips ELK entirely
-const LAYOUTS: { key: string; laid: Laid }[] = [];
-function hashText(s: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return (h >>> 0).toString(36) + ":" + s.length;
-}
-async function cachedLayout(key: string, make: () => Promise<Laid>): Promise<Laid> {
-  const hit = LAYOUTS.findIndex((x) => x.key === key);
-  if (hit >= 0) { const [e] = LAYOUTS.splice(hit, 1); LAYOUTS.unshift(e); return e.laid; }
-  const laid = await make();
-  LAYOUTS.unshift({ key, laid });
-  LAYOUTS.length = Math.min(LAYOUTS.length, 24);
-  return laid;
-}
+const EMPTY_GRAPH: SchGraph = { scope: "", nodes: [], edges: [], truncated: false, max_nodes: 0, notes: [] };
+const minimapNodeColor = (n: Node) =>
+  n.type === "instance" || n.type === "pininstance" ? "#3b7dd8" : n.type === "portterm" || n.type === "boundary" ? "#b0894a" : "#6b7280";
 
 async function loadScope(scope: string, expanded: string[], inner: Record<string, SchGraph>, detail = false): Promise<SchGraph> {
   const g = await api.graph(scope, [], detail);
@@ -100,13 +91,14 @@ function Canvas(p: Props) {
   const [busy, setBusy] = useState(false);   // a layout is being computed (in the worker): say so, never look frozen
   const [findOpen, setFindOpen] = useState(false);
   const [localQ, setLocalQ] = useState("");
+  const [forceElk, setForceElk] = useState(false);
   const findInputRef = useRef<HTMLInputElement>(null);
   const rf = useReactFlow();
   const lasso = useRef<Record<string, boolean>>({});
   const expandedKey = p.expanded.join("|");
   const fetchKey = `${p.scope}#${expandedKey}#${p.detail}`;
 
-  useEffect(() => { setLocalQ(""); setDragPos({}); }, [p.scope, expandedKey, p.detail]);
+  useEffect(() => { setLocalQ(""); setDragPos({}); setForceElk(false); }, [p.scope, expandedKey, p.detail]);
 
   // 1) Network fetch decoupled from pinFilter: typing in the pin filter never re-fetches /api/graph.
   useEffect(() => {
@@ -131,19 +123,24 @@ function Canvas(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchKey]);
 
+  const cbRef = useRef(p);
+  cbRef.current = p;
+
   // 2) Layout computation: in Grouped mode independent of pinFilter; in Pins mode re-runs client-side only.
+  // Selection / hover / trace-highlight updates never trigger this effect; layout.ts caches ELK geometry in an LRU cache.
   const layoutFilterQ = p.detail ? p.pinFilter.q : "";
   const layoutFilterUnconn = p.detail ? p.pinFilter.unconnectedOnly : false;
   const lastRevKey = useRef("");
   useEffect(() => {
     if (!fetched || fetched.key !== fetchKey) return;
     let cancel = false;
+    const ac = new AbortController();
     const t = setTimeout(() => { if (!cancel) setBusy(true); }, 150);
     (async () => {
       try {
         const filter: PinFilter = { q: layoutFilterQ, unconnectedOnly: layoutFilterUnconn };
-        const lkey = `${fetched.detail ? "D" : "G"}#${filter.q}#${filter.unconnectedOnly}#${hashText(JSON.stringify([fetched.graph, fetched.inner]))}`;
-        const l = await cachedLayout(lkey, () => (fetched.detail ? layoutDetail(fetched.graph, filter) : layoutGraph(fetched.graph, fetched.inner)));
+        const lOpts = { forceElk, signal: ac.signal };
+        const l = await (fetched.detail ? layoutDetail(fetched.graph, filter, lOpts) : layoutGraph(fetched.graph, fetched.inner, null, lOpts));
         if (cancel) return;
         setLaid(l);
         if (lastRevKey.current !== fetched.key) {
@@ -151,17 +148,16 @@ function Canvas(p: Props) {
           setRev((r) => r + 1);
         }
         setErr(null);
-        try { p.onLaid?.(toDossier(l, fetched.scope)); } catch { /* best effort */ }
+        try { cbRef.current.onLaid?.(toDossier(l, fetched.scope)); } catch { /* best effort */ }
       } catch (e) {
-        if (!cancel) setErr((e as Error).message);
+        if (!cancel && !(e instanceof LayoutCancelledError)) setErr((e as Error).message);
       } finally {
         clearTimeout(t);
         if (!cancel) setBusy(false);
       }
     })();
-    return () => { cancel = true; clearTimeout(t); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetched, fetchKey, layoutFilterQ, layoutFilterUnconn]);
+    return () => { cancel = true; ac.abort(); cancelElkLayout(); clearTimeout(t); };
+  }, [fetched, fetchKey, layoutFilterQ, layoutFilterUnconn, forceElk]);
 
   useEffect(() => {
     if (!laid) return;
@@ -193,7 +189,7 @@ function Canvas(p: Props) {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [rf, laid]);
+  }, [rf]);
 
   // Ctrl+F / Cmd+F opens the canvas Find bar in both Grouped and Pins modes
   useEffect(() => {
@@ -211,8 +207,7 @@ function Canvas(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const hl = useMemo(() => highlightFromTrace(graph ?? { scope: "", nodes: [], edges: [], truncated: false, max_nodes: 0, notes: [] }, p.trace),
-    [graph, p.trace]);
+  const hl = useMemo(() => highlightFromTrace(graph ?? EMPTY_GRAPH, p.trace), [graph, p.trace]);
 
   // the pin filter / Ctrl+F box as a FIND: instances that match (name / path / module, or one of their pins) are lit, the rest
   // dimmed, and the view zooms to them; the find bar steps through them one by one (works in Grouped and Pins modes)
@@ -246,10 +241,14 @@ function Canvas(p: Props) {
   }, [laid, matches, at, rf]);
 
   const selNodes = p.selNodes ?? NO_NODES;
+  const selNodesKey = selNodes.join("\0");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const selNodeSet = useMemo(() => new Set(selNodes), [selNodesKey]);
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [crumbHover, setCrumbHover] = useState<Element | null>(null);
   const isInst = (n: Node) => (n.data as NodeData).node.kind === "instance" && !n.parentId;
+  const canDrag = !!p.onDropOnNode;
   // node objects keep their identity unless THEIR state changes: dragging one node of a big scope must not make
   // React Flow re-measure every node on every mouse move
   const nodeCache = useRef(new Map<string, { src: Node<NodeData>; key: string; out: Node<NodeData> }>());
@@ -257,9 +256,9 @@ function Canvas(p: Props) {
     const next = new Map<string, { src: Node<NodeData>; key: string; out: Node<NodeData> }>();
     const out: Node<NodeData>[] = [];
     for (const n of laid?.nodes ?? []) {
-      const sel = p.selectedPath === n.id || selNodes.includes(n.id);
+      const sel = p.selectedPath === n.id || selNodeSet.has(n.id);
       const pos = dragPos[n.id];
-      const drag = isInst(n) && !!p.onDropOnNode;
+      const drag = isInst(n) && canDrag;
       const find = !matchSet.size || (n.data as NodeData).node?.kind !== "instance" ? "" : matchSet.has(n.id) ? "sch-match" : "sch-dim";
       const cls = [dropTarget === n.id ? "drop-target" : "", find].filter(Boolean).join(" ") || undefined;
       const key = `${sel}|${pos ? `${pos.x},${pos.y}` : ""}|${drag}|${cls ?? ""}`;
@@ -271,29 +270,52 @@ function Canvas(p: Props) {
     }
     nodeCache.current = next;
     return out;
-  }, [laid, p.selectedPath, selNodes, dragPos, dropTarget, matchSet]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [laid, p.selectedPath, selNodeSet, canDrag, dragPos, dropTarget, matchSet]);
   const crumbAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[data-testid^="crumb-"]') ?? null;
 
-  const edges: Edge[] = useMemo(() => (laid?.edges ?? []).map((e) => {
-    const d = e.data as { base?: string; edge?: SchEdge } | undefined;
-    const base = d?.base ?? e.id;
-    // pins view: one wire per signal - lit only if THAT signal is on the trace; grouped view: the bundle carrying it
-    const lit = d?.base ? !!d.edge?.signals.some((s) => hl.signals.has(signalKey(s))) : hl.edges.has(base);
-    const on = lit || p.selectedEdgeId === e.id;
-    return on ? { ...e, animated: lit, style: { ...e.style, stroke: "#1769e0", strokeWidth: 3.2 },
-                  className: "edge-on", zIndex: 10 } : e;
-  }), [laid, hl, p.selectedEdgeId]);
+  const edgeCache = useRef(new Map<string, { src: Edge; key: string; out: Edge }>());
+  const edges: Edge[] = useMemo(() => {
+    const next = new Map<string, { src: Edge; key: string; out: Edge }>();
+    const out: Edge[] = [];
+    for (const e of laid?.edges ?? []) {
+      const d = e.data as { base?: string; edge?: SchEdge } | undefined;
+      const base = d?.base ?? e.id;
+      // pins view: one wire per signal - lit only if THAT signal is on the trace; grouped view: the bundle carrying it
+      const lit = d?.base ? !!d.edge?.signals.some((s) => hl.signals.has(signalKey(s))) : hl.edges.has(base);
+      const on = lit || p.selectedEdgeId === e.id;
+      const key = `${lit ? 1 : 0}|${on ? 1 : 0}`;
+      const prev = edgeCache.current.get(e.id);
+      const o = prev && prev.src === e && prev.key === key ? prev.out
+        : on ? { ...e, animated: lit, style: { ...e.style, stroke: "#1769e0", strokeWidth: 3.2 }, className: "edge-on", zIndex: 10 } : e;
+      next.set(e.id, { src: e, key, out: o });
+      out.push(o);
+    }
+    edgeCache.current = next;
+    return out;
+  }, [laid, hl, p.selectedEdgeId]);
 
-  const selPins = useMemo(() => new Set(p.selPins ?? []), [p.selPins]);
+  const selPinsKey = (p.selPins ?? NO_NODES).join("\0");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const selPins = useMemo(() => new Set(p.selPins ?? NO_NODES), [selPinsKey]);
+  const isBig = (laid?.nodes.length ?? 0) > 80;
+  const hasIssues = !!p.onIssues;
+  const hasShowRtl = !!p.onShowRtl;
+  const hasLogic = !!p.onLogic;
   const ctx = useMemo(() => ({
-    selectedNode: p.selectedPath, highlighted: hlNodes, hlPins: hl.pins, onToggle: p.onToggle, onDrill: p.onDrill,
-    onSelectEdge: p.onSelectEdge, onSelectPin: p.onSelectPin, selectedPin: p.selectedPin, selPins,
-    onPinClick: (path: string, add: boolean) => (p.onPinClick ? p.onPinClick(path, add) : p.onSelectPin(path)),
-    onPinContext: (path: string, x: number, y: number) => p.onContext?.({ kind: "pin", path }, x, y),
-    onEdgeContext: (edge: SchEdge, x: number, y: number) => p.onContext?.({ kind: "edge", edge }, x, y),
-    onIssues: p.onIssues, onShowRtl: p.onShowRtl, onLogic: p.onLogic,
-    big: (laid?.nodes.length ?? 0) > 80,
-  }), [laid, p.selectedPath, hl, hlNodes, p.onToggle, p.onDrill, p.onSelectEdge, p.onSelectPin, p.selectedPin, selPins, p.onPinClick, p.onContext, p.onIssues, p.onShowRtl, p.onLogic]);  // eslint-disable-line react-hooks/exhaustive-deps
+    selectedNode: p.selectedPath, highlighted: hlNodes, hlPins: hl.pins,
+    onToggle: (id: string) => cbRef.current.onToggle(id),
+    onDrill: (id: string) => cbRef.current.onDrill(id),
+    onSelectEdge: (edge: SchEdge) => cbRef.current.onSelectEdge(edge),
+    onSelectPin: (path: string) => cbRef.current.onSelectPin(path),
+    selectedPin: p.selectedPin, selPins,
+    onPinClick: (path: string, add: boolean) => (cbRef.current.onPinClick ? cbRef.current.onPinClick(path, add) : cbRef.current.onSelectPin(path)),
+    onPinContext: (path: string, x: number, y: number) => cbRef.current.onContext?.({ kind: "pin", path }, x, y),
+    onEdgeContext: (edge: SchEdge, x: number, y: number) => cbRef.current.onContext?.({ kind: "edge", edge }, x, y),
+    onIssues: hasIssues ? (path: string) => cbRef.current.onIssues?.(path) : undefined,
+    onShowRtl: hasShowRtl ? (path: string) => cbRef.current.onShowRtl?.(path) : undefined,
+    onLogic: hasLogic ? () => cbRef.current.onLogic?.() : undefined,
+    big: isBig,
+  }), [isBig, p.selectedPath, hl.pins, hlNodes, p.selectedPin, selPins, hasIssues, hasShowRtl, hasLogic]);
 
   if (err) return <div className="empty err" data-testid="schematic-error">{err}</div>;
   return (
@@ -304,7 +326,7 @@ function Canvas(p: Props) {
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.05} maxZoom={2}
         proOptions={{ hideAttribution: true }} nodesConnectable={p.detail} connectionMode={ConnectionMode.Loose}
         elementsSelectable deleteKeyCode={null} multiSelectionKeyCode={null}
-        onlyRenderVisibleElements={p.detail && nodes.length + edges.length > 600}
+        onlyRenderVisibleElements={nodes.length + edges.length > 600}
         onMoveStart={() => box.current?.closest(".schematic")?.classList.add("sch-moving")}
         onMoveEnd={() => box.current?.closest(".schematic")?.classList.remove("sch-moving")}
         onSelectionStart={() => { lasso.current = {}; }}
@@ -358,7 +380,7 @@ function Canvas(p: Props) {
       >
         <Background gap={20} color="rgba(128,142,165,.35)" />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={(n) => (n.type === "instance" || n.type === "pininstance" ? "#3b7dd8" : n.type === "portterm" || n.type === "boundary" ? "#b0894a" : "#6b7280")} nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
+        <MiniMap pannable zoomable nodeColor={minimapNodeColor} nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
       </ReactFlow>
       {(findOpen || q) && laid && (
         <div className="sch-findbar" data-testid="sch-findbar">
@@ -385,6 +407,18 @@ function Canvas(p: Props) {
       {graph?.truncated && <div className="banner" data-testid="truncated-banner">{graph.notes.join(" ")}</div>}
       {p.detail && graph && graph.nodes.length > 150 && !p.pinFilter.q && !busy && (
         <div className="banner" data-testid="pins-heavy">{graph.nodes.length} instances in the pins view: use the Grouped view, a pin filter (glob / re:), or drill into one instance for a lighter canvas.</div>)}
+      {laid?.layoutMode === "fast" && !busy && (
+        <div className="sch-fast-chip" data-testid="sch-fast-layout">
+          <span>Fast layout · {Math.max(1, Math.round(laid.layoutMs ?? 0))}ms</span>
+          <button
+            data-testid="sch-force-elk"
+            title="Run full crossing-minimized ELK layout on this scope (slower on huge scopes)"
+            onClick={() => setForceElk(true)}
+          >
+            Full ELK layout
+          </button>
+        </div>
+      )}
       {busy && <div className="sch-busy" data-testid="schematic-busy"><span className="spin" /> laying out {p.scope.split(".").pop()}…</div>}
     </SchematicCtx.Provider>
   );

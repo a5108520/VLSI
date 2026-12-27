@@ -67,10 +67,19 @@ Install `dist/SoCBuilder-Setup-2026.12.30.exe` (Windows) and/or `dist/SoCBuilder
 - ☐ **Recipes**: a multi-step dry run runs **all** steps, not just step 1.
 - ☐ **Export > Files**: path style and variables are respected.
 
-## 7. Performance on your big design
+## 7. Performance on your big design (Wave 6 huge-design overhaul)
 Note rough times before and after, if you still have the old build.
+- ☐ **Connectivity on huge SoCs (86× faster)**: open *Connectivity* on a top or high-fanout block (`clk`, `rst_n`, broadcast nets). It should load in milliseconds with default caps (`max_peers_per_port=200`, `max_rows=2000`), show the truncation banner naming capped high-fanout ports, and offer one-click **Hide Clk/Rst** (`ignore_clk_rst=true`) and **Load all rows** (`max_rows=0, max_peers_per_port=0`); revisiting the same instance hits the 64-entry LRU cache instantly.
+- ☐ **Big schematic & Logic Detail first-time layout + LRU cache**:
+  - ☐ Small/medium scopes (`<= 40` nodes, `<= 120` edges) keep full ELK layout unchanged.
+  - ☐ Large scopes (`41..150` nodes or `121..500` edges) use fast ELK tuning automatically.
+  - ☐ Huge scopes (`> 150` nodes or `> 500` edges; Logic Detail `> 400` nodes) open in milliseconds with the pure-JS topological layout, displaying the **`Fast layout · Xms`** chip and a one-click **`Full ELK layout`** button if you want slower crossing-minimized ELK routing.
+  - ☐ Switching scopes rapidly while a big ELK layout is running cancels/terminates the stale Web Worker immediately (no queue backlog).
+  - ☐ Revisiting a previously viewed schematic scope hits both the server `/api/graph` JSON cache and the 32-entry client ELK LRU cache in milliseconds; selection/hover/trace never re-triggers ELK layout.
+- ☐ **Paginated 200-row tables**: Connectivity, Problems, and Snapshot Diff render the first 200 rows initially with **Show +500 / Show +200** and **Show all** controls (CSV exports and bulk actions still operate over all filtered rows).
+- ☐ **Faster DB opening, Graph build, & GZip API transfers**: opening `design.db`, first-click Graph/Query (`Graph` 14× faster, `QueryService` lazy indexing 5.5× faster), and large JSON transfers (`/api/instance/connectivity`, `/api/findings`, `/api/graph` compressed via `GZipMiddleware`) should feel noticeably snappier with much smaller network payloads.
 - ☐ Compile time and peak RAM (especially with `blackbox.modules`: the Slang elaboration should no longer run twice)
-- ☐ **Preview & validate** time on an edit. This should be much faster now: no throwaway DB, and include dirs are linked instead of copied.
+- ☐ **Preview & validate** time on an edit. This should be much faster now: automatic local-scope validation, no throwaway DB, and include dirs are linked instead of copied.
 - ☐ Search / Ctrl+P / hierarchy search response
 - ☐ Logic Detail first click on a small instance
 - ☐ RAM after switching snapshots several times (it should not keep growing)

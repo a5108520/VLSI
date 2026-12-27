@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import OrderedDict
 from dataclasses import asdict
 from pathlib import Path
 from threading import RLock
@@ -21,6 +22,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
 import socrtl
 from socrtl.model.persistence import SnapshotStore, StoreError
@@ -572,6 +574,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     threading.Thread(target=code_fingerprint, name="code-fingerprint", daemon=True).start()
     app = FastAPI(title="SoC Builder API", version=socrtl.__version__,
                   description="Compiler-backed SoC query/check API over immutable design snapshots.")
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.exception_handler(StoreError)
     async def _store_error(_request: Request, exc: StoreError) -> JSONResponse:
@@ -579,6 +582,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     lock = RLock()
     cache: dict[tuple[str, str], QueryService] = {}
+    graph_cache: OrderedDict[tuple, bytes] = OrderedDict()
+    graph_cache_lock = RLock()
+    _GRAPH_CACHE_PER_SNAP = 64
     explicit = Path(db_path) if db_path else None
     explicit_project = Path(project) if project else None
     explicit_changes = Path(changes_dir) if changes_dir else None
@@ -661,8 +667,11 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 store.close()
 
     def prune_search() -> None:
-        """Search lookup contexts and logic caches only for the designs the model cache still holds (GBs)."""
+        """Search lookup contexts, schematic response cache, and logic caches only for the designs the model cache still holds (GBs)."""
         keep = {k[1] for k in cache}
+        with graph_cache_lock:
+            for gk in [gk for gk in graph_cache if gk[0] not in keep]:
+                graph_cache.pop(gk, None)
         try:
             from socrtl.services import search_service as _SS
 
@@ -922,11 +931,24 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         return guard(build)
 
     @app.get("/api/instance/connectivity", tags=["query"])
-    def instance_connectivity(path: str, mode: str = "resolved", snapshot: Snap = None) -> dict[str, Any]:
+    def instance_connectivity(
+        path: str,
+        mode: str = "resolved",
+        max_peers_per_port: Annotated[int, Query(ge=0)] = 200,
+        max_rows: Annotated[int, Query(ge=0)] = 2000,
+        ignore_clk_rst: bool = False,
+        snapshot: Snap = None,
+    ) -> dict[str, Any]:
         """All instances/cells connected to ``path``, with a per-port net / from / to detail table."""
         if mode not in ("resolved", "direct"):
             raise HTTPException(422, "mode must be 'resolved' or 'direct'")
-        return guard(lambda: svc(snapshot).instance_connectivity(path, mode=mode))
+        return guard(lambda: svc(snapshot).instance_connectivity(
+            path,
+            mode=mode,
+            max_peers_per_port=max_peers_per_port,
+            max_rows=max_rows,
+            ignore_clk_rst=ignore_clk_rst,
+        ))
 
     @app.get("/api/endpoint", tags=["query"])
     def endpoint(path: str, snapshot: Snap = None) -> dict[str, Any]:
@@ -937,11 +959,27 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/graph", response_model=SchGraph, tags=["schematic"])
     def graph(scope: str, expand: str = "", max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
-              group: bool = True, detail: bool = False, snapshot: Snap = None) -> SchGraph:
+              group: bool = True, detail: bool = False, snapshot: Snap = None) -> Response:
         """`detail=true`: every port as a pin with its exact bit range, every wire unbundled."""
         q = svc(snapshot)
         exp = tuple(x for x in expand.split(",") if x)
-        return guard(lambda: scope_graph(active_model(q), scope, exp, max_nodes, group, detail))
+        m_act = active_model(q)
+        sid = q.model.snapshot_id
+        gkey = (sid, id(m_act), scope, exp, max_nodes, group, detail)
+        with graph_cache_lock:
+            cached = graph_cache.get(gkey)
+            if cached is not None:
+                graph_cache.move_to_end(gkey)
+                return Response(content=cached, media_type="application/json")
+        sg = guard(lambda: scope_graph(m_act, scope, exp, max_nodes, group, detail))
+        payload = sg.model_dump_json().encode("utf-8")
+        with graph_cache_lock:
+            graph_cache[gkey] = payload
+            graph_cache.move_to_end(gkey)
+            snap_keys = [k for k in graph_cache if k[0] == sid]
+            while len(snap_keys) > _GRAPH_CACHE_PER_SNAP:
+                graph_cache.pop(snap_keys.pop(0), None)
+        return Response(content=payload, media_type="application/json")
 
     @app.get("/api/logic", tags=["logic"])
     def logic(instance: str, max_ops: Annotated[int, Query(ge=1, le=5000)] = 200, only: str = "", skip: str = "",

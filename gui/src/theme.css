@@ -987,3 +987,18 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
 
 .plan-scope-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .plan-scope-badge { font-weight: 500; }
+
+/* Wave 6: pagination footers + connectivity high-fanout truncation banner */
+.tbl-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px;
+  border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--ink2); }
+.tbl-pager button { font-size: 11.5px; padding: 2px 8px; }
+.sd-pager { padding: 4px 10px; }
+.ic-trunc-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  padding: 5px 14px; background: var(--warn-bg); border-bottom: 1px solid var(--warn); color: var(--warn); font-size: 12px; }
+.ic-trunc-banner code { color: var(--ink); }
+.ic-trunc-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ic-trunc-acts button { font-size: 11.5px; padding: 2px 8px; }
+.sch-fast-chip { position: absolute; left: 56px; bottom: 12px; z-index: 6; display: inline-flex; align-items: center; gap: 8px;
+  padding: 3px 10px; border-radius: 12px; background: var(--menu-bg, var(--sidebar)); border: 1px solid var(--bd);
+  color: var(--ink2); font-size: 11px; box-shadow: var(--shadow); }
+.sch-fast-chip button { font-size: 11px; padding: 1px 7px; }
