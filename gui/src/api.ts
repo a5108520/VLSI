@@ -263,6 +263,11 @@ export const api = {
   ipNew: (body: IpNewBody) => post<IpNewInfo & { dest: string; catalog: string; registered: boolean }>("ip/new", body),
   candidates: (port: string, q?: string) => get<CandidateList>("candidates", { port, limit: 15, q }),
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
+  specList: () => get<{ folder: string; specs: string[] }>("spec"),
+  specNew: (ip: string, instance: string | null) => post<{ folder: string }>("spec/new", { ip, instance }),
+  specCheck: (ip: string) => post<{ problems: string[] }>("spec/check", { ip }),
+  specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
+  specExport: (ip: string, schematic: unknown) => post<{ written: string }>("spec/export", { ip, schematic }),
   dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number; run: string | null; run_path: string | null }>("export/dossier", body),
     /** Start an output run: <project>/out/out_<what>_<date_time>/ (export/, filelist/, dossier/ inside). */
     outputsRun: (what: string, scope?: string) => post<{ run: string; path: string; index: string }>("outputs/run", { what, scope }),

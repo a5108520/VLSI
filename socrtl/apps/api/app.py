@@ -4104,4 +4104,6 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         def index() -> FileResponse:
             return FileResponse(STATIC_DIR / "index.html")
 
+    from socrtl.apps.api import spec_routes
+    spec_routes.register(app, lambda: svc(None).model, lock)
     return app

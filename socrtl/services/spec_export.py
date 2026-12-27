@@ -80,7 +80,7 @@ def _table(head: list[str], rows: list[list[Any]]) -> str:
     return f'<div class="tw"><table class="grid"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def _generated(source: str, model: DesignModel, data: dict[str, Any]) -> str:
+def _generated(source: str, model: DesignModel, data: dict[str, Any], schematic: dict[str, Any] | None = None) -> str:
     root = D._root(model, data.get("instance"))
     ports = data.get("ports") or []
 
@@ -94,14 +94,16 @@ def _generated(source: str, model: DesignModel, data: dict[str, Any]) -> str:
         return port_table([p for p in ports if D._guess_kind(str(p.get("name", ""))) in ("clock", "reset")])
     if source == "parameters":
         return D._params_v2(model, data.get("instance"))
-    if source == "schematic":   # the diagram layout only exists in the GUI: list the blocks
-        return ('<div class="empty">No diagram in a command-line export.</div>'
+    if source == "schematic":   # the diagram layout only exists in the GUI
+        picture = (f'<div class="sch">{D.render_svg(D.from_payload(schematic))}</div>' if schematic else
+                   '<div class="empty">No diagram: export from the GUI with this block open in the schematic.</div>')
+        return (picture
                 + _table(["Block", "Module", "State"], [[b.get("name"), b.get("module"), b.get("state")]
                                                         for b in data.get("blocks") or []]))
     return f'<div class="empty">No generator for "{D._esc(source)}".</div>'
 
 
-def render_spec(model: DesignModel, root: Path, ip: str) -> str:
+def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, Any] | None = None) -> str:
     folder = root / "spec" / ip
     try:
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8")) or {}
@@ -112,7 +114,7 @@ def render_spec(model: DesignModel, root: Path, ip: str) -> str:
     for no, s in enumerate(sections, 1):
         sid = s["id"]
         written = folder / "sections" / f"{sid}.md"
-        html = _generated(str(s.get("source", "")), model, data) if s["type"] == "generated" else ""
+        html = _generated(str(s.get("source", "")), model, data, schematic) if s["type"] == "generated" else ""
         if written.is_file():
             text = re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig"))   # the title is the section's
             html += markdown(text)
@@ -134,9 +136,10 @@ def render_spec(model: DesignModel, root: Path, ip: str) -> str:
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
 
 
-def export_spec(model: DesignModel, root: Path, ip: str, out: Path | None = None) -> Path:
+def export_spec(model: DesignModel, root: Path, ip: str, out: Path | None = None,
+                schematic: dict[str, Any] | None = None) -> Path:
     """Write the HTML to ``out``, or into a new run folder ``out/out_<ip>_<date>/spec/``. Never overwrites."""
-    html = render_spec(model, root, ip)
+    html = render_spec(model, root, ip, schematic)
     run = None
     if out is None:
         project = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8")) if (root / "project.yaml").is_file() else {}

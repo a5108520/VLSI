@@ -11,6 +11,7 @@ import { ProjectDialog, reloadOnProject } from "./components/ProjectDialog";
 import { Welcome } from "./components/Welcome";
 import type { AppState } from "./api";
 import { ExportWorkspace } from "./components/ExportWorkspace";
+import { SpecPanel } from "./components/SpecPanel";
 import { IoStudio } from "./components/IoStudio";
 import { VirtualSystem } from "./components/VirtualSystem";
 import { HelpViewer } from "./components/HelpViewer";
@@ -123,6 +124,7 @@ export default function App() {
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
   const [drawn, setDrawn] = useState<DrawnWire | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [specOpen, setSpecOpen] = useState(false);
   const [ioOpen, setIoOpen] = useState<string | null | false>(false);
   const [ioRecipe, setIoRecipe] = useState<string | undefined>(undefined);
   const [vsysOpen, setVsysOpen] = useState(false);
@@ -685,6 +687,7 @@ export default function App() {
           run: () => { api.appOpen(r.project).then(() => window.location.reload()).catch((e) => setToast(e.message)); } })),
         "-" as const] : []),
       { id: "menu-connect", label: "Connect to Server…", run: () => setRemoteDlg(true) }, "-",
+      { id: "menu-spec", label: "Specification...", run: () => setSpecOpen(true) },
       { id: "menu-export", label: "Export Design…", run: () => setExportOpen(true) },
       { id: "menu-filelist", label: "Generate Filelist…", run: () => setExportOpen(true) }, "-",
       { id: "menu-edit-rtl", label: "Edit RTL (open the RTL editor)…", run: showRtlPanel }] },
@@ -1208,6 +1211,7 @@ export default function App() {
       {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
+      {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={selectedInstance} schematic={dossierSch.current} />}
       {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current} />}
     </div>
   );

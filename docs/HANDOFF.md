@@ -39,6 +39,9 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - Warning: `README.md` was found truncated (645 lines lost) after an editor-tool edit; restored from git plus the four `spec` rows. After editing a large file, check `git diff --numstat`.
 - **Next step:** block diagram in `spec export`.
 
+- GUI (Spec panel, **File > Specification...**): `gui/src/components/SpecPanel.tsx`, `socrtl/apps/api/spec_routes.py`; bundle rebuilt. `tsc --noEmit` passed; spec, API, README and dossier tests 143 passed. The panel has not been tried in a browser; vitest / Playwright and the full suite were not run.
+- Possible next: panel text editing, human-style diagram. Next (confirmed by the user): restyle spec / dossier like Arm / IMG reference manuals.
+
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
 - The repo is on a UNC share (`\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\02_Design\HDL_BOX`). Run git commands from that folder.
