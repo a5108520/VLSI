@@ -3,6 +3,17 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.29
+**CLI parity & desktop DB override.** Added `socbuilder connectivity <instance>` (with `--direction`, `--mode`, `--limit`, `--csv`, `--json`), `socbuilder logic <target>` (instance or endpoint driving cones & process trees, `--max-ops`, `--only`, `--skip`, `--json`), `socbuilder blackbox` (`list`, `add`, `remove`), and `socbuilder waivers` (`list`, `add-file`, `remove-file`, `remove`, `prune`). `socrtl/apps/desktop.py` now honors `SOCBUILDER_DB` in `project_db()` and `run_app()`.
+
+**IP & Waivers on-app disk browser.** Added `GET /api/fs/browse` (`mode=dir|file`, extension filters, `~` expansion, catalog/`ip.yaml`/`project.yaml` hints) and `idempotent` support on `POST /api/waivers/files`, plus a reusable `PathBrowser` modal wired into IP Catalog (`+ Catalog...`, New IP wizard) and Problems/Waivers (`Browse file...`, `Attach file...`, target waiver file picker).
+
+**SV hierarchy restructuring expressions & slices.** `flatten_instance`, `move_instance`, `move_instance_out`, and `extract_hierarchy` now handle concatenations (including constants), slice bus connections (constant slice folding, split-slice bus ports, proxy wires + `assign`), operator expressions, multi-dim/indexed part-selects, implicit `.sig` bindings, and resolved `localparam`s; schematic drag-to-regroup is gated behind `Alt+drag`.
+
+**Waiver CRUD, async equivalence, expanded trace/diff & GUI UX upgrades.** Added read-only `SnapshotStore` opens + HTTP 409 `StoreError` handling, `logic_service` cache pruning, waiver edit/delete/prune endpoints & UI, `DELETE /api/bulk_selections/{name}`, `GET /api/trace` (`stop_at_ff`, `ignore_clk_rst`, `bits`) and `GET /api/path` (`src_bits`, `dst_bits`), expanded `GET /api/snapshots/diff`, multi-step redo (`can_reapply`), non-blocking cancellable equivalence (`POST /api/equiv/start`, `GET /api/equiv/progress`, `POST /api/equiv/cancel`), scope back/forward history, dirty RTL tab badges, draggable split-editor divider, and debounced Command Palette search.
+
+**Big-design validation, workspace, diff & search performance.** Added in-memory `CompilationManager(None).compile_project(..., persist=False)` validation path, directory-linked (symlink / NTFS junction) workspace staging, single-pass `diff_snapshots()`, O(A log P) prefix-max-end `drivers()`, and zero-disk-read `template_members()`. Updated `README.md`, `docs/SOC_BUILDER.md`, and `socrtl/guides/*.md`.
+
 ## 2026.12.28
 **Instance connectivity trace (connected instances/cells table).** New `GET /api/instance/connectivity?path=<inst>&mode=resolved|direct` endpoint and GUI *Connectivity* tab showing every instance, cell, top port, constant, or logic block connected to a target instance. Includes clickable peer filter chips (incoming/outgoing counts), a sortable/filterable detail table (`Target Port`, `Dir`, `Width`, `Net`, `From (Instance : Port)`, `To (Instance : Port)`, `Peer Cell`, `Hops`), *Resolved* vs *Direct* mode toggle, unconnected port visibility, click-to-jump / trace actions, and CSV export. Reachable from the schematic node right-click menu (*Connectivity trace*), Properties panel (*Connectivity* button), right-hand Connectivity dock panel, and Command Palette.
 
