@@ -189,6 +189,7 @@ class _M:
         for p in m.ports:
             self.ports.setdefault(p.definition_id, []).append(p)
         self.eps = {e.path: e for e in m.endpoints if e.kind.value == "PORT"}
+        self.data_types = {dt.id: dt for dt in getattr(m, "data_types", ())}
         self.children: dict[str, list[Any]] = {}
         for i in m.instances:
             if i.parent_id:
@@ -225,12 +226,37 @@ def _num(v: str) -> str | None:
     return v if re.fullmatch(r"-?\d+", v) else None
 
 
+_UNPACKED_INT_RE = re.compile(
+    r"^(?:logic|bit|reg|wire)\s*(?:signed\s+|unsigned\s+)?"
+    r"((?:\[\s*-?\d+\s*:\s*-?\d+\s*\])*)"
+    r"\$"
+    r"((?:\[\s*-?\d+\s*:\s*-?\d+\s*\])+)$"
+)
+_DIM_RE = re.compile(r"\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]")
+
+
+def _unpacked_flat_width(type_text: str | None) -> int | None:
+    """Flattened bit width of a fixed-size integral unpacked array (e.g. ``logic[7:0]$[0:1]`` -> 16), matching
+    how Yosys ``read_slang`` lowers unpacked array ports on blackboxed modules. Returns None for anything else."""
+    if not type_text:
+        return None
+    m = _UNPACKED_INT_RE.fullmatch(type_text.strip())
+    if not m:
+        return None
+    total = 1
+    for part in (m.group(1), m.group(2)):
+        for a, b in _DIM_RE.findall(part):
+            total *= abs(int(a) - int(b)) + 1
+    return total if total > 0 else None
+
+
 def stub_for(name: str, gx: _M, inst_paths: list[str], d: Any) -> tuple[str | None, str]:
     """A ports-only (* blackbox *) Verilog module for definition ``d`` instantiated at ``inst_paths``: each port's width
     per instance, chosen by the instance's parameter values. Returns (text, '') or (None, why not)."""
     ports = sorted(gx.ports.get(d.id, []), key=lambda p: p.index)
     if not ports:
         return None, f"black box {name}: no ports known"
+    dts = getattr(gx, "data_types", {})
     combos: list[tuple[dict[str, str], dict[str, int]]] = []
     for path in inst_paths:
         i = gx.inst[path]
@@ -238,10 +264,16 @@ def stub_for(name: str, gx: _M, inst_paths: list[str], d: Any) -> tuple[str | No
         for p in ports:
             ep = gx.eps.get(f"{path}.{p.name}")
             if p.direction.value in ("interface", "ref") or (ep is not None and getattr(ep, "modport", None)):
-                return None, f"black box {name}: port {p.name} is an interface / ref port (not supported yet)"
-            if ep is not None and getattr(ep, "unpacked", None):
-                return None, f"black box {name}: port {p.name} is an unpacked array (not supported yet)"
+                return None, (f"black box {name}: port {p.name} is an interface / ref port "
+                              "(Yosys/slang does not support interface ports on blackbox instances)")
             w = (ep.width if ep is not None else None) or p.width
+            if ep is not None and getattr(ep, "unpacked", None):
+                if not w:
+                    dt = dts.get(getattr(ep, "data_type_id", None))
+                    ttext = dt.text if dt is not None else getattr(p, "type_text", None)
+                    w = _unpacked_flat_width(ttext)
+                if not w:
+                    return None, f"black box {name}: port {p.name} is an unpacked array (flat width unknown)"
             if not w:
                 return None, f"black box {name}: width of port {p.name} unknown"
             widths[p.name] = w

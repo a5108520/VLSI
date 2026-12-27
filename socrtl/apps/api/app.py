@@ -15,7 +15,7 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 from threading import RLock
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -138,6 +138,7 @@ class EditRequest(BaseModel):
     snapshot: str | None = None
     validate_plan: bool = True
     accept_new_findings: bool = False  # new error findings are accepted (listed, not blocking): e.g. a net left floating
+    validation_scope: Literal["auto", "full"] = "auto"
 
 
 class DrawRequest(BaseModel):
@@ -166,6 +167,12 @@ class SearchExportIn(BaseModel):
     format: str = "csv"
     paths: list[str] | None = None
     filename: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,80}$")
+    snapshot: str | None = None
+
+
+class SearchGroupPathsIn(BaseModel):
+    query: str
+    group: str
     snapshot: str | None = None
 
 
@@ -416,6 +423,12 @@ class IoCellIn(IoModuleIn):
 class IoFillIn(IoModuleIn):
     column: str
     value: str
+    all: bool = False
+
+
+class IoBulkFillIn(IoModuleIn):
+    value: str = "-"
+    columns: list[str] | None = None
     all: bool = False
 
 
@@ -991,28 +1004,48 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/path", tags=["query"])
     def path(src: str, dst: str, src_bits: str | None = None, dst_bits: str | None = None,
+             mode: Annotated[str, Query(pattern="^(resolved|direct)$")] = "resolved",
+             max_depth: Annotated[int, Query(ge=1, le=256)] = 64,
+             max_paths: Annotated[int | None, Query(ge=1, le=2000)] = None,
              snapshot: Snap = None) -> dict[str, Any]:
         """Shortest connection path. ``src`` / ``dst`` may be patterns (glob ``*`` ``**`` ``?``, regex ``re:...`` or
-        ``/.../``): then every matching pair is searched and the answer is ``{"paths": [...], ...}`` (see /api/paths)."""
+        ``/.../``): then every matching pair is searched and the answer is ``{"paths": [...], ...}`` (see /api/paths).
+        ``mode="direct"`` restricts traversal to wire/port-only edges; ``max_paths > 1`` returns K-shortest simple paths."""
         from socrtl.services.pattern import PatternError, is_pattern
 
         sb = _parse_bits(src_bits, "src_bits")
         db_rng = _parse_bits(dst_bits, "dst_bits")
         if is_pattern(src) or is_pattern(dst):
             try:
-                return guard(lambda: svc(snapshot).find_paths(src, dst))
+                return guard(lambda: svc(snapshot).find_paths(
+                    src, dst, max_depth=max_depth, max_paths=(max_paths if max_paths is not None else 200), mode=mode))
             except PatternError as exc:
                 raise HTTPException(422, str(exc)) from exc
-        return guard(lambda: svc(snapshot).get_connection_path(src, dst, src_bits=sb, dst_bits=db_rng)).model_dump(mode="json")
+        k = min(max_paths, 50) if max_paths is not None else 1
+        if k <= 1:
+            return guard(lambda: svc(snapshot).get_connection_path(
+                src, dst, max_depth=max_depth, src_bits=sb, dst_bits=db_rng, mode=mode)).model_dump(mode="json")
+        results = guard(lambda: svc(snapshot).get_connection_paths(
+            src, dst, max_depth=max_depth, src_bits=sb, dst_bits=db_rng, mode=mode, max_paths=k))
+        if not results:
+            empty = guard(lambda: svc(snapshot).get_connection_path(
+                src, dst, max_depth=max_depth, src_bits=sb, dst_bits=db_rng, mode=mode)).model_dump(mode="json")
+            empty["paths"] = []
+            return empty
+        out = results[0].model_dump(mode="json")
+        out["paths"] = [r.model_dump(mode="json") for r in results]
+        return out
 
     @app.get("/api/paths", tags=["query"])
     def paths(src: str, dst: str, max_paths: Annotated[int, Query(ge=1, le=2000)] = 200,
+              mode: Annotated[str, Query(pattern="^(resolved|direct)$")] = "resolved",
+              max_depth: Annotated[int, Query(ge=1, le=256)] = 64,
               snapshot: Snap = None) -> dict[str, Any]:
         """Path finder over patterns: shortest path for every (source, destination) pair matching ``src`` / ``dst``."""
         from socrtl.services.pattern import PatternError
 
         try:
-            return guard(lambda: svc(snapshot).find_paths(src, dst, max_paths=max_paths))
+            return guard(lambda: svc(snapshot).find_paths(src, dst, max_depth=max_depth, max_paths=max_paths, mode=mode))
         except PatternError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -1230,6 +1263,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         try:
             return template_impact(svc(b.snapshot).model, b.paths)
+        except SearchError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/search/group-paths", tags=["query"])
+    def search_group_paths(b: SearchGroupPathsIn) -> dict[str, Any]:
+        """Return all matching paths for a single hierarchy group without the 200-path preview cap."""
+        from socrtl.services.search_service import SearchError, group_paths
+
+        try:
+            return group_paths(svc(b.snapshot).model, b.query, b.group)
         except SearchError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -2006,7 +2049,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                     vprogress.update(running=True, started=_vt.time(), stage="starting", lines=[])
                     try:
                         plan.validation = validate_plan(plan, base, project, accept_new_findings=req.accept_new_findings,
-                                                        progress=_vsay)
+                                                        progress=_vsay, scope=req.validation_scope)
                     finally:
                         vprogress.update(running=False)
                     plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
@@ -2714,6 +2757,32 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         return io_edit(b.module, lambda m, st: S.run_op(st, {"op": "fill", "column": b.column, "value": b.value,
                                                              "only_unresolved": not b.all}))
+
+    @app.post("/api/io/bulk-fill", tags=["io"])
+    def io_bulk_fill(b: IoBulkFillIn) -> dict[str, Any]:
+        """Fill multiple columns (or all fillable non-PORT columns when omitted) in a single atomic request."""
+        from socrtl.iostudio import studio as S
+
+        def do(m, st):
+            target_cols = [c for c in (b.columns if b.columns else st["columns"]) if c != "PORT"]
+            filled_total = 0
+            filled_cols: list[str] = []
+            for col in target_cols:
+                if col not in st["columns"]:
+                    raise S.StudioError(f"not a fillable column: {col}")
+                if not b.all and not b.columns:
+                    has_empty = any(
+                        (r["cells"].get(col) is None or r["cells"][col]["status"] in ("unresolved", "conflict"))
+                        for r in st["rows"]
+                    )
+                    if not has_empty:
+                        continue
+                n = S.run_op(st, {"op": "fill", "column": col, "value": b.value, "only_unresolved": not b.all})
+                if n:
+                    filled_total += int(n)
+                    filled_cols.append(col)
+            return {"filled": filled_total, "columns": filled_cols}
+        return io_edit(b.module, do)
 
     @app.post("/api/io/accept", tags=["io"])
     def io_accept(b: IoAcceptIn) -> dict[str, Any]:

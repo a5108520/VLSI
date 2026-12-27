@@ -40,6 +40,8 @@ WHY_FIX: dict[str, tuple[str, str]] = {
                 "Fix the port name, or update the component / definition."),
     "CONN012": ("An assignment silently truncates or extends: upper bits lost or zero/sign filled.",
                 "Make the widths equal or write the slice / extension explicitly."),
+    "COMB001": ("A combinational feedback loop oscillates or hangs simulation and fails static timing analysis.",
+                "Break the loop with a flip-flop (always_ff) or fix the unintended feedback assignment."),
     "IF001": ("The two sides speak different protocols: the link cannot work as-is.",
               "Connect matching interfaces or insert a bridge."),
     "IF002": ("Both sides are managers (or both subordinates): nobody answers.", "Swap one side or connect a matching role."),

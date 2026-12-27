@@ -141,7 +141,29 @@ function IpAddDialog({ ip, parent0, onApplied, onClose, readOnly }: { ip: IpSumm
   const [inst, setInst] = useState(`u_${ip.name}`);
   const [params, setParams] = useState<Record<string, string>>({});
   const [conns, setConns] = useState<Record<string, string>>({});
+  const [parentSignals, setParentSignals] = useState<string[]>([]);
   const P = usePlan(onApplied);
+
+  useEffect(() => {
+    const p = parent.trim();
+    if (!p) { setParentSignals([]); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      const prefix = `${p}.`;
+      Promise.all([
+        api.instance(p).then((d) => d.port_groups.flatMap((g) => g.ports).map((x) => x.name)).catch(() => [] as string[]),
+        api.search(`kind:signal scope:${p}`).then((r) => (r?.hits ?? [])
+          .filter((h: { path?: string }) => typeof h.path === "string" && h.path.startsWith(prefix) && !h.path.slice(prefix.length).includes("."))
+          .map((h: { name?: string; path: string }) => h.name || h.path.slice(prefix.length)))
+          .catch(() => [] as string[]),
+      ]).then(([ports, sigs]) => {
+        if (!live) return;
+        const uniq = Array.from(new Set([...ports, ...sigs].filter(Boolean))).sort((a, b) => a.localeCompare(b));
+        setParentSignals(uniq);
+      });
+    }, 200);
+    return () => { live = false; clearTimeout(t); };
+  }, [parent]);
 
   useEffect(() => {
     setDetail(null); P.reset();
@@ -203,6 +225,7 @@ function IpAddDialog({ ip, parent0, onApplied, onClose, readOnly }: { ip: IpSumm
             </table>
           </>)}
           <h5>Ports <small className="muted">connect to a signal of {parent.split(".").pop()}, a bit-select or a constant - or leave empty and connect later</small></h5>
+          <datalist id="ip-parent-signals">{parentSignals.map((s) => <option key={s} value={s} />)}</datalist>
           <table className="grid ipports">
             <thead><tr><th>Port</th><th>Dir</th><th>Bits</th><th>Role</th><th>Connect to</th></tr></thead>
             <tbody>
@@ -213,7 +236,7 @@ function IpAddDialog({ ip, parent0, onApplied, onClose, readOnly }: { ip: IpSumm
                   <tr key={p.name} data-testid={`ip-port-${p.name}`}>
                     <td><code>{p.name}</code></td><td>{p.direction}</td><td>{String(p.width)}</td>
                     <td className="muted">{p.role ?? ""}{r ? (r.optional ? " · optional" : " · required") : ""}{r?.tie ? ` · tie ${r.tie}` : ""}</td>
-                    <td><input data-testid={`ip-conn-${p.name}`} className={need && !(conns[p.name] ?? "").trim() ? "left-open" : ""} value={conns[p.name] ?? ""}
+                    <td><input data-testid={`ip-conn-${p.name}`} list="ip-parent-signals" className={need && !(conns[p.name] ?? "").trim() ? "left-open" : ""} value={conns[p.name] ?? ""}
                                placeholder={need ? "open: connect later" : p.direction === "output" ? "(optional net to drive)" : r?.tie ? `default ${r.tie}` : ""}
                                onChange={(e) => setConns({ ...conns, [p.name]: e.target.value })} /></td>
                   </tr>
@@ -387,14 +410,14 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onCl
             {made.registered
               ? <button data-testid="ipw-open" onClick={() => onOpen(made.name, made.version)}>Add it to the design…</button>
               : <>The catalog <code>{made.catalog}</code> is not in project.yaml yet:{" "}
-                  <button data-testid="ipw-register" disabled={P.busy} onClick={() => P.preview([{ operation: "add_catalog", path: made.catalog }])}>
+                  <button data-testid="ipw-register" disabled={P.busy || readOnly} title={readOnly ? "read-only: viewing an older snapshot" : undefined} onClick={() => P.preview([{ operation: "add_catalog", path: made.catalog }])}>
                     Register {made.catalog} as an IP catalog…</button></>}
           </div>
         )}
         {P.err && <div className="err">{P.err}</div>}
         {P.done && made && <div className="okbox" data-testid="ipw-registered">{P.done}{" "}
           <button data-testid="ipw-open-reg" onClick={() => onOpen(made.name, made.version)}>Add it to the design…</button></div>}
-        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} readOnly={readOnly} />}
       </div>
       {browse === "catalog" && (
         <PathBrowser

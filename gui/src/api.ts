@@ -258,8 +258,13 @@ export const api = {
     outputsRun: (what: string, scope?: string) => post<{ run: string; path: string; index: string }>("outputs/run", { what, scope }),
     /** The output runs in <project>/out, newest first. */
     outputs: () => get<{ root: string; runs: Record<string, unknown>[] }>("outputs"),
-  planOps: (operations: Record<string, unknown>[], accept_new_findings = false) =>
-    post<PlanResult>("edit/plan", { operations, validate_plan: true, accept_new_findings }),
+  planOps: (operations: Record<string, unknown>[], accept_new_findings = false, validation_scope?: "auto" | "full") =>
+    post<PlanResult>("edit/plan", {
+      operations,
+      validate_plan: true,
+      accept_new_findings,
+      ...(validation_scope ? { validation_scope } : {}),
+    }),
   /** What a running Preview & validate is doing (answers while it runs). */
   editProgress: () => get<{ running: boolean; started: number | null; stage: string; lines: string[]; elapsed: number | null }>("edit/progress"),
   propose: (b: { from_pin: string; to_pin: string; scope: string; net_name?: string | null; bits?: string | null;
@@ -279,6 +284,12 @@ export const api = {
   overrideCheck: (plan_id: string) => get<{ validated: boolean; allowed: boolean; blockers: string[] }>(`edit/plans/${plan_id}/override`),
   recompile: (checkpoint = false) => post<{ snapshot_id: string; status: string; findings: number; kind: string; discarded: string[] }>("recompile", { checkpoint }),
   search: (q: string) => get<any>("search", { q, limit: 3000 }),
+  searchGroupPaths: (query: string, group: string) =>
+    post<{ query: string; group: string; count: number; paths: string[] }>("search/group-paths", {
+      query,
+      group,
+      ...(viewSnapshot ? { snapshot: viewSnapshot } : {}),
+    }),
   /** Write search results to a file and download it (every hit, or only `paths`). Resolves to the row count. */
   exportSearch: async (query: string, format: string, paths: string[] | null, filename: string): Promise<number> => {
     const snapshot = viewSnapshot;
@@ -301,8 +312,10 @@ export const api = {
   symbol: (rel_path: string, line: number, col: number) => get<any>("symbol", { rel_path, line, col }),
   definitions: () => get<any[]>("definitions"),
   snapDiff: (a: string, b: string) => get<any>("snapshots/diff", { a, b }),
-  path: (src: string, dst: string) => get<TraceResult>("path", { src, dst }),
-  paths: (src: string, dst: string) => get<PathsResult>("paths", { src, dst }),
+  path: (src: string, dst: string, opts?: { mode?: "resolved" | "direct"; max_depth?: number; max_paths?: number }) =>
+    get<TraceResult>("path", { src, dst, mode: opts?.mode, max_depth: opts?.max_depth, max_paths: opts?.max_paths }),
+  paths: (src: string, dst: string, opts?: { mode?: "resolved" | "direct"; max_depth?: number }) =>
+    get<PathsResult>("paths", { src, dst, mode: opts?.mode, max_depth: opts?.max_depth }),
   history: () => get<any[]>("edit/history"),
     groupNets: (instances: string[]) => post<{ nets: { net: string; direction: string; width: number; pins: string[]; kind: string; promotable: boolean }[]; blockers: string[] }>("group/nets", { instances }),
     editPlan: (id: string) => get<any>(`edit/plans/${encodeURIComponent(id)}`),
@@ -365,12 +378,14 @@ export const api = {
   ioModule: (instance: string) => get<IoModule>("io/module", { instance }),
   ioRulesets: () => get<any[]>("io/rulesets"),
   ioState: (module: string) => get<IoOut & { rulesets: any[] }>("io/state", { module }),
+  ioDeleteState: (module: string) => del<{ deleted: boolean }>("io/state", { module }),
   ioGenerate: (b: { instances: string[]; rulesets?: any[] | null; connectivity?: boolean }) => post<IoOut>("io/generate", b),
   ioLoad: (b: { instances: string[]; path?: string; text?: string | null }) => post<IoOut & { compare: IoDiff[] }>("io/load", b),
   ioCompare: (module: string) => get<IoDiff[]>("io/compare", { module }),
   ioResolve: (module: string, diff: IoDiff, accept = true) => post<IoOut>("io/resolve", { module, diff, accept }),
   ioCell: (module: string, port: string, column: string, value: string | null, reason = "") => post<IoOut>("io/cell", { module, port, column, value, reason }),
   ioFill: (module: string, column: string, value: string, all = false) => post<IoOut>("io/fill", { module, column, value, all }),
+  ioBulkFill: (b: { module: string; value?: string; columns?: string[] | null; all?: boolean }) => post<IoOut>("io/bulk-fill", b),
   ioAccept: (module: string, column?: string) => post<IoOut>("io/accept", { module, column }),
   ioBoundary: (module: string, path: string, kind: string | null) => post<IoOut>("io/boundary", { module, path, kind }),
   ioSuffix: (module: string, path: string, suffix: string) => post<IoOut>("io/suffix", { module, path, suffix }),

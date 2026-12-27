@@ -7,9 +7,15 @@ accepted plan documents what was verified. A failed precondition aborts that ope
 from __future__ import annotations
 
 import difflib
+import hashlib
+import os
 import re
+import weakref
+from bisect import bisect_left
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable, Generic, TypeVar
 
 from socrtl.model.schema import (
     Definition,
@@ -20,12 +26,156 @@ from socrtl.model.schema import (
     EndpointKind,
     Instance,
     InstanceSyntax,
+    Language,
+    PortConnection,
     PortDirection,
+    SourceFile,
+    SourceOrigin,
 )
 from socrtl.source.patch_engine import FileCreate, TextEdit, sha256_bytes
 from socrtl.source.source_map import SourceMap
 
 from .models import Precondition
+
+_T = TypeVar("_T")
+_SMALL_SEQ = 512
+_MODEL_CACHE: dict[int, dict[str, Any]] = {}
+
+
+def _model_cache(model: DesignModel) -> dict[str, Any]:
+    key = id(model)
+    c = _MODEL_CACHE.get(key)
+    if c is None:
+        c = {}
+        _MODEL_CACHE[key] = c
+        weakref.finalize(model, _MODEL_CACHE.pop, key, None)
+    return c
+
+
+class _IdKeySeq:
+    __slots__ = ("seq",)
+
+    def __init__(self, seq: tuple[Any, ...]) -> None:
+        self.seq = seq
+
+    def __len__(self) -> int:
+        return len(self.seq)
+
+    def __getitem__(self, i: int) -> str:
+        return self.seq[i].id
+
+
+def _is_sorted_by_id(model: DesignModel, name: str, seq: tuple[Any, ...]) -> bool:
+    cache = _model_cache(model)
+    key = f"sorted:{name}"
+    val = cache.get(key)
+    if val is not None:
+        return val
+    ok = True
+    prev = ""
+    for item in seq:
+        cur = item.id
+        if cur < prev:
+            ok = False
+            break
+        prev = cur
+    cache[key] = ok
+    return ok
+
+
+class _SortedIdMapping(Mapping[str, _T], Generic[_T]):
+    """Read-only O(log N) mapping over a ``DesignModel`` tuple sorted by ``.id``.
+
+    Avoids materializing multi-million-entry Python dicts (expressions, regions,
+    port_connections, endpoints) when an edit only inspects a handful of objects.
+    Transparently falls back to a lazy dict for small tuples, unsorted hand-built
+    test models, or full iteration.
+    """
+
+    __slots__ = ("_model", "_name", "_seq", "_keys", "_id_prefix", "_attr", "_dict")
+
+    def __init__(self, model: DesignModel, name: str, seq: tuple[_T, ...],
+                 *, id_prefix: str = "", attr: str = "id") -> None:
+        self._model = model
+        self._name = name
+        self._seq = seq
+        self._keys = _IdKeySeq(seq)
+        self._id_prefix = id_prefix
+        self._attr = attr
+        self._dict: dict[str, _T] | None = (
+            {getattr(x, attr): x for x in seq} if len(seq) <= _SMALL_SEQ else None
+        )
+
+    def _materialize(self) -> dict[str, _T]:
+        d = self._dict
+        if d is None:
+            attr = self._attr
+            d = {getattr(x, attr): x for x in self._seq}
+            self._dict = d
+        return d
+
+    def get(self, key: str, default: Any = None) -> Any:
+        d = self._dict
+        if d is not None:
+            return d.get(key, default)
+        if not isinstance(key, str):
+            return default
+        target = self._id_prefix + key if self._id_prefix else key
+        seq = self._seq
+        idx = bisect_left(self._keys, target)
+        if idx < len(seq):
+            item = seq[idx]
+            if item.id == target and (not self._id_prefix or getattr(item, self._attr) == key):
+                return item
+        if _is_sorted_by_id(self._model, self._name, seq):
+            return default
+        return self._materialize().get(key, default)
+
+    def __getitem__(self, key: str) -> _T:
+        val = self.get(key, _MISSING)
+        if val is _MISSING:
+            raise KeyError(key)
+        return val
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self.get(key, _MISSING) is not _MISSING
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._materialize())
+
+    def __len__(self) -> int:
+        if self._dict is not None:
+            return len(self._dict)
+        return len(self._seq) if not self._id_prefix else len(self._materialize())
+
+
+_MISSING = object()
+
+
+class _ScopeTaken:
+    """Membership-checkable set of names already taken in a parent instance scope.
+
+    Checks ``inst_by_path`` and ``ep_by_path`` in O(log N) instead of scanning all
+    instances and endpoints of the entire SoC.
+    """
+
+    __slots__ = ("_ctx", "_prefix", "_extra")
+
+    def __init__(self, ctx: PlanContext, scope_path: str) -> None:
+        self._ctx = ctx
+        self._prefix = scope_path + "."
+        self._extra: set[str] = set()
+
+    def add(self, name: str) -> None:
+        self._extra.add(name)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        if name in self._extra:
+            return True
+        full = self._prefix + name
+        return full in self._ctx.inst_by_path or full in self._ctx.ep_by_path
 
 # IEEE 1800-2017 reserved words: a new identifier must not collide with one.
 SV_KEYWORDS = frozenset("""
@@ -80,7 +230,10 @@ class PlanContext:
     root: Path | None = None
     project: object | None = None  # ResolvedProject (manifest path, IP catalogs)
     catalog: object | None = None  # IPCatalog override
-    smap: SourceMap = field(init=False)
+    progress: Callable[[str], None] | None = None
+    _smap: SourceMap | None = field(default=None, init=False, repr=False)
+    _summary_cache: dict | None = field(default=None, init=False, repr=False)
+    _disk_sha: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     edits: list[TextEdit] = field(default_factory=list)
     creates: list[FileCreate] = field(default_factory=list)
     preconditions: list[Precondition] = field(default_factory=list)
@@ -110,20 +263,110 @@ class PlanContext:
     vhdl_context: dict[str, set[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.smap = SourceMap(self.model, self.root)
-        self.files = {f.id: f for f in self.model.files}
-        self.regions = {r.id: r for r in self.model.regions}
-        self.inst_by_path = {i.path: i for i in self.model.instances}
-        self.inst_by_id = {i.id: i for i in self.model.instances}
-        self.ep_by_path = {e.path: e for e in self.model.endpoints}
-        self.ep_by_id = {e.id: e for e in self.model.endpoints}
-        self.def_by_name = {d.name: d for d in self.model.definitions}
-        self.def_by_id = {d.id: d for d in self.model.definitions}
-        self.dsyntax = {d.definition_id: d for d in self.model.definition_syntax}
-        self.isyntax = {i.instance_id: i for i in self.model.instance_syntax}
-        self.conn = {c.id: c for c in self.model.port_connections}
-        self.expr = {x.id: x for x in self.model.expressions}
-        self.summary = {s.endpoint_id: s for s in self.model.endpoint_summaries}
+        m = self.model
+        self.files = {f.id: f for f in m.files}
+        self._files_by_rel = {f.rel_path: f for f in m.files}
+        self.def_by_name = {d.name: d for d in m.definitions}
+        self.def_by_id = {d.id: d for d in m.definitions}
+        self.dsyntax = {d.definition_id: d for d in m.definition_syntax}
+        self.regions: Mapping[str, Any] = _SortedIdMapping(m, "regions", m.regions)
+        self.inst_by_id: Mapping[str, Instance] = _SortedIdMapping(m, "instances", m.instances)
+        self.inst_by_path: Mapping[str, Instance] = _SortedIdMapping(
+            m, "instances", m.instances, id_prefix="inst:", attr="path")
+        self.ep_by_id: Mapping[str, Endpoint] = _SortedIdMapping(m, "endpoints", m.endpoints)
+        self.ep_by_path: Mapping[str, Endpoint] = _SortedIdMapping(
+            m, "endpoints", m.endpoints, id_prefix="ep:", attr="path")
+        self.isyntax: Mapping[str, InstanceSyntax] = _SortedIdMapping(
+            m, "instance_syntax", m.instance_syntax, attr="instance_id")
+        self.conn: Mapping[str, PortConnection] = _SortedIdMapping(
+            m, "port_connections", m.port_connections)
+        self.expr: Mapping[str, Any] = _SortedIdMapping(m, "expressions", m.expressions)
+
+    @property
+    def smap(self) -> SourceMap:
+        if self._smap is None:
+            self._smap = SourceMap(self.model, self.root)
+        return self._smap
+
+    @property
+    def summary(self) -> dict[str, Any]:
+        if self._summary_cache is None:
+            self._summary_cache = {s.endpoint_id: s for s in self.model.endpoint_summaries}
+        return self._summary_cache
+
+    def say(self, message: str) -> None:
+        if self.progress is not None:
+            self.progress(message)
+
+    def _inst_indexes(self) -> tuple[dict[str | None, list[Instance]], dict[str, list[Instance]]]:
+        cache = _model_cache(self.model)
+        idx = cache.get("inst_indexes")
+        if idx is None:
+            by_parent: dict[str | None, list[Instance]] = {}
+            by_def: dict[str, list[Instance]] = {}
+            for i in self.model.instances:
+                by_parent.setdefault(i.parent_id, []).append(i)
+                by_def.setdefault(i.definition_id, []).append(i)
+            for lst in by_parent.values():
+                lst.sort(key=lambda x: x.path)
+            for lst in by_def.values():
+                lst.sort(key=lambda x: x.path)
+            idx = (by_parent, by_def)
+            cache["inst_indexes"] = idx
+        return idx
+
+    def children_of(self, parent_id: str) -> list[Instance]:
+        by_parent, _ = self._inst_indexes()
+        return list(by_parent.get(parent_id, ()))
+
+    def conns_of(self, inst_id: str) -> list[PortConnection]:
+        """All ``PortConnection`` records of one instance in O(log N + K) when sorted by id."""
+        conns = self.model.port_connections
+        if len(conns) > _SMALL_SEQ and _is_sorted_by_id(self.model, "port_connections", conns):
+            prefix = f"{inst_id}/conn:"
+            idx = bisect_left(_IdKeySeq(conns), prefix)
+            out: list[PortConnection] = []
+            n = len(conns)
+            while idx < n and conns[idx].id.startswith(prefix):
+                if conns[idx].instance_id == inst_id:
+                    out.append(conns[idx])
+                idx += 1
+            return out
+        return [c for c in conns if c.instance_id == inst_id]
+
+    def scope_taken(self, scope_path: str) -> _ScopeTaken:
+        return _ScopeTaken(self, scope_path)
+
+    def hier_refs_into(self, prefix: str) -> list[str]:
+        """Hierarchical references pointing into ``prefix`` from modules defined outside it."""
+        cache = _model_cache(self.model)
+        hrefs = cache.get("hier_refs")
+        if hrefs is None:
+            hrefs = tuple(r for r in self.model.references if r.hierarchical)
+            cache["hier_refs"] = hrefs
+        if not hrefs:
+            return []
+        dot = prefix + "."
+        cand = [r for r in hrefs if r.endpoint_path == prefix or r.endpoint_path.startswith(dot)]
+        if not cand:
+            return []
+        insts = self.model.instances
+        if len(insts) > _SMALL_SEQ and _is_sorted_by_id(self.model, "instances", insts):
+            keys = _IdKeySeq(insts)
+            lo = bisect_left(keys, "inst:" + prefix)
+            defs_in: set[str] = set()
+            n = len(insts)
+            while lo < n:
+                p = insts[lo].path
+                if p == prefix or p.startswith(dot):
+                    defs_in.add(insts[lo].definition_id)
+                elif p > dot and not p.startswith(prefix):
+                    break
+                lo += 1
+        else:
+            defs_in = {i.definition_id for i in insts if i.path == prefix or i.path.startswith(dot)}
+        return [f"{r.endpoint_path} is referenced hierarchically from module {self.def_by_id[r.definition_id].name}"
+                for r in cand if r.definition_id not in defs_in]
 
     # ------------------------------------------------------------ preconditions
     def check(self, pid: str, description: str, ok: bool, detail: str = "") -> None:
@@ -164,7 +407,7 @@ class PlanContext:
             d = next((x for x in self.model.definitions if x.kind == DefinitionKind.VHDL_ENTITY
                       and x.name.lower() == name.lower()), None)
         self.check("definition-exists", f"module '{name}' exists", d is not None,
-                   f"unknown module '{name}'.{self.suggest(name, sorted(self.def_by_name))}")
+                   "" if d is not None else f"unknown module '{name}'.{self.suggest(name, sorted(self.def_by_name))}")
         assert d is not None
         if d.kind == DefinitionKind.VHDL_ENTITY:
             self.check("definition-kind", f"'{name}' can be edited by this operation", vhdl,
@@ -184,7 +427,8 @@ class PlanContext:
         return s
 
     def instances_of(self, d: Definition) -> list[Instance]:
-        return sorted((i for i in self.model.instances if i.definition_id == d.id), key=lambda i: i.path)
+        _, by_def = self._inst_indexes()
+        return list(by_def.get(d.id, ()))
 
     def lookup_endpoint(self, path: str) -> Endpoint | None:
         """An endpoint of the design, or a stand-in for a signal/port that an earlier operation of this
@@ -209,7 +453,7 @@ class PlanContext:
     def endpoint(self, path: str, what: str = "endpoint") -> Endpoint:
         e = self.lookup_endpoint(path)
         self.check("endpoint-exists", f"{what} '{path}' exists", e is not None,
-                   f"unknown {what} '{path}'.{self.suggest(path, sorted(self.ep_by_path))}")
+                   "" if e is not None else f"unknown {what} '{path}'.{self.suggest(path, sorted(self.ep_by_path))}")
         assert e is not None
         return e
 
@@ -244,23 +488,110 @@ class PlanContext:
                    f"{rel} is outside the project root: changes are only generated for the project's own tree")
         return rel, r.start_byte, r.end_byte
 
+    def path_of(self, f: SourceFile) -> Path:
+        if self.root is not None and not Path(f.rel_path).is_absolute():
+            return Path(self.root).resolve() / f.rel_path
+        return Path(f.path)
+
+    def _resolve_region_id(self, object_or_region: str) -> str | None:
+        if object_or_region in self.regions:
+            return object_or_region
+        d = self.def_by_id.get(object_or_region)
+        if d is not None:
+            return d.region_id
+        inst = self.inst_by_id.get(object_or_region)
+        if inst is not None:
+            return inst.region_id
+        c = self.conn.get(object_or_region)
+        if c is not None:
+            return c.region_id
+        x = self.expr.get(object_or_region)
+        if x is not None:
+            return x.region_id
+        for coll in (self.model.ports, self.model.parameters, self.model.signals,
+                     self.model.processes, self.model.diagnostics):
+            for obj in coll:
+                if obj.id == object_or_region:
+                    return obj.region_id
+        return None
+
+    def _sharers_of_region(self, rid: str, file_id: str) -> set[str]:
+        """Instances whose ``region_id`` or ``port_connection.region_id`` equals ``rid``.
+
+        In pure-SV designs, any instantiation or port-connection in DIRECT file ``file_id``
+        belongs to a child of a module defined in ``file_id``, avoiding a full-chip scan of
+        millions of port connections.
+        """
+        has_vhdl = any(d.language == Language.VHDL for d in self.model.definitions)
+        if not has_vhdl:
+            parent_defs = {
+                d.id for d in self.model.definitions
+                if d.region_id is not None and (dr := self.regions.get(d.region_id)) is not None
+                and dr.file_id == file_id
+            }
+            if parent_defs:
+                by_parent, by_def = self._inst_indexes()
+                out: set[str] = set()
+                for did in parent_defs:
+                    for pinst in by_def.get(did, ()):
+                        for child in by_parent.get(pinst.id, ()):
+                            if child.region_id == rid:
+                                out.add(child.id)
+                            for pc in self.conns_of(child.id):
+                                if pc.region_id == rid:
+                                    out.add(pc.instance_id)
+                return out
+        out = {inst.id for inst in self.model.instances if inst.region_id == rid}
+        for pc in self.model.port_connections:
+            if pc.region_id == rid:
+                out.add(pc.instance_id)
+        return out
+
     def editable(self, object_or_region: str | None, what: str) -> None:
         self.check("region-known", f"source location of {what} is known", object_or_region is not None,
                    f"no source region for {what}")
-        v = self.smap.check_editable(object_or_region)  # type: ignore[arg-type]
-        ok = v.ok
-        if not ok and set(v.reasons) == {"AMBIGUOUS_LOCATION"} and self.shared_ok:
+        assert object_or_region is not None
+        rid = self._resolve_region_id(object_or_region)
+        if rid is None or rid not in self.regions:
+            self.check("editable", f"{what} may be edited", False, f"{what} cannot be edited: NO_REGION")
+            return
+        r = self.regions[rid]
+        f = self.files[r.file_id]
+        reasons: list[str] = []
+        if r.origin != SourceOrigin.DIRECT_SOURCE:
+            reasons.append(f"ORIGIN_NOT_DIRECT:{r.origin.value}")
+        p = self.path_of(f)
+        if not p.is_file():
+            reasons.append("FILE_MISSING")
+        else:
+            if not f.writable or not os.access(p, os.W_OK):
+                reasons.append("FILE_NOT_WRITABLE")
+            disk_sha = self._disk_sha.get(f.rel_path)
+            if disk_sha is None:
+                data = p.read_bytes()
+                self._bytes.setdefault(f.rel_path, data)
+                disk_sha = hashlib.sha256(data).hexdigest()
+                self._disk_sha[f.rel_path] = disk_sha
+            if disk_sha != f.sha256:
+                reasons.append("HASH_MISMATCH")
+        if not f.bytes_match_compiler_text:
+            reasons.append("COMPILER_TEXT_MISMATCH")
+        sharers = self._sharers_of_region(rid, r.file_id)
+        if len(sharers) > 1:
+            reasons.append("AMBIGUOUS_LOCATION")
+        ok = not reasons
+        if not ok and set(reasons) == {"AMBIGUOUS_LOCATION"} and self.shared_ok:
             # a shared template (generate/array) may be edited when the plan covers EVERY instance that shares it
-            ok = self.smap.sharers(object_or_region) <= self.shared_ok  # type: ignore[arg-type]
+            ok = sharers <= self.shared_ok
         self.check("editable", f"{what} may be edited", ok,
-                   f"{what} cannot be edited: {', '.join(v.reasons)}")
+                   "" if ok else f"{what} cannot be edited: {', '.join(reasons)}")
 
     def read(self, rel: str) -> bytes:
         """A compiled source file, or (project.yaml ...) another file of the project tree."""
         if rel not in self._bytes:
-            f = next((x for x in self.model.files if x.rel_path == rel), None)
+            f = self._files_by_rel.get(rel)
             if f is not None:
-                self._bytes[rel] = self.smap.path_of(f).read_bytes()
+                self._bytes[rel] = self.path_of(f).read_bytes()
             else:
                 self._bytes[rel] = self.tree_path(rel).read_bytes()
         return self._bytes[rel]
@@ -280,7 +611,7 @@ class PlanContext:
         return self.read(rel)[s:e].decode("utf-8", "replace")
 
     def sha(self, rel: str) -> str:
-        f = next((x for x in self.model.files if x.rel_path == rel), None)
+        f = self._files_by_rel.get(rel)
         return f.sha256 if f is not None else sha256_bytes(self.read(rel))
 
     def replace_edit_text(self, index: int, text: str) -> None:

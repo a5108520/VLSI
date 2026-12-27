@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { PlanView, usePlan } from "./ConnectPanel";
 
@@ -7,27 +7,48 @@ import { PlanView, usePlan } from "./ConnectPanel";
    each with the RTL statement it comes from; a partial selection of a shared statement is flagged and NEVER broadened silently. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-interface Group { group: string; count: number; states: Record<string, number>; paths: string[] }
+interface Group { group: string; count: number; states: Record<string, number>; paths: string[]; paths_truncated?: boolean }
 interface Result { query: string; total: number; truncated: boolean; groups: Group[]; hits: any[]; templates: any[] }
 interface Impact { selected: number; any_shared: boolean; templates: { key: string; file: string; line: number; text: string; selected: number; affected: number; shared: boolean; unselected_sample: string[] }[]; no_template: string[] }
 
 type GroupBy = "hierarchy" | "module" | "name" | "statement";
 const GROUP_LABEL: Record<GroupBy, string> = { hierarchy: "Hierarchy group (elaborated instances)", module: "Module (definition)", name: "Port / net name", statement: "RTL statement" };
 
+const HISTORY_KEY = "sb.search.history";
+const MAX_HISTORY = 15;
+function loadSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, MAX_HISTORY) : [];
+  } catch { return []; }
+}
+function pushSearchHistory(query: string): string[] {
+  const q = query.trim();
+  if (!q) return loadSearchHistory();
+  const next = [q, ...loadSearchHistory().filter((x) => x !== q)].slice(0, MAX_HISTORY);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* ignore storage quota */ }
+  return next;
+}
+function clearSearchHistory(): void {
+  try { localStorage.removeItem(HISTORY_KEY); } catch { /* ignore */ }
+}
+
 let lastQuery = "kind:port dir:input state:open";
 
 // the query language, shown in the dialog (? Syntax); every example is clickable
 const SYNTAX: { f: string; values: string; means: string; ex: string }[] = [
   { f: "kind:", values: "port | net | variable | signal | instance", means: "what to find (signal = ports + nets + variables); default port", ex: "kind:instance def:gpc_top" },
-  { f: "name:", values: "text, glob, re:regex", means: "object name (exact; * ? glob; re: or /…/ regex, case-insensitive)", ex: "kind:port name:scan_*" },
+  { f: "name:", values: "text, glob, re:regex (prefix - to negate)", means: "object name (exact; * ? glob; re: or /…/ regex, case-insensitive)", ex: "kind:port name:scan_*" },
   { f: "scope:", values: "path, glob, re:regex", means: "where in the hierarchy (a literal path is a prefix; * one level, ** any levels)", ex: "kind:port scope:soc_top.u_cluster.** name:clk" },
-  { f: "dir:", values: "input | output | inout", means: "port direction", ex: "kind:port dir:output state:open" },
+  { f: "dir:", values: "input | output | inout (comma = OR)", means: "port direction", ex: "kind:port dir:output state:open" },
   { f: "state:", values: "open | connected | driven | undriven", means: "ports: bound or not in the parent; nets: fully driven or not", ex: "kind:port dir:input state:open" },
-  { f: "width:", values: "number", means: "exact bit width", ex: "kind:port width:1 name:*_en" },
+  { f: "width:", values: "N, >N, >=N, <N, <=N, lo..hi", means: "bit width (exact or range)", ex: "kind:port width:8..32" },
+  { f: "loads: / drivers:", values: "N, >N, >=N, lo..hi (prefix - to negate)", means: "fanout load count or driver count", ex: "kind:port dir:output loads:0" },
   { f: "def:", values: "module name, glob, re:", means: "the module (definition) the object belongs to", ex: "kind:signal def:cpu driver:ff" },
   { f: "driver:", values: "ff | comb | latch | always | assign | none", means: "what assigns it, from the compiled processes (ff = always_ff; always = plain always / VHDL process, clocked or not is not decided)", ex: "kind:signal driver:ff" },
   { f: "unconnected", values: "(word)", means: "same as state:open", ex: "kind:port dir:input unconnected" },
-  { f: "free words", values: "text, glob, re:", means: "every word must match the name (literal = substring)", ex: "kind:signal rst" },
+  { f: "free words", values: "text, glob, re: (prefix - to exclude)", means: "every word must match the name (literal = substring)", ex: "kind:signal rst -name:*_test*" },
 ];
 
 // ready-made extractions (each is an ordinary query: edit it freely); driver: comes from the compiled processes
@@ -43,21 +64,25 @@ const PRESETS: { label: string; q: string; file: string }[] = [
   { label: "Every instance", q: "kind:instance", file: "instances" },
 ];
 
-export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplied, readOnly, init }: {
+export function SearchDialog({ onClose, onTrace, onSelectObject, onOpenFile, scope, onApplied, readOnly, init }: {
   onClose: () => void;
   onTrace: (endpoint: string) => void;
   onSelectObject?: (path: string, kind: string) => void;
+  onOpenFile?: (rel_path: string, line: number) => void;
   scope: string;
   onApplied: () => void;
   readOnly?: boolean;
   init?: { query?: string; source: string };
 }) {
   const [q, setQ] = useState(init?.query ?? lastQuery);
+  const [history, setHistory] = useState<string[]>(() => loadSearchHistory());
   const [groupBy, setGroupBy] = useState<GroupBy>("hierarchy");
   const [res, setRes] = useState<Result | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [groupPaths, setGroupPaths] = useState<Record<string, string[]>>({});
+  const [loadingGroup, setLoadingGroup] = useState<string | null>(null);
   const [impact, setImpact] = useState<Impact | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [ranQuery, setRanQuery] = useState<string | null>(null);   // the query the shown results came from
@@ -103,7 +128,8 @@ export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplie
     const n = ++searchSeq.current;
     setBusy(true); setErr(null); setSaved(null);
     lastQuery = query;   // the dialog reopens on the last query
-    api.search(query).then((r) => { if (n !== searchSeq.current) return; setRes(r); setRanQuery(query); setSel(new Set()); setImpact(null); setOpen({}); })
+    setHistory(pushSearchHistory(query));
+    api.search(query).then((r) => { if (n !== searchSeq.current) return; setRes(r); setRanQuery(query); setSel(new Set()); setImpact(null); setOpen({}); setGroupPaths({}); setLoadingGroup(null); })
       .catch((e) => { if (n !== searchSeq.current) return; setRes(null); setErr(e.message); })
       .finally(() => { if (n === searchSeq.current) setBusy(false); });
   };
@@ -150,13 +176,42 @@ export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplie
   }, [sel]);
 
   const toggle = (paths: string[], on: boolean) => {
-    const s = new Set(sel);
-    paths.forEach((p) => (on ? s.add(p) : s.delete(p)));
-    setSel(s);
+    setSel((prev) => {
+      const s = new Set(prev);
+      paths.forEach((p) => (on ? s.add(p) : s.delete(p)));
+      return s;
+    });
+  };
+  const resolvedPaths = (g: Group) => groupPaths[g.group] ?? g.paths;
+  const isCapped = (g: Group) => groupBy === "hierarchy" && (g.paths_truncated || g.count > resolvedPaths(g).length);
+  const fetchFullGroup = async (g: Group): Promise<string[]> => {
+    const cur = resolvedPaths(g);
+    if (!isCapped(g) || !ranQuery) return cur;
+    setLoadingGroup(g.group);
+    try {
+      const r = await api.searchGroupPaths(ranQuery, g.group);
+      setGroupPaths((prev) => ({ ...prev, [g.group]: r.paths }));
+      return r.paths;
+    } catch (e: any) {
+      setErr(e?.message ?? "Failed to fetch all paths for group");
+      return cur;
+    } finally {
+      setLoadingGroup((curG) => (curG === g.group ? null : curG));
+    }
+  };
+  const toggleGroup = (g: Group, on: boolean) => {
+    if (isCapped(g) && ranQuery) {
+      fetchFullGroup(g).then((all) => toggle(all, on));
+    } else {
+      toggle(resolvedPaths(g), on);
+    }
   };
   const groupState = (g: Group) => {
-    const n = g.paths.filter((p) => sel.has(p)).length;
-    return n === 0 ? "none" : n === g.paths.length ? "all" : "some";
+    const ps = resolvedPaths(g);
+    const n = ps.filter((p) => sel.has(p)).length;
+    if (n === 0) return "none";
+    if (n >= g.count && !isCapped(g)) return "all";
+    return n === ps.length && !isCapped(g) ? "all" : "some";
   };
   const stateText = (g: Group) => Object.entries(g.states).map(([k, v]) => `${k} ${v}`).join(", ");
 
@@ -202,6 +257,28 @@ export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplie
                     runQuery(p.q); } }}>
             <option value="">Presets…</option>{PRESETS.map((p, i) => <option key={p.file} value={i}>{p.label}</option>)}</select>
           <button data-testid="sr-help" className={help ? "primary" : ""} title="Supported filters and examples" onClick={() => setHelp((v) => !v)}>? Syntax</button></div>
+        {history.length > 0 && (
+          <div className="xrow small sr-history" data-testid="sr-history">
+            <span className="muted">Recent:</span>
+            <div className="sr-history-chips">
+              {history.slice(0, 6).map((hq, idx) => (
+                <button key={hq} className={`sr-hist-chip${hq === q ? " on" : ""}`} data-testid={`sr-hist-${idx}`}
+                        title={`Run: ${hq}`} onClick={() => { setQ(hq); runQuery(hq); }}>
+                  <code>{hq}</code>
+                </button>
+              ))}
+              {history.length > 6 && (
+                <select className="sr-hist-more" data-testid="sr-hist-more" value="" title="More recent queries"
+                        onChange={(e) => { if (e.target.value) { setQ(e.target.value); runQuery(e.target.value); } }}>
+                  <option value="">+{history.length - 6} more…</option>
+                  {history.slice(6).map((hq) => <option key={hq} value={hq}>{hq}</option>)}
+                </select>
+              )}
+            </div>
+            <button className="small sr-hist-clear" data-testid="sr-hist-clear" title="Clear saved query history"
+                    onClick={() => { clearSearchHistory(); setHistory([]); }}>Clear</button>
+          </div>
+        )}
         {help && <div className="xtable small sr-syntax" data-testid="sr-syntax" style={{ maxHeight: 220 }}>
           <table className="grid"><thead><tr><th>Filter</th><th>Values</th><th>Meaning</th><th>Example (click to use)</th></tr></thead><tbody>
             {SYNTAX.map((s) => <tr key={s.f}><td><code>{s.f}</code></td><td>{s.values}</td><td>{s.means}</td>
@@ -222,44 +299,69 @@ export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplie
         </div>
         <div className="xtable" style={{ maxHeight: 230 }}>
           <table className="grid" data-testid="sr-groups"><thead><tr><th style={{ width: 28 }} /><th>{GROUP_LABEL[groupBy]}</th><th style={{ width: 70 }}>Count</th><th>State</th></tr></thead>
-            <tbody>{groups.map((g, i) => (
-              <>
-                <tr key={g.group} data-testid={`sr-group-${i}`}>
-                  <td><input type="checkbox" data-testid={`sr-gcheck-${i}`} checked={groupState(g) === "all"} ref={(el) => { if (el) el.indeterminate = groupState(g) === "some"; }}
-                             onChange={(e) => toggle(g.paths, e.target.checked)} /></td>
+            <tbody>{groups.map((g, i) => {
+              const gPaths = resolvedPaths(g);
+              const capped = isCapped(g);
+              const isBusyG = loadingGroup === g.group;
+              return (
+              <Fragment key={g.group}>
+                <tr data-testid={`sr-group-${i}`}>
+                  <td><input type="checkbox" data-testid={`sr-gcheck-${i}`} disabled={isBusyG} checked={groupState(g) === "all"} ref={(el) => { if (el) el.indeterminate = groupState(g) === "some"; }}
+                             onChange={(e) => toggleGroup(g, e.target.checked)} /></td>
                   <td><span className="twisty" onClick={() => setOpen({ ...open, [g.group]: !open[g.group] })}>{open[g.group] ? "▾" : "▸"}</span> <code>{g.group}</code>
-                    {g.count > g.paths.length && <span className="warnicon small" data-testid={`sr-group-cap-${i}`} title={`Only the first ${g.paths.length} of ${g.count} paths in this group are listed`}> ⚠ showing {g.paths.length} of {g.count}</span>}</td>
+                    {isBusyG && <span className="muted small"> loading all {g.count}…</span>}
+                    {!isBusyG && capped && <span className="warnicon small" data-testid={`sr-group-cap-${i}`} title={`Showing ${gPaths.length} of ${g.count}; ticking the group checkbox fetches all ${g.count} paths`}> ⚠ {gPaths.length}/{g.count} (tick fetches all)</span>}</td>
                   <td>{g.count}</td><td>{stateText(g)}</td></tr>
-                {open[g.group] && g.paths.map((p) => {
+                {open[g.group] && gPaths.map((p) => {
                   const h = hitByPath.get(p);
+                  const drvArr = Array.isArray(h?.driver) ? h.driver : h?.driver ? [String(h.driver)] : [];
+                  const widthLabel = h?.range ? `${h.range} (${h.width}b)` : h?.width != null ? `${h.width}b` : null;
+                  const loc = h?.declared ?? h?.template;
                   const meta = [
                     h?.direction,
-                    h?.width != null ? `[${h.width}b]` : null,
+                    widthLabel,
                     h?.state,
-                    h?.driver ? `drv:${h.driver}` : null,
+                    drvArr.length ? `drv:${drvArr.join(",")}` : null,
+                    h?.kind === "instance" && h?.definition ? h.definition : null,
                   ].filter(Boolean);
                   return (
                     <tr key={p} className="sub" data-testid={`sr-item`}>
                       <td><input type="checkbox" checked={sel.has(p)} onChange={(e) => toggle([p], e.target.checked)} /></td>
                       <td colSpan={2}>
-                        {onSelectObject ? (
-                          <a href="#" className="click" title="Jump to this object in the schematic & inspector"
-                             onClick={(e) => { e.preventDefault(); onSelectObject(p, h?.kind ?? "port"); onClose(); }}><code>{p}</code></a>
-                        ) : <code>{p}</code>}
+                        <div className="sr-hit-row">
+                          {onSelectObject ? (
+                            <a href="#" className="click" title="Jump to this object in the schematic & inspector"
+                               onClick={(e) => { e.preventDefault(); onSelectObject(p, h?.kind ?? "port"); onClose(); }}><code>{p}</code></a>
+                          ) : <code>{p}</code>}
+                          {loc?.file && (
+                            onOpenFile ? (
+                              <a href="#" className="sr-hit-rtl muted small" data-testid="sr-hit-rtl"
+                                 title={`Open RTL ${loc.file}:${loc.line ?? 1}`}
+                                 onClick={(e) => { e.preventDefault(); onOpenFile(loc.file, loc.line ?? 1); onClose(); }}>
+                                {String(loc.file).split(/[\\/]/).pop()}:{loc.line ?? 1}
+                              </a>
+                            ) : <span className="sr-hit-rtl muted small">{String(loc.file).split(/[\\/]/).pop()}:{loc.line ?? 1}</span>
+                          )}
+                        </div>
                       </td>
-                      <td className="muted small">{meta.join(" · ")}</td>
+                      <td className="muted small sr-hit-meta" data-testid="sr-hit-meta">{meta.join(" · ")}</td>
                     </tr>
                   );
                 })}
-                {open[g.group] && g.count > g.paths.length && (
+                {open[g.group] && capped && (
                   <tr key={`${g.group}:cap`} className="sub">
                     <td />
                     <td colSpan={3} className="warnicon small">
-                      ⚠ Display capped at {g.paths.length} of {g.count} objects in this group. Narrow your query or use Export to get all matches.
+                      ⚠ Showing {gPaths.length} of {g.count} objects in this group.{" "}
+                      <button className="small" data-testid={`sr-group-load-${i}`} disabled={isBusyG}
+                              onClick={() => { fetchFullGroup(g); }}>
+                        {isBusyG ? "Loading…" : `Load all ${g.count} paths`}
+                      </button>
                     </td>
                   </tr>
                 )}
-              </>))}
+              </Fragment>);
+            })}
               {res && !groups.length && <tr><td colSpan={4} className="muted">Nothing matches.</td></tr>}</tbody></table>
         </div>
         <div className="xtable-title">Source template for the selected objects</div>
@@ -388,7 +490,7 @@ export function SearchDialog({ onClose, onTrace, onSelectObject, scope, onApplie
             {bulkReport && <div className="xnote info small" data-testid="sr-bulk-report">
               {routes.length > 0 && <div data-testid="sr-bulk-routes"><b>Route:</b> {routes.join(" · ")}</div>}
               {bulkReport.map((b, i) => <div key={i}>{b.kind === "template" ? `shared statement ${b.statement}: ONE edit changes ${b.shared_by} instances${(b as any).routed ? " (fed through new ports)" : ""}` : `${b.destinations[0]} (${b.statement})`}</div>)}</div>}
-            {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+            {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} readOnly={readOnly} />}
           </div>)}
       </div>
     </div>

@@ -256,6 +256,26 @@
         "missing_files": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}
       }
     },
+    "checks": {
+      "description": "Optional per-check configuration: disable specific check IDs or override their severity.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disable": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true,
+          "default": []
+        },
+        "severity": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": ["note", "warning", "error", "fatal"]
+          },
+          "default": {}
+        }
+      }
+    },
     "compiler": {
       "type": "object",
       "additionalProperties": false,

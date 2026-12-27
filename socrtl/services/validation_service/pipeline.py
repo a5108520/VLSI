@@ -10,7 +10,9 @@ snapshot, and nothing else may have changed.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from typing import Literal
 
 from socrtl.model.persistence import SnapshotStore
 from socrtl.model.schema import DesignModel, Severity
@@ -20,6 +22,7 @@ from socrtl.services.transformation_service.models import Stage, TransformationP
 from socrtl.source.patch_engine import PatchError, apply_edits, apply_patch, sha256_bytes
 
 from .diff import diff_snapshots
+from .scoped import run_scoped_compile, select_validation_scope
 from .verify import allowed_new_findings, unexpected_changes, verify, verify_build
 from .workspace import create_workspace
 
@@ -27,9 +30,12 @@ from .workspace import create_workspace
 def validate_plan(plan: TransformationPlan, base: DesignModel, project: ResolvedProject,
                   store: SnapshotStore | None = None, work_parent: Path | None = None,
                   keep_workspace: bool = False, accept_new_findings: bool = False,
-                  progress=None) -> ValidationResult:
+                  progress=None, scope: Literal["auto", "full"] = "auto") -> ValidationResult:
     """``accept_new_findings``: the engineer explicitly accepts new error findings (e.g. a net left floating on purpose);
-    they are reported in ``accepted_findings`` instead of failing the diagnostics stage. Every other stage still applies."""
+    they are reported in ``accepted_findings`` instead of failing the diagnostics stage. Every other stage still applies.
+    ``scope``: ``"auto"`` (default) uses sound local-scope validation on large SystemVerilog designs when safe, falling
+    back cleanly to full-chip validation whenever needed; ``"full"`` always validates the entire chip."""
+    t_start = time.perf_counter()
     res = ValidationResult(passed=False)
     stages = res.stages
     say = progress or (lambda _m: None)   # one line per stage (the Change set panel shows it while this runs)
@@ -84,18 +90,55 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
     try:
         stage("workspace", True, f"{len(new)} file(s) modified in a temporary copy; original untouched")
 
-        # 3. parse / compile / elaborate / snapshot -----------------------------------------
-        # When no store is provided, compile purely in memory (persist=False) so we skip
-        # serializing/compressing the entire DesignModel into a throwaway SQLite DB and ensure
-        # workspace paths never leak into the user's database (snapshot_id is path-independent).
-        say("compiling the edited copy ...")
-        if store is not None:
-            outcome = CompilationManager(store).compile_project(
-                ws.project, progress=say, source_root=ws.source_root)
-        else:
-            outcome = CompilationManager(None).compile_project(
-                ws.project, progress=say, persist=False, source_root=ws.source_root)
-        b = outcome.model
+        need_inst_syntax = any(e["kind"] == "connections_named" for e in plan.expectations)
+        compare_base: DesignModel = base
+        b: DesignModel | None = None
+        scoped_detail: str | None = None
+
+        # 3a. Sound local-scope fast validation (when scope="auto" and store is None) -------
+        sel = (
+            select_validation_scope(plan, base, project)
+            if scope == "auto" and store is None
+            else None
+        )
+        if sel is not None:
+            sc = run_scoped_compile(
+                sel, plan, base, ws.project, ws.root, ws.source_root,
+                need_instance_syntax=need_inst_syntax, progress=say,
+            )
+            if sc.fallback_reason is not None:
+                say(f"local-scope fallback ({sc.fallback_reason}); compiling full chip ...")
+            elif sc.after_scoped is not None and sc.base_scoped is not None:
+                compare_base = sc.base_scoped
+                b = sc.after_scoped
+                res.validation_scope = f"scoped:{sel.scope_instance.path}"
+                scoped_detail = (
+                    f"fast local scope {sel.scope_instance.path} "
+                    f"({sc.elapsed_s:.2f}s; skipped {sel.skipped_instances} untouched instance(s) outside scope)"
+                )
+            elif sc.raw_model is not None:
+                b = sc.raw_model
+                res.validation_scope = f"scoped:{sel.scope_instance.path}"
+                scoped_detail = (
+                    f"fast local scope {sel.scope_instance.path} "
+                    f"({sc.elapsed_s:.2f}s; skipped {sel.skipped_instances} untouched instance(s) outside scope)"
+                )
+
+        # 3b. Full-chip parse / compile / elaborate / snapshot ------------------------------
+        # When no store is provided, compile purely in memory (persist=False, for_validation=True)
+        # so we skip serializing into SQLite and skip process_trees/def_syntax/references/inst_syntax.
+        if b is None:
+            res.validation_scope = "full"
+            say("compiling the edited copy ...")
+            if store is not None:
+                outcome = CompilationManager(store).compile_project(
+                    ws.project, progress=say, source_root=ws.source_root)
+            else:
+                outcome = CompilationManager(None).compile_project(
+                    ws.project, progress=say, persist=False, source_root=ws.source_root,
+                    for_validation=True, need_instance_syntax=need_inst_syntax)
+            b = outcome.model
+
         res.result_snapshot = b.snapshot_id
         by_stage = {"parse": [], "elaborate": []}
         for d in b.diagnostics:
@@ -103,7 +146,7 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
                 by_stage[d.stage.value].append(d)
         stage("parse", not by_stage["parse"], "; ".join(d.message for d in by_stage["parse"][:3]))
         compiled = b.compilation.status.value == "ok"
-        stage("compile", compiled, f"{b.error_count} error(s)" if not compiled else "")
+        stage("compile", compiled, f"{b.error_count} error(s)" if not compiled else (scoped_detail or ""))
         stage("elaborate", compiled and not by_stage["elaborate"],
               "; ".join(d.message for d in by_stage["elaborate"][:3]))
         stage("snapshot", True, f"new immutable snapshot {b.snapshot_id}")
@@ -111,16 +154,17 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
             res.new_errors = [d.message for d in b.diagnostics
                               if d.severity in (Severity.ERROR, Severity.FATAL)][:10]
             skip("semantic", "unexpected_changes", "diagnostics")
+            res.validation_seconds = round(time.perf_counter() - t_start, 4)
             return res
 
         # 4. requested semantic change actually happened -----------------------------------
-        res.semantic_failures = verify(plan.expectations, base, b) + verify_build(plan.expectations, project, ws.project)
+        res.semantic_failures = verify(plan.expectations, compare_base, b) + verify_build(plan.expectations, project, ws.project)
         stage("semantic", not res.semantic_failures, "; ".join(res.semantic_failures[:3]))
 
         # 5. nothing else changed ---------------------------------------------------------
         say("comparing with the current design ...")
-        diff = diff_snapshots(base, b)
-        res.unexpected_changes = unexpected_changes(plan.expectations, base, b, diff, plan.files_affected)
+        diff = diff_snapshots(compare_base, b)
+        res.unexpected_changes = unexpected_changes(plan.expectations, compare_base, b, diff, plan.files_affected)
         stage("unexpected_changes", not res.unexpected_changes, "; ".join(res.unexpected_changes[:3]))
 
         # 6. diagnostics / findings: new errors must be the expected consequence --------------
@@ -146,10 +190,11 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
                 for p, v in sorted(diff.endpoints_changed.items())[:100]],
             "findings_added": sorted(f"{v[0]} {v[1]} ({v[2]})" for v in diff.findings_added.values()),
             "findings_resolved": sorted(f"{v[0]} {v[1]} ({v[2]})" for v in diff.findings_removed.values()),
-            "findings_before": len(base.check_findings), "findings_after": len(b.check_findings),
-            "warnings_before": base.warning_count, "warnings_after": b.warning_count,
+            "findings_before": len(compare_base.check_findings), "findings_after": len(b.check_findings),
+            "warnings_before": compare_base.warning_count, "warnings_after": b.warning_count,
         }
         res.passed = all(s.status == "PASS" for s in stages)
+        res.validation_seconds = round(time.perf_counter() - t_start, 4)
         return res
     finally:
         if not keep_workspace:

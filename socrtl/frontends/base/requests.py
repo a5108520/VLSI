@@ -33,3 +33,12 @@ class CompileRequest(BaseModel):
     options: dict[str, object] = Field(
         default_factory=dict, description="Frontend-specific options (opaque to the core)."
     )
+    for_validation: bool = Field(
+        default=False,
+        description="Validation-light mode: skip process_trees, definition_syntax, references, "
+                    "and (unless need_instance_syntax is set) instance_syntax.",
+    )
+    need_instance_syntax: bool = Field(
+        default=False,
+        description="When for_validation is True, still extract instance_syntax (e.g. convert_named).",
+    )

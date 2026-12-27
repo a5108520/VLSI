@@ -447,39 +447,125 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
 }
 
 // ------------------------------------------------------------------------------------------------ path finder
-export function PathFinderView({ from, onShow, onSelectEndpoint }: { from: string; onShow: (t: TraceResult) => void; onSelectEndpoint: (p: string) => void }) {
+export function PathFinderView({ from, scope, onShow, onOpenTrace, onSelectEndpoint }: {
+  from: string;
+  scope?: string | null;
+  onShow: (t: TraceResult) => void;
+  onOpenTrace?: (t: TraceResult) => void;
+  onSelectEndpoint: (p: string) => void;
+}) {
   const [src, setSrc] = useState(from);
   const [dst, setDst] = useState("");
+  const [mode, setMode] = useState<"resolved" | "direct">("resolved");
+  const [maxDepth, setMaxDepth] = useState(64);
+  const [maxPaths, setMaxPaths] = useState(1);
   const [res, setRes] = useState<TraceResult | null>(null);
+  const [kPick, setKPick] = useState(0);
   const [many, setMany] = useState<PathsResult | null>(null);
   const [pick, setPick] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scopeEps, setScopeEps] = useState<string[]>([]);
+  const [queryEps, setQueryEps] = useState<string[]>([]);
   useEffect(() => { if (from) setSrc(from); }, [from]);
+
+  // Endpoint autocomplete suggestions from current scope
+  useEffect(() => {
+    if (!scope) { setScopeEps([]); return; }
+    let live = true;
+    api.search(`kind:signal scope:${scope}`).then((r) => {
+      if (!live) return;
+      const ps = ((r?.hits ?? []) as { path?: string }[]).map((h) => h.path).filter((p): p is string => !!p);
+      setScopeEps(ps.slice(0, 150));
+    }).catch(() => { if (live) setScopeEps([]); });
+    return () => { live = false; };
+  }, [scope]);
+
+  // Dynamic autocomplete suggestions from typed src/dst fragment
+  const [activeInput, setActiveInput] = useState("");
+  useEffect(() => {
+    const raw = activeInput.trim();
+    if (raw.length < 2 || isPattern(raw)) { setQueryEps([]); return; }
+    const leaf = raw.includes(".") ? raw.slice(raw.lastIndexOf(".") + 1) : raw;
+    if (leaf.length < 2) return;
+    let live = true;
+    const t = setTimeout(() => {
+      api.search(`kind:signal name:*${leaf}*`).then((r) => {
+        if (!live) return;
+        const ps = ((r?.hits ?? []) as { path?: string }[]).map((h) => h.path).filter((p): p is string => !!p);
+        setQueryEps(ps.slice(0, 100));
+      }).catch(() => { if (live) setQueryEps([]); });
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [activeInput]);
+
+  const epSuggestions = useMemo(() => Array.from(new Set([...scopeEps, ...queryEps])).slice(0, 200), [scopeEps, queryEps]);
+
   const find = () => {
-    setBusy(true); setErr(null); setRes(null); setMany(null); setPick(0);
+    setBusy(true); setErr(null); setRes(null); setMany(null); setPick(0); setKPick(0);
     const s = src.trim(), d = dst.trim();
+    const depth = Math.max(1, Math.min(256, Number(maxDepth) || 64));
+    const k = Math.max(1, Math.min(50, Number(maxPaths) || 1));
     // a glob / regex on either side: the shortest path of EVERY matching (source, destination) pair
     (isPattern(s) || isPattern(d)
-      ? api.paths(s, d).then((r) => { setMany(r); setRes(r.paths[0] ?? null); })
-      : api.path(s, d).then(setRes)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+      ? api.paths(s, d, { mode, max_depth: depth }).then((r) => { setMany(r); setRes(r.paths[0] ?? null); })
+      : api.path(s, d, { mode, max_depth: depth, max_paths: k }).then((r) => { setRes(r); setKPick(0); })
+    ).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const bits = (lsb: number | null, w: number | null) => (lsb === null || w === null ? "" : w === 1 ? `[${lsb}]` : `[${lsb + w - 1}:${lsb}]`);
+
+  const kPaths = !many && res?.paths && res.paths.length > 1 ? res.paths : null;
+  const activeRes = kPaths ? (kPaths[kPick] ?? res) : res;
+
+  const exportPathCsv = (pathsToExport: TraceResult[], filename: string) => {
+    const out: (string | number | null)[][] = [["path_index", "hop", "from", "from_bits", "to", "to_bits", "kind", "mapping", "hops"]];
+    pathsToExport.forEach((p, pi) => {
+      p.edges.forEach((e, hi) => {
+        out.push([pi + 1, hi + 1, e.source, bits(e.source_lsb, e.width), e.target, bits(e.target_lsb, e.target_width ?? e.width), e.kind, e.mapping, e.hops]);
+      });
+    });
+    downloadCsv(filename, out);
+  };
+
   return (
     <div className="pf" data-testid="pathfinder">
+      <datalist id="pf-endpoints">{epSuggestions.map((ep) => <option key={ep} value={ep} />)}</datalist>
       <div className="pf-bar">
-        <label>From</label><input data-testid="pf-from" value={src} placeholder="soc_top.dft_en  or  soc_top.u_cpu.m_*" title={PATTERN_HELP} onChange={(e) => setSrc(e.target.value)} />
+        <label>From</label><input data-testid="pf-from" list="pf-endpoints" value={src} placeholder="soc_top.dft_en  or  soc_top.u_cpu.m_*" title={PATTERN_HELP}
+                                   onChange={(e) => { setSrc(e.target.value); setActiveInput(e.target.value); }} />
         <button title="swap" onClick={() => { setSrc(dst); setDst(src); }}>⇄</button>
-        <label>To</label><input data-testid="pf-to" value={dst} placeholder="soc_top.u_x.port  or  soc_top.**.scan_*  or  re:irq" title={PATTERN_HELP} onChange={(e) => setDst(e.target.value)}
-                                onKeyDown={(e) => { if (e.key === "Enter") find(); }} />
-        <button className="primary" data-testid="pf-go" disabled={busy || !src.trim() || !dst.trim()} onClick={find}>Find path</button>
+        <label>To</label><input data-testid="pf-to" list="pf-endpoints" value={dst} placeholder="soc_top.u_x.port  or  soc_top.**.scan_*  or  re:irq" title={PATTERN_HELP}
+                                 onChange={(e) => { setDst(e.target.value); setActiveInput(e.target.value); }}
+                                 onKeyDown={(e) => { if (e.key === "Enter") find(); }} />
+        <button className="primary" data-testid="pf-go" disabled={busy || !src.trim() || !dst.trim()} onClick={find}>{busy ? "Searching…" : "Find path"}</button>
+      </div>
+      <div className="pf-bar pf-opts small">
+        <label>Mode
+          <select data-testid="pf-mode" value={mode} onChange={(e) => setMode(e.target.value as "resolved" | "direct")}>
+            <option value="resolved">Through logic (resolved)</option>
+            <option value="direct">Wire / port only (direct)</option>
+          </select>
+        </label>
+        <label title="Maximum hop depth (1..256)">Max depth
+          <input data-testid="pf-max-depth" type="number" min={1} max={256} style={{ width: 62 }} value={maxDepth}
+                 onChange={(e) => setMaxDepth(Math.max(1, Math.min(256, Number(e.target.value) || 1)))} />
+        </label>
+        <label title="Maximum K-shortest paths to find between literal endpoints (1..50)">Max paths
+          <input data-testid="pf-max-paths" type="number" min={1} max={50} style={{ width: 54 }} value={maxPaths}
+                 onChange={(e) => setMaxPaths(Math.max(1, Math.min(50, Number(e.target.value) || 1)))} />
+        </label>
       </div>
       <div className="muted small pf-help">Shortest chain of connections from one port / net to another across the hierarchy (through port bindings, assignments and logic).
         <b>Hops</b> = connection steps (port binding, assign, logic) along the path. Either side may be a pattern — glob <code>*</code> (one level) <code>**</code> (any levels) <code>?</code>, or regex <code>re:…</code> / <code>/…/</code> — then every matching pair is searched.</div>
       {err && <div className="err" data-testid="pf-error">{err}</div>}
       {many && (
         <div className="pf-many" data-testid="pf-many">
-          <div className="pf-sum"><b>{many.found}</b> path{many.found === 1 ? "" : "s"} · {many.sources} source{many.sources === 1 ? "" : "s"}{many.sources_truncated ? "+" : ""} × {many.destinations} destination{many.destinations === 1 ? "" : "s"}{many.destinations_truncated ? "+" : ""} · {many.unconnected_pairs} pair(s) not connected{many.truncated ? " · list truncated" : ""}</div>
+          <div className="pf-sum">
+            <span><b>{many.found}</b> path{many.found === 1 ? "" : "s"} · {many.sources} source{many.sources === 1 ? "" : "s"}{many.sources_truncated ? "+" : ""} × {many.destinations} destination{many.destinations === 1 ? "" : "s"}{many.destinations_truncated ? "+" : ""} · {many.unconnected_pairs} pair(s) not connected{many.truncated ? " · list truncated" : ""}</span>
+            {many.paths.length > 0 && (
+              <button className="small" data-testid="pf-csv-all" onClick={() => exportPathCsv(many.paths, "paths.csv")}>Export all CSV</button>
+            )}
+          </div>
           {many.paths.length > 0 && <div className="xtable pf-list"><table className="grid"><thead><tr><th>Source</th><th /><th>Destination</th><th className="num" title="A hop is one connection step: a port binding (a net into / out of an instance port), an assign, or a pass through logic. Fewer hops = a more direct connection.">Hops</th></tr></thead>
             <tbody>{many.paths.map((p, i) => (
               <tr key={i} data-testid={`pf-path-${i}`} className={`click ${i === pick ? "on" : ""}`} onClick={() => { setPick(i); setRes(p); }}>
@@ -487,14 +573,35 @@ export function PathFinderView({ from, onShow, onSelectEndpoint }: { from: strin
               </tr>))}</tbody></table></div>}
         </div>)}
       {many && !many.paths.length && <div className="xnote warn" data-testid="pf-none">No connection between any matching pair.</div>}
-      {res && (
+      {kPaths && (
+        <div className="pf-many" data-testid="pf-kpaths">
+          <div className="pf-sum">
+            <span><b>{kPaths.length}</b> simple paths found (shortest first)</span>
+            <button className="small" data-testid="pf-csv-all" onClick={() => exportPathCsv(kPaths, "k_paths.csv")}>Export all {kPaths.length} CSV</button>
+          </div>
+          <div className="xtable pf-list"><table className="grid"><thead><tr><th className="num">#</th><th>Via</th><th className="num">Hops</th></tr></thead>
+            <tbody>{kPaths.map((p, i) => (
+              <tr key={i} data-testid={`pf-kpath-${i}`} className={`click ${i === kPick ? "on" : ""}`} onClick={() => setKPick(i)}>
+                <td className="num">{i + 1}</td>
+                <td className="muted small"><code>{p.edges.map((e) => e.source.split(".").slice(-2).join(".")).concat(p.edges.length ? [p.edges[p.edges.length - 1].target.split(".").slice(-2).join(".")] : []).join(" → ")}</code></td>
+                <td className="num">{p.edges.length}</td>
+              </tr>))}</tbody></table></div>
+        </div>
+      )}
+      {activeRes && (
         <div data-testid="pf-result">
-          {res.edges.length === 0 ? <div className="xnote warn">{res.notes.join(" ") || "No connection between these two points."}</div> : (
+          {activeRes.edges.length === 0 ? <div className="xnote warn">{activeRes.notes.join(" ") || "No connection between these two points."}</div> : (
             <>
-              <div className="pf-sum" title="A hop is one connection step: a port binding (a net into / out of an instance port), an assign, or a pass through logic. Fewer hops = a more direct connection."><b>{res.edges.length}</b> hop{res.edges.length > 1 ? "s" : ""} · {new Set(res.edges.map((e) => e.target.split(".").slice(0, -1).join("."))).size} instance(s) crossed
-                <button data-testid="pf-show" onClick={() => onShow(res)}>Highlight on schematic</button></div>
+              <div className="pf-sum" title="A hop is one connection step: a port binding (a net into / out of an instance port), an assign, or a pass through logic. Fewer hops = a more direct connection.">
+                <span><b>{activeRes.edges.length}</b> hop{activeRes.edges.length > 1 ? "s" : ""} · {new Set(activeRes.edges.map((e) => e.target.split(".").slice(0, -1).join("."))).size} instance(s) crossed</span>
+                <span className="pf-sum-acts">
+                  <button data-testid="pf-csv" onClick={() => exportPathCsv([activeRes], "path.csv")}>Export CSV</button>
+                  {onOpenTrace && <button data-testid="pf-open-trace" onClick={() => onOpenTrace(activeRes)}>Open in Trace schematic</button>}
+                  <button data-testid="pf-show" onClick={() => onShow(activeRes)}>Highlight on schematic</button>
+                </span>
+              </div>
               <table className="grid"><thead><tr><th className="num">#</th><th>From</th><th /><th>To</th><th>Kind</th></tr></thead>
-                <tbody>{res.edges.map((e, i) => (
+                <tbody>{activeRes.edges.map((e, i) => (
                   <tr key={i} data-testid={`pf-hop-${i}`}>
                     <td className="num">{i + 1}</td>
                     <td><a onClick={() => onSelectEndpoint(e.source)}><code>{e.source}{bits(e.source_lsb, e.width)}</code></a></td><td>→</td>
@@ -677,12 +784,16 @@ function checkHelp(): Promise<Record<string, CheckHelp>> {
 type ProblemsProps = {
   findings: Finding[]; onOpenFinding: (f: Finding) => void; filter?: string;
   only?: { sev: string; n: number };   // show only this severity (Overview Errors / Warnings tile); n re-applies it
+  scope?: string | null; project?: string; snapshotId?: string;
   onTrace?: (endpoint: string) => void; onChanged?: () => void; readOnly?: boolean;
 };
 
-export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, onChanged, readOnly }: ProblemsProps) {
+export function ProblemsView({ findings, onOpenFinding, filter, only, scope, project, snapshotId, onTrace, onChanged, readOnly }: ProblemsProps) {
   const [sev, setSev] = useState<Record<string, boolean>>({ error: true, warning: true, note: true });
   const [q, setQ] = useState(filter ?? "");
+  const [checkFilter, setCheckFilter] = useState("all");
+  const [catFilter, setCatFilter] = useState("all");
+  const [scopeOnly, setScopeOnly] = useState(false);
   const [group, setGroup] = useState("none");
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [showWaived, setShowWaived] = useState(false);
@@ -690,6 +801,15 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const [help, setHelp] = useState<Record<string, CheckHelp>>({});
   const [winfo, setWinfo] = useState<WaiversInfo | null>(null);
   const [showWaivers, setShowWaivers] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkMode, setBulkMode] = useState<"fingerprints" | "by-check">("fingerprints");
+  const [bulkWhere, setBulkWhere] = useState("");
+  const [bulkReason, setBulkReason] = useState("");
+  const [bulkBy, setBulkBy] = useState("");
+  const [bulkUntil, setBulkUntil] = useState("");
+  const [bulkFile, setBulkFile] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkErr, setBulkErr] = useState<string | null>(null);
   const [wfPath, setWfPath] = useState("");
   const [wfBusy, setWfBusy] = useState(false);
   const [wfErr, setWfErr] = useState<string | null>(null);
@@ -713,6 +833,8 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [findings]);
   const active = useMemo(() => findings.filter((f) => !f.waived), [findings]);
   const nWaived = findings.length - active.length;
+  const checkIds = useMemo(() => Array.from(new Set(findings.map((f) => f.check_id).filter(Boolean))).sort(), [findings]);
+  const categories = useMemo(() => Array.from(new Set(findings.map((f) => f.category).filter(Boolean))).sort(), [findings]);
   const counts = useMemo(() => {
     const c: Record<string, number> = { error: 0, warning: 0, note: 0 };
     for (const f of active) c[f.severity === "fatal" ? "error" : f.severity]++;
@@ -722,9 +844,21 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const qDeferred = useDeferredValue(q);                 // typing stays responsive; the list follows
   const rows = useMemo(() => {
     const fm = anyMatcher(qDeferred);
+    const inScope = (f: Finding) => {
+      if (!scopeOnly || !scope) return true;
+      const p = scope + ".";
+      return f.instance_path === scope || !!f.instance_path?.startsWith(p)
+        || f.endpoint_path === scope || !!f.endpoint_path?.startsWith(p);
+    };
     return sorted.filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
-      && fm([f.check_id, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
-  }, [sorted, sev, qDeferred]);
+      && (checkFilter === "all" || f.check_id === checkFilter)
+      && (catFilter === "all" || f.category === catFilter)
+      && inScope(f)
+      && fm([f.check_id, f.category, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
+  }, [sorted, sev, qDeferred, checkFilter, catFilter, scopeOnly, scope]);
+  const waiveableRows = useMemo(() => rows.filter((f) => !f.waived && f.check_id !== "COMPILE"), [rows]);
+  const bulkChecks = useMemo(() => Array.from(new Set(waiveableRows.map((f) => f.check_id))).sort(), [waiveableRows]);
+  const isFiltered = !sev.error || !sev.warning || !sev.note || qDeferred.trim() !== "" || checkFilter !== "all" || catFilter !== "all" || scopeOnly || showWaived;
   const groups = useMemo<[string, Finding[]][]>(() => group === "none" ? [["", rows]] : Object.entries(rows.reduce((m: Record<string, Finding[]>, f) => {
     const k = group === "check" ? `${f.check_id} · ${f.title}` : (f.instance_path ?? "(design)");
     (m[k] ??= []).push(f); return m;
@@ -735,6 +869,48 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
   const stale = winfo?.stale.length ?? 0;
   const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
   const waiverFiles = winfo?.files?.length ? winfo.files : (winfo?.file ? [winfo.file] : []);
+  const runBulkWaive = async () => {
+    if (!bulkReason.trim() || bulkBusy || !!cannotWaive || !waiveableRows.length) return;
+    setBulkBusy(true); setBulkErr(null);
+    const reason = bulkReason.trim();
+    const by = bulkBy.trim() || undefined;
+    const until = bulkUntil.trim() || undefined;
+    const file = (bulkFile || winfo?.file || waiverFiles[0] || "").trim() || undefined;
+    const payloads: Waiver[] = bulkMode === "by-check"
+      ? bulkChecks.map((check) => ({ check, reason, where: bulkWhere.trim() || undefined, by, until, file }))
+      : waiveableRows.map((f) => ({ check: f.check_id, fingerprint: f.fingerprint, reason, by, until, file }));
+    let ok = 0, skipped = 0;
+    let lastFile = file ?? "waivers/waivers.yaml";
+    try {
+      for (const w of payloads) {
+        try {
+          const r = await api.addWaiver(w);
+          ok += r.covered ?? 1;
+          if (r.file) lastFile = r.file;
+        } catch (e: any) {
+          if (String(e?.message ?? "").toLowerCase().includes("already waived")) skipped++;
+          else throw e;
+        }
+      }
+      setBulkOpen(false);
+      setBulkReason("");
+      setDone(`Bulk waived ${ok} finding${ok === 1 ? "" : "s"}${skipped ? ` (${skipped} already waived)` : ""} - recorded in ${lastFile}`);
+      onChanged?.();
+    } catch (e: any) {
+      setBulkErr(e?.message ?? "Bulk waive failed");
+      if (ok > 0) onChanged?.();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+  const exportFilteredCsv = () => {
+    const proj = (project || "design").replace(/[^A-Za-z0-9_.-]/g, "_");
+    const snap = (snapshotId || "filtered").slice(0, 12);
+    downloadCsv(`findings-${proj}-${snap}-filtered.csv`, [
+      ["severity", "check_id", "category", "title", "message", "instance_path", "endpoint_path", "file", "line", "column", "waived", "waiver_reason", "fingerprint"],
+      ...rows.map((f) => [f.severity, f.check_id, f.category, f.title, f.message, f.instance_path ?? "", f.endpoint_path ?? "", f.file ?? "", f.line, f.column, f.waived ? "yes" : "no", f.waiver?.reason ?? "", f.fingerprint]),
+    ]);
+  };
   const attachWaiverFile = (rawPath: string, idempotent = false): Promise<WaiversInfo | null> => {
     const p = rawPath.trim();
     if (!p || wfBusy || readOnly) return Promise.resolve(null);
@@ -785,11 +961,41 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
           <button key={s} className={`pb-sev ${s} ${sev[s] ? "on" : ""}`} data-testid={`pb-sev-${s}`} onClick={() => setSev({ ...sev, [s]: !sev[s] })}>
             {s === "error" ? "⊗" : s === "warning" ? "⚠" : "ⓘ"} {counts[s]}</button>))}
         <input data-testid="pb-filter" className={patternError(q) ? "bad" : ""} placeholder="Filter (check, text, instance, file; glob, re:)" title={patternError(q) ?? PATTERN_HELP} value={q} onChange={(e) => setQ(e.target.value)} />
+        <select data-testid="pb-check" title="Filter by check ID" value={checkFilter} onChange={(e) => setCheckFilter(e.target.value)}>
+          <option value="all">all checks</option>
+          {checkIds.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select data-testid="pb-category" title="Filter by category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+          <option value="all">all categories</option>
+          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        {scope && (
+          <label className="small pb-wchk" title={`Only findings inside ${scope} and its sub-instances`}>
+            <input type="checkbox" data-testid="pb-scope-only" checked={scopeOnly} onChange={(e) => setScopeOnly(e.target.checked)} /> current scope
+          </label>
+        )}
         <select data-testid="pb-group" value={group} onChange={(e) => setGroup(e.target.value)}>
           <option value="none">no grouping</option><option value="check">group by check</option><option value="instance">group by instance</option></select>
         <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers/waivers.yaml); they do not fail the check">
           <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> show waived ({nWaived})</label>
         <span className="muted small">{rows.length} of {findings.length}</span>
+        <button
+          className={`small pb-waivers-btn${bulkOpen ? " on" : ""}`}
+          data-testid="pb-bulk-waive"
+          disabled={!!cannotWaive || waiveableRows.length === 0}
+          title={cannotWaive ?? (waiveableRows.length ? `Waive ${waiveableRows.length} filtered finding(s)` : "No waiveable findings match the active filter")}
+          onClick={() => {
+            setBulkOpen((v) => !v);
+            setBulkErr(null);
+            if (!bulkOpen) {
+              setBulkMode(waiveableRows.length > 50 ? "by-check" : "fingerprints");
+              setBulkWhere(scopeOnly && scope ? scope : "");
+              setBulkFile(winfo?.file ?? waiverFiles[0] ?? "");
+            }
+          }}
+        >
+          Bulk waive ({waiveableRows.length})…
+        </button>
         <button
           className={`pb-waivers-btn${showWaivers ? " on" : ""}`}
           data-testid="pb-waivers-btn"
@@ -800,9 +1006,45 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, onTrace, o
         </button>
         <span className="pb-export">
           <a data-testid="pb-report-html" href={reportUrl("html")} download title="Self-contained HTML report: summary by check with explanations, every finding with its RTL lines, waivers">Report</a>
-          <a data-testid="pb-report-csv" href={reportUrl("csv")} download title="CSV for spreadsheets">CSV</a>
+          <a data-testid="pb-report-csv" href={reportUrl("csv")} download
+             title={isFiltered ? `Export the ${rows.length} filtered finding(s) as CSV` : "CSV for spreadsheets (all findings)"}
+             onClick={isFiltered ? (e) => { e.preventDefault(); exportFilteredCsv(); } : undefined}>
+            {isFiltered ? `CSV (${rows.length})` : "CSV"}
+          </a>
         </span>
       </div>
+      {bulkOpen && (
+        <div className="pb-waivers pb-bulk-waive" data-testid="pb-bulk-waive-form">
+          <div className="pb-waivers-head">
+            <span><b>Bulk waive filtered</b> · {waiveableRows.length} finding{waiveableRows.length === 1 ? "" : "s"} ({bulkChecks.join(", ")})</span>
+            <button className="pbd-x" title="Close" onClick={() => setBulkOpen(false)}>×</button>
+          </div>
+          <div className="xrow small" style={{ flexWrap: "wrap", gap: 8 }}>
+            <label><input type="radio" checked={bulkMode === "fingerprints"} onChange={() => setBulkMode("fingerprints")} /> Individual findings ({waiveableRows.length})</label>
+            <label><input type="radio" checked={bulkMode === "by-check"} onChange={() => setBulkMode("by-check")} /> One rule per check ({bulkChecks.length})</label>
+            {bulkMode === "by-check" && (
+              <input data-testid="pb-bulk-where" style={{ width: 220 }} placeholder="Where scope/glob (empty = whole design)"
+                     value={bulkWhere} onChange={(e) => setBulkWhere(e.target.value)} />
+            )}
+          </div>
+          <div className="xrow small" style={{ flexWrap: "wrap", gap: 6 }}>
+            <input data-testid="pb-bulk-reason" style={{ flex: "2 1 220px" }} placeholder="Reason (required): why these filtered findings are acceptable"
+                   value={bulkReason} onChange={(e) => setBulkReason(e.target.value)}
+                   onKeyDown={(e) => { if (e.key === "Enter" && bulkReason.trim() && !bulkBusy) runBulkWaive(); }} />
+            <input data-testid="pb-bulk-by" style={{ width: 130 }} placeholder="Reviewed by" value={bulkBy} onChange={(e) => setBulkBy(e.target.value)} />
+            <input data-testid="pb-bulk-until" type="date" title="Optional expiry date" value={bulkUntil} onChange={(e) => setBulkUntil(e.target.value)} />
+            {waiverFiles.length > 0 && (
+              <select data-testid="pb-bulk-file" value={bulkFile} onChange={(e) => setBulkFile(e.target.value)}>
+                {waiverFiles.map((wf) => <option key={wf} value={wf}>{wf}</option>)}
+              </select>
+            )}
+            <button className="primary" data-testid="pb-bulk-ok" disabled={!bulkReason.trim() || bulkBusy || !waiveableRows.length} onClick={runBulkWaive}>
+              {bulkBusy ? "Waiving…" : `Waive ${waiveableRows.length}`}
+            </button>
+          </div>
+          {bulkErr && <div className="error small" data-testid="pb-bulk-err">{bulkErr}</div>}
+        </div>
+      )}
       {done && <div className="pb-note ok" data-testid="pb-waived-msg">{done}</div>}
       {(winfo?.error || stale > 0) && (
         <div className={`pb-note ${winfo?.error ? "bad" : ""}`} data-testid="pb-waiver-note">

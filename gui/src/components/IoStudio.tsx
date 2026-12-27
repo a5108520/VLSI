@@ -62,7 +62,14 @@ export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instan
         <div className="io-tabs">
           {TABS.map((t) => <button key={t.id} data-testid={`io-tab-${t.id}`} className={tab === t.id ? "primary" : ""} title={t.help} onClick={() => { setTab(t.id); setNote(null); }}>{t.label}</button>)}
           <span className="right small muted">{out?.stale_snapshot && <span className="xnote warn" data-testid="io-stale">built on an older snapshot: Compare to see what changed</span>}
-            <button className="small" data-testid="io-restart" disabled={busy} onClick={() => { if (window.confirm(`Discard the working state of ${st.module} and start over?`)) setOut(null); }}>Start over</button></span>
+            <button className="small" data-testid="io-restart" disabled={busy} onClick={() => {
+              if (!window.confirm(`Discard the working state of ${st.module} and start over?`)) return;
+              run(api.ioDeleteState(st.module), () => {
+                setOut(null);
+                setNote(null);
+                setMod((m) => (m ? { ...m, has_state: false } : m));
+              });
+            }}>Start over</button></span>
         </div>
         {err && <div className="xnote bad" data-testid="io-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
         {note && <div className="xnote info" data-testid="io-note">{note}</div>}
@@ -156,7 +163,12 @@ function HeaderFilter({ col, rows, keep, at, onChange, onClose }: { col: string;
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const down = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (ref.current && t && ref.current.contains(t)) return;
+      if (t?.closest?.(`[data-testid="io-hf-${CSS.escape(col)}"]`)) return;
+      onClose();
+    };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("mousedown", down, true);
@@ -166,7 +178,7 @@ function HeaderFilter({ col, rows, keep, at, onChange, onClose }: { col: string;
       window.removeEventListener("mousedown", down, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [onClose]);
+  }, [col, onClose]);
   const counts = new Map<string, number>();
   for (const r of rows) { const v = cellText(r, col); counts.set(v, (counts.get(v) ?? 0) + 1); }
   const values = Array.from(counts.keys()).sort((a, b) => a === EMPTY ? -1 : b === EMPTY ? 1 : a.localeCompare(b, undefined, { numeric: true }));
@@ -261,7 +273,7 @@ function TableTab({ st, busy, apply, jumpTarget }: { st: IoState; busy: boolean;
     for (const [c, keep] of Object.entries(colF)) if (!keep.includes(cellText(r, c))) return false;
     return true;
   });
-  const unresolvedCols = useMemo(() => st.columns.filter((c) => st.rows.some((r) => !r.cells[c]?.value)), [st]);
+  const unresolvedCols = useMemo(() => st.columns.filter((c) => c !== "PORT" && st.rows.some((r) => !r.cells[c]?.value)), [st]);
   const proposed = st.rows.reduce((n, r) => n + Object.values(r.cells).filter((c) => c.status === "proposed").length, 0);
   const save = () => {
     if (!edit) return;
@@ -308,8 +320,10 @@ function TableTab({ st, busy, apply, jumpTarget }: { st: IoState; busy: boolean;
         onClick={() => apply(api.ioFill(st.module, fillCol, fillVal.trim()), `${fillCol}: empty cells set to ${fillVal}`).then(() => setFillCol(""))}>Fill empty</button>
       <button data-testid="io-fill-all-dash" disabled={busy || !unresolvedCols.length}
         title="Every empty cell of every column becomes '-' (an explicit decision; review it)"
-        onClick={async () => { if (!window.confirm(`Set '-' in every empty cell of ${unresolvedCols.length} column(s)?`)) return;
-          for (const c of unresolvedCols) if (c !== "PORT") await apply(api.ioFill(st.module, c, "-")); }}>All empty → '-'</button>
+        onClick={() => {
+          if (!window.confirm(`Set '-' in every empty cell of ${unresolvedCols.length} column(s)?`)) return;
+          apply(api.ioBulkFill({ module: st.module, value: "-" }), "All empty cells set to '-'");
+        }}>All empty → '-'</button>
       {proposed > 0 && <button data-testid="io-accept-all" disabled={busy} onClick={() => apply(api.ioAccept(st.module), `${proposed} proposed value(s) reviewed`)}>Mark {proposed} proposed as reviewed</button>}
     </div>
     {selVisible.length > 0 && <div className="io-bulk" data-testid="io-bulk">
@@ -583,8 +597,8 @@ function HierarchyTab({ st, apply, run, busy }: { st: IoState; mod: IoModule | n
   if (!sv) return err ? <div className="xnote bad">{err}</div> : <div className="empty">loading the structure…</div>;
   const d = draft ?? sv;
   const dirty = draft !== null;
-  const touch = () => setDraft(JSON.parse(JSON.stringify(d)));
-  const edit = (f: (x: IoStructure) => IoStructure) => setDraft(f(JSON.parse(JSON.stringify(d))));
+  const touch = () => { resetNext.current = false; setDraft(JSON.parse(JSON.stringify(d))); };
+  const edit = (f: (x: IoStructure) => IoStructure) => { resetNext.current = false; setDraft(f(JSON.parse(JSON.stringify(d)))); };
   const setLevel = (i: number, patch: Partial<IoLevel>) => edit((x) => { x.levels[i] = { ...x.levels[i], ...patch }; return x; });
   const insert = (i: number) => edit((x) => {
     let n = 1; while (x.levels.some((l) => l.name === `level${n}`)) n++;

@@ -46,6 +46,30 @@ class SearchError(Exception):
 
 
 @dataclass
+class _NumFilter:
+    exact: int | None = None
+    lo: int | None = None
+    hi: int | None = None
+    expr: str | None = None
+
+    def matches(self, val: int | None) -> bool:
+        if self.exact is None and self.lo is None and self.hi is None:
+            return True
+        if val is None:
+            return False
+        if self.exact is not None and val != self.exact:
+            return False
+        if self.lo is not None and val < self.lo:
+            return False
+        if self.hi is not None and val > self.hi:
+            return False
+        return True
+
+    def is_set(self) -> bool:
+        return self.exact is not None or self.lo is not None or self.hi is not None
+
+
+@dataclass
 class Query:
     kind: str = "port"
     name: str | None = None
@@ -56,6 +80,8 @@ class Query:
     width_min: int | None = None
     width_max: int | None = None
     width_expr: str | None = None
+    loads: _NumFilter = field(default_factory=_NumFilter)
+    drivers: _NumFilter = field(default_factory=_NumFilter)
     definition: str | None = None
     driver: str | None = None
     words: list[str] = field(default_factory=list)
@@ -65,11 +91,15 @@ class Query:
     not_directions: list[str] = field(default_factory=list)
     not_states: list[str] = field(default_factory=list)
     not_drivers: list[str] = field(default_factory=list)
+    not_loads: list[_NumFilter] = field(default_factory=list)
+    not_driver_counts: list[_NumFilter] = field(default_factory=list)
     not_words: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
         w = (f"width:{self.width_expr}" if self.width_expr is not None
              else (f"width:{self.width}" if self.width is not None else None))
+        ld = f"loads:{self.loads.expr}" if self.loads.expr is not None else None
+        dc = f"drivers:{self.drivers.expr}" if self.drivers.expr is not None else None
         negs = [
             *(f"-name:{x}" for x in self.not_names),
             *(f"-scope:{x}" for x in self.not_scopes),
@@ -77,11 +107,13 @@ class Query:
             *(f"-dir:{x}" for x in self.not_directions),
             *(f"-state:{x}" for x in self.not_states),
             *(f"-driver:{x}" for x in self.not_drivers),
+            *(f"-loads:{x.expr}" for x in self.not_loads if x.expr is not None),
+            *(f"-drivers:{x.expr}" for x in self.not_driver_counts if x.expr is not None),
             *(f"-{x}" for x in self.not_words),
         ]
         return " ".join(x for x in (f"kind:{self.kind}", self.name and f"name:{self.name}", self.scope and f"scope:{self.scope}",
                                     self.direction and f"dir:{self.direction}", self.state and f"state:{self.state}",
-                                    w, self.definition and f"def:{self.definition}",
+                                    w, ld, dc, self.definition and f"def:{self.definition}",
                                     self.driver and f"driver:{self.driver}", *self.words, *negs) if x)
 
 
@@ -95,34 +127,41 @@ def _split_csv(v: str, allowed: tuple[str, ...] | dict[str, Any], label: str) ->
     return list(dict.fromkeys(parts))
 
 
-def _parse_width(v: str, q: Query) -> None:
+def _parse_num_filter(v: str, label: str, target: _NumFilter | None = None) -> _NumFilter:
+    f = target if target is not None else _NumFilter()
     if v.isdigit():
-        q.width = int(v)
-        q.width_expr = v
-        return
+        f.exact = int(v)
+        f.expr = v if f.expr is None else f"{f.expr},{v}"
+        return f
     m = re.fullmatch(r"(\d+)\.\.(\d+)", v)
     if m:
         lo, hi = int(m.group(1)), int(m.group(2))
         if lo > hi:
-            raise SearchError(f"width range '{v}' has min > max")
-        q.width_min = max(q.width_min, lo) if q.width_min is not None else lo
-        q.width_max = min(q.width_max, hi) if q.width_max is not None else hi
-        q.width_expr = v
-        return
+            raise SearchError(f"{label} range '{v}' has min > max")
+        f.lo = max(f.lo, lo) if f.lo is not None else lo
+        f.hi = min(f.hi, hi) if f.hi is not None else hi
+        f.expr = v if f.expr is None else f"{f.expr},{v}"
+        return f
     m = re.fullmatch(r"(>=|<=|>|<)(\d+)", v)
     if m:
         op, n = m.group(1), int(m.group(2))
         if op == ">=":
-            q.width_min = max(q.width_min, n) if q.width_min is not None else n
+            f.lo = max(f.lo, n) if f.lo is not None else n
         elif op == ">":
-            q.width_min = max(q.width_min, n + 1) if q.width_min is not None else n + 1
+            f.lo = max(f.lo, n + 1) if f.lo is not None else n + 1
         elif op == "<=":
-            q.width_max = min(q.width_max, n) if q.width_max is not None else n
+            f.hi = min(f.hi, n) if f.hi is not None else n
         elif op == "<":
-            q.width_max = min(q.width_max, n - 1) if q.width_max is not None else n - 1
-        q.width_expr = v if q.width_expr is None else f"{q.width_expr},{v}"
-        return
-    raise SearchError(f"width must be a number or range (e.g. 8, >1, >=32, <8, 8..32), not '{v}'")
+            f.hi = min(f.hi, n - 1) if f.hi is not None else n - 1
+        f.expr = v if f.expr is None else f"{f.expr},{v}"
+        return f
+    raise SearchError(f"{label} must be a number or range (e.g. 0, >1, >=8, <10, 1..10), not '{v}'")
+
+
+def _parse_width(v: str, q: Query) -> None:
+    tmp = _NumFilter(exact=q.width, lo=q.width_min, hi=q.width_max, expr=q.width_expr)
+    _parse_num_filter(v, "width", tmp)
+    q.width, q.width_min, q.width_max, q.width_expr = tmp.exact, tmp.lo, tmp.hi, tmp.expr
 
 
 def _is_regex_str(t: str) -> bool:
@@ -174,8 +213,12 @@ def parse_query(text: str) -> Query:
                 q.not_states.extend(_split_csv(v, ("open", "connected", "driven", "undriven"), "state"))
             elif k in ("driver", "driven_by"):
                 q.not_drivers.extend(_split_csv(v, DRIVERS, "driver"))
+            elif k in ("loads", "fanout"):
+                q.not_loads.append(_parse_num_filter(v, "loads"))
+            elif k == "drivers":
+                q.not_driver_counts.append(_parse_num_filter(v, "drivers"))
             else:
-                raise SearchError(f"cannot negate filter '{k}:' (supported: -name, -scope, -def, -dir, -state, -driver)")
+                raise SearchError(f"cannot negate filter '{k}:' (supported: -name, -scope, -def, -dir, -state, -driver, -loads, -drivers)")
             continue
         if k == "kind":
             if v not in KINDS:
@@ -191,6 +234,10 @@ def parse_query(text: str) -> Query:
             q.state = ",".join(_split_csv(v, ("open", "connected", "driven", "undriven"), "state"))
         elif k == "width":
             _parse_width(v, q)
+        elif k in ("loads", "fanout"):
+            _parse_num_filter(v, "loads", q.loads)
+        elif k == "drivers":
+            _parse_num_filter(v, "drivers", q.drivers)
         elif k in ("def", "definition", "module"):
             q.definition = v
         elif k == "unconnected":
@@ -198,7 +245,7 @@ def parse_query(text: str) -> Query:
         elif k in ("driver", "driven_by"):
             q.driver = ",".join(_split_csv(v, DRIVERS, "driver"))
         else:
-            raise SearchError(f"unknown filter '{k}:' (kind, name, scope, dir, state, width, def, driver)")
+            raise SearchError(f"unknown filter '{k}:' (kind, name, scope, dir, state, width, loads, drivers, def, driver)")
     return q
 
 
@@ -471,10 +518,12 @@ class _Ctx:
         return "Driven" if s.fully_driven else "Undriven"
 
 
-def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, Any]:
+def _search_impl(model: DesignModel, text: str, limit: int = 3000,
+                 group_filter: str | None = None) -> dict[str, Any]:
     q = parse_query(text)
     ctx = _ctx_for(model)
     hits: list[dict[str, Any]] = []
+    group_matched_paths: list[str] = []
     try:
         m_name = _compile_multi(q.name) if q.name else None
         m_words = [compile_pattern(w, "substring") for w in q.words]
@@ -493,6 +542,8 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
     not_state_set = set(q.not_states) if q.not_states else None
     drv_list = q.driver.split(",") if q.driver else None
     not_drv_list = q.not_drivers if q.not_drivers else None
+    has_loads_filter = q.loads.is_set() or bool(q.not_loads)
+    has_drivers_filter = q.drivers.is_set() or bool(q.not_driver_counts)
 
     def ok_name(name: str) -> bool:
         if m_name is not None and not m_name(name):
@@ -542,6 +593,17 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                 return False
         return True
 
+    def ok_counts(n_loads: int, n_drivers: int) -> bool:
+        if q.loads.is_set() and not q.loads.matches(n_loads):
+            return False
+        if q.not_loads and any(nf.matches(n_loads) for nf in q.not_loads):
+            return False
+        if q.drivers.is_set() and not q.drivers.matches(n_drivers):
+            return False
+        if q.not_driver_counts and any(nf.matches(n_drivers) for nf in q.not_driver_counts):
+            return False
+        return True
+
     total = 0
     groups: dict[str, dict[str, Any]] = {}
     templates: dict[str, dict[str, Any]] = {}
@@ -564,16 +626,21 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                 e["count"] += 1
 
     if q.kind == "instance":
-        for i in ctx.instances_sorted():
-            if not (ok_name(i.name) and in_scope(i.path)) or not ok_def(i.definition_name):
-                continue
-            tpl = ctx.inst_template_of(i)
-            grp = group_of(i.path)
-            total += 1
-            _record_meta(grp, "Elaborated", i.path, tpl)
-            if len(hits) < limit:
-                hits.append({"path": i.path, "name": i.name, "kind": "instance", "direction": None, "width": None,
-                             "definition": i.definition_name, "state": "Elaborated", "group": grp, "template": tpl})
+        if not (has_loads_filter or has_drivers_filter):
+            for i in ctx.instances_sorted():
+                if not (ok_name(i.name) and in_scope(i.path)) or not ok_def(i.definition_name):
+                    continue
+                grp = group_of(i.path)
+                if group_filter is not None:
+                    if grp == group_filter:
+                        group_matched_paths.append(i.path)
+                    continue
+                tpl = ctx.inst_template_of(i)
+                total += 1
+                _record_meta(grp, "Elaborated", i.path, tpl)
+                if len(hits) < limit:
+                    hits.append({"path": i.path, "name": i.name, "kind": "instance", "direction": None, "width": None,
+                                 "definition": i.definition_name, "state": "Elaborated", "group": grp, "template": tpl})
     else:
         want = _EP_KINDS[q.kind]
         drv = ctx.drivers() if (drv_list is not None or not_drv_list is not None) else None
@@ -604,6 +671,10 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
         for ep in candidates:
             if ep.kind not in want:
                 continue
+            if group_filter is not None:
+                grp = ctx.group_of_inst(ep.instance_id, ep.path)
+                if grp != group_filter:
+                    continue
             if not name_literal:
                 if not ok_name(ep.name):
                     continue
@@ -634,6 +705,11 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                 continue
             if not ok_width(ep.width):
                 continue
+            s_ep = ctx.summary.get(ep.id)
+            n_loads = s_ep.out_edges if s_ep is not None else 0
+            n_drivers = s_ep.in_edges if s_ep is not None else 0
+            if (has_loads_filter or has_drivers_filter) and not ok_counts(n_loads, n_drivers):
+                continue
             inst = ctx.inst.get(ep.instance_id)
             if not ok_def(inst.definition_name if inst else None):
                 continue
@@ -650,6 +726,9 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                 continue
             if not_state_set is not None and st_low in not_state_set:
                 continue
+            if group_filter is not None:
+                group_matched_paths.append(ep.path)
+                continue
             grp = ctx.group_of_inst(ep.instance_id, ep.path)
             tpl = ctx.template_of(ep)
             total += 1
@@ -663,11 +742,28 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                              "direction": ep.direction.value if ep.direction else None,
                              "width": ep.width, "range": f"[{ep.msb}:{ep.lsb}]" if ep.msb is not None and ep.lsb is not None else None,
                              "definition": inst.definition_name if inst else None, "state": st, "driver": kinds,
+                             "drivers": n_drivers, "loads": n_loads,
                              "declared": decl and {"file": decl["file"], "line": decl["line"]},
                              "group": grp, "template": tpl})
+    if group_filter is not None:
+        return {"query": q.describe(), "group": group_filter, "count": len(group_matched_paths),
+                "paths": group_matched_paths}
+    group_rows = []
+    for g in sorted(groups.values(), key=lambda g: g["group"]):
+        g["paths_truncated"] = g["count"] > len(g["paths"])
+        group_rows.append(g)
     return {"query": q.describe(), "total": total, "truncated": total > limit, "hits": hits,
-            "groups": sorted(groups.values(), key=lambda g: g["group"]),
+            "groups": group_rows,
             "templates": sorted(templates.values(), key=lambda t: (t["file"], t["line"]))}
+
+
+def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, Any]:
+    return _search_impl(model, text, limit=limit)
+
+
+def group_paths(model: DesignModel, text: str, group: str) -> dict[str, Any]:
+    """Return EVERY path matching ``text`` that belongs to hierarchy ``group`` (never capped at 200)."""
+    return _search_impl(model, text, limit=0, group_filter=group)
 
 
 def template_impact(model: DesignModel, paths: list[str]) -> dict[str, Any]:

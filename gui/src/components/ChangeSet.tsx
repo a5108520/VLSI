@@ -140,20 +140,20 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
           {!queue.length && <div className="empty">Empty. Add operations on the left, or use “Change set…” in Properties.</div>}
           <ol className="cs-list" data-testid="cs-list">{queue.map((op, i) => (
             <li key={i} data-testid={`cs-op-${i}`}><span>{describe(op)}</span>
-              <button title="move up" data-testid={`cs-up-${i}`} disabled={i === 0} onClick={() => { const q = [...queue]; [q[i - 1], q[i]] = [q[i], q[i - 1]]; setQueue(q); P.reset(); }}>↑</button>
-              <button title="move down" data-testid={`cs-down-${i}`} disabled={i === queue.length - 1} onClick={() => { const q = [...queue]; [q[i], q[i + 1]] = [q[i + 1], q[i]]; setQueue(q); P.reset(); }}>↓</button>
-              <button title="remove" data-testid={`cs-del-${i}`} onClick={() => { setQueue(queue.filter((_, j) => j !== i)); P.reset(); }}>×</button></li>))}</ol>
+              <button title="move up" data-testid={`cs-up-${i}`} disabled={i === 0 || readOnly} onClick={() => { const q = [...queue]; [q[i - 1], q[i]] = [q[i], q[i - 1]]; setQueue(q); P.reset(); }}>↑</button>
+              <button title="move down" data-testid={`cs-down-${i}`} disabled={i === queue.length - 1 || readOnly} onClick={() => { const q = [...queue]; [q[i], q[i + 1]] = [q[i + 1], q[i]]; setQueue(q); P.reset(); }}>↓</button>
+              <button title="remove" data-testid={`cs-del-${i}`} disabled={readOnly} onClick={() => { setQueue(queue.filter((_, j) => j !== i)); P.reset(); }}>×</button></li>))}</ol>
           <div className="dlg-actions" style={{ gap: 8 }}>
-            <button data-testid="cs-clear" disabled={!queue.length} onClick={() => { setQueue([]); P.reset(); }}>Clear</button>
-            <button data-testid="cs-save-recipe" disabled={!queue.length} title="Save these operations as a recipe (one step) to replay on a new design delivery"
+            <button data-testid="cs-clear" disabled={!queue.length || readOnly} onClick={() => { setQueue([]); P.reset(); }}>Clear</button>
+            <button data-testid="cs-save-recipe" disabled={!queue.length || readOnly} title={readOnly ? "read-only: viewing an older snapshot" : "Save these operations as a recipe (one step) to replay on a new design delivery"}
                     onClick={() => saveQueueAsRecipe(queue, (m) => { setErr(null); setSaved(m); }, (m) => setErr(m))}>Save as recipe…</button>
-            <button className="primary" data-testid="cs-preview" disabled={!queue.length || P.busy || readOnly} onClick={() => P.preview(queue)}>Preview &amp; validate…</button>
+            <button className="primary" data-testid="cs-preview" disabled={!queue.length || P.busy || readOnly} title={readOnly ? "read-only: viewing an older snapshot" : undefined} onClick={() => P.preview(queue)}>Preview &amp; validate…</button>
           </div>
           {P.busy && !P.plan && <div className="muted" data-testid="cs-progress">{P.progressText ?? "planning and validating in a temporary copy…"}</div>}
           {P.err && <div className="err">{P.err}</div>}
           {P.done && <div className="xnote ok" data-testid="cs-done">{P.done}</div>}
           {saved && <div className="xnote ok" data-testid="cs-recipe-saved">{saved}</div>}
-          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} noQueue />}
+          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} noQueue readOnly={readOnly} />}
         </section>
       </div>
     </div>
@@ -272,7 +272,7 @@ function HistoryRow({ x, busy, onRevert, load, ecrSet, readOnly }: { x: any; bus
         {" "}<span data-testid={`ecr-of-${x.plan_id}`}><EcrTags refs={x.trace?.refs} reason={x.trace?.reason} settings={ecrSet} urls={x.trace?.urls} />
           {x.trace?.refs?.length > 0 && x.trace?.reason && <span className="muted"> {x.trace.reason}</span>}
           {x.trace?.amended && <span className="muted" title={`amended by ${x.trace.amended.by} ${x.trace.amended.at}`}> (corrected)</span>}
-          {" "}<EcrAmend planId={x.plan_id} refs={x.trace?.refs ?? []} onDone={load} /></span></div>
+          {!readOnly && <>{" "}<EcrAmend planId={x.plan_id} refs={x.trace?.refs ?? []} onDone={load} /></>}</span></div>
       {open && <div className="sc-files" data-testid={`hist-files-${x.plan_id}`}>
         {x.summary?.length > 1 && <ul className="muted small sc-ops">{x.summary.map((s: string, i: number) => <li key={i}>{s}</li>)}</ul>}
         {x.files.map((f: string) => (

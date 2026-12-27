@@ -1,6 +1,6 @@
-# SoC Builder 2026.12.29 (+ Wave 4): User Test Checklist
+# SoC Builder 2026.12.30: User Test Checklist
 
-Install `dist/SoCBuilder-Setup-2026.12.29.exe` (Windows) and/or `dist/SoCBuilder-2026.12.29-linux-x86_64.tar` (Linux), or test from the latest `HDL_BOX` branch (which also includes Wave 4 below). Test on **your own real SoC** where you can; the automated tests only used `soc_v1` and synthetic designs.
+Install `dist/SoCBuilder-Setup-2026.12.30.exe` (Windows) and/or `dist/SoCBuilder-2026.12.30-linux-x86_64.tar` (Linux), or test from the latest `HDL_BOX` branch. Test on **your own real SoC** where you can; the automated tests only used `soc_v1` and synthetic designs.
 
 > **Important:** Schema 10 databases do not open in older versions. Back up any shared `db/design.db`, or test on a copy of the project. The new build no longer upgrades a DB just by opening it read-only, but a compile still writes v10.
 
@@ -14,8 +14,9 @@ Install `dist/SoCBuilder-Setup-2026.12.29.exe` (Windows) and/or `dist/SoCBuilder
 - ☐ **Big compile**: set `SOCBUILDER_COMPILE_TIMEOUT=3600` on a large SoC. The compile should not be killed at 15 min.
 - ☐ **New from filelist (.f)** with a VHDL or mixed `.f` file: the language is auto-detected, not forced to SystemVerilog.
 
-## 2. Restructuring (your reported bug)
-- ☐ Repeat the original failing case: **flatten `u7808hrgx000top0.u_rgx_rogue4.i_rgx_spu_0`**. Preview & validate should **PASS** (no "expressions inside the module cannot be substituted").
+## 2. Restructuring & Fast Scoped Validation (your reported bug)
+- ☐ Repeat the original failing case: **flatten `u7808hrgx000top0.u_rgx_rogue4.i_rgx_spu_0`**. Preview & validate should **PASS** (no "expressions inside the module cannot be substituted") and complete in **seconds** via automatic local-scope validation.
+- ☐ Verify the preview displays the **`Fast local scope: <scope> (X.Xs)`** badge and the **`Run full-chip validation`** button; clicking **`Run full-chip validation`** re-validates over the full design and shows `(full chip · X.Xs)`.
 - ☐ Flatten / Move out / Extract hierarchy on instances whose ports use:
   - ☐ Concatenation `{a, b}` on an input **and** an output
   - ☐ Concatenation with constants: `{1'b0, sig}`, `{4{1'b0}}`, `'0`
@@ -33,19 +34,23 @@ Install `dist/SoCBuilder-Setup-2026.12.29.exe` (Windows) and/or `dist/SoCBuilder
 - ☐ Trace something, then press **Esc** or the clear button. The highlight should go away.
 - ☐ While **Logic Detail** is open, cross-probe from RTL, Problems, or Hierarchy. You should land in the schematic at the target.
 - ☐ **Source editor**: Ctrl+S saves/validates, a dirty tab shows ●, closing a dirty tab asks first, and switching Dark/Light updates the editor.
+- ☐ **Editor tab strip & header**: middle-click closes a closeable tab; right-click opens the tab context menu (**Close**, **Close Others**, **Move to Split**); opening >3 tabs shows the overflow dropdown; resizing the window to ≤1280px keeps right-edge header buttons visible without clipping.
 - ☐ The **split editor divider** can be dragged.
 - ☐ **Welcome** recent projects are clickable.
 
 ## 4. Connectivity, trace & search
 - ☐ **Right-click an instance > Connectivity**: the table shows peer instance/port/net with **bit ranges** `[msb:lsb]`, the in/out/inout filter works, Clk/Rst and DFT hide works, and CSV export works.
 - ☐ On a **shared bus** (e.g. `irq_bus`), peers on *different* bits should **not** be listed as connected.
-- ☐ **Path Finder** between two pins on different bits of the same bus should **not** report a false path.
+- ☐ **Path Finder**: between two pins on different bits of the same bus should **not** report a false path; test **Mode** (`resolved` vs `direct` wire-only), **Max depth**, **Max paths (K-shortest)**, endpoint autocomplete, **Open in Trace schematic**, and **CSV export**.
 - ☐ **Trace tab controls**: Dir / Mode / Depth / **Bits** / *stop at FF* / *ignore clk/rst* / CSV. Tracing a wide bus with `bits=3:0` should stay small.
 - ☐ **Properties**: immediate driver/load *names* (not only counts) and the port filter box.
-- ☐ **Search** syntax: `width:>1`, `width:8..32`, `-name:clk*`, `dir:input,inout`, `kind:instance`.
+- ☐ **Search** syntax & results: `width:>1`, `width:8..32`, `loads:0`, `loads:>50`, `loads:1..10`, `drivers:0`, `drivers:>1`, `-name:clk*`, `dir:input,inout`, `kind:instance`; verify rich hit metadata (click-to-RTL / click-to-Schematic), recent query history chips, **SetsPanel** (Open in Search / Export CSV / Delete), and selecting a group with **>200 matches** loads ALL paths without dropping past 200.
 - ☐ Driven-ranges display: a 32-bit bus shows `[31:0]`, not `[32:0]`.
 
-## 5. Problems, waivers & diff
+## 5. Problems, checks, waivers & diff
+- ☐ **Problems filters & triage**: filter by **Check ID**, **Category**, and **Current scope only**; test **Bulk waive filtered…** and verify CSV export respects active filters.
+- ☐ **Combinational loops (`COMB001`)**: a purely combinational feedback cycle reports `COMB001` ERROR naming the cycle endpoints; FF-broken feedback and disjoint bus slices (`bus[7:4] = bus[3:0]`) do **not** false-positive.
+- ☐ **Per-check config (`project.yaml` `checks:`)**: `checks: { disable: [CONN007], severity: { CONN005: warning } }` disables/overrides findings on compile; omitting `checks:` stays 100% backwards-compatible.
 - ☐ **Problems > Waivers (N)**: add, edit, delete, set `until`, and *prune stale*.
 - ☐ **Browse file… / Attach file…**: pick a waiver `.yaml` with the **in-app disk browser**, locally and over SSH.
 - ☐ Unconnected **inout** ports are now flagged (CONN001/CONN005).
@@ -55,10 +60,11 @@ Install `dist/SoCBuilder-Setup-2026.12.29.exe` (Windows) and/or `dist/SoCBuilder
 - ☐ Make **2+ edits**, then **Undo** and **Redo** several steps. There should be no HTTP 404, and History should show no duplicate Applied+Reverted rows.
 - ☐ An edit that creates findings shows *accept new findings* in the preview, and the flag survives *Add to Change set*.
 - ☐ **Virtual System** wrapper goes through the normal preview/review/ECR flow.
-- ☐ **Equivalence check** (Windows and **Linux**: yosys is bundled now) shows progress and **Cancel**, and the rest of the GUI stays usable while it runs.
+- ☐ **Change Set & read-only old snapshots**: reorder queued operations with both **↑** and **↓** buttons; when viewing an older snapshot, IP Catalog, History Revert, Connect, Change Set, and Search actions stay read-only.
+- ☐ **IP Catalog > ＋ Catalog…** and **New IP > Browse…** (catalog folder and RTL files) use the disk browser; **Add IP** port inputs offer parent-scope signal autocomplete.
+- ☐ **IO Studio**: batch *Accept all* in Compare; clicking a Validate finding jumps to the cell; **Start over** clears persisted server state (`DELETE /api/io/state`); **All empty → '-'** executes in one request (`POST /api/io/bulk-fill`); column header filter closes on outside click.
+- ☐ **Equivalence check** (Windows and **Linux**: yosys is bundled now) shows progress and **Cancel**, supports child blackbox modules with fixed-size integral unpacked-array ports, and keeps the rest of the GUI usable while it runs.
 - ☐ **Recipes**: a multi-step dry run runs **all** steps, not just step 1.
-- ☐ **IP Catalog > ＋ Catalog…** and **New IP > Browse…** (catalog folder and RTL files) use the disk browser.
-- ☐ **IO Studio**: batch *Accept all* in Compare, and clicking a Validate finding jumps to the cell.
 - ☐ **Export > Files**: path style and variables are respected.
 
 ## 7. Performance on your big design
@@ -82,7 +88,7 @@ socbuilder waivers prune --dry-run
 
 ---
 
-## 9. Newly landed on `HDL_BOX` in Wave 4 (after `2026.12.29` installers — included in next release build)
+## 9. Logic Detail, VHDL `process_trees`, Remote & CLI `edit` parity (included in `2026.12.30`)
 - ☐ **VHDL Logic Detail (`process_trees`)**: open Logic Detail on a VHDL instance with clocked / combinational `process(...)` blocks — DFFs (rising/falling edge, async/sync reset, enable) and `if`/`elsif`/`case` mux chains should appear as real operators instead of opaque `PROCESS` boxes.
 - ☐ **SV `casez` / `casex` / `case ... inside`** in Logic Detail: non-range `casez`/`casex`/`inside` decompose into `MUX` + wildcard-equality (`==?`) chains.
 - ☐ **Lazy per-instance Logic Detail indexing**: first click on a small instance in a huge SoC should be instant (O(log N) per-instance slice, no upfront full-chip scan).

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import difflib
+import heapq
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -890,11 +891,21 @@ class QueryService:
             return True
         return max(a[0], b[0]) < min(a[0] + a[1], b[0] + b[1])
 
+    @staticmethod
+    def _is_direct_edge(e: ConnectivityEdge) -> bool:
+        """True for pure wire/port edges (skipping through-logic / procedural / operator edges)."""
+        return is_transparent(e) or (e.kind == EdgeKind.BIDIRECTIONAL and e.mapping != MappingKind.UNKNOWN)
+
     def _path_bfs_states(self, s: Endpoint, s_rng: tuple[int, int] | None, max_depth: int,
-                         want: dict[str, tuple[int, int] | None], stop_on_first: bool
+                         want: dict[str, tuple[int, int] | None], stop_on_first: bool,
+                         mode: str = "resolved",
+                         forbidden_nodes: set[str] | None = None,
+                         forbidden_edges: set[tuple[str, str]] | None = None
                          ) -> tuple[dict[tuple[str, tuple[int, int] | None], tuple[tuple[str, tuple[int, int] | None], ConnectivityEdge]],
                                     dict[str, tuple[str, tuple[int, int] | None]]]:
         """Bit-slice-aware BFS from ``(s.id, s_rng)`` over outgoing edges using ``map_down``/``map_up``."""
+        if mode not in ("resolved", "direct"):
+            raise QueryError("mode must be 'resolved' or 'direct'")
         g = self.graph
         start: tuple[str, tuple[int, int] | None] = (s.id, s_rng)
         prev: dict[tuple[str, tuple[int, int] | None], tuple[tuple[str, tuple[int, int] | None], ConnectivityEdge]] = {}
@@ -905,13 +916,20 @@ class QueryService:
                 return prev, reached
         q: deque[tuple[str, tuple[int, int] | None, int]] = deque([(s.id, s_rng, 0)])
         seen: set[tuple[str, tuple[int, int] | None]] = {start}
+        direct_only = mode == "direct"
         while q:
             cur, crng, d = q.popleft()
             if d >= max_depth:
                 continue
             for e in g.out_all.get(cur, ()):
+                if direct_only and not self._is_direct_edge(e):
+                    continue
+                if forbidden_edges and (cur, e.id) in forbidden_edges:
+                    continue
                 rev = (e.kind == EdgeKind.BIDIRECTIONAL and e.target_id == cur)
                 nb = e.source_id if rev else e.target_id
+                if forbidden_nodes and nb in forbidden_nodes:
+                    continue
                 down = not rev
                 if crng is None or not is_transparent_range(e):
                     pieces: list[tuple[int, int] | None] = [self._full(nb)]
@@ -933,11 +951,37 @@ class QueryService:
                     q.append((nb, nrng, d + 1))
         return prev, reached
 
+    def _shortest_state_path(self, s: Endpoint, s_rng: tuple[int, int] | None, t_id: str,
+                             t_filter: tuple[int, int] | None, max_depth: int, mode: str,
+                             forbidden_nodes: set[str] | None = None,
+                             forbidden_edges: set[tuple[str, str]] | None = None
+                             ) -> list[tuple[str, tuple[int, int] | None, ConnectivityEdge, str, tuple[int, int] | None]] | None:
+        prev, reached = self._path_bfs_states(s, s_rng, max_depth, {t_id: t_filter}, stop_on_first=True,
+                                              mode=mode, forbidden_nodes=forbidden_nodes,
+                                              forbidden_edges=forbidden_edges)
+        if t_id not in reached:
+            return None
+        steps: list[tuple[str, tuple[int, int] | None, ConnectivityEdge, str, tuple[int, int] | None]] = []
+        cur_st = reached[t_id]
+        start_st = (s.id, s_rng)
+        while cur_st != start_st:
+            p_st, e = prev[cur_st]
+            steps.append((p_st[0], p_st[1], e, cur_st[0], cur_st[1]))
+            cur_st = p_st
+        steps.reverse()
+        return steps
+
     def get_connection_path(self, source: str, destination: str, max_depth: int = 64,
                             src_bits: tuple[int, int] | None = None,
-                            dst_bits: tuple[int, int] | None = None) -> TraceResult:
+                            dst_bits: tuple[int, int] | None = None,
+                            mode: str = "resolved") -> TraceResult:
         """Shortest bit-valid chain of hierarchical edges from ``source`` to ``destination``
-        (supports optional ``path[msb:lsb]`` / ``path[bit]`` bit slices). Empty if none."""
+        (supports optional ``path[msb:lsb]`` / ``path[bit]`` bit slices). Empty if none.
+        ``mode="direct"`` restricts traversal to wire/port-only edges (skipping through-logic)."""
+        if mode not in ("resolved", "direct"):
+            raise QueryError("mode must be 'resolved' or 'direct'")
+        if max_depth < 1:
+            raise QueryError("max_depth must be >= 1")
         s_path, s_parsed = self._parse_endpoint_bits(source)
         t_path, t_parsed = self._parse_endpoint_bits(destination)
         s, t = self._resolve_endpoint(s_path), self._resolve_endpoint(t_path)
@@ -945,21 +989,82 @@ class QueryService:
         t_use = dst_bits if dst_bits is not None else t_parsed
         s_rng = self._range(s, s_use)
         t_filter = self._range(t, t_use) if t_use is not None else None
-        prev, reached = self._path_bfs_states(s, s_rng, max_depth, {t.id: t_filter}, stop_on_first=True)
-        chain: list[tuple[str, ConnectivityEdge]] = []
-        found = t.id in reached
-        if found:
-            cur_st = reached[t.id]
-            start_st = (s.id, s_rng)
-            while cur_st != start_st:
-                p_st, e = prev[cur_st]
-                chain.append((p_st[0], e))
-                cur_st = p_st
-            chain.reverse()
-        res = self._path_result(s, chain, max_depth,
-                                () if found else (f"no connection from {source} to {destination}",),
-                                bits=s_use)
-        return res
+        steps = self._shortest_state_path(s, s_rng, t.id, t_filter, max_depth, mode)
+        found = steps is not None
+        chain = [(st[0], st[2]) for st in (steps or ())]
+        return self._path_result(s, chain, max_depth,
+                                 () if found else (f"no connection from {source} to {destination}",),
+                                 bits=s_use, result_mode="path" if mode == "resolved" else "direct")
+
+    def get_connection_paths(self, source: str, destination: str, max_depth: int = 64,
+                             src_bits: tuple[int, int] | None = None,
+                             dst_bits: tuple[int, int] | None = None,
+                             mode: str = "resolved", max_paths: int = 1) -> list[TraceResult]:
+        """Up to ``max_paths`` shortest simple bit-valid paths from ``source`` to ``destination`` (Yen's algorithm)."""
+        if mode not in ("resolved", "direct"):
+            raise QueryError("mode must be 'resolved' or 'direct'")
+        if max_depth < 1 or max_paths < 1:
+            raise QueryError("max_depth and max_paths must be >= 1")
+        s_path, s_parsed = self._parse_endpoint_bits(source)
+        t_path, t_parsed = self._parse_endpoint_bits(destination)
+        s, t = self._resolve_endpoint(s_path), self._resolve_endpoint(t_path)
+        s_use = src_bits if src_bits is not None else s_parsed
+        t_use = dst_bits if dst_bits is not None else t_parsed
+        s_rng = self._range(s, s_use)
+        t_filter = self._range(t, t_use) if t_use is not None else None
+        rmode = "path" if mode == "resolved" else "direct"
+
+        first = self._shortest_state_path(s, s_rng, t.id, t_filter, max_depth, mode)
+        if first is None:
+            return []
+        if max_paths == 1 or not first:
+            return [self._path_result(s, [(st[0], st[2]) for st in first], max_depth, (), bits=s_use, result_mode=rmode)]
+
+        accepted = [first]
+        seen_keys: set[tuple[str, ...]] = {tuple(st[2].id for st in first)}
+        candidates: list[tuple[int, tuple[str, ...], int, list]] = []
+        seq = 0
+
+        while len(accepted) < max_paths:
+            prev_path = accepted[-1]
+            for i in range(len(prev_path)):
+                spur_ep_id, spur_rng = prev_path[i][0], prev_path[i][1]
+                root_path = prev_path[:i]
+                root_edge_ids = [st[2].id for st in root_path]
+                forbidden_nodes = {st[0] for st in root_path}
+                forbidden_edges: set[tuple[str, str]] = set()
+                for p in accepted:
+                    if len(p) > i and [st[2].id for st in p[:i]] == root_edge_ids and p[i][0] == spur_ep_id:
+                        forbidden_edges.add((p[i][0], p[i][2].id))
+                rem_depth = max_depth - len(root_path)
+                if rem_depth <= 0:
+                    continue
+                spur_ep = self._ep_by_id[spur_ep_id]
+                spur_path = self._shortest_state_path(spur_ep, spur_rng, t.id, t_filter, rem_depth, mode,
+                                                      forbidden_nodes=forbidden_nodes,
+                                                      forbidden_edges=forbidden_edges)
+                if spur_path is None:
+                    continue
+                total_path = root_path + spur_path
+                # Ensure path is simple (no repeated endpoint along nodes)
+                node_seq = [s.id, *(st[3] for st in total_path)]
+                if len(node_seq) != len(set(node_seq)):
+                    continue
+                ekey = tuple(st[2].id for st in total_path)
+                if ekey in seen_keys:
+                    continue
+                seen_keys.add(ekey)
+                seq += 1
+                heapq.heappush(candidates, (len(total_path), ekey, seq, total_path))
+            if not candidates:
+                break
+            _, _, _, best = heapq.heappop(candidates)
+            accepted.append(best)
+
+        return [
+            self._path_result(s, [(st[0], st[2]) for st in path], max_depth, (), bits=s_use, result_mode=rmode)
+            for path in accepted
+        ]
 
     def endpoints_matching(self, pattern: str, limit: int = 500) -> tuple[list[Endpoint], bool]:
         """Ports / nets / variables whose full path matches ``pattern`` (glob / regex, see socrtl.services.pattern),
@@ -976,21 +1081,26 @@ class QueryService:
         return hits[:limit], len(hits) > limit
 
     def find_paths(self, source: str, destination: str, max_depth: int = 64, max_sources: int = 200,
-                   max_destinations: int = 2000, max_paths: int = 200) -> dict:
+                   max_destinations: int = 2000, max_paths: int = 200, mode: str = "resolved") -> dict:
         """Path finder over PATTERNS: the shortest bit-valid chain from every source matching ``source`` to every
         destination matching ``destination`` (one breadth-first search per source). Shortest paths first, capped."""
         from socrtl.services.pattern import is_pattern
 
+        if mode not in ("resolved", "direct"):
+            raise QueryError("mode must be 'resolved' or 'direct'")
+        if max_depth < 1:
+            raise QueryError("max_depth must be >= 1")
         _, s_parsed = (None, None) if is_pattern(source) else self._parse_endpoint_bits(source)
         _, d_parsed = (None, None) if is_pattern(destination) else self._parse_endpoint_bits(destination)
         srcs, s_trunc = self.endpoints_matching(source, max_sources)
         dsts, d_trunc = self.endpoints_matching(destination, max_destinations)
         want = {d.id: (self._range(d, d_parsed) if d_parsed is not None else None) for d in dsts}
+        rmode = "path" if mode == "resolved" else "direct"
         found: list[TraceResult] = []
         unreached = 0
         for s in srcs:
             s_rng = self._range(s, s_parsed)
-            prev, reached = self._path_bfs_states(s, s_rng, max_depth, want, stop_on_first=False)
+            prev, reached = self._path_bfs_states(s, s_rng, max_depth, want, stop_on_first=False, mode=mode)
             unreached += sum(1 for d_ in dsts if d_.id != s.id and d_.id not in reached)
             start_st = (s.id, s_rng)
             for t_id, goal_st in reached.items():
@@ -1003,7 +1113,7 @@ class QueryService:
                     chain.append((p_st[0], e))
                     cur_st = p_st
                 chain.reverse()
-                found.append(self._path_result(s, chain, max_depth, (), bits=s_parsed))
+                found.append(self._path_result(s, chain, max_depth, (), bits=s_parsed, result_mode=rmode))
         found.sort(key=lambda r: (len(r.edges), r.root, r.edges[-1].target if r.edges else ""))
         return {"sources": len(srcs), "destinations": len(dsts), "sources_truncated": s_trunc,
                 "destinations_truncated": d_trunc, "found": len(found), "unconnected_pairs": unreached,
@@ -1011,7 +1121,8 @@ class QueryService:
                 "paths": [r.model_dump(mode="json") for r in found[:max_paths]]}
 
     def _path_result(self, s: Endpoint, chain: list[tuple[str, ConnectivityEdge]], max_depth: int,
-                     notes: tuple[str, ...], bits: tuple[int, int] | None = None) -> TraceResult:
+                     notes: tuple[str, ...], bits: tuple[int, int] | None = None,
+                     result_mode: str = "path") -> TraceResult:
         nodes = {s.id: self._node(s, 0, "root")}
         tedges: list[TraceEdge] = []
         for depth, (p, e) in enumerate(chain, 1):
@@ -1023,7 +1134,7 @@ class QueryService:
                 target_lsb=e.target_lsb, width=e.width, target_width=e.target_width,
                 detail=e.detail, edge_id=e.id))
         return TraceResult(
-            root=s.path, direction="loads", mode="path", bits=bits, max_depth=max_depth,
+            root=s.path, direction="loads", mode=result_mode, bits=bits, max_depth=max_depth,
             max_nodes=len(nodes), truncated=False, nodes=tuple(nodes.values()),
             edges=tuple(tedges), notes=notes)
 

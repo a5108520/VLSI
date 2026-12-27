@@ -52,10 +52,37 @@ export function SetsPanel({ onExport, onOpenBulk, onDeleteBulk }: {
 }) {
   const [sets, setSets] = useState<{ name: string; entries: string[] }[]>([]);
   const [bulk, setBulk] = useState<any[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     api.selectionSets().then(setSets).catch(() => setSets([]));
     fetch("api/bulk_selections").then((r) => r.json()).then(setBulk).catch(() => setBulk([]));
   }, []);
+  const exportBulkCsv = (b: { name: string; query?: string; paths?: string[] }) => {
+    const safeName = b.name.replace(/[^A-Za-z0-9_.-]/g, "_") || "selection";
+    setBusy(`exp:${b.name}`); setErr(null);
+    if (b.query) {
+      api.exportSearch(b.query, "csv", b.paths?.length ? b.paths : null, safeName)
+        .catch((e) => setErr(e.message))
+        .finally(() => setBusy(null));
+    } else {
+      const lines = ["path", ...(b.paths ?? [])].map((p) => (/[",\n]/.test(p) ? `"${p.replace(/"/g, '""')}"` : p)).join("\n") + "\n";
+      const blob = new Blob([lines], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = `${safeName}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      setBusy(null);
+    }
+  };
+  const deleteBulk = (name: string) => {
+    if (!window.confirm(`Delete saved search selection “${name}”?`)) return;
+    setBusy(`del:${name}`); setErr(null);
+    api.deleteBulkSelection(name)
+      .then(() => { setBulk((cur) => cur.filter((x) => x.name !== name)); onDeleteBulk?.(name); })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(null));
+  };
   return (
     <div data-testid="sets-panel">
       <div className="xtable-title" style={{ padding: "6px 10px" }}>Export selection sets</div>
@@ -64,15 +91,20 @@ export function SetsPanel({ onExport, onOpenBulk, onDeleteBulk }: {
         <div key={s.name} className="card-row"><b>{s.name}</b> <span className="muted small">{s.entries.length} entr{s.entries.length === 1 ? "y" : "ies"}</span>
           <div><button onClick={onExport}>Export…</button></div></div>))}
       <div className="xtable-title" style={{ padding: "6px 10px" }}>Saved search selections</div>
+      {err && <div className="err small" style={{ padding: "4px 10px" }}>{err}</div>}
       {!bulk.length && <div className="empty">None saved. Use Pattern Search → Save Selection.</div>}
       {bulk.map((b) => (
         <div key={b.name} className="card-row" data-testid={`bulk-set-${b.name}`}>
           <b>{b.name}</b> <span className="muted small">{b.paths?.length ?? "?"} objects</span>
           <div className="muted small"><code>{b.query}</code></div>
-          <div className="xrow small" style={{ gap: 6, marginTop: 4 }}>
-            {onOpenBulk && <button className="small" data-testid={`bulk-open-${b.name}`} onClick={() => onOpenBulk(b)}>Open in Search…</button>}
-            {b.query && <button className="small" title="Copy query" onClick={() => navigator.clipboard?.writeText(String(b.query))}>Copy query</button>}
-            {onDeleteBulk && <button className="small" data-testid={`bulk-del-${b.name}`} onClick={() => { onDeleteBulk(b.name); setBulk((cur) => cur.filter((x) => x.name !== b.name)); }}>Delete</button>}
+          <div className="xrow small" style={{ gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+            {onOpenBulk && <button className="small" data-testid={`bulk-open-${b.name}`} disabled={busy !== null} onClick={() => onOpenBulk(b)}>Open in Search…</button>}
+            <button className="small" data-testid={`bulk-export-${b.name}`} disabled={busy !== null} onClick={() => exportBulkCsv(b)}>
+              {busy === `exp:${b.name}` ? "Exporting…" : "Export CSV"}
+            </button>
+            <button className="small" data-testid={`bulk-del-${b.name}`} disabled={busy !== null} onClick={() => deleteBulk(b.name)}>
+              {busy === `del:${b.name}` ? "Deleting…" : "Delete"}
+            </button>
           </div>
         </div>))}
     </div>

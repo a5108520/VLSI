@@ -78,11 +78,7 @@ def _statement_cut(ctx: PlanContext, region_id: str | None, what: str) -> tuple[
 
 
 def _hier_refs(ctx: PlanContext, prefix: str) -> list[str]:
-    def under(p: str) -> bool:
-        return p == prefix or p.startswith(prefix + ".")
-    defs_in = {i.definition_id for i in ctx.model.instances if under(i.path)}
-    return [f"{r.endpoint_path} is referenced hierarchically from module {ctx.def_by_id[r.definition_id].name}"
-            for r in ctx.model.references if r.hierarchical and under(r.endpoint_path) and r.definition_id not in defs_in]
+    return ctx.hier_refs_into(prefix)
 
 
 def _is_plain_ident(text: str) -> bool:
@@ -135,9 +131,10 @@ def _port_decl_range(ep) -> str:
 def plan_flatten_instance(ctx: PlanContext, op: FlattenInstance) -> None:
     from socrtl.model.schema import PortDirection
 
+    ctx.say(f"planning edits to flatten {op.instance} ...")
     X = ctx.inst_by_path.get(op.instance)
     ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None,
-              f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
+              "" if X is not None else f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
     assert X is not None
     ctx.check("instance-not-top", f"{X.path} is not the top", X.parent_id is not None, "the top cannot be flattened")
     ctx.check("instance-plain", f"{X.path} is not in a generate/array scope", "[" not in X.path, "generate / array instances cannot be flattened")
@@ -174,7 +171,7 @@ def plan_flatten_instance(ctx: PlanContext, op: FlattenInstance) -> None:
 
     ctx.check("module-no-initializers", f"the nets of '{M.name}' have no initializers",
               not any(y.has_initializer for d in mds.declarations for y in d.declarators), "declarations with initializers are not moved")
-    kids = sorted((i for i in ctx.model.instances if i.parent_id == X.id), key=lambda i: i.path)
+    kids = ctx.children_of(X.id)
     ctx.check("has-children", f"{X.path} has child instances", bool(kids), "nothing to flatten (a leaf)")
     ctx.check("children-plain", "no generate / array children", all("[" not in k.name for k in kids),
               "generate / array children cannot be flattened")
@@ -188,30 +185,29 @@ def plan_flatten_instance(ctx: PlanContext, op: FlattenInstance) -> None:
               "ordered or .* connections: convert them to named connections first (convert_named)")
     mport_dir = {p.name: p.direction for p in ctx.model.ports if p.definition_id == M.id}
     mports = set(mport_dir)
-    expr = {x.id: x.text for x in ctx.model.expressions}
     outer: dict[str, str] = {}
-    for c in ctx.model.port_connections:
-        if c.instance_id == X.id:
-            t = _drop_line_comments(((expr.get(c.expression_id) or "") if c.expression_id else "").strip())
-            pdir = mport_dir.get(c.port_name)
-            if pdir in (PortDirection.OUTPUT, PortDirection.INOUT):
-                ctx.check("outer-binding-simple", f"{X.path}.{c.port_name} is bound to an lvalue expression",
-                          _is_lvalue_sv_expr(t),
-                          f"bound to '{t}': output/inout port must be open, a name/select, or a concatenation")
-            elif pdir != PortDirection.INPUT:
-                ctx.check("outer-binding-simple", f"{X.path}.{c.port_name} is bound to a name, select or constant",
-                          t == "" or bool(_NAME.match(t)) or bool(_CONST.match(t)),
-                          f"bound to '{t}': only names, bit/part selects and constants can be substituted")
-            outer[c.port_name] = t
+    for c in ctx.conns_of(X.id):
+        ex = ctx.expr.get(c.expression_id) if c.expression_id else None
+        t = _drop_line_comments(((ex.text or "") if ex is not None else "").strip())
+        pdir = mport_dir.get(c.port_name)
+        if pdir in (PortDirection.OUTPUT, PortDirection.INOUT):
+            ctx.check("outer-binding-simple", f"{X.path}.{c.port_name} is bound to an lvalue expression",
+                      _is_lvalue_sv_expr(t),
+                      f"bound to '{t}': output/inout port must be open, a name/select, or a concatenation")
+        elif pdir != PortDirection.INPUT:
+            ctx.check("outer-binding-simple", f"{X.path}.{c.port_name} is bound to a name, select or constant",
+                      t == "" or bool(_NAME.match(t)) or bool(_CONST.match(t)),
+                      f"bound to '{t}': only names, bit/part selects and constants can be substituted")
+        outer[c.port_name] = t
     internal = sorted({y.name for d in mds.declarations for y in d.declarators} - mports)
     internal_set = set(internal)
     prefix = f"{X.name}_"
-    taken = {i.name for i in ctx.model.instances if i.parent_id == P.id} | {e.name for e in ctx.model.endpoints if e.instance_id == P.id}
+    taken = ctx.scope_taken(P.path)
     for nname in internal:
         ctx.valid_new_name(prefix + nname, taken, "net")
         taken.add(prefix + nname)
 
-    ep_by_path = {e.path: e for e in ctx.model.endpoints}
+    ep_by_path = ctx.ep_by_path
     expr_ports: dict[str, str] = {}
 
     def _try_fold(nm: str, bracket_text: str) -> str | None:
@@ -475,6 +471,7 @@ def plan_move_instance(ctx: PlanContext, op: MoveInstance) -> None:
     from .promote import _bind
     from .restructure import _remove_moved_nets
 
+    ctx.say(f"planning edits to move {op.instance} into {op.into} ...")
     X = ctx.inst_by_path.get(op.instance)
     Q = ctx.inst_by_path.get(op.into)
     ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None, f"unknown instance '{op.instance}'")
@@ -499,13 +496,13 @@ def plan_move_instance(ctx: PlanContext, op: MoveInstance) -> None:
     sx = ctx.instance_syntax(X)
     ctx.check("one-instance-per-statement", f"{X.path} has its own statement", sx.instances_in_statement == 1, "several instances in one statement")
     ctx.editable(sx.statement_region_id, f"the instantiation of {X.path}")
-    qtaken = {i.name for i in ctx.model.instances if i.parent_id == Q.id} | {e.name for e in ctx.model.endpoints if e.instance_id == Q.id}
+    qtaken = ctx.scope_taken(Q.path)
     ctx.check("name-free", f"'{X.name}' is free in {qdef.name}", X.name not in qtaken, f"{qdef.name} already has '{X.name}'")
 
     b = extract_boundary(ctx.model, [X], {})
     ctx.check("boundary", "the instance's connections can be carried through ports", not b.blockers, "; ".join(b.blockers[:4]))
-    qconn = {c.port_name: (ctx.expr.get(c.expression_id).text if c.expression_id and ctx.expr.get(c.expression_id) else None)
-             for c in ctx.model.port_connections if c.instance_id == Q.id}
+    qconn = {c.port_name: (ex.text if c.expression_id and (ex := ctx.expr.get(c.expression_id)) is not None else None)
+             for c in ctx.conns_of(Q.id)}
     new_ports, inner = [], []
     pend_p = ctx.pending_ports.get(qdef.id, {})
     pend_s = ctx.pending_signals.get(qdef.id, {})
@@ -574,9 +571,10 @@ def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
     from .promote import _add_assign, _bind
     from .restructure import _remove_moved_nets
 
+    ctx.say(f"planning edits to move {op.instance} out ...")
     X = ctx.inst_by_path.get(op.instance)
     ctx.check("instance-exists", f"instance '{op.instance}' exists", X is not None,
-              f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
+              "" if X is not None else f"unknown instance '{op.instance}'.{ctx.suggest(op.instance, sorted(ctx.inst_by_path))}")
     assert X is not None
     Q = ctx.inst_by_id.get(X.parent_id) if X.parent_id else None
     ctx.check("has-parent", f"{X.path} has a parent instance", Q is not None, "the top cannot be moved")
@@ -601,14 +599,14 @@ def plan_move_instance_out(ctx: PlanContext, op: MoveInstanceOut) -> None:
     ctx.check("instance-named", f"{X.path} uses named connections", all(i.kind in ("named", "implicit_named") for i in sx.items),
               "ordered or .* connections: convert them to named connections first (convert_named)")
     ctx.editable(sx.statement_region_id, f"the instantiation of {X.path}")
-    gtaken = {i.name for i in ctx.model.instances if i.parent_id == G.id} | {e.name for e in ctx.model.endpoints if e.instance_id == G.id}
+    gtaken = ctx.scope_taken(G.path)
     ctx.check("name-free", f"'{X.name}' is free in {gdef.name}", X.name not in gtaken, f"{gdef.name} already has '{X.name}'")
 
     b = extract_boundary(ctx.model, [X], {})
     ctx.check("boundary", "the instance's connections can be mapped", not b.blockers, "; ".join(b.blockers[:4]))
-    ep_by_path = {e.path: e for e in ctx.model.endpoints}
-    outer = {c.port_name: _drop_line_comments(((ctx.expr.get(c.expression_id).text or "").strip() if c.expression_id and ctx.expr.get(c.expression_id) else ""))
-             for c in ctx.model.port_connections if c.instance_id == Q.id}
+    ep_by_path = ctx.ep_by_path
+    outer = {c.port_name: _drop_line_comments(((ex.text or "").strip() if c.expression_id and (ex := ctx.expr.get(c.expression_id)) is not None else ""))
+             for c in ctx.conns_of(Q.id)}
     qports = {p.name: p for p in ctx.model.ports if p.definition_id == qdef.id}
     qds = ctx.def_syntax(qdef)
     rename: dict[str, str] = {}

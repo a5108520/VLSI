@@ -186,6 +186,8 @@ export interface TraceResult {
   frontier?: TraceFrontier[];
   /** client side: the pins traced further from the trace schematic (Verdi-like), in order */
   expanded?: TraceFrontier[];
+  /** K-shortest simple paths returned by GET /api/path when max_paths > 1 */
+  paths?: TraceResult[];
 }
 
 export interface TraceFrontier { path: string; direction: string }
@@ -314,6 +316,8 @@ export interface PlanResult {
     unexpected_changes: string[];
     new_errors: string[];
     delta: { findings_before?: number; findings_after?: number; findings_resolved?: string[]; findings_added?: string[] };
+    validation_scope?: string;
+    validation_seconds?: number | null;
   } | null;
 }
 

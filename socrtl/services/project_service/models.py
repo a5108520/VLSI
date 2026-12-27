@@ -90,6 +90,7 @@ class ResolvedProject(BaseModel):
     # project.yaml waivers: / recipes: (inputs re-applied on every delivery; never part of the model or the snapshot id)
     waiver_files: tuple[Path, ...] = ()
     recipe_files: tuple[dict[str, str], ...] = ()          # {file, apply: ask | auto | never}, in the order written
+    checks: dict[str, Any] = Field(default_factory=dict)   # project.yaml checks: {disable: [...], severity: {...}}
 
     def rel(self, p: Path) -> str:
         try:
@@ -128,4 +129,8 @@ class ResolvedProject(BaseModel):
             **({"blackbox": {"modules": sorted(self.blackbox_modules),
                              "skipped_files": sorted(self.rel(p) for p in self.skipped_files)}}
                if (self.blackbox_modules or self.skipped_files) else {}),
+            **({"checks": {
+                **({"disable": sorted(self.checks["disable"])} if self.checks.get("disable") else {}),
+                **({"severity": dict(sorted(self.checks["severity"].items()))} if self.checks.get("severity") else {}),
+            }} if (self.checks and (self.checks.get("disable") or self.checks.get("severity"))) else {}),
         }

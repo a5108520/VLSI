@@ -16,14 +16,14 @@ const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 /** Every previewed plan remembers the operations it came from, so any panel can offer "Add to Change set" (queue now, apply
  *  many changes once). `queueBridge.add` is wired by App to the Change set queue. */
 const planOps = new Map<string, Record<string, unknown>[]>();
-const planRevalidate = new Map<string, (accept: boolean) => void>();
+const planRevalidate = new Map<string, (accept: boolean, validationScope?: "auto" | "full") => void>();
 export const queueBridge: { add?: (ops: Record<string, unknown>[]) => void } = {};
 
 /** The reviewed-apply part shared by both ways in: patch, validation, explicit confirmation. */
 export function PlanView({ plan, busy, onApply, noQueue, progressText, acceptNewFindings, onAcceptNewFindings, onRevalidate, readOnly }: {
   plan: PlanResult; busy: boolean; onApply: (overrideReason?: string, trace?: EcrInput) => void; noQueue?: boolean;
   progressText?: string | null; acceptNewFindings?: boolean; onAcceptNewFindings?: (v: boolean) => void;
-  onRevalidate?: (accept: boolean) => void; readOnly?: boolean;
+  onRevalidate?: (accept: boolean, validationScope?: "auto" | "full") => void; readOnly?: boolean;
 }) {
   const [reviewed, setReviewed] = useState(false);
   const [why, setWhy] = useState("");
@@ -38,16 +38,36 @@ export function PlanView({ plan, busy, onApply, noQueue, progressText, acceptNew
     if (plan.status === "FAILED") api.overrideCheck(plan.plan_id).then(setOvr).catch(() => setOvr(null));
   }, [plan.plan_id, plan.status]);
   const v = plan.validation;
+  const vScope = v?.validation_scope;
+  const vSecs = v?.validation_seconds;
+  const fmtSecs = (s: number) => (s < 10 ? `${s.toFixed(2)}s` : `${s.toFixed(1)}s`);
+  const isScoped = !!vScope?.startsWith("scoped:");
   const reval = onRevalidate ?? planRevalidate.get(plan.plan_id);
   const acceptVal = acceptNewFindings !== undefined ? acceptNewFindings : acceptLocal;
   const setAcceptVal = (next: boolean) => { setAcceptLocal(next); onAcceptNewFindings?.(next); };
   return (
     <div data-testid="plan-result">
       {busy && progressText && <div className="muted small" data-testid="plan-progress">{progressText}</div>}
-      <div>
+      <div className="plan-status-row">
         <span className={`pill ${plan.status === "VALIDATED" ? "pass" : "fail"}`} data-testid="plan-status">{plan.status}</span>{" "}
         <span className="muted">{plan.plan_id} · {plan.files_affected.join(", ") || "no files"}</span>
+        {vScope === "full" && vSecs != null && (
+          <span className="muted small" data-testid="plan-validation-scope"> (full chip · {fmtSecs(vSecs)})</span>
+        )}
       </div>
+      {isScoped && (
+        <div className="plan-scope-row" data-testid="plan-validation-scope">
+          <span className="pill pass plan-scope-badge" title="Sound fast local-scope validation (untouched sibling/outer hierarchy stubbed)">
+            Fast local scope: <code>{vScope!.slice("scoped:".length)}</code>
+            {vSecs != null ? ` (${fmtSecs(vSecs)})` : ""}
+          </span>
+          {reval && !readOnly && (
+            <button className="small" data-testid="btn-validate-full" disabled={busy}
+                    title="Re-run validation against the full chip"
+                    onClick={() => reval(acceptVal, "full")}>Run full-chip validation</button>
+          )}
+        </div>
+      )}
       {plan.status === "REJECTED" && (
         <div className="warnbox" data-testid="plan-rejected">
           {plan.preconditions.filter((p) => !p.ok).map((p) => <div key={p.id}>{p.detail || p.description}</div>)}
@@ -138,12 +158,12 @@ export function usePlan(onApplied: () => void) {
     const id = setInterval(tick, 2000);
     return () => { stop = true; clearInterval(id); };
   }, [validating]);
-  const preview = (ops: Record<string, unknown>[], acc = accept) => {
+  const preview = (ops: Record<string, unknown>[], acc = accept, validationScope?: "auto" | "full") => {
     setBusy(true); setValidating(true); setPlan(null); setErr(null); setDone(null); setLastOps(ops); setAccept(acc);
-    api.planOps(ops, acc).then((p) => {
+    api.planOps(ops, acc, validationScope).then((p) => {
       if (planOps.size > 200) { const first = planOps.keys().next().value; if (first) { planOps.delete(first); planRevalidate.delete(first); } }
       planOps.set(p.plan_id, ops);
-      planRevalidate.set(p.plan_id, (nextAcc: boolean) => preview(ops, nextAcc));
+      planRevalidate.set(p.plan_id, (nextAcc: boolean, nextScope?: "auto" | "full") => preview(ops, nextAcc, nextScope));
       setPlan(p);
     }).catch((e) => setErr(e.message)).finally(() => { setBusy(false); setValidating(false); });
   };
@@ -152,7 +172,7 @@ export function usePlan(onApplied: () => void) {
     if (ops) {
       setLastOps(ops);
       planOps.set(p.plan_id, ops);
-      planRevalidate.set(p.plan_id, (nextAcc: boolean) => preview(ops, nextAcc));
+      planRevalidate.set(p.plan_id, (nextAcc: boolean, nextScope?: "auto" | "full") => preview(ops, nextAcc, nextScope));
     }
     setPlan(p);
   };
@@ -258,6 +278,7 @@ function PortConnect({ port, onApplied, readOnly }: { port: string; onApplied: (
       </div>
 
       <div className="connect-plan">
+        {readOnly && <div className="xnote warn small" data-testid="connect-readonly" style={{ marginBottom: 6 }}>Read-only snapshot: switch to the latest snapshot to preview or apply connections.</div>}
         <div className="create" data-testid="connect-create">
           <b>Create something new</b>
           <div className="form">
@@ -353,6 +374,7 @@ function DrawConnect({ wire, onApplied, readOnly }: { wire: DrawnWire; onApplied
         </div>
       </div>
       <div className="connect-plan">
+        {readOnly && <div className="xnote warn small" data-testid="draw-readonly" style={{ marginBottom: 6 }}>Read-only snapshot: switch to the latest snapshot to preview or apply connections.</div>}
         {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
         {prop && (
           <div className="xrow">

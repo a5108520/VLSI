@@ -87,6 +87,8 @@ export default function App() {
   const uidSeq = useRef(0);
   const [tabs, setTabs] = useState<TabDef[]>([SCHEMATIC]);
   const [dirtyTabs, setDirtyTabs] = useState<Record<string, boolean>>({});
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: TabDef; group: 1 | 2 } | null>(null);
+  const [tabOverflow, setTabOverflow] = useState<1 | 2 | null>(null);
   const [a1, setA1] = useState("schematic");                 // active tab of the primary group
   const [split, setSplit] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
@@ -229,6 +231,50 @@ export default function App() {
       return next;
     });
   }, [dirtyTabs]);
+  const closeOtherTabs = useCallback((keepId: string) => {
+    const victims = tabs.filter((x) => x.kind !== "schematic" && x.id !== keepId);
+    if (!victims.length) return;
+    const dirtyCount = victims.filter((x) => dirtyTabs[x.id]).length;
+    if (dirtyCount > 0 && !window.confirm(`Close ${victims.length} other tab(s) (${dirtyCount} with unsaved changes)?`)) return;
+    const victimIds = new Set(victims.map((x) => x.id));
+    if (victimIds.has("trace")) setTrace(null);
+    setDirtyTabs((m) => {
+      const n = { ...m };
+      victimIds.forEach((id) => delete n[id]);
+      return n;
+    });
+    setTabs((cur) => {
+      const next = cur.filter((x) => !victimIds.has(x.id));
+      const nonSch = next.filter((x) => x.kind !== "schematic");
+      setA1((a) => (victimIds.has(a) ? keepId : a));
+      setA2((a) => {
+        if (!nonSch.length) { setSplit(false); return null; }
+        if (a && !victimIds.has(a)) return a;
+        const fallback = nonSch[nonSch.length - 1]?.id ?? null;
+        if (!fallback) setSplit(false);
+        return fallback;
+      });
+      return next;
+    });
+  }, [tabs, dirtyTabs]);
+  const moveTabToSplit = useCallback((tab: TabDef, fromGroup: 1 | 2) => {
+    if (tab.kind === "schematic") return;
+    if (fromGroup === 1) {
+      setSplit(true);
+      setA2(tab.id);
+      setA1((cur) => (cur === tab.id ? "schematic" : cur));
+    } else {
+      setA1(tab.id);
+    }
+  }, []);
+  useEffect(() => {
+    if (!tabMenu && tabOverflow === null) return;
+    const off = () => { setTabMenu(null); setTabOverflow(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") off(); };
+    window.addEventListener("click", off);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("click", off); window.removeEventListener("keydown", onKey); };
+  }, [tabMenu, tabOverflow]);
   const openTrace = useCallback(() => openTab({ id: "trace", kind: "trace", title: "Trace" }), [openTab]);
   const openComposer = useCallback(() => openTab({ id: "connect", kind: "connect", title: "Connection composer" }), [openTab]);
   const openOverview = useCallback(() => openTab({ id: "overview", kind: "overview", title: "Design overview" }), [openTab]);
@@ -770,7 +816,8 @@ export default function App() {
         onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onSelectInstance={jumpToInstance}
         onOpenConnectivity={openInstConnectivity} onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
-    if (t.kind === "path") return <div className="tab-body"><PathFinderView from={t.arg ?? ""} onSelectEndpoint={onSelectEndpoint}
+    if (t.kind === "path") return <div className="tab-body"><PathFinderView from={t.arg ?? ""} scope={scope} onSelectEndpoint={onSelectEndpoint}
+        onOpenTrace={(r) => { setTrace(r); openTrace(); logOut(`Path ${r.root}: ${r.edges.length} hop(s) opened in Trace schematic.`); }}
         onShow={(r) => { setTrace(r); setLogicLevel("abstract"); setA1("schematic"); logOut(`Path ${r.root}: ${r.edges.length} hop(s) highlighted.`); }} /></div>;
     if (t.kind === "changes") return <div className="tab-body"><ChangeSetView queue={queue} setQueue={setQueue} prefill={prefill} onApplied={onApplied} readOnly={viewingOld} /></div>;
     if (t.kind === "diff") return <div className="tab-body"><SnapshotDiffView snaps={snaps} current={summary.snapshot_id}
@@ -786,18 +833,52 @@ export default function App() {
   const tabStrip = (group: 1 | 2) => {
     const list = group === 1 ? tabs : tabs.filter((t) => t.kind !== "schematic");
     const cur = group === 1 ? a1 : a2;
+    const showOverflow = list.length > 3;
     return (
       <div className="tabs ctabs" data-testid={group === 1 ? "center-tabs" : "center-tabs-2"}>
-        {list.map((t) => (
-          <button key={t.id} className={`etab ${cur === t.id ? "on" : ""}`}
-                  data-testid={t.kind === "schematic" ? "ctab-schematic" : t.kind === "rtl" ? (cur === t.id ? "tab-source" : undefined) : `tab-${t.kind}`}
-                  title={t.source?.rel_path ?? t.title} onClick={() => (group === 1 ? setA1(t.id) : setA2(t.id))}>
-            <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", iconn: "route", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}
-            {dirtyTabs[t.id] && <span className="tab-dirty" data-testid={`dirty-${t.id}`} title="Unsaved changes">●</span>}
-            {t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
-            {t.kind !== "schematic" && <span className="eclose" data-testid={`close-${t.id}`} onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</span>}
-          </button>))}
-        {group === 1 && <button className="etab-act right" data-testid="split-toggle" title="Split editor" onClick={toggleSplit}>{split ? "▣" : "◫"}</button>}
+        <div className="etab-list">
+          {list.map((t) => (
+            <button key={t.id} className={`etab ${cur === t.id ? "on" : ""}`}
+                    data-testid={t.kind === "schematic" ? "ctab-schematic" : t.kind === "rtl" ? (cur === t.id ? "tab-source" : undefined) : `tab-${t.kind}`}
+                    title={`${t.source?.rel_path ?? t.title}${t.kind !== "schematic" ? " (middle-click to close · right-click for menu)" : " (right-click for menu)"}`}
+                    onClick={() => (group === 1 ? setA1(t.id) : setA2(t.id))}
+                    onMouseDown={(e) => { if (e.button === 1 && t.kind !== "schematic") e.preventDefault(); }}
+                    onAuxClick={(e) => { if (e.button === 1 && t.kind !== "schematic") { e.preventDefault(); closeTab(t.id); } }}
+                    onContextMenu={(e) => { e.preventDefault(); setTabOverflow(null); setTabMenu({ x: e.clientX, y: e.clientY, tab: t, group }); }}>
+              <span className="eicon"><Icon size={14} name={{ schematic: "schematic", rtl: "code", trace: "trace", connect: "gear", overview: "dashboard", ports: "table", iconn: "route", path: "route", diff: "diff", changes: "layers", edit: "gear" }[t.kind]} /></span>{t.title}
+              {dirtyTabs[t.id] && <span className="tab-dirty" data-testid={`dirty-${t.id}`} title="Unsaved changes">●</span>}
+              {t.kind === "changes" && queue.length > 0 && <span className="tab-badge">{queue.length}</span>}
+              {t.kind !== "schematic" && <span className="eclose" data-testid={`close-${t.id}`} onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</span>}
+            </button>))}
+        </div>
+        <div className="etab-right">
+          {showOverflow && (
+            <span className="tab-overflow-wrap" onClick={(e) => e.stopPropagation()}>
+              <button className={`etab-act tab-overflow-btn${tabOverflow === group ? " on" : ""}`}
+                      data-testid={group === 1 ? "tab-overflow-btn" : "tab-overflow-btn-2"}
+                      title={`All open tabs (${list.length})`}
+                      onClick={() => { setTabMenu(null); setTabOverflow(tabOverflow === group ? null : group); }}>
+                ▾ <span className="tab-ov-cnt">{list.length}</span>
+              </button>
+              {tabOverflow === group && (
+                <div className="tab-overflow-menu" data-testid="tab-overflow-menu">
+                  {list.map((t) => (
+                    <div key={t.id} className={`tab-ov-row${cur === t.id ? " on" : ""}`} data-testid={`tab-ov-${t.id}`}
+                         onClick={() => { if (group === 1) setA1(t.id); else setA2(t.id); setTabOverflow(null); }}>
+                      <span className="tab-ov-name" title={t.source?.rel_path ?? t.title}>
+                        {t.title}{dirtyTabs[t.id] ? " ●" : ""}
+                      </span>
+                      {t.kind !== "schematic" && (
+                        <button className="tab-ov-x" title="Close tab" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </span>
+          )}
+          {group === 1 && <button className="etab-act" data-testid="split-toggle" title="Split editor" onClick={toggleSplit}>{split ? "▣" : "◫"}</button>}
+        </div>
       </div>
     );
   };
@@ -834,10 +915,10 @@ export default function App() {
           <button className="tbtn run equiv" data-testid="tb-equiv" disabled={building || viewingOld} onClick={() => setEquivOpen(true)}
                   title="Equivalence check: does each module whose RTL changed since a build still behave the same? (formal, per module; sub-instances as black boxes)">
             <Icon name="compare" size={13} /> <span>Equivalence</span></button>
-          <span className="tb-info">Top <b data-testid="hdr-top">{summary.top}</b></span>
+          <span className="tb-info tb-top">Top <b data-testid="hdr-top">{summary.top}</b></span>
           <span className={`pill ${summary.compile_pass ? "pass" : "fail"}`} data-testid="hdr-compile"
                 title={summary.compile_pass ? "Compile PASS: the RTL parsed and elaborated with no compiler errors. It says nothing about design checks: their findings (CONN, IF, ...) are the Issues / Problems." : "Compile FAIL: the compiler reported errors (Output tab); the model may be incomplete."}>Compile {summary.compile_pass ? "PASS" : "FAIL"}</span>
-          <span className="tb-info">Snapshot
+          <span className="tb-info tb-snap"><span className="tb-lbl">Snapshot</span>
             <select data-testid="tb-snapshot" data-count={snaps.length} value={viewSnap ?? latestId ?? summary.snapshot_id} onChange={(e) => (e.target.value === "__all" ? setShowAllSnaps((v) => !v) : switchSnapshot(e.target.value))}>
               {snaps.length === 0 && <option>{summary.snapshot_id}</option>}
               {snaps.map((sn, i) => ({ sn, i })).filter(({ sn, i }) => showAllSnaps || sn.kind !== "working" || i === snaps.length - 1 || sn.snapshot_id === viewSnap)
@@ -850,8 +931,8 @@ export default function App() {
                    + "but that working snapshot is replaced by the next compile. On: every applied change keeps its snapshot (browse / compare it later; "
                    + "about one design-model copy each). Clean up old ones in the Snapshots panel."}>
             <input type="checkbox" data-testid="tb-autosnap" checked={autoSnap} onChange={(e) => toggleAutoSnap(e.target.checked)} /> Auto snapshot</label>
-          <span className="muted tb-info" title={summary.snapshot_id}>v{summary.version}</span>
-          <span data-testid="hdr-project" className="tb-info">{summary.project}</span>
+          <span className="muted tb-info tb-ver" title={summary.snapshot_id}>v{summary.version}</span>
+          <span data-testid="hdr-project" className="tb-info tb-project">{summary.project}</span>
           <span className={`pill ${issues ? (summary.issues.error ? "fail" : "warn") : "pass"}`} data-testid="hdr-issues"
                 onClick={showProblems} style={{ cursor: "pointer" }}>Issues: {issues}</span>
           <button className="tbtn" data-testid="tb-theme" title="Switch dark / light theme" onClick={() => setThemeState(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} size={15} /></button>
@@ -903,7 +984,7 @@ export default function App() {
                   onProblems={filterProblems} />}
                 {leftPanel === "sets" && <SetsPanel onExport={() => setExportOpen(true)}
                   onOpenBulk={(item) => { setSearchInit({ query: item.query, source: "" }); setSearchOpen(true); }}
-                  onDeleteBulk={(name) => { api.deleteBulkSelection(name).then(() => setToast(`Deleted selection “${name}”`)).catch((e) => setToast(e.message)); }} />}
+                  onDeleteBulk={(name) => setToast(`Deleted selection “${name}”`)} />}
                 {leftPanel === "snapshots" && <HistoryList key={`hist-${epoch}`} onReverted={onApplied} readOnly={viewingOld} />}
                 {leftPanel === "recipes" && <RecipesPanel onApplied={onApplied} readOnly={viewingOld} onIoStudio={(i, r) => { setIoRecipe(r); setIoOpen(i); }}
                   onLoadOps={(ops) => { setQueue((q) => [...q, ...ops]); openChangeSet(); setToast(`${ops.length} operation(s) added to the Change set`); }} />}
@@ -1042,6 +1123,7 @@ export default function App() {
             {bottomOpen && (
               <div className="tab-body">
                 {bottomTab === "problems" && <ProblemsView findings={findings} onOpenFinding={onOpenFinding} filter={problemFilter} only={problemSev}
+                  scope={scope} project={summary.project} snapshotId={summary.snapshot_id}
                   onTrace={(ep) => onTrace(ep, "both", true, false)} onChanged={reloadFindings} readOnly={viewingOld} />}
                 {bottomTab === "output" && <OutputPanel lines={log} />}
                 {bottomTab === "connections" && <Connections edge={edge} onSelectEndpoint={onSelectEndpoint} />}
@@ -1081,7 +1163,32 @@ export default function App() {
       </footer>
       {searchOpen && scope && <SearchDialog scope={scope} readOnly={viewingOld} onApplied={onApplied} init={searchInit ?? undefined}
         onSelectObject={(p, kind) => showInSchematic(p, kind)}
+        onOpenFile={(rel, line) => openRtlBeside({ object: "", rel_path: rel, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false })}
         onClose={() => { setSearchOpen(false); setSearchInit(null); }} onTrace={(p) => onTrace(p, "drivers", true, false)} />}
+      {tabMenu && (
+        <div className="ctxmenu" data-testid="tab-ctx-menu" style={{ left: Math.min(tabMenu.x, window.innerWidth - 200), top: Math.min(tabMenu.y, window.innerHeight - 130) }}
+             onClick={(e) => e.stopPropagation()}>
+          <div className="cm-title">{tabMenu.tab.title}</div>
+          <div className={`cm-item${tabMenu.tab.kind === "schematic" ? " dis" : ""}`} data-testid="tab-ctx-close"
+               onClick={() => { if (tabMenu.tab.kind !== "schematic") { closeTab(tabMenu.tab.id); setTabMenu(null); } }}>
+            Close
+          </div>
+          <div className={`cm-item${tabs.filter((x) => x.kind !== "schematic" && x.id !== tabMenu.tab.id).length === 0 ? " dis" : ""}`} data-testid="tab-ctx-close-others"
+               onClick={() => {
+                 if (tabs.some((x) => x.kind !== "schematic" && x.id !== tabMenu.tab.id)) {
+                   closeOtherTabs(tabMenu.tab.id);
+                   setTabMenu(null);
+                 }
+               }}>
+            Close Others
+          </div>
+          <hr />
+          <div className={`cm-item${tabMenu.tab.kind === "schematic" ? " dis" : ""}`} data-testid="tab-ctx-split"
+               onClick={() => { if (tabMenu.tab.kind !== "schematic") { moveTabToSplit(tabMenu.tab, tabMenu.group); setTabMenu(null); } }}>
+            {tabMenu.group === 1 ? "Move to Split" : "Move to Primary"}
+          </div>
+        </div>
+      )}
       {reviewOpen && <div className="xmodal-bg" onClick={() => setReviewOpen(false)}>
           <div className="xmodal dlg wide" data-testid="review-diff-dlg" onClick={(e) => e.stopPropagation()}>
             <div className="dlg-head"><h4>Review RTL diff</h4><button data-testid="review-diff-close" onClick={() => setReviewOpen(false)}>x</button></div>

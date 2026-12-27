@@ -200,6 +200,8 @@ class SlangFrontend(HdlFrontend):
     _gen_unelaborated: set[str] | None = None  # definitions with a generate branch not elaborated
     _stubs: dict[str, Any] = {}  # VHDL black boxes of a mixed design, by entity name
     _bbox: set[str] = set()      # undefined modules kept as black boxes (project.yaml blackbox.modules)
+    _for_validation: bool = False
+    _need_inst_syntax: bool = False
 
     def version(self) -> str:
         return importlib.metadata.version("pyslang")
@@ -485,6 +487,8 @@ class SlangFrontend(HdlFrontend):
 
         defs: dict[str, RawDefinition] = {}
         self._gen_unelaborated = set()
+        self._for_validation = bool(result.request.for_validation)
+        self._need_inst_syntax = bool(result.request.need_instance_syntax)
         root = h.compilation.getRoot()
         for top in root.topInstances:
             exp.top_paths.append(top.hierarchicalPath)
@@ -585,7 +589,7 @@ class SlangFrontend(HdlFrontend):
                     location=loc.from_range(_sym_range(inst.definition)),
                     elaborated=True, representative_instance=path)
             self._collect_ports_params(body, defs[dname], path, exp, loc)
-            if not is_iface and stub is None:
+            if not is_iface and stub is None and not self._for_validation:
                 defs[dname].syntax = self._definition_syntax(inst.definition, loc)
 
         params = {}
@@ -601,12 +605,13 @@ class SlangFrontend(HdlFrontend):
         self._ctx = parent_ctx if parent_ctx is not None else ctx  # connections live in the parent scope
         for pc in inst.portConnections:
             raw_inst.connections.append(self._connection(pc, loc, h))
-        if parent_defn is not None:  # these expressions live in the parent's text
+        if parent_defn is not None and not self._for_validation:  # these expressions live in the parent's text
             for rc in raw_inst.connections:
                 if rc.expr is not None:
                     self._refs_from_expr(rc.expr, parent_defn)
         self._ctx = ctx
-        raw_inst.syntax = self._instance_syntax(inst, loc)
+        if not self._for_validation or self._need_inst_syntax:
+            raw_inst.syntax = self._instance_syntax(inst, loc)
         exp.instances.append(raw_inst)
 
         if parent_raw is not None and is_iface:
@@ -627,10 +632,11 @@ class SlangFrontend(HdlFrontend):
         names = [str(n) or f"p{i}" for i, n in enumerate(m.portNames)]
         raw = RawInstance(path=path, name=path.rsplit(".", 1)[-1], definition_name=name, parent_path=parent_path,
                           location=loc.from_range(_sym_range(m)))
-        try:
-            raw.syntax = self._instance_syntax(m, loc)
-        except Exception:  # noqa: BLE001 - anchors are optional
-            raw.syntax = None
+        if not self._for_validation or self._need_inst_syntax:
+            try:
+                raw.syntax = self._instance_syntax(m, loc)
+            except Exception:  # noqa: BLE001 - anchors are optional
+                raw.syntax = None
         s = getattr(m, "syntax", None)
         pa = getattr(getattr(s, "parent", None), "parameters", None)
         for i, p in enumerate([x for x in (pa.parameters if pa is not None else ()) if hasattr(x, "sourceRange")]):
@@ -656,7 +662,7 @@ class SlangFrontend(HdlFrontend):
                 raw.connections.append(RawConnection(
                     port_name=pname, expression_text=text, expression_kind=type(e).__name__.removesuffix("Expression"),
                     location=location, direction="inout", expr=expr))
-                if parent_defn is not None:
+                if parent_defn is not None and not self._for_validation:
                     self._refs_from_expr(expr, parent_defn)
                 width, type_text = _width(e.type), str(e.type)
             raw.endpoints.append(RawEndpoint(path=f"{path}.{pname}", name=pname, kind="port", direction="inout",
@@ -757,7 +763,7 @@ class SlangFrontend(HdlFrontend):
                     continue
                 self._walk_scope(m, inst_path, parent_path, defn, raw_inst, merged, h, loc, defs, exp, ctx)
             elif k in (K.Net, K.Variable):
-                if defn is not None:
+                if defn is not None and not self._for_validation:
                     self._refs_from_node(m, defn, loc)
                 rel = m.hierarchicalPath[len(inst_path) + 1 :]
                 region = loc.from_range(_sym_range(m)) or loc.from_loc(m.location, len(m.name))
@@ -787,14 +793,16 @@ class SlangFrontend(HdlFrontend):
                         location=region))
             elif k == K.ProceduralBlock:
                 if defn is not None:
-                    self._refs_from_node(m, defn, loc)
+                    if not self._for_validation:
+                        self._refs_from_node(m, defn, loc)
                     defn.processes.append(RawProcess(
                         kind=_PROC[m.procedureKind], location=loc.from_range(_sym_range(m))))  # type: ignore[arg-type]
                 self._procedural_assignments(m, raw_inst, loc)
                 raw_inst.n_procedures += 1
             elif k == K.ContinuousAssign:
                 if defn is not None:
-                    self._refs_from_node(m, defn, loc)
+                    if not self._for_validation:
+                        self._refs_from_node(m, defn, loc)
                     defn.processes.append(RawProcess(
                         kind="continuous_assign", location=loc.from_range(_sym_range(m))))
                 a = m.assignment
@@ -907,11 +915,13 @@ class SlangFrontend(HdlFrontend):
                 target=self._expr(loc, a.left), source=self._expr(loc, a.right),
                 compound=bool(a.isCompound), process=raw_inst.n_procedures,
                 location=loc.from_range(a.sourceRange)))
-            try:
-                keymap[self._rkey(a.sourceRange)] = first + k
-            except Exception:  # noqa: BLE001 - such an assignment is then an opaque node in the tree, never a guess
-                pass
-        raw_inst.process_trees.append(self._process_tree(block, raw_inst, loc, keymap))
+            if not self._for_validation:
+                try:
+                    keymap[self._rkey(a.sourceRange)] = first + k
+                except Exception:  # noqa: BLE001 - such an assignment is then an opaque node in the tree, never a guess
+                    pass
+        if not self._for_validation:
+            raw_inst.process_trees.append(self._process_tree(block, raw_inst, loc, keymap))
 
     # ------------------------------------------------------- control structure of a procedural block
     _EDGE = {"PosEdge": "posedge", "NegEdge": "negedge", "BothEdges": "anyedge", "None_": "level"}

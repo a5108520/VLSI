@@ -66,20 +66,29 @@ class CompilationManager:
                         force: bool = False,
                         notice: Callable[[str, dict[str, Any]], None] | None = None,
                         persist: bool = True,
-                        source_root: Path | None = None) -> CompilationOutcome:
+                        source_root: Path | None = None,
+                        for_validation: bool = False,
+                        need_instance_syntax: bool = False,
+                        run_interfaces: bool = True) -> CompilationOutcome:
         """See :meth:`_compile_project`. The garbage collector is paused meanwhile: a compile makes millions of objects
         and no garbage cycles worth collecting; the collector rescanning them made it about 30% slower (same peak memory)."""
         from socrtl.model.gc_pause import paused
 
         with paused():
             return self._compile_project(project, progress, force, notice,
-                                         persist=persist, source_root=source_root)
+                                         persist=persist, source_root=source_root,
+                                         for_validation=for_validation,
+                                         need_instance_syntax=need_instance_syntax,
+                                         run_interfaces=run_interfaces)
 
     def _compile_project(self, project: ResolvedProject, progress: Callable[[str], None] | None = None,
                          force: bool = False,
                          notice: Callable[[str, dict[str, Any]], None] | None = None,
                          persist: bool = True,
-                         source_root: Path | None = None) -> CompilationOutcome:
+                         source_root: Path | None = None,
+                         for_validation: bool = False,
+                         need_instance_syntax: bool = False,
+                         run_interfaces: bool = True) -> CompilationOutcome:
         """``progress`` (optional) receives one human-readable line per stage (frontend runs, normalize, checks, save).
         ``notice`` (optional) gets ``(kind, data)`` as soon as something needs the designer, while the compile goes on:
         ``("compat", {case_statements, suggestions})`` when the VHDL step reports case statements GHDL rejects.
@@ -93,9 +102,10 @@ class CompilationManager:
         self._notice = notice or (lambda _k, _d: None)
         self._timings = []
         do_persist = persist and self.store is not None
-        # reuse unchanged compiler runs (not with force: that means compile everything again)
+        # reuse unchanged compiler runs (not with force or for_validation: light exports omit syntax/refs/process_trees)
         self._use_cache = (
             not force
+            and not for_validation
             and not os.environ.get("SOCRTL_NO_RUN_CACHE")
             and self.store is not None
             and str(self.store.path) != ":memory:"
@@ -121,7 +131,10 @@ class CompilationManager:
                         self._say(f"  changed: {c}")
                     if len(chk.changed) > 10:
                         self._say(f"  ... and {len(chk.changed) - 10} more")
-            out = self._compile(project, persist=do_persist, source_root=source_root)
+            out = self._compile(project, persist=do_persist, source_root=source_root,
+                                for_validation=for_validation,
+                                need_instance_syntax=need_instance_syntax,
+                                run_interfaces=run_interfaces)
             return self._keep(project, out) if do_persist else out
         finally:
             self._say = lambda _m: None
@@ -162,7 +175,10 @@ class CompilationManager:
         return check(rec, project, code_fingerprint(), versions)
 
     def _compile(self, project: ResolvedProject, *, persist: bool = True,
-                 source_root: Path | None = None) -> CompilationOutcome:
+                 source_root: Path | None = None,
+                 for_validation: bool = False,
+                 need_instance_syntax: bool = False,
+                 run_interfaces: bool = True) -> CompilationOutcome:
         say = self._say
         started_ns = time.time_ns()
         groups: dict[str, list[SourceSpec]] = {}
@@ -187,6 +203,8 @@ class CompilationManager:
                             if fe_name == "slang" and project.blackbox_modules else {}),
                          **({"case_select_rewrite": True}
                             if fe_name == "ghdl" and (project.compat or {}).get("vhdl_case_select_rewrite") else {})},
+                for_validation=for_validation,
+                need_instance_syntax=need_instance_syntax,
             )
 
         say(f"{len(project.sources)} source file(s): " + ", ".join(f"{fe} {len(groups[fe])}" for fe in sorted(groups))
@@ -225,19 +243,23 @@ class CompilationManager:
         if model.compilation.status == SnapshotStatus.OK:
             # logical interfaces first (checks read them), then findings; both are pure functions
             # of the snapshot, so they are stored *inside* it
-            from socrtl.services.ip_service.manifest import load_manifest
-
-            say("interfaces and design checks ...")
             t_chk = time.monotonic()
-            manifest_decls = [d for p, _ in project.ip_manifests for d in load_manifest(p, check_files=False).interface_declarations()]
-            groups, notes = build_interface_groups(model, list(project.interfaces), manifest_decls)
-            diags = [*model.diagnostics, *(
-                Diagnostic(id=f"diag:{len(model.diagnostics) + i}", severity=Severity.WARNING,
-                           stage=DiagnosticStage.NORMALIZE, code="interface-declaration", message=n)
-                for i, n in enumerate(notes))]
-            model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
+            if run_interfaces:
+                from socrtl.services.ip_service.manifest import load_manifest
+
+                say("interfaces and design checks ...")
+                manifest_decls = [d for p, _ in project.ip_manifests for d in load_manifest(p, check_files=False).interface_declarations()]
+                groups, notes = build_interface_groups(model, list(project.interfaces), manifest_decls)
+                diags = [*model.diagnostics, *(
+                    Diagnostic(id=f"diag:{len(model.diagnostics) + i}", severity=Severity.WARNING,
+                               stage=DiagnosticStage.NORMALIZE, code="interface-declaration", message=n)
+                    for i, n in enumerate(notes))]
+                model = model.model_copy(update={"interface_groups": groups, "diagnostics": tuple(diags)})
+            else:
+                say("design checks ...")
             model = model.model_copy(update={"check_findings": run_checks(model)})
-            self._timings.append(("interfaces + design checks", time.monotonic() - t_chk))
+            self._timings.append(("interfaces + design checks" if run_interfaces else "design checks",
+                                  time.monotonic() - t_chk))
         if not persist or self.store is None:
             return CompilationOutcome(model=model, created=True, timings=tuple(self._timings))
         say("saving the snapshot ...")

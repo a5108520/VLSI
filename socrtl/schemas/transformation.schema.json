@@ -1583,6 +1583,23 @@
           },
           "title": "Unexpected Changes",
           "type": "array"
+        },
+        "validation_scope": {
+          "default": "full",
+          "title": "Validation Scope",
+          "type": "string"
+        },
+        "validation_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Seconds"
         }
       },
       "required": [

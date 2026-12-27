@@ -383,6 +383,8 @@ class ValidationResult(BaseModel):
     new_errors: list[str] = Field(default_factory=list)
     accepted_findings: list[str] = []  # new error findings the engineer accepted (accept_new_findings)
     delta: dict[str, Any] = Field(default_factory=dict)
+    validation_scope: str = "full"
+    validation_seconds: float | None = None
 
 
 class TransformationPlan(BaseModel):

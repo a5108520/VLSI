@@ -8,12 +8,16 @@ what it deliberately does NOT cover.
 
 from __future__ import annotations
 
+from bisect import bisect_right
+
 from socrtl.model.connectivity.builder import driver_group
+from socrtl.model.connectivity.graph import map_down
 from socrtl.model.schema import (
     CheckFinding,
     ConnectivityEdge,
     DefinitionKind,
     EdgeKind,
+    EdgeLayer,
     EndpointKind,
     MappingKind,
     PortDirection,
@@ -469,4 +473,238 @@ class ImplicitResize(DesignCheck):
                           "expression": inner.text},
                 actions=("make the widths match", "add an explicit cast if intentional"),
                 key=f"{inner.text}:{src_w}>{dst_w}"))
+        return out
+
+
+def _comb_proc_regions(ctx: CheckContext) -> dict[str, list[tuple[int, int, str]]]:
+    """file_id -> sorted list of (start_byte, end_byte, process_kind) for non-continuous processes."""
+    procs: dict[str, list[tuple[int, int, str]]] = {}
+    for p in ctx.model.processes:
+        r = ctx.regions.get(p.region_id or "")
+        if r is not None and p.kind.value != "continuous_assign":
+            procs.setdefault(r.file_id, []).append((r.start_byte, r.end_byte, p.kind.value))
+    for plist in procs.values():
+        plist.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+    return procs
+
+
+def _is_always_comb(ctx: CheckContext, region_id: str | None,
+                    procs: dict[str, list[tuple[int, int, str]]],
+                    proc_starts: dict[str, list[int]],
+                    cache: dict[str, bool]) -> bool:
+    if not region_id:
+        return False
+    hit = cache.get(region_id)
+    if hit is not None:
+        return hit
+    res = False
+    r = ctx.regions.get(region_id)
+    if r is not None:
+        plist = procs.get(r.file_id)
+        if plist:
+            idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
+            best_span: int | None = None
+            best_kind = ""
+            while idx >= 0:
+                ps, pe, pk = plist[idx]
+                if r.start_byte < pe:
+                    span = pe - ps
+                    if best_span is None or span < best_span:
+                        best_span = span
+                        best_kind = pk
+                idx -= 1
+            res = best_kind == "always_comb"
+    cache[region_id] = res
+    return res
+
+
+def _tarjan_sccs(adj: dict[str, list[ConnectivityEdge]]) -> list[list[str]]:
+    """Iterative Tarjan's strongly connected components over nodes with outgoing edges."""
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
+
+    for root in sorted(adj):
+        if root in indices:
+            continue
+        call_stack: list[tuple[str, int]] = [(root, 0)]
+        indices[root] = lowlink[root] = index
+        index += 1
+        stack.append(root)
+        on_stack.add(root)
+        while call_stack:
+            v, ei = call_stack[-1]
+            edges = adj.get(v, ())
+            if ei < len(edges):
+                call_stack[-1] = (v, ei + 1)
+                w = edges[ei].target_id
+                if w not in adj:
+                    continue
+                if w not in indices:
+                    indices[w] = lowlink[w] = index
+                    index += 1
+                    stack.append(w)
+                    on_stack.add(w)
+                    call_stack.append((w, 0))
+                elif w in on_stack:
+                    if indices[w] < lowlink[v]:
+                        lowlink[v] = indices[w]
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
+                if lowlink[v] == indices[v]:
+                    comp: list[str] = []
+                    while True:
+                        w = stack.pop()
+                        on_stack.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(comp)
+    return sccs
+
+
+def _edge_has_range(e: ConnectivityEdge) -> bool:
+    return (e.mapping != MappingKind.UNKNOWN and e.width is not None
+            and e.source_lsb is not None and e.target_lsb is not None)
+
+
+def _find_bit_valid_cycle(ctx: CheckContext, scc: set[str],
+                          adj: dict[str, list[ConnectivityEdge]]) -> list[tuple[str, ConnectivityEdge]] | None:
+    """Find a bit-valid cycle inside ``scc`` so disjoint slices (e.g. bus[7:4] = bus[3:0]) are never flagged.
+    Returns list of (source_ep_id, edge) forming a closed cycle, or None if no bit-valid cycle exists."""
+    def full(ep_id: str) -> tuple[int, int] | None:
+        ep = ctx.ep_by_id.get(ep_id)
+        return (0, ep.width) if ep is not None and ep.width else None
+
+    state_budget = 4096
+    explored = 0
+    # 0 = unvisited, 1 = on current DFS path, 2 = completely explored (no cycle reachable from this state)
+    color: dict[tuple[str, tuple[int, int] | None], int] = {}
+
+    for start_id in sorted(scc):
+        start_state = (start_id, full(start_id))
+        if color.get(start_state, 0) != 0:
+            continue
+        path_states: list[tuple[str, tuple[int, int] | None]] = [start_state]
+        path_edges: list[ConnectivityEdge] = []
+        pos_in_path: dict[tuple[str, tuple[int, int] | None], int] = {start_state: 0}
+        color[start_state] = 1
+        # iterative DFS frames: (state, list_of_(next_state, edge), next_idx)
+        def _transitions(st: tuple[str, tuple[int, int] | None]) -> list[tuple[tuple[str, tuple[int, int] | None], ConnectivityEdge]]:
+            nid, rng = st
+            out: list[tuple[tuple[str, tuple[int, int] | None], ConnectivityEdge]] = []
+            for e in adj.get(nid, ()):
+                if e.target_id not in scc:
+                    continue
+                if rng is None or not _edge_has_range(e):
+                    out.append(((e.target_id, full(e.target_id)), e))
+                else:
+                    for tlo, tw, _ in map_down(e, *rng):
+                        out.append(((e.target_id, (tlo, tw)), e))
+            return out
+
+        frames: list[tuple[tuple[str, tuple[int, int] | None],
+                           list[tuple[tuple[str, tuple[int, int] | None], ConnectivityEdge]], int]] = [
+            (start_state, _transitions(start_state), 0)
+        ]
+        while frames:
+            st, trans, idx = frames[-1]
+            if idx < len(trans):
+                frames[-1] = (st, trans, idx + 1)
+                nxt, edge = trans[idx]
+                c = color.get(nxt, 0)
+                if c == 1:
+                    k = pos_in_path[nxt]
+                    cycle_states = path_states[k:]
+                    cycle_edges = [*path_edges[k:], edge]
+                    return [(cycle_states[i][0], cycle_edges[i]) for i in range(len(cycle_edges))]
+                if c == 0:
+                    explored += 1
+                    if explored > state_budget:
+                        return None
+                    color[nxt] = 1
+                    pos_in_path[nxt] = len(path_states)
+                    path_states.append(nxt)
+                    path_edges.append(edge)
+                    frames.append((nxt, _transitions(nxt), 0))
+            else:
+                frames.pop()
+                color[st] = 2
+                pos_in_path.pop(st, None)
+                path_states.pop()
+                if path_edges:
+                    path_edges.pop()
+    return None
+
+
+@register
+class CombinationalLoop(DesignCheck):
+    """A purely combinational dependency cycle (continuous assignments, port bindings, and
+    always_comb assignments) not broken by a flip-flop. Plain always blocks, always_ff,
+    always_latch, bidirectional ports, and disjoint bus slices are excluded so sequential
+    feedback and non-overlapping bus wiring are never reported."""
+    check_id, category, title = "COMB001", "combinational", "Combinational loop"
+
+    def run(self, ctx: CheckContext) -> list[CheckFinding]:
+        procs = _comb_proc_regions(ctx)
+        proc_starts = {fid: [x[0] for x in plist] for fid, plist in procs.items()}
+        comb_cache: dict[str, bool] = {}
+
+        adj: dict[str, list[ConnectivityEdge]] = {}
+        for e in ctx.model.edges:
+            if e.layer != EdgeLayer.HIERARCHICAL:
+                continue
+            if e.kind in (EdgeKind.PORT_BINDING, EdgeKind.CONTINUOUS_ASSIGNMENT):
+                adj.setdefault(e.source_id, []).append(e)
+            elif e.kind == EdgeKind.PROCEDURAL_ASSIGNMENT:
+                if _is_always_comb(ctx, e.region_id, procs, proc_starts, comb_cache):
+                    adj.setdefault(e.source_id, []).append(e)
+
+        if not adj:
+            return []
+
+        for edges in adj.values():
+            edges.sort(key=lambda e: (e.target_id, e.id))
+
+        out: list[CheckFinding] = []
+        for comp in _tarjan_sccs(adj):
+            scc = set(comp)
+            if len(scc) == 1:
+                only = comp[0]
+                if not any(e.target_id == only for e in adj.get(only, ())):
+                    continue
+            cycle = _find_bit_valid_cycle(ctx, scc, adj)
+            if not cycle:
+                continue
+            # Canonical rotation starting at the lexicographically smallest endpoint path
+            paths = [ctx.ep_by_id[eid].path if eid in ctx.ep_by_id else eid.removeprefix("ep:") for eid, _ in cycle]
+            rot = min(range(len(paths)), key=lambda i: paths[i])
+            cycle = cycle[rot:] + cycle[:rot]
+            paths = paths[rot:] + paths[:rot]
+            # Collapse consecutive duplicate endpoints (e.g. multi-step slice swap on one bus) for display
+            display_nodes: list[str] = []
+            for p in paths:
+                if not display_nodes or display_nodes[-1] != p:
+                    display_nodes.append(p)
+            chain_text = " -> ".join([*display_nodes, display_nodes[0]])
+            anchor_ep = ctx.ep_by_id.get(cycle[0][0])
+            anchor_region = next((e.region_id for _, e in cycle if e.region_id), None)
+            if anchor_region is None and anchor_ep is not None:
+                anchor_region = anchor_ep.region_id
+            out.append(ctx.finding(
+                self, Severity.ERROR, "Combinational loop",
+                f"Combinational loop detected: {chain_text}.",
+                endpoint=anchor_ep, region_id=anchor_region,
+                evidence={"cycle": display_nodes, "length": len(display_nodes),
+                          "edges": [e.id for _, e in cycle]},
+                actions=("break the combinational loop with a flip-flop (always_ff)",
+                         "check for unintended feedback in continuous assignments or always_comb blocks"),
+                key="|".join(display_nodes)))
         return out

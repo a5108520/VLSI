@@ -179,6 +179,7 @@ def load_project(manifest_path: str | Path, env: dict[str, str] | None = None) -
         waiver_files=tuple(rpath(w) for w in data.get("waivers", [])),
         recipe_files=tuple({"file": rpath(r if isinstance(r, str) else r["file"]).as_posix(),
                             "apply": "ask" if isinstance(r, str) else r.get("apply", "ask")} for r in data.get("recipes", [])),
+        checks=dict(data.get("checks") or {}),
     )
 
 def manifest_env(project) -> dict[str, str]:

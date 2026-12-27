@@ -1578,7 +1578,7 @@ class _Walker:
             self.note("ghdl-no-architecture", f"entity '{dname}' has no architecture: it is a black box", e)
             return raw
         a = arch.node
-        if collect:
+        if collect and not self.h.request.for_validation:
             try:
                 d.syntax = self._definition_syntax(ent, arch)
                 d.references = self._references(ent, arch, path)
@@ -1772,6 +1772,8 @@ class _Walker:
         self._connections(s, ports, raw, env, omap, label)
 
     def _safe_isyntax(self, s: int) -> RawInstanceSyntax | None:
+        if self.h.request.for_validation and not self.h.request.need_instance_syntax:
+            return None
         try:
             return self._instance_syntax(s)
         except Exception:
@@ -2025,6 +2027,9 @@ class _Walker:
         ploc = self.loc(s, max(len(self.ident(s)), 1))
         if collect:
             d.processes.append(RawProcess(kind="always", location=ploc))
+        if self.h.request.for_validation:
+            self._seq(N.Get_Sequential_Statement_Chain(s), raw, env, omap, idx)
+            return
         start_assigns = len(raw.assignments)
         try:
             tree = self._process_tree(s, raw, env, omap, idx, ploc)
