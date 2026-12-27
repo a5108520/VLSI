@@ -85,6 +85,18 @@ def files() -> list[Path]:
     return out
 
 
+def _prune_old_releases(dist: Path, pattern: str, keep: set[str]) -> list[str]:
+    """Delete older release artifacts matching ``pattern`` in ``dist``, keeping only ``keep``."""
+    removed: list[str] = []
+    for p in sorted(dist.glob(pattern)):
+        if p.is_file() and p.name not in keep:
+            p.unlink()
+            removed.append(p.name)
+    if removed:
+        print(f"pruned old release file(s): {', '.join(removed)}")
+    return removed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", metavar="YYYY.MM.DD", help="bump the version first")
@@ -136,6 +148,11 @@ def main() -> None:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_windows.py")])
         if r.returncode:
             sys.exit("the Windows Setup was not built")
+        _prune_old_releases(
+            dist,
+            "SoCBuilder-Setup-*.exe*",
+            {f"SoCBuilder-Setup-{v}.exe", f"SoCBuilder-Setup-{v}.exe.sha256"},
+        )
     if not a.no_linux:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_linux.py"), "--out", str(dist)])
         if r.returncode:
@@ -147,6 +164,11 @@ def main() -> None:
                 h.update(chunk)
         (dist / f"{lin.name}.sha256").write_text(f"{h.hexdigest()}  {lin.name}\n", encoding="utf-8")
         print(f"sha256 {h.hexdigest()}  {lin.name}")
+        _prune_old_releases(
+            dist,
+            "SoCBuilder-*-linux-x86_64.tar*",
+            {lin.name, f"{lin.name}.sha256"},
+        )
     if a.with_wheel:
         import importlib.util
 
