@@ -34,15 +34,25 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
   const [vhdlWarn, setVhdlWarn] = useState<{ url: string; label: string } | null>(null);
   const poll = useRef<number | null>(null);
   const activeTid = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const cancelled = useRef(false);
   const refresh = () => api.tunnels().then(setTunnels).catch(() => setTunnels([]));
-  useEffect(() => { refresh(); return () => { if (poll.current) window.clearInterval(poll.current); }; }, []);
+  useEffect(() => {
+    refresh();
+    return () => {
+      if (poll.current) window.clearInterval(poll.current);
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
   const label = `${user ? user + "@" : ""}${host}`;
   // a message belongs to the tab it came from (a By URL check error must not show under the SSH form)
   const switchMode = (m: "server" | "url") => { if (busy) return; setMode(m); setErr(null); setOk(null); setProgress(null); setVhdlWarn(null); };
 
   const cancelConnect = () => {
     cancelled.current = true;
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (poll.current) { window.clearInterval(poll.current); poll.current = null; }
     const tid = activeTid.current;
     activeTid.current = null;
@@ -55,11 +65,15 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
   const connect = () => {
     cancelled.current = false;
     activeTid.current = null;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true); setErr(null); setOk(null); setVhdlWarn(null); setProgress(`Starting SoC Builder on ${host}…`);
     const done = (t: any) => {
       if (poll.current) { window.clearInterval(poll.current); poll.current = null; }
       activeTid.current = null;
-      if (cancelled.current) return;
+      if (abortRef.current === ac) abortRef.current = null;
+      if (cancelled.current || ac.signal.aborted) return;
       setBusy(false); refresh();
       if (t.state === "open") {
         remember({ label: `${label}:${project}`, host, user, project, socbuilder: sb, folder }); setSaved(loadSaved());
@@ -72,9 +86,9 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
         openRemote(t.url, label);
       } else { setProgress(null); setErr(t.message || `connection ${t.state}`); }
     };
-    api.remoteConnect({ host: host.trim(), user: user.trim(), project: project.trim(), socbuilder: sb.trim(), folder: folder.trim() })
+    api.remoteConnect({ host: host.trim(), user: user.trim(), project: project.trim(), socbuilder: sb.trim(), folder: folder.trim() }, ac.signal)
       .then((t) => {
-        if (cancelled.current) {
+        if (cancelled.current || ac.signal.aborted) {
           if (t?.id) api.closeTunnel(t.id).then(refresh).catch(() => undefined);
           return;
         }
@@ -82,19 +96,39 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
         if (t.state !== "starting") { done(t); return; }
         setProgress(t.message || "working on the server…");
         poll.current = window.setInterval(() => {   // the first compile can take minutes: follow the server's output
-          if (cancelled.current) return;
+          if (cancelled.current || ac.signal.aborted) return;
           api.tunnels().then((ts) => {
-            if (cancelled.current) return;
+            if (cancelled.current || ac.signal.aborted) return;
             const x = ts.find((y) => y.id === t.id);
             if (!x) return;
             if (x.state === "starting") setProgress(x.message); else done(x);
           }).catch(() => undefined);
         }, 2000);
-      }).catch((e) => { if (!cancelled.current) { setBusy(false); setProgress(null); setErr(e.message); } });
+      }).catch((e) => {
+        if (abortRef.current === ac) abortRef.current = null;
+        if (!cancelled.current && !ac.signal.aborted && e?.name !== "AbortError") {
+          setBusy(false); setProgress(null); setErr(e.message);
+        }
+      });
   };
   const check = () => {
+    cancelled.current = false;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true); setErr(null); setOk(null);
-    api.remoteCheck(url).then((r) => { setOk(r); remember({ label: url, url }); setSaved(loadSaved()); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.remoteCheck(url, ac.signal)
+      .then((r) => {
+        if (cancelled.current || ac.signal.aborted) return;
+        setOk(r); remember({ label: url, url }); setSaved(loadSaved());
+      })
+      .catch((e) => {
+        if (!cancelled.current && !ac.signal.aborted && e?.name !== "AbortError") setErr(e.message);
+      })
+      .finally(() => {
+        if (abortRef.current === ac) abortRef.current = null;
+        if (!cancelled.current && !ac.signal.aborted) setBusy(false);
+      });
   };
   return (
     <div className="xmodal-bg" onClick={busy ? undefined : onClose}>
@@ -136,8 +170,9 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
           </div>}
         </> : <>
           <div className="muted dlg-sub">A SoC Builder server you can already reach (an SSH tunnel you opened, VS Code port forwarding, a reachable host).</div>
-          <div className="xrow"><label>URL</label><input data-testid="rm-url" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") check(); }} />
-            <button className="primary" data-testid="rm-check" disabled={busy} onClick={check}>{busy ? "Checking…" : "Check"}</button></div>
+          <div className="xrow"><label>URL</label><input data-testid="rm-url" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !busy) check(); }} />
+            <button className="primary" data-testid="rm-check" disabled={busy} onClick={check}>{busy ? "Checking…" : "Check"}</button>
+            {busy && <button data-testid="rm-cancel" onClick={cancelConnect}>Cancel</button>}</div>
         </>}
         {err && <div className="xnote bad" data-testid="rm-error" style={{ whiteSpace: "pre-wrap" }}>{err}</div>}
         {ok && <div className="xnote ok" data-testid="rm-ok">

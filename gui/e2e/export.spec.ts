@@ -16,13 +16,15 @@ test("export workspace: filelist, explain, selected + full + standalone export, 
   await page.getByTestId("menu-file-btn").click();
   await page.getByTestId("menu-export").click();
   await expect(page.getByTestId("export-workspace")).toBeVisible();
-  // default: Files in a folder -> Only changed files; blocks are not asked for
-  for (const id of ["xp-target", "xp-how", "xp-1"]) await expect(page.getByTestId(id)).toBeVisible();
-  for (const id of ["xp-blocks", "xp-2", "xp-3", "xp-4", "xp-dossier"]) await expect(page.getByTestId(id)).toHaveCount(0);
+  // default: all targets ticked (Files -> Only changed, Filelist, Design dossier)
+  for (const id of ["xp-target", "xp-how", "xp-blocks", "xp-1", "xp-2", "xp-dossier"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["xp-3", "xp-4"]) await expect(page.getByTestId(id)).toHaveCount(0);
 
   // ---- filelist: selection roots -> resolved filelist, why included, preview
-  await page.getByTestId("xw-target-FILELIST").check();
+  await page.getByTestId("xw-target-FILES").uncheck();
+  await page.getByTestId("xw-target-DOSSIER").uncheck();
   await expect(page.getByTestId("xp-how")).toHaveCount(0);
+  await expect(page.getByTestId("xp-dossier")).toHaveCount(0);
   await expect(page.getByTestId("xp-blocks")).toBeVisible();
   await page.getByTestId("x2-add-input").fill(GPU);
   await page.getByTestId("x2-add").click();
@@ -45,6 +47,7 @@ test("export workspace: filelist, explain, selected + full + standalone export, 
 
   // ---- files -> selected blocks: export of that block (the block list is kept across choices)
   await page.getByTestId("xw-target-FILES").check();
+  await page.getByTestId("xw-target-FILELIST").uncheck();
   await page.getByTestId("x1-mode-SELECTION").check();
   await expect(page.getByTestId(`x2-root-${GPU}`)).toBeVisible();
   await page.getByTestId("x1-preview").click();
@@ -111,6 +114,7 @@ test("export workspace: filelist, explain, selected + full + standalone export, 
   await page.getByRole("button", { name: "Close", exact: true }).last().click();
 
   // ---- design dossier: its own choice, downloads one HTML file
+  await page.getByTestId("xw-target-FILES").uncheck();
   await page.getByTestId("xw-target-DOSSIER").check();
   await expect(page.getByTestId("xp-dossier")).toBeVisible();
   await expect(page.getByTestId("xp-blocks")).toHaveCount(0);

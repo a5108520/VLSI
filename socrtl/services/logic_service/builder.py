@@ -14,7 +14,9 @@ process trees (never from signal names, never for the whole design at once).
 
 from __future__ import annotations
 
+import bisect
 import hashlib
+import operator
 import re
 import threading
 import weakref
@@ -32,6 +34,12 @@ _COMPARE = {Op.EQ, Op.NE, Op.LT, Op.LE, Op.GT, Op.GE}
 _LEAF = (Op.SIGNAL, Op.CONST)
 MAX_OPS = 200
 _LITERAL = re.compile(r"\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|\d+")
+_ID = operator.attrgetter("id")
+_CONST_ZERO = {"0", "1'b0", "1'd0", "1'h0", "'0'", "false"}
+_CONST_ONE = {"1", "1'b1", "1'd1", "1'h1", "'1'", "true"}
+_EQ_OPS = {"Equality", "CaseEquality", "==", "===", "="}
+_NE_OPS = {"Inequality", "CaseInequality", "!=", "!==", "/="}
+_NOT_OPS = {"logicalnot", "bitwisenot", "!", "~", "not"}
 
 
 class _Fail(Exception):
@@ -55,42 +63,155 @@ class Driver:
     owners: list[str] = field(default_factory=list)   # process: its assignment ids, in order
 
 
+def _is_id_sorted(seq: tuple[Any, ...] | list[Any]) -> bool:
+    n = len(seq)
+    if n <= 1:
+        return True
+    if n <= 512:
+        return all(seq[i].id <= seq[i + 1].id for i in range(n - 1))
+    step = max(1, n // 8)
+    prev = seq[0].id
+    for idx in range(step, n, step):
+        cur = seq[idx].id
+        if cur < prev:
+            return False
+        prev = cur
+    return seq[-1].id >= prev
+
+
+def _prefix_slice(seq: tuple[Any, ...] | list[Any], prefix: str, is_sorted: bool) -> Any:
+    if not seq:
+        return ()
+    if is_sorted:
+        lo = bisect.bisect_left(seq, prefix, key=_ID)
+        hi = bisect.bisect_left(seq, prefix[:-1] + chr(ord(prefix[-1]) + 1), lo=lo, key=_ID)
+        return seq[lo:hi]
+    return [x for x in seq if x.id.startswith(prefix)]
+
+
+def _find_by_id(seq: tuple[Any, ...] | list[Any], target_id: str, is_sorted: bool) -> Any | None:
+    if not seq:
+        return None
+    if is_sorted:
+        idx = bisect.bisect_left(seq, target_id, key=_ID)
+        if idx < len(seq) and seq[idx].id == target_id:
+            return seq[idx]
+        return None
+    for x in seq:
+        if x.id == target_id:
+            return x
+    return None
+
+
+@dataclass
+class _InstScope:
+    ex: dict[str, Any]
+    kids: dict[str, list[str]]
+    trees: dict[int, Any]
+    drivers: list[Driver]
+
+
 class _Index:
-    """Lookups over the stored expressions / trees, built once per (immutable) snapshot model."""
+    """Lazy per-instance lookups over the stored expressions / trees of an immutable snapshot model.
+
+    Indexing one instance slices only that instance's entries from the id-sorted model tables via O(log N)
+    bisect (falling back gracefully for unsorted synthetic models) instead of scanning and sorting the entire
+    chip up front.
+    """
 
     def __init__(self, model: DesignModel) -> None:
-        self.ex = {x.id: x for x in model.expressions}
-        self.kids: dict[str, list[str]] = defaultdict(list)
-        for o in sorted(model.expression_operands, key=lambda o: (o.expression_id, o.ordinal)):
-            self.kids[o.expression_id].append(o.operand_id)
-        self.ep = {e.id: e for e in model.endpoints}
-        self.inst = {i.path: i for i in model.instances}
+        self._model = model
+        self._lock = threading.Lock()
         self.defs = {d.id: d for d in model.definitions}
-        self.trees: dict[str, dict[int, Any]] = defaultdict(dict)
-        for t in model.process_trees:
-            self.trees[t.instance_id][t.process] = t
-        self.cont: dict[str, list[tuple[int, str]]] = defaultdict(list)
-        self.proc: dict[str, dict[int, list[tuple[int, str]]]] = defaultdict(lambda: defaultdict(list))
-        for x in model.expressions:
+        self._inst_sorted = _is_id_sorted(model.instances)
+        self._ep_sorted = _is_id_sorted(model.endpoints)
+        self._ex_sorted = _is_id_sorted(model.expressions)
+        self._op_sorted = _is_id_sorted(model.expression_operands)
+        self._tree_sorted = _is_id_sorted(model.process_trees)
+        self._edge_sorted = _is_id_sorted(model.edges)
+        self._inst_cache: dict[str, Any] = {}
+        self._ep_cache: dict[str, Any] = {}
+        self._scopes: dict[str, _InstScope] = {}
+        self._proc_edge_details: dict[str, set[str | None]] | None = None
+
+    def get_instance(self, path: str) -> Any:
+        hit = self._inst_cache.get(path)
+        if hit is not None:
+            return hit
+        inst = _find_by_id(self._model.instances, f"inst:{path}", self._inst_sorted)
+        if inst is None and (not self._inst_sorted or len(self._model.instances) <= 512):
+            for cand in self._model.instances:
+                if cand.path == path:
+                    inst = cand
+                    break
+        if inst is None:
+            raise KeyError(path)
+        with self._lock:
+            self._inst_cache[path] = inst
+        return inst
+
+    def get_endpoint(self, ep_id: str) -> Any | None:
+        if ep_id in self._ep_cache:
+            return self._ep_cache[ep_id]
+        ep = _find_by_id(self._model.endpoints, ep_id, self._ep_sorted)
+        with self._lock:
+            self._ep_cache[ep_id] = ep
+        return ep
+
+    def scope(self, iid: str) -> _InstScope:
+        sc = self._scopes.get(iid)
+        if sc is not None:
+            return sc
+        prefix = f"{iid}/"
+        ex_slice = _prefix_slice(self._model.expressions, prefix, self._ex_sorted)
+        ex = {x.id: x for x in ex_slice}
+        op_slice = _prefix_slice(self._model.expression_operands, prefix, self._op_sorted)
+        kids: dict[str, list[str]] = defaultdict(list)
+        for o in sorted(op_slice, key=lambda o: (o.expression_id, o.ordinal)):
+            kids[o.expression_id].append(o.operand_id)
+        tree_slice = _prefix_slice(self._model.process_trees, prefix, self._tree_sorted)
+        trees = {t.process: t for t in tree_slice if t.instance_id == iid}
+        cont: list[tuple[int, str]] = []
+        proc: dict[int, list[tuple[int, str]]] = defaultdict(list)
+        for x in ex_slice:
             if x.role == "source" and x.owner_id:
                 m = _OWNER.fullmatch(x.owner_id)
-                if m is None:
+                if m is None or m.group(1) != iid:
                     continue
-                iid, p, k = m.group(1), m.group(2), int(m.group(3))
-                (self.cont[iid] if p is None else self.proc[iid][int(p)]).append((k, x.owner_id))
-        self.edges: dict[str, list[Any]] = defaultdict(list)
-        for e in model.edges:
-            if e.binding_id and "/assign:" in e.binding_id:
-                self.edges[e.binding_id].append(e)
+                p, k = m.group(2), int(m.group(3))
+                (cont if p is None else proc[int(p)]).append((k, x.owner_id))
+        out = [Driver(id=o, kind="assign", owner=o) for _, o in sorted(cont)]
+        for p in sorted(set(proc) | set(trees)):
+            tree = trees.get(p)
+            owners = [o for _, o in sorted(proc.get(p, []))]
+            out.append(Driver(id=tree.id if tree else f"{iid}/proc:{p}/tree", kind="process",
+                              tree=tree, process=p, owners=owners))
+        sc = _InstScope(ex=ex, kids=kids, trees=trees, drivers=out)
+        with self._lock:
+            return self._scopes.setdefault(iid, sc)
 
     def drivers(self, iid: str) -> list[Driver]:
-        out = [Driver(id=o, kind="assign", owner=o) for _, o in sorted(self.cont.get(iid, []))]
-        procs = sorted(set(self.proc.get(iid, {})) | set(self.trees.get(iid, {})))
-        for p in procs:
-            tree = self.trees.get(iid, {}).get(p)
-            owners = [o for _, o in sorted(self.proc.get(iid, {}).get(p, []))]
-            out.append(Driver(id=tree.id if tree else f"{iid}/proc:{p}/tree", kind="process", tree=tree, process=p, owners=owners))
-        return out
+        return list(self.scope(iid).drivers)
+
+    def proc_edge_details(self, assignment_id: str) -> set[str | None]:
+        tbl = self._proc_edge_details
+        if tbl is None:
+            with self._lock:
+                tbl = self._proc_edge_details
+                if tbl is None:
+                    built: dict[str, set[str | None]] = defaultdict(set)
+                    edges = self._model.edges
+                    if self._edge_sorted:
+                        for pfx in ("edge:CONSTANT_DRIVE:", "edge:PROCEDURAL_ASSIGNMENT:"):
+                            for e in _prefix_slice(edges, pfx, True):
+                                if e.binding_id and "/proc:" in e.binding_id:
+                                    built[e.binding_id].add(e.detail)
+                    else:
+                        for e in edges:
+                            if e.binding_id and "/proc:" in e.binding_id:
+                                built[e.binding_id].add(e.detail)
+                    self._proc_edge_details = tbl = built
+        return tbl.get(assignment_id, set())
 
 
 _INDEX_LOCK = threading.Lock()
@@ -131,6 +252,9 @@ def prune_index(keep_sids: set[str] | None = None) -> None:
 class _Builder:
     def __init__(self, ix: _Index, model: DesignModel, inst: Any) -> None:
         self.ix, self.inst = ix, inst
+        sc = ix.scope(inst.id)
+        self.ex = sc.ex
+        self.kids = sc.kids
         self.nodes: dict[str, LogicNode] = {}
         self.memo: dict[str, str] = {}
         self.notes: list[str] = []
@@ -178,7 +302,7 @@ class _Builder:
         nid = f"L:sig:{ep_id}"
         if nid in self.nodes:
             return nid
-        e = self.ix.ep.get(ep_id)
+        e = self.ix.get_endpoint(ep_id)
         if e is None:
             return self._mk(nid, Op.SIGNAL, label=ep_id, endpoint_id=ep_id, reason="endpoint not found in the model")
         pre = self.inst.path + "."
@@ -190,12 +314,12 @@ class _Builder:
 
     # ------------------------------------------------------------------ expressions
     def _pin(self, name: str, eid: str) -> Pin:
-        return Pin(name=name, src=self.conv(eid), width=self.ix.ex[eid].width)
+        return Pin(name=name, src=self.conv(eid), width=self.ex[eid].width)
 
     def conv(self, eid: str) -> str:
         if eid in self.memo:
             return self.memo[eid]
-        x, kids = self.ix.ex[eid], self.ix.kids.get(eid, [])
+        x, kids = self.ex[eid], self.kids.get(eid, [])
         k = x.kind
         letters = "abcdefgh"
         if k == "ENDPOINT_REFERENCE":
@@ -215,7 +339,7 @@ class _Builder:
                 out = self._node(eid, Op.UNKNOWN, x, label=x.text or name, reason=f"operator {x.op} is not modelled",
                                  pins=tuple(self._pin(f"in{i}", c) for i, c in enumerate(kids)))
             else:
-                signed = all(self.ix.ex[c].signed for c in kids) if op in _COMPARE else x.signed
+                signed = all(self.ex[c].signed for c in kids) if op in _COMPARE else x.signed
                 out = self._node(eid, op, x, signed=signed, pins=tuple(self._pin(letters[i], c) for i, c in enumerate(kids)))
         elif k == "TERNARY_OPERATOR" and len(kids) == 3:
             out = self._node(eid, Op.MUX, x, pins=tuple(self._pin(n, c) for n, c in zip(("sel", "true", "false"), kids)))
@@ -250,7 +374,7 @@ class _Builder:
     def _cast(self, eid: str, x: Any, kids: list[str]) -> str:
         if len(kids) != 1:
             return self._node(eid, Op.UNKNOWN, x, reason="a conversion without exactly one operand", pins=())
-        cx = self.ix.ex[kids[0]]
+        cx = self.ex[kids[0]]
         pin = (self._pin("a", kids[0]),)
         cw, kw = x.width, cx.width
         if cw is None or kw is None or cw == kw:
@@ -284,18 +408,18 @@ class _Builder:
 
     def _assign(self, owner: str) -> None:
         src, tgt = f"{owner}/expr/src", f"{owner}/expr/tgt"
-        if src not in self.ix.ex or tgt not in self.ix.ex:
+        if src not in self.ex or tgt not in self.ex:
             self.notes.append(f"{owner}: assignment has no stored expression")
             return
         self._drive(tgt, self.conv(src), src)
 
     def _drive(self, tgt: str, src_node: str, src_eid: str) -> None:
-        t, kids = self.ix.ex[tgt], self.ix.kids.get(tgt, [])
-        pin = Pin(name="d", src=src_node, width=self.ix.ex[src_eid].width)
+        t, kids = self.ex[tgt], self.kids.get(tgt, [])
+        pin = Pin(name="d", src=src_node, width=self.ex[src_eid].width)
         if t.kind == "ENDPOINT_REFERENCE" and t.endpoint_id:
             self._attach(self.sig(t.endpoint_id), pin)
             return
-        base = self.ix.ex[kids[0]] if kids else None
+        base = self.ex[kids[0]] if kids else None
         if (t.kind in ("BIT_SELECT", "PART_SELECT") and t.index_lo is not None and t.sel_width is not None
                 and base is not None and base.kind == "ENDPOINT_REFERENCE" and base.endpoint_id):
             self._attach(self.sig(base.endpoint_id), pin.model_copy(update={"name": f"d[{t.index_lo + t.sel_width - 1}:{t.index_lo}]"}))
@@ -307,28 +431,52 @@ class _Builder:
 
     # ------------------------------------------------------------------ clocked blocks
     def _strip(self, eid: str) -> str:
-        x = self.ix.ex[eid]
-        while x.kind == "CAST" and x.implicit and len(self.ix.kids.get(x.id, [])) == 1:
-            eid = self.ix.kids[x.id][0]
-            x = self.ix.ex[eid]
+        x = self.ex[eid]
+        while x.kind == "CAST" and x.implicit and len(self.kids.get(x.id, [])) == 1:
+            eid = self.kids[x.id][0]
+            x = self.ex[eid]
         return eid
 
     def _whole_signal(self, eid: str) -> str | None:
-        x = self.ix.ex[self._strip(eid)]
+        x = self.ex[self._strip(eid)]
         return x.endpoint_id if x.kind == "ENDPOINT_REFERENCE" and x.endpoint_id else None
 
+    def _const_bit(self, eid: str) -> int | None:
+        x = self.ex[self._strip(eid)]
+        if x.kind != "CONSTANT":
+            return None
+        val = (x.const or x.text or "").strip().lower()
+        if val in _CONST_ZERO:
+            return 0
+        if val in _CONST_ONE:
+            return 1
+        return None
+
     def _cond_signal(self, eid: str) -> tuple[str, bool] | None:
-        """(endpoint, active high) of a plain `sig`, `!sig` or `~sig` condition on a 1-bit signal."""
+        """(endpoint, active high) of `sig`, `!sig`, `~sig`, or `sig == 1'b0/1'b1` (`sig != 1'b0/1'b1`) on a 1-bit signal."""
         eid = self._strip(eid)
-        x = self.ix.ex[eid]
+        x = self.ex[eid]
+        if x.kind == "BINARY_OPERATOR":
+            op_name = (x.op or "").rsplit(".", 1)[-1].strip()
+            kids = self.kids.get(eid, [])
+            if len(kids) == 2 and (op_name in _EQ_OPS or op_name in _NE_OPS):
+                is_eq = op_name in _EQ_OPS
+                for s_id, c_id in ((kids[0], kids[1]), (kids[1], kids[0])):
+                    ep = self._whole_signal(s_id)
+                    bit = self._const_bit(c_id)
+                    if ep is not None and bit is not None:
+                        e = self.ix.get_endpoint(ep)
+                        if e is not None and e.width in (1, None):
+                            return (ep, (bit == 1) if is_eq else (bit == 0))
+                return None
         pol = True
-        if x.kind == "UNARY_OPERATOR" and (x.op or "").rsplit(".", 1)[-1] in ("LogicalNot", "BitwiseNot"):
-            kids = self.ix.kids.get(eid, [])
+        if x.kind == "UNARY_OPERATOR" and (x.op or "").rsplit(".", 1)[-1].strip().lower() in _NOT_OPS:
+            kids = self.kids.get(eid, [])
             if len(kids) != 1:
                 return None
             eid, pol = kids[0], False
         ep = self._whole_signal(eid)
-        e = self.ix.ep.get(ep) if ep else None
+        e = self.ix.get_endpoint(ep) if ep else None
         return (ep, pol) if ep and e is not None and e.width in (1, None) else None
 
     def _flat(self, s: StmtNode | None) -> StmtNode | None:
@@ -362,13 +510,18 @@ class _Builder:
             a, b = self._next(s.then_, T, prev), self._next(s.else_, T, prev)
             return a if a == b else _Cond(("expr", s.cond_expression_id), a, b)
         if s.kind == "case":
-            if s.case_kind != "case":
-                raise _Fail(f"a {s.case_kind} statement is not modelled (wildcard matching)")
+            if s.case_kind not in ("case", "casez", "casex", "inside"):
+                raise _Fail(f"a {s.case_kind} statement is not modelled")
+            if s.case_kind == "inside" and any(
+                self.ex[lab].kind == "UNKNOWN" and self.ex[lab].op == "ValueRange"
+                for it in s.items for lab in it.label_expression_ids
+            ):
+                raise _Fail("a case inside statement with value ranges is not modelled")
             res = self._next(s.default_, T, prev) if s.default_ is not None else prev
             for it in reversed(s.items):
                 b = self._next(it.body, T, prev)
                 if b != res:
-                    res = _Cond(("case", s.cond_expression_id, tuple(it.label_expression_ids)), b, res)
+                    res = _Cond(("case", s.cond_expression_id, tuple(it.label_expression_ids), s.case_kind), b, res)
             return res
         raise _Fail(s.reason or f"a {s.kind} statement is not modelled")
 
@@ -376,8 +529,12 @@ class _Builder:
         if c[0] == "expr":
             return self.conv(c[1])
         sel = self.conv(c[1])
-        eqs = [self._mk(f"L:ceq:{c[1]}:{lab}", Op.CEQ, label=SYMBOL[Op.CEQ], width=1, expression_ids=(c[1], lab),
-                        pins=(Pin(name="a", src=sel), Pin(name="b", src=self.conv(lab)))) for lab in c[2]]
+        ck = c[3] if len(c) > 3 else "case"
+        eq_op = Op.CEQ if ck == "case" else Op.WEQ
+        prefix = "ceq" if ck == "case" else f"weq:{ck}"
+        prm = {} if ck == "case" else {"case_kind": ck}
+        eqs = [self._mk(f"L:{prefix}:{c[1]}:{lab}", eq_op, label=SYMBOL[eq_op], width=1, expression_ids=(c[1], lab),
+                        params=prm, pins=(Pin(name="a", src=sel), Pin(name="b", src=self.conv(lab)))) for lab in c[2]]
         if len(eqs) == 1:
             return eqs[0]
         return self._mk(f"L:cor:{c[1]}:{'|'.join(c[2])}", Op.LOR, label=SYMBOL[Op.LOR], width=1, expression_ids=(c[1], *c[2]),
@@ -393,20 +550,27 @@ class _Builder:
         if isinstance(v, str):
             return v
         sel, a, b = self._cond_node(v.cond), self._lower(v.t, T, tag), self._lower(v.e, T, tag)
-        return self._mk(f"L:mux:{tag}:{self.uid()}", Op.MUX, label=SYMBOL[Op.MUX], width=self.ix.ep[T].width if T in self.ix.ep else None,
+        ep = self.ix.get_endpoint(T)
+        return self._mk(f"L:mux:{tag}:{self.uid()}", Op.MUX, label=SYMBOL[Op.MUX], width=ep.width if ep is not None else None,
                         pins=(Pin(name="sel", src=sel), Pin(name="true", src=a), Pin(name="false", src=b)))
 
     def _comb(self, d: Driver) -> None:
         """An always_comb block as plain logic, only when that is exact: every target a whole signal, assigned on every path
-        (no latch), no signal read after it is assigned in the block, plain `case` only. Else _Fail -> one PROCESS node."""
-        tree, ex = d.tree, self.ix.ex
+        (no latch), no signal read after it is assigned in the block. Else _Fail -> one PROCESS node."""
+        tree, ex = d.tree, self.ex
         targets: list[str] = []
         reads: set[str] = set()
         for s in self._walk(tree.body):
             if s.kind == "opaque":
                 raise _Fail(s.reason or "an unmodelled statement")
-            if s.kind == "case" and s.case_kind != "case":
-                raise _Fail(f"a {s.case_kind} statement is not modelled (wildcard matching)")
+            if s.kind == "case":
+                if s.case_kind not in ("case", "casez", "casex", "inside"):
+                    raise _Fail(f"a {s.case_kind} statement is not modelled")
+                if s.case_kind == "inside" and any(
+                    ex[lab].kind == "UNKNOWN" and ex[lab].op == "ValueRange"
+                    for it in s.items for lab in it.label_expression_ids
+                ):
+                    raise _Fail("a case inside statement with value ranges is not modelled")
             for q in (s.cond_expression_id, *[i for it in s.items for i in it.label_expression_ids]):
                 if q:
                     reads.update(ex[q].dependencies)
@@ -425,11 +589,11 @@ class _Builder:
             v = self._next(tree.body, T, None)
             if self._holds(v):
                 raise _Fail(f"{T.split('.')[-1]} is not assigned on every path (it would be a latch)")
-            self._attach(self.sig(T), Pin(name="d", src=self._lower(v, T, f"{tree.id}:{T}"), width=self.ix.ep[T].width if T in self.ix.ep else None))
+            ep = self.ix.get_endpoint(T)
+            self._attach(self.sig(T), Pin(name="d", src=self._lower(v, T, f"{tree.id}:{T}"), width=ep.width if ep is not None else None))
 
     def _ff(self, d: Driver) -> None:
         tree = d.tree
-        ex = self.ix.ex
         if tree.kind not in ("always_ff", "always"):
             raise _Fail(f"a {tree.kind} block is kept as one process (only clocked registers are decomposed)")
         if tree.implicit_events or not tree.events:
@@ -442,8 +606,7 @@ class _Builder:
                 raise _Fail(s.reason or "an unmodelled statement")
             if s.kind != "assign":
                 continue
-            infos = self.ix.edges.get(s.assignment_id or "", [])
-            details = {e.detail for e in infos}
+            details = self.ix.proc_edge_details(s.assignment_id or "")
             if "nonblocking" not in details or "blocking" in details or any(x and "compound" in x for x in details):
                 raise _Fail("a blocking or compound assignment in a clocked block (the order of assignments matters)")
             t = self._whole_signal(f"{s.assignment_id}/expr/tgt")
@@ -486,7 +649,9 @@ class _Builder:
                                                          pins=(Pin(name="a", src=sel),))
                     v = other
             dn = self._lower(v, T, tag)
-            pins = [Pin(name="d", src=dn, width=self.ix.ep[T].width if T in self.ix.ep else None),
+            ep = self.ix.get_endpoint(T)
+            ep_w = ep.width if ep is not None else None
+            pins = [Pin(name="d", src=dn, width=ep_w),
                     Pin(name="clk", src=self.sig(clk[1]))]
             prm = {"edge": clk[0]}
             if rst is not None:
@@ -494,23 +659,25 @@ class _Builder:
                 prm.update(rst_kind="async", rst_active="low" if rst[0] == "negedge" else "high", rst_value=self.nodes[rv].const or "")
             if en is not None:
                 pins.append(Pin(name="en", src=en))
-            ffid = self._mk(f"L:dff:{tag}", Op.DFF, label="DFF", width=self.ix.ep[T].width if T in self.ix.ep else None,
+            ffid = self._mk(f"L:dff:{tag}", Op.DFF, label="DFF", width=ep_w,
                             pins=tuple(pins), params=prm, process_tree_id=tree.id, region_id=tree.region_id,
                             expression_ids=tuple(e.expression_id for e in tree.events if e.expression_id))
             self._attach(self.sig(T), Pin(name="d", src=ffid, width=self.nodes[ffid].width))
 
     # ------------------------------------------------------------------ everything else: one explicit process node
     def _root_endpoint(self, eid: str) -> str | None:
-        x = self.ix.ex[eid]
+        x = self.ex[eid]
         while x.kind != "ENDPOINT_REFERENCE":
-            kids = self.ix.kids.get(x.id, [])
-            if not kids or x.kind not in ("BIT_SELECT", "PART_SELECT", "INDEXED_PART_SELECT", "ARRAY_INDEX", "MEMBER_SELECT"):
+            kids = self.kids.get(x.id, [])
+            if not kids or x.kind not in ("BIT_SELECT", "PART_SELECT", "INDEXED_PART_SELECT", "ARRAY_INDEX", "MEMBER_SELECT", "UNKNOWN"):
                 return None
-            x = self.ix.ex[kids[0]]
+            if x.kind == "UNKNOWN" and len(kids) != 1:
+                return None
+            x = self.ex[kids[0]]
         return x.endpoint_id
 
     def _opaque(self, d: Driver, reason: str) -> None:
-        ex, tree = self.ix.ex, d.tree
+        ex, tree = self.ex, d.tree
         reads: dict[str, None] = {}
         writes: dict[str, None] = {}
         for o in d.owners:
@@ -531,7 +698,7 @@ class _Builder:
                     if q and q in ex:
                         reads.update(dict.fromkeys(ex[q].dependencies))
                 reads.update(dict.fromkeys(s.ref_endpoint_ids))
-        pins = tuple(Pin(name=f"in{i}", src=self.sig(r), width=self.ix.ep[r].width if r in self.ix.ep else None)
+        pins = tuple(Pin(name=f"in{i}", src=self.sig(r), width=(ep.width if (ep := self.ix.get_endpoint(r)) is not None else None))
                      for i, r in enumerate(reads))
         kind = tree.kind if tree is not None else "process"
         pid = self._mk(f"L:proc:{d.id}", Op.PROCESS, label=kind, pins=pins, reason=reason, process_tree_id=tree.id if tree else None,
@@ -545,7 +712,7 @@ class _Builder:
 def drivers_of(model: DesignModel, instance_path: str) -> list[str]:
     """The ids of the drivers (assignments / processes) of an instance, in extraction order."""
     ix = _index(model)
-    return [d.id for d in ix.drivers(ix.inst[instance_path].id)]
+    return [d.id for d in ix.drivers(ix.get_instance(instance_path).id)]
 
 
 def build_logic_graph(model: DesignModel, instance_path: str, *, max_ops: int = MAX_OPS,
@@ -556,7 +723,7 @@ def build_logic_graph(model: DesignModel, instance_path: str, *, max_ops: int = 
     (said in ``notes``). What is left is a Boundary: pass its ``pending`` ids as ``only`` to continue, and the ids
     already shown as ``skip`` - node ids are stable, so graphs of successive requests merge by id."""
     ix = _index(model)
-    inst = ix.inst[instance_path]
+    inst = ix.get_instance(instance_path)
     b = _Builder(ix, model, inst)
     ds = ix.drivers(inst.id)
     if only is not None:

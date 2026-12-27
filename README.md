@@ -326,7 +326,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `interfaces [--links]` | logical interfaces (AXI/APB/AHB/CHI/clock/reset/irq/DFT) and how they connect |
 | `edit add-port`, `remove-port`, `add-signal`, `remove-signal`, `rename-signal` | declarations of one module |
 | `edit connect`, `connect-port`, `reconnect`, `disconnect` | instance port bindings; `connect --promote` routes across hierarchy |
-| `edit add-ip`, `remove-ip`, `replace-ip`, `change-ip-version` | IP lifecycle (vendor + register + instantiate / remove / migrate) |
+| `edit add-ip [--leave-open]`, `remove-ip`, `replace-ip`, `change-ip-version` | IP lifecycle (vendor + register + instantiate / remove / migrate); `--leave-open` keeps unconnected inputs open for wiring next |
 | `edit bulk-connect --source S --destination P ... [--reconnect] [--promote]` | bind MANY ports to ONE source in one atomic plan; the copies of a shared generate/array statement are edited ONCE and only if every copy is listed (partial = refused); `--promote` builds shared routes once |
 | `edit bulk-disconnect --port P ...`, `edit bulk-set-parameter --instance I ... --name N --value V` | the same all-copies-or-nothing rule for disconnecting ports / setting one parameter on the copies of a shared generate statement (ONE edit) |
 | `edit extract-hierarchy --instance I ... --module M --name N` | group siblings into a NEW module: supports concatenations (incl. constants), slice bus connections, operator expressions, multi-dim/indexed part-selects, and implicit `.sig`; the new file is registered next to the parent's file in its `.f` (or project.yaml), nets that move inside leave the parent |
@@ -335,6 +335,7 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `edit convert-named --instance I` | rewrite positional, `.name` and `.*` connections as explicit `.port(expr)`; connectivity proven unchanged |
 | `edit extract-filelist --source S ... --filelist filelists/new.f` | restructure a `.f`: move adjacent sources into a NEW nested filelist (`-f` in their place); minimal patch, effective build compared by validation (EXPORT acceptance test 6) |
 | `edit set-parameter` | one instance parameter override, with hierarchy/connectivity delta |
+| `edit create-module`, `clone-instance`, `set-top`, `wrap-top` | structural scaffolding: create a new module (and optionally instantiate it), clone an instance (with `--inherit-parameters` / `--inherit-inputs`), switch `project.top`, or wrap the current top in a new outer module |
 | `recipe save NAME CHANGES... [-d TEXT] [--var K=V] [--auto-apply]`, `recipe list`, `recipe show NAME\|FILE [--text]`, `recipe delete NAME` | save applied change sets as a re-playable [recipe](#recipes-replay-saved-changes-on-a-new-design-delivery) (`recipes/rtl/NAME.yaml`); `list` marks `[auto-apply]` recipes; `show --text` prints the file as it is |
 | `recipe edit NAME --from FILE` | replace recipe NAME by an edited YAML file (checked first: an invalid recipe is refused and nothing is written; a different `name:` renames it) |
 | `recipe migrate` | move design recipes of older versions (`recipes/NAME.yaml`) into `recipes/rtl/` (they are still read where they are; IO recipes stay in `recipes/io/`) |

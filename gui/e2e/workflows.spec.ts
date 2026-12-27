@@ -337,6 +337,8 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await page.getByTestId("tb-equiv").click();
   await expect(page.getByTestId("dlg-equiv").getByTestId("equiv-run")).toBeVisible();
   await page.getByTestId("dlg-equiv-close").click();
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
   page.once("dialog", (d) => d.accept());
   await row.locator("[data-testid^=revert-]").click();
   await expect(page.locator(".sc-row[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });

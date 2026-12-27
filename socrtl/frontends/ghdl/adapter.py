@@ -41,6 +41,7 @@ from socrtl.frontends.base import (
 )
 from socrtl.frontends.base.export import (
     RawAssignment,
+    RawCaseItem,
     RawConnection,
     RawDeclaration,
     RawDeclarator,
@@ -48,6 +49,7 @@ from socrtl.frontends.base.export import (
     RawDefinitionSyntax,
     RawDiagnostic,
     RawEndpoint,
+    RawEvent,
     RawExpr,
     RawFile,
     RawInstance,
@@ -57,8 +59,10 @@ from socrtl.frontends.base.export import (
     RawPort,
     RawPortItem,
     RawProcess,
+    RawProcessTree,
     RawRef,
     RawSignal,
+    RawStmt,
     RawSyntaxItem,
 )
 from socrtl.model.schema.enums import ExprKind, Language
@@ -1814,9 +1818,27 @@ class _Walker:
             return f"({self.text(N.Get_Expression(e), env, omap)})"
         if k == "Type_Conversion":
             return f"{self.ident(N.Get_Type_Mark(e))}({self.text(N.Get_Expression(e), env, omap)})"
+        un_txt = {"Not_Operator": "not ", "Negation_Operator": "-", "Identity_Operator": "+"}
+        if k in un_txt:
+            return f"{un_txt[k]}{self.text(N.Get_Operand(e), env, omap)}"
+        bn_txt = {"And_Operator": "and", "Or_Operator": "or", "Xor_Operator": "xor", "Nand_Operator": "nand",
+                  "Nor_Operator": "nor", "Xnor_Operator": "xnor", "Addition_Operator": "+", "Substraction_Operator": "-",
+                  "Multiplication_Operator": "*", "Equality_Operator": "=", "Inequality_Operator": "/=",
+                  "Less_Than_Operator": "<", "Less_Than_Or_Equal_Operator": "<=",
+                  "Greater_Than_Operator": ">", "Greater_Than_Or_Equal_Operator": ">="}
+        if k in bn_txt:
+            return f"{self.text(N.Get_Left(e), env, omap)} {bn_txt[k]} {self.text(N.Get_Right(e), env, omap)}"
         return k.replace("_", " ").lower()
 
     def conv(self, e: int, env: dict[str, Any], omap: dict[int, str], width: int | None) -> RawExpr:
+        out = self._conv_node(e, env, omap, width)
+        if out.location is None:
+            out.location = self.loc(e, 1)
+        if out.text is None:
+            out.text = self.text(e, env, omap)
+        return out
+
+    def _conv_node(self, e: int, env: dict[str, Any], omap: dict[int, str], width: int | None) -> RawExpr:
         N = self.N
         K = ExprKind
         k = self.kind(e)
@@ -1881,11 +1903,13 @@ class _Walker:
         bn = {"And_Operator": "&", "Or_Operator": "|", "Xor_Operator": "^", "Nand_Operator": "~&", "Nor_Operator": "~|",
               "Xnor_Operator": "~^", "Addition_Operator": "+", "Substraction_Operator": "-",
               "Multiplication_Operator": "*", "Equality_Operator": "==", "Inequality_Operator": "!=",
-              "Less_Than_Operator": "<", "Greater_Than_Operator": ">"}
+              "Less_Than_Operator": "<", "Less_Than_Or_Equal_Operator": "<=",
+              "Greater_Than_Operator": ">", "Greater_Than_Or_Equal_Operator": ">="}
         if k in bn:
             a = self.conv(N.Get_Left(e), env, omap, width)
             b = self.conv(N.Get_Right(e), env, omap, width)
-            cmp_ = k in ("Equality_Operator", "Inequality_Operator", "Less_Than_Operator", "Greater_Than_Operator")
+            cmp_ = k in ("Equality_Operator", "Inequality_Operator", "Less_Than_Operator", "Less_Than_Or_Equal_Operator",
+                         "Greater_Than_Operator", "Greater_Than_Or_Equal_Operator")
             w = 1 if cmp_ else (a.width if a.width is not None else b.width)
             return RawExpr(kind=K.BINARY_OPERATOR, width=w, op=bn[k], operands=[a, b])
         self.note("ghdl-expr", f"expression kind {k} is not modelled: connectivity through it is unknown", e)
@@ -1998,9 +2022,340 @@ class _Walker:
         N = self.N
         idx = raw.n_procedures
         raw.n_procedures += 1
+        ploc = self.loc(s, max(len(self.ident(s)), 1))
         if collect:
-            d.processes.append(RawProcess(kind="always", location=self.loc(s, max(len(self.ident(s)), 1))))
-        self._seq(N.Get_Sequential_Statement_Chain(s), raw, env, omap, idx)
+            d.processes.append(RawProcess(kind="always", location=ploc))
+        start_assigns = len(raw.assignments)
+        try:
+            tree = self._process_tree(s, raw, env, omap, idx, ploc)
+        except Exception as exc:  # noqa: BLE001 - keep flat assignments and fall back to an opaque process node
+            del raw.assignments[start_assigns:]
+            self._seq(N.Get_Sequential_Statement_Chain(s), raw, env, omap, idx)
+            tree = RawProcessTree(
+                process=idx, kind="always",
+                body=RawStmt(kind="opaque", reason=f"VHDL process tree not extracted ({type(exc).__name__}: {exc})",
+                             refs=self._stmt_refs(s, omap), location=ploc),
+                location=ploc)
+        raw.process_trees.append(tree)
+
+    # ------------------------------------------------------- VHDL process_trees
+    def _unwrap_paren(self, e: int) -> int:
+        N = self.N
+        while e != N.Null_Iir and self.kind(e) == "Parenthesis_Expression":
+            e = N.Get_Expression(e)
+        return e
+
+    def _const_bit_node(self, e: int) -> int | None:
+        e = self._unwrap_paren(e)
+        if e == self.N.Null_Iir:
+            return None
+        k = self.kind(e)
+        if k == "Character_Literal":
+            ent = self.N.Get_Named_Entity(e)
+            nm = self.ident(ent).strip("'") if ent != self.N.Null_Iir else ""
+            return 1 if nm == "1" else 0 if nm == "0" else None
+        if k in ("Simple_Name", "Selected_Name"):
+            ent = self.N.Get_Named_Entity(e)
+            if ent != self.N.Null_Iir and self.kind(ent) == "Enumeration_Literal":
+                nm = self.ident(ent).strip("'").lower()
+                return 1 if nm in ("1", "true") else 0 if nm in ("0", "false") else None
+        return None
+
+    def _clock_edge(self, e: int, env: dict[str, Any], omap: dict[int, str]) -> tuple[str, RawExpr] | None:
+        """Match `rising_edge(clk)`, `falling_edge(clk)`, or `clk'event and clk = '1'/'0'`."""
+        from socrtl.frontends.ghdl.sv_decl import field
+
+        N = self.N
+        e = self._unwrap_paren(e)
+        if e == N.Null_Iir:
+            return None
+        k = self.kind(e)
+        if k == "Function_Call":
+            impl = field(self, e, "Implementation")
+            pref = field(self, e, "Prefix")
+            fname = (self.ident(impl) if impl != N.Null_Iir else self.ident(pref) if pref != N.Null_Iir else "").lower()
+            if fname in ("rising_edge", "falling_edge"):
+                assocs = list(self.chain(field(self, e, "Parameter_Association_Chain")))
+                if len(assocs) == 1 and self.kind(assocs[0]) == "Association_Element_By_Expression":
+                    actual = field(self, assocs[0], "Actual")
+                    clk_expr = self.conv(actual, env, omap, 1)
+                    if clk_expr.kind == ExprKind.ENDPOINT_REFERENCE and clk_expr.endpoint:
+                        return ("posedge" if fname == "rising_edge" else "negedge", clk_expr)
+            return None
+        if k == "And_Operator":
+            left, right = self._unwrap_paren(N.Get_Left(e)), self._unwrap_paren(N.Get_Right(e))
+            for ev_side, eq_side in ((left, right), (right, left)):
+                if self.kind(ev_side) != "Event_Attribute" or self.kind(eq_side) != "Equality_Operator":
+                    continue
+                clk_ev = self.conv(N.Get_Prefix(ev_side), env, omap, 1)
+                if clk_ev.kind != ExprKind.ENDPOINT_REFERENCE or not clk_ev.endpoint:
+                    continue
+                el, er = self._unwrap_paren(N.Get_Left(eq_side)), self._unwrap_paren(N.Get_Right(eq_side))
+                for sig_n, lit_n in ((el, er), (er, el)):
+                    bit = self._const_bit_node(lit_n)
+                    if bit is None:
+                        continue
+                    clk_eq = self.conv(sig_n, env, omap, 1)
+                    if clk_eq.kind == ExprKind.ENDPOINT_REFERENCE and clk_eq.endpoint == clk_ev.endpoint:
+                        return ("posedge" if bit == 1 else "negedge", clk_ev)
+        return None
+
+    def _reset_signal(self, e: int, env: dict[str, Any], omap: dict[int, str]) -> tuple[str, RawExpr] | None:
+        """Match `rst = '1'`, `rst_n = '0'`, `rst /= '0'`, `rst`, or `not rst_n` -> (posedge|negedge, rst_expr)."""
+        N = self.N
+        e = self._unwrap_paren(e)
+        if e == N.Null_Iir:
+            return None
+        k = self.kind(e)
+        if k in ("Equality_Operator", "Inequality_Operator"):
+            is_eq = k == "Equality_Operator"
+            el, er = self._unwrap_paren(N.Get_Left(e)), self._unwrap_paren(N.Get_Right(e))
+            for sig_n, lit_n in ((el, er), (er, el)):
+                bit = self._const_bit_node(lit_n)
+                if bit is None:
+                    continue
+                rst = self.conv(sig_n, env, omap, 1)
+                if rst.kind == ExprKind.ENDPOINT_REFERENCE and rst.endpoint:
+                    active_high = (bit == 1) if is_eq else (bit == 0)
+                    return ("posedge" if active_high else "negedge", rst)
+            return None
+        if k == "Not_Operator":
+            rst = self.conv(N.Get_Operand(e), env, omap, 1)
+            if rst.kind == ExprKind.ENDPOINT_REFERENCE and rst.endpoint:
+                return ("negedge", rst)
+            return None
+        if k in ("Simple_Name", "Selected_Name"):
+            rst = self.conv(e, env, omap, 1)
+            if rst.kind == ExprKind.ENDPOINT_REFERENCE and rst.endpoint:
+                return ("posedge", rst)
+        return None
+
+    def _has_clock_edge(self, chain: int, env: dict[str, Any], omap: dict[int, str]) -> bool:
+        N = self.N
+        for st in self.chain(chain):
+            k = self.kind(st)
+            if k == "If_Statement":
+                c = st
+                while c != N.Null_Iir:
+                    cond = N.Get_Condition(c)
+                    if cond != N.Null_Iir and self._clock_edge(cond, env, omap) is not None:
+                        return True
+                    if self._has_clock_edge(N.Get_Sequential_Statement_Chain(c), env, omap):
+                        return True
+                    c = N.Get_Else_Clause(c)
+            elif k == "Case_Statement":
+                alt = N.Get_Case_Statement_Alternative_Chain(st)
+                while alt != N.Null_Iir:
+                    if self._has_clock_edge(N.Get_Associated_Chain(alt), env, omap):
+                        return True
+                    alt = N.Get_Chain(alt)
+            elif k in ("For_Loop_Statement", "While_Loop_Statement"):
+                if self._has_clock_edge(N.Get_Sequential_Statement_Chain(st), env, omap):
+                    return True
+        return False
+
+    def _stmt_refs(self, node: int, omap: dict[int, str]) -> list[str]:
+        """Every signal/port endpoint referenced under a VHDL statement node."""
+        from pyGHDL.libghdl import utils as U
+        from pyGHDL.libghdl.vhdl import nodes_meta as M
+
+        N = self.N
+        out: dict[str, None] = {}
+        seen: set[int] = set()
+        stack = [node]
+        while stack:
+            x = stack.pop()
+            if x == N.Null_Iir or x in seen:
+                continue
+            seen.add(x)
+            k = self.kind(x)
+            if k in ("Simple_Name", "Selected_Name"):
+                ent = N.Get_Named_Entity(x)
+                if ent in omap:
+                    out[omap[ent]] = None
+            for f in U.fields_iter(x):
+                typ = M.get_field_type(f)
+                attr = M.get_field_attribute(f)
+                if typ == M.types.Iir:
+                    if attr == M.Attr.ANone or (attr == M.Attr.Maybe_Ref and not N.Get_Is_Ref(x)):
+                        stack.append(M.Get_Iir(x, f))
+                    elif attr == M.Attr.Chain:
+                        c = M.Get_Iir(x, f)
+                        while c != N.Null_Iir:
+                            stack.append(c)
+                            c = N.Get_Chain(c)
+                elif typ in (M.types.Iir_List, M.types.Iir_Flist):
+                    lst = U.list_iter(M.Get_Iir_List(x, f)) if typ == M.types.Iir_List else U.flist_iter(M.Get_Iir_Flist(x, f))
+                    for c in lst:
+                        if attr == M.Attr.ANone or (c != N.Null_Iir and self.kind(c) in ("Simple_Name", "Selected_Name")):
+                            stack.append(c)
+        return list(out)
+
+    def _process_tree(self, s: int, raw: RawInstance, env: dict[str, Any], omap: dict[int, str],
+                      idx: int, ploc: RawLocation | None) -> RawProcessTree:
+        N = self.N
+        proc_kind = self.kind(s)
+        chain = N.Get_Sequential_Statement_Chain(s)
+        stmts = [st for st in self.chain(chain)
+                 if self.kind(st) not in ("Null_Statement", "Assertion_Statement", "Report_Statement")]
+        if proc_kind == "Sensitized_Process_Statement" and len(stmts) == 1 and self.kind(stmts[0]) == "If_Statement":
+            top_if = stmts[0]
+            els = N.Get_Else_Clause(top_if)
+            # Pattern 1: clocked without async reset (`if rising_edge(clk) then ... end if;`)
+            if els == N.Null_Iir:
+                clk_hit = self._clock_edge(N.Get_Condition(top_if), env, omap)
+                if clk_hit is not None:
+                    clk_edge, clk_expr = clk_hit
+                    body = self._build_stmt_chain(N.Get_Sequential_Statement_Chain(top_if), raw, env, omap, idx)
+                    return RawProcessTree(
+                        process=idx, kind="always_ff",
+                        events=[RawEvent(edge=clk_edge, expr=clk_expr)],  # type: ignore[arg-type]
+                        implicit_events=False, body=body, location=ploc)
+            # Pattern 2: clocked with async reset (`if rst = '1' then ... elsif rising_edge(clk) then ... end if;`)
+            elif N.Get_Condition(els) != N.Null_Iir and N.Get_Else_Clause(els) == N.Null_Iir:
+                clk_hit = self._clock_edge(N.Get_Condition(els), env, omap)
+                if clk_hit is not None:
+                    clk_edge, clk_expr = clk_hit
+                    rst_hit = self._reset_signal(N.Get_Condition(top_if), env, omap)
+                    if rst_hit is not None:
+                        rst_edge, rst_expr = rst_hit
+                        rst_cond = self.conv(N.Get_Condition(top_if), env, omap, 1)
+                        then_body = self._build_stmt_chain(N.Get_Sequential_Statement_Chain(top_if), raw, env, omap, idx)
+                        else_body = self._build_stmt_chain(N.Get_Sequential_Statement_Chain(els), raw, env, omap, idx)
+                        body = RawStmt(kind="if", cond=rst_cond, then_=then_body, else_=else_body,
+                                       location=self.loc(top_if, 2))
+                        return RawProcessTree(
+                            process=idx, kind="always_ff",
+                            events=[RawEvent(edge=clk_edge, expr=clk_expr),  # type: ignore[arg-type]
+                                    RawEvent(edge=rst_edge, expr=rst_expr)],  # type: ignore[arg-type]
+                            implicit_events=False, body=body, location=ploc)
+                    self._seq(chain, raw, env, omap, idx)
+                    return RawProcessTree(
+                        process=idx, kind="always",
+                        events=[RawEvent(edge=clk_edge, expr=clk_expr)],  # type: ignore[arg-type]
+                        implicit_events=False,
+                        body=RawStmt(kind="opaque",
+                                     reason="asynchronous reset condition is not a plain single-signal check",
+                                     refs=self._stmt_refs(s, omap), location=ploc),
+                        location=ploc)
+        if proc_kind == "Process_Statement":
+            body = self._build_stmt_chain(chain, raw, env, omap, idx)
+            return RawProcessTree(process=idx, kind="always", events=[], implicit_events=False, body=body, location=ploc)
+        if self._has_clock_edge(chain, env, omap):
+            self._seq(chain, raw, env, omap, idx)
+            return RawProcessTree(
+                process=idx, kind="always", events=[], implicit_events=False,
+                body=RawStmt(kind="opaque", reason="clocked VHDL process structure is not modelled",
+                             refs=self._stmt_refs(s, omap), location=ploc),
+                location=ploc)
+        body = self._build_stmt_chain(chain, raw, env, omap, idx)
+        return RawProcessTree(process=idx, kind="always_comb", events=[], implicit_events=True, body=body, location=ploc)
+
+    def _build_if_stmt(self, st: int, raw: RawInstance, env: dict[str, Any], omap: dict[int, str], idx: int) -> RawStmt:
+        N = self.N
+        cond = self.conv(N.Get_Condition(st), env, omap, 1)
+        then_ = self._build_stmt_chain(N.Get_Sequential_Statement_Chain(st), raw, env, omap, idx)
+        els = N.Get_Else_Clause(st)
+        if els == N.Null_Iir:
+            else_ = None
+        elif N.Get_Condition(els) != N.Null_Iir:
+            else_ = self._build_if_stmt(els, raw, env, omap, idx)
+        else:
+            else_ = self._build_stmt_chain(N.Get_Sequential_Statement_Chain(els), raw, env, omap, idx)
+        return RawStmt(kind="if", cond=cond, then_=then_, else_=else_, location=self.loc(st, 2))
+
+    def _build_case_stmt(self, st: int, k: str, raw: RawInstance, env: dict[str, Any], omap: dict[int, str], idx: int) -> RawStmt:
+        N = self.N
+        sel_expr = self.conv(N.Get_Expression(st), env, omap, None)
+        groups: list[tuple[list[int], int]] = []
+        alt = N.Get_Case_Statement_Alternative_Chain(st)
+        while alt != N.Null_Iir:
+            if N.Get_Same_Alternative_Flag(alt) and groups:
+                groups[-1][0].append(alt)
+            else:
+                groups.append(([alt], N.Get_Associated_Chain(alt)))
+            alt = N.Get_Chain(alt)
+        items: list[RawCaseItem] = []
+        default_: RawStmt | None = None
+        unsupported_reason: str | None = None
+        for choices, assoc_chain in groups:
+            ckinds = [self.kind(ch) for ch in choices]
+            if any(ck == "Choice_By_Others" for ck in ckinds):
+                default_ = self._build_stmt_chain(assoc_chain, raw, env, omap, idx)
+            elif all(ck == "Choice_By_Expression" for ck in ckinds):
+                labels = [self.conv(N.Get_Choice_Expression(ch), env, omap, sel_expr.width) for ch in choices]
+                body = self._build_stmt_chain(assoc_chain, raw, env, omap, idx)
+                items.append(RawCaseItem(labels=labels, body=body))
+            else:
+                self._seq(assoc_chain, raw, env, omap, idx)
+                unsupported_reason = "VHDL case choice range is not modelled"
+        if unsupported_reason is not None:
+            return RawStmt(kind="opaque", reason=unsupported_reason, refs=self._stmt_refs(st, omap), location=self.loc(st, 4))
+        return RawStmt(kind="case", cond=sel_expr, case_kind="casez" if k == "Matching_Case_Statement" else "case",
+                       items=items, default_=default_, location=self.loc(st, 4))
+
+    def _build_stmt_chain(self, chain: int, raw: RawInstance, env: dict[str, Any], omap: dict[int, str], idx: int) -> RawStmt:
+        N = self.N
+        children: list[RawStmt] = []
+        for st in self.chain(chain):
+            k = self.kind(st)
+            if k in ("Null_Statement", "Assertion_Statement", "Report_Statement"):
+                continue
+            if k == "Simple_Signal_Assignment_Statement":
+                target = self._target(N.Get_Target(st), env, omap)
+                wf = N.Get_Waveform_Chain(st)
+                if wf != N.Null_Iir and self.kind(wf) == "Waveform_Element":
+                    aidx = len(raw.assignments)
+                    raw.assignments.append(RawAssignment(
+                        kind="nonblocking", target=target, source=self.conv(N.Get_We_Value(wf), env, omap, target.width),
+                        process=idx, location=self.loc(st, 1)))
+                    children.append(RawStmt(kind="assign", assignment=aidx, location=self.loc(st, 1)))
+            elif k == "Conditional_Signal_Assignment_Statement":
+                target = self._target(N.Get_Target(st), env, omap)
+                alts: list[tuple[int | None, int]] = []
+                cw = N.Get_Conditional_Waveform_Chain(st)
+                while cw != N.Null_Iir:
+                    wf = N.Get_Waveform_Chain(cw)
+                    if wf != N.Null_Iir and self.kind(wf) == "Waveform_Element":
+                        aidx = len(raw.assignments)
+                        raw.assignments.append(RawAssignment(
+                            kind="nonblocking", target=target,
+                            source=self.conv(N.Get_We_Value(wf), env, omap, target.width), process=idx,
+                            location=self.loc(st, 1)))
+                        cond = N.Get_Condition(cw)
+                        alts.append((cond if cond != N.Null_Iir else None, aidx))
+                    cw = N.Get_Chain(cw)
+                node: RawStmt | None = None
+                for cond_iir, aidx in reversed(alts):
+                    assign_stmt = RawStmt(kind="assign", assignment=aidx, location=self.loc(st, 1))
+                    if cond_iir is None:
+                        node = assign_stmt
+                    else:
+                        node = RawStmt(kind="if", cond=self.conv(cond_iir, env, omap, 1),
+                                       then_=assign_stmt, else_=node, location=self.loc(st, 1))
+                if node is not None:
+                    children.append(node)
+            elif k == "If_Statement":
+                children.append(self._build_if_stmt(st, raw, env, omap, idx))
+            elif k in ("Case_Statement", "Matching_Case_Statement"):
+                children.append(self._build_case_stmt(st, k, raw, env, omap, idx))
+            elif k in ("For_Loop_Statement", "While_Loop_Statement"):
+                self._seq(N.Get_Sequential_Statement_Chain(st), raw, env, omap, idx)
+                children.append(RawStmt(kind="opaque", reason=f"VHDL {k.replace('_', ' ').lower()} is not modelled",
+                                        refs=self._stmt_refs(st, omap), location=self.loc(st, 1)))
+            elif k == "Variable_Assignment_Statement":
+                children.append(RawStmt(kind="opaque", reason="VHDL variable assignment is not modelled",
+                                        refs=self._stmt_refs(st, omap), location=self.loc(st, 1)))
+            elif k == "Selected_Waveform_Assignment_Statement":
+                self.note("ghdl-unsupported", "selected signal assignment in a process: its sources are not modelled", st)
+                children.append(RawStmt(kind="opaque", reason="VHDL selected signal assignment in a process is not modelled",
+                                        refs=self._stmt_refs(st, omap), location=self.loc(st, 1)))
+            else:
+                children.append(RawStmt(kind="opaque", reason=f"VHDL {k.replace('_', ' ').lower()} is not modelled",
+                                        refs=self._stmt_refs(st, omap), location=self.loc(st, 1)))
+        if len(children) == 1:
+            return children[0]
+        return RawStmt(kind="seq", children=children)
 
     def _seq(self, chain: int, raw: RawInstance, env: dict[str, Any], omap: dict[int, str], idx: int) -> None:
         N = self.N

@@ -14,7 +14,7 @@ from collections import OrderedDict
 
 from socrtl.model.schema import DesignModel
 
-from .builder import MAX_OPS, build_logic_graph, prune_index
+from .builder import MAX_OPS, _find_by_id, _is_id_sorted, build_logic_graph, prune_index
 from .ir import LogicGraph
 
 _MAX_ENTRIES = 64
@@ -89,16 +89,22 @@ def region_table(model: DesignModel, graph: LogicGraph) -> dict[str, dict]:
             alive.append((ref, sid, tbl))
         _REGIONS[:] = alive
     if ix is None:
-        ix = {"files": {f.id: f for f in model.files}, "regions": {r.id: r for r in model.regions}}
+        ix = {"files": {f.id: f for f in model.files}, "regions": {}, "sorted": _is_id_sorted(model.regions)}
         with _LOCK:
             _REGIONS.insert(0, (weakref.ref(model), model.snapshot_id, ix))
             del _REGIONS[4:]
     out: dict[str, dict] = {}
+    reg_cache = ix["regions"]
+    reg_sorted = ix["sorted"]
     for n in graph.nodes:
         rid = n.region_id
         if not rid or rid in out:
             continue
-        r = ix["regions"].get(rid)
+        if rid in reg_cache:
+            r = reg_cache[rid]
+        else:
+            r = _find_by_id(model.regions, rid, reg_sorted)
+            reg_cache[rid] = r
         f = ix["files"].get(r.file_id) if r else None
         if r is not None and f is not None:
             out[rid] = {"file": f.rel_path, "start_line": r.start_line, "start_col": r.start_col, "end_line": r.end_line,

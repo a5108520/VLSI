@@ -68,8 +68,10 @@ test("save an applied change as a recipe, go back to the original design, replay
   // a step into the Change set, and a Change set saved as a recipe
   await page.getByTestId("rc-load-1").click();
   await expect(page.getByTestId("cs-list")).toContainText(`connect ${GPU}`);
-  page.once("dialog", (d) => d.accept("from_cs"));
   await page.getByTestId("cs-save-recipe").click();
+  await expect(page.getByTestId("rc-queue-modal")).toBeVisible();
+  await page.getByTestId("rc-queue-name").fill("from_cs");
+  await page.getByTestId("rc-queue-save").click();
   await expect(page.getByTestId("cs-recipe-saved")).toContainText("from_cs");
   const list = await (await request.get("/api/recipes")).json();
   expect(list.recipes.map((r: any) => r.name).sort()).toEqual(["from_cs", "hook_scan"]);

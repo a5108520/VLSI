@@ -193,7 +193,14 @@ def test_logic_graph_and_process_trees_across_mixed_languages(design, tmp_path):
         assert any(n["op"] == "DFF" for n in nodes), (inst_path, [n["op"] for n in nodes])
     r_vhdl = c.get("/api/logic", params={"instance": "msoc_top.u_fifo"})
     assert r_vhdl.status_code == 200, r_vhdl.text
-    assert isinstance(r_vhdl.json()["graph"], dict)
+    fifo_nodes = r_vhdl.json()["graph"]["nodes"]
+    assert any(n["op"] == "DFF" for n in fifo_nodes), [n["op"] for n in fifo_nodes]
+    assert not any(n["op"] in ("PROCESS", "UNKNOWN") for n in fifo_nodes), fifo_nodes
+    r_mux = c.get("/api/logic", params={"instance": "msoc_top.u_mux"})
+    assert r_mux.status_code == 200, r_mux.text
+    mux_nodes = r_mux.json()["graph"]["nodes"]
+    assert any(n["op"] == "MUX" for n in mux_nodes), [n["op"] for n in mux_nodes]
+    assert not any(n["op"] in ("PROCESS", "UNKNOWN") for n in mux_nodes), mux_nodes
 
     sub = tmp_path / "vhdl_led"
     sub.mkdir()

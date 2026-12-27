@@ -150,7 +150,8 @@ def cache_get(cache_dir: Path, key: str) -> dict[str, Any] | None:
     if not f.is_file():
         return None
     try:
-        entry = json.loads(gzip.decompress(f.read_bytes()))
+        with gzip.open(f, "rt", encoding="utf-8") as gz:
+            entry = json.load(gz)
     except (OSError, ValueError, EOFError):
         return None
 
@@ -176,6 +177,38 @@ def cache_get(cache_dir: Path, key: str) -> dict[str, Any] | None:
     return entry["export"]
 
 
+def _stream_export_json(gz: Any, export: Any) -> None:
+    """Stream a ``FrontendExport`` (Pydantic model) as JSON without materialising the whole dump in RAM."""
+    fields = getattr(type(export), "model_fields", None)
+    if not fields:
+        json.dump(export.model_dump(mode="json") if hasattr(export, "model_dump") else export, gz)
+        return
+    gz.write("{")
+    first_field = True
+    for name in fields:
+        if not first_field:
+            gz.write(",")
+        first_field = False
+        gz.write(json.dumps(name))
+        gz.write(":")
+        val = getattr(export, name)
+        if isinstance(val, (list, tuple)):
+            gz.write("[")
+            for i, item in enumerate(val):
+                if i:
+                    gz.write(",")
+                if hasattr(item, "model_dump_json"):
+                    gz.write(item.model_dump_json())
+                else:
+                    json.dump(item, gz)
+            gz.write("]")
+        elif hasattr(val, "model_dump_json"):
+            gz.write(val.model_dump_json())
+        else:
+            json.dump(val, gz)
+    gz.write("}")
+
+
 def cache_put(cache_dir: Path, key: str, export: Any, extra_dirs: tuple[str, ...], started_ns: int) -> None:
     """Remember a SUCCESSFUL run (``export`` = FrontendExport). Best effort: a cache that cannot be written is skipped."""
     import gzip
@@ -186,14 +219,23 @@ def cache_put(cache_dir: Path, key: str, export: Any, extra_dirs: tuple[str, ...
         dirs = sorted({Path(p).parent.as_posix() for p in paths} | {Path(d).as_posix() for d in extra_dirs})
         dir_entries = list(ex.map(_dir_entry, dirs))
     files = [[f.path, f.sha256, list(st) if st and st[1] < started_ns else None] for f, st in zip(export.files, stats)]
+    tmp = cache_dir / f"{key}.tmp"
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        tmp = cache_dir / f"{key}.tmp"
-        tmp.write_bytes(gzip.compress(json.dumps({"files": files, "dirs": dir_entries,
-                                                  "export": export.model_dump(mode="json")}).encode(), 3))
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as gz:
+            gz.write('{"files":')
+            json.dump(files, gz)
+            gz.write(',"dirs":')
+            json.dump(dir_entries, gz)
+            gz.write(',"export":')
+            _stream_export_json(gz, export)
+            gz.write("}")
         tmp.replace(cache_dir / f"{key}.json.gz")
         entries = sorted(cache_dir.glob("*.json.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
         for old in entries[CACHE_KEEP:]:
             old.unlink(missing_ok=True)
     except OSError:
-        pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass

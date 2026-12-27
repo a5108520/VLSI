@@ -138,8 +138,8 @@ async function get<T>(path: string, params: Record<string, string | number | boo
   return r.json() as Promise<T>;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const r = await fetch(`api/${path}${path === "waivers" && viewSnapshot ? "?snapshot=" + viewSnapshot : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(`api/${path}${path === "waivers" && viewSnapshot ? "?snapshot=" + viewSnapshot : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
   if (!r.ok) {
     let detail = r.statusText;
     try { detail = (await r.json()).detail ?? detail; } catch { /* not json */ }
@@ -337,9 +337,9 @@ export const api = {
     if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new ApiError(r.status, m); }
     return r.json();
   },
-  remoteCheck: (url: string) => post<{ url: string; version: string; project?: string; top?: string; local_version?: string }>("remote/check", { url }),
+  remoteCheck: (url: string, signal?: AbortSignal) => post<{ url: string; version: string; project?: string; top?: string; local_version?: string }>("remote/check", { url }, signal),
   tunnels: () => get<any[]>("remote/tunnels"),
-  remoteConnect: (b: { host: string; user: string; project: string; socbuilder: string; folder: string }) => post<any>("remote/connect", b),
+  remoteConnect: (b: { host: string; user: string; project: string; socbuilder: string; folder: string }, signal?: AbortSignal) => post<any>("remote/connect", b, signal),
   openTunnel: (b: { user: string; host: string; remote_port: number; local_port: number | null; command: string | null }) => post<any>("remote/tunnels", b),
   closeTunnel: async (tid: string) => {
     const r = await fetch(`api/remote/tunnels/${encodeURIComponent(tid)}`, { method: "DELETE" });

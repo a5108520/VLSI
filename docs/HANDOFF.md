@@ -90,6 +90,22 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
   - **Documentation updates (`README.md`, `docs/SOC_BUILDER.md`, `socrtl/guides/*.md`)**: documented Waves 1–3 and Priority 3 features, fixed stale claims, preserved `tar -xvf` wording.
   - **Priority 3 verified**: `py_compile` passed; `pytest` across `test_cli_parity.py` (6), `test_cli.py`, `test_cli_query.py`, `test_desktop_app.py`, `test_readme.py` (122) -> **168 passed, 0 failed**; plus `test_linux_gui.py` -> **13 passed, 0 failed** (total **181 passed, 0 failed**).
 
+- **Wave 4 (committed on `HDL_BOX`)**:
+  - **VHDL `process_trees` + lazy Logic Detail indexing + SV `casez`/`casex` + streaming `.fecache` + CLI `edit` parity (`logic-vhdl-scale`)**:
+    - Lazy per-instance `bisect` prefix-slicing (`_InstScope`) in `socrtl/services/logic_service/builder.py` and lazy `region_table` in `service.py` (no upfront full-chip scan).
+    - VHDL `process_trees` export in `socrtl/frontends/ghdl/adapter.py`: synthesizable clocked `process(...)` (rising/falling edge, async/sync reset, enable) and combinational `if`/`elsif`/`case` (including multi-choice `when`) emit real operators, with opaque `Op.PROCESS` fallback for unsupported constructs.
+    - SV `casez` / `casex` / non-range `case ... inside` decomposed into `Op.MUX` + `Op.WEQ` (`==?`) chains in `logic_service/builder.py`.
+    - Element-wise streaming gzip I/O in `socrtl/services/compilation_service/inputs.py` (`cache_put` / `cache_get`).
+    - CLI `edit` parity in `socrtl/apps/cli/edit.py` + `README.md`: `create-module`, `clone-instance`, `set-top`, `wrap-top`, and `add-ip --leave-open`.
+    - Verified: `py_compile` passed; `pytest` across `test_logic_vhdl_scale.py` (6 new), `test_process_trees.py`, `test_logic_builder.py`, `test_logic_api.py`, `test_mixed_soc.py`, `test_readme.py` -> **170 passed, 0 failed**.
+  - **GUI polish, Logic Detail LRU layout cache, `RemoteDialog` Cancel/VHDL warning, `TEST_CHECKLIST.md`, and remaining E2E verification (`e2e-and-polish`)**:
+    - Added bounded 24-entry LRU geometry cache (`layoutLogic`, `logicLayoutKey`, `clearLogicLayoutCache`, `logicLayoutCacheStats`) in `gui/src/logicLayout.ts` keyed by graph structure signature + layout options, returning defensive copies on hit without re-running ELK; added `gui/src/logicLayout.test.ts` (3 tests).
+    - Wired `AbortSignal` support in `gui/src/api.ts` (`post`, `remoteConnect`, `remoteCheck`) and `AbortController` cancellation in `gui/src/components/RemoteDialog.tsx` (`rm-cancel` aborts in-flight SSH connect / URL check, closes active tunnel, resets busy state cleanly; `vhdl === "unavailable"` warning banner `rm-vhdl-warn` verified in browser).
+    - Added user test checklist at `docs/TEST_CHECKLIST.md` formatted for both IDE Markdown Preview (`- ☐`, `> **Important:**`) and GitHub.
+    - Rebuilt GUI bundle (`index-CqoNDc5S.js` / `index-BRT7b54w.css`, mirrored to `socrtl/apps/api/static`): `tsc --noEmit` (0 errors), `vitest` (7 files, **46/46 passed**).
+    - Updated 3 E2E specs for intentional Wave 1–3 UI changes (`export.spec.ts` multi-target checkboxes, `recipes.spec.ts` inline `rc-queue-modal` form, `workflows.spec.ts` hover `.sc-row` to reveal `.sc-act` Revert button) and added Cancel + VHDL warning test to `remote.spec.ts`.
+    - Verified Playwright across all **15 remaining specs (37/37 passed, 0 failed)**: `app` (3/3), `connect` (1/1), `editor` (4/4), `export` (1/1), `fanout` (1/1), `interfaces` (1/1), `iostudio` (3/3), `ip` (2/2), `logic` (2/2), `problems_compile` (1/1), `recipes` (2/2), `remote` (2/2), `snapshots` (1/1), `workflows` (11/11), `workspace` (2/2).
+
 ### Test status
 - Last full unit run (before the 2026-12-23 and 2026-12-26 fixes): 1163 passed, 5 failed, 2 skipped.
   - 2 in `test_schemas` and 1 in `test_readme` were fixed and re-run (116 passed).
@@ -100,28 +116,23 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## Outstanding
 
 ### A. Release and verification (do first)
-1. Decide whether `2026.12.27` has already shipped. If yes, bump with `--set`, move the CHANGELOG entries and rebuild. Rebuild Windows Setup regardless so the clean `build/` fix removes the stale extra GUI assets (and includes the 2026-12-26 GUI changes if committed).
-2. Install and launch the rebuilt Windows Setup and the Linux tar (smoke test).
-3. Re-run the full unit suite in the background, without `-x` (~44 min).
-4. Run the remaining Playwright specs in `gui/e2e` not yet re-run (`app`, `connect`, `editor`, `engineer`, `export`, `fanout`, `interfaces`, `iostudio`, `ip`, `problems_compile`, `recipes`, `remote`, `restructure`, `snapshots`, `trace_expand`, `workflows`, `workspace`).
-5. Test the 500 and 1000 node guards in a browser. Test the Functional and Trace views on the user's own RTL shape (`done_o`, `hdr_nonzero`); the browser tests so far used `soc_v1`.
-6. Compare visually with the user's mockup. Only one screenshot has been seen.
+1. Install and launch the Windows Setup and Linux tar on target machines (smoke test, and rebuild installers when cutting the post-Wave-4 release). See `docs/TEST_CHECKLIST.md`.
+2. Re-run the full unit suite in the background, without `-x` (~44 min).
+3. Remaining Playwright spec not yet re-run: `engineer.spec.ts` (all 25 other specs in `gui/e2e/` passed in Waves 2 & 4).
+4. Test the 500 and 1000 node guards in a browser. Test the Functional and Trace views on the user's own RTL shape (`done_o`, `hdr_nonzero`); the browser tests so far used `soc_v1`.
+5. Compare visually with the user's mockup. Only one screenshot has been seen.
 
-### B. Logic Detail: not built
-- VHDL: the GHDL adapter exports no process structure, so VHDL shows only opaque nodes. Generics, arrays of vectors and mixed-language bindings are not handled.
-- Still dashed or opaque: blocking and compound assignments in clocked blocks, latches, `casez`/`casex`/`inside`, loops and calls, struct/array selects, part-signal register targets.
-- Layout speed needs incremental layout (lay out only new nodes, keep positions) and layout caching. Measured on a synthetic dense graph: about 0.5 s at 200 operators, 3 to 4 s at 500, 27 to 48 s at 1000. No ELK option fixed the scaling.
+### B. Logic Detail: remaining gaps
+- VHDL: `process_trees` now covers synthesizable clocked/combinational `process(...)` blocks, but generics, arrays of vectors, and mixed-language bindings are not fully handled yet.
+- Still dashed or opaque: blocking and compound assignments (`+=`) in clocked blocks, latches, range `case ... inside`, loops and calls, struct/array selects, part-signal register targets.
+- Layout speed: bounded LRU layout caching is in place, but incremental layout (lay out only newly expanded nodes, keep existing positions) is still needed for large expansions. Measured on a synthetic dense graph: about 0.5 s at 200 operators, 3 to 4 s at 500, 27 to 48 s at 1000.
 - Also missing: the 3-dependency-level limit, server-side cancel and progress, viewport culling below 400 nodes.
 - One unified trace at all three levels (including Abstract), expanding a single operator inside Detailed, RTL-to-schematic cross-probing.
 - Functional categories are coarse (no separate address-decode, priority or control logic).
-- Missing tests: parameterized modules, VHDL generics, arrays of vectors, mixed SV/VHDL hierarchy, combinational loops, multiple drivers, large logic cones.
-- Docs: no Help guide or README section for Logic Detail, and no final implementation report (supported constructs, limits, measured performance).
+- Missing tests: parameterized modules, VHDL generics, arrays of vectors, combinational loops, multiple drivers, large logic cones.
 - Performance numbers exist only for the generated 1619-instance design. Not measured: browser render time, pan/zoom FPS, designs of 100k+ instances.
 
-### C. Filelist
-- The *Files in a folder* export still writes relative paths without asking.
-
-### D. Carried over from the 2026-12-21 handoff (status not re-checked since)
+### C. Carried over from the 2026-12-21 handoff (status not re-checked since)
 1. Never seen rendered: toolbar layout (fine at 1600 px, wraps at 1200 px), Change set colours, Redo, Review RTL diff dialog, the RTL boxes, and the new Waivers panel in Problems.
 2. Toolbar groups from the mockup still missing: Pan tool, Place menu, Structure menu (the old Clone / Wrap / New module / Add IP / Build buttons remain), Bus tool. Select and Wire are gone by decision.
 3. Redo re-applies the same change set via `api.apply` after Undo and is only kept in memory (lost on reload). Untested.
@@ -129,6 +140,6 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 5. Add to Change set is only offered where plans go through `usePlan`.
 
 ## Suggested order for the next session
-1. Install and smoke-test the `2026.12.29` Windows Setup (`SoCBuilder-Setup-2026.12.29.exe`) and Linux tar (`SoCBuilder-2026.12.29-linux-x86_64.tar`) on target machines (A2).
-2. Run the full unit suite and remaining Playwright specs in the background (A3, A4; `workflows.spec.ts` strict-mode selector is now fixed).
-3. Then VHDL process structure and incremental layout (B).
+1. Install and smoke-test on target machines using `docs/TEST_CHECKLIST.md` (and cut a new installer build if shipping Wave 4 immediately).
+2. Run the full unit suite and `engineer.spec.ts` in the background (A2, A3).
+3. Incremental Logic Detail layout and remaining VHDL generics/arrays & SV construct coverage (B).

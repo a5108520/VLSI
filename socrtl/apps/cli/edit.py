@@ -47,6 +47,13 @@ from socrtl.services.transformation_service import (
     TransformationEngine,
     TransformationPlan,
 )
+from socrtl.services.transformation_service.models import (
+    CloneInstance,
+    CreateModule,
+    ModulePort,
+    SetTop,
+    WrapTop,
+)
 from socrtl.services.validation_service import (
     ChangeSetError,
     apply_change_set,
@@ -487,14 +494,92 @@ def add_ip(ip: Annotated[str, typer.Option(help="IP name from the catalog.")],
            param: Annotated[list[str] | None, typer.Option("--param", help="PARAM=VALUE (repeatable).")] = None,
            connect: Annotated[list[str] | None, typer.Option("--connect", help="PORT=EXPR: a signal/bit-select of the parent or a constant (repeatable).")] = None,
            destination: Annotated[str | None, typer.Option(help="Vendor directory (default ip/<name>/<version>).")] = None,
+           leave_open: Annotated[bool, typer.Option("--leave-open", help="Leave unconnected inputs without manifest ties open instead of refusing.")] = False,
            catalog: Annotated[list[Path] | None, typer.Option("--catalog", "-c", help="IP catalog directory (repeatable; default: ip.catalogs of project.yaml).")] = None,
            db: DbOpt = None, snapshot: SnapOpt = None, project: ProjectOpt = None,
            out: OutOpt = Path("changes"), dry_run: DryOpt = False, json_out: JsonOpt = False) -> None:
     """Instantiate a catalog IP: vendors its files, registers it in project.yaml, inserts the instance."""
     params: dict[str, int | str] = {k: (int(v) if re.fullmatch(r"-?\d+", v) else v) for k, v in _kv(param, "param").items()}
     run_operations([_op(AddIP, ip=ip, version=ip_version, parent=parent, instance_name=name, parameters=params,
-                        connections=_kv(connect, "connect"), destination=destination)],
+                        connections=_kv(connect, "connect"), destination=destination, leave_open=leave_open)],
                    db, snapshot, project, out, dry_run, json_out, catalog)
+
+
+def _parse_ports(items: list[str] | None) -> list[ModulePort]:
+    out: list[ModulePort] = []
+    for raw in items or []:
+        parts = [p.strip() for p in raw.split(":")]
+        if len(parts) not in (2, 3) or not parts[0] or parts[1] not in ("input", "output", "inout"):
+            raise _fail(f"--port expects NAME:DIR[:WIDTH] (DIR in input|output|inout), got '{raw}'")
+        width = 1
+        if len(parts) == 3:
+            if not re.fullmatch(r"\d+", parts[2]) or int(parts[2]) < 1:
+                raise _fail(f"--port width must be a positive integer, got '{parts[2]}'")
+            width = int(parts[2])
+        out.append(_op(ModulePort, name=parts[0], direction=parts[1], width=width))
+    return out
+
+
+@edit_app.command("create-module")
+def create_module(module: Annotated[str, typer.Option(help="Name of the new module.")],
+                  file: Annotated[str | None, typer.Option(help="New file relative to project root (default rtl/<module>.sv).")] = None,
+                  port: Annotated[list[str] | None, typer.Option("--port", help="Port spec NAME:DIR[:WIDTH], e.g. clk:input or data:output:8 (repeatable).")] = None,
+                  body: Annotated[str, typer.Option(help="Inline SystemVerilog body text placed inside the module.")] = "",
+                  body_file: Annotated[Path | None, typer.Option("--body-file", help="File whose contents are used as the module body.")] = None,
+                  add_to_project: Annotated[bool, typer.Option("--add-to-project/--no-add-to-project", help="Register the new file in project.yaml.")] = True,
+                  parent: Annotated[str | None, typer.Option(help="Parent instance path to also instantiate the new module in.")] = None,
+                  name: Annotated[str | None, typer.Option(help="Instance name when instantiating in --parent.")] = None,
+                  db: DbOpt = None, snapshot: SnapOpt = None, project: ProjectOpt = None,
+                  out: OutOpt = Path("changes"), dry_run: DryOpt = False, json_out: JsonOpt = False) -> None:
+    """Create a new SystemVerilog module file (and optionally register and instantiate it)."""
+    if body and body_file is not None:
+        raise _fail("pass either --body or --body-file, not both")
+    if body_file is not None:
+        try:
+            body = body_file.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise _fail(f"cannot read --body-file {body_file}: {exc}") from exc
+    run_operations([_op(CreateModule, module=module, file=file, ports=_parse_ports(port), body=body,
+                        add_to_project=add_to_project, parent=parent, instance_name=name)],
+                   db, snapshot, project, out, dry_run, json_out)
+
+
+@edit_app.command("clone-instance")
+def clone_instance(instance: Annotated[str, typer.Option(help="Instance path to copy.")],
+                   name: Annotated[str, typer.Option(help="Instance name for the copy.")],
+                   parent: Annotated[str | None, typer.Option(help="Target parent instance path (default: original's parent).")] = None,
+                   inherit_parameters: Annotated[bool, typer.Option("--inherit-parameters/--no-inherit-parameters", help="Copy parameter overrides from the original.")] = True,
+                   param: Annotated[list[str] | None, typer.Option("--param", help="PARAM=VALUE override (repeatable).")] = None,
+                   inherit_inputs: Annotated[bool, typer.Option("--inherit-inputs", help="Copy input port connections from the original (same parent only).")] = False,
+                   connect: Annotated[list[str] | None, typer.Option("--connect", help="PORT=EXPR binding (repeatable).")] = None,
+                   db: DbOpt = None, snapshot: SnapOpt = None, project: ProjectOpt = None,
+                   out: OutOpt = Path("changes"), dry_run: DryOpt = False, json_out: JsonOpt = False) -> None:
+    """Place a copy of an existing instance (same module) into a module of the design."""
+    params: dict[str, int | str] = {k: (int(v) if re.fullmatch(r"-?\d+", v) else v) for k, v in _kv(param, "param").items()}
+    run_operations([_op(CloneInstance, instance=instance, instance_name=name, parent=parent,
+                        inherit_parameters=inherit_parameters, parameters=params,
+                        inherit_inputs=inherit_inputs, connections=_kv(connect, "connect"))],
+                   db, snapshot, project, out, dry_run, json_out)
+
+
+@edit_app.command("set-top")
+def set_top(top: Annotated[str, typer.Option(help="Module name to set as project.top in project.yaml.")],
+            db: DbOpt = None, snapshot: SnapOpt = None, project: ProjectOpt = None,
+            out: OutOpt = Path("changes"), dry_run: DryOpt = False, json_out: JsonOpt = False) -> None:
+    """Change project.yaml project.top to another module in the design and rebuild from it."""
+    run_operations([_op(SetTop, top=top)], db, snapshot, project, out, dry_run, json_out)
+
+
+@edit_app.command("wrap-top")
+def wrap_top(module: Annotated[str, typer.Option(help="Name of the new wrapper module.")],
+             name: Annotated[str, typer.Option(help="Instance name of the current top inside the wrapper.")] = "u_core",
+             file: Annotated[str | None, typer.Option(help="New file relative to project root (default rtl/<module>.sv).")] = None,
+             make_top: Annotated[bool, typer.Option("--make-top/--no-make-top", help="Make the new wrapper module project.top.")] = True,
+             db: DbOpt = None, snapshot: SnapOpt = None, project: ProjectOpt = None,
+             out: OutOpt = Path("changes"), dry_run: DryOpt = False, json_out: JsonOpt = False) -> None:
+    """Wrap the current top module in a new outer module with matching ports."""
+    run_operations([_op(WrapTop, module=module, instance_name=name, file=file, make_top=make_top)],
+                   db, snapshot, project, out, dry_run, json_out)
 
 
 def _op(cls, **kw):
