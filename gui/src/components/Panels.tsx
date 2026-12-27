@@ -45,7 +45,11 @@ export function InterfacesPanel({ onSelect, onProblems }: { onSelect: (path: str
   );
 }
 
-export function SetsPanel({ onExport }: { onExport: () => void }) {
+export function SetsPanel({ onExport, onOpenBulk, onDeleteBulk }: {
+  onExport: () => void;
+  onOpenBulk?: (item: { name: string; query: string; paths?: string[] }) => void;
+  onDeleteBulk?: (name: string) => void;
+}) {
   const [sets, setSets] = useState<{ name: string; entries: string[] }[]>([]);
   const [bulk, setBulk] = useState<any[]>([]);
   useEffect(() => {
@@ -62,8 +66,15 @@ export function SetsPanel({ onExport }: { onExport: () => void }) {
       <div className="xtable-title" style={{ padding: "6px 10px" }}>Saved search selections</div>
       {!bulk.length && <div className="empty">None saved. Use Pattern Search → Save Selection.</div>}
       {bulk.map((b) => (
-        <div key={b.name} className="card-row"><b>{b.name}</b> <span className="muted small">{b.paths?.length ?? "?"} objects</span>
-          <div className="muted small"><code>{b.query}</code></div></div>))}
+        <div key={b.name} className="card-row" data-testid={`bulk-set-${b.name}`}>
+          <b>{b.name}</b> <span className="muted small">{b.paths?.length ?? "?"} objects</span>
+          <div className="muted small"><code>{b.query}</code></div>
+          <div className="xrow small" style={{ gap: 6, marginTop: 4 }}>
+            {onOpenBulk && <button className="small" data-testid={`bulk-open-${b.name}`} onClick={() => onOpenBulk(b)}>Open in Search…</button>}
+            {b.query && <button className="small" title="Copy query" onClick={() => navigator.clipboard?.writeText(String(b.query))}>Copy query</button>}
+            {onDeleteBulk && <button className="small" data-testid={`bulk-del-${b.name}`} onClick={() => { onDeleteBulk(b.name); setBulk((cur) => cur.filter((x) => x.name !== b.name)); }}>Delete</button>}
+          </div>
+        </div>))}
     </div>
   );
 }
@@ -177,12 +188,37 @@ export function OutlinePanel({ selection, onSelect }: { selection: Selection; on
   );
 }
 
-export function ConnectivityPanel({ selection, onOpenInstanceConnectivity }: { selection: Selection; onOpenInstanceConnectivity?: (path: string) => void }) {
+function formatDrivenRange(a: number, b: number): string {
+  const hi = b - 1;
+  return hi <= a ? `[${a}]` : `[${hi}:${a}]`;
+}
+
+export function ConnectivityPanel({ selection, onOpenInstanceConnectivity, onSelectEndpoint }: {
+  selection: Selection;
+  onOpenInstanceConnectivity?: (path: string) => void;
+  onSelectEndpoint?: (path: string) => void;
+}) {
   const path = selection?.type === "endpoint" ? selection.path : null;
   const instPath = selection?.type === "instance" ? selection.path : null;
   const [e, setE] = useState<EndpointInfo | null>(null);
   const [ic, setIc] = useState<InstanceConnectivity | null>(null);
-  useEffect(() => { setE(null); if (path) api.endpoint(path).then(setE).catch(() => setE(null)); }, [path]);
+  const [neighbors, setNeighbors] = useState<{ drivers: string[]; loads: string[] } | null>(null);
+  useEffect(() => {
+    setE(null); setNeighbors(null);
+    if (!path) return;
+    let cancel = false;
+    api.endpoint(path).then((info) => { if (!cancel) setE(info); }).catch(() => { if (!cancel) setE(null); });
+    Promise.all([
+      api.trace(path, "drivers", false, false, 1, 50).catch(() => null),
+      api.trace(path, "loads", false, false, 1, 50).catch(() => null),
+    ]).then(([drv, ld]) => {
+      if (cancel) return;
+      const drivers = [...new Set((drv?.edges ?? []).filter((ed) => ed.target === path && ed.source !== path).map((ed) => ed.source))];
+      const loads = [...new Set((ld?.edges ?? []).filter((ed) => ed.source === path && ed.target !== path).map((ed) => ed.target))];
+      setNeighbors({ drivers, loads });
+    });
+    return () => { cancel = true; };
+  }, [path]);
   useEffect(() => { setIc(null); if (instPath) api.instanceConnectivity(instPath).then(setIc).catch(() => setIc(null)); }, [instPath]);
   if (instPath) {
     if (!ic) return <div className="empty">loading…</div>;
@@ -213,6 +249,22 @@ export function ConnectivityPanel({ selection, onOpenInstanceConnectivity }: { s
   if (!path) return <div className="empty">Select an instance, port or net to see its connectivity.</div>;
   if (!e) return <div className="empty">loading…</div>;
   const s = e.summary;
+  const renderList = (title: string, items: string[], tid: string) => (
+    <div data-testid={tid} style={{ padding: "6px 10px 2px" }}>
+      <div className="muted small" style={{ marginBottom: 3 }}><b>{title}</b> ({items.length})</div>
+      {items.length === 0 ? <div className="muted small">None</div> : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {items.slice(0, 25).map((ep) => (
+            <div key={ep} className={`file-row${onSelectEndpoint ? "" : " muted"}`} style={{ paddingLeft: 4 }}
+                 title={ep} onClick={() => onSelectEndpoint?.(ep)}>
+              <code style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ep}</code>
+            </div>
+          ))}
+          {items.length > 25 && <div className="muted small">… {items.length - 25} more</div>}
+        </div>
+      )}
+    </div>
+  );
   return (
     <div data-testid="connectivity-panel">
       <table className="grid"><tbody>
@@ -222,8 +274,10 @@ export function ConnectivityPanel({ selection, onOpenInstanceConnectivity }: { s
         <tr><td>Drivers</td><td>{s ? s.in_edges : "?"}</td></tr>
         <tr><td>Loads</td><td>{s ? s.out_edges : "?"}</td></tr>
         <tr><td>Fully driven</td><td>{s?.fully_driven === null || s === null ? "n/a" : s.fully_driven ? "yes" : "no"}</td></tr>
-        {s && s.driven_ranges.length > 0 && <tr><td>Driven bits</td><td>{s.driven_ranges.map(([a, b]) => `[${b}:${a}]`).join(" ")}</td></tr>}
+        {s && s.driven_ranges.length > 0 && <tr><td>Driven bits</td><td data-testid="cp-driven-bits">{s.driven_ranges.map(([a, b]) => formatDrivenRange(a, b)).join(" ")}</td></tr>}
       </tbody></table>
+      {neighbors && renderList("Immediate drivers", neighbors.drivers, "cp-drivers-list")}
+      {neighbors && renderList("Immediate loads", neighbors.loads, "cp-loads-list")}
     </div>
   );
 }

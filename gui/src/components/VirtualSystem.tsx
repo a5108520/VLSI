@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { PlanView, usePlan } from "./ConnectPanel";
 
 /* Virtual Design Studio: several instances (any modules, anywhere in the design) placed in a virtual hierarchy of your own.
    The RTL is not changed. The connections between the instances are those of the real design; "Build IO" makes one IO
@@ -21,8 +22,11 @@ const KIND_TIP: Record<string, string> = {
   layout: "an IO boundary of its own (kind custom in IO Studio, shown with its name)",
   custom: "hierarchy only above the first level (as none)",
 };
-const DRAFT = "socbuilder.vsysDraft";
-const loadDraft = (): { spec: Spec; savedAs: string | null } | null => { try { return JSON.parse(localStorage.getItem(DRAFT) ?? "null"); } catch { return null; } };
+const DRAFT_PREFIX = "socbuilder.vsysDraft";
+const draftKeyFor = (projKey?: string | null) => (projKey ? `${DRAFT_PREFIX}:${projKey}` : DRAFT_PREFIX);
+const loadDraft = (projKey?: string | null): { spec: Spec; savedAs: string | null } | null => {
+  try { return JSON.parse(localStorage.getItem(draftKeyFor(projKey)) ?? "null"); } catch { return null; }
+};
 const COLORS: Record<string, string> = { none: "#8a8f98", ordinary: "#2f7de1", repeated: "#c26a00", multi: "#d63384", layout: "#7a52b3", custom: "#1b8f5a" };
 
 const blank = (name: string, members: string[]): Spec => ({ name, root: { name: "SYS", kind: "ordinary", copies: [], members, children: [] } });
@@ -40,12 +44,14 @@ function allPaths(n: Node, path: number[] = [], out: { key: string; node: Node }
 const short = (p: string) => p.split(".").slice(-2).join(".");
 function freshName(root: Node, base: string) { let i = 1; while (find(root, `${base}${i}`)) i++; return `${base}${i}`; }
 
-export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onApplied }: { start?: string; onApplied?: () => void; onClose: () => void; onIoStudio: (instance: string) => void;
-  onHelp?: (g: string) => void; hidden?: boolean }) {
+export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onApplied, projectKey, readOnly }: { start?: string; onApplied?: () => void; onClose: () => void; onIoStudio: (instance: string) => void;
+  onHelp?: (g: string) => void; hidden?: boolean; projectKey?: string; readOnly?: boolean }) {
   const [list, setList] = useState<any[]>([]);
-  // the work in progress is kept: while IO Studio is open (this window stays, hidden) and in the browser between sessions
-  const [spec, setSpec] = useState<Spec>(() => { const d = loadDraft(); return d?.spec ? { ...d.spec, root: norm(d.spec.root) } : blank("sys1", start ? [start] : []); });
-  const [savedAs, setSavedAs] = useState<string | null>(() => loadDraft()?.savedAs ?? null);
+  const [projKey, setProjKey] = useState<string | null>(projectKey ?? null);
+  const touched = useRef(false);
+  // the work in progress is kept per project: while IO Studio is open (this window stays, hidden) and in the browser between sessions
+  const [spec, setSpec] = useState<Spec>(() => { const d = loadDraft(projectKey); return d?.spec ? { ...d.spec, root: norm(d.spec.root) } : blank("sys1", start ? [start] : []); });
+  const [savedAs, setSavedAs] = useState<string | null>(() => loadDraft(projectKey)?.savedAs ?? null);
   const [pick, setPick] = useState<Set<string> | null>(null);     // modules to build (null = every buildable one)
   const [resStale, setResStale] = useState(false);
   const [target, setTarget] = useState("");          // the level instances are added to (its position)
@@ -57,14 +63,35 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onAp
   const [busy, setBusy] = useState(false);
   const [wr, setWr] = useState<any>(null);          // the generated SV wrappers (+ their validated change set)
   const [wrBusy, setWrBusy] = useState(false);
+  const WP = usePlan(() => {
+    setMsg(`wrappers written to ${wr?.directory ?? "rtl"}/ and listed in project.yaml; the design was recompiled`);
+    setWr(null);
+    onApplied?.();
+  });
 
   const [hl, setHl] = useState<string | null>(null);
   const [mods, setMods] = useState<Record<string, string>>({});
   const timer = useRef<number | undefined>(undefined);
   const loadList = () => api.vsysList().then(setList).catch(() => undefined);
   useEffect(() => { loadList(); }, []);
+  useEffect(() => {
+    if (projectKey) { setProjKey(projectKey); return; }
+    api.summary().then((s) => {
+      const k = (s as any).project_dir || s.project || null;
+      if (!k) return;
+      setProjKey(k);
+      if (!touched.current) {
+        const d = loadDraft(k);
+        if (d?.spec) { setSpec({ ...d.spec, root: norm(d.spec.root) }); setSavedAs(d.savedAs ?? null); }
+      }
+    }).catch(() => undefined);
+  }, [projectKey]);
   // check the tree as you edit it (connections are traced in the real design)
-  useEffect(() => { localStorage.setItem(DRAFT, JSON.stringify({ spec, savedAs })); }, [spec, savedAs]);
+  useEffect(() => {
+    if (projKey !== null || projectKey !== undefined) {
+      localStorage.setItem(draftKeyFor(projKey), JSON.stringify({ spec, savedAs }));
+    }
+  }, [spec, savedAs, projKey, projectKey]);
   useEffect(() => {
     window.clearTimeout(timer.current);
     setResStale(true);
@@ -74,9 +101,9 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onAp
     }, 400);
     return () => window.clearTimeout(timer.current);
   }, [spec]);
-  const edit = (f: (s: Spec) => void) => setSpec((s) => { const n = clone(s); f(n); all(n.root).forEach((x) => { if (x.opts) for (const k of Object.keys(x.opts)) if (!x.members.includes(k)) delete x.opts[k]; }); return n; });
+  const edit = (f: (s: Spec) => void) => { touched.current = true; setSpec((s) => { const n = clone(s); f(n); all(n.root).forEach((x) => { if (x.opts) for (const k of Object.keys(x.opts)) if (!x.members.includes(k)) delete x.opts[k]; }); return n; }); };
   const members = all(spec.root).flatMap((n) => n.members);
-  const open = (name: string) => api.vsysGet(name).then((d) => { setSpec({ ...d, root: norm(d.root) }); setSavedAs(name); setTarget(""); setMsg(null); setErr(null); })
+  const open = (name: string) => api.vsysGet(name).then((d) => { touched.current = true; setSpec({ ...d, root: norm(d.root) }); setSavedAs(name); setTarget(""); setMsg(null); setErr(null); })
     .catch((e) => setErr(e.message));
   const save = (): Promise<boolean> => {
     setErr(null);
@@ -88,26 +115,35 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onAp
   };
   const buildable: string[] = (chk?.modules ?? []).filter((g: any) => !g.error).map((g: any) => g.module);
   const chosen = buildable.filter((m) => !pick || pick.has(m));
-  const derive = async (dry: boolean, overwrite = false) => {
-    if (!dry && !overwrite && !(await save())) return;            // Build IO keeps the virtual system: it is saved first
+  const derive = async (dry: boolean, overwrite = false): Promise<boolean> => {
+    if (!dry && !overwrite && !(await save())) return false;            // Build IO keeps the virtual system: it is saved first
     setBusy(true); setErr(null);
-    return api.vsysDerive(spec.name, spec, { dry_run: dry, overwrite, modules: chosen }).then((r) => {
+    try {
+      const r = await api.vsysDerive(spec.name, spec, { dry_run: dry, overwrite, modules: chosen });
       setRes((old: any) => ({ ...r, dry, modules: [...r.modules, ...(old?.modules ?? []).filter((m: any) => !r.modules.some((x: any) => x.module === m.module))] }));
       setResStale(false);
       const kept = r.modules.filter((m: any) => m.status === "kept");
-      if (!dry && kept.length && window.confirm(`${kept.map((m: any) => m.module).join(", ")} already ha${kept.length === 1 ? "s" : "ve"} a working state in IO Studio. Replace ${kept.length === 1 ? "it" : "them"}?`)) derive(false, true);
-    }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+      if (!dry && kept.length) {
+        if (window.confirm(`${kept.map((m: any) => m.module).join(", ")} already ha${kept.length === 1 ? "s" : "ve"} a working state in IO Studio. Replace ${kept.length === 1 ? "it" : "them"}?`)) {
+          return await derive(false, true);
+        }
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      setErr(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
-  // real SystemVerilog wrappers, one module per virtual level: planned as a change set and validated by a recompile
+  // real SystemVerilog wrappers, one module per virtual level: planned as a change set and reviewed via PlanView
   const wrap = () => {
-    setWrBusy(true); setErr(null); setMsg(null);
-    return api.vsysWrappers(spec.name, spec, { plan: true }).then((r) => setWr(r)).catch((e) => { setWr(null); setErr(e.message); }).finally(() => setWrBusy(false));
-  };
-  const applyWrap = () => {
-    if (!wr?.plan?.plan_id) return;
-    setWrBusy(true); setErr(null);
-    api.apply(wr.plan.plan_id).then(() => api.recompile()).then(() => { setMsg(`wrappers written to ${wr.directory}/ and listed in project.yaml; the design was recompiled`); setWr(null); onApplied?.(); })
-      .catch((e) => setErr(e.message)).finally(() => setWrBusy(false));
+    setWrBusy(true); setErr(null); setMsg(null); WP.reset();
+    return api.vsysWrappers(spec.name, spec, { plan: true }).then((r) => {
+      setWr(r);
+      if (r?.plan) WP.adopt(r.plan, r.operations);
+    }).catch((e) => { setWr(null); setErr(e.message); }).finally(() => setWrBusy(false));
   };
   // ---- IP / clone members, auto-connect, create
   const [cat, setCat] = useState<any[]>([]);
@@ -148,7 +184,11 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onAp
     const ran: string[] = [];
     try {
       if (!(await save())) return;
-      if (mkIo && chosen.length) { await derive(false); ran.push("IO states"); }
+      if (mkIo && chosen.length) {
+        const ok = await derive(false);
+        if (!ok) { setCrMsg("IO states overwrite was cancelled or failed; remaining steps were not run."); return; }
+        ran.push("IO states");
+      }
       if (mkRtl) { await wrap(); ran.push("RTL wrappers (a validated change set: check it above, then Add to the project)"); }
       if (newProj) { const r = await api.vsysProject(spec.name, spec, { folder: projFolder.trim(), inherit: projStart === "inherit" }); setProjRes(r); ran.push(`new project ${r.folder}`); }
       setCrMsg(ran.length ? `Ran: ${ran.join("; ")}. Errors, if any, are shown at the top.` : "Nothing to make: tick something.");
@@ -216,12 +256,13 @@ export function VirtualSystem({ start, onClose, onIoStudio, onHelp, hidden, onAp
             onClick={wrap}>Generate SV wrappers…</button></div>
         {wrBusy && <div className="small muted">generating the wrappers and validating them with a recompile…</div>}
         {wr && <div data-testid="vsys-wrap-result" className="small">
-          <div>{wr.files.length} module(s) in <code>{wr.directory}/</code>, top <code>{wr.root}</code> - change set <b data-testid="vsys-wrap-status">{wr.plan?.status}</b></div>
+          <div>{wr.files.length} module(s) in <code>{wr.directory}/</code>, top <code>{wr.root}</code> - change set <b data-testid="vsys-wrap-status">{wr.plan?.status}</b>
+            {" "}<button className="small" onClick={() => { setWr(null); WP.reset(); }}>Discard</button></div>
           {wr.warnings?.map((w: string) => <div key={w} className="muted">warning: {w}</div>)}
           <table className="xtable small"><tbody>{wr.files.map((f: any) => <tr key={f.path}><td><code>{f.module}</code></td><td>level {f.level}</td><td>{f.ports.length} port(s)</td></tr>)}</tbody></table>
-          {wr.plan && wr.plan.status !== "VALIDATED" && <div className="xnote bad">{[...(wr.plan.preconditions ?? []).filter((p: any) => !p.ok).map((p: any) => p.detail || p.description), ...(wr.plan.validation?.semantic_failures ?? []), ...(wr.plan.validation?.new_errors ?? [])].join("; ") || "the change set did not validate"}</div>}
-          <div className="dlg-actions"><button className="primary" data-testid="vsys-wrap-apply" disabled={wrBusy || wr.plan?.status !== "VALIDATED"} onClick={applyWrap}>Add to the project</button>
-            <button onClick={() => setWr(null)}>Discard</button></div>
+          {WP.err && <div className="err">{WP.err}</div>}
+          {WP.done && <div className="okbox">{WP.done}</div>}
+          {WP.plan && <PlanView plan={WP.plan} busy={WP.busy || wrBusy} onApply={WP.apply} progressText={WP.progressText} readOnly={readOnly} />}
         </div>}
 
         {res && <table className="xtable small" data-testid="vsys-result"><thead><tr><th>module</th><th>status</th><th>result</th><th></th></tr></thead>

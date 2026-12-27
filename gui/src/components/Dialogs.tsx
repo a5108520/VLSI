@@ -84,7 +84,8 @@ function Replace({ instance, onApplied }: { instance: string; onApplied: () => v
       </div>
       <div className="xnote info small">ⓘ Interface compatibility only — behavior is not verified.</div>
       <div className="dlg-actions"><button className="primary" data-testid="rp-preview" disabled={P.busy || !inst || !ipName}
-        onClick={() => P.preview([{ operation: "replace_ip", instance: inst.trim(), ip: ipName, version: version || null }])}>Preview Migration</button></div>
+        onClick={() => P.preview([{ operation: "replace_ip", instance: inst.trim(), ip: ipName, version: version || null }])}>{P.busy ? "Validating…" : "Preview Migration"}</button></div>
+      {P.busy && !P.plan && <div className="muted small" data-testid="dlg-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
       {P.err && <div className="err" data-testid="dlg-error">{P.err}</div>}
       {P.done && <div className="xnote ok" data-testid="dlg-done">{P.done}</div>}
       {mig && (
@@ -127,7 +128,8 @@ function Remove({ instance, onApplied }: { instance: string; onApplied: () => vo
       <label className="chk"><input type="checkbox" data-testid="rm-orphans" checked={orphans} onChange={(e) => setOrphans(e.target.checked)} /> Include reviewed orphan cleanup (unlist source files nothing else needs)</label>
       <div className="xnote info small">ⓘ No automatic deletion of shared signals. Files are never deleted from disk.</div>
       <div className="dlg-actions"><button className="primary" data-testid="rm-preview" disabled={P.busy || !inst}
-        onClick={() => P.preview([{ operation: "remove_ip", instance: inst.trim(), remove_sources: orphans }])}>Preview Removal</button></div>
+        onClick={() => P.preview([{ operation: "remove_ip", instance: inst.trim(), remove_sources: orphans }])}>{P.busy ? "Validating…" : "Preview Removal"}</button></div>
+      {P.busy && !P.plan && <div className="muted small" data-testid="dlg-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
       {P.err && <div className="err" data-testid="dlg-error">{P.err}</div>}
       {P.done && <div className="xnote ok" data-testid="dlg-done">{P.done}</div>}
       {P.plan && (
@@ -170,7 +172,8 @@ function Param({ instance, onApplied }: { instance: string; onApplied: () => voi
         <div className="xnote info small"><b>Current parameters:</b><br />{Object.entries(d?.parameters ?? {}).map(([k, v]) => <div key={k}><code>{k} = {v}</code></div>)}</div>
       </div>
       <div className="dlg-actions"><button className="primary" data-testid="pm-preview" disabled={P.busy || !inst || !name || !value}
-        onClick={() => P.preview([{ operation: "set_parameter", instance: inst.trim(), name: name.trim(), value: /^-?\d+$/.test(value.trim()) ? Number(value) : value.trim() }])}>Preview Change</button></div>
+        onClick={() => P.preview([{ operation: "set_parameter", instance: inst.trim(), name: name.trim(), value: /^-?\d+$/.test(value.trim()) ? Number(value) : value.trim() }])}>{P.busy ? "Validating…" : "Preview Change"}</button></div>
+      {P.busy && !P.plan && <div className="muted small" data-testid="dlg-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
       {P.err && <div className="err" data-testid="dlg-error">{P.err}</div>}
       {P.done && <div className="xnote ok" data-testid="dlg-done">{P.done}</div>}
       {P.plan && (
@@ -197,18 +200,38 @@ function Param({ instance, onApplied }: { instance: string; onApplied: () => voi
 // ---------------------------------------------------------------------------------------------- interfaces
 function Iface({ instance }: { instance: string }) {
   const [links, setLinks] = useState<InterfaceLink[] | null>(null);
+  const [showAll, setShowAll] = useState(!instance);
   const [sel, setSel] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api.interfaceLinks().then(setLinks).catch((e) => setErr(e.message)); }, []);
-  const list = useMemo(() => (links ?? []).filter((l) => !instance || l.source.includes(instance) || l.target.includes(instance) || true), [links, instance]);
-  const cur = list[sel];
+  const matched = useMemo(() => (links ?? []).filter((l) => !instance || l.source.includes(instance) || l.target.includes(instance)), [links, instance]);
+  const list = useMemo(() => (showAll || !instance || !matched.length ? (links ?? []) : matched), [links, instance, showAll, matched]);
+  useEffect(() => {
+    if (!list.length) { setSel(0); return; }
+    if (instance) {
+      const idx = list.findIndex((l) => l.source.includes(instance) || l.target.includes(instance));
+      if (idx >= 0) { setSel(idx); return; }
+    }
+    if (sel >= list.length) setSel(0);
+  }, [list, instance]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = list[sel] ?? list[0];
   const chip = (s: string) => s === "PASS" || s === "Match" ? <Chip cls="ok">✔ Match</Chip> : s === "ERROR" ? <Chip cls="bad">✖ Mismatch</Chip> : <Chip cls="warn">⚠ Review</Chip>;
   return (
     <>
       {err && <div className="err">{err}</div>}
       <div className="xrow"><label>Interface link:</label>
         <select data-testid="if-link" value={sel} onChange={(e) => setSel(Number(e.target.value))}>
-          {list.map((l, i) => <option key={i} value={i}>{l.source} ↔ {l.target} ({l.protocol}) — {l.status}</option>)}</select></div>
+          {list.map((l, i) => <option key={i} value={i}>{l.source} ↔ {l.target} ({l.protocol}) — {l.status}</option>)}</select>
+        {instance && links && matched.length > 0 && matched.length < links.length && (
+          <label className="chk small" style={{ marginLeft: 8 }}>
+            <input type="checkbox" data-testid="if-show-all" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+            {" "}Show all ({links.length})
+          </label>
+        )}
+      </div>
+      {instance && links && links.length > 0 && matched.length === 0 && (
+        <div className="muted small">No interface link directly mentions <code>{instance}</code>; showing all {links.length} link(s).</div>
+      )}
       {!list.length && links && <div className="muted">No interface links in this design.</div>}
       {cur && (
         <>
@@ -258,7 +281,8 @@ function Extract({ instance, onApplied }: { instance: string; onApplied: () => v
         </div>
       </div>
       <div className="dlg-actions"><button className="primary" data-testid="ex-preview" disabled={P.busy || !roots.length || !module || !name}
-        onClick={() => P.preview([{ operation: "extract_hierarchy", instances: roots, module, instance_name: name }])}>Preview RTL…</button></div>
+        onClick={() => P.preview([{ operation: "extract_hierarchy", instances: roots, module, instance_name: name }])}>{P.busy ? "Validating…" : "Preview RTL…"}</button></div>
+      {P.busy && !P.plan && <div className="muted small" data-testid="dlg-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
       {P.err && <div className="err" data-testid="dlg-error">{P.err}</div>}
       {P.done && <div className="xnote ok" data-testid="dlg-done">{P.done}</div>}
       {refs.length > 0 && <div className="xnote warn" data-testid="ex-review">⚠ References require review: {refs.map((r) => r.detail).join("; ")}</div>}

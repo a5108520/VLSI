@@ -92,15 +92,23 @@ function toDossier(l: Laid, scope: string): DossierSchematic {
 }
 
 function Canvas(p: Props) {
+  const [fetched, setFetched] = useState<{ key: string; scope: string; detail: boolean; graph: SchGraph; inner: Record<string, SchGraph> } | null>(null);
   const [laid, setLaid] = useState<Laid | null>(null);
   const [graph, setGraph] = useState<SchGraph | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [rev, setRev] = useState(0); // remount ReactFlow per layout so `fitView` sees the real nodes
+  const [rev, setRev] = useState(0); // remount ReactFlow only on scope/expanded/detail changes (not pinFilter typing)
   const [busy, setBusy] = useState(false);   // a layout is being computed (in the worker): say so, never look frozen
+  const [findOpen, setFindOpen] = useState(false);
+  const [localQ, setLocalQ] = useState("");
+  const findInputRef = useRef<HTMLInputElement>(null);
   const rf = useReactFlow();
   const lasso = useRef<Record<string, boolean>>({});
-  const key = `${p.expanded.join("|")}#${p.detail}#${p.pinFilter.q}#${p.pinFilter.unconnectedOnly}`;
+  const expandedKey = p.expanded.join("|");
+  const fetchKey = `${p.scope}#${expandedKey}#${p.detail}`;
 
+  useEffect(() => { setLocalQ(""); setDragPos({}); }, [p.scope, expandedKey, p.detail]);
+
+  // 1) Network fetch decoupled from pinFilter: typing in the pin filter never re-fetches /api/graph.
   useEffect(() => {
     let cancel = false;
     const t = setTimeout(() => { if (!cancel) setBusy(true); }, 150);
@@ -108,11 +116,42 @@ function Canvas(p: Props) {
       try {
         const inner: Record<string, SchGraph> = {};
         const g = await loadScope(p.scope, p.expanded, inner, p.detail);
-        const lkey = `${p.detail ? "D" : "G"}#${p.pinFilter.q}#${p.pinFilter.unconnectedOnly}#${hashText(JSON.stringify([g, inner]))}`;
-        const l = await cachedLayout(lkey, () => (p.detail ? layoutDetail(g, p.pinFilter) : layoutGraph(g, inner)));
         if (cancel) return;
-        setGraph(g); setLaid(l); setRev((r) => r + 1); setErr(null); p.onGraph(g);
-        try { p.onLaid?.(toDossier(l, p.scope)); } catch { /* best effort */ }
+        setGraph(g);
+        setFetched({ key: fetchKey, scope: p.scope, detail: p.detail, graph: g, inner });
+        setErr(null);
+        p.onGraph(g);
+      } catch (e) {
+        if (!cancel) { setErr((e as Error).message); setBusy(false); }
+      } finally {
+        clearTimeout(t);
+      }
+    })();
+    return () => { cancel = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchKey]);
+
+  // 2) Layout computation: in Grouped mode independent of pinFilter; in Pins mode re-runs client-side only.
+  const layoutFilterQ = p.detail ? p.pinFilter.q : "";
+  const layoutFilterUnconn = p.detail ? p.pinFilter.unconnectedOnly : false;
+  const lastRevKey = useRef("");
+  useEffect(() => {
+    if (!fetched || fetched.key !== fetchKey) return;
+    let cancel = false;
+    const t = setTimeout(() => { if (!cancel) setBusy(true); }, 150);
+    (async () => {
+      try {
+        const filter: PinFilter = { q: layoutFilterQ, unconnectedOnly: layoutFilterUnconn };
+        const lkey = `${fetched.detail ? "D" : "G"}#${filter.q}#${filter.unconnectedOnly}#${hashText(JSON.stringify([fetched.graph, fetched.inner]))}`;
+        const l = await cachedLayout(lkey, () => (fetched.detail ? layoutDetail(fetched.graph, filter) : layoutGraph(fetched.graph, fetched.inner)));
+        if (cancel) return;
+        setLaid(l);
+        if (lastRevKey.current !== fetched.key) {
+          lastRevKey.current = fetched.key;
+          setRev((r) => r + 1);
+        }
+        setErr(null);
+        try { p.onLaid?.(toDossier(l, fetched.scope)); } catch { /* best effort */ }
       } catch (e) {
         if (!cancel) setErr((e as Error).message);
       } finally {
@@ -122,7 +161,7 @@ function Canvas(p: Props) {
     })();
     return () => { cancel = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.scope, key]);
+  }, [fetched, fetchKey, layoutFilterQ, layoutFilterUnconn]);
 
   useEffect(() => {
     if (!laid) return;
@@ -156,12 +195,29 @@ function Canvas(p: Props) {
     return () => ro.disconnect();
   }, [rf, laid]);
 
+  // Ctrl+F / Cmd+F opens the canvas Find bar in both Grouped and Pins modes
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+      const host = box.current?.closest(".schematic") as HTMLElement | null;
+      if (!host || host.clientWidth === 0 || host.clientHeight === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest(".monaco-editor, .xmodal, .palette")) return;
+      e.preventDefault();
+      setFindOpen(true);
+      setTimeout(() => { findInputRef.current?.focus(); findInputRef.current?.select(); }, 0);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const hl = useMemo(() => highlightFromTrace(graph ?? { scope: "", nodes: [], edges: [], truncated: false, max_nodes: 0, notes: [] }, p.trace),
     [graph, p.trace]);
 
-  // the pin filter box as a FIND: instances that match (name / path / module, or one of their pins) are lit, the rest
-  // dimmed, and the view zooms to them; the find bar steps through them one by one
-  const q = p.pinFilter.q.trim();
+  // the pin filter / Ctrl+F box as a FIND: instances that match (name / path / module, or one of their pins) are lit, the rest
+  // dimmed, and the view zooms to them; the find bar steps through them one by one (works in Grouped and Pins modes)
+  const q = (p.pinFilter.q || localQ).trim();
+  const effFilter = useMemo<PinFilter>(() => ({ q, unconnectedOnly: p.pinFilter.unconnectedOnly }), [q, p.pinFilter.unconnectedOnly]);
   const matches: string[] = useMemo(() => {
     if (!laid || !q) return [];
     const pq = parsePinQuery(q);
@@ -173,10 +229,10 @@ function Canvas(p: Props) {
       if (!node || node.kind !== "instance" || n.type === "portterm" || n.type === "boundary") continue;
       const named = byName ? [node.label, node.definition, ...(node.members ?? [])].some((s) => s != null && byName(String(s)))
         : instOnly && nodePasses(node, q);
-      if (named || (node.pins?.length ? visiblePins(node, p.pinFilter).length > 0 : false)) out.push(n.id);
+      if (named || (node.pins?.length ? visiblePins(node, effFilter).length > 0 : false)) out.push(n.id);
     }
     return out;
-  }, [laid, q, p.pinFilter.unconnectedOnly]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [laid, q, effFilter]);
   const matchSet = useMemo(() => new Set(matches), [matches]);
   const hlNodes = useMemo(() => (matches.length ? new Set<string>([...hl.nodes, ...matches]) : hl.nodes), [hl, matches]);
   const [findAt, setFindAt] = useState(-1);
@@ -264,17 +320,25 @@ function Canvas(p: Props) {
           if (Object.keys(upd).length) setDragPos((cur) => ({ ...cur, ...upd }));
         }}
         onNodeDrag={(e, n) => {
+          // Gate hierarchy move-into / move-out behind Alt+drag so normal node drag never triggers an accidental refactor
+          if (!(e as MouseEvent).altKey) {
+            if (dropTarget) setDropTarget(null);
+            if (crumbHover) { crumbHover.classList.remove("drop-target"); setCrumbHover(null); }
+            return;
+          }
           const hit = rf.getIntersectingNodes(n).find((x) => x.id !== n.id && isInst(x) && (x.data as NodeData).node.group_size === 1);
           setDropTarget(hit?.id ?? null);
           const ch = crumbAt((e as MouseEvent).clientX, (e as MouseEvent).clientY);
           if (ch !== crumbHover) { crumbHover?.classList.remove("drop-target"); ch?.classList.add("drop-target"); setCrumbHover(ch); }
         }}
         onNodeDragStop={(e, n) => {
-          const target = dropTarget, ch = crumbAt((e as MouseEvent).clientX, (e as MouseEvent).clientY);
+          const alt = !!(e as MouseEvent).altKey;
+          const target = alt ? dropTarget : null;
+          const ch = alt ? crumbAt((e as MouseEvent).clientX, (e as MouseEvent).clientY) : null;
           crumbHover?.classList.remove("drop-target");
-          setDragPos({}); setDropTarget(null); setCrumbHover(null);
-          if (target) p.onDropOnNode?.(n.id, target);
-          else if (ch) p.onDropOnCrumb?.(n.id, (ch.getAttribute("data-testid") ?? "").slice("crumb-".length));
+          setDropTarget(null); setCrumbHover(null);
+          if (target) { setDragPos({}); p.onDropOnNode?.(n.id, target); }
+          else if (ch) { setDragPos({}); p.onDropOnCrumb?.(n.id, (ch.getAttribute("data-testid") ?? "").slice("crumb-".length)); }
         }}
         onNodeContextMenu={(e, n) => {
           e.preventDefault();
@@ -296,14 +360,27 @@ function Canvas(p: Props) {
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={(n) => (n.type === "instance" || n.type === "pininstance" ? "#3b7dd8" : n.type === "portterm" || n.type === "boundary" ? "#b0894a" : "#6b7280")} nodeStrokeWidth={0} maskColor="rgba(0,0,0,.35)" style={{ width: 150, height: 96 }} />
       </ReactFlow>
-      {q && laid && (
+      {(findOpen || q) && laid && (
         <div className="sch-findbar" data-testid="sch-findbar">
-          {matches.length ? <>
+          {(findOpen || !p.pinFilter.q) && (
+            <input ref={findInputRef} data-testid="sch-find-input" style={{ width: 190 }}
+                   placeholder="Find instance / module (Ctrl+F)"
+                   value={localQ} onChange={(e) => setLocalQ(e.target.value)}
+                   onKeyDown={(e) => {
+                     if (e.key === "Escape") { setLocalQ(""); setFindOpen(false); }
+                     else if (e.key === "Enter" && matches.length) {
+                       e.preventDefault();
+                       setFindAt((i) => (e.shiftKey ? (i <= 0 ? matches.length - 1 : i - 1) : (i + 1) % matches.length));
+                     }
+                   }} />
+          )}
+          {q && (matches.length ? <>
             <b data-testid="find-count">{at >= 0 ? `${at + 1} / ${matches.length}` : matches.length}</b> matching instance{matches.length === 1 ? "" : "s"}
-            <button data-testid="find-prev" title="Previous match" onClick={() => setFindAt((i) => (i <= 0 ? matches.length - 1 : i - 1))}>◀</button>
-            <button data-testid="find-next" title="Next match" onClick={() => setFindAt((i) => (i + 1) % matches.length)}>▶</button>
+            <button data-testid="find-prev" title="Previous match (Shift+Enter)" onClick={() => setFindAt((i) => (i <= 0 ? matches.length - 1 : i - 1))}>◀</button>
+            <button data-testid="find-next" title="Next match (Enter)" onClick={() => setFindAt((i) => (i + 1) % matches.length)}>▶</button>
             <button data-testid="find-all" title="Zoom to all matches" onClick={() => setFindAt(-1)}>All</button>
-          </> : <span data-testid="find-none">no instance matches {q}</span>}
+          </> : <span data-testid="find-none">no instance matches {q}</span>)}
+          {findOpen && <button data-testid="find-close" title="Close find (Esc)" onClick={() => { setLocalQ(""); setFindOpen(false); }}>✕</button>}
         </div>)}
       {graph?.truncated && <div className="banner" data-testid="truncated-banner">{graph.notes.join(" ")}</div>}
       {p.detail && graph && graph.nodes.length > 150 && !p.pinFilter.q && !busy && (

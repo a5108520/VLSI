@@ -27,6 +27,19 @@ class WorkerError(Exception):
     """The worker crashed, timed out or reported an unexpected failure."""
 
 
+def default_timeout_s() -> int:
+    """Compile worker timeout in seconds: ``$SOCBUILDER_COMPILE_TIMEOUT`` (positive int), else 900s."""
+    raw = os.environ.get("SOCBUILDER_COMPILE_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return 900
+
+
 def _run(frontend: str, request: CompileRequest, timeout_s: int, facts: bool) -> dict:
     pkg_parent = str(Path(socrtl.__file__).resolve().parent.parent)
     # SOCRTL_WORKER_TMP: a folder the launcher's side sees under the SAME path (needed when the worker runs on another host
@@ -70,9 +83,11 @@ def _run(frontend: str, request: CompileRequest, timeout_s: int, facts: bool) ->
     return payload
 
 
-def run_in_worker(frontend: str, request: CompileRequest, timeout_s: int = 900) -> FrontendExport:
-    return FrontendExport.model_validate(_run(frontend, request, timeout_s, False)["export"])
+def run_in_worker(frontend: str, request: CompileRequest, timeout_s: int | None = None) -> FrontendExport:
+    t = default_timeout_s() if timeout_s is None else timeout_s
+    return FrontendExport.model_validate(_run(frontend, request, t, False)["export"])
 
 
-def facts_in_worker(frontend: str, request: CompileRequest, timeout_s: int = 900) -> list[FileFacts]:
-    return [FileFacts.model_validate(f) for f in _run(frontend, request, timeout_s, True)["facts"]]
+def facts_in_worker(frontend: str, request: CompileRequest, timeout_s: int | None = None) -> list[FileFacts]:
+    t = default_timeout_s() if timeout_s is None else timeout_s
+    return [FileFacts.model_validate(f) for f in _run(frontend, request, t, True)["facts"]]

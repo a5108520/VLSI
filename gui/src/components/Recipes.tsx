@@ -91,7 +91,7 @@ export function RecipesPanel({ onApplied, onLoadOps, readOnly, onIoStudio }: { o
         <button title="Reload the recipes folder" onClick={load}>↻</button>
       </div>
       {saving && <SaveFromHistory onSaved={(n) => { setSaving(false); load(); setOpen(n); }} />}
-      {picking && <OpenRecipeFile start={dir ? dir.replace(/\/recipes$/, "") : ""} onOpen={(p) => { rememberFile(p); setExt(p); setPicking(false); setOpen(null); }} />}
+      {picking && <OpenRecipeFile start={dir ? dir.replace(/\/recipes(\/rtl)?$/, "") : ""} onOpen={(p) => { rememberFile(p); setExt(p); setPicking(false); setOpen(null); }} />}
       {ext && <div className="card-row rc-row sel" data-testid="rc-ext">
         <div><b>Opened file</b> <code className="small">{ext}</code>
           <button className="small" title="Close this file" style={{ marginLeft: 6 }} onClick={() => setExt(null)}>✕</button></div>
@@ -349,12 +349,94 @@ function SaveFromHistory({ onSaved }: { onSaved: (name: string) => void }) {
   );
 }
 
-/** "Save as recipe…" for the operations queued in the Change set (one step). */
+/** Inline form to save the Change set queue as a recipe (name + description, replaces window.prompt). */
+export function SaveQueueRecipeForm({ queue, onSaved, onCancel, onErr }: {
+  queue: Op[]; onSaved: (msg: string) => void; onCancel: () => void; onErr?: (msg: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const valid = /^[A-Za-z0-9_.-]{1,64}$/.test(name.trim());
+  const submit = () => {
+    if (!valid || !queue.length) return;
+    setBusy(true); setErr(null);
+    api.saveRecipe({
+      name: name.trim(),
+      description: desc.trim(),
+      steps: [{ title: describe(queue[0]) + (queue.length > 1 ? ` (+${queue.length - 1})` : ""), operations: queue }],
+    }).then((r) => onSaved(`Saved recipe ${r.name} (${r.file})`))
+      .catch((e) => { setErr(e.message); onErr?.(e.message); })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="rc-save" data-testid="rc-queue-form">
+      <div className="xtable-title">Save Change set as recipe</div>
+      <label className="cs-f"><span>Name</span>
+        <input autoFocus data-testid="rc-queue-name" value={name} placeholder="letters, digits, _ . -"
+               onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") onCancel(); }} /></label>
+      <label className="cs-f"><span>Description</span>
+        <input data-testid="rc-queue-desc" value={desc} placeholder="optional description"
+               onChange={(e) => setDesc(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") onCancel(); }} /></label>
+      <div className="xrow">
+        <button className="primary" data-testid="rc-queue-save" disabled={busy || !valid || !queue.length} onClick={submit}>{busy ? "Saving…" : "Save recipe"}</button>
+        <button data-testid="rc-queue-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+      {err && <div className="err" data-testid="rc-queue-error">{err}</div>}
+    </div>
+  );
+}
+
+/** "Save as recipe…" for the operations queued in the Change set (one step) — opens an inline modal form (name + description). */
 export function saveQueueAsRecipe(queue: Op[], onDone: (msg: string) => void, onErr: (msg: string) => void) {
-  const name = window.prompt("Save the change set as recipe (letters, digits, _ . -):", "");
-  if (!name) return;
-  api.saveRecipe({ name: name.trim(), steps: [{ title: describe(queue[0]) + (queue.length > 1 ? ` (+${queue.length - 1})` : ""), operations: queue }] })
-    .then((r) => onDone(`Saved recipe ${r.name} (${r.file})`)).catch((e) => onErr(e.message));
+  if (!queue.length) return;
+  const host = document.createElement("div");
+  host.className = "xmodal-bg";
+  host.dataset.testid = "rc-queue-modal";
+  const close = () => { host.remove(); };
+  host.addEventListener("click", (e) => { if (e.target === host) close(); });
+  const box = document.createElement("div");
+  box.className = "xmodal dlg";
+  box.setAttribute("role", "dialog");
+  box.innerHTML = `<div class="dlg-head"><h4>Save Change set as recipe</h4><button type="button" data-testid="rc-queue-close">✕</button></div>
+    <div class="rc-save" data-testid="rc-queue-form">
+      <label class="cs-f"><span>Name</span><input data-testid="rc-queue-name" placeholder="letters, digits, _ . -" /></label>
+      <label class="cs-f"><span>Description</span><input data-testid="rc-queue-desc" placeholder="optional description" /></label>
+      <div class="xrow"><button type="button" class="primary" data-testid="rc-queue-save">Save recipe</button>
+        <button type="button" data-testid="rc-queue-cancel">Cancel</button></div>
+      <div class="err" data-testid="rc-queue-error" style="display:none"></div>
+    </div>`;
+  host.appendChild(box);
+  document.body.appendChild(host);
+  const nameIn = box.querySelector<HTMLInputElement>('[data-testid="rc-queue-name"]')!;
+  const descIn = box.querySelector<HTMLInputElement>('[data-testid="rc-queue-desc"]')!;
+  const saveBtn = box.querySelector<HTMLButtonElement>('[data-testid="rc-queue-save"]')!;
+  const cancelBtn = box.querySelector<HTMLButtonElement>('[data-testid="rc-queue-cancel"]')!;
+  const closeBtn = box.querySelector<HTMLButtonElement>('[data-testid="rc-queue-close"]')!;
+  const errEl = box.querySelector<HTMLDivElement>('[data-testid="rc-queue-error"]')!;
+  const valid = () => /^[A-Za-z0-9_.-]{1,64}$/.test(nameIn.value.trim());
+  const sync = () => { saveBtn.disabled = !valid(); };
+  sync();
+  nameIn.addEventListener("input", sync);
+  const submit = () => {
+    if (!valid()) return;
+    saveBtn.disabled = true;
+    errEl.style.display = "none";
+    api.saveRecipe({
+      name: nameIn.value.trim(),
+      description: descIn.value.trim(),
+      steps: [{ title: describe(queue[0]) + (queue.length > 1 ? ` (+${queue.length - 1})` : ""), operations: queue }],
+    }).then((r) => { close(); onDone(`Saved recipe ${r.name} (${r.file})`); })
+      .catch((e) => { saveBtn.disabled = false; errEl.textContent = e.message; errEl.style.display = "block"; onErr(e.message); });
+  };
+  saveBtn.addEventListener("click", submit);
+  cancelBtn.addEventListener("click", close);
+  closeBtn.addEventListener("click", close);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+    if (e.key === "Enter" && valid()) submit();
+  });
+  nameIn.focus();
 }
 
 

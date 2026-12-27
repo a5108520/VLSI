@@ -24,6 +24,7 @@ export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instan
   const [mod, setMod] = useState<IoModule | null>(null);
   const [out, setOut] = useState<IoOut | null>(null);
   const [tab, setTab] = useState<Tab>(recipe ? "recipe" : "table");
+  const [jumpTarget, setJumpTarget] = useState<{ port: string; col?: string; seq: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -68,12 +69,12 @@ export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instan
         {Object.keys(out?.rtl_differences ?? {}).length > 0 && <div className="xnote warn" data-testid="io-rtl-diffs" style={{ cursor: "pointer" }} onClick={() => setTab("compare")}>The saved records differ from the current RTL: {Object.entries(out!.rtl_differences!).map(([k, n]) => `${n} ${k}`).join(", ")}. Nothing is changed for you: open Compare to accept or keep each one (click here).</div>}
         {(out?.new_ports?.length ?? 0) > 0 && <div className="xnote warn" data-testid="io-new-ports">{out!.new_ports!.length} port(s) are new in the RTL and not reviewed yet (added to the table, cells unresolved until you set them or a rule resolves them): {out!.new_ports!.slice(0, 12).join(", ")}{out!.new_ports!.length > 12 ? " ..." : ""}</div>}
         <div className="io-body">
-          {tab === "table" && <TableTab st={st} busy={busy} apply={apply} />}
+          {tab === "table" && <TableTab st={st} busy={busy} apply={apply} jumpTarget={jumpTarget} />}
           {tab === "compare" && <CompareTab st={st} apply={apply} busy={busy} />}
           {tab === "hierarchy" && <HierarchyTab st={st} mod={mod} apply={apply} run={run} busy={busy} />}
           {tab === "rules" && <RulesTab st={st} apply={apply} busy={busy} onHelp={onHelp} />}
-          {tab === "validate" && <ValidateTab st={st} />}
-          {tab === "export" && <ExportTab st={st} run={run} busy={busy} />}
+          {tab === "validate" && <ValidateTab st={st} onJumpCell={(port, col) => { setJumpTarget({ port, col, seq: Date.now() }); setTab("table"); }} />}
+          {tab === "export" && <ExportTab st={st} run={run} busy={busy} onValidate={() => setTab("validate")} />}
           {tab === "recipe" && <RecipeTab st={st} run={run} busy={busy} onOut={(r) => setOut(r)} focus={recipe} />}
         </div>
       </>}
@@ -153,13 +154,26 @@ const cellText = (r: IoRow, c: string) => c === "PORT" ? r.port : (r.cells[c]?.v
 function HeaderFilter({ col, rows, keep, at, onChange, onClose }: { col: string; rows: IoRow[]; keep?: string[]; at: { x: number; y: number };
   onChange: (keep: string[] | null) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [onClose]);
   const counts = new Map<string, number>();
   for (const r of rows) { const v = cellText(r, col); counts.set(v, (counts.get(v) ?? 0) + 1); }
   const values = Array.from(counts.keys()).sort((a, b) => a === EMPTY ? -1 : b === EMPTY ? 1 : a.localeCompare(b, undefined, { numeric: true }));
   const shown = values.filter((v) => !q || v.toLowerCase().includes(q.toLowerCase()));
   const cur = new Set(keep ?? values);
   const set = (n: Set<string>) => onChange(n.size === values.length ? null : Array.from(n));
-  return <div className="io-hf" data-testid="io-hf-menu" style={{ left: at.x, top: at.y }} onClick={(e) => e.stopPropagation()}>
+  return <div ref={ref} className="io-hf" data-testid="io-hf-menu" style={{ left: at.x, top: at.y }} onClick={(e) => e.stopPropagation()}>
     <input autoFocus placeholder="search values" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }} />
     <div className="xrow small"><button className="small" onClick={() => set(new Set([...cur, ...shown]))}>all{q ? " shown" : ""}</button>
       <button className="small" onClick={() => set(new Set([...cur].filter((v) => !shown.includes(v))))}>none{q ? " shown" : ""}</button>
@@ -215,7 +229,7 @@ function useIoFilters(st: IoState, p: string, wantLinks = false) {
   return { keep, bar, rx, reErr, links, linkErr, rxPorts, byRegex, selector };
 }
 
-function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Apply }) {
+function TableTab({ st, busy, apply, jumpTarget }: { st: IoState; busy: boolean; apply: Apply; jumpTarget?: { port: string; col?: string; seq: number } | null }) {
   const [edit, setEdit] = useState<{ port: string; col: string; value: string } | null>(null);
   const [fillCol, setFillCol] = useState("");
   const [fillVal, setFillVal] = useState("-");
@@ -230,6 +244,17 @@ function TableTab({ st, busy, apply }: { st: IoState; busy: boolean; apply: Appl
   const [colF, setColF] = useState<Record<string, string[]>>({});       // header filters: column -> the values kept
   const [openF, setOpenF] = useState<{ col: string; x: number; y: number } | null>(null);
   const F = useIoFilters(st, "io", showLinks);
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const col = jumpTarget.col && st.columns.includes(jumpTarget.col) ? jumpTarget.col : (st.columns[0] ?? "PORT");
+    setFocus({ port: jumpTarget.port, col });
+    setColF({});
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-testid="io-cell-${CSS.escape(jumpTarget.port)}-${CSS.escape(col)}"]`)
+        ?? document.querySelector(`[data-testid="io-row-${CSS.escape(jumpTarget.port)}"]`);
+      (el as HTMLElement | null)?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+    });
+  }, [jumpTarget?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
   const { rx, reErr, links, linkErr } = F;
   const rows = st.rows.filter((r) => {
     if (!F.keep(r)) return false;
@@ -369,9 +394,26 @@ function CompareTab({ st, apply, busy }: { st: IoState; apply: Apply; busy: bool
   if (err) return <div className="xnote bad">{err}</div>;
   if (!diffs) return <div className="empty">comparing…</div>;
   const rest = diffs.filter((d) => d.kind !== "unchanged");
+  const batchable = rest.filter((d) => d.kind === "added" || d.kind === "removed" || d.kind === "range");
+  const acceptBatch = async (items: IoDiff[], label: string) => {
+    if (!items.length || !window.confirm(`Accept ${items.length} ${label} difference(s)?`)) return;
+    let last: IoOut | null = null;
+    for (const d of items) {
+      last = await apply(api.ioResolve(st.module, d, true));
+      if (!last) break;
+    }
+    if (last) load();
+  };
   return <div data-testid="io-compare">
-    <div className="small muted">{diffs.length - rest.length} port(s) match the RTL; {rest.length} difference(s). Nothing is changed until you accept it;
-      a rename is only a suggestion (same direction and width, similar name).</div>
+    <div className="xrow small">
+      <span className="muted">{diffs.length - rest.length} port(s) match the RTL; {rest.length} difference(s). Nothing is changed until you accept it;
+        a rename is only a suggestion (same direction and width, similar name).</span>
+      {batchable.length > 1 && <span className="right">
+        <button className="small primary" data-testid="io-diff-accept-all" disabled={busy}
+          title="Accept all added, removed, and bus-range differences (rename suggestions are kept for individual review)"
+          onClick={() => acceptBatch(batchable, "added/removed/range")}>Accept all ({batchable.length})</button>
+      </span>}
+    </div>
     <table className="xtable"><tbody>{rest.map((d, i) => <tr key={i} data-testid={`io-diff-${d.kind}`}>
       <td><span className={`io-pill ${d.kind === "unchanged" ? "ok" : d.kind === "rename?" ? "proposed" : "conflict"}`}>{d.kind}</span></td>
       <td>{d.message}</td>
@@ -770,7 +812,7 @@ function RulesTab({ st, apply, busy, onHelp }: { st: IoState; apply: Apply; busy
 }
 
 /* ------------------------------------------------------------------ validate */
-function ValidateTab({ st }: { st: IoState }) {
+function ValidateTab({ st, onJumpCell }: { st: IoState; onJumpCell?: (row: string, col?: string) => void }) {
   const [v, setV] = useState<IoValidation | null>(null);
   const [sev, setSev] = useState("error");
   const [err, setErr] = useState<string | null>(null);
@@ -786,20 +828,37 @@ function ValidateTab({ st }: { st: IoState }) {
       <td>{c.error ? <span className="io-pill conflict">{c.error} error</span> : null}{c.warning ? <span className="io-pill proposed">{c.warning} warning</span> : null}
         {c.unverified ? <span className="io-pill unresolved">{c.unverified} unverified</span> : null}{!c.error && !c.warning && !c.unverified ? <span className="io-pill ok">ok</span> : null}</td></tr>; })}</tbody></table>
     <div className="xrow small">{["error", "warning", "unverified", ""].map((s) => <button key={s} className={sev === s ? "primary small" : "small"} onClick={() => setSev(s)}>{s || "all"}</button>)}</div>
-    <table className="xtable small"><tbody>{fs.slice(0, 500).map((f, i) => <tr key={i}><td>L{f.layer}</td><td>{f.row ?? ""}</td><td>{f.column ?? ""}</td><td>{f.message}</td></tr>)}</tbody></table>
+    <table className="xtable small"><tbody>{fs.slice(0, 500).map((f, i) => <tr key={i}
+      style={onJumpCell && f.row ? { cursor: "pointer" } : undefined}
+      title={onJumpCell && f.row ? `Jump to ${f.row}${f.column ? ` · ${f.column}` : ""} in Table` : undefined}
+      onClick={onJumpCell && f.row ? () => onJumpCell(f.row!, f.column ?? undefined) : undefined}>
+      <td>L{f.layer}</td><td>{f.row ? <code>{f.row}</code> : ""}</td><td>{f.column ?? ""}</td><td>{f.message}</td>
+      {onJumpCell && f.row && <td><button className="small" data-testid={`io-val-jump-${i}`} onClick={(e) => { e.stopPropagation(); onJumpCell(f.row!, f.column ?? undefined); }}>Go to cell</button></td>}
+    </tr>)}</tbody></table>
     {fs.length > 500 && <div className="small muted">… {fs.length - 500} more</div>}
   </div>;
 }
 
 /* ------------------------------------------------------------------ export */
-function ExportTab({ st, run, busy }: { st: IoState; run: Run; busy: boolean }) {
+function ExportTab({ st, run, busy, onValidate }: { st: IoState; run: Run; busy: boolean; onValidate?: () => void }) {
     // a loaded .io is written back to its own path; otherwise empty = the current output run (out/out_.../io/), else io/<module>.io
   const [path, setPath] = useState(st.baseline?.path && !st.baseline.path.includes("/") && !st.baseline.path.includes("\\") ? `io/${st.baseline.path}` : st.baseline?.path || "");
   const [pv, setPv] = useState<{ path: string; exists: boolean; changed: boolean; diff: string; written: boolean } | null>(null);
+  const [val, setVal] = useState<IoValidation | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const preview = () => { setErr(null); api.ioExport({ module: st.module, path, dry_run: true }).then(setPv).catch((e) => { setPv(null); setErr(e.message); }); };
-  useEffect(preview, [st]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    preview();
+    api.ioValidate(st.module).then(setVal).catch(() => setVal(null));
+  }, [st]);  // eslint-disable-line react-hooks/exhaustive-deps
   return <div data-testid="io-export">
+    {val && val.counts.error > 0 && (
+      <div className="xnote warn" data-testid="io-export-val-warn">
+        Validation currently reports <b>{val.counts.error} error(s)</b>{val.counts.warning ? ` and ${val.counts.warning} warning(s)` : ""}.
+        Review them before exporting.
+        {onValidate && <> <button className="small" data-testid="io-export-open-val" onClick={onValidate}>Open Validate tab</button></>}
+      </div>
+    )}
     <div className="xrow"><label>File</label><input data-testid="io-export-path" value={path} placeholder={outputRun.get() ? "empty = the current output run (out/…/io/)" : `empty = io/${st.module}.io`} onChange={(e) => setPath(e.target.value)} />
       <button data-testid="io-export-preview" onClick={preview}>Preview</button></div>
     {err && <div className="xnote bad" data-testid="io-export-error">{err}</div>}

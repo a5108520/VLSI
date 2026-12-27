@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
+import weakref
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -91,17 +93,39 @@ class _Index:
         return out
 
 
-_INDEX: list[tuple[DesignModel, _Index]] = []   # a few recent snapshot models (identity-checked)
+_INDEX_LOCK = threading.Lock()
+_INDEX: list[tuple[weakref.ref[DesignModel], str, _Index]] = []   # weak refs so evicted models are never pinned in RAM
 
 
 def _index(model: DesignModel) -> _Index:
-    for m, ix in _INDEX:
-        if m is model:
-            return ix
+    with _INDEX_LOCK:
+        alive: list[tuple[weakref.ref[DesignModel], str, _Index]] = []
+        hit: _Index | None = None
+        for ref, sid, ix in _INDEX:
+            m = ref()
+            if m is None:
+                continue
+            if m is model:
+                hit = ix
+            alive.append((ref, sid, ix))
+        _INDEX[:] = alive
+        if hit is not None:
+            return hit
     ix = _Index(model)
-    _INDEX.insert(0, (model, ix))
-    del _INDEX[4:]
+    with _INDEX_LOCK:
+        _INDEX.insert(0, (weakref.ref(model), model.snapshot_id, ix))
+        del _INDEX[4:]
     return ix
+
+
+def prune_index(keep_sids: set[str] | None = None) -> None:
+    """Drop dead weak refs (and entries outside ``keep_sids`` when given) from the builder index cache."""
+    with _INDEX_LOCK:
+        _INDEX[:] = [
+            (ref, sid, ix)
+            for ref, sid, ix in _INDEX
+            if ref() is not None and (keep_sids is None or sid in keep_sids)
+        ]
 
 
 class _Builder:
@@ -183,8 +207,9 @@ class _Builder:
         elif k == "CAST":
             out = self._cast(eid, x, kids)
         elif k in ("BINARY_OPERATOR", "UNARY_OPERATOR"):
-            name = (x.op or "").rsplit(".", 1)[-1]
-            op = (BINARY_OPS if k == "BINARY_OPERATOR" else UNARY_OPS).get(name)
+            name = (x.op or "").rsplit(".", 1)[-1].strip()
+            table = BINARY_OPS if k == "BINARY_OPERATOR" else UNARY_OPS
+            op = table.get(name) or table.get(name.lower())
             want = 2 if k == "BINARY_OPERATOR" else 1
             if op is None or len(kids) != want:
                 out = self._node(eid, Op.UNKNOWN, x, label=x.text or name, reason=f"operator {x.op} is not modelled",

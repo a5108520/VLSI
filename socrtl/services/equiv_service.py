@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -80,20 +81,52 @@ class ModuleCheck:
 
 
 # ------------------------------------------------------------------------------------------------- yosys
-def run_yosys(script: str, work: Path, name: str, timeout_s: int) -> tuple[int, str]:
+def _run_cancellable(cmd: list[str], cwd: Path | None, timeout_s: int, env: dict[str, str] | None = None,
+                     cancel: threading.Event | None = None) -> tuple[int, str, str, bool, bool]:
+    """Run subprocess, polling ``cancel`` and ``timeout_s``. Returns (rc, stdout, stderr, timed_out, cancelled)."""
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if cancel is not None and cancel.is_set():
+            p.terminate()
+            try:
+                out, err = p.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, err = p.communicate()
+            return 130, out or "", err or "", False, True
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            p.terminate()
+            try:
+                out, err = p.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, err = p.communicate()
+            return 124, out or "", err or "", True, False
+        try:
+            out, err = p.communicate(timeout=min(0.25, rem))
+            return p.returncode, out or "", err or "", False, False
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_yosys(script: str, work: Path, name: str, timeout_s: int,
+              cancel: threading.Event | None = None) -> tuple[int, str]:
     """Run a Yosys script (WebAssembly, in its own process). Returns (exit code, log text)."""
     ys, log = work / f"{name}.ys", work / f"{name}.log"
     ys.write_text(script, encoding="utf-8")
     cmd = [sys.executable, "-c", "import sys; from yowasp_yosys import run_yosys; sys.exit(run_yosys(sys.argv[1:]))",
            "-q", "-l", log.name, "-s", ys.name]
-    try:
-        p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        return 124, (log.read_text("utf-8", "replace") if log.is_file() else "") + f"\nERROR: timed out after {timeout_s}s"
+    rc, stdout, stderr, timed_out, cancelled = _run_cancellable(cmd, work, timeout_s, cancel=cancel)
     text = log.read_text("utf-8", "replace") if log.is_file() else ""
-    if p.returncode and "ERROR" not in text:
-        text += "\n" + (p.stderr or p.stdout)
-    return p.returncode, text
+    if cancelled:
+        return 130, text + "\nERROR: cancelled"
+    if timed_out:
+        return 124, text + f"\nERROR: timed out after {timeout_s}s"
+    if rc and "ERROR" not in text:
+        text += "\n" + (stderr or stdout)
+    return rc, text
 
 
 def _q(p: str) -> str:
@@ -270,7 +303,7 @@ def _sv_side(side: str, trees: Trees, proj: Any, top: str, params: dict[str, str
 
 
 def _vhdl_netlist(side: str, trees: Trees, proj: Any, top: str, params: dict[str, str], work: Path,
-                  timeout_s: int) -> tuple[Path | None, str]:
+                  timeout_s: int, cancel: threading.Event | None = None) -> tuple[Path | None, str]:
     ghdl = proj.compiler.get("ghdl") or {}
     args = [f"--std={ghdl.get('std', '08')}", *[str(o) for o in ghdl.get("ghdl_options") or []]]
     if "-fsynopsys" in args:
@@ -288,14 +321,15 @@ def _vhdl_netlist(side: str, trees: Trees, proj: Any, top: str, params: dict[str
     out = work / f"{side}_netlist.v"
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(socrtl.__file__).resolve().parent.parent) + os.pathsep + env.get("PYTHONPATH", "")
-    try:
-        p = subprocess.run([sys.executable, "-m", "socrtl.workers.ghdl_synth", str(out), *args], capture_output=True,
-                           text=True, timeout=timeout_s, env=env)
-    except subprocess.TimeoutExpired:
+    rc, stdout, stderr, timed_out, cancelled = _run_cancellable(
+        [sys.executable, "-m", "socrtl.workers.ghdl_synth", str(out), *args], None, timeout_s, env=env, cancel=cancel)
+    if cancelled:
+        return None, "cancelled"
+    if timed_out:
         return None, f"GHDL synthesis timed out after {timeout_s}s"
-    if p.returncode or not out.is_file():
-        said = [ln.strip() for ln in f"{p.stderr}\n{p.stdout}".splitlines() if ln.strip()][-4:]
-        return None, "GHDL could not synthesize it: " + (" | ".join(said) or f"exit {p.returncode}")
+    if rc or not out.is_file():
+        said = [ln.strip() for ln in f"{stderr}\n{stdout}".splitlines() if ln.strip()][-4:]
+        return None, "GHDL could not synthesize it: " + (" | ".join(said) or f"exit {rc}")
     return out, ""
 
 
@@ -352,13 +386,15 @@ def _verdict(rc: int, log: str) -> tuple[str, str, list[str], int, int]:
 # ------------------------------------------------------------------------------------------------- the check
 def check(project: Any, db: Path, changes_root: Path | None, scope: str | None = None, since: str | None = None,
           out_root: Path | None = None, depth: int = 8, timeout_s: int = 900, jobs: int = 2,
-          say: Callable[[str], None] = lambda _m: None) -> dict[str, Any]:
+          say: Callable[[str], None] = lambda _m: None, cancel: threading.Event | None = None) -> dict[str, Any]:
     """Check every changed module in ``scope``. Returns the equiv.yaml content (``folder`` = where it was written).
     ``since``: the snapshot to compare with - default the previous build (what the last change did); ``"baseline"`` the
-    first build; or a snapshot id."""
+    first build; or a snapshot id. ``cancel``: optional Event to cancel a running check cleanly."""
     why = available()
     if why:
         raise EquivError(why)
+    if cancel is not None and cancel.is_set():
+        raise EquivError("cancelled")
     from socrtl.model.persistence import SnapshotStore
     from socrtl.services import review_service as RV
     from socrtl.services.compilation_service import CompilationManager
@@ -393,10 +429,7 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
     shared_files = files_of(gx, {"SV_PACKAGE", "SV_INTERFACE"}) | files_of(gd, {"SV_PACKAGE", "SV_INTERFACE"})
     shared_change = [rel for rel in changed if rel not in module_files]          # an include file, or not compiled
     pkg_change = [rel for rel in changed if rel in shared_files]                 # a package / interface
-    everything = bool(shared_change or pkg_change)
-    if everything:
-        notes.append("a file that is not a module of its own changed (" + ", ".join(sorted(set(shared_change + pkg_change))[:5])
-                     + "): it may be included or imported anywhere, so every module in the scope is checked")
+    non_mod_changed = sorted(set(shared_change + pkg_change))
 
     from functools import lru_cache
 
@@ -422,6 +455,64 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
         except OSError:
             return None
 
+    # Narrow package / interface / header changes conservatively to files that actually reference them
+    # (transitively across packages/headers); fall back to checking everything if any changed non-module file
+    # has no identifiable symbol/header name or might affect compilation globally (e.g. manifest/filelist/macros).
+    everything = False
+    affected_by_shared: set[str] = set()
+    if non_mod_changed:
+        all_rels = sorted({f.rel_path for f in (*gate_m.files, *gold_m.files)})
+        def_names_by_file: dict[str, set[str]] = {}
+        for mx in (gx, gd):
+            for d_ in mx.m.definitions:
+                if d_.kind.value in ("SV_PACKAGE", "SV_INTERFACE"):
+                    fd = mx.file_of(d_)
+                    if fd is not None:
+                        def_names_by_file.setdefault(fd.rel_path, set()).add(d_.name)
+        seed_tokens: set[str] = set()
+        can_narrow = True
+        for rel in non_mod_changed:
+            if rel in def_names_by_file:
+                seed_tokens.update(def_names_by_file[rel])
+            elif Path(rel).suffix.lower() in (".svh", ".vh", ".h"):
+                seed_tokens.add(Path(rel).name)
+            else:
+                can_narrow = False
+                break
+        if can_narrow and seed_tokens:
+            def _file_text(rel: str) -> str:
+                b1, b2 = gate_bytes(rel), gold_bytes(rel)
+                return ((b1.decode("utf-8", "replace") if b1 else "") + "\n"
+                        + (b2.decode("utf-8", "replace") if b2 else ""))
+
+            texts = {rel: _file_text(rel) for rel in all_rels}
+            # Transitive closure: if a changed header/pkg is referenced by another pkg/header, propagate its tokens too
+            frontier = set(seed_tokens)
+            seen_tokens = set(seed_tokens)
+            affected_by_shared.update(non_mod_changed)
+            while frontier:
+                pat = re.compile("|".join(
+                    (re.escape(t) if "." in t else rf"\b{re.escape(t)}\b") for t in sorted(frontier)))
+                next_tokens: set[str] = set()
+                for rel, txt in texts.items():
+                    if rel in affected_by_shared:
+                        continue
+                    if pat.search(txt):
+                        affected_by_shared.add(rel)
+                        for dn in def_names_by_file.get(rel, ()):
+                            if dn not in seen_tokens:
+                                next_tokens.add(dn)
+                        if Path(rel).suffix.lower() in (".svh", ".vh", ".h") and Path(rel).name not in seen_tokens:
+                            next_tokens.add(Path(rel).name)
+                seen_tokens.update(next_tokens)
+                frontier = next_tokens
+            notes.append("shared file(s) changed (" + ", ".join(non_mod_changed[:5])
+                         + "): checking modules whose sources reference them")
+        else:
+            everything = True
+            notes.append("a file that is not a module of its own changed (" + ", ".join(non_mod_changed[:5])
+                         + "): it may be included or imported anywhere, so every module in the scope is checked")
+
     modules: dict[str, list[Any]] = {}
     for i in in_scope:
         d = gx.defs.get(i.definition_id)
@@ -441,14 +532,15 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
         f = gx.file_of(d)
         if d.kind.value == "VHDL_ENTITY":
             files = _arch_files(gx, name) | _arch_files(gd, name)
-            is_changed = any(r in changed for r in files)
+            is_changed = any(r in changed or r in affected_by_shared for r in files)
         else:
             rel = f.rel_path if f else None
             fo = gd.file_of(old)
             if rel is None or fo is None:
-                is_changed = (rel in changed) if rel else False
+                is_changed = ((rel in changed or rel in affected_by_shared) if rel else False)
             else:
-                is_changed = gx.text(d, gate_bytes(rel)) != gd.text(old, gold_bytes(fo.rel_path))
+                is_changed = (gx.text(d, gate_bytes(rel)) != gd.text(old, gold_bytes(fo.rel_path))
+                              or rel in affected_by_shared or fo.rel_path in affected_by_shared)
         if not (is_changed or everything):
             unchanged += 1
             continue
@@ -501,6 +593,9 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
         lang = "VHDL" if d.kind.value == "VHDL_ENTITY" else "SystemVerilog"
         mc = ModuleCheck(name, lang, NOT_CHECKED, params=params,
                          instances=[i.path for i in insts if dict(i.parameter_values) == params])
+        if cancel is not None and cancel.is_set():
+            mc.reason = "cancelled"
+            return mc
         t = time.monotonic()
         rep = mc.instances[0] if mc.instances else insts[0].path
         # the interface first: different ports = an intended change, nothing to prove
@@ -551,9 +646,9 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
             else:
                 nets = {}
                 for side in ("gold", "gate"):
-                    net, why = _vhdl_netlist(side, trees, project, name, params, work, timeout_s)
+                    net, why = _vhdl_netlist(side, trees, project, name, params, work, timeout_s, cancel=cancel)
                     if net is None:
-                        mc.reason = f"{'before' if side == 'gold' else 'now'}: {why}"
+                        mc.reason = "cancelled" if why == "cancelled" else f"{'before' if side == 'gold' else 'now'}: {why}"
                         return mc
                     nets[side] = net
                 s_gold, others = _vhdl_side("gold", nets["gold"], name)
@@ -564,7 +659,7 @@ def check(project: Any, db: Path, changes_root: Path | None, scope: str | None =
                        + "design -copy-from gold -as gold gold\ndesign -copy-from gate -as gate gate\n"
                        + "equiv_make gold gate equiv\nhierarchy -top equiv -check\nasync2sync\n"
                        + f"equiv_simple -seq {depth}\nequiv_status\nequiv_induct -seq {depth}\nequiv_status\n")
-            rc, log = run_yosys(script, work, "check", timeout_s)
+            rc, log = run_yosys(script, work, "check", timeout_s, cancel=cancel)
             mc.verdict, mc.reason, mc.differences, mc.proven, mc.unproven = _verdict(rc, log)
             if mc.verdict == NOT_PROVEN and moved_ports:
                 mc.reason = (f"sub-instance {', '.join(moved_ports)} has other ports now (see its own result): what is "

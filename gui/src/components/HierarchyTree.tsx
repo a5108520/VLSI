@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { PATTERN_HELP } from "../pattern";
-import { rowToTree, worstSeverity, type TreeNode } from "../model";
+import { parentPath, rowToTree, worstSeverity, type TreeNode } from "../model";
 import type { HierarchyRow } from "../types";
+import { ContextMenu, type MenuEntry, type MenuState } from "./SchematicEdit";
 
 interface Props {
   selectedPath: string | null;
   issuesByPath: Record<string, Record<string, number>>;
   onSelect: (path: string, childCount: number) => void;
+  onOpenRtl?: (path: string) => void;
+  onPortMap?: (path: string) => void;
+  onConnectivity?: (path: string) => void;
+  onLogicDetail?: (path: string) => void;
 }
 
 /** Build a full tree from flat depth-first rows. */
@@ -39,7 +44,32 @@ function replace(node: TreeNode, path: string, children: TreeNode[]): TreeNode {
   return { ...node, children: node.children.map((c) => replace(c, path, children)) };
 }
 
-export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
+function findNode(node: TreeNode | null, path: string): TreeNode | null {
+  if (!node) return null;
+  if (node.path === path) return node;
+  if (!node.children) return null;
+  for (const c of node.children) {
+    if (path === c.path || path.startsWith(c.path + ".")) {
+      const hit = findNode(c, path);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function ancestorPaths(rootPath: string, targetPath: string): string[] {
+  if (!targetPath || targetPath === rootPath || !targetPath.startsWith(rootPath + ".")) return [];
+  const rest = targetPath.slice(rootPath.length + 1).split(".");
+  const out: string[] = [rootPath];
+  let cur = rootPath;
+  for (let i = 0; i < rest.length - 1; i++) {
+    cur = `${cur}.${rest[i]}`;
+    out.push(cur);
+  }
+  return out;
+}
+
+export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl, onPortMap, onConnectivity, onLogicDetail }: Props) {
   const [root, setRoot] = useState<TreeNode | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
@@ -47,7 +77,12 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
   const searchSeq = useRef(0);
+  const rootRef = useRef<TreeNode | null>(null);
+  rootRef.current = root;
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
   useEffect(() => {
     api.hierarchy(undefined, 1).then((rows) => {
@@ -58,10 +93,15 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
     }).catch((e) => setErr(e.message));
   }, []);
 
-  const loadChildren = useCallback(async (path: string) => {
+  const loadChildren = useCallback(async (path: string): Promise<TreeNode[]> => {
     const rows = await api.hierarchy(path, 1);
     const kids = rows.filter((r) => r.depth === 1).map(rowToTree);
-    setRoot((r) => (r ? replace(r, path, kids) : r));
+    setRoot((r) => {
+      const next = r ? replace(r, path, kids) : r;
+      rootRef.current = next;
+      return next;
+    });
+    return kids;
   }, []);
 
   const toggle = useCallback(async (n: TreeNode) => {
@@ -73,6 +113,43 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
     }
     setOpen(next);
   }, [open, loadChildren]);
+
+  // Auto-reveal ancestors and scroll into view whenever selectedPath changes
+  useEffect(() => {
+    if (!selectedPath || !rootRef.current || query.trim()) return;
+    let cancel = false;
+    setFocusedPath(selectedPath);
+    const ancestors = ancestorPaths(rootRef.current.path, selectedPath);
+    (async () => {
+      let cur = rootRef.current;
+      for (const anc of ancestors) {
+        if (cancel || !cur) return;
+        const node = findNode(cur, anc);
+        if (node && node.childCount > 0 && node.children === null) {
+          try {
+            const kids = await loadChildren(anc);
+            if (cancel) return;
+            cur = cur ? replace(cur, anc, kids) : cur;
+          } catch {
+            break;
+          }
+        }
+      }
+      if (cancel) return;
+      if (ancestors.length) {
+        setOpen((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const a of ancestors) if (!next.has(a)) { next.add(a); changed = true; }
+          return changed ? next : prev;
+        });
+      }
+      requestAnimationFrame(() => {
+        if (!cancel) rowRefs.current.get(selectedPath)?.scrollIntoView({ block: "nearest" });
+      });
+    })();
+    return () => { cancel = true; };
+  }, [selectedPath, loaded, query, loadChildren]);
 
   // Server-side hierarchy search: never downloads the whole 100k+ instance tree.
   useEffect(() => {
@@ -105,14 +182,93 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
   const q = query.trim();
   const shown = q ? (searchRes?.tree ?? null) : root;
 
+  const visibleNodes = useMemo(() => {
+    const out: TreeNode[] = [];
+    const walk = (n: TreeNode) => {
+      out.push(n);
+      const isOpen = q ? true : open.has(n.path);
+      if (isOpen && n.children) n.children.forEach(walk);
+    };
+    if (shown) walk(shown);
+    return out;
+  }, [shown, q, open]);
+
+  const collapseAll = () => {
+    setOpen(root ? new Set([root.path]) : new Set());
+  };
+
+  const openMenuFor = (n: TreeNode, x: number, y: number) => {
+    const isOpen = open.has(n.path);
+    const items: MenuEntry[] = [
+      { id: "tree-select", label: "Show in Schematic", run: () => onSelect(n.path, n.childCount) },
+      ...(onOpenRtl ? [{ id: "tree-rtl", label: "Open RTL", run: () => onOpenRtl(n.path) }] : []),
+      ...(onPortMap ? [{ id: "tree-ports", label: "Port map", run: () => onPortMap(n.path) }] : []),
+      ...(onConnectivity ? [{ id: "tree-conn", label: "Connectivity trace", run: () => onConnectivity(n.path) }] : []),
+      ...(onLogicDetail ? [{ id: "tree-logic", label: "Logic Detail", run: () => onLogicDetail(n.path) }] : []),
+      "-",
+      ...(n.childCount > 0 && !q ? [{ id: "tree-toggle", label: isOpen ? "Collapse" : "Expand", run: () => { void toggle(n); } }] : []),
+      { id: "tree-copy-path", label: "Copy hierarchical path", run: () => { void navigator.clipboard?.writeText(n.path); } },
+      { id: "tree-copy-def", label: `Copy module (${n.definition})`, run: () => { void navigator.clipboard?.writeText(n.definition); } },
+    ];
+    setMenu({ x, y, title: `${n.name} (${n.definition})`, items });
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!visibleNodes.length) return;
+    const curPath = focusedPath ?? selectedPath ?? visibleNodes[0].path;
+    const idx = Math.max(0, visibleNodes.findIndex((x) => x.path === curPath));
+    const cur = visibleNodes[idx];
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = visibleNodes[Math.min(visibleNodes.length - 1, idx + 1)];
+      setFocusedPath(next.path);
+      rowRefs.current.get(next.path)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prev = visibleNodes[Math.max(0, idx - 1)];
+      setFocusedPath(prev.path);
+      rowRefs.current.get(prev.path)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (cur.childCount > 0) {
+        if (!q && !open.has(cur.path)) void toggle(cur);
+        else if (cur.children && cur.children.length > 0) {
+          const child = cur.children[0];
+          setFocusedPath(child.path);
+          rowRefs.current.get(child.path)?.scrollIntoView({ block: "nearest" });
+        }
+      }
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (!q && cur.childCount > 0 && open.has(cur.path)) void toggle(cur);
+      else {
+        const par = parentPath(cur.path);
+        if (par && visibleNodes.some((x) => x.path === par)) {
+          setFocusedPath(par);
+          rowRefs.current.get(par)?.scrollIntoView({ block: "nearest" });
+        }
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      onSelect(cur.path, cur.childCount);
+    }
+  };
+
   const row = (n: TreeNode, depth: number): React.ReactNode => {
-    const isOpen = query ? true : open.has(n.path);
+    const isOpen = q ? true : open.has(n.path);
     const sev = worstSeverity(issuesByPath[n.path]);
+    const isSel = selectedPath === n.path;
+    const isFocused = focusedPath === n.path && !isSel;
     return (
       <div key={n.path}>
-        <div className={`tree-row ${selectedPath === n.path ? "sel" : ""}`} style={{ paddingLeft: 8 + depth * 14 }}
-             data-testid={`tree-node-${n.path}`}
-             onClick={() => onSelect(n.path, n.childCount)}>
+        <div
+          ref={(el) => { if (el) rowRefs.current.set(n.path, el); else rowRefs.current.delete(n.path); }}
+          className={`tree-row ${isSel ? "sel" : ""}`}
+          style={{ paddingLeft: 8 + depth * 14, ...(isFocused ? { outline: "1px solid var(--focus, #4d8dff)", outlineOffset: -1 } : undefined) }}
+          data-testid={`tree-node-${n.path}`}
+          onClick={() => { setFocusedPath(n.path); onSelect(n.path, n.childCount); }}
+          onContextMenu={(e) => { e.preventDefault(); setFocusedPath(n.path); openMenuFor(n, e.clientX, e.clientY); }}
+        >
           <span className="tree-toggle" data-testid={`tree-toggle-${n.path}`}
                 onClick={(e) => { e.stopPropagation(); if (n.childCount > 0) void toggle(n); }}>
             {n.childCount > 0 ? (isOpen ? "▾" : "▸") : "·"}
@@ -128,14 +284,19 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect }: Props) {
 
   return (
     <div className="panel tree" data-testid="hierarchy">
-      <input className="search" placeholder="search instances / definitions (glob, re:)" title={PATTERN_HELP} value={query}
-             data-testid="tree-search" onChange={(e) => setQuery(e.target.value)} />
-      <div className="tree-body">
+      <div className="tree-bar" style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 8px 4px" }}>
+        <input className="search" style={{ margin: 0, flex: 1, width: "auto", minWidth: 0 }} placeholder="search instances / definitions (glob, re:)" title={PATTERN_HELP} value={query}
+               data-testid="tree-search" onChange={(e) => setQuery(e.target.value)} />
+        <button className="small" data-testid="tree-collapse-all" title="Collapse all to top level" disabled={!root || !!q}
+                onClick={collapseAll}>⊟</button>
+      </div>
+      <div className="tree-body" tabIndex={0} onKeyDown={onKeyDown}>
         {err && <div className="err">{err}</div>}
         {q && searchRes?.truncated && <div className="muted small tree-note" data-testid="tree-truncated">first {searchRes.matches} matches shown: type more to narrow it</div>}
         {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{q ? (searching ? "searching..." : "no match") : loaded
           ? "No design: the last build elaborated nothing (the compile failed). See the errors in Problems / the compile log." : "loading..."}</div>}
       </div>
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
 }

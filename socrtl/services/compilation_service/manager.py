@@ -30,7 +30,7 @@ from socrtl.services.compilation_service.inputs import InputCheck, cache_get, ca
 from socrtl.services.compilation_service.inputs import record as record_inputs
 from socrtl.services.interface_service import build_interface_groups
 from socrtl.services.project_service import ResolvedProject
-from socrtl.workers.compile_worker.client import WorkerError
+from socrtl.workers.compile_worker.client import WorkerError, default_timeout_s
 from socrtl.workers.compile_worker.runner import run_frontend
 
 Isolation = Literal["inprocess", "subprocess"]
@@ -53,10 +53,10 @@ class CompilationOutcome:
 
 class CompilationManager:
     def __init__(self, store: SnapshotStore, isolation: Isolation = "inprocess",
-                 worker_timeout_s: int = 900) -> None:
+                 worker_timeout_s: int | None = None) -> None:
         self.store = store
         self.isolation = isolation
-        self.worker_timeout_s = worker_timeout_s
+        self.worker_timeout_s = default_timeout_s() if worker_timeout_s is None else worker_timeout_s
         self._say: Callable[[str], None] = lambda _m: None
         self._notice: Callable[[str, dict[str, Any]], None] = lambda _k, _d: None
         self._timings: list[tuple[str, float]] = []

@@ -31,36 +31,66 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
   const [ok, setOk] = useState<any>(null);
   const [tunnels, setTunnels] = useState<any[]>([]);
   const [saved, setSaved] = useState<Saved[]>(loadSaved());
+  const [vhdlWarn, setVhdlWarn] = useState<{ url: string; label: string } | null>(null);
   const poll = useRef<number | null>(null);
+  const activeTid = useRef<string | null>(null);
+  const cancelled = useRef(false);
   const refresh = () => api.tunnels().then(setTunnels).catch(() => setTunnels([]));
   useEffect(() => { refresh(); return () => { if (poll.current) window.clearInterval(poll.current); }; }, []);
   const label = `${user ? user + "@" : ""}${host}`;
   // a message belongs to the tab it came from (a By URL check error must not show under the SSH form)
-  const switchMode = (m: "server" | "url") => { if (busy) return; setMode(m); setErr(null); setOk(null); setProgress(null); };
+  const switchMode = (m: "server" | "url") => { if (busy) return; setMode(m); setErr(null); setOk(null); setProgress(null); setVhdlWarn(null); };
+
+  const cancelConnect = () => {
+    cancelled.current = true;
+    if (poll.current) { window.clearInterval(poll.current); poll.current = null; }
+    const tid = activeTid.current;
+    activeTid.current = null;
+    setBusy(false);
+    setProgress(null);
+    setErr("Connection cancelled.");
+    if (tid) api.closeTunnel(tid).then(refresh).catch(() => undefined);
+  };
 
   const connect = () => {
-    setBusy(true); setErr(null); setOk(null); setProgress(`Starting SoC Builder on ${host}…`);
+    cancelled.current = false;
+    activeTid.current = null;
+    setBusy(true); setErr(null); setOk(null); setVhdlWarn(null); setProgress(`Starting SoC Builder on ${host}…`);
     const done = (t: any) => {
       if (poll.current) { window.clearInterval(poll.current); poll.current = null; }
+      activeTid.current = null;
+      if (cancelled.current) return;
       setBusy(false); refresh();
       if (t.state === "open") {
         remember({ label: `${label}:${project}`, host, user, project, socbuilder: sb, folder }); setSaved(loadSaved());
+        if (t.vhdl === "unavailable") {
+          setProgress(null);
+          setVhdlWarn({ url: t.url, label });
+          return;
+        }
         setProgress("Connected - opening the remote design…");
         openRemote(t.url, label);
       } else { setProgress(null); setErr(t.message || `connection ${t.state}`); }
     };
     api.remoteConnect({ host: host.trim(), user: user.trim(), project: project.trim(), socbuilder: sb.trim(), folder: folder.trim() })
       .then((t) => {
+        if (cancelled.current) {
+          if (t?.id) api.closeTunnel(t.id).then(refresh).catch(() => undefined);
+          return;
+        }
+        if (t?.id) activeTid.current = t.id;
         if (t.state !== "starting") { done(t); return; }
         setProgress(t.message || "working on the server…");
         poll.current = window.setInterval(() => {   // the first compile can take minutes: follow the server's output
+          if (cancelled.current) return;
           api.tunnels().then((ts) => {
+            if (cancelled.current) return;
             const x = ts.find((y) => y.id === t.id);
             if (!x) return;
             if (x.state === "starting") setProgress(x.message); else done(x);
           }).catch(() => undefined);
         }, 2000);
-      }).catch((e) => { setBusy(false); setProgress(null); setErr(e.message); });
+      }).catch((e) => { if (!cancelled.current) { setBusy(false); setProgress(null); setErr(e.message); } });
   };
   const check = () => {
     setBusy(true); setErr(null); setOk(null);
@@ -94,9 +124,16 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
           <div className="muted small">Needs, once: an SSH key login to the server. In PowerShell: <code>ssh-keygen -t rsa -b 4096</code> (Enter to accept; RSA works with old and new servers), then
             <code>type $env:USERPROFILE\.ssh\id_rsa.pub | ssh {label || "user@server"} "cat &gt;&gt; ~/.ssh/authorized_keys"</code>.
             Any x86_64 Linux server (RHEL / Alma / Rocky 7, 8, 9, ...): SoC Builder brings everything it needs, including VHDL.</div>
-          <div className="dlg-actions"><button className="primary" data-testid="rm-connect" disabled={busy || !host.trim() || !project.trim()} onClick={connect}>
-            {busy ? "Connecting…" : "Connect"}</button></div>
+          <div className="dlg-actions">
+            <button className="primary" data-testid="rm-connect" disabled={busy || !host.trim() || !project.trim()} onClick={connect}>
+              {busy ? "Connecting…" : "Connect"}</button>
+            {busy && <button data-testid="rm-cancel" onClick={cancelConnect}>Cancel</button>}
+          </div>
           {progress && <div className="xnote info" data-testid="rm-progress">{progress}</div>}
+          {vhdlWarn && <div className="xnote warn" data-testid="rm-vhdl-warn">
+            Connected to <b>{vhdlWarn.label}</b>, but <b>VHDL (GHDL) is unavailable</b> on that server (SystemVerilog designs still work).
+            <div className="dlg-actions"><button className="primary" data-testid="rm-open-anyway" onClick={() => openRemote(vhdlWarn.url, vhdlWarn.label)}>Open remote design</button></div>
+          </div>}
         </> : <>
           <div className="muted dlg-sub">A SoC Builder server you can already reach (an SSH tunnel you opened, VS Code port forwarding, a reachable host).</div>
           <div className="xrow"><label>URL</label><input data-testid="rm-url" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") check(); }} />
@@ -112,6 +149,7 @@ export function RemoteDialog({ onClose }: { onClose: () => void }) {
           <div className="xtable-title">Open connections</div>
           {tunnels.filter((t) => t.state === "open" || t.state === "starting").map((t) => <div key={t.id} className="card-row small" data-testid={`rm-tunnel-${t.id}`}>
             <b>{t.user ? t.user + "@" : ""}{t.host}</b> {t.project && <code>{t.project}</code>} <span className="muted">{t.state}</span>
+            {t.vhdl === "unavailable" && <span className="bad small" data-testid="rm-tunnel-vhdl-warn" title="GHDL/VHDL could not load on this server"> (VHDL unavailable)</span>}
             {t.state === "open" && <button className="small" onClick={() => openRemote(t.url, `${t.user ? t.user + "@" : ""}${t.host}`)}>Open</button>}
             <button className="small" onClick={() => api.closeTunnel(t.id).then(refresh)}>Disconnect</button>
           </div>)}

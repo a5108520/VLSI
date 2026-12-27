@@ -103,6 +103,7 @@ class _Handle:
     declared: set[str]
     file_bytes: dict[str, bytes] = field(default_factory=dict)
     unknown_kept: list[Any] = field(default_factory=list)   # UnknownModule diagnostics not covered by blackbox_modules
+    single_pass_bb: frozenset[str] = field(default_factory=frozenset)  # allowed blackbox_modules checked in elaborate()
 
 
 class _Locator:
@@ -266,17 +267,24 @@ class SlangFrontend(HdlFrontend):
                 c.addSyntaxTree(t)
             return c
 
-        comp = build()
-        notes: list[RawDiagnostic] = []
-        if (request.library_dirs or request.library_files) and not read_errors:
-            comp = self._resolve_libraries(request, sm, bag, trees, build, comp, notes)
         # project.yaml blackbox.modules: instantiated but undefined modules are kept as black boxes. Slang then keeps their
         # instances as uninstantiated definitions (port names + the connected expressions, typed); any OTHER undefined
-        # module is still an error (its UnknownModule diagnostic is kept).
+        # module is still an error. When no library search (-y/-v) needs UnknownModule diagnostics first, enable
+        # IgnoreUnknownModules up front and verify UninstantiatedDef symbols once in elaborate() (avoids 2x elaboration).
         allowed = {str(n) for n in (request.options.get("blackbox_modules") or ())}
+        has_libs = bool(request.library_dirs or request.library_files)
+        single_pass = frozenset(allowed) if (allowed and not read_errors and not has_libs) else frozenset()
+        if single_pass:
+            co.flags = co.flags | ast.CompilationFlags.IgnoreUnknownModules
+            bag = ps.Bag(opts)
+
+        comp = build()
+        notes: list[RawDiagnostic] = []
+        if has_libs and not read_errors:
+            comp = self._resolve_libraries(request, sm, bag, trees, build, comp, notes)
         self._bbox = set()
         kept: list[Any] = []
-        if allowed and not read_errors:
+        if allowed and not single_pass and not read_errors:
             comp.getRoot()
             unknown = [d for d in comp.getSemanticDiagnostics() if "UnknownModule" in str(d.code) and d.args]
             names = {str(d.args[0]) for d in unknown}
@@ -291,7 +299,8 @@ class SlangFrontend(HdlFrontend):
                     severity="warning", stage="elaborate", code="blackbox-not-needed",
                     message=f"project.yaml blackbox.modules lists '{n}', but the design defines it or does not "
                             f"instantiate it: remove it from the list"))
-        handle = _Handle(sm=sm, compilation=comp, engine=ps.DiagnosticEngine(sm), declared=declared, unknown_kept=kept)
+        handle = _Handle(sm=sm, compilation=comp, engine=ps.DiagnosticEngine(sm), declared=declared,
+                         unknown_kept=kept, single_pass_bb=single_pass)
         result = CompileResult(request=request, handle=handle)
         result.diagnostics.extend(read_errors)
         result.diagnostics.extend(notes)
@@ -416,10 +425,41 @@ class SlangFrontend(HdlFrontend):
         if compiled.has_errors:
             return out  # do not elaborate a design that failed to parse
         h: _Handle = compiled.handle  # type: ignore[assignment]
-        h.compilation.getRoot()
-        out.diagnostics.extend(self._convert_diags(h, _Locator(h), h.unknown_kept, "elaborate"))
+        loc = _Locator(h)
+        root = h.compilation.getRoot()
+        if h.single_pass_bb:
+            found: set[str] = set()
+            K = ast.SymbolKind
+
+            def _scan_unknown(scope: Any) -> None:
+                for m in scope:
+                    k = m.kind
+                    if k == K.Instance:
+                        _scan_unknown(m.body)
+                    elif k == K.UninstantiatedDef:
+                        nm = str(m.definitionName)
+                        found.add(nm)
+                        if nm not in h.single_pass_bb:
+                            out.diagnostics.append(RawDiagnostic(
+                                severity="error", stage="elaborate", code="UnknownModule",
+                                message=f"unknown module '{nm}'",
+                                location=loc.from_range(_sym_range(m)) or loc.from_loc(m.location, len(nm))))
+                    elif k in (K.InstanceArray, K.GenerateBlockArray):
+                        _scan_unknown(m)
+                    elif k == K.GenerateBlock and not getattr(m, "isUninstantiated", False):
+                        _scan_unknown(m)
+
+            for top in root.topInstances:
+                _scan_unknown(top.body)
+            self._bbox = found & set(h.single_pass_bb)
+            for n in sorted(set(h.single_pass_bb) - found):
+                out.diagnostics.append(RawDiagnostic(
+                    severity="warning", stage="elaborate", code="blackbox-not-needed",
+                    message=f"project.yaml blackbox.modules lists '{n}', but the design defines it or does not "
+                            f"instantiate it: remove it from the list"))
+        out.diagnostics.extend(self._convert_diags(h, loc, h.unknown_kept, "elaborate"))
         out.diagnostics.extend(
-            self._convert_diags(h, _Locator(h), h.compilation.getSemanticDiagnostics(), "elaborate")
+            self._convert_diags(h, loc, h.compilation.getSemanticDiagnostics(), "elaborate")
         )
         for n in sorted(self._bbox):
             out.diagnostics.append(RawDiagnostic(

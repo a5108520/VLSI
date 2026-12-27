@@ -53,29 +53,130 @@ class Query:
     direction: str | None = None
     state: str | None = None
     width: int | None = None
+    width_min: int | None = None
+    width_max: int | None = None
+    width_expr: str | None = None
     definition: str | None = None
     driver: str | None = None
     words: list[str] = field(default_factory=list)
+    not_names: list[str] = field(default_factory=list)
+    not_scopes: list[str] = field(default_factory=list)
+    not_definitions: list[str] = field(default_factory=list)
+    not_directions: list[str] = field(default_factory=list)
+    not_states: list[str] = field(default_factory=list)
+    not_drivers: list[str] = field(default_factory=list)
+    not_words: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
+        w = (f"width:{self.width_expr}" if self.width_expr is not None
+             else (f"width:{self.width}" if self.width is not None else None))
+        negs = [
+            *(f"-name:{x}" for x in self.not_names),
+            *(f"-scope:{x}" for x in self.not_scopes),
+            *(f"-def:{x}" for x in self.not_definitions),
+            *(f"-dir:{x}" for x in self.not_directions),
+            *(f"-state:{x}" for x in self.not_states),
+            *(f"-driver:{x}" for x in self.not_drivers),
+            *(f"-{x}" for x in self.not_words),
+        ]
         return " ".join(x for x in (f"kind:{self.kind}", self.name and f"name:{self.name}", self.scope and f"scope:{self.scope}",
                                     self.direction and f"dir:{self.direction}", self.state and f"state:{self.state}",
-                                    self.width is not None and f"width:{self.width}", self.definition and f"def:{self.definition}",
-                                    self.driver and f"driver:{self.driver}", *self.words) if x)
+                                    w, self.definition and f"def:{self.definition}",
+                                    self.driver and f"driver:{self.driver}", *self.words, *negs) if x)
+
+
+def _split_csv(v: str, allowed: tuple[str, ...] | dict[str, Any], label: str) -> list[str]:
+    parts = [p.strip().lower() for p in v.split(",")]
+    if not parts or any(not p for p in parts):
+        raise SearchError(f"{label} must be {', '.join(allowed)}, not '{v}'")
+    bad = [p for p in parts if p not in allowed]
+    if bad:
+        raise SearchError(f"{label} must be {', '.join(allowed)}, not '{v}'")
+    return list(dict.fromkeys(parts))
+
+
+def _parse_width(v: str, q: Query) -> None:
+    if v.isdigit():
+        q.width = int(v)
+        q.width_expr = v
+        return
+    m = re.fullmatch(r"(\d+)\.\.(\d+)", v)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if lo > hi:
+            raise SearchError(f"width range '{v}' has min > max")
+        q.width_min = max(q.width_min, lo) if q.width_min is not None else lo
+        q.width_max = min(q.width_max, hi) if q.width_max is not None else hi
+        q.width_expr = v
+        return
+    m = re.fullmatch(r"(>=|<=|>|<)(\d+)", v)
+    if m:
+        op, n = m.group(1), int(m.group(2))
+        if op == ">=":
+            q.width_min = max(q.width_min, n) if q.width_min is not None else n
+        elif op == ">":
+            q.width_min = max(q.width_min, n + 1) if q.width_min is not None else n + 1
+        elif op == "<=":
+            q.width_max = min(q.width_max, n) if q.width_max is not None else n
+        elif op == "<":
+            q.width_max = min(q.width_max, n - 1) if q.width_max is not None else n - 1
+        q.width_expr = v if q.width_expr is None else f"{q.width_expr},{v}"
+        return
+    raise SearchError(f"width must be a number or range (e.g. 8, >1, >=32, <8, 8..32), not '{v}'")
+
+
+def _is_regex_str(t: str) -> bool:
+    return t.startswith("re:") or (len(t) >= 2 and t.startswith("/") and t.endswith("/"))
+
+
+def _compile_multi(expr: str, plain: str = "exact", *, is_scope: bool = False):
+    if not _is_regex_str(expr) and "," in expr:
+        parts = [p.strip() for p in expr.split(",") if p.strip()]
+        if not parts:
+            raise SearchError(f"empty pattern '{expr}'")
+        ms = [scope_matcher(p) if is_scope else compile_pattern(p, plain) for p in parts]
+        return lambda s: any(m(s) for m in ms)
+    return scope_matcher(expr) if is_scope else compile_pattern(expr, plain)
 
 
 def parse_query(text: str) -> Query:
     q = Query()
-    for tok in re.findall(r'"[^"]*"|\S+', text.strip()):
-        tok = tok.strip('"')
+    for raw in re.findall(r'"[^"]*"|\S+', text.strip()):
+        tok = raw.strip('"')
+        neg = False
+        if not raw.startswith('"') and len(tok) > 1 and tok[0] in ("-", "!"):
+            neg = True
+            tok = tok[1:]
         if tok.lower() == "unconnected":
-            q.state = "open"
+            if neg:
+                q.not_states.append("open")
+            else:
+                q.state = "open"
             continue
         if ":" not in tok:
-            q.words.append(tok)
+            if neg:
+                q.not_words.append(tok)
+            else:
+                q.words.append(tok)
             continue
         k, _, v = tok.partition(":")
         k = k.lower()
+        if neg:
+            if k == "name":
+                q.not_names.append(v)
+            elif k == "scope":
+                q.not_scopes.append(v)
+            elif k in ("def", "definition", "module"):
+                q.not_definitions.append(v)
+            elif k in ("dir", "direction"):
+                q.not_directions.extend(_split_csv(v, ("input", "output", "inout"), "dir"))
+            elif k == "state":
+                q.not_states.extend(_split_csv(v, ("open", "connected", "driven", "undriven"), "state"))
+            elif k in ("driver", "driven_by"):
+                q.not_drivers.extend(_split_csv(v, DRIVERS, "driver"))
+            else:
+                raise SearchError(f"cannot negate filter '{k}:' (supported: -name, -scope, -def, -dir, -state, -driver)")
+            continue
         if k == "kind":
             if v not in KINDS:
                 raise SearchError(f"kind must be port, net, variable, signal or instance, not '{v}'")
@@ -85,25 +186,17 @@ def parse_query(text: str) -> Query:
         elif k == "scope":
             q.scope = v
         elif k in ("dir", "direction"):
-            if v not in ("input", "output", "inout"):
-                raise SearchError(f"dir must be input, output or inout, not '{v}'")
-            q.direction = v
+            q.direction = ",".join(_split_csv(v, ("input", "output", "inout"), "dir"))
         elif k == "state":
-            if v not in ("open", "connected", "driven", "undriven"):
-                raise SearchError(f"state must be open, connected, driven or undriven, not '{v}'")
-            q.state = v
+            q.state = ",".join(_split_csv(v, ("open", "connected", "driven", "undriven"), "state"))
         elif k == "width":
-            if not v.isdigit():
-                raise SearchError(f"width must be a number, not '{v}'")
-            q.width = int(v)
+            _parse_width(v, q)
         elif k in ("def", "definition", "module"):
             q.definition = v
         elif k == "unconnected":
             q.state = "open"
         elif k in ("driver", "driven_by"):
-            if v not in DRIVERS:
-                raise SearchError(f"driver must be {', '.join(DRIVERS)}, not '{v}'")
-            q.driver = v
+            q.driver = ",".join(_split_csv(v, DRIVERS, "driver"))
         else:
             raise SearchError(f"unknown filter '{k}:' (kind, name, scope, dir, state, width, def, driver)")
     return q
@@ -155,7 +248,9 @@ class _Ctx:
         self._eps_by_inst: dict[str, list[Any]] | None = None
         self._eps_by_name_lower: dict[str, list[Any]] | None = None
         self._by_path: dict[str, Any] | None = None
+        self._inst_by_path: dict[str, Any] | None = None
         self._members: dict[str, list[str]] | None = None
+        self._inst_members: dict[str, list[str]] | None = None
 
     # computed once per snapshot (a snapshot never changes), then reused by every query / export / impact
     def endpoints_sorted(self) -> list[Any]:
@@ -214,8 +309,17 @@ class _Ctx:
             self._by_path = {e.path: e for e in self.m.endpoints}
         return self._by_path
 
+    def insts_by_path(self) -> dict[str, Any]:
+        if self._inst_by_path is None:
+            self._inst_by_path = {i.path: i for i in self.m.instances}
+        return self._inst_by_path
+
+    def inst_template_of(self, inst: Any) -> dict[str, Any] | None:
+        syn = self.isyn.get(inst.id)
+        return self.where(syn.statement_region_id) if syn is not None else None
+
     def template_members(self) -> dict[str, list[str]]:
-        """statement key -> every elaborated object it binds (model order), for the 'affected' counts."""
+        """statement key -> every elaborated endpoint it binds (model order), for the 'affected' counts."""
         if self._members is None:
             by_key: dict[str, list[str]] = {}
             for ep in self.m.endpoints:
@@ -224,6 +328,17 @@ class _Ctx:
                     by_key.setdefault(t["key"], []).append(ep.path)
             self._members = by_key
         return self._members
+
+    def inst_template_members(self) -> dict[str, list[str]]:
+        """statement key -> every elaborated instance created by that instantiation statement."""
+        if self._inst_members is None:
+            by_key: dict[str, list[str]] = {}
+            for inst in self.m.instances:
+                t = self.inst_template_of(inst)
+                if t:
+                    by_key.setdefault(t["key"], []).append(inst.path)
+            self._inst_members = by_key
+        return self._inst_members
 
     def drivers(self) -> dict[str, list[str]]:
         """endpoint id -> the kinds of what assigns it (``always_ff``, ``always_comb``, ``assign``, ...): every
@@ -321,29 +436,71 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
     ctx = _ctx_for(model)
     hits: list[dict[str, Any]] = []
     try:
-        m_name = compile_pattern(q.name) if q.name else None
+        m_name = _compile_multi(q.name) if q.name else None
         m_words = [compile_pattern(w, "substring") for w in q.words]
-        m_scope = scope_matcher(q.scope) if q.scope else None
-        m_def = compile_pattern(q.definition) if q.definition else None
+        m_scope = _compile_multi(q.scope, is_scope=True) if q.scope else None
+        m_def = _compile_multi(q.definition) if q.definition else None
+        m_not_names = [_compile_multi(x) for x in q.not_names]
+        m_not_words = [compile_pattern(w, "substring") for w in q.not_words]
+        m_not_scopes = [_compile_multi(x, is_scope=True) for x in q.not_scopes]
+        m_not_defs = [_compile_multi(x) for x in q.not_definitions]
     except PatternError as exc:
         raise SearchError(str(exc)) from None
 
+    dir_set = set(q.direction.split(",")) if q.direction else None
+    not_dir_set = set(q.not_directions) if q.not_directions else None
+    state_set = set(q.state.split(",")) if q.state else None
+    not_state_set = set(q.not_states) if q.not_states else None
+    drv_list = q.driver.split(",") if q.driver else None
+    not_drv_list = q.not_drivers if q.not_drivers else None
+
     def ok_name(name: str) -> bool:
-        return (m_name is None or m_name(name)) and all(w(name) for w in m_words)
+        if m_name is not None and not m_name(name):
+            return False
+        if m_words and not all(w(name) for w in m_words):
+            return False
+        if m_not_names and any(m(name) for m in m_not_names):
+            return False
+        if m_not_words and any(w(name) for w in m_not_words):
+            return False
+        return True
 
     def in_scope(path: str) -> bool:
-        return m_scope is None or m_scope(path)
+        if m_scope is not None and not m_scope(path):
+            return False
+        if m_not_scopes and any(m(path) for m in m_not_scopes):
+            return False
+        return True
 
     def_cache: dict[str | None, bool] = {}
 
     def ok_def(d: str | None) -> bool:
-        if m_def is None:
+        if m_def is None and not m_not_defs:
             return True
         res = def_cache.get(d)
         if res is None:
-            res = d is not None and m_def(d)
+            res = True
+            if m_def is not None:
+                res = d is not None and m_def(d)
+            if res and m_not_defs and d is not None:
+                res = not any(m(d) for m in m_not_defs)
             def_cache[d] = res
         return res
+
+    def _drv_matches(want_drv: str, kinds: list[str]) -> bool:
+        return (not kinds) if want_drv == "none" else (DRIVERS[want_drv] in kinds)
+
+    def ok_width(w: int | None) -> bool:
+        if q.width is not None:
+            return w == q.width
+        if q.width_min is not None or q.width_max is not None:
+            if w is None:
+                return False
+            if q.width_min is not None and w < q.width_min:
+                return False
+            if q.width_max is not None and w > q.width_max:
+                return False
+        return True
 
     total = 0
     groups: dict[str, dict[str, Any]] = {}
@@ -370,8 +527,7 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
         for i in ctx.instances_sorted():
             if not (ok_name(i.name) and in_scope(i.path)) or not ok_def(i.definition_name):
                 continue
-            syn = ctx.isyn.get(i.id)
-            tpl = ctx.where(syn.statement_region_id) if syn else None
+            tpl = ctx.inst_template_of(i)
             grp = group_of(i.path)
             total += 1
             _record_meta(grp, "Elaborated", i.path, tpl)
@@ -380,10 +536,11 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                              "definition": i.definition_name, "state": "Elaborated", "group": grp, "template": tpl})
     else:
         want = _EP_KINDS[q.kind]
-        drv = ctx.drivers() if q.driver is not None else None
+        drv = ctx.drivers() if (drv_list is not None or not_drv_list is not None) else None
         inst_scope_cache: dict[str, bool] = {}
-        name_literal = q.name is not None and not is_pattern(q.name)
-        scope_literal = q.scope is not None and not is_pattern(q.scope)
+        inst_not_scope_cache: dict[str, bool] = {}
+        name_literal = q.name is not None and not is_pattern(q.name) and "," not in q.name
+        scope_literal = q.scope is not None and not is_pattern(q.scope) and "," not in q.scope
         scope_low = q.scope.lower() if scope_literal and q.scope is not None else ""
         if name_literal and q.name is not None:
             candidates = ctx.eps_by_name_lower().get(q.name.lower(), ())
@@ -407,10 +564,14 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
         for ep in candidates:
             if ep.kind not in want:
                 continue
-            if not name_literal and not ok_name(ep.name):
-                continue
-            if name_literal and m_words and not all(w(ep.name) for w in m_words):
-                continue
+            if not name_literal:
+                if not ok_name(ep.name):
+                    continue
+            else:
+                if (m_words and not all(w(ep.name) for w in m_words)) or (
+                        m_not_names and any(m(ep.name) for m in m_not_names)) or (
+                        m_not_words and any(w(ep.name) for w in m_not_words)):
+                    continue
             if m_scope is not None:
                 iok = inst_scope_cache.get(ep.instance_id)
                 if iok is None:
@@ -419,23 +580,35 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
                     inst_scope_cache[ep.instance_id] = iok
                 if not iok and not m_scope(ep.path):
                     continue
-            if q.direction and (ep.direction is None or ep.direction.value != q.direction):
+            if m_not_scopes:
+                ibad = inst_not_scope_cache.get(ep.instance_id)
+                if ibad is None:
+                    inst_o = ctx.inst.get(ep.instance_id)
+                    ibad = bool(inst_o and any(m(inst_o.path) for m in m_not_scopes))
+                    inst_not_scope_cache[ep.instance_id] = ibad
+                if ibad or any(m(ep.path) for m in m_not_scopes):
+                    continue
+            if dir_set is not None and (ep.direction is None or ep.direction.value not in dir_set):
                 continue
-            if q.width is not None and ep.width != q.width:
+            if not_dir_set is not None and ep.direction is not None and ep.direction.value in not_dir_set:
+                continue
+            if not ok_width(ep.width):
                 continue
             inst = ctx.inst.get(ep.instance_id)
             if not ok_def(inst.definition_name if inst else None):
                 continue
-            if q.driver is not None:
+            if drv_list is not None or not_drv_list is not None:
                 assert drv is not None
                 kinds = drv.get(ep.id, [])
-                if q.driver == "none":
-                    if kinds:
-                        continue
-                elif DRIVERS[q.driver] not in kinds:
+                if drv_list is not None and not any(_drv_matches(d, kinds) for d in drv_list):
+                    continue
+                if not_drv_list is not None and any(_drv_matches(d, kinds) for d in not_drv_list):
                     continue
             st = ctx.state_of(ep)
-            if q.state and st.lower() != q.state:
+            st_low = st.lower()
+            if state_set is not None and st_low not in state_set:
+                continue
+            if not_state_set is not None and st_low in not_state_set:
                 continue
             grp = ctx.group_of_inst(ep.instance_id, ep.path)
             tpl = ctx.template_of(ep)
@@ -458,27 +631,40 @@ def run_search(model: DesignModel, text: str, limit: int = 3000) -> dict[str, An
 
 
 def template_impact(model: DesignModel, paths: list[str]) -> dict[str, Any]:
-    """For a SELECTION of ports: which statements they come from and how many elaborated objects each statement drives."""
+    """For a SELECTION of ports/endpoints or instances: which RTL statements they come from and how many elaborated
+    objects each statement drives."""
     ctx = _ctx_for(model)
     eps = ctx.eps_by_path()
-    unknown = [p for p in paths if p not in eps]
+    insts = ctx.insts_by_path()
+    unknown = [p for p in paths if p not in eps and p not in insts]
     if unknown:
         raise SearchError(f"unknown object(s): {', '.join(unknown[:3])}")
     sel = set(paths)
-    by_key = ctx.template_members()   # every elaborated object, so the 'affected' count is complete (built once)
-    tpl: dict[str, dict[str, Any]] = {}
-    for p in paths:
+    ep_paths = [p for p in paths if p in eps]
+    inst_paths = [p for p in paths if p not in eps and p in insts]
+    by_key = ctx.template_members() if ep_paths else {}
+    inst_by_key = ctx.inst_template_members() if inst_paths else {}
+    tpl: dict[str, tuple[dict[str, Any], list[str]]] = {}
+    no_template: list[str] = []
+    for p in ep_paths:
         t = ctx.template_of(eps[p])
         if t:
-            tpl[t["key"]] = t
+            tpl[t["key"]] = (t, by_key.get(t["key"], []))
+        elif len(no_template) < 20:
+            no_template.append(p)
+    for p in inst_paths:
+        t = ctx.inst_template_of(insts[p])
+        if t:
+            tpl[t["key"]] = (t, inst_by_key.get(t["key"], []))
+        elif len(no_template) < 20:
+            no_template.append(p)
     rows = []
-    for key, t in sorted(tpl.items()):
-        affected = by_key[key]
+    for key, (t, affected) in sorted(tpl.items()):
         chosen = [a for a in affected if a in sel]
         rows.append({**t, "selected": len(chosen), "affected": len(affected), "shared": len(affected) > len(chosen),
                      "unselected_sample": [a for a in affected if a not in sel][:8]})
     return {"selected": len(sel), "templates": rows, "any_shared": any(r["shared"] for r in rows),
-            "no_template": [p for p in paths if ctx.template_of(eps[p]) is None][:20]}
+            "no_template": no_template}
 
 
 _COLUMNS = ("path", "name", "kind", "direction", "width", "range", "module", "state", "driver",

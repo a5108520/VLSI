@@ -82,6 +82,7 @@ class TraceNode(_M):
     width: int | None
     depth: int
     direction: str | None
+    port_direction: str | None = None
 
 
 class TraceEdge(_M):

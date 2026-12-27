@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type IpNewInfo } from "../api";
 import type { IpDetail, IpSummary } from "../types";
-import { PlanView, usePlan } from "./ConnectPanel";
+import { PlanView, queueBridge, usePlan } from "./ConnectPanel";
 
 /** drag type of an IP catalog row (dropped onto the schematic) */
 export const IP_DRAG = "application/x-socbuilder-ip";
@@ -12,11 +12,12 @@ interface Props {
   scope: string;          // the module being viewed: the default place for a new instance
   onApplied: () => void;
   drop?: IpDrop | null;   // an IP dropped onto the schematic: open it, placed in `parent`
+  readOnly?: boolean;
 }
 
 /** IP catalog (left dock): browse and search; an IP opens in a large dialog (manifest, parameters, connections, plan);
  *  "New IP…" makes an IP that is not in any catalog yet. */
-export function IpPanel({ scope, onApplied, drop }: Props) {
+export function IpPanel({ scope, onApplied, drop, readOnly }: Props) {
   const [q, setQ] = useState("");
   const [qLive, setQLive] = useState("");
   const [rows, setRows] = useState<IpSummary[] | null>(null);
@@ -46,7 +47,8 @@ export function IpPanel({ scope, onApplied, drop }: Props) {
       </div>
       <div className="xrow small ip-list-bar">
         <span className="muted">{rows?.length ?? 0} IP(s)</span><span className="grow" />
-        <button data-testid="ip-new" title="Make an IP that is not in the catalog yet: from a module of this design, from RTL files, or an empty template"
+        <button data-testid="ip-refresh" title="Reload IP catalogs from disk" onClick={() => setReload((n) => n + 1)}>↻</button>
+        <button data-testid="ip-new" disabled={readOnly} title={readOnly ? "read-only: viewing an older snapshot" : "Make an IP that is not in the catalog yet: from a module of this design, from RTL files, or an empty template"}
                 onClick={() => setWizard(true)}>＋ New IP…</button>
       </div>
       <div className="muted small">Click an IP to open it, or drag it onto the schematic.</div>
@@ -64,16 +66,16 @@ export function IpPanel({ scope, onApplied, drop }: Props) {
         <tbody>
           {(rows ?? []).map((r, i) => (
             <tr key={`${r.name}@${r.version}`} className={open?.ip.name === r.name && open.ip.version === r.version ? "sel" : ""}
-                data-testid={`ip-row-${i}`} onClick={() => setOpen({ ip: r, parent: scope, seq: Date.now() })} draggable
+                data-testid={`ip-row-${i}`} onClick={() => setOpen({ ip: r, parent: scope, seq: Date.now() })} draggable={!readOnly}
                 title={`${r.name} ${r.version} · module ${r.module}${r.interfaces?.length ? ` · ${r.interfaces.join(", ")}` : ""}\n${r.description}\nClick: open · drag onto the schematic: place it there`}
-                onDragStart={(e) => { e.dataTransfer.setData(IP_DRAG, JSON.stringify({ name: r.name, version: r.version })); e.dataTransfer.effectAllowed = "copy"; }}>
+                onDragStart={(e) => { if (readOnly) { e.preventDefault(); return; } e.dataTransfer.setData(IP_DRAG, JSON.stringify({ name: r.name, version: r.version })); e.dataTransfer.effectAllowed = "copy"; }}>
               <td><b>{r.name}</b></td><td>{r.version}</td><td className="muted ellip">{r.description}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {open && <IpAddDialog key={open.seq} ip={open.ip} parent0={open.parent} onApplied={onApplied} onClose={() => setOpen(null)} />}
-      {wizard && <NewIpWizard onClose={() => setWizard(false)} onApplied={onApplied}
+      {open && <IpAddDialog key={open.seq} ip={open.ip} parent0={open.parent} onApplied={onApplied} onClose={() => setOpen(null)} readOnly={readOnly} />}
+      {wizard && <NewIpWizard onClose={() => setWizard(false)} onApplied={onApplied} readOnly={readOnly}
                               onCreated={() => setReload((n) => n + 1)}
                               onOpen={(name, version) => { setWizard(false); setOpen({ ip: { name, version } as IpSummary, parent: scope, seq: Date.now() }); }} />}
     </div>
@@ -82,7 +84,7 @@ export function IpPanel({ scope, onApplied, drop }: Props) {
 
 // =====================================================================================================
 /** One IP, large: manifest, where to add it, parameters, connections (all optional: empty inputs are left open), plan. */
-function IpAddDialog({ ip, parent0, onApplied, onClose }: { ip: IpSummary; parent0: string; onApplied: () => void; onClose: () => void }) {
+function IpAddDialog({ ip, parent0, onApplied, onClose, readOnly }: { ip: IpSummary; parent0: string; onApplied: () => void; onClose: () => void; readOnly?: boolean }) {
   const [detail, setDetail] = useState<IpDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [version, setVersion] = useState(ip.version);
@@ -175,12 +177,16 @@ function IpAddDialog({ ip, parent0, onApplied, onClose }: { ip: IpSummary; paren
               schematic's Pins view): <code>{openIns.join(", ")}</code></div>
           )}
           <div className="dlg-actions">
-            <button data-testid="btn-ip-preview" className="primary" disabled={P.busy || !inst.trim()}
-                    onClick={() => P.preview(ops())}>Preview &amp; validate</button>
+            <button data-testid="btn-ip-preview" className="primary" disabled={P.busy || !inst.trim() || readOnly}
+                    title={readOnly ? "read-only: viewing an older snapshot" : undefined}
+                    onClick={() => P.preview(ops())}>{P.busy ? "Validating…" : "Preview & validate"}</button>
+            {queueBridge.add && !readOnly && <button className="cs-btn has-items" data-testid="btn-ip-queue" disabled={P.busy || !inst.trim()}
+                    onClick={() => queueBridge.add?.(ops())}>Add to Change set</button>}
           </div>
+          {P.busy && !P.plan && <div className="muted small" data-testid="ip-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
           {P.err && <div className="err" data-testid="ip-plan-error">{P.err}</div>}
           {P.done && <div className="okbox" data-testid="connect-done">{P.done}</div>}
-          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} />}
+          {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} progressText={P.progressText} readOnly={readOnly} />}
         </>)}
       </div>
     </div>
@@ -193,8 +199,8 @@ type Made = IpNewInfo & { dest: string; catalog: string; registered: boolean };
 
 /** New IP: from a module of this design (its file + the files of the modules below it), from RTL files, or an empty
  *  template -> the inferred ip.yaml, verified against the RTL, editable -> created in a catalog (registered if needed). */
-function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () => void; onApplied: () => void; onCreated: () => void;
-  onOpen: (name: string, version: string) => void }) {
+function NewIpWizard({ onClose, onApplied, onCreated, onOpen, readOnly }: { onClose: () => void; onApplied: () => void; onCreated: () => void;
+  onOpen: (name: string, version: string) => void; readOnly?: boolean }) {
   const [ctx, setCtx] = useState<{ catalogs: string[]; default_catalog: string; modules: string[] } | null>(null);
   const [src, setSrc] = useState<Src>("module");
   const [module, setModule] = useState("");
@@ -304,9 +310,9 @@ function NewIpWizard({ onClose, onApplied, onCreated, onOpen }: { onClose: () =>
           <textarea className="ipw-yaml" data-testid="ipw-yaml" rows={16} spellCheck={false} value={text}
                     onChange={(e) => { setText(e.target.value); setEdited(true); setMade(null); }} />
           <div className="dlg-actions">
-            {edited && <button data-testid="ipw-reverify" disabled={busy} onClick={() => preview(text)}>Verify the edited ip.yaml</button>}
-            <button className="primary" data-testid="ipw-create" disabled={busy || (!pv.ok && !edited) || !!made}
-                    title={edited ? "The edited ip.yaml is verified again before it is written" : ""}
+            {edited && <button data-testid="ipw-reverify" disabled={busy || readOnly} onClick={() => preview(text)}>Verify the edited ip.yaml</button>}
+            <button className="primary" data-testid="ipw-create" disabled={busy || readOnly || (!pv.ok && !edited) || !!made}
+                    title={readOnly ? "read-only: viewing an older snapshot" : edited ? "The edited ip.yaml is verified again before it is written" : ""}
                     onClick={create}>Create IP in {catalog || "the catalog"}</button>
           </div>
         </>)}

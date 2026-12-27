@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import threading
 import time
+import weakref
 from collections import OrderedDict
 
 from socrtl.model.schema import DesignModel
 
-from .builder import MAX_OPS, build_logic_graph
+from .builder import MAX_OPS, build_logic_graph, prune_index
 from .ir import LogicGraph
 
 _MAX_ENTRIES = 64
@@ -53,21 +54,45 @@ def clear_cache() -> None:
     with _LOCK:
         _CACHE.clear()
         _STATS.update(hits=0, misses=0)
+        _REGIONS.clear()
+    prune_index(set())
 
 
-_REGIONS: list[tuple[DesignModel, dict]] = []   # a few recent snapshot models (identity-checked)
+def prune_cache(keep_sids: set[str]) -> None:
+    """Keep cached logic graphs, builder indexes and region tables only for snapshots in ``keep_sids``."""
+    with _LOCK:
+        for k in [k for k in _CACHE if k[0] not in keep_sids]:
+            _CACHE.pop(k, None)
+        _REGIONS[:] = [
+            (ref, sid, ix)
+            for ref, sid, ix in _REGIONS
+            if ref() is not None and sid in keep_sids
+        ]
+    prune_index(keep_sids)
+
+
+_REGIONS: list[tuple[weakref.ref[DesignModel], str, dict]] = []   # weak refs so evicted models are never pinned in RAM
 
 
 def region_table(model: DesignModel, graph: LogicGraph) -> dict[str, dict]:
     """Where each node of ``graph`` came from in the RTL: region id -> file / line / column. Only regions that nodes
     reference are returned; a node without a region simply has no location (nothing is made up)."""
-    for m, ix in _REGIONS:
-        if m is model:
-            break
-    else:
+    with _LOCK:
+        alive: list[tuple[weakref.ref[DesignModel], str, dict]] = []
+        ix: dict | None = None
+        for ref, sid, tbl in _REGIONS:
+            m = ref()
+            if m is None:
+                continue
+            if m is model:
+                ix = tbl
+            alive.append((ref, sid, tbl))
+        _REGIONS[:] = alive
+    if ix is None:
         ix = {"files": {f.id: f for f in model.files}, "regions": {r.id: r for r in model.regions}}
-        _REGIONS.insert(0, (model, ix))
-        del _REGIONS[4:]
+        with _LOCK:
+            _REGIONS.insert(0, (weakref.ref(model), model.snapshot_id, ix))
+            del _REGIONS[4:]
     out: dict[str, dict] = {}
     for n in graph.nodes:
         rid = n.region_id

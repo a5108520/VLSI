@@ -20,9 +20,14 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<ReviewResult | null>(null);
   const [earlier, setEarlier] = useState<{ folder: string; reports: ReviewRow[] } | null>(null);
+  const [projDir, setProjDir] = useState("");
   const loadEarlier = () => api.reviewReports().then(setEarlier).catch(() => setEarlier(null));
-  useEffect(() => { api.snapshots().then(setSnaps).catch(() => setSnaps([])); loadEarlier(); }, []);
-  const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint");
+  useEffect(() => {
+    api.snapshots().then(setSnaps).catch(() => setSnaps([]));
+    api.summary().then((s) => setProjDir((s as { project_dir?: string }).project_dir ?? "")).catch(() => setProjDir(""));
+    loadEarlier();
+  }, []);
+  const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint" || s.kind === "auto");
   const create = () => {
     setBusy(true); setErr(null); setRes(null);
     api.reviewCreate({ since: since || undefined, title: title.trim() || undefined, structure, equiv, ref: ref.trim() || undefined, run: useRun ? outputRun.get() ?? undefined : undefined })
@@ -37,7 +42,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
       <label className="cs-f"><span>Compare from</span>
         <select data-testid="review-since" value={since} onChange={(e) => setSince(e.target.value)}>
           {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "" : s.snapshot_id}>
-            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
+            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : s.kind === "auto" ? "auto snapshot" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>
       <label className="cs-f" title="Only the changes applied by SoC Builder for these ECRs (e.g. what DV needs for one or a few requests); (no ECR) = the changes applied without one"><span>Only ECR(s)</span>
@@ -65,7 +70,7 @@ export function ReviewBox({ defaultTitle = "", onClose, initialRef = "", onRecor
                   title={onRecord ? `${g.ref}: open its change record` : g.ref} data-testid={`review-ecr-${g.ref}`}
                   onClick={onRecord ? () => onRecord(g.ref) : undefined}>{refLabel(g.ref)}</span>
             {" "}<span className="muted">{g.files.length} file(s)</span></span>))}</div>}
-        {res.equivalence && <EquivTable modules={res.equivalence.modules} summary={res.equivalence.summary} />}
+        {res.equivalence && <EquivTable modules={res.equivalence.modules} summary={res.equivalence.summary} projectDir={projDir} />}
         <div><a data-testid="review-open" href={reviewPageUrl(res.folder)} target="_blank" rel="noreferrer">Open the report</a>
           <span className="muted small"> · {res.folder}</span>{" "}
           <button className="small" onClick={() => navigator.clipboard?.writeText(res.folder)}>copy path</button></div>
@@ -89,7 +94,22 @@ const VERDICT_HELP: Record<string, string> = {
   "NOT CHECKED": "see the reason",
 };
 
-function EquivTable({ modules, summary }: { modules: EquivModule[]; summary: EquivResult["summary"] }) {
+function EquivTable({ modules, summary, projectDir }: { modules: EquivModule[]; summary: EquivResult["summary"]; projectDir?: string }) {
+  const [openLog, setOpenLog] = useState<string | null>(null);
+  const [logText, setLogText] = useState<Record<string, string>>({});
+  const [logErr, setLogErr] = useState<Record<string, string>>({});
+  const toggleLog = (m: EquivModule) => {
+    if (!m.log) return;
+    if (openLog === m.log) { setOpenLog(null); return; }
+    setOpenLog(m.log);
+    if (logText[m.log] !== undefined) return;
+    const normLog = m.log.replace(/\\/g, "/");
+    const normRoot = (projectDir ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const rel = normRoot && normLog.startsWith(normRoot + "/") ? normLog.slice(normRoot.length + 1) : normLog;
+    api.wsText(rel)
+      .then((w) => setLogText((t) => ({ ...t, [m.log!]: w.text })))
+      .catch((e) => setLogErr((er) => ({ ...er, [m.log!]: e.message })));
+  };
   return (
     <div className="small" data-testid="equiv-table">
       <div><b>Equivalence:</b> {summary.EQUIVALENT} equivalent, {summary["NOT PROVEN"]} not proven, {summary["INTERFACE CHANGED"]} interface
@@ -97,9 +117,22 @@ function EquivTable({ modules, summary }: { modules: EquivModule[]; summary: Equ
       <ul className="review-files">{modules.map((m, i) => (
         <li key={m.module + i} data-testid={`equiv-${m.module}`}><span className={`rv-tag ${VERDICT_CLS[m.verdict]}`} title={VERDICT_HELP[m.verdict]}>{m.verdict}</span>{" "}
           <code>{m.module}</code> <span className="muted">{m.language}{Object.keys(m.params).length ? ` ${JSON.stringify(m.params)}` : ""}</span>
+          {m.log && <> <button className="small" data-testid={`equiv-log-${m.module}`} onClick={() => toggleLog(m)}>{openLog === m.log ? "Hide log" : "View log"}</button></>}
           {m.reason && <div className="muted">{m.reason}</div>}
           {m.differences.length > 0 && <div className="muted">{m.differences.slice(0, 8).join(" · ")}{m.differences.length > 8 ? ` · +${m.differences.length - 8} more` : ""}</div>}
           {m.black_boxes.length > 0 && <div className="muted">black boxes: {m.black_boxes.join(", ")}</div>}
+          {m.log && openLog === m.log && (
+            <div data-testid={`equiv-log-box-${m.module}`} style={{ marginTop: 4 }}>
+              {logErr[m.log] && <div className="err">{logErr[m.log]}</div>}
+              {logText[m.log] !== undefined ? (
+                <>
+                  <div className="xrow small"><code>{m.log}</code>
+                    <button className="small" onClick={() => navigator.clipboard?.writeText(logText[m.log!])}>copy log</button></div>
+                  <pre className="xcode" style={{ maxHeight: 260, overflow: "auto" }}>{logText[m.log]}</pre>
+                </>
+              ) : !logErr[m.log] ? <div className="muted">loading log…</div> : null}
+            </div>
+          )}
         </li>))}</ul>
     </div>
   );
@@ -110,16 +143,22 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
   const [snaps, setSnaps] = useState<SnapRow[]>([]);
   const [since, setSince] = useState("");
   const [scope, setScope] = useState(initialScope);
+  const [depth, setDepth] = useState(8);
+  const [projDir, setProjDir] = useState("");
   const [useRun, setUseRun] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<EquivResult | null>(null);
-  useEffect(() => { api.snapshots().then(setSnaps).catch(() => setSnaps([])); }, []);
-  const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint");
+  useEffect(() => { setScope(initialScope); }, [initialScope]);
+  useEffect(() => {
+    api.snapshots().then(setSnaps).catch(() => setSnaps([]));
+    api.summary().then((s) => setProjDir((s as { project_dir?: string }).project_dir ?? "")).catch(() => setProjDir(""));
+  }, []);
+  const kept = snaps.filter((s, i) => i === 0 || s.kind === "checkpoint" || s.kind === "auto");
   const prev = snaps.length > 1 ? snaps[snaps.length - 2] : snaps[0];   // the default: the build before the latest
   const run = () => {
     setBusy(true); setErr(null); setRes(null);
-    api.equivCheck({ scope: scope.trim() || undefined, since: since || undefined, run: useRun ? outputRun.get() ?? undefined : undefined }).then(setRes).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api.equivCheck({ scope: scope.trim() || undefined, since: since || undefined, depth: Math.max(1, Math.min(64, Number(depth) || 8)), run: useRun ? outputRun.get() ?? undefined : undefined }).then(setRes).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
     <div className="review-box" data-testid="equiv-box">
@@ -132,15 +171,18 @@ export function EquivBox({ onClose, initialScope = "", bare }: { onClose?: () =>
         <select data-testid="equiv-since" value={since} onChange={(e) => setSince(e.target.value)}>
           <option value="">{prev ? `${snapTime(prev)} · ` : ""}the previous build (what the last change did){prev ? ` · ${prev.snapshot_id.slice(0, 10)}` : ""}</option>
           {kept.map((s, i) => <option key={s.snapshot_id} value={i === 0 ? "baseline" : s.snapshot_id}>
-            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
+            {snapTime(s)} · {i === 0 ? "the baseline (first build)" : s.kind === "auto" ? "auto snapshot" : `checkpoint${s.recipe ? ` (recipe ${s.recipe})` : ""}`}{i > 0 && i === kept.length - 1 ? " (latest)" : ""} · {s.snapshot_id.slice(0, 10)}
           </option>)}
         </select></label>
+      <label className="cs-f" title="Sequential induction depth for Yosys equiv_simple / equiv_induct (1..64; higher proves deeper pipelines but takes longer)"><span>Induction depth</span>
+        <input type="number" data-testid="equiv-depth" min={1} max={64} style={{ width: 70 }} value={depth}
+               onChange={(e) => setDepth(Math.max(1, Math.min(64, Number(e.target.value) || 8)))} /></label>
       <label className="chk" data-testid="equiv-run-in">{outputRun.get() && <><input type="checkbox" checked={useRun} onChange={(e) => setUseRun(e.target.checked)} /> Put it in the current output run</>}</label>
       <div className="xrow"><button className="primary" data-testid="equiv-run" disabled={busy} onClick={run}>{busy ? "Checking…" : "Check equivalence"}</button></div>
       {busy && <div className="muted small">each changed module: reading both versions, proving (a few seconds per module)…</div>}
       {err && <div className="err" data-testid="equiv-error">{err}</div>}
       {res && <div className={`xnote ${res.modules.every((m) => m.verdict === "EQUIVALENT") ? "ok" : "warn"}`} data-testid="equiv-result">
-        <EquivTable modules={res.modules} summary={res.summary} />
+        <EquivTable modules={res.modules} summary={res.summary} projectDir={projDir} />
         {!res.modules.length && <div>No module changed in {res.scope} since {res.compared.from.what}.</div>}
         {res.notes.map((n) => <div key={n} className="muted small">{n}</div>)}
         <div className="muted small">Result, Yosys scripts and logs: {res.folder} <button className="small" onClick={() => navigator.clipboard?.writeText(res.folder)}>copy path</button></div>

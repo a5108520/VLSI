@@ -498,17 +498,105 @@ def resolve(recipe: dict[str, Any], overrides: dict[str, str] | None = None) -> 
     return [_subst(s["operations"], values) for s in recipe["steps"]]
 
 
+def dry_run_sandbox(recipe: dict[str, Any], *, base: Any, project: Any, catalog: Any = None,
+                    from_step: int = 1, to_step: int | None = None, overrides: dict[str, str] | None = None,
+                    skip_done: bool = True, continue_on_error: bool = False,
+                    on_plan: Callable[[Any], None] | None = None) -> list[StepResult]:
+    """End-to-end dry run of all steps ``from_step``..``to_step`` inside a single temporary sandbox copy.
+    Each validated step is applied ONLY to the temporary sandbox and compiled in memory so Steps 2..N are
+    planned and validated against the cumulative result without ever touching the real project tree."""
+    from socrtl.model.persistence import SnapshotStore
+    from socrtl.services.compilation_service import CompilationManager
+    from socrtl.services.project_service import load_project
+    from socrtl.services.transformation_service import Operation, TransformationEngine
+    from socrtl.services.validation_service import apply_change_set, validate_plan
+    from socrtl.services.validation_service.workspace import create_workspace
+
+    values = {**recipe.get("variables", {}), **(overrides or {})}
+    n = len(recipe["steps"])
+    last = n if to_step is None else min(to_step, n)
+    for i in range(max(1, from_step), last + 1):
+        _subst(recipe["steps"][i - 1]["operations"], values)
+
+    ta = TypeAdapter(Operation)
+    ws = create_workspace(project, base, {})
+    out: list[StepResult] = []
+    stopped = ""
+    cur_model = base
+    cur_proj = ws.project
+    try:
+        with SnapshotStore(":memory:") as store:
+            for i in range(1, n + 1):
+                title = recipe["steps"][i - 1]["title"]
+                if i < from_step or i > last:
+                    continue
+                if stopped:
+                    out.append(StepResult(i, title, "SKIPPED", reason=stopped))
+                    continue
+                try:
+                    ops = [ta.validate_python(o) for o in _subst(recipe["steps"][i - 1]["operations"], values)]
+                    plan = TransformationEngine(cur_model, cur_proj.root_dir, cur_proj, catalog).plan(ops)
+                    if plan.status == "PLANNED":
+                        plan.validation = validate_plan(plan, cur_model, cur_proj)
+                        plan.status = "VALIDATED" if plan.validation.passed else "FAILED"
+                    if on_plan is not None:
+                        on_plan(plan)
+                except Exception as exc:  # noqa: BLE001
+                    out.append(StepResult(i, title, "ERROR", reason=str(exc)))
+                    if not continue_on_error:
+                        stopped = f"stopped after step {i}"
+                    continue
+                reasons = "; ".join(f"{p.description}: {p.detail}".strip(": ") for p in plan.failures())
+                if plan.status == "REJECTED":
+                    if _DONE.search(reasons):
+                        out.append(StepResult(i, title, "ALREADY_DONE", plan.plan_id, reasons))
+                        if not skip_done:
+                            stopped = f"stopped after step {i} (already done)"
+                        continue
+                    out.append(StepResult(i, title, "REJECTED", plan.plan_id, reasons))
+                    if not continue_on_error:
+                        stopped = f"stopped after step {i}"
+                    continue
+                if plan.status != "VALIDATED":
+                    v = plan.validation
+                    why = "; ".join(f"{s.name}: {s.detail}" for s in (v.stages if v else []) if s.status == "FAIL") or plan.status
+                    out.append(StepResult(i, title, "FAILED", plan.plan_id, why))
+                    if not continue_on_error:
+                        stopped = f"stopped after step {i}"
+                    continue
+                out.append(StepResult(i, title, "VALIDATED", plan.plan_id, files=list(plan.files_affected)))
+                if i < last:
+                    # Apply only inside the temp sandbox and recompile in memory so subsequent steps see the edits
+                    try:
+                        apply_change_set(plan, cur_proj.root_dir)
+                        if cur_proj.manifest_path.is_file():
+                            cur_proj = load_project(cur_proj.manifest_path)
+                        cur_model = CompilationManager(store).compile_project(cur_proj).model
+                    except Exception as exc:  # noqa: BLE001
+                        stopped = f"sandbox advance failed after step {i}: {exc}"
+    finally:
+        ws.cleanup()
+    return out
+
+
 def run(recipe: dict[str, Any], *, plan_step: Callable[[list[dict[str, Any]]], Any],
         apply_step: Callable[[Any, tuple[list[str], str]], tuple[list[str], str]] | None, from_step: int = 1,
         to_step: int | None = None, overrides: dict[str, str] | None = None, skip_done: bool = True,
         continue_on_error: bool = False, refs: Any = None, reason: str | None = None,
-        check_trace: Callable[[list[str], str], Any] | None = None) -> list[StepResult]:
+        check_trace: Callable[[list[str], str], Any] | None = None,
+        sandbox: tuple[Any, Any, Any] | None = None,
+        on_plan: Callable[[Any], None] | None = None) -> list[StepResult]:
     """Replay steps ``from_step``..``to_step`` (1-based). ``plan_step(ops)`` plans + validates on the CURRENT design and
-    returns the TransformationPlan; ``apply_step(plan)`` applies it and rebuilds (returns files, new snapshot id). Without
-    ``apply_step`` (dry run) only the first runnable step is meaningful: later steps would plan on a design that does not
-    contain the earlier ones yet, so they are not run (SKIPPED with that reason). ``apply_step`` also gets the step's
+    returns the TransformationPlan; ``apply_step(plan)`` applies it and rebuilds (returns files, new snapshot id). When
+    ``apply_step`` is None (dry run) and ``sandbox=(base, project, catalog)`` is provided, all steps are chain-validated
+    in a single temporary copy; otherwise only the first runnable step is validated. ``apply_step`` also gets the step's
     ECR numbers / reason (``refs`` / ``reason`` of the run, else of the step, else of the recipe); ``check_trace``
     checks them for every step up front (a missing ECR stops the run before anything is applied)."""
+    if apply_step is None and sandbox is not None:
+        base, project, catalog = sandbox
+        return dry_run_sandbox(recipe, base=base, project=project, catalog=catalog, from_step=from_step,
+                               to_step=to_step, overrides=overrides, skip_done=skip_done,
+                               continue_on_error=continue_on_error, on_plan=on_plan)
     values = {**recipe.get("variables", {}), **(overrides or {})}
     n = len(recipe["steps"])
     last = n if to_step is None else min(to_step, n)

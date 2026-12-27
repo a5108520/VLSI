@@ -21,6 +21,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
   const [top, setTop] = useState("");
   const [name, setName] = useState("");
   const [folderName, setFolderName] = useState("");   // "empty": the new project folder, created inside the browsed folder
+  const [targetFolder, setTargetFolder] = useState(""); // "new": optional destination folder for project.yaml
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -112,7 +113,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
     setBusy(true); setErr(null);
     const call = mode === "empty"
       ? api.appNewEmpty({ folder: join(dir?.path ?? "", folderName.trim()), name: name.trim() || undefined, top: top.trim() || undefined })
-      : api.appNew({ filelist: picked, top: top.trim(), name: name.trim() || undefined });
+      : api.appNew({ filelist: picked, top: top.trim(), name: name.trim() || undefined, folder: targetFolder.trim() || undefined });
     call.then((r) => opened(r, r.project)).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   };
   const wanted = mode === "open" ? ["project", "yaml"] : mode === "empty" ? [] : ["filelist"];
@@ -158,7 +159,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
                  onKeyDown={(e) => { if (e.key === "Enter") go(typed); }} placeholder="Folder (type a path and press Enter; network paths work)" />
         </div>
         <div className="pd-list" data-testid="pd-list">
-          {dir?.dirs.map((d) => <div key={"d" + d} className="pd-row" onDoubleClick={() => go(join(dir.path, d))} onClick={() => go(join(dir.path, d))}>📁 {d}</div>)}
+          {dir?.dirs.map((d) => <div key={"d" + d} className="pd-row" onClick={() => go(join(dir.path, d))}>📁 {d}</div>)}
           {dir?.files.filter((f) => wanted.includes(f.kind)).map((f) => {
             const full = join(dir.path, f.name);
             return (
@@ -178,6 +179,7 @@ export function ProjectDialog({ mode: initial, state, onClose, onOpened, autoOpe
           <div className="pd-new">
             <label>Top module <input data-testid="pd-top" value={top} onChange={(e) => setTop(e.target.value)} placeholder="e.g. soc_top" /></label>
             <label>Project name <input value={name} onChange={(e) => setName(e.target.value)} placeholder="(default: the folder name)" /></label>
+            <label>Project folder <input data-testid="pd-new-folder" value={targetFolder} onChange={(e) => setTargetFolder(e.target.value)} placeholder="(default: next to the filelist)" /></label>
           </div>)}
 
         {err && <div className="error small" data-testid="pd-error">{err}</div>}

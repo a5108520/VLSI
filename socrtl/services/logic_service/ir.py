@@ -22,7 +22,7 @@ class Op(StrEnum):
     SIGNAL = "SIGNAL"          # a port / net / variable of the elaborated design (endpoint)
     CONST = "CONST"
     # bitwise / logical
-    AND = "AND"; OR = "OR"; XOR = "XOR"; XNOR = "XNOR"; NOT = "NOT"
+    AND = "AND"; OR = "OR"; XOR = "XOR"; XNOR = "XNOR"; NAND = "NAND"; NOR = "NOR"; NOT = "NOT"
     LAND = "LAND"; LOR = "LOR"; LNOT = "LNOT"                      # logical (1-bit truth value), not bitwise
     RAND = "RAND"; ROR = "ROR"; RXOR = "RXOR"                      # reductions (one operand -> 1 bit)
     RNAND = "RNAND"; RNOR = "RNOR"; RXNOR = "RXNOR"
@@ -47,7 +47,7 @@ class Op(StrEnum):
     EXPAND = "EXPAND"          # boundary of a partial graph: more logic exists behind it (progressive expansion)
 
 
-# slang's exact operator spellings (Expression.op) -> Op. Looked up by name, never by symbol or position.
+# slang enum spellings + GHDL/VHDL symbol & keyword spellings (Expression.op) -> Op.
 BINARY_OPS: dict[str, Op] = {
     "BinaryAnd": Op.AND, "BinaryOr": Op.OR, "BinaryXor": Op.XOR, "BinaryXnor": Op.XNOR,
     "LogicalAnd": Op.LAND, "LogicalOr": Op.LOR,
@@ -57,15 +57,27 @@ BINARY_OPS: dict[str, Op] = {
     "Add": Op.ADD, "Subtract": Op.SUB, "Multiply": Op.MUL, "Divide": Op.DIV, "Mod": Op.MOD, "Power": Op.POW,
     "LogicalShiftLeft": Op.SHL, "LogicalShiftRight": Op.SHR,
     "ArithmeticShiftLeft": Op.ASHL, "ArithmeticShiftRight": Op.ASHR,
+    # GHDL / VHDL symbol & keyword spellings
+    "&": Op.AND, "and": Op.AND, "|": Op.OR, "or": Op.OR, "^": Op.XOR, "xor": Op.XOR,
+    "~^": Op.XNOR, "xnor": Op.XNOR, "~&": Op.NAND, "nand": Op.NAND, "~|": Op.NOR, "nor": Op.NOR,
+    "&&": Op.LAND, "||": Op.LOR,
+    "==": Op.EQ, "=": Op.EQ, "!=": Op.NE, "/=": Op.NE, "===": Op.CEQ, "!==": Op.CNE,
+    "<": Op.LT, "<=": Op.LE, ">": Op.GT, ">=": Op.GE,
+    "+": Op.ADD, "-": Op.SUB, "*": Op.MUL, "/": Op.DIV, "%": Op.MOD, "mod": Op.MOD, "rem": Op.MOD, "**": Op.POW,
+    "<<": Op.SHL, ">>": Op.SHR, "<<<": Op.ASHL, ">>>": Op.ASHR,
 }
 UNARY_OPS: dict[str, Op] = {
     "BitwiseNot": Op.NOT, "LogicalNot": Op.LNOT, "Minus": Op.NEG, "Plus": Op.PLUS,
     "BitwiseAnd": Op.RAND, "BitwiseOr": Op.ROR, "BitwiseXor": Op.RXOR,
     "BitwiseNand": Op.RNAND, "BitwiseNor": Op.RNOR, "BitwiseXnor": Op.RXNOR,
+    # GHDL / VHDL symbol & keyword spellings
+    "~": Op.NOT, "not": Op.NOT, "!": Op.LNOT, "-": Op.NEG, "+": Op.PLUS,
+    "&": Op.RAND, "|": Op.ROR, "^": Op.RXOR, "~&": Op.RNAND, "~|": Op.RNOR, "~^": Op.RXNOR,
 }
 # Op -> short symbol drawn inside the node
 SYMBOL: dict[Op, str] = {
-    Op.AND: "AND", Op.OR: "OR", Op.XOR: "XOR", Op.XNOR: "XNOR", Op.NOT: "NOT", Op.LAND: "&&", Op.LOR: "||",
+    Op.AND: "AND", Op.OR: "OR", Op.XOR: "XOR", Op.XNOR: "XNOR", Op.NAND: "NAND", Op.NOR: "NOR", Op.NOT: "NOT",
+    Op.LAND: "&&", Op.LOR: "||",
     Op.LNOT: "!", Op.RAND: "REDUCE AND", Op.ROR: "REDUCE OR", Op.RXOR: "REDUCE XOR", Op.RNAND: "REDUCE NAND",
     Op.RNOR: "REDUCE NOR", Op.RXNOR: "REDUCE XNOR", Op.EQ: "EQ", Op.NE: "NE", Op.CEQ: "===", Op.CNE: "!==",
     Op.WEQ: "==?", Op.WNE: "!=?", Op.LT: "LT", Op.LE: "LE", Op.GT: "GT", Op.GE: "GE", Op.ADD: "+", Op.SUB: "-",

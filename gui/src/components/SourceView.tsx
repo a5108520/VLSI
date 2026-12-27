@@ -11,14 +11,26 @@ import type { IpSummary } from "../types";
 export interface RtlActions {
   onTrace?: (endpoint: string, direction: "drivers" | "loads" | "both") => void;
   onShowInSchematic?: (path: string, kind: string) => void;
+  onShowInLogic?: (instance: string) => void;
   onInspect?: (path: string, kind: string) => void;
   onConnect?: (port: string) => void;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export default function SourceView({ source, onApplied, readOnlyView, onNavigate, actions }: { source: SourceRef | null; onApplied: () => void; readOnlyView?: boolean; onNavigate: (s: SourceRef) => void; actions?: RtlActions }) {
+export default function SourceView({ source, onApplied, readOnlyView, onNavigate, actions, theme, onDirtyChange, onShowInLogic }: {
+  source: SourceRef | null;
+  onApplied: () => void;
+  readOnlyView?: boolean;
+  onNavigate: (s: SourceRef) => void;
+  actions?: RtlActions;
+  theme?: "dark" | "light";
+  onDirtyChange?: (dirty: boolean) => void;
+  onShowInLogic?: (inst: string) => void;
+}) {
   const [pick, setPick] = useState<{ title: string; objects: string[]; total: number; run: (p: string) => void } | null>(null);
   const act = useRef(actions); act.current = actions;
+  const showLogicRef = useRef(onShowInLogic); showLogicRef.current = onShowInLogic;
+  const dirtyCbRef = useRef(onDirtyChange); dirtyCbRef.current = onDirtyChange;
   const [file, setFile] = useState<FileText | null>(null);
   const [wsFile, setWsFile] = useState<{ sha256: string; in_build: boolean } | null>(null);   // a workspace file (not compiled)
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -35,7 +47,7 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
   const [rename, setRename] = useState<{ module: string; name: string } | null>(null);
   const [newName, setNewName] = useState("");
   const PR = usePlan(() => { setRename(null); setNav(null); onApplied(); setReloadKey((n) => n + 1); });
-  const handlers = useRef<{ def: () => void; refs: () => void; ren: () => void; obj: (what: string) => void }>({ def: () => {}, refs: () => {}, ren: () => {}, obj: () => {} });
+  const handlers = useRef<{ def: () => void; refs: () => void; ren: () => void; obj: (what: string) => void; save: () => void }>({ def: () => {}, refs: () => {}, ren: () => {}, obj: () => {}, save: () => {} });
   const ed = useRef<Parameters<OnMount>[0] | null>(null);
   const monRef = useRef<any>(null);
   const editingRef = useRef(false); editingRef.current = editing;
@@ -61,6 +73,8 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
   }, [source?.rel_path, reloadKey]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setEditing(false); setReview(false); P.reset(); }, [source?.rel_path]);  // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !!file && text !== file.text;
+  useEffect(() => { dirtyCbRef.current?.(dirty); }, [dirty]);
+  useEffect(() => () => { dirtyCbRef.current?.(false); }, []);
   const hdl = !!source && /\.(sv|svh|v|vh)$/i.test(source.rel_path);
   useEffect(() => { if (editing && hdl && ips.length === 0) api.ipList().then((r) => setIps(r.ips)).catch(() => {}); }, [editing, hdl]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!editing) setIpNote(null); }, [editing]);
@@ -117,14 +131,30 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
         else if (what === "trace-loads") a.onTrace?.(p, "loads");
         else if (what === "trace-both") a.onTrace?.(p, "both");
         else if (what === "show") a.onShowInSchematic?.(p, kind);
+        else if (what === "logic") {
+          const inst = kind === "instance" || kind === "module" ? p : (p.includes(".") ? p.slice(0, p.lastIndexOf(".")) : p);
+          (a.onShowInLogic ?? showLogicRef.current)?.(inst);
+        }
         else if (what === "inspect") a.onInspect?.(p, kind);
         else if (what === "connect") a.onConnect?.(p);
       };
       if (objs.length === 1) run(objs[0]);
       else setPick({ title: `${r.symbol.name} (${kind} of ${r.symbol.module}) exists in ${r.objects_total} instance(s): which one?`, objects: objs, total: r.objects_total, run });
     },
+    save: () => {
+      if (!editing || !dirty || !source) return;
+      if (wsFile) {
+        api.wsSave(source.rel_path, text, wsFile.sha256).then(() => {
+          setSaveMsg("Saved (not in the build)."); setEditing(false); setReloadKey((n) => n + 1);
+        }).catch((e) => setSaveMsg(e.message));
+      } else if (!P.busy) {
+        setReview(true);
+        P.preview([{ operation: "edit_file", file: source.rel_path, new_text: text }]);
+      }
+    },
   };
   const canEdit = !!file?.writable && !readOnlyView && !file?.stale;
+  const monTheme = (theme ?? (document.documentElement.dataset.theme === "light" ? "light" : "dark")) === "light" ? "socb-light" : "socb-midnight";
 
   const reveal = () => {
     const e = ed.current;
@@ -142,7 +172,8 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
   if (!source) return <div className="empty">Select an object and press “Open RTL”, or click a finding.</div>;
   if (err) return <div className="err">{err}</div>;
   return (
-    <div className="source" data-testid="source-view">
+    <div className="source" data-testid="source-view"
+         onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") { e.preventDefault(); handlers.current.save(); } }}>
       <div className="source-bar">
         <code data-testid="source-loc">{source.rel_path}:{source.start_line}:{source.start_col}</code>
         <span className="muted">{wsFile ? (wsFile.in_build ? "in the build, not compiled yet: Build & Check" : "workspace file · not in the build") : source.origin}</span>
@@ -246,7 +277,7 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
         </div>
       )}
       <div className="editor">
-        <Editor height="100%" language={file?.language === "vhdl" ? "vhdl" : file?.language === "yaml" ? "yaml" : file?.language === "plaintext" ? "plaintext" : "systemverilog"} value={text} theme={document.documentElement.dataset.theme === "light" ? "socb-light" : "socb-midnight"} onChange={(v) => setText(v ?? "")}
+        <Editor height="100%" language={file?.language === "vhdl" ? "vhdl" : file?.language === "yaml" ? "yaml" : file?.language === "plaintext" ? "plaintext" : "systemverilog"} value={text} theme={monTheme} onChange={(v) => setText(v ?? "")}
                 options={{ readOnly: !editing, minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 12,
                            quickSuggestions: { other: true, comments: false, strings: false }, suggestOnTriggerCharacters: true,
                            tabCompletion: "on", acceptSuggestionOnEnter: "smart", snippetSuggestions: "inline", wordBasedSuggestions: "off",
@@ -256,6 +287,7 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
                   ed.current = e; monRef.current = mon; reveal(); (window as any).__svEditor = e; (window as any).__monaco = mon;
                   installAutoClose(e, mon, () => editingRef.current);
                   installLintFix(e, mon);
+                  e.addCommand(mon.KeyMod.CtrlCmd | mon.KeyCode.KeyS, () => { handlers.current.save(); });
                   const act = (id: string, label: string, keys: number[], fn: () => void) =>
                     e.addAction({ id, label, keybindings: keys, contextMenuGroupId: "navigation", run: () => fn() });
                   act("sv.def", "Go to Definition", [mon.KeyCode.F12], () => handlers.current.def());
@@ -266,11 +298,12 @@ export default function SourceView({ source, onApplied, readOnlyView, onNavigate
                   const dact = (id: string, label: string, what: string, order: number, keys: number[] = []) =>
                     e.addAction({ id, label, keybindings: keys, contextMenuGroupId: "1_design", contextMenuOrder: order, run: () => handlers.current.obj(what) });
                   dact("sb.show", "Show in Schematic", "show", 1, [mon.KeyMod.Alt | mon.KeyCode.KeyS]);
-                  dact("sb.inspect", "Properties", "inspect", 2);
-                  dact("sb.trace.drivers", "Trace Drivers", "trace-drivers", 3, [mon.KeyMod.Alt | mon.KeyCode.KeyD]);
-                  dact("sb.trace.loads", "Trace Loads", "trace-loads", 4, [mon.KeyMod.Alt | mon.KeyCode.KeyL]);
-                  dact("sb.trace.both", "Trace Drivers and Loads", "trace-both", 5);
-                  dact("sb.connect", "Connect…", "connect", 6);
+                  dact("sb.logic", "Show in Logic Detail", "logic", 2);
+                  dact("sb.inspect", "Properties", "inspect", 3);
+                  dact("sb.trace.drivers", "Trace Drivers", "trace-drivers", 4, [mon.KeyMod.Alt | mon.KeyCode.KeyD]);
+                  dact("sb.trace.loads", "Trace Loads", "trace-loads", 5, [mon.KeyMod.Alt | mon.KeyCode.KeyL]);
+                  dact("sb.trace.both", "Trace Drivers and Loads", "trace-both", 6);
+                  dact("sb.connect", "Connect…", "connect", 7);
                   e.onMouseDown((ev) => { if ((ev.event.ctrlKey || ev.event.metaKey) && ev.target.position) { e.setPosition(ev.target.position); handlers.current.def(); } });
                 }} />
       </div>

@@ -46,19 +46,26 @@ class SnapshotDiff:
     signals_added: set[tuple[str, str]] = field(default_factory=set)
     signals_removed: set[tuple[str, str]] = field(default_factory=set)
     parameters_changed: dict[tuple[str, str], tuple] = field(default_factory=dict)
+    instance_parameters_changed: dict[tuple[str, str], tuple] = field(default_factory=dict)
     definitions_added: set[str] = field(default_factory=set)
     definitions_removed: set[str] = field(default_factory=set)
     files_changed: set[str] = field(default_factory=set)
-    findings_added: dict[str, tuple[str, str | None, str]] = field(default_factory=dict)
-    findings_removed: dict[str, tuple[str, str | None, str]] = field(default_factory=dict)
+    # fingerprint -> (check_id, endpoint_path, severity, instance_path, message)
+    findings_added: dict[str, tuple[str, str | None, str, str | None, str]] = field(default_factory=dict)
+    findings_removed: dict[str, tuple[str, str | None, str, str | None, str]] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         return {
             "instances": {"added": len(self.instances_added), "removed": len(self.instances_removed)},
+            "definitions": {"added": len(self.definitions_added), "removed": len(self.definitions_removed)},
             "endpoints": {"added": len(self.endpoints_added), "removed": len(self.endpoints_removed),
                           "changed": len(self.endpoints_changed)},
             "edges": {"added": len(self.edges_added), "removed": len(self.edges_removed)},
-            "ports": {"added": len(self.ports_added), "removed": len(self.ports_removed)},
+            "ports": {"added": len(self.ports_added), "removed": len(self.ports_removed),
+                      "changed": len(self.ports_changed)},
+            "connections_changed": len(self.connections_changed),
+            "parameters_changed": len(self.parameters_changed),
+            "instance_parameters_changed": len(self.instance_parameters_changed),
             "signals": {"added": len(self.signals_added), "removed": len(self.signals_removed)},
             "files_changed": sorted(self.files_changed),
             "findings": {"added": len(self.findings_added), "removed": len(self.findings_removed)},
@@ -102,11 +109,20 @@ def diff_snapshots(a: DesignModel, b: DesignModel) -> SnapshotDiff:
     qa = {(da[p.definition_id], p.name): p.value for p in a.parameters}
     qb = {(db[p.definition_id], p.name): p.value for p in b.parameters}
     d.parameters_changed = {k: (qa.get(k), qb.get(k)) for k in set(qa) | set(qb) if qa.get(k) != qb.get(k)}
+    ipa = {i.path: i.parameter_values for i in a.instances}
+    ipb = {i.path: i.parameter_values for i in b.instances}
+    for ipath in set(ipa) & set(ipb):
+        pa_map, pb_map = ipa[ipath], ipb[ipath]
+        for pname in set(pa_map) | set(pb_map):
+            if pa_map.get(pname) != pb_map.get(pname):
+                d.instance_parameters_changed[(ipath, pname)] = (pa_map.get(pname), pb_map.get(pname))
     fa = {f.rel_path: f.sha256 for f in a.files}
     fb = {f.rel_path: f.sha256 for f in b.files}
     d.files_changed = {p for p in set(fa) | set(fb) if fa.get(p) != fb.get(p)}
-    na = {f.fingerprint: (f.check_id, f.endpoint_path, f.severity.value) for f in a.check_findings}
-    nb = {f.fingerprint: (f.check_id, f.endpoint_path, f.severity.value) for f in b.check_findings}
+    na = {f.fingerprint: (f.check_id, f.endpoint_path, f.severity.value, f.instance_path, f.message)
+          for f in a.check_findings}
+    nb = {f.fingerprint: (f.check_id, f.endpoint_path, f.severity.value, f.instance_path, f.message)
+          for f in b.check_findings}
     d.findings_added = {k: nb[k] for k in set(nb) - set(na)}
     d.findings_removed = {k: na[k] for k in set(na) - set(nb)}
     return d

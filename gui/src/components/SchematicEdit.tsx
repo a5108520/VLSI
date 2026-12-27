@@ -117,8 +117,9 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
           <button className="cs-btn has-items" data-testid="edit-queue" disabled={!ops || readOnly} title="add these operations to the Change set and plan them together with others"
                   onClick={() => ops && onQueue(ops)}>Add to Change set</button>
         </div>
+        {P.busy && !P.plan && <div className="muted small" data-testid="edit-progress">{P.progressText ?? "Validating in a temporary copy…"}</div>}
         {P.err && <div className="err" data-testid="edit-error">{P.err}</div>}
-        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} noQueue />}
+        {P.plan && <PlanView plan={P.plan} busy={P.busy} onApply={P.apply} progressText={P.progressText} readOnly={readOnly} noQueue />}
       </div>
     </div>);
 }
@@ -139,7 +140,8 @@ export function findPin(graph: SchGraph | null, path: string): PinRef | null {
 
 const leaf = (p: string) => p.split(".").pop() ?? p;
 const instName = (p: string) => leaf(p).replace(/\[(\d+)\]/g, "_$1");
-const CONST = /^(\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_]+|'[01xXzZ]|\d+)$/;
+// Verilog/SystemVerilog literals (1'b0, 8'hA5, '0, 123) and VHDL literals ('0', '1', "0101", x"FF", (others => '0'))
+const CONST = /^(\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_]+|'[01xXzZ]|\d+|'[01xXzZuUwWlLhH-]'|[bBoOxX]?"[0-9a-fA-FxXzZuUwWlLhH_-]+"|\(\s*others\s*=>\s*'[01xXzZuUwWlLhH-]'\s*\))$/;
 
 /** Source expression a pin offers when it DRIVES something (fan-out): the scope's own input, or the net an output feeds. */
 function driverOf(scope: string, scopeDef: string, r: PinRef): { source: string; pre: Op[]; note: string } | string {
@@ -177,15 +179,20 @@ export function fanOutSpec(scope: string, scopeDef: string, src: PinRef, targets
 
 export interface Ctx {
   scope: string; scopeDef: string; scopeParent: string | null; graph: SchGraph | null; selPins: string[]; selNodes: string[];
+  readOnly?: boolean;
   run: (s: EditSpec) => void; fail: (msg: string) => void;
   onConnect: (port: string) => void; onTrace: (ep: string, dir: string) => void; onOpenSource: (obj: string) => void;
   onSelectPinList: (p: string[]) => void; onSelectNodes: (p: string[]) => void; onDrill: (p: string) => void;
   onProps: (sel: { type: "instance" | "endpoint"; path: string }) => void; onPortMap: (p: string) => void; onConnectivity?: (p: string) => void; onIoStudio?: (p: string) => void;
+  onLogicDetail?: (p: string) => void;
   onDesign: (kind: "replace" | "remove" | "param", inst: string) => void; onSearch: (query: string | null, source: string) => void;
   onUp: () => void; onAddIp: () => void; onToggleView: () => void; detail: boolean; instDef: (path: string) => Promise<{ definition: string; ports: { name: string; connected: boolean; direction: string }[] }>;
 }
 
-const tieSub = (c: Ctx, ids: string, paths: string[], connected: boolean): MenuItem[] => tieItems(c.run, ids, paths, connected);
+const RO_MSG = "read-only: viewing an older snapshot";
+const roDis = (c: Ctx, reason?: string) => (c.readOnly ? RO_MSG : reason);
+
+const tieSub = (c: Ctx, ids: string, paths: string[], connected: boolean, width?: number): MenuItem[] => tieItems(c.run, ids, paths, connected, width);
 
 /** Tie instance input(s) to a constant: 1'b0, 1'b1, '0, or one typed in. ONE plan, previewed before it is applied. */
 export function tieSpec(paths: string[], connected: boolean, k: string): EditSpec {
@@ -202,19 +209,23 @@ export function floatSpec(paths: string[], current?: string): EditSpec {
     build: () => [paths.length === 1 ? { operation: "disconnect", port: paths[0] } : { operation: "bulk_disconnect", ports: paths }] };
 }
 
-export function tieItems(run: (s: EditSpec) => void, ids: string, paths: string[], connected: boolean): MenuItem[] {
+export function tieItems(run: (s: EditSpec) => void, ids: string, paths: string[], connected: boolean, width?: number): MenuItem[] {
   const one = (k: string) => (paths.length === 1
     ? { operation: connected ? "reconnect" : "connect", source: k, destination: paths[0], strategy: "SAME_SCOPE" }
     : { operation: "bulk_connect", source: k, destinations: paths, mode: connected ? "reconnect" : "connect", strategy: "SAME_SCOPE" });
   const spec = (k: string): EditSpec => tieSpec(paths, connected, k);
+  const wide = (width ?? 1) > 1;
+  const zero = wide ? "'0" : "1'b0";
+  const high = wide ? "'1" : "1'b1";
   return [
-    { id: `${ids}-tie0`, label: "1'b0", run: () => run(spec("1'b0")) },
-    { id: `${ids}-tie1`, label: "1'b1", run: () => run(spec("1'b1")) },
-    { id: `${ids}-tiez`, label: "'0 (all bits)", run: () => run(spec("'0")) },
+    { id: `${ids}-tie0`, label: wide ? "'0 (all bits)" : "1'b0", run: () => run(spec(zero)) },
+    { id: `${ids}-tie1`, label: wide ? "'1 (all bits)" : "1'b1", run: () => run(spec(high)) },
+    { id: `${ids}-tiez`, label: wide ? "1'b0 (1-bit)" : "'0 (all bits)", run: () => run(spec(wide ? "1'b0" : "'0")) },
+    { id: `${ids}-tie1all`, label: wide ? "1'b1 (1-bit)" : "'1 (all bits)", run: () => run(spec(wide ? "1'b1" : "'1")) },
     { id: `${ids}-tiec`, label: "Constant…", run: () => run({
       title: `Tie ${paths.length === 1 ? leaf(paths[0]) : `${paths.length} pins`} to a constant`, lines: paths.slice(0, 8),
-      fields: [{ key: "k", label: "constant", value: "", placeholder: "8'hA5" }],
-      build: (v) => (CONST.test(v.k.trim()) ? [one(v.k.trim()) as Op] : "enter a constant such as 1'b0, 8'hFF, '0") }) },
+      fields: [{ key: "k", label: "constant", value: "", placeholder: wide ? `${width}'h0, '0, (others => '0')` : "1'b0, 8'hA5, '0, '0'" }],
+      build: (v) => (CONST.test(v.k.trim()) ? [one(v.k.trim()) as Op] : "enter a constant such as 1'b0, 8'hFF, '0, '0', \"0101\", (others => '0')") }) },
   ];
 }
 
@@ -235,10 +246,10 @@ export function pinMenu(c: Ctx, path: string): MenuState["items"] {
     accept: isOut, build: () => [r.members.length > 1 ? { operation: "bulk_disconnect", ports: r.members } : { operation: "disconnect", port: path }] });
 
   if (r.kind === "child") {
-    if (isIn && r.members.length === 1) items.push({ id: "pin-connect", label: "Connect… (pick a source)", run: () => c.onConnect(path) });
-    items.push({ id: "pin-disconnect", label: "Disconnect (float)", hint: "Del", disabled: conn ? undefined : "not connected", run: () => c.run(disc()) });
-    if (isIn) items.push({ id: "pin-tie", label: "Tie to", sub: tieSub(c, "pin", r.members, conn) });
-    items.push({ id: "pin-newwire", label: "Connect to a new wire…", run: () => c.run({
+    if (isIn && r.members.length === 1) items.push({ id: "pin-connect", label: "Connect… (pick a source)", disabled: roDis(c), run: () => c.onConnect(path) });
+    items.push({ id: "pin-disconnect", label: "Disconnect (float)", hint: "Del", disabled: roDis(c, conn ? undefined : "not connected"), run: () => c.run(disc()) });
+    if (isIn) items.push({ id: "pin-tie", label: "Tie to", disabled: roDis(c), sub: c.readOnly ? undefined : tieSub(c, "pin", r.members, conn, pin.width ?? 1) });
+    items.push({ id: "pin-newwire", label: "Connect to a new wire…", disabled: roDis(c), run: () => c.run({
       title: `New wire for ${leaf(r.owner)}.${pin.name}`,
       fields: [{ key: "name", label: "wire name", value: `${instName(r.owner)}_${pin.name}` }],
       toggles: conn ? [{ key: "replace", label: `replace .${pin.name}(${pin.expression})`, value: true }] : [],
@@ -249,7 +260,7 @@ export function pinMenu(c: Ctx, path: string): MenuState["items"] {
                 r.members.length > 1 ? { operation: "bulk_connect", source: v.name.trim(), destinations: r.members, mode: conn ? "reconnect" : "connect", strategy: "SAME_SCOPE" }
                   : { operation: conn ? "reconnect" : "connect", source: v.name.trim(), destination: path, strategy: "SAME_SCOPE" }];
       } }) });
-    items.push({ id: "pin-export", label: `Export as ${pin.direction} port of ${c.scopeDef}…`, disabled: isIn || isOut ? undefined : "inout / interface pins",
+    items.push({ id: "pin-export", label: `Export as ${pin.direction} port of ${c.scopeDef}…`, disabled: roDis(c, isIn || isOut ? undefined : "inout / interface pins"),
       run: () => c.run({
         title: `Export ${leaf(r.owner)}.${pin.name} as a port of ${c.scopeDef}`,
         lines: [`adds ${pin.direction} port to module ${c.scopeDef} (every instance of it gets the port)`],
@@ -265,22 +276,22 @@ export function pinMenu(c: Ctx, path: string): MenuState["items"] {
                     : { operation: conn ? "reconnect" : "connect", source: v.name.trim(), destination: path, strategy: "SAME_SCOPE" }];
         } }) });
     if (isOut) {
-      items.push({ id: "pin-fanout-sel", label: `Fan out to the ${others.length} selected pin(s)`, disabled: others.length ? undefined : "Ctrl+click the input pins to drive first",
+      items.push({ id: "pin-fanout-sel", label: `Fan out to the ${others.length} selected pin(s)`, disabled: roDis(c, others.length ? undefined : "Ctrl+click the input pins to drive first"),
         run: () => { const s = fanOutSpec(c.scope, c.scopeDef, r, others); typeof s === "string" ? c.fail(s) : c.run(s); } });
       const d = driverOf(c.scope, c.scopeDef, r);
       items.push({ id: "pin-bulkfrom", label: "Bulk connect from here (Pattern Search)…",
-        disabled: typeof d === "string" || d.pre.length ? "connect it to a plain wire first" : undefined,
+        disabled: roDis(c, typeof d === "string" || d.pre.length ? "connect it to a plain wire first" : undefined),
         run: () => { if (typeof d !== "string") c.onSearch(null, d.source); } });
     }
     if (isIn) items.push({ id: "pin-same", label: `Find every open '${pin.name}' input…`, run: () => c.onSearch(`kind:port name:${pin.name} dir:input state:open`, "") });
   } else {
     // the scope's own port (boundary)
     if (isIn) {
-      items.push({ id: "pin-bulkfrom", label: "Bulk connect from here (Pattern Search)…", run: () => c.onSearch(null, path) });
-      items.push({ id: "pin-fanout-sel", label: `Connect to the ${others.length} selected pin(s)`, disabled: others.length ? undefined : "Ctrl+click the input pins to drive first",
+      items.push({ id: "pin-bulkfrom", label: "Bulk connect from here (Pattern Search)…", disabled: roDis(c), run: () => c.onSearch(null, path) });
+      items.push({ id: "pin-fanout-sel", label: `Connect to the ${others.length} selected pin(s)`, disabled: roDis(c, others.length ? undefined : "Ctrl+click the input pins to drive first"),
         run: () => { const s = fanOutSpec(c.scope, c.scopeDef, r, others); typeof s === "string" ? c.fail(s) : c.run(s); } });
     }
-    items.push({ id: "pin-remove-port", label: `Remove port ${pin.name} from ${c.scopeDef}`, danger: true, run: () => c.run({
+    items.push({ id: "pin-remove-port", label: `Remove port ${pin.name} from ${c.scopeDef}`, danger: true, disabled: roDis(c), run: () => c.run({
       title: `Remove port ${pin.name} from ${c.scopeDef}`, lines: ["refused while the port is still used inside the module; its bindings in every parent are removed"],
       build: () => [{ operation: "remove_port", module: c.scopeDef, name: pin.name }] }) });
   }
@@ -302,26 +313,26 @@ export function multiPinMenu(c: Ctx): MenuState["items"] {
   const w = childIn[0]?.pin.width ?? 1;
   const drivers = refs.filter((r) => typeof driverOf(c.scope, c.scopeDef, r) !== "string");
   return [
-    { id: "multi-disconnect", label: `Disconnect ${connected.length} pin(s)`, hint: "Del", disabled: connected.length ? undefined : "none of them is connected",
+    { id: "multi-disconnect", label: `Disconnect ${connected.length} pin(s)`, hint: "Del", disabled: roDis(c, connected.length ? undefined : "none of them is connected"),
       run: () => c.run({ title: `Disconnect ${connected.length} pins`, lines: connected.map((r) => r.path).slice(0, 10),
         accept: connected.some((r) => r.pin.direction === "output"),
         build: () => [{ operation: "bulk_disconnect", ports: [...new Set(connected.filter((r) => r.kind === "child").flatMap((r) => r.members))] }] }) },
-    { id: "multi-tie", label: `Tie ${inPaths.length} input(s) to`, disabled: inPaths.length ? undefined : "no instance inputs selected", sub: tieSub(c, "multi", inPaths, anyConn) },
-    { id: "multi-source", label: `Connect ${inPaths.length} input(s) to a signal…`, disabled: inPaths.length ? undefined : "no instance inputs selected",
+    { id: "multi-tie", label: `Tie ${inPaths.length} input(s) to`, disabled: roDis(c, inPaths.length ? undefined : "no instance inputs selected"), sub: c.readOnly ? undefined : tieSub(c, "multi", inPaths, anyConn, w) },
+    { id: "multi-source", label: `Connect ${inPaths.length} input(s) to a signal…`, disabled: roDis(c, inPaths.length ? undefined : "no instance inputs selected"),
       run: () => c.run({ title: `Connect ${inPaths.length} inputs to one source`, lines: inPaths.slice(0, 10),
         fields: [{ key: "src", label: "source", value: "", placeholder: `a signal of ${c.scopeDef}, or a path such as ${c.scope}.x` }],
         toggles: [{ key: "replace", label: "replace existing connections", value: anyConn }],
         build: (v, t) => (!v.src.trim() ? "enter the source signal" : [{ operation: "bulk_connect", source: v.src.trim(), destinations: inPaths,
           mode: t.replace ? "reconnect" : "connect", strategy: v.src.includes(".") ? "PROMOTE_THROUGH_PORTS" : "SAME_SCOPE" }]) }) },
-    { id: "multi-newwire", label: `Connect ${inPaths.length} input(s) to a new wire…`, disabled: inPaths.length ? undefined : "no instance inputs selected",
+    { id: "multi-newwire", label: `Connect ${inPaths.length} input(s) to a new wire…`, disabled: roDis(c, inPaths.length ? undefined : "no instance inputs selected"),
       run: () => c.run({ title: `New wire for ${inPaths.length} inputs`, lines: inPaths.slice(0, 10),
         fields: [{ key: "name", label: "wire name", value: "" , placeholder: "identifier" }, { key: "w", label: "width", value: String(w) }],
         toggles: [{ key: "replace", label: "replace existing connections", value: anyConn }],
         build: (v, t) => (!IDENT.test(v.name.trim()) ? "enter a wire name" : [
           { operation: "add_signal", module: c.scopeDef, name: v.name.trim(), width: Math.max(1, Number(v.w) || 1) },
           { operation: "bulk_connect", source: v.name.trim(), destinations: inPaths, mode: t.replace ? "reconnect" : "connect", strategy: "SAME_SCOPE" }]) }) },
-    { id: "multi-fanout-from", label: "Fan out from one of them ▸", disabled: drivers.length && inPaths.length ? undefined : "select one driver (output pin / input port of this module) and the inputs",
-      sub: drivers.map((d) => ({ id: `multi-from-${d.pin.name}`, label: `${leaf(d.owner)}.${d.pin.name}`,
+    { id: "multi-fanout-from", label: "Fan out from one of them ▸", disabled: roDis(c, drivers.length && inPaths.length ? undefined : "select one driver (output pin / input port of this module) and the inputs"),
+      sub: c.readOnly ? undefined : drivers.map((d) => ({ id: `multi-from-${d.pin.name}`, label: `${leaf(d.owner)}.${d.pin.name}`,
         run: () => { const s = fanOutSpec(c.scope, c.scopeDef, d, childIn.filter((x) => x.path !== d.path)); typeof s === "string" ? c.fail(s) : c.run(s); } })) },
     "-",
     { id: "multi-clear", label: "Clear selection", hint: "Esc", run: () => c.onSelectPinList([]) },
@@ -336,12 +347,33 @@ export function edgeMenu(c: Ctx, edge: SchEdge): MenuState["items"] {
   const loads = [...new Set(edge.signals.map((s) => s.load).filter(childPin))];
   const drivers = [...new Set(edge.signals.map((s) => s.driver).filter(childPin))];
   const targets = loads.length ? loads : drivers;
+  const localNets = [...new Set(edge.signals.map((s) => s.name)
+    .filter((n) => n.startsWith(c.scope + ".") && !n.slice(c.scope.length + 1).includes(".")))];
+  const singleNet = localNets.length === 1 ? leaf(localNets[0]) : null;
+  const singleSig = edge.signals.length === 1 ? edge.signals[0] : null;
+  const singleWidth = singleSig?.width ?? 1;
   void depth;
   return [
     { id: "edge-disconnect", label: `Disconnect${targets.length > 1 ? ` (${targets.length} pins)` : ""}`, hint: "Del",
-      disabled: targets.length ? undefined : "no instance pin on this wire",
+      disabled: roDis(c, targets.length ? undefined : "no instance pin on this wire"),
       run: () => c.run({ title: `Disconnect wire ${edge.label}`, lines: targets.map((t) => `unbind ${t}`), accept: !loads.length,
         build: () => [targets.length === 1 ? { operation: "disconnect", port: targets[0] } : { operation: "bulk_disconnect", ports: targets }] }) },
+    ...(singleNet && IDENT.test(singleNet) ? [
+      { id: "edge-rename", label: `Rename wire ${singleNet}…`, disabled: roDis(c),
+        run: () => c.run({ title: `Rename signal ${singleNet} in ${c.scopeDef}`,
+          fields: [{ key: "name", label: "new name", value: singleNet }],
+          build: (v) => (!IDENT.test(v.name.trim()) || v.name.trim() === singleNet ? "enter a different valid identifier"
+            : [{ operation: "rename_local_signal", module: c.scopeDef, old_name: singleNet, new_name: v.name.trim() }]) }) },
+      { id: "edge-export-port", label: `Export net ${singleNet} as port of ${c.scopeDef}…`, disabled: roDis(c, drivers.length === 1 ? undefined : "needs one driven pin in this scope"),
+        run: () => c.run({ title: `Export ${singleNet} as an output port of ${c.scopeDef}`,
+          lines: [`adds an output port on ${c.scopeDef} and reconnects ${drivers[0]} to it`],
+          fields: [{ key: "name", label: "port name", value: singleNet }],
+          accept: loads.length > 0,
+          build: (v) => (!IDENT.test(v.name.trim()) ? "enter a valid port name"
+            : [{ operation: "add_port", module: c.scopeDef, name: v.name.trim(), direction: "output", width: singleWidth },
+               ...(loads.length ? [{ operation: "bulk_connect", source: v.name.trim(), destinations: [drivers[0], ...loads], mode: "reconnect", strategy: "SAME_SCOPE" }]
+                 : [{ operation: "reconnect", source: v.name.trim(), destination: drivers[0] }])]) }) },
+    ] : []),
     { id: "edge-select", label: "Select its pins", run: () => c.onSelectPinList([...new Set([...c.selPins, ...loads, ...drivers])]) },
     "-",
     { id: "edge-trace", label: "Trace from the driver", disabled: edge.signals[0] ? undefined : "no signal", run: () => c.onTrace(edge.signals[0].driver, "loads") },
@@ -431,21 +463,21 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
   const items: MenuEntry[] = [];
   if (sel.length > 1) {
     items.push(
-      { id: "nodes-group", label: `Group ${sel.length} instances into a new module…`, hint: "Ctrl+G", run: () => runOr(c, groupSpec(c, sel)) },
-      { id: "nodes-move", label: `Move ${sel.length} instances into ▸`, disabled: siblings.filter((s) => !c.selNodes.includes(s.id)).length ? undefined : "no other sibling",
-        sub: siblings.filter((s) => !c.selNodes.includes(s.id)).map((s) => ({ id: `nodes-move-${s.label}`, label: `${s.label} (${s.definition})`,
+      { id: "nodes-group", label: `Group ${sel.length} instances into a new module…`, hint: "Ctrl+G", disabled: roDis(c), run: () => runOr(c, groupSpec(c, sel)) },
+      { id: "nodes-move", label: `Move ${sel.length} instances into ▸`, disabled: roDis(c, siblings.filter((s) => !c.selNodes.includes(s.id)).length ? undefined : "no other sibling"),
+        sub: c.readOnly ? undefined : siblings.filter((s) => !c.selNodes.includes(s.id)).map((s) => ({ id: `nodes-move-${s.label}`, label: `${s.label} (${s.definition})`,
           run: () => runOr(c, moveIntoSpec(c, sel, s)) })) },
       { id: "nodes-out", label: `Move ${sel.length} instances out to ${c.scopeParent ? leaf(c.scopeParent) : "—"}`,
-        disabled: c.scopeParent ? undefined : "this is the top level", run: () => runOr(c, moveOutSpec(c, sel)) },
-      { id: "nodes-param", label: `Set a parameter on ${selPaths.length} instances…`, run: () => c.run({
+        disabled: roDis(c, c.scopeParent ? undefined : "this is the top level"), run: () => runOr(c, moveOutSpec(c, sel)) },
+      { id: "nodes-param", label: `Set a parameter on ${selPaths.length} instances…`, disabled: roDis(c), run: () => c.run({
         title: `Set a parameter on ${selPaths.length} instances`, lines: selPaths,
         fields: [{ key: "name", label: "parameter", value: "" }, { key: "value", label: "value", value: "" }],
         build: (v) => (!v.name.trim() || !v.value.trim() ? "enter the parameter and its value"
           : [{ operation: "bulk_set_parameter", instances: selPaths, name: v.name.trim(), value: /^-?\d+$/.test(v.value.trim()) ? Number(v.value.trim()) : v.value.trim() }]) }) },
-      { id: "nodes-remove", label: `Remove ${sel.length} instances`, danger: true, run: () => c.run({
+      { id: "nodes-remove", label: `Remove ${sel.length} instances`, danger: true, disabled: roDis(c), run: () => c.run({
         title: `Remove ${sel.length} instances`, lines: selPaths, accept: false,
         build: () => selPaths.map((p) => ({ operation: "remove_ip", instance: p })) }) },
-      { id: "nodes-clone", label: `Clone ${sel.length} instances…`, run: () => runOr(c, cloneSpec(c, sel)) },
+      { id: "nodes-clone", label: `Clone ${sel.length} instances…`, disabled: roDis(c), run: () => runOr(c, cloneSpec(c, sel)) },
       { id: "nodes-clear", label: "Clear selection", run: () => c.onSelectNodes([]) }, "-");
   }
   items.push(
@@ -454,13 +486,14 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
     { id: "node-rtl", label: "Open RTL", run: () => c.onOpenSource(inst) },
     { id: "node-ports", label: "Port map", run: () => c.onPortMap(inst) },
     ...(c.onConnectivity ? [{ id: "node-conn", label: "Connectivity trace (connected instances)", run: () => c.onConnectivity!(inst) }] : []),
+    ...(c.onLogicDetail ? [{ id: "node-logic", label: "Logic Detail", run: () => c.onLogicDetail!(inst) }] : []),
     ...(c.onIoStudio ? [{ id: "node-io", label: "IO Studio (.io)…", run: () => c.onIoStudio!(inst) }] : []), "-",
-    { id: "node-addport", label: `Add port to ${def}…`, run: () => c.run({
+    { id: "node-addport", label: `Add port to ${def}…`, disabled: roDis(c), run: () => c.run({
       title: `Add a port to module ${def}`, lines: [`every instance of ${def} gets the port (unconnected)`],
       fields: [{ key: "name", label: "name", value: "" }, { key: "dir", label: "direction", value: "input", options: ["input", "output", "inout"] }, { key: "w", label: "width", value: "1" }],
       build: (v) => (!IDENT.test(v.name.trim()) ? "enter a port name"
         : [{ operation: "add_port", module: def, name: v.name.trim(), direction: v.dir, width: Math.max(1, Number(v.w) || 1) }]) }) },
-    { id: "node-disc-all", label: "Disconnect all inputs…", run: () => {
+    { id: "node-disc-all", label: "Disconnect all inputs…", disabled: roDis(c), run: () => {
       c.instDef(inst).then((d) => {
         const ps = d.ports.filter((p) => p.connected && p.direction === "input").map((p) => node.members.length > 1 ? node.members.map((m) => `${m}.${p.name}`) : [`${inst}.${p.name}`]).flat();
         if (!ps.length) { c.fail(`${leaf(inst)} has no connected input`); return; }
@@ -468,10 +501,10 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
                 build: () => [{ operation: "bulk_disconnect", ports: ps }] });
       }).catch((e) => c.fail(e.message));
     } },
-    { id: "node-named", label: "Convert to named connections", disabled: generated ? "a generate copy: convert the statement from one copy's RTL" : undefined,
+    { id: "node-named", label: "Convert to named connections", disabled: roDis(c, generated ? "a generate copy: convert the statement from one copy's RTL" : undefined),
       run: () => c.run({ title: `Convert the connections of ${leaf(inst)} to .port(expr)`, build: () => [{ operation: "convert_named", instance: inst }] }) },
-    { id: "node-param", label: "Parameters…", run: () => c.onDesign("param", inst) }, "-",
-    { id: "node-restructure", label: "Restructure ▸", sub: [
+    { id: "node-param", label: "Parameters…", disabled: roDis(c), run: () => c.onDesign("param", inst) }, "-",
+    { id: "node-restructure", label: "Restructure ▸", disabled: roDis(c), sub: c.readOnly ? undefined : [
       { id: "node-flatten", label: `Ungroup (flatten into ${leaf(c.scope)})`, hint: "Ctrl+Shift+G",
         disabled: !node.children ? "a leaf: nothing to ungroup" : generated ? "generate copies" : undefined, run: () => runOr(c, ungroupSpec(c, node)) },
       { id: "node-out", label: `Move out to ${c.scopeParent ? leaf(c.scopeParent) : "—"} (one level up)`,
@@ -480,10 +513,10 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
         run: () => runOr(c, groupSpec(c, [node])) },
       { id: "node-clone", label: "Clone…", disabled: generated ? "generate copies cannot be cloned" : undefined, run: () => runOr(c, cloneSpec(c, [node])) },
     ] },
-    { id: "node-move", label: "Move into ▸", disabled: siblings.length && !generated ? undefined : "no sibling instance", sub: siblings.map((s) => ({
+    { id: "node-move", label: "Move into ▸", disabled: roDis(c, siblings.length && !generated ? undefined : "no sibling instance"), sub: c.readOnly ? undefined : siblings.map((s) => ({
       id: `node-move-${s.label}`, label: `${s.label} (${s.definition})`, run: () => runOr(c, moveIntoSpec(c, [node], s)) })) },
-    { id: "node-replace", label: "Replace IP…", disabled: generated ? "generate copies" : undefined, run: () => c.onDesign("replace", inst) },
-    { id: "node-remove", label: "Remove instance…", danger: true, disabled: generated ? "generate copies" : undefined, hint: "Del", run: () => c.onDesign("remove", inst) },
+    { id: "node-replace", label: "Replace IP…", disabled: roDis(c, generated ? "generate copies" : undefined), run: () => c.onDesign("replace", inst) },
+    { id: "node-remove", label: "Remove instance…", danger: true, disabled: roDis(c, generated ? "generate copies" : undefined), hint: "Del", run: () => c.onDesign("remove", inst) },
   );
   return items;
 }
@@ -491,15 +524,15 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
 // ------------------------------------------------------------------------------------------------ canvas
 export function paneMenu(c: Ctx): MenuState["items"] {
   return [
-    { id: "pane-addsig", label: `Add wire to ${c.scopeDef}…`, run: () => c.run({
+    { id: "pane-addsig", label: `Add wire to ${c.scopeDef}…`, disabled: roDis(c), run: () => c.run({
       title: `Add a wire to ${c.scopeDef}`, fields: [{ key: "name", label: "name", value: "" }, { key: "w", label: "width", value: "1" }],
       build: (v) => (!IDENT.test(v.name.trim()) ? "enter a name" : [{ operation: "add_signal", module: c.scopeDef, name: v.name.trim(), width: Math.max(1, Number(v.w) || 1) }]) }) },
-    { id: "pane-addport", label: `Add port to ${c.scopeDef}…`, run: () => c.run({
+    { id: "pane-addport", label: `Add port to ${c.scopeDef}…`, disabled: roDis(c), run: () => c.run({
       title: `Add a port to ${c.scopeDef}`,
       fields: [{ key: "name", label: "name", value: "" }, { key: "dir", label: "direction", value: "input", options: ["input", "output", "inout"] }, { key: "w", label: "width", value: "1" }],
       build: (v) => (!IDENT.test(v.name.trim()) ? "enter a name" : [{ operation: "add_port", module: c.scopeDef, name: v.name.trim(), direction: v.dir, width: Math.max(1, Number(v.w) || 1) }]) }) },
-    { id: "pane-addip", label: "Add IP…", run: c.onAddIp },
-    { id: "pane-newmod", label: `New module in ${c.scopeDef}…`, run: () => c.run({
+    { id: "pane-addip", label: "Add IP…", disabled: roDis(c), run: c.onAddIp },
+    { id: "pane-newmod", label: `New module in ${c.scopeDef}…`, disabled: roDis(c), run: () => c.run({
       title: `A new module, instantiated in ${c.scopeDef}`, lines: ["a new file in the project (listed in project.yaml); the instance has every port open"],
       fields: [{ key: "module", label: "module name", value: "" }, { key: "inst", label: "instance name", value: "" },
                { key: "ports", label: "Ports of the new module", value: "[]", kind: "ports" },
@@ -512,7 +545,7 @@ export function paneMenu(c: Ctx): MenuState["items"] {
         return [{ operation: "create_module", module: v.module.trim(), ports, body: v.body ?? "", parent: c.scope, instance_name: v.inst.trim() }];
       } }) },
     { id: "pane-ungroup", label: `Ungroup this level (flatten ${leaf(c.scope)} into ${c.scopeParent ? leaf(c.scopeParent) : "—"})`,
-      disabled: c.scopeParent ? undefined : "the top cannot be ungrouped",
+      disabled: roDis(c, c.scopeParent ? undefined : "the top cannot be ungrouped"),
       run: () => c.run({ title: `Ungroup ${leaf(c.scope)} (flatten it into ${c.scopeParent ? leaf(c.scopeParent) : ""})`,
         lines: [`every child of ${c.scopeDef} and its internal nets move up into the parent`, "structural modules only (no logic of their own)"],
         build: () => [{ operation: "flatten_instance", instance: c.scope }] }) },

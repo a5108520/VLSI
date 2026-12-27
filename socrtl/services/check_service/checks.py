@@ -51,23 +51,28 @@ def _is_unsized_literal(inner) -> bool:
 
 @register
 class UnconnectedInput(DesignCheck):
-    """An input port of an instance with no connected expression. Not covered: inputs
+    """An input or inout port of an instance with no connected expression. Not covered: inputs
     left to a default value, or inputs bound only to block-local variables."""
     check_id, title = "CONN001", "Unconnected input"
 
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
         for c in ctx.model.port_connections:
-            if c.direction != PortDirection.INPUT or c.expression_id is not None:
+            if c.direction not in (PortDirection.INPUT, PortDirection.INOUT) or c.expression_id is not None:
                 continue
             inst = ctx.inst_by_id[c.instance_id]
+            if c.direction == PortDirection.INOUT:
+                d = ctx.def_by_id.get(inst.definition_id)
+                if d is not None and d.kind == DefinitionKind.BLACKBOX and d.language.value != "vhdl":
+                    continue  # SV blackbox ports have unknown direction (represented as inout)
             ep = ctx.ep_by_id.get(c.port_endpoint_id or "")
+            label = "Inout" if c.direction == PortDirection.INOUT else "Input"
             out.append(ctx.finding(
                 self, Severity.ERROR, "Unconnected input",
-                f"Input port '{c.port_name}' of {inst.path} ({inst.definition_name}) has no driver.",
+                f"{label} port '{c.port_name}' of {inst.path} ({inst.definition_name}) has no driver.",
                 instance=inst, endpoint=ep, region_id=ctx.connection_region(c),
                 evidence={"port": c.port_name, "width": ep.width if ep else None,
-                          "definition": inst.definition_name},
+                          "direction": c.direction.value, "definition": inst.definition_name},
                 actions=(f"connect_port: bind {inst.path}.{c.port_name} to a signal",
                          "tie it to a constant if it is intentionally unused"),
                 key=c.port_name))
@@ -208,7 +213,7 @@ class WidthMismatch(DesignCheck):
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
         for c in ctx.model.port_connections:
-            if c.direction not in (PortDirection.INPUT, PortDirection.OUTPUT) or c.expression_id is None:
+            if c.direction not in (PortDirection.INPUT, PortDirection.OUTPUT, PortDirection.INOUT) or c.expression_id is None:
                 continue
             ep = ctx.ep_by_id.get(c.port_endpoint_id or "")
             root = ctx.expr.get(c.expression_id)
@@ -221,14 +226,27 @@ class WidthMismatch(DesignCheck):
                 inner, src_w, dst_w = conv
                 if _is_unsized_literal(inner) or src_w is None or dst_w is None or src_w == dst_w:
                     continue
+            elif c.direction == PortDirection.INOUT:
+                inst_d = ctx.def_by_id.get(ctx.inst_by_id[c.instance_id].definition_id)
+                if inst_d is not None and inst_d.kind == DefinitionKind.BLACKBOX and inst_d.language.value != "vhdl":
+                    continue  # SV blackbox port widths/directions are unknown
+                if conv is not None:
+                    inner, src_w, dst_w = conv
+                    if _is_unsized_literal(inner) or src_w is None or dst_w is None or src_w == dst_w:
+                        continue
+                else:
+                    src_w, dst_w = root.width, ep.width
+                    if root.kind == "CONSTANT" or src_w is None or dst_w is None or src_w == dst_w:
+                        continue
             else:  # output: the lvalue is the destination of the port's value
                 src_w, dst_w = ep.width, root.width
                 if root.kind == "CONSTANT" or dst_w is None or src_w == dst_w:
                     continue
             inst = ctx.inst_by_id[c.instance_id]
             trunc = src_w > dst_w
+            sev = Severity.ERROR if (trunc or c.direction == PortDirection.INOUT) else Severity.WARNING
             out.append(ctx.finding(
-                self, Severity.ERROR if trunc else Severity.WARNING, "Width mismatch",
+                self, sev, "Width mismatch",
                 f"{'Truncation' if trunc else 'Extension'} on {inst.path}.{c.port_name}: "
                 f"source is {src_w} bit(s), destination is {dst_w}.",
                 instance=inst, endpoint=ep, region_id=root.region_id or ctx.connection_region(c),

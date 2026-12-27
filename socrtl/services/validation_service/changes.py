@@ -147,6 +147,9 @@ def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: P
             b.parent.mkdir(parents=True, exist_ok=True)
             b.write_bytes(data)
         created = sorted(rel for rel, want in plan.original_hashes.items() if want == ABSENT)
+        reverted_f = record_dir / "reverted.json"
+        if reverted_f.is_file():
+            reverted_f.unlink()  # redoing a previously reverted plan: avoid duplicate Applied + Reverted history entries
         (record_dir / APPLIED).write_text(json.dumps({
             "plan_id": plan.plan_id, "applied_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "project_root": str(root), "files": sorted(new), "created": created,
@@ -161,6 +164,29 @@ def apply_change_set(plan: TransformationPlan, project_root: Path, record_dir: P
         tmp.write_bytes(data)
         tmp.replace(p)
     return sorted(new)
+
+
+def can_reapply(record_dir: Path, project_root: Path) -> tuple[bool, str]:
+    """Check whether a change set on disk can be (re-)applied to ``project_root`` solely from its recorded
+    ``original_hashes`` (does NOT require ``plan.base_snapshot`` to still exist in the snapshot DB)."""
+    try:
+        plan = load_change_set(record_dir)
+    except ChangeSetError as exc:
+        return False, str(exc)
+    if (record_dir / APPLIED).is_file():
+        return False, f"change set {plan.plan_id} is already applied"
+    root = project_root.resolve()
+    for rel, want in plan.original_hashes.items():
+        p = root / rel
+        if want == ABSENT:
+            if p.exists():
+                return False, f"{rel} now exists"
+            continue
+        if not p.is_file():
+            return False, f"{rel} does not exist under {root}"
+        if sha256_bytes(p.read_bytes()) != want:
+            return False, f"{rel} changed since the change was planned"
+    return True, ""
 
 
 def applied_info(record_dir: Path) -> dict | None:

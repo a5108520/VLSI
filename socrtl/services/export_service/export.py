@@ -94,10 +94,23 @@ class Planned:
 
 
 def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, selection: DesignSelection | None = None,
-                baseline: DesignModel | None = None) -> Planned:
+                baseline: DesignModel | None = None, *, path_style: PathStyle | str | None = None,
+                new_variables: dict[str, str] | None = None, apply_variables: bool = False,
+                db_path: Path | None = None) -> Planned:
     root = Path(graph.root_dir)
     src_by_id = {s.source_id: s for s in graph.sources}
     req = request.model_copy()
+    pstyle = PathStyle(str(path_style)) if path_style is not None else PathStyle(str(getattr(req, "path_style", PathStyle.RELATIVE)))
+    var_map: dict[str, str] = {}
+    if pstyle == PathStyle.VARIABLE:
+        manifest_p = Path(model.project.manifest_path) if getattr(model.project, "manifest_path", None) else (root / "project.yaml")
+        if manifest_p.is_file():
+            from .pathvars import path_variables
+            var_map, _ = path_variables(manifest_p, PathStyle.VARIABLE, new_variables, apply=apply_variables)
+        elif new_variables:
+            for k, v in new_variables.items():
+                vp = Path(v)
+                var_map[k] = (vp if vp.is_absolute() else (root / vp)).resolve().as_posix()
     warnings: list[str] = []
     blockers: list[str] = []
     items: list[ExportItem] = []
@@ -205,7 +218,8 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
                                       for i, s in enumerate(sorted((x for x in all_sources if x.role == "source"), key=lambda x: x.order_index))],
                 "include_dirs": [p.logical for p in graph.include_dirs], "defines": dict(graph.defines), "effective_top": graph.top})
             effective_top = graph.top
-            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=True)
+            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=True,
+                             path_style=pstyle, variables=var_map)
             warnings.append("files that did not change are listed with their ORIGINAL path: the result needs the original tree")
         if req.include_patch:
             if req.baseline_directory:
@@ -214,7 +228,16 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
                 items.append(ExportItem(export_item_id="item:changes.patch", kind=ExportItemKind.PATCH, output_path="changes.patch",
                                         action=ExportAction.GENERATE, expected_output_hash=_sha(patch.encode()), reason="unified diff against the baseline tree"))
             else:
-                warnings.append("no baseline_directory: changes.patch is not generated")
+                patch, missing_before = _patch_from_history(items, base_files, root, db_path)
+                if patch is not None:
+                    contents["changes.patch"] = patch
+                    items.append(ExportItem(export_item_id="item:changes.patch", kind=ExportItemKind.PATCH, output_path="changes.patch",
+                                            action=ExportAction.GENERATE, expected_output_hash=_sha(patch.encode()),
+                                            reason="unified diff against baseline snapshot (from kept sources / git history)"))
+                    if missing_before:
+                        warnings.append(f"changes.patch omitted {len(missing_before)} file(s) with no earlier copy: {', '.join(missing_before[:5])}")
+                else:
+                    warnings.append("no baseline_directory (and no earlier copies in git / kept sources): changes.patch is not generated")
         selection = selection or None
     else:
         sel = selection if (selection is not None and mode != ExportMode.FULL) else select_design(model)
@@ -262,7 +285,8 @@ def plan_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, s
                                     provenance=prov(None, sel, None) if req.include_provenance else None))
         # the generated build description: project.yaml (explicit sources) + a .f
         if req.generate_filelist or mode in (ExportMode.STANDALONE, ExportMode.FULL, ExportMode.SELECTION):
-            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=link)
+            emit_build_files(model, graph, fplan, items, contents, req, src_by_id, root, taken, keep_original=link,
+                             path_style=pstyle, variables=var_map)
         if mode == ExportMode.SELECTION and closure.unresolved:
             warnings.append(f"{len(closure.unresolved)} dependenc(y/ies) are unresolved")
         if mode in (ExportMode.STANDALONE,) and closure is not None and closure.unresolved:
@@ -327,34 +351,107 @@ def _patch(items: list[ExportItem], base_dir: Path, root: Path) -> str:
     return "".join(out)
 
 
+def _patch_from_history(items: list[ExportItem], base_files: dict[str, str], root: Path,
+                        db_path: Path | None = None) -> tuple[str | None, list[str]]:
+    """Build a unified diff for M/A items without baseline_directory, using kept sources or git history."""
+    from socrtl.services import review_service as RV
+
+    out: list[str] = []
+    missing: list[str] = []
+    any_found = False
+    for it in sorted(items, key=lambda i: i.output_path):
+        if it.status not in ("M", "A") or not it.source_path:
+            continue
+        new = Path(it.source_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        if it.status == "A":
+            any_found = True
+            out.append("".join(difflib.unified_diff([], new, "/dev/null", f"b/{it.output_path}")))
+            continue
+        src_p = Path(it.source_path)
+        rel_key = src_p.resolve().relative_to(root.resolve()).as_posix() if _inside(src_p, root) else it.source_path
+        old_sha = base_files.get(rel_key)
+        old_bytes = None
+        if old_sha:
+            if db_path is not None:
+                old_bytes = RV.kept(db_path, old_sha)
+            if old_bytes is None:
+                old_bytes = RV._git_find(src_p, old_sha)
+        if old_bytes is None:
+            missing.append(it.output_path)
+            continue
+        any_found = True
+        old = old_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+        out.append("".join(difflib.unified_diff(old, new, f"a/{it.output_path}", f"b/{it.output_path}")))
+    return ("".join(out) if any_found else None), missing
+
+
 def emit_build_files(model: DesignModel, graph: BuildGraph, fplan: FilelistPlan, items: list[ExportItem],
                      contents: dict[str, str], req: ExportRequest, src_by_id: dict[str, BuildSource], root: Path,
-                     taken: dict[str, str], keep_original: bool = False) -> None:
-    """filelists/export.f and project.yaml for the export tree (paths relative to where each is written)."""
+                     taken: dict[str, str], keep_original: bool = False, *,
+                     path_style: PathStyle | str = PathStyle.RELATIVE,
+                     variables: dict[str, str] | None = None) -> None:
+    """filelists/export.f and project.yaml for the export tree.
+    ``path_style`` controls how ``filelists/export.f`` formats paths (RELATIVE, ABSOLUTE, or VARIABLE using
+    ``variables``); ``project.yaml`` stays relative to the export folder so validation always compiles standalone."""
+    pstyle = PathStyle(str(path_style))
+    var_paths = {k: Path(v) for k, v in (variables or {}).items()}
+    out_root = Path(req.output_directory).resolve() if req.output_directory else None
     placed = {i.source_id: i.output_path for i in items if i.source_id and i.action != ExportAction.SKIP}
     res_to_out = {Path(i.source_path).resolve().as_posix(): i.output_path for i in items if i.source_path and i.action != ExportAction.SKIP}
     orig_inc = {p.logical: Path(p.resolved).resolve().as_posix() for p in graph.include_dirs}
 
-    def unit_path(base: str):
+    def _apply_style(path_str: str, is_abs: bool, abs_candidate: Path | None) -> str:
+        if pstyle == PathStyle.RELATIVE:
+            return path_str
+        if pstyle == PathStyle.VARIABLE and var_paths and abs_candidate is not None:
+            from socrtl.services.project_service.models import norm_path
+            from socrtl.services.project_service.pathmap import variable_forms
+            forms = variable_forms(norm_path(abs_candidate), var_paths)
+            if forms:
+                return forms[0]
+        if pstyle == PathStyle.ABSOLUTE and abs_candidate is not None:
+            return abs_candidate.as_posix()
+        return path_str
+
+    def unit_path(base: str, styled: bool = False):
         def f(u: CompilationUnit) -> str:
             if keep_original and not u.generated and u.source_id not in placed and u.source_id in src_by_id:
-                return Path(src_by_id[u.source_id].path.resolved).as_posix()      # not written to the output: where it is now
+                orig = Path(src_by_id[u.source_id].path.resolved)
+                return _apply_style(orig.as_posix(), True, orig) if styled else orig.as_posix()
             outp = u.path if u.generated else placed.get(u.source_id) or u.path
-            return Path(os.path.relpath(outp, base)).as_posix() if base else outp
+            rel_s = Path(os.path.relpath(outp, base)).as_posix() if base else outp
+            if not styled or pstyle == PathStyle.RELATIVE:
+                return rel_s
+            cand = (out_root / outp) if out_root is not None else (Path(src_by_id[u.source_id].path.resolved) if u.source_id in src_by_id else None)
+            if pstyle == PathStyle.VARIABLE and not u.generated and u.source_id in src_by_id:
+                # Try output location first, then original source location (e.g. when variable points to project/IP root)
+                for c in (cand, Path(src_by_id[u.source_id].path.resolved)):
+                    s = _apply_style(rel_s, False, c)
+                    if s != rel_s:
+                        return s
+                return rel_s
+            return _apply_style(rel_s, False, cand)
         return f
 
-    def inc_path(base: str):
+    def inc_path(base: str, styled: bool = False):
         logical_to_res = orig_inc
 
         def f(d: str) -> str:
             if d.startswith("@orig:"):      # the original directory, kept after the output one for the files that were not copied
-                return logical_to_res.get(d[6:], d[6:])
+                res_s = logical_to_res.get(d[6:], d[6:])
+                return _apply_style(res_s, True, Path(res_s)) if styled else res_s
             res = logical_to_res.get(d, d)
             for rp, outp in res_to_out.items():
                 if rp.startswith(res.rstrip("/") + "/"):  # the directory is where some copied header lives
                     sub = rp[len(res.rstrip("/")) + 1:]
                     outd = outp[: -len(sub) - 1] if outp.endswith(sub) else str(Path(outp).parent)
-                    return Path(os.path.relpath(outd, base)).as_posix() if base else outd
+                    rel_s = Path(os.path.relpath(outd, base)).as_posix() if base else outd
+                    if not styled or pstyle == PathStyle.RELATIVE:
+                        return rel_s
+                    cand = (out_root / outd) if out_root is not None else Path(res)
+                    return _apply_style(rel_s, False, cand)
+            if styled and pstyle != PathStyle.RELATIVE:
+                return _apply_style(res if keep_original else d, keep_original, Path(res))
             return res if keep_original else d
         return f
 
@@ -368,11 +465,11 @@ def emit_build_files(model: DesignModel, graph: BuildGraph, fplan: FilelistPlan,
         fplan = fplan.model_copy(update={"include_dirs": dirs})
 
     ser_f = SERIALIZERS["F_FILELIST"]
-    flist = ser_f(fplan, unit_path("filelists"), inc_path("filelists"))
+    flist = ser_f(fplan, unit_path("filelists", styled=True), inc_path("filelists", styled=True))
     contents["filelists/export.f"] = flist
     items.append(ExportItem(export_item_id="item:filelists/export.f", kind=ExportItemKind.FILELIST, output_path="filelists/export.f",
                             action=ExportAction.GENERATE, expected_output_hash=_sha(flist.encode()),
-                            reason="compilation filelist of the export (paths relative to this file)"))
+                            reason=f"compilation filelist of the export (path style: {pstyle.value})"))
     yml = SERIALIZERS["YAML"](fplan, unit_path(""), inc_path(""), project_name=f"{graph.project_name}_export")
     contents["project.yaml"] = yml
     items.append(ExportItem(export_item_id="item:project.yaml", kind=ExportItemKind.MANIFEST, output_path="project.yaml",
@@ -537,8 +634,11 @@ def validate_export(planned: Planned, model: DesignModel, tmp: Path, graph: Buil
 
 # ------------------------------------------------------------------------------------------ runner
 def run_export(model: DesignModel, graph: BuildGraph, request: ExportRequest, selection: DesignSelection | None = None,
-               baseline: DesignModel | None = None) -> tuple[ExportPlan, ExportValidation | None]:
-    planned = plan_export(model, graph, request, selection, baseline)
+               baseline: DesignModel | None = None, *, path_style: PathStyle | str | None = None,
+               new_variables: dict[str, str] | None = None, apply_variables: bool = False,
+               db_path: Path | None = None) -> tuple[ExportPlan, ExportValidation | None]:
+    planned = plan_export(model, graph, request, selection, baseline, path_style=path_style,
+                          new_variables=new_variables, apply_variables=apply_variables, db_path=db_path)
     plan = planned.plan
     if plan.status == "BLOCKED":
         return plan, None

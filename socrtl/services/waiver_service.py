@@ -45,6 +45,8 @@ class Waiver:
     fingerprint: str | None = None
     by: str | None = None
     until: str | None = None
+    file: str | None = None
+    file_index: int | None = None
     _check_m: Any = field(default=None, repr=False)
     _where_m: Any = field(default=None, repr=False)
 
@@ -154,16 +156,24 @@ def load(path: Path | None) -> list[Waiver]:
     """The waivers of ``path``; none if the file does not exist. Raises :class:`WaiverError` on a malformed file."""
     if path is None or not Path(path).is_file():
         return []
+    p = Path(path)
     try:
-        data = yaml.safe_load(Path(path).read_text("utf-8")) or {}
+        data = yaml.safe_load(p.read_text("utf-8")) or {}
     except yaml.YAMLError as exc:
-        raise WaiverError(f"{path}: not valid YAML ({exc})") from None
+        raise WaiverError(f"{p}: not valid YAML ({exc})") from None
     items = data.get("waivers") if isinstance(data, dict) else None
     if items is None:
         items = []
     if not isinstance(items, list):
-        raise WaiverError(f"{path}: 'waivers' must be a list")
-    return [_make(i, raw) for i, raw in enumerate(items)]
+        raise WaiverError(f"{p}: 'waivers' must be a list")
+    out = []
+    p_str = str(p)
+    for i, raw in enumerate(items):
+        w = _make(i, raw)
+        w.file = p_str
+        w.file_index = i
+        out.append(w)
+    return out
 
 
 def load_all(paths: Iterable[Path]) -> list[Waiver]:
@@ -177,7 +187,10 @@ def load_all(paths: Iterable[Path]) -> list[Waiver]:
             ws = load(p)
         except WaiverError as exc:
             raise WaiverError(str(exc) if str(p) in str(exc) else f"{p}: {exc}") from None
-        for w in ws:
+        p_str = str(Path(p))
+        for file_idx, w in enumerate(ws):
+            w.file = p_str
+            w.file_index = file_idx
             w.index = len(out)
             out.append(w)
     return out
@@ -212,17 +225,45 @@ def apply(findings: Iterable[Any], waivers: list[Waiver]) -> Applied:
     return Applied(rows=rows, stale=[w for w in live if w.index not in used], expired=[w for w in waivers if w.expired])
 
 
+def _format_entry(w: Waiver) -> str:
+    block = yaml.safe_dump([w.as_dict()], sort_keys=False, allow_unicode=True, default_flow_style=False)
+    return "\n".join("  " + ln if ln else ln for ln in block.rstrip("\n").split("\n")) + "\n"
+
+
+def _write_waivers(path: Path, waivers: list[Waiver]) -> None:
+    """Write ``waivers`` to ``path``, preserving any leading comment header above ``waivers:``, and re-validate."""
+    p = Path(path)
+    header: list[str] = []
+    if p.is_file():
+        for ln in p.read_text("utf-8").splitlines():
+            stripped = ln.strip()
+            if stripped.startswith("waivers:"):
+                break
+            if not stripped or stripped.startswith("#"):
+                header.append(ln)
+            else:
+                break
+    prefix = ("\n".join(header) + "\n") if header else (
+        "# Reviewed findings (socbuilder check / GUI Problems). Format: see README 'Waivers'.\n")
+    if not waivers:
+        body = "waivers: []\n"
+    else:
+        body = "waivers:\n" + "".join(_format_entry(w) for w in waivers)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(prefix + body, encoding="utf-8")
+    load(p)  # written file must still parse and validate cleanly
+
+
 def add(path: Path, entry: dict[str, Any]) -> Waiver:
     """Append one waiver to ``path`` (created if missing) after validating it; existing entries and comments are kept."""
     w = _make(len(load(path)), {k: v for k, v in entry.items() if v not in (None, "")})
-    block = yaml.safe_dump([w.as_dict()], sort_keys=False, allow_unicode=True, default_flow_style=False)
-    block = "\n".join("  " + ln if ln else ln for ln in block.rstrip("\n").split("\n")) + "\n"
+    block = _format_entry(w)
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     text = p.read_text("utf-8") if p.is_file() else ""
     if not text.strip():
         text = "# Reviewed findings (socbuilder check / GUI Problems). Format: see README 'Waivers'.\nwaivers:\n"
-    elif not any(ln.rstrip() == "waivers:" for ln in text.splitlines()):
+    elif not any(ln.rstrip() == "waivers:" or ln.rstrip() == "waivers: []" for ln in text.splitlines()):
         raise WaiverError(f"{p}: no top-level 'waivers:' list to append to")
     if not text.endswith("\n"):
         text += "\n"
@@ -230,7 +271,69 @@ def add(path: Path, entry: dict[str, Any]) -> Waiver:
         text = text.rstrip()[: -len(" []")] + "\n"
     p.write_text(text + block, encoding="utf-8")
     load(p)  # the result must still be a valid file
+    w.file = str(p)
+    w.file_index = w.index
     return w
+
+
+def remove_waiver(path: Path, index: int) -> Waiver:
+    """Remove the waiver at 0-based ``index`` from ``path`` and validate the resulting file."""
+    p = Path(path)
+    if not p.is_file():
+        raise WaiverError(f"{p}: waivers file not found")
+    ws = load(p)
+    if index < 0 or index >= len(ws):
+        raise WaiverError(f"{p}: waiver index {index} out of range (0..{len(ws) - 1})")
+    removed = ws.pop(index)
+    _write_waivers(p, ws)
+    return removed
+
+
+def update_waiver(path: Path, index: int, patch: dict[str, Any]) -> Waiver:
+    """Update fields on the waiver at 0-based ``index`` in ``path`` (``None`` / ``""`` clears optional fields)."""
+    p = Path(path)
+    if not p.is_file():
+        raise WaiverError(f"{p}: waivers file not found")
+    ws = load(p)
+    if index < 0 or index >= len(ws):
+        raise WaiverError(f"{p}: waiver index {index} out of range (0..{len(ws) - 1})")
+    unknown = set(patch) - {"check", "where", "fingerprint", "reason", "by", "until"}
+    if unknown:
+        raise WaiverError(f"unknown waiver field(s): {', '.join(sorted(unknown))}")
+    merged = ws[index].as_dict()
+    for k, v in patch.items():
+        if v is None or (isinstance(v, str) and not v.strip()):
+            if k in ("check", "reason"):
+                merged[k] = ""  # let _make raise the standard required-field error
+            else:
+                merged.pop(k, None)
+        else:
+            merged[k] = v
+    updated = _make(index, merged)
+    updated.file = str(p)
+    updated.file_index = index
+    ws[index] = updated
+    _write_waivers(p, ws)
+    return updated
+
+
+def prune_stale(path: Path, stale_indices: Iterable[int]) -> list[Waiver]:
+    """Remove all waivers at the given 0-based ``stale_indices`` in ``path`` in one atomic write."""
+    p = Path(path)
+    if not p.is_file():
+        raise WaiverError(f"{p}: waivers file not found")
+    ws = load(p)
+    drop = sorted(set(int(i) for i in stale_indices))
+    bad = [i for i in drop if i < 0 or i >= len(ws)]
+    if bad:
+        raise WaiverError(f"{p}: waiver index(es) out of range: {bad}")
+    if not drop:
+        return []
+    drop_set = set(drop)
+    removed = [w for i, w in enumerate(ws) if i in drop_set]
+    kept = [w for i, w in enumerate(ws) if i not in drop_set]
+    _write_waivers(p, kept)
+    return removed
 
 
 def finding_row(f: Any, w: Waiver | None) -> dict[str, Any]:

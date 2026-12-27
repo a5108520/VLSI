@@ -225,12 +225,20 @@ class SaveResult:
 
 
 class SnapshotStore:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
-        if str(self.path) != ":memory:":
+        self._read_only = bool(read_only)
+        self._tables: set[str] | None = None
+        if str(self.path) != ":memory:" and not self._read_only:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.path), isolation_level=None)
-        self._conn.execute("PRAGMA foreign_keys = ON")
+        if self._read_only and str(self.path) != ":memory:":
+            if not self.path.is_file():
+                raise StoreError(f"database not found: {self.path}")
+            uri = self.path.resolve().as_uri() + "?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, isolation_level=None)
+        else:
+            self._conn = sqlite3.connect(str(self.path), isolation_level=None)
+            self._conn.execute("PRAGMA foreign_keys = ON")
         self._init_schema()
 
     def close(self) -> None:
@@ -246,10 +254,34 @@ class SnapshotStore:
     def connection(self) -> sqlite3.Connection:
         return self._conn
 
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
+    def ensure_writable(self) -> None:
+        if self._read_only:
+            raise StoreError(f"database {self.path} is opened read-only")
+
+    def _has_table(self, name: str) -> bool:
+        if self._tables is None:
+            self._tables = {
+                r[0] for r in self._conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+                ).fetchall()
+            }
+        return name in self._tables
+
     def _init_schema(self) -> None:
         ver = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if ver not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION):
-            raise StoreError(f"database schema version {ver} unsupported (expected {SCHEMA_VERSION})")
+            raise StoreError(
+                f"database schema version {ver} unsupported (expected <= {SCHEMA_VERSION}; "
+                "upgrade SoC Builder to open this database, or rebuild it)"
+            )
+        if self._read_only:
+            # Never mutate PRAGMA user_version or run DDL when opened read-only: a newer tool
+            # reading a shared older database must not silently upgrade it and break teammates.
+            return
         rebuilt: list[str] = []
         if ver in (1, 2):
             rebuilt = self._prepare_migration(ver)  # v3 -> v4 only adds a table
@@ -259,6 +291,7 @@ class SnapshotStore:
             self._finish_rebuild(table)
         self._upgrade_delete_triggers()
         self._conn.executescript(_trigger_ddl())
+        self._tables = None
 
     def _upgrade_delete_triggers(self) -> None:
         """Databases from before cleanup have delete triggers that refuse everything: replace them once (under a write
@@ -316,6 +349,7 @@ class SnapshotStore:
 
     # ------------------------------------------------------------------ write
     def save(self, model: DesignModel) -> SaveResult:
+        self.ensure_writable()
         sid = model.snapshot_id
         c = self._conn
         c.execute("BEGIN IMMEDIATE")
@@ -362,6 +396,8 @@ class SnapshotStore:
                     ((sid, t.attr, seq, n, raw, blob) for seq, (n, raw, blob) in enumerate(pool.map(pack, parts))))
 
     def is_packed(self, snapshot_id: str) -> bool:
+        if not self._has_table("snapshot_chunks"):
+            return False
         return self._conn.execute("SELECT 1 FROM snapshot_chunks WHERE snapshot_id = ? LIMIT 1",
                                   (snapshot_id,)).fetchone() is not None
 
@@ -396,12 +432,15 @@ class SnapshotStore:
 
     # ------------------------------------------------------------------ compressed storage of older snapshots
     def is_archived(self, snapshot_id: str) -> bool:
+        if not self._has_table("snapshot_archive"):
+            return False
         return self._conn.execute("SELECT 1 FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone() is not None
 
     def archive(self, snapshot_id: str) -> bool:
         """Store ``snapshot_id`` as one compressed block instead of rows (its content is unchanged). The block is read
         back and compared with the snapshot first; only then are its rows removed, in one transaction. False when it is
         already archived; StoreError when the read-back differs (nothing is changed then)."""
+        self.ensure_writable()
         if not self.exists(snapshot_id) or self.is_archived(snapshot_id) or self.is_packed(snapshot_id):
             return False   # a packed snapshot is already compressed
         model = self.load(snapshot_id)
@@ -443,7 +482,8 @@ class SnapshotStore:
 
     def snapshot_files(self, snapshot_id: str) -> list[tuple[str, str, str]]:
         """(rel_path, path, sha256) of every source file of a snapshot, in either storage form."""
-        row = self._conn.execute("SELECT files FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+        row = (self._conn.execute("SELECT files FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+               if self._has_table("snapshot_archive") else None)
         if row is not None:
             return [tuple(x) for x in json.loads(row[0])]  # type: ignore[misc]
         if self.is_packed(snapshot_id):
@@ -454,10 +494,12 @@ class SnapshotStore:
     def all_file_hashes(self) -> set[str]:
         """The sha256 of every source file any snapshot in the database uses (both storage forms)."""
         out = {r[0] for r in self._conn.execute("SELECT DISTINCT sha256 FROM source_files")}
-        for (files,) in self._conn.execute("SELECT files FROM snapshot_archive"):
-            out.update(x[2] for x in json.loads(files))
-        for (sid,) in self._conn.execute("SELECT DISTINCT snapshot_id FROM snapshot_chunks WHERE tbl = 'files'").fetchall():
-            out.update(f.sha256 for f in self._packed_files(sid))
+        if self._has_table("snapshot_archive"):
+            for (files,) in self._conn.execute("SELECT files FROM snapshot_archive"):
+                out.update(x[2] for x in json.loads(files))
+        if self._has_table("snapshot_chunks"):
+            for (sid,) in self._conn.execute("SELECT DISTINCT snapshot_id FROM snapshot_chunks WHERE tbl = 'files'").fetchall():
+                out.update(f.sha256 for f in self._packed_files(sid))
         return out
 
     def _packed_files(self, snapshot_id: str) -> list[SourceFile]:
@@ -470,9 +512,11 @@ class SnapshotStore:
 
     def archived_bytes(self) -> dict[str, int]:
         """Bytes each compressed snapshot (archived or packed) takes in the file."""
-        out = {sid: n for sid, n in self._conn.execute("SELECT snapshot_id, length(data) FROM snapshot_archive")}
-        for sid, n in self._conn.execute("SELECT snapshot_id, SUM(length(data)) FROM snapshot_chunks GROUP BY snapshot_id"):
-            out[sid] = out.get(sid, 0) + int(n)
+        out = ({sid: n for sid, n in self._conn.execute("SELECT snapshot_id, length(data) FROM snapshot_archive")}
+               if self._has_table("snapshot_archive") else {})
+        if self._has_table("snapshot_chunks"):
+            for sid, n in self._conn.execute("SELECT snapshot_id, SUM(length(data)) FROM snapshot_chunks GROUP BY snapshot_id"):
+                out[sid] = out.get(sid, 0) + int(n)
         return out
 
     # ------------------------------------------------------------------ discard (cleanup)
@@ -480,6 +524,7 @@ class SnapshotStore:
         """Remove whole snapshots (every row of each, its compile-log entries and checkpoint / auto marks) in one
         transaction. Nothing of a snapshot is ever modified: it exists completely or not at all. Which snapshots may
         go is decided by the caller (``snapshot_service``: never the latest, nor one an artifact refers to)."""
+        self.ensure_writable()
         ids = [s for s in dict.fromkeys(snapshot_ids) if self.exists(s)]
         if not ids:
             return []
@@ -514,18 +559,24 @@ class SnapshotStore:
         """Rows each snapshot holds over all snapshot tables (its share of the file)."""
         out: dict[str, int] = {}
         for t in TABLES:
+            if not self._has_table(t.name):
+                continue
             for sid, k in self._conn.execute(f"SELECT snapshot_id, COUNT(*) FROM {t.name} GROUP BY snapshot_id"):
                 out[sid] = out.get(sid, 0) + k
-        for sid, k in self._conn.execute("SELECT snapshot_id, SUM(n) FROM snapshot_chunks GROUP BY snapshot_id"):
-            out[sid] = out.get(sid, 0) + int(k)
+        if self._has_table("snapshot_chunks"):
+            for sid, k in self._conn.execute("SELECT snapshot_id, SUM(n) FROM snapshot_chunks GROUP BY snapshot_id"):
+                out[sid] = out.get(sid, 0) + int(k)
         return out
 
     def compact(self) -> None:
         """VACUUM: give the free pages back to the file system (rewrites the file; needs that much free disk)."""
+        self.ensure_writable()
         self._conn.execute("VACUUM")
 
     # ------------------------------------------------------------------- read
     def exists(self, snapshot_id: str) -> bool:
+        if not self._has_table("snapshots"):
+            return False
         return self._conn.execute(
             "SELECT 1 FROM snapshots WHERE snapshot_id = ? AND sealed = 1", (snapshot_id,)
         ).fetchone() is not None
@@ -533,11 +584,14 @@ class SnapshotStore:
     def latest_snapshot_id(self) -> str | None:
         """The snapshot the most recent compile produced (a reused snapshot counts: the tree may have
         been restored to an older state). Databases without a compile log fall back to creation order."""
-        row = self._conn.execute(
-            "SELECT l.snapshot_id FROM compile_log l JOIN snapshots s ON s.snapshot_id = l.snapshot_id "
-            "WHERE s.sealed = 1 ORDER BY l.seq DESC LIMIT 1").fetchone()
-        if row:
-            return row[0]
+        if not self._has_table("snapshots"):
+            return None
+        if self._has_table("compile_log"):
+            row = self._conn.execute(
+                "SELECT l.snapshot_id FROM compile_log l JOIN snapshots s ON s.snapshot_id = l.snapshot_id "
+                "WHERE s.sealed = 1 ORDER BY l.seq DESC LIMIT 1").fetchone()
+            if row:
+                return row[0]
         row = self._conn.execute(
             "SELECT snapshot_id FROM snapshots WHERE sealed = 1 "
             "ORDER BY created_at DESC, rowid DESC LIMIT 1").fetchone()
@@ -545,6 +599,7 @@ class SnapshotStore:
 
     # ------------------------------------------------------------------ named artifacts (selection sets, export plans)
     def put_artifact(self, kind: str, name: str, body: dict[str, Any], snapshot_id: str | None = None) -> None:
+        self.ensure_writable()
         import datetime
         self._conn.execute(
             "INSERT OR REPLACE INTO artifacts (kind, name, snapshot_id, created, body) VALUES (?,?,?,?,?)",
@@ -552,18 +607,25 @@ class SnapshotStore:
              json.dumps(body, sort_keys=True)))
 
     def get_artifact(self, kind: str, name: str) -> dict[str, Any] | None:
+        if not self._has_table("artifacts"):
+            return None
         row = self._conn.execute("SELECT body FROM artifacts WHERE kind=? AND name=?", (kind, name)).fetchone()
         return json.loads(row[0]) if row else None
 
     def list_artifacts(self, kind: str) -> list[dict[str, Any]]:
+        if not self._has_table("artifacts"):
+            return []
         return [{"name": n, "snapshot_id": s, "created": c, **json.loads(b)}
                 for n, s, c, b in self._conn.execute(
                     "SELECT name, snapshot_id, created, body FROM artifacts WHERE kind=? ORDER BY name", (kind,))]
 
     def delete_artifact(self, kind: str, name: str) -> bool:
+        self.ensure_writable()
         return self._conn.execute("DELETE FROM artifacts WHERE kind=? AND name=?", (kind, name)).rowcount > 0
 
     def list_snapshots(self) -> list[dict[str, str]]:
+        if not self._has_table("snapshots"):
+            return []
         cur = self._conn.execute(
             "SELECT snapshot_id, status, project_name, top, created_at FROM snapshots "
             "WHERE sealed = 1 ORDER BY created_at, rowid")
@@ -591,7 +653,8 @@ class SnapshotStore:
         ).fetchone()
         if row is None:
             raise StoreError(f"unknown snapshot: {snapshot_id}")
-        arc = self._conn.execute("SELECT codec, data FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+        arc = (self._conn.execute("SELECT codec, data FROM snapshot_archive WHERE snapshot_id = ?", (snapshot_id,)).fetchone()
+               if self._has_table("snapshot_archive") else None)
         if arc is not None:
             if arc[0] != "zlib":
                 raise StoreError(f"snapshot {snapshot_id}: unknown storage codec {arc[0]!r} (made by a newer SoC Builder?)")
@@ -604,6 +667,9 @@ class SnapshotStore:
         if self.is_packed(snapshot_id):
             return DesignModel(**fields, **self._load_packed(snapshot_id))
         for t in TABLES:
+            if not self._has_table(t.name):
+                fields[t.attr] = ()
+                continue
             extra = f" AND {t.where}" if t.where else ""
             rows = self._conn.execute(
                 f"SELECT data FROM {t.name} WHERE snapshot_id = ?{extra} ORDER BY id", (snapshot_id,)

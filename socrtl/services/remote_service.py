@@ -34,8 +34,9 @@ from typing import Any
 
 HOST = re.compile(r"^[A-Za-z0-9._-]{1,253}$")
 PROJECT = re.compile(r"^(/|~/)[^\0\n\r]+\.ya?ml$")
-# the command that runs SoC Builder on the server: a path / words, no shell syntax (it is run by the remote login shell)
-SOCBUILDER_CMD = re.compile(r"^[A-Za-z0-9_./~+=:@ -]{1,300}$")
+# the command that runs SoC Builder on the server: a path / words (incl. LSF/farm wrappers like
+# `bs -os RHEL8 -M 64000 -R "rusage[mem=64000]" socbuilder`), no shell meta-syntax (; & | ` $ > < ( ) \n)
+SOCBUILDER_CMD = re.compile(r"^[A-Za-z0-9_./~+=:@ ,\[\]\"'-]{1,500}$")
 PORT_BUSY = 5          # `socbuilder app --port N` exit code when N is taken
 USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # older servers (e.g. OpenSSH 5 / 6 on RHEL 6 / 7) only have ssh-rsa host keys and accept ssh-rsa user keys, which current
@@ -103,7 +104,7 @@ class Tunnel:
 
     def public(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in ("id", "user", "host", "remote_port", "local_port", "command", "started",
-                                               "url", "state", "message", "project", "deployed")}
+                                               "url", "state", "message", "project", "deployed", "vhdl")}
 
 
 class Tunnels:
@@ -298,7 +299,8 @@ class Tunnels:
         free = re.search(r"SB_FREE_KB=(\d+)", probe)
         have_rt, have_code = "SB_HAVE_RT" in probe, "SB_HAVE_CODE" in probe
         if not have_rt and free and int(free.group(1)) < 400_000:
-            raise RemoteError(f"not enough free space in your home on {t.host} ({int(free.group(1)) >> 10} MB; ~350 MB "
+            where = "your home" if base == SD.DEFAULT_BASE else base
+            raise RemoteError(f"not enough free space in {where} on {t.host} ({int(free.group(1)) >> 10} MB; ~350 MB "
                               "needed): free some, or choose another folder under Advanced")
         if not have_rt:
             self._remote(t, exe, target, SD.upload_command(base, f"rt-{rid}.part"), pack, 3600, "the runtime (once)")
