@@ -1,21 +1,21 @@
-# Handoff (last updated 2026-12-27, release 2026.12.29)
+# Handoff (last updated 2026-12-27, release 2026.12.30)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## State at the end of the last session
-- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Latest release code commit: `13002c6` (pushed to `origin/HDL_BOX`).
-- **Commits pushed to `origin/HDL_BOX` since `e7fc819`:**
-  - `cb7fde7` — Wave 1: backend scale/correctness fixes and leaf GUI UX upgrades (38 files).
-  - `47ded6c` — Wave 2: API/GUI integration for waivers, async equiv, diff, trace bits, UX fixes, rebuilt GUI bundle, and E2E verification.
-  - `dfbf1e2` — Wave 3: SV restructuring expressions/slices (`flatten-fixer`), IP & Waivers on-app disk browser (`browse-ui`, rebuilt GUI bundle `index-CSxUbv0z.js` / `index-BRT7b54w.css`), and big-design validation/workspace/diff/search perf (`perf-validator`).
-  - `7bb08b0` — Priority 3: CLI parity (`connectivity`, `logic`, `blackbox`, `waivers`), `desktop.py` `SOCBUILDER_DB` support, `docs/` + `socrtl/guides/` + `README.md` updates, and `gui/e2e/workflows.spec.ts` strict-mode selector fix.
-  - `13002c6` — Release `2026.12.29`: version bump (`socrtl/__init__.py`, `pyproject.toml`) and `CHANGELOG.md`.
-- Only `.rica/` is untracked (never commit `.rica/` or `dist/`).
-- Release `2026.12.29` built from `13002c6` and verified in `dist/`:
-  - `SoCBuilder-Setup-2026.12.29.exe`, **143.1 MB** (`143,143,085` bytes), sha256 `4ee5c12c3a59c0ba8c785d5bc75b2140f78e52dbee896bb01898bba06115fa76` (`.sha256` verified; staged with `libghdl 6.1.0`, clean `build/`).
-  - `SoCBuilder-2026.12.29-linux-x86_64.tar`, **372.5 MB / 355 MiB** (`372,541,440` bytes), sha256 `9876037aa0870a3553bccade65e1dcd962182aef6769069744bc1edfadde4e32` (`.sha256` verified; runtime `35193a55389a`, code `2e6f465a1c51`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
-    - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `wheels/yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `wheels/yowasp_runtime-1.96-py3-none-any.whl`, `wheels/wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl`; `code.tar.gz` has only the 10 fresh GUI assets (`index-CSxUbv0z.js` / `index-BRT7b54w.css`) + `index.html` (zero stale bundles).
-  - Neither `2026.12.29` installer package has been installed/smoke-tested on a target machine yet.
+- Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Latest release code commit: `9217342` (pushed to `origin/HDL_BOX`).
+- **Commits pushed to `origin/HDL_BOX` since `13002c6` (`2026.12.29`):**
+  - `0f3dd30` — Update `docs/HANDOFF.md` with `2026.12.29` release artifacts and verification.
+  - `1021d31` — Wave 4: VHDL `process_trees`, lazy logic indexing, streaming `.fecache`, CLI `edit` parity, Logic Detail LRU layout cache, `RemoteDialog` polish, and E2E verification.
+  - `aa12840` — Wave 5: fast scoped validation (84x speedup), `COMB001`, `checks:` config, IO bulk-fill, Search/PathFinder/UI polish.
+  - `5c7ef59` — Wave 6: huge-design performance overhaul (86x connectivity, 14x graph, fast schematic/logic layout, GZip, paginated tables).
+  - `9217342` — Release `2026.12.30`: 84x scoped validation, 86x connectivity, fast big-schematic layout, VHDL `process_trees`, Waves 4–6 (`socrtl/__init__.py`, `pyproject.toml`, `CHANGELOG.md`).
+- Only `.rica/` and `spec_studio_mockup.html` are untracked (never commit `.rica/` or `dist/`).
+- Release `2026.12.30` built from `9217342` and verified in `dist/`:
+  - `SoCBuilder-Setup-2026.12.30.exe`, **143.2 MB** (`143,239,828` bytes), sha256 `c4110514701253a4e928c8557909c7ddd2846a37b84e2b82d2710fe1ea4d2b7a` (`.sha256` verified; staged with `libghdl 6.1.0`, clean `build/`).
+  - `SoCBuilder-2026.12.30-linux-x86_64.tar`, **372.6 MB / 355 MiB** (`372,592,640` bytes), sha256 `7e85be74c98e88a97cb078713a9ae97cb952d498c0092df9843c08a4b725bdf7` (`.sha256` verified; runtime `35193a55389a`, code `56208f63cb4b`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
+    - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `wheels/yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `wheels/wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl`; `code.tar.gz` has only the 10 fresh GUI assets (`index-Bbx4e2Cp.js` / `index-DaRIvohd.css`, `SourceView-BcFpQKX9.js`, `elk.bundled-DkX8Jqo9.js`) + `index.html` (11 files total, zero stale bundles).
+  - Neither `2026.12.30` installer package has been installed/smoke-tested on a target machine yet.
 - A schema 10 database does not open in older versions. Tell testers.
 
 ## How to work on this machine
@@ -136,7 +136,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
   - **Frontend (`layout.ts`, `logicLayout.ts`, `layout.test.ts`, `Schematic.tsx`, `Workbench.tsx`, `api.ts`, `types.ts`, `theme.css`, rebuilt `socrtl/apps/api/static/` -> `index-Bbx4e2Cp.js` / `index-DaRIvohd.css`)**:
     - 32-entry bounded ELK LRU geometry cache (`layoutGraph` & `layoutDetail`), stale ELK Web Worker cancellation (`cancelElkLayout` / `AbortSignal`), adaptive fast ELK tuning (`41..150` nodes / `121..500` edges), and pure-JS instant topological layered layout (`fastLayeredLayout` above `150` nodes or `500` edges; `fastLogicGeometry` above `400` nodes in `logicLayout.ts`) with `Fast layout · Xms` chip + `Full ELK layout` override button (`forceElk`).
     - Wired `instance_connectivity` caps & truncation banner (`Hide Clk/Rst` / `Load all rows`), paginated 200-row tables with `Show +500/+200` & `Show all` in Connectivity, Problems, and Snapshot Diff, and `onlyRenderVisibleElements` for `>600` elements in `Schematic.tsx`.
-    - Verified: `tsc --noEmit` (0 errors), `vitest` (8 files, **53/53 passed**, 300-node/1000-edge & 450-node logic benchmarks in 63ms total).
+    - Verified: `tsc --noEmit` (0 errors), `vitest` (8 files, **53/53 passed**, 300-node/1000-edge & 450-node logic benchmarks in 63ms total), Playwright 3-spec smoke check (**13/13 passed**: `acceptance` 9/9, `connectivity` 1/1, `problems` 3/3).
 
 ### Test status
 - Last full unit run (before the 2026-12-23 and 2026-12-26 fixes): 1163 passed, 5 failed, 2 skipped.
