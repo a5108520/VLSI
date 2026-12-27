@@ -23,7 +23,7 @@ Two options in Properties (port / net) change the next trace:
 
 ## The Trace tab
 
-The header names the traced point, the direction, the mode and the node / edge counts (*truncated* when the trace hit its bound). Pick a view: **Schematic + table**, **Schematic** or **Table**.
+The header names the traced point, the direction, the mode and the node / edge counts (*truncated* when the trace hit its bound), with inline controls to change **Dir**, **Mode**, **Depth**, **Bits**, **stop at FF**, **ignore clk/rst**, clear the schematic highlight (`Esc` or the highlight button), and **Export CSV**. Pick a view: **Schematic + table**, **Schematic** or **Table**.
 
 - **Trace schematic**: a temporary schematic with only the endpoints the trace reached and the connections between them. Each endpoint sits inside the box of its instance, boxes nest like the hierarchy, the traced port is highlighted, and a partial connection is labelled with its bits (`[3:0]→[15:12]`). Click an endpoint for its properties; double-click an endpoint (or a box) to show that instance in the main schematic.
 - **Trace on from the trace schematic** (like Verdi), added to the trace on screen:
@@ -48,6 +48,7 @@ Without a full trace, the inspector shows the counts:
 - **Connectivity** tab (right inspector): path, kind, width, drivers, loads, fully driven, driven bits.
 - Pins schematic: each pin shows what it is bound to, `unconnected` in red; *unconnected only* filters the view.
 - Port map: driver / load counts and status for every port of an instance.
+- **Instance connectivity table** (right-click an instance > *Connectivity…*): every peer instance, top port, constant, or logic driver/load connected to the instance's ports, with bit-slice ranges, peer filter chips, Resolved / Direct mode, Clk/Rst & DFT filters, jump-to-peer, and CSV export. See [Exploring the design](help:gui-explore).
 
 ## Find a connection path
 

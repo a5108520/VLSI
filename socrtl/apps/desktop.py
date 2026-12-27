@@ -106,6 +106,14 @@ def project_dir(project: Path) -> Path:
     return d
 
 
+def project_db(project: Path) -> Path:
+    """The database file for ``project``: ``$SOCBUILDER_DB`` when set, else ``project_dir(project) / 'design.db'``."""
+    env = (os.environ.get("SOCBUILDER_DB") or "").strip()
+    if env:
+        return Path(env).expanduser()
+    return project_dir(project) / "design.db"
+
+
 def remember(project: Path) -> None:
     """The last project (what the icon reopens) and the recent list (File > Open project)."""
     app_home().mkdir(parents=True, exist_ok=True)
@@ -768,11 +776,16 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
 
     db: Path | None = None
     open_q = ""
+    env_db = (os.environ.get("SOCBUILDER_DB") or "").strip()
     if project is not None:
         project = project.resolve()
-        home = project_dir(project)
-        db = home / "design.db"
-        if window:
+        if env_db:
+            db = Path(env_db).expanduser()
+            home = db.parent
+        else:
+            home = project_dir(project)
+            db = home / "design.db"
+        if window and not env_db:
             open_q = "?" + urllib.parse.urlencode({"open": str(project), **({"rebuild": "1"} if rebuild else {})})
             project, db = None, None
         else:
@@ -782,11 +795,12 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
             remember(project)
     if project is None:
         home = app_home()
-    if window and not port:
+    window_home = app_home()
+    if window and not port and not env_db:
         running = running_server()
         if running:   # already running (its window closed or behind others): one more window of it, no second server
             try:
-                opened = open_window(running + open_q, home, say)
+                opened = open_window(running + open_q, window_home, say)
             except NoWindow as exc:
                 say(f"error: {exc}")
                 return NO_WINDOW
@@ -846,7 +860,7 @@ def run_app(project: Path | None, catalogs: list[Path] | None = None, rebuild: b
     code = 0
     try:
         try:
-            opened = open_window(url + open_q, home, say) if window else None
+            opened = open_window(url + open_q, window_home, say) if window else None
         except NoWindow as exc:
             say(f"error: {exc}")
             opened, code = None, NO_WINDOW

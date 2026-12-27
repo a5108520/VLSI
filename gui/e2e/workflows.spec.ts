@@ -315,7 +315,7 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await expect(page.locator("[data-testid^=cs-op-]")).toHaveCount(0);
   // undo
   await page.getByTestId("act-snapshots").click();
-  const row = page.locator("[data-testid^=hist-]").first();
+  const row = page.locator(".sc-row[data-testid^=hist-]").first();
   await expect(row).toContainText("dbg_cs_a");
   await expect(row).toContainText("ECR0777");
   await expect(row.locator("a.ecr-tag", { hasText: "ECR0777" })).toHaveAttribute("href", "http://masl002.eda.renesas.com/issues/304108");
@@ -339,7 +339,7 @@ test("change set: several edits queued into ONE validated plan, applied, then re
   await page.getByTestId("dlg-equiv-close").click();
   page.once("dialog", (d) => d.accept());
   await row.locator("[data-testid^=revert-]").click();
-  await expect(page.locator("[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });
+  await expect(page.locator(".sc-row[data-testid^=hist-]").first()).toContainText("reverted", { timeout: 60000 });
   // the files are restored byte for byte, so the rebuild IS the snapshot from before the change (reused, not a new one)
   await expect.poll(async () => (await (await page.request.get(`${url}api/summary`)).json()).snapshot_id, { timeout: 60000 }).toBe(before);
   await expect(page.getByTestId("tb-snapshot")).toHaveAttribute("data-count", String(n0 + 1));

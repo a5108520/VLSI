@@ -25,6 +25,7 @@ Bottom dock > **Problems (N)**, View > *Problems*, or click **Issues: N**.
 - **Filter** box: check, message, instance, file; plain, glob or `re:` (for example `re:^CONN00[15]`).
 - **Grouping**: group by check, group by instance, or no grouping.
 - **show waived (N)**: lists waived findings struck through, with their reason.
+- **Waivers (N)**: opens the collapsible **Waivers** panel inside Problems to manage all waiver rules and waiver files (see below).
 - **Report** downloads a self-contained HTML report; **CSV** one row per finding.
 - A long list (a big design can have ~100k findings) shows **500 rows at a time**: *Show 500 more* / *+5000* at the
   end, or narrow it with the filter / grouping. Report and CSV always contain every finding.
@@ -50,8 +51,18 @@ A waiver records that a finding was reviewed and accepted. Waivers are written t
 
 1. Open the waive form: hover a row and press its **Waive…** button, right-click a row > *Waive…*, or select it and use *Waive…* in the details pane.
 2. Choose the scope: **this finding only**, every finding of this check in the instance and below, or every finding of this check in the design.
-3. Type the **reason** (required); *Reviewed by* is optional. Enter submits.
+3. Type the **reason** (required); *Reviewed by*, optional expiry (**until** `YYYY-MM-DD`), and target waiver file (when multiple waiver files are configured) are optional. Enter submits.
 4. A confirmation names the file.
+
+### Managing waivers and waiver files (Problems > Waivers)
+
+Click **Waivers (N)** in the Problems toolbar to open the Waivers drawer:
+
+- **Edit / delete**: update a waiver's reason, scope, or expiry, or remove it outright (`PUT`/`DELETE /api/waivers/{index}`).
+- **Prune stale**: remove all stale waivers that no longer match any current finding in one click (`POST /api/waivers/prune`).
+- **Attach / browse waiver files**: click **Browse file…** or **Attach file…** to open the in-app disk browser (`GET /api/fs/browse`, works both locally and over a remote SSH connection), pick any existing `.yaml`/`.yml` waiver file on disk, and register it under `waivers:` in `project.yaml` (or detach an attached file).
+
+CLI: `socbuilder waive CHECK --reason TEXT [--where SCOPE]`, `socbuilder waivers` (`add-file`, `remove-file`, `remove`, `prune`).
 
 A waived finding:
 
@@ -79,7 +90,7 @@ waivers:
 - Expired waivers (`until` passed) are not applied, and reported.
 - A malformed file is shown as an error with the line at fault; the GUI ignores the file until it is fixed.
 
-CLI: `socbuilder waive CHECK --reason TEXT [--where SCOPE]`.
+CLI: `socbuilder waive CHECK --reason TEXT [--where SCOPE]`, `socbuilder waivers add-file <path>` (`--idempotent`), `waivers remove-file <path>`, `waivers remove <index>`, `waivers prune [--dry-run]`.
 
 ## Reports
 

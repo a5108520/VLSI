@@ -104,13 +104,13 @@ Top to bottom. A panel entry opens or closes the left dock; the others open a ta
 
 ## Editor area (centre)
 
-Tabs: **Schematic** (always there), any number of **RTL** files, **Trace**, **Connection composer**, **Edit**, **Change set**, **Design overview**, **Ports: instance** (the port map), **Path finder** and **Compare snapshots**. Tabs close with ×. The split button at the right of the tab strip shows a second group. See [Getting started](help:gui-start).
+Tabs: **Schematic** (always there; switches between Abstract / Functional / Detailed **Logic Detail View** for an instance), any number of **RTL** files, **Trace**, **Connectivity** (instance connectivity table), **Connection composer**, **Edit**, **Change set**, **Design overview**, **Ports: instance** (the port map), **Path finder** and **Compare snapshots**. Tabs close with ×. The split button at the right of the tab strip shows a second group (draggable divider). See [Getting started](help:gui-start) and [Exploring the design](help:gui-explore).
 
 ## Bottom dock
 
 | Tab | What it shows | Guide |
 |---|---|---|
-| Problems (N) | Findings: filter, group, details, waive, report | [Findings, checks and waivers](help:gui-checks) |
+| Problems (N) | Findings: filter, group, details, waive, **Waivers (N)** drawer (edit/delete/prune, attach files), report | [Findings, checks and waivers](help:gui-checks) |
 | Output | What the GUI did: load, build, apply, trace | [Getting started](help:gui-start) |
 | Connections | The signals of the selected schematic connection | [Exploring the design](help:gui-explore) |
 
@@ -129,8 +129,10 @@ Tabs: **Schematic** (always there), any number of **RTL** files, **Trace**, **Co
 | Ctrl+P / Ctrl+Shift+P | Quick Open / Command Palette |
 | Ctrl+B / Ctrl+J / Ctrl+Alt+B | Toggle left dock / bottom dock / inspector |
 | Del | Disconnect the selected pin(s) or wire; on an instance: the remove dialog |
-| Esc | Clear the selection |
+| Esc | Clear the selection / trace highlight |
 | Ctrl+G / Ctrl+Shift+G | Group the selected instances / ungroup (flatten) the selected instance |
+| Alt+drag | In the Schematic: regroup an instance (or selection) into a sibling or out to a parent breadcrumb |
+| Ctrl+F | In RTL source or **Logic Detail View**: search within the current view |
 | Ctrl+Z | Revert the last applied change set (asks first) |
 | F12, Shift+F12, F2 | In the RTL: definition, references, rename |
 | Alt+S, Alt+D, Alt+L | In the RTL: show in schematic, trace drivers, trace loads |

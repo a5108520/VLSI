@@ -529,6 +529,582 @@ def waive(
     typer.echo(f"waived {len(new)} finding(s) ({len(covered)} covered) - recorded in {wf}")
 
 
+def _resolve_project_file(project: Path | None, db: Path | None) -> Path:
+    """Resolve project.yaml: explicit --project, else ./project.yaml(.yml), else the snapshot's recorded project."""
+    if project is not None:
+        if not project.is_file():
+            raise fail(f"project file not found: {project}")
+        return project.resolve()
+    for name in ("project.yaml", "project.yml"):
+        if Path(name).is_file():
+            return Path(name).resolve()
+    dbp = resolve_db(db)
+    if dbp.exists():
+        try:
+            with SnapshotStore(dbp, read_only=True) as store:
+                sid = store.latest_snapshot_id()
+                if sid:
+                    root = Path(store.load_head(sid).project.root_dir)
+                    for name in ("project.yaml", "project.yml"):
+                        if (root / name).is_file():
+                            return (root / name).resolve()
+        except StoreError as exc:
+            raise fail(str(exc)) from None
+    raise fail("cannot find project.yaml: pass --project, or run from the project folder")
+
+
+waivers_app = typer.Typer(help="List active waivers, attach/remove waiver files in project.yaml, remove or prune waivers.",
+                          invoke_without_command=True, no_args_is_help=False)
+app.add_typer(waivers_app, name="waivers")
+
+
+@waivers_app.callback()
+def waivers_list(
+    ctx: typer.Context,
+    waivers: WaiversOpt = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """List active waivers (index, check, scope, reason, coverage, stale/expired status) and waiver files."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from socrtl.services.waiver_service import apply as apply_waivers, sources as waiver_sources
+
+    q, store = open_query(db, snapshot)
+    store.close()
+    wf, ws = _waivers(q.model, waivers)
+    files = ([str(wf)] if (waivers or os.environ.get("SOCBUILDER_WAIVERS")) and wf is not None
+             else [str(p) for p in waiver_sources(q.model.project.root_dir)])
+    applied = apply_waivers(q.model.check_findings, ws)
+    counts: dict[int, int] = {}
+    for _, w in applied.waived:
+        counts[w.index] = counts.get(w.index, 0) + 1
+    stale_ids = {w.index for w in applied.stale}
+    expired_ids = {w.index for w in applied.expired}
+    rows = []
+    for w in ws:
+        rows.append({
+            **w.as_dict(),
+            "index": w.index,
+            "file": w.file,
+            "file_index": w.file_index,
+            "covered": counts.get(w.index, 0),
+            "stale": w.index in stale_ids,
+            "expired": w.index in expired_ids,
+        })
+    if json_out:
+        typer.echo(json.dumps({"files": files, "waivers": rows, "stale": len(stale_ids),
+                               "expired": len(expired_ids)}, indent=2))
+        return
+    if files:
+        typer.echo("files: " + ", ".join(files))
+    if not rows:
+        typer.echo("no waivers")
+        return
+    for r in rows:
+        tag = " [EXPIRED]" if r["expired"] else (" [STALE]" if r["stale"] else f" ({r['covered']} finding(s))")
+        where = f" where={r['where']}" if r.get("where") else ""
+        typer.echo(f"  #{r['index']}  {r['check']}{where}  -- {r['reason']}{tag}")
+    typer.echo(f"{len(rows)} waiver(s), {len(stale_ids)} stale, {len(expired_ids)} expired")
+
+
+@waivers_app.command("add-file")
+def waivers_add_file(
+    path: Annotated[Path, typer.Argument(help="Waiver YAML file to attach under project.yaml waivers:.")],
+    project: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's project).")] = None,
+    idempotent: Annotated[bool, typer.Option("--idempotent", help="Succeed without error if already listed.")] = False,
+    db: DbOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Attach a validated waivers YAML file to project.yaml ``waivers:`` (no recompile needed)."""
+    from socrtl.apps import desktop as _desktop
+    from socrtl.services.transformation_service.projectfile import ProjectFileError, waivers_file_edit
+    from socrtl.services.waiver_service import WaiverError, load
+
+    raw = str(path).strip()
+    if not raw:
+        raise fail("give the path of a waiver file")
+    if "${" in raw:
+        raise fail("a ${VAR} path cannot be checked here: add it to project.yaml waivers: by hand")
+    pf = _resolve_project_file(project, db)
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        cand_proj = pf.parent / p
+        p = cand_proj if cand_proj.is_file() else Path.cwd() / p
+    if not p.is_file():
+        raise fail(f"waiver file not found: {p}")
+    try:
+        load(p)
+    except WaiverError as exc:
+        raise fail(f"not added, the file is not a valid waivers file: {exc}") from None
+    try:
+        rel = p.resolve().relative_to(pf.parent.resolve()).as_posix()
+    except ValueError:
+        rel = p.resolve().as_posix()
+    text = pf.read_bytes().decode("utf-8")
+    try:
+        edit = waivers_file_edit(text, rel)
+    except ProjectFileError as exc:
+        raise fail(f"project.yaml cannot be edited safely: {exc}") from None
+    if edit is None:
+        if idempotent:
+            payload = {"project": str(pf), "added": rel, "already_listed": True}
+            typer.echo(json.dumps(payload, indent=2) if json_out else f"already listed in {pf.name}: {rel}")
+            return
+        raise fail(f"{rel} is already listed under waivers:")
+    a, z, ins = edit
+    if "\r\n" in text:
+        ins = ins.replace("\n", "\r\n")
+    pf.write_bytes((text[:a] + ins + text[z:]).encode("utf-8"))
+    _desktop.activity(pf.parent, f"waiver file added to project.yaml waivers: {rel}")
+    payload = {"project": str(pf), "added": rel, "already_listed": False}
+    typer.echo(json.dumps(payload, indent=2) if json_out else f"added waiver file to {pf.name}: {rel}")
+
+
+@waivers_app.command("remove-file")
+def waivers_remove_file(
+    path: Annotated[str, typer.Argument(help="Waiver file path to remove from project.yaml waivers:.")],
+    project: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's project).")] = None,
+    db: DbOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Remove a waiver file entry from project.yaml ``waivers:`` (preserving comments and layout)."""
+    import yaml as _yaml
+    from yaml.nodes import ScalarNode, SequenceNode
+
+    from socrtl.apps import desktop as _desktop
+    from socrtl.services.transformation_service.projectfile import (
+        ProjectFileError,
+        _get,
+        _leaf_end,
+        _line_span,
+        _line_start,
+        _root,
+    )
+
+    raw = path.strip()
+    if not raw:
+        raise fail("give the path of a waiver file to remove")
+    pf = _resolve_project_file(project, db)
+    text = pf.read_bytes().decode("utf-8")
+    try:
+        root_node = _root(text)
+    except ProjectFileError as exc:
+        raise fail(f"project.yaml cannot be edited safely: {exc}") from None
+    lst = _get(root_node, "waivers")
+    if not isinstance(lst, SequenceNode) or not lst.value:
+        raise fail(f"waiver file '{raw}' is not listed under waivers: in {pf.name}")
+    raw_p = Path(raw).expanduser()
+    raw_res = (raw_p if raw_p.is_absolute() else pf.parent / raw_p).resolve()
+
+    def _matches(val: str) -> bool:
+        if val == raw or val.replace("\\", "/") == raw.replace("\\", "/"):
+            return True
+        cp = Path(val)
+        try:
+            return (cp if cp.is_absolute() else pf.parent / cp).resolve() == raw_res
+        except OSError:
+            return False
+
+    gone = [n for n in lst.value if isinstance(n, ScalarNode) and _matches(n.value)]
+    if not gone:
+        raise fail(f"waiver file '{raw}' is not listed under waivers: in {pf.name}")
+    matched_val = gone[0].value
+    key = next(k for k, v in root_node.value if v is lst)
+    if len(gone) == len(lst.value):
+        end_pos = max(_leaf_end(lst), lst.end_mark.index) if lst.flow_style else _leaf_end(lst)
+        a, b = _line_span(text, key.start_mark.index, end_pos)
+        if a > 0 and not text[b:].strip():
+            pa = _line_start(text, a - 1)
+            if not text[pa:a].strip():
+                a = pa
+        new_text = text[:a] + text[b:]
+    elif lst.flow_style:
+        kept = [n for n in lst.value if n not in gone]
+        items_src = ", ".join(text[n.start_mark.index:n.end_mark.index] for n in kept)
+        new_text = text[:lst.start_mark.index] + f"[{items_src}]" + text[lst.end_mark.index:]
+    else:
+        spans = sorted((_line_span(text, n.start_mark.index, n.end_mark.index) for n in gone), reverse=True)
+        new_text = text
+        for a, b in spans:
+            new_text = new_text[:a] + new_text[b:]
+    try:
+        _yaml.safe_load(new_text)
+    except _yaml.YAMLError as exc:
+        raise fail(f"refusing to edit project.yaml: result is not valid YAML ({exc})") from None
+    pf.write_bytes(new_text.encode("utf-8"))
+    _desktop.activity(pf.parent, f"waiver file removed from project.yaml waivers: {matched_val}")
+    payload = {"project": str(pf), "removed": matched_val}
+    typer.echo(json.dumps(payload, indent=2) if json_out else f"removed waiver file from {pf.name}: {matched_val}")
+
+
+@waivers_app.command("remove")
+def waivers_remove(
+    index: Annotated[int, typer.Argument(help="0-based waiver index (from `socbuilder waivers`).")],
+    waivers: WaiversOpt = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Remove a single waiver entry by its 0-based index."""
+    from socrtl.services.waiver_service import WaiverError, remove_waiver
+
+    q, store = open_query(db, snapshot)
+    store.close()
+    _, ws = _waivers(q.model, waivers)
+    target = next((w for w in ws if w.index == index), None)
+    if target is None or target.file is None or target.file_index is None:
+        raise fail(f"no waiver at index {index}")
+    try:
+        removed = remove_waiver(Path(target.file), target.file_index)
+    except WaiverError as exc:
+        raise fail(str(exc)) from None
+    payload = {"removed": removed.as_dict(), "index": index, "file": target.file}
+    typer.echo(json.dumps(payload, indent=2) if json_out else f"removed waiver #{index} ({removed.check}) from {target.file}")
+
+
+@waivers_app.command("prune")
+def waivers_prune(
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="List stale waivers without removing them.")] = False,
+    waivers: WaiversOpt = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Remove all stale waivers (waivers covering zero findings in the snapshot)."""
+    from socrtl.services.waiver_service import WaiverError, apply as apply_waivers, prune_stale
+
+    q, store = open_query(db, snapshot)
+    store.close()
+    _, ws = _waivers(q.model, waivers)
+    applied = apply_waivers(q.model.check_findings, ws)
+    stale = applied.stale
+    removed_rows = [{"index": w.index, "file": w.file, **w.as_dict()} for w in stale]
+    if not dry_run and stale:
+        by_file: dict[str, list[int]] = {}
+        for w in stale:
+            if w.file is not None and w.file_index is not None:
+                by_file.setdefault(w.file, []).append(w.file_index)
+        try:
+            for fpath, indices in by_file.items():
+                prune_stale(Path(fpath), indices)
+        except WaiverError as exc:
+            raise fail(str(exc)) from None
+    payload = {"removed": len(removed_rows), "dry_run": dry_run, "waivers": removed_rows}
+    if json_out:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    if not removed_rows:
+        typer.echo("no stale waivers")
+        return
+    verb = "would remove" if dry_run else "removed"
+    for r in removed_rows:
+        typer.echo(f"  {verb} #{r['index']}  {r['check']}  -- {r['reason']}  ({r['file']})")
+    typer.echo(f"{verb} {len(removed_rows)} stale waiver(s)")
+
+
+# ----------------------------------------------------------------- blackbox
+blackbox_app = typer.Typer(help="List blackbox modules (configured or elaborated) and add/remove them in project.yaml.",
+                           no_args_is_help=True)
+app.add_typer(blackbox_app, name="blackbox")
+
+
+def _edit_blackbox_yaml(pf: Path, *, add_modules: list[str] = (), add_files: list[str] = (),
+                        remove_modules: list[str] = ()) -> dict[str, object]:
+    """Add or remove blackbox modules/files in ``project.yaml`` preserving comments and layout."""
+    import yaml as _yaml
+    from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+    from socrtl.apps import desktop as _desktop
+    from socrtl.services.project_service import validate_manifest
+    from socrtl.services.transformation_service.projectfile import (
+        ProjectFileError,
+        _dash_layout,
+        _eol,
+        _get,
+        _leaf_end,
+        _line_span,
+        _line_start,
+        _root,
+    )
+
+    text = pf.read_text(encoding="utf-8")
+    data = _yaml.safe_load(text) or {}
+    cur = data.get("blackbox") or {}
+    cur_mods: list[str] = list(cur.get("modules") or [])
+    cur_files: list[str] = list(cur.get("missing_files") or [])
+
+    if add_modules or add_files:
+        if _desktop.BB_BEGIN in text or "blackbox" not in data:
+            try:
+                res = _desktop.add_blackboxes(pf, list(add_modules), list(add_files))
+            except ValueError as exc:
+                raise fail(str(exc)) from None
+            return {**res, "added": [m for m in add_modules if m not in cur_mods]}
+        # Hand-written blackbox: section — layout-preserving YAML AST edit
+        try:
+            root_node = _root(text)
+        except ProjectFileError as exc:
+            raise fail(f"project.yaml cannot be edited safely: {exc}") from None
+        bb = _get(root_node, "blackbox")
+        if not isinstance(bb, MappingNode) or bb.flow_style:
+            raise fail("project.yaml 'blackbox' must be a block mapping to be edited")
+        new_text = text
+        new_mods = [m for m in add_modules if m not in cur_mods]
+        if new_mods:
+            mlist = _get(bb, "modules")
+            if mlist is None:
+                col = bb.start_mark.column
+                at = _eol(new_text, _leaf_end(bb)) if bb.value else _eol(new_text, bb.start_mark.index)
+                ind = " " * col
+                ins = f"\n{ind}modules:" + "".join(f"\n{ind}  - {json.dumps(m)}" for m in new_mods)
+                new_text = new_text[:at] + ins + new_text[at:]
+            elif isinstance(mlist, SequenceNode) and mlist.flow_style:
+                kept = [new_text[n.start_mark.index:n.end_mark.index] for n in mlist.value]
+                kept += [json.dumps(m) for m in new_mods]
+                new_text = new_text[:mlist.start_mark.index] + "[" + ", ".join(kept) + "]" + new_text[mlist.end_mark.index:]
+            elif isinstance(mlist, SequenceNode) and mlist.value:
+                dash, _ = _dash_layout(new_text, mlist)
+                at = _eol(new_text, _leaf_end(mlist.value[-1]))
+                ins = "".join(f"\n{' ' * dash}- {json.dumps(m)}" for m in new_mods)
+                new_text = new_text[:at] + ins + new_text[at:]
+            else:
+                raise fail("cannot edit blackbox.modules in project.yaml")
+        if add_files:
+            root_node2 = _root(new_text)
+            bb2 = _get(root_node2, "blackbox")
+            assert isinstance(bb2, MappingNode)
+            root_dir = pf.parent.resolve()
+
+            def _rel(f: str) -> str:
+                q = Path(f)
+                try:
+                    return q.resolve().relative_to(root_dir).as_posix()
+                except ValueError:
+                    return q.as_posix()
+
+            new_files = [rf for rf in (_rel(f) for f in add_files) if rf not in cur_files]
+            if new_files:
+                flist = _get(bb2, "missing_files")
+                if flist is None:
+                    col = bb2.start_mark.column
+                    at = _eol(new_text, _leaf_end(bb2)) if bb2.value else _eol(new_text, bb2.start_mark.index)
+                    ind = " " * col
+                    ins = f"\n{ind}missing_files:" + "".join(f"\n{ind}  - {json.dumps(f)}" for f in new_files)
+                    new_text = new_text[:at] + ins + new_text[at:]
+                elif isinstance(flist, SequenceNode) and flist.flow_style:
+                    kept = [new_text[n.start_mark.index:n.end_mark.index] for n in flist.value]
+                    kept += [json.dumps(f) for f in new_files]
+                    new_text = new_text[:flist.start_mark.index] + "[" + ", ".join(kept) + "]" + new_text[flist.end_mark.index:]
+                elif isinstance(flist, SequenceNode) and flist.value:
+                    dash, _ = _dash_layout(new_text, flist)
+                    at = _eol(new_text, _leaf_end(flist.value[-1]))
+                    ins = "".join(f"\n{' ' * dash}- {json.dumps(f)}" for f in new_files)
+                    new_text = new_text[:at] + ins + new_text[at:]
+        problems = validate_manifest(_yaml.safe_load(new_text))
+        if problems:
+            raise fail("the black-box entries would make project.yaml invalid: " + "; ".join(problems))
+        pf.write_text(new_text, encoding="utf-8")
+        updated = (_yaml.safe_load(new_text) or {}).get("blackbox") or {}
+        if new_mods:
+            _desktop.activity(pf.parent, f"black boxes added to {pf.name}: " + ", ".join(f"module {m}" for m in new_mods))
+        return {"project": str(pf), "modules": list(updated.get("modules") or []),
+                "missing_files": list(updated.get("missing_files") or []), "added": new_mods}
+
+    # Remove modules
+    to_drop = set(remove_modules)
+    removed = [m for m in cur_mods if m in to_drop]
+    if not removed:
+        raise fail(f"blackbox module(s) not listed in {pf.name}: {', '.join(remove_modules)}")
+    rem_mods = [m for m in cur_mods if m not in to_drop]
+    if _desktop.BB_BEGIN in text and _desktop.BB_END in text:
+        a = text.index(_desktop.BB_BEGIN)
+        b = text.index(_desktop.BB_END, a) + len(_desktop.BB_END)
+        if not rem_mods and not cur_files:
+            # drop the managed block and any preceding blank separator lines
+            while a > 0 and text[a - 1] in ("\n", "\r"):
+                a -= 1
+            tail = text[b:].lstrip("\r\n")
+            new_text = text[:a] + ("\n" + tail if tail else "\n")
+        else:
+            lines = [_desktop.BB_BEGIN, "blackbox:"]
+            if rem_mods:
+                lines += ["  modules:          # instantiated but undefined: black boxes (ports from their instantiations)",
+                          *(f"    - {json.dumps(m)}" for m in rem_mods)]
+            if cur_files:
+                lines += ["  missing_files:    # listed but not on disk: skipped",
+                          *(f"    - {json.dumps(f)}" for f in cur_files)]
+            block = "\n".join([*lines, _desktop.BB_END])
+            new_text = text[:a] + block + text[b:]
+    else:
+        try:
+            root_node = _root(text)
+        except ProjectFileError as exc:
+            raise fail(f"project.yaml cannot be edited safely: {exc}") from None
+        bb = _get(root_node, "blackbox")
+        if not isinstance(bb, MappingNode):
+            raise fail(f"no blackbox section in {pf.name}")
+        mlist = _get(bb, "modules")
+        if not isinstance(mlist, SequenceNode):
+            raise fail(f"no blackbox.modules list in {pf.name}")
+        gone = [n for n in mlist.value if isinstance(n, ScalarNode) and n.value in to_drop]
+        if len(gone) == len(mlist.value):
+            if len(bb.value) == 1:
+                bb_key = next(k for k, v in root_node.value if v is bb)
+                a, b = _line_span(text, bb_key.start_mark.index, _leaf_end(bb))
+                if a > 0 and not text[b:].strip():
+                    pa = _line_start(text, a - 1)
+                    if not text[pa:a].strip():
+                        a = pa
+                new_text = text[:a] + text[b:]
+            else:
+                m_key = next(k for k, v in bb.value if v is mlist)
+                end_pos = max(_leaf_end(mlist), mlist.end_mark.index) if mlist.flow_style else _leaf_end(mlist)
+                a, b = _line_span(text, m_key.start_mark.index, end_pos)
+                new_text = text[:a] + text[b:]
+        elif mlist.flow_style:
+            kept = [n for n in mlist.value if n not in gone]
+            items_src = ", ".join(text[n.start_mark.index:n.end_mark.index] for n in kept)
+            new_text = text[:mlist.start_mark.index] + f"[{items_src}]" + text[mlist.end_mark.index:]
+        else:
+            spans = sorted((_line_span(text, n.start_mark.index, n.end_mark.index) for n in gone), reverse=True)
+            new_text = text
+            for a, b in spans:
+                new_text = new_text[:a] + new_text[b:]
+    problems = validate_manifest(_yaml.safe_load(new_text))
+    if problems:
+        raise fail("removing blackbox entries would make project.yaml invalid: " + "; ".join(problems))
+    pf.write_text(new_text, encoding="utf-8")
+    _desktop.activity(pf.parent, f"black boxes removed from {pf.name}: " + ", ".join(f"module {m}" for m in removed))
+    return {"project": str(pf), "removed": removed, "modules": rem_mods, "missing_files": cur_files}
+
+
+@blackbox_app.command("list")
+def blackbox_list(
+    project: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's project).")] = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """List blackbox modules configured in project.yaml and/or elaborated as BLACKBOX in the database."""
+    import yaml as _yaml
+
+    from socrtl.model.schema import DefinitionKind
+
+    pf: Path | None = None
+    if project is not None:
+        if not project.is_file():
+            raise fail(f"project file not found: {project}")
+        pf = project.resolve()
+    else:
+        for name in ("project.yaml", "project.yml"):
+            if Path(name).is_file():
+                pf = Path(name).resolve()
+                break
+
+    elaborated: list[dict[str, object]] = []
+    dbp = resolve_db(db)
+    if db is not None or dbp.exists():
+        q, store = open_query(db, snapshot)
+        try:
+            m = q.model
+            if pf is None:
+                for name in ("project.yaml", "project.yml"):
+                    cand = Path(m.project.root_dir) / name
+                    if cand.is_file():
+                        pf = cand.resolve()
+                        break
+            inst_counts: dict[str, int] = {}
+            for i in m.instances:
+                inst_counts[i.definition_id] = inst_counts.get(i.definition_id, 0) + 1
+            port_counts: dict[str, int] = {}
+            for p in m.ports:
+                port_counts[p.definition_id] = port_counts.get(p.definition_id, 0) + 1
+            for d in sorted((d for d in m.definitions if d.kind == DefinitionKind.BLACKBOX), key=lambda x: x.name):
+                elaborated.append({
+                    "name": d.name,
+                    "instances": inst_counts.get(d.id, 0),
+                    "ports": port_counts.get(d.id, 0),
+                })
+        finally:
+            store.close()
+
+    if pf is None and not dbp.exists():
+        raise fail("no project.yaml or database found: pass --project or --db")
+
+    configured_modules: list[str] = []
+    missing_files: list[str] = []
+    if pf is not None:
+        try:
+            data = _yaml.safe_load(pf.read_text(encoding="utf-8")) or {}
+        except _yaml.YAMLError as exc:
+            raise fail(f"{pf}: invalid YAML: {exc}") from None
+        bb = data.get("blackbox") or {}
+        configured_modules = [str(m) for m in (bb.get("modules") or [])]
+        missing_files = [str(f) for f in (bb.get("missing_files") or [])]
+
+    payload = {
+        "project": str(pf) if pf else None,
+        "configured_modules": configured_modules,
+        "missing_files": missing_files,
+        "elaborated": elaborated,
+    }
+    if json_out:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    if not configured_modules and not missing_files and not elaborated:
+        typer.echo("no blackbox modules configured or elaborated")
+        return
+    if configured_modules:
+        typer.echo(f"configured modules ({len(configured_modules)}): " + ", ".join(configured_modules))
+    if missing_files:
+        typer.echo(f"skipped missing files ({len(missing_files)}): " + ", ".join(missing_files))
+    if elaborated:
+        typer.echo(f"elaborated blackbox definitions ({len(elaborated)}):")
+        for e in elaborated:
+            typer.echo(f"  {e['name']}  ({e['instances']} instance(s), {e['ports']} port(s))")
+
+
+@blackbox_app.command("add")
+def blackbox_add(
+    modules: Annotated[list[str], typer.Argument(help="Module name(s) to add to project.yaml blackbox.modules.")],
+    project: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's project).")] = None,
+    missing_file: Annotated[list[str] | None, typer.Option("--missing-file", help="Missing source file(s) to skip under blackbox.missing_files (repeatable).")] = None,
+    db: DbOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Add blackbox module(s) (and optional missing files) to project.yaml ``blackbox:``."""
+    cleaned = [m.strip() for m in modules if m.strip()]
+    if not cleaned:
+        raise fail("give at least one module name")
+    pf = _resolve_project_file(project, db)
+    res = _edit_blackbox_yaml(pf, add_modules=cleaned, add_files=list(missing_file or []))
+    if json_out:
+        typer.echo(json.dumps(res, indent=2))
+        return
+    typer.echo(f"blackbox modules in {pf.name}: {', '.join(res['modules']) or '(none)'}")
+
+
+@blackbox_app.command("remove")
+def blackbox_remove(
+    modules: Annotated[list[str], typer.Argument(help="Module name(s) to remove from project.yaml blackbox.modules.")],
+    project: Annotated[Path | None, typer.Option("--project", "-p", help="project.yaml (default: ./project.yaml or the snapshot's project).")] = None,
+    db: DbOpt = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Remove blackbox module(s) from project.yaml ``blackbox:``."""
+    cleaned = [m.strip() for m in modules if m.strip()]
+    if not cleaned:
+        raise fail("give at least one module name")
+    pf = _resolve_project_file(project, db)
+    res = _edit_blackbox_yaml(pf, remove_modules=cleaned)
+    if json_out:
+        typer.echo(json.dumps(res, indent=2))
+        return
+    typer.echo(f"removed blackbox module(s) from {pf.name}: {', '.join(res['removed'])}")
+
+
 @app.command()
 def interfaces(
     instance: Annotated[str | None, typer.Option(help="Only this instance and below.")] = None,
@@ -665,6 +1241,275 @@ def ports(
         conn = r.expression if r.connected else "-- unconnected --"
         typer.echo(f"{r.name:18} {r.direction:9} {r.width if r.width else '?':>5}  "
                    f"{r.drivers:>3} {r.loads:>3}  {conn}")
+
+
+_CONN_CSV_COLS = (
+    "target_port", "target_direction", "target_range", "link_direction", "width",
+    "net", "peer_kind", "peer_instance", "peer_definition", "peer_port", "peer_range",
+    "hops", "mapping",
+)
+
+
+@app.command()
+def connectivity(
+    instance: Annotated[str, typer.Argument(help="Instance path, e.g. soc_top.u_cluster.u_accel.u_gpu.")],
+    direction: Annotated[str, typer.Option("--direction", help="Filter by direction: all | in | out | inout.")] = "all",
+    mode: Annotated[str, typer.Option("--mode", help="resolved (through pass-through hierarchy) | direct (immediate neighbors).")] = "resolved",
+    limit: Annotated[int | None, typer.Option("--limit", help="Maximum number of rows to output.")] = None,
+    csv_out: Annotated[Path | None, typer.Option("--csv", help="Write the connectivity table to this CSV file.")] = None,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Show the instance connectivity table (ports, nets, peer instances/ports, bit ranges), with optional CSV export."""
+    import csv as _csv
+
+    dir_f = direction.lower()
+    if dir_f not in ("all", "in", "out", "inout"):
+        raise fail("--direction must be all, in, out, or inout")
+    if mode not in ("resolved", "direct"):
+        raise fail("--mode must be resolved or direct")
+    if limit is not None and limit < 1:
+        raise fail("--limit must be >= 1")
+    q, store = open_query(db, snapshot)
+    try:
+        data = q.instance_connectivity(instance, mode=mode)
+    except QueryError as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+
+    rows = list(data["rows"])
+    if dir_f == "in":
+        rows = [r for r in rows if r["link_direction"] == "in"]
+    elif dir_f == "out":
+        rows = [r for r in rows if r["link_direction"] == "out"]
+    elif dir_f == "inout":
+        rows = [r for r in rows if r["link_direction"] == "inout" or r["target_direction"] == "inout"]
+
+    total_rows = len(rows)
+    row_truncated = limit is not None and total_rows > limit
+    shown = rows[:limit] if limit is not None else rows
+
+    if csv_out is not None:
+        csv_out.parent.mkdir(parents=True, exist_ok=True)
+        with csv_out.open("w", encoding="utf-8", newline="") as fh:
+            writer = _csv.DictWriter(fh, fieldnames=list(_CONN_CSV_COLS), extrasaction="ignore", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(shown)
+        if not json_out:
+            typer.echo(f"wrote {len(shown)} row(s) to {csv_out}")
+            return
+
+    if json_out:
+        out_payload = {
+            **data,
+            "direction": dir_f,
+            "total_rows": total_rows,
+            "rows": shown,
+            "truncated": bool(data["truncated"] or row_truncated),
+        }
+        if csv_out is not None:
+            out_payload["csv"] = str(csv_out)
+        typer.echo(json.dumps(out_payload, indent=2))
+        return
+
+    typer.echo(f"{data['instance']}  [{data['definition']}]  mode={data['mode']}  "
+               f"{data['port_count']} port(s), {data['peer_count']} peer(s), {total_rows} link(s)")
+    if not shown:
+        typer.echo("no matching connectivity rows")
+        return
+    headers = ("PORT", "DIR", "RANGE", "NET", "PEER INSTANCE", "PEER PORT", "PEER RANGE")
+    table = []
+    for r in shown:
+        peer_inst = "-- unconnected --" if r["peer_kind"] == "unconnected" else (r["peer_instance"] or "")
+        table.append((
+            str(r["target_port"]),
+            str(r["link_direction"]),
+            str(r["target_range"]),
+            str(r["net"]),
+            peer_inst,
+            str(r["peer_port"]),
+            str(r["peer_range"]),
+        ))
+    widths = [max(len(h), *(len(row[i]) for row in table)) for i, h in enumerate(headers)]
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    typer.echo(fmt.format(*headers))
+    typer.echo("  ".join("-" * w for w in widths))
+    for row in table:
+        typer.echo(fmt.format(*row))
+    if row_truncated:
+        typer.echo(f"... truncated: showing {len(shown)} of {total_rows} row(s) (use --limit to show more)")
+
+
+@app.command()
+def logic(
+    target: Annotated[str, typer.Argument(help="Instance path or endpoint path to inspect.")],
+    max_ops: Annotated[int, typer.Option("--max-ops", help="Maximum operator nodes to extract.")] = 200,
+    only: Annotated[str | None, typer.Option("--only", help="Comma-separated driver ids to extract.")] = None,
+    skip: Annotated[str | None, typer.Option("--skip", help="Comma-separated driver ids to skip.")] = None,
+    db: DbOpt = None, snapshot: SnapOpt = None, json_out: JsonOpt = False,
+) -> None:
+    """Inspect extracted RTL logic (combinational/sequential cones and process trees) for an instance or endpoint."""
+    from socrtl.services.logic_service.ir import Op
+    from socrtl.services.logic_service.service import logic_graph, region_table
+
+    if max_ops < 1:
+        raise fail("--max-ops must be >= 1")
+    only_t = tuple(x.strip() for x in only.split(",") if x.strip()) if only else None
+    skip_t = tuple(x.strip() for x in skip.split(",") if x.strip()) if skip else ()
+
+    q, store = open_query(db, snapshot)
+    try:
+        target_kind = "instance"
+        endpoint_obj = None
+        try:
+            inst_info = q.get_instance(target)
+            inst_path = inst_info.instance.path
+            inst_id = inst_info.instance.id
+        except QueryError:
+            ep_info = q.get_endpoint(target)
+            target_kind = "endpoint"
+            endpoint_obj = ep_info.endpoint
+            inst_path = ep_info.instance_path
+            inst_id = ep_info.endpoint.instance_id
+        g, info = logic_graph(q.model, inst_path, max_ops=max_ops, only=only_t, skip=skip_t)
+        regions = region_table(q.model, g)
+        proc_trees = [pt for pt in q.model.process_trees if pt.instance_id == inst_id]
+    except (QueryError, KeyError) as exc:
+        raise fail(str(exc)) from exc
+    finally:
+        store.close()
+
+    by_id = g.by_id()
+    cone_ids: list[str] | None = None
+    if endpoint_obj is not None:
+        seeds = [n.id for n in g.nodes if n.endpoint_id == endpoint_obj.id]
+        if not seeds:
+            seeds = [n.id for n in g.nodes if n.op == Op.SIGNAL and n.label == endpoint_obj.name]
+        visited: set[str] = set()
+        stack = list(seeds)
+        while stack:
+            nid = stack.pop()
+            if nid in visited:
+                continue
+            visited.add(nid)
+            node = by_id.get(nid)
+            if node is not None:
+                for pin in node.pins:
+                    if pin.src and pin.src not in visited:
+                        stack.append(pin.src)
+        cone_ids = sorted(visited)
+
+    if json_out:
+        payload: dict[str, object] = {
+            "target": target,
+            "target_kind": target_kind,
+            "instance": inst_path,
+            "graph": g.model_dump(mode="json"),
+            "regions": regions,
+            "process_trees": [
+                {"id": pt.id, "process": pt.process, "kind": pt.kind, "clock": pt.clock, "reset": pt.reset}
+                for pt in proc_trees
+            ],
+            **info,
+        }
+        if endpoint_obj is not None:
+            payload["endpoint"] = endpoint_obj.path
+            payload["cone_node_ids"] = cone_ids or []
+        typer.echo(json.dumps(payload, indent=2))
+        return
+
+    active_nodes = [n for n in g.nodes if cone_ids is None or n.id in cone_ids]
+    sigs = [n for n in active_nodes if n.op == Op.SIGNAL]
+    dffs = [n for n in active_nodes if n.op == Op.DFF]
+    procs = [n for n in active_nodes if n.op == Op.PROCESS]
+    consts = [n for n in active_nodes if n.op == Op.CONST]
+    comb = [n for n in active_nodes if n.op not in (Op.SIGNAL, Op.CONST, Op.DFF, Op.PROCESS, Op.EXPAND, Op.UNKNOWN)]
+    other = [n for n in active_nodes if n.op in (Op.EXPAND, Op.UNKNOWN)]
+
+    hdr = f"logic {inst_path}" + (f"  (endpoint: {endpoint_obj.path})" if endpoint_obj is not None else "")
+    typer.echo(hdr)
+    if not active_nodes and not proc_trees:
+        typer.echo("  no extracted internal RTL logic (structural wrapper, blackbox, or no assignments/processes)")
+        return
+    typer.echo(f"  nodes: {len(active_nodes)} ({len(sigs)} signal(s), {len(comb)} combinational, "
+               f"{len(dffs)} sequential/DFF, {len(procs)} process, {len(consts)} const"
+               + (f", {len(other)} other" if other else "") + ")")
+    if g.partial:
+        typer.echo(f"  partial: yes ({len(g.boundaries)} boundary node(s); pass --max-ops or --only to expand)")
+
+    def _loc(nid: str) -> str:
+        n = by_id.get(nid)
+        if n and n.region_id and n.region_id in regions:
+            r = regions[n.region_id]
+            return f"  [{r['file']}:{r['start_line']}]"
+        return ""
+
+    if dffs:
+        typer.echo("  sequential (DFF):")
+        for n in dffs:
+            pins_s = ", ".join(f"{p.name}={by_id[p.src].label if p.src and p.src in by_id else p.src}"
+                               for p in n.pins if p.src)
+            pinfo = " ".join(f"{k}={v}" for k, v in n.params.items() if v)
+            typer.echo(f"    {n.label or n.op.value} ({pins_s})" + (f"  {pinfo}" if pinfo else "") + _loc(n.id))
+
+    if procs or proc_trees:
+        typer.echo("  processes:")
+        seen_pt: set[str] = set()
+        for n in procs:
+            if n.process_tree_id:
+                seen_pt.add(n.process_tree_id)
+            ins = [by_id[p.src].label for p in n.pins if p.src and p.src in by_id]
+            why = f" ({n.reason})" if n.reason else ""
+            typer.echo(f"    {n.label or n.id}{why}" + (f"  inputs={','.join(ins[:8])}" if ins else "") + _loc(n.id))
+        for pt in proc_trees:
+            if pt.id in seen_pt:
+                continue
+            extra = " ".join(f"{k}={v}" for k, v in (("clk", pt.clock), ("rst", pt.reset)) if v)
+            typer.echo(f"    proc:{pt.process} [{pt.kind}]" + (f"  {extra}" if extra else ""))
+
+    driven_sigs = [n for n in sigs if n.pins or n.is_output]
+    if driven_sigs:
+        typer.echo("  driving cones:")
+        for s in driven_sigs:
+            visited_c: set[str] = set()
+            ops_c: list[str] = []
+            leaves_c: list[str] = []
+            stk = [p.src for p in s.pins if p.src]
+            root_expr = None
+            while stk:
+                cid = stk.pop()
+                if cid in visited_c:
+                    continue
+                visited_c.add(cid)
+                cn = by_id.get(cid)
+                if cn is None:
+                    continue
+                if root_expr is None and cn.expr_text:
+                    root_expr = cn.expr_text
+                if cn.op == Op.SIGNAL:
+                    if cn.label and cn.label not in leaves_c:
+                        leaves_c.append(cn.label)
+                elif cn.op == Op.CONST:
+                    val = cn.const or cn.label
+                    if val and val not in leaves_c:
+                        leaves_c.append(val)
+                else:
+                    ops_c.append(cn.op.value)
+                    for p in cn.pins:
+                        if p.src and p.src not in visited_c:
+                            stk.append(p.src)
+            w = f"[{s.width}]" if s.width else ""
+            ops_txt = ", ".join(dict.fromkeys(ops_c)) if ops_c else "wire"
+            in_txt = ", ".join(leaves_c[:8]) + ("..." if len(leaves_c) > 8 else "")
+            expr_txt = f"  expr={root_expr}" if root_expr else ""
+            typer.echo(f"    {s.label}{w} <- {ops_txt}  inputs=[{in_txt}]{expr_txt}{_loc(s.id)}")
+    elif comb:
+        typer.echo("  combinational ops:")
+        for n in comb[:20]:
+            ins = [by_id[p.src].label or by_id[p.src].op.value for p in n.pins if p.src and p.src in by_id]
+            typer.echo(f"    {n.op.value}({', '.join(ins)})" + (f"  expr={n.expr_text}" if n.expr_text else "") + _loc(n.id))
+    for note in g.notes:
+        typer.echo(f"  note: {note}")
 
 
 def _hops(label: str, hops, none_msg: str) -> None:

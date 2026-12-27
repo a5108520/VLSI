@@ -6,10 +6,9 @@ Everything shown comes from the compiled model, not from text matching.
 ## Hierarchy
 
 1. Click **Hierarchy** in the activity bar.
-2. Expand the elaborated instance tree, or type in its search box (plain text, glob `*` / `**`, or `re:`): it shows the
-   matches and the path to them (not their whole subtree), at most 2000 matches (type more to narrow it).
+2. Expand the elaborated instance tree, or type in its search box (plain text, glob `*` / `**`, or `re:`): searches run on the server (`GET /api/hierarchy/search`) so large SoCs stay fast, showing matching instances and their ancestor paths (up to 2000 matches; type more to narrow it).
 3. Red / amber badges show instances with findings.
-4. Click an instance to select it (Properties shows it); the schematic follows.
+4. Click an instance to select it (Properties shows it); the schematic follows. Right-click an instance to open its **Connectivity** table, RTL, or Port map.
 
 ## Schematic
 
@@ -50,6 +49,27 @@ Select something, then read the **Properties** tab:
 
 Properties > **Port map**, Go > *Port map of the selected instance*, or right-click an instance > *Port map*. A tab with every port: direction, width, what it is connected to, driver / load counts and a status (unconnected / unloaded / partially driven). Filter (glob, `re:`), sort, **Export CSV**, trace any row, click a row to inspect it.
 
+## Instance connectivity table
+
+Right-click any instance (in the Schematic or Hierarchy) > **Connectivity…**, or open it from Properties / the Command Palette (`GET /api/instance/connectivity`).
+
+- Lists every peer instance, top port, constant, or logic driver/load connected to the instance's ports, with clickable **peer filter chips** (showing incoming `↓` / outgoing `↑` counts).
+- Sortable table showing **Target Port**, **Target Bits** (bit-slice range), **Dir**, **Width**, **Net**, **From (Instance : Port)**, **To (Instance : Port)**, peer bit-slice range, mapping, and hops.
+- **Filters**: text/glob/`re:` search box, direction (`all` / `incoming` / `outgoing` / `inout`), peer kind (`instance` / `top port` / `constant` / `logic` / `unconnected`), **show unconnected**, **hide Clk/Rst**, **hide DFT**, and **Resolved** (through transparent pass-through hierarchy) vs **Direct** (immediate sibling/parent) mode.
+- **Actions**: jump to any peer instance (or open the peer's own connectivity table), trace any row, **Open RTL**, and **Export CSV**.
+- CLI: `socbuilder connectivity <instance>` (with `--direction`, `--mode resolved|direct`, `--limit`, `--json`, `--csv`).
+
+## Logic Detail View
+
+Inspect the internal combinational and sequential RTL logic of an instance (`GET /api/logic`), built on demand from the compiled expression trees and process trees (cached per snapshot):
+
+- **Levels**: switch between **Abstract** (schematic), **Functional** (collapsible logic groups), and **Detailed** (individual operators—gates, muxes, comparators, arithmetic, and `DFF` registers with clock edge, async reset, and enable).
+- **SystemVerilog & mixed VHDL**: SystemVerilog combinational (`always_comb`, continuous `assign`) and sequential (`always_ff`) logic is decomposed into operator and `DFF` nodes (including SV modules elaborated under a VHDL top). Constructs without a decomposed tree (blocking assignments in clocked blocks, latches, `casez`/`casex`/`inside`, loops, and VHDL procedural blocks) render as explicit opaque `PROCESS` nodes with their reason—never guessed.
+- **In-view search (`Ctrl+F`)**: opens a find bar inside the logic view to search and jump between matching signals and operator nodes.
+- **Trace overlays**: right-click any node to trace its logic cone forward or backward (optionally showing only the traced nodes); click a node to inspect it or open its RTL.
+- **Bounds**: warns above 500 nodes and caps automatic expansion at 1000 nodes (with explicit `EXPAND` boundary nodes and a Cancel button during fetch/layout).
+- CLI: `socbuilder logic <target>` (`--max-ops`, `--only`, `--skip`, `--json`).
+
 ## Design overview
 
 Activity bar (chip icon) or View > **Design overview**: instance, module, port / net, connection and finding counts; a sortable module table (kind, language, instance count, ports, issues, source; **CSV**) that jumps to an instance or its RTL; findings by check, which filter Problems.
@@ -70,13 +90,14 @@ Activity bar (magnifier) or Design > **Pattern Search & Bulk Selection…**.
 | Filter | Values |
 |---|---|
 | `kind:` | `port` (default), `net`, `variable`, `signal` (= ports + nets + variables), `instance` |
-| `name:` | text, glob, `re:` |
-| `scope:` | path (prefix), glob (`*` one level, `**` any), `re:` |
-| `dir:` | `input`, `output`, `inout` |
-| `state:` | `open`, `connected`, `driven`, `undriven` |
-| `width:` | exact bit width |
-| `def:` | the module the object belongs to |
-| `driver:` | `ff`, `comb`, `latch`, `always`, `assign`, `none` |
+| `name:` | text, glob, `re:`, or comma-separated OR list (`clk,rst_n`) |
+| `scope:` | path (prefix), glob (`*` one level, `**` any), `re:`, or comma-separated OR list |
+| `dir:` | `input`, `output`, `inout`, or comma-separated OR list (`dir:input,inout`) |
+| `state:` | `open`, `connected`, `driven`, `undriven`, or comma-separated OR list (`state:open,undriven`) |
+| `width:` | exact width (`8`), comparison (`>1`, `>=32`, `<8`, `<=16`), or inclusive range (`8..32`) |
+| `def:` | the module the object belongs to (glob, `re:`, or comma-separated OR list) |
+| `driver:` | `ff`, `comb`, `latch`, `always`, `assign`, `none`, or comma-separated OR list (`driver:ff,latch`) |
+| negation (`-` or `!`) | exclude matches: `-name:clk*`, `-scope:...`, `-def:...`, `-dir:output`, `-state:open`, `-driver:ff`, `-unconnected`, `-word` |
 | free words / `unconnected` | must match the name / same as `state:open` |
 
 ## Patterns (one syntax everywhere)

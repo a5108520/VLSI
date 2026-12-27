@@ -72,7 +72,7 @@ before (SystemVerilog and VHDL):
 
 1. **Scope**: empty for the whole design, or an instance path (for example `soc_top.u_cluster`).
 2. **Compare with**: the baseline (first build), or a kept checkpoint.
-3. **Check equivalence**. Each changed module is compared on its own, with its sub-instances as black boxes; unchanged modules
+3. **Check equivalence** (runs asynchronously with live progress and a **Cancel** button). Each changed module is compared on its own, with its sub-instances as black boxes; unchanged modules
    are not compared. Per module:
    - **EQUIVALENT**: proven equal for all inputs;
    - **NOT PROVEN**: the listed signals could not be proven equal (a real difference, or a change the check cannot see through,
@@ -80,7 +80,7 @@ before (SystemVerilog and VHDL):
    - **INTERFACE CHANGED**: the ports changed (what a connect or add port does);
    - **NOT CHECKED**: with the reason.
 
-Build & Check first (the check compares what is built). The result folder `reports/equiv/equiv_<scope>_<date_time>/` has the
+Build & Check first (the check compares what is built). `yowasp-yosys` is bundled in both the Windows installer and the Linux installer's `runtime.tar`, so equivalence checks work offline out-of-the-box with no separate Yosys install needed. The result folder `reports/equiv/equiv_<scope>_<date_time>/` has the
 Yosys scripts and logs. *Change report* can include it (*also check the equivalence*). CLI: `socbuilder equiv`.
 
 ### Snapshots and cleanup
@@ -102,13 +102,13 @@ Activity bar > **Compare snapshots**, or View > **Compare snapshots…**.
 
 1. Pick **From** and **To** (⇄ swaps them). By default the two newest.
 2. Press **Compare**.
-3. Chips summarise the differences; click one to open its section:
+3. Chips summarise the differences; click one to open its section (with filter, CSV export, and clickable rows that jump to instances/RTL):
 
 - Instances added / removed
 - Modules added / removed
 - Ports added / removed / changed
 - Connections changed (port: old → new binding)
-- Parameters changed (parameter: old → new)
+- Parameters changed (definition and per-instance parameter changes: old → new)
 - Signals added / removed
 - Files changed
 - Findings added / resolved

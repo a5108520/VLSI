@@ -17,7 +17,7 @@ Then:
 
 - `ssh` must be on PATH (built into Windows 10 / 11).
 - New host keys are accepted on first use. Older servers that only offer `ssh-rsa` (OpenSSH 5 / 6, for example RHEL 6 / 7) are accepted too.
-- **The server**: any x86_64 Linux (RHEL / Alma / Rocky 7, 8, 9, ...; Linux kernel 3.2 or newer) with about 400 MB free in the chosen folder and any login shell (sh, bash, csh, tcsh, zsh). No Python, GHDL, glibc version or package is needed there.
+- **The server**: any x86_64 Linux (RHEL / Alma / Rocky 7, 8, 9, ...; Linux kernel 3.2 or newer) with about 400 MB free in the chosen install folder (the pre-flight check measures free space on the target install directory `$B`—walking up to its nearest existing parent—rather than unconditionally checking `$HOME`, so a small home directory will not block installing on a project disk) and any login shell (sh, bash, csh, tcsh, zsh). No Python, GHDL, Yosys, glibc version or package is needed there.
 - **Not supported**: RHEL / CentOS 6 (kernel 2.6.32). The app says so after its first check.
 
 If something is missing, the dialog says so and how to fix it.
@@ -33,8 +33,23 @@ The dialog shows each step: checking the server, copying (with a percentage), in
 
 ### Advanced
 
-- **Folder on the server**: where the copy of SoC Builder goes, instead of `~/.socbuilder-server` (for example a project disk when your home is small).
-- **Installed SoC Builder**: use an existing install on the server instead of copying one: its command or full path.
+- **Folder on the server**: where the copy of SoC Builder goes, instead of `~/.socbuilder-server` (for example a project disk when your home is small; disk space is checked on this folder rather than `$HOME`).
+- **Installed SoC Builder**: use an existing install on the server instead of copying one—either its command / full path, or an **LSF / farm / grid wrapper command** such as:
+
+  ```
+  bs -os RHEL8 -M 64000 -R "rusage[mem=64000]" /path/to/socbuilder
+  ```
+
+  (Shell metacharacters such as `; & | ` $ > < ( )` are refused for safety.)
+
+### Environment variables (large SoCs & shared disks)
+
+Set these on the Linux host (or in your wrapper script / shell profile) when working with very large designs or NFS/SMB shares:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOCBUILDER_COMPILE_TIMEOUT` | `900` (seconds) | Compile worker timeout in seconds (positive integer). Raise this for very large SoCs whose elaboration takes longer than 15 minutes. |
+| `SOCBUILDER_DB` | `<project>/db/design.db` (app) / `./.socrtl/design.db` (CLI) | Override the design database path—for example `/tmp/$USER/design.db` on a local disk to avoid SQLite locking on NFS/SMB shares. Honored by both CLI commands and `socbuilder app`. |
 
 ## What is copied to the server
 
@@ -42,7 +57,7 @@ On the first connection the app copies SoC Builder into your home there, over th
 
 | Folder | What | When |
 |---|---|---|
-| `~/.socbuilder-server/rt-<id>/` | The runtime: its own Python 3.12, SoC Builder's dependencies, GHDL for VHDL and its own C runtime (the server's glibc does not matter and is never changed). About 60 MB to copy, 350 MB unpacked | once; again only when the dependencies change |
+| `~/.socbuilder-server/rt-<id>/` | The runtime: its own Python 3.12, SoC Builder's dependencies, GHDL for VHDL, `yowasp-yosys` for offline equivalence checks, and its own C runtime (the server's glibc does not matter and is never changed). About 60 MB to copy, 350 MB unpacked | once; again only when the dependencies change |
 | `~/.socbuilder-server/code-<id>/` | This app's own version of SoC Builder and its GUI (about 3 MB) | again after an update of the local app, so the server runs exactly the local version |
 
 Older copies are removed (the last 3 versions / 2 runtimes are kept). To remove SoC Builder from a server, delete that folder. Nothing outside it is touched.
@@ -51,7 +66,7 @@ The runtime comes from the release; without it the app builds it once on this co
 
 ## While connected
 
-- The menu bar shows a **remote: server** badge. You work on the server's project and its files (the design is compiled and edited there). Files and folders you browse (for example *Open recipe file…*) are on the server.
+- The menu bar shows a **remote: server** badge. You work on the server's project and its files (the design is compiled and edited there). Files and folders you browse in the app (*Open recipe file…*, IP Catalog *＋ Catalog…* / New IP *Browse…*, Problems Waivers *Browse file…* / *Attach file…*) are on the server.
 - The server side listens on the server's 127.0.0.1 only, and stops when you disconnect, close the app, or the network drops.
 
 ## Back to local, other connections

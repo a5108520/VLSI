@@ -27,7 +27,7 @@ The desktop app (the **SoC Builder** icon, or `socbuilder app`) has project entr
    them: **Rebuild now** (only what changed is recompiled; compiler runs with unchanged inputs are reused) or **Open as is**.
 5. **Missing RTL**: if files of the project are not on disk, or modules are used but defined nowhere, the dialog lists them and asks
    **Black-box and continue?** Yes adds them to `project.yaml` (a marked `blackbox:` block at its end) and compiles again: missing files
-   are skipped, those modules become black boxes (ports only). See [project.yaml: black boxes](help:project-yaml).
+   are skipped, those modules become black boxes (ports only). You can also manage black boxes from the CLI with `socbuilder blackbox`. See [project.yaml: black boxes](help:project-yaml).
 
 Everything you do to a project is also written to `logs/socbuilder.log` next to its `project.yaml`: opened, compiled (with the log file),
 black boxes added, changes applied / reverted, Build & Check, files saved, recipes run, exports.
@@ -99,13 +99,14 @@ Edits are semantic operations (connect, add port, ...). Each one becomes a plan 
 
 ## Linux app (like Verdi)
 
-- **Install** once, into a folder you choose (RHEL / Alma / Rocky 8 or newer; no root, no internet, nothing from IT - everything is inside):
-  `tar xf SoCBuilder-<version>-linux-x86_64.tar -C /tmp` then `sh /tmp/SoCBuilder-<version>-linux-x86_64/install.sh /folder/you/choose`.
+- **Install** once, into a folder you choose (RHEL / Alma / Rocky 8 or newer; no root, no internet, nothing from IT - everything is inside, including GHDL for VHDL and `yowasp-yosys` in `runtime.tar` for offline equivalence checks):
+  `tar -xvf SoCBuilder-<version>-linux-x86_64.tar -C /tmp` then `sh /tmp/SoCBuilder-<version>-linux-x86_64/install.sh /folder/you/choose`.
   It ends with a check (`socbuilder doctor --gui`) that must say ok.
 - **PATH**: bash `export PATH=/folder/you/choose/bin:$PATH`, csh / tcsh `setenv PATH /folder/you/choose/bin:$PATH`.
 - **Start** from your ETX / VNC terminal: `socbuilder -gui` or `socbuilder -gui -project /proj/soc/project.yaml`. On the farm, like Verdi:
   `bs -os RHEL8 -M 64000 socbuilder -gui -project /proj/soc/project.yaml` (the window needs RHEL 8: `-os RHEL8`, not `"RHEL7 RHEL8"`).
   Without a window (LSF jobs, RHEL 7 too): `socbuilder -batch compile /proj/soc/project.yaml`.
+- **Large SoCs / shared disks**: set `SOCBUILDER_COMPILE_TIMEOUT` (seconds, default `900`) when compiling very large designs, and set `SOCBUILDER_DB` (for example `/tmp/$USER/design.db`) to keep the SQLite database on a local disk when the project lives on NFS/SMB.
 - It opens its own window (not a browser); closing it stops SoC Builder. If the window does not open, `socbuilder doctor --gui` says why.
 - **Update**: install the newer tar into the same folder. **Uninstall**: delete the folder.
 - The PC and Linux use the same project: its database and outputs are next to `project.yaml` (`db/`).

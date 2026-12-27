@@ -42,12 +42,12 @@ Each action opens the **Edit** tab with its operations; then *Preview & validate
 - **Ctrl+click** pins or instances to multi-select. The selection bar's *Actions* (or right-click a selected pin): disconnect all, tie all, connect all to a signal or to a new wire, fan out from one of them.
 - **Fan out by dragging**: with several pins selected, drag from a driver onto any selected pin: one bulk connect drives the whole selection.
 - **Right-click a wire**: *Disconnect*, *Select its pins*, trace.
-- **Right-click an instance**: properties, drill in, RTL, port map, *Add port to <module>…*, *Disconnect all inputs…*, *Convert to named connections*, *Parameters…*, *Restructure ▸* (*Ungroup*, *Move out to <parent>*, *Wrap in a new module…*), *Move into ▸*, *Replace IP…*, *Remove instance…*, *IO Studio (.io)…*. With several instances: *Group N instances into a new module…*, *Move N instances into ▸*, *Move N instances out to <parent>*, *Set a parameter on N instances…*, *Remove N instances*.
-- **Regroup by drag & drop**: drag an instance (or the selection) onto a sibling to move it inside; onto the parent's breadcrumb to move it out one level.
+- **Right-click an instance**: properties, drill in, RTL, port map, **Connectivity…**, *Add port to <module>…*, *Disconnect all inputs…*, *Convert to named connections*, *Parameters…*, *Restructure ▸* (*Ungroup*, *Move out to <parent>*, *Wrap in a new module…*), *Move into ▸*, *Replace IP…*, *Remove instance…*, *IO Studio (.io)…*. With several instances: *Group N instances into a new module…*, *Move N instances into ▸*, *Move N instances out to <parent>*, *Set a parameter on N instances…*, *Remove N instances*.
+- **Regroup by `Alt+drag`**: hold **Alt** while dragging an instance (or the selection) onto a sibling to move it inside, or onto the parent's breadcrumb to move it out one level. Normal dragging without `Alt` repositions nodes cleanly without triggering hierarchy moves.
 - **Right-click the canvas**: *Add wire / Add port to <module>…*, *Add IP…*, *Ungroup this level*, view switch, *Up one level*.
 - **Keys**: Del disconnects the selected pin(s) / wire (on an instance: the remove dialog), Esc clears, Ctrl+G groups, Ctrl+Shift+G ungroups, Ctrl+Z reverts the last applied change.
 
-Restructuring limits (refused with a message): flattening a module that has logic of its own, moving more than one level per step, moving generate copies.
+**SV syntax supported by restructuring** (`extract_hierarchy`, `flatten_instance`, `move_instance`, `move_instance_out`): named and implicit `.sig` connections, concatenations (including constants like `{1'b0, sig}`, `{4{1'b0}}`), replications, slice bus connections (constant slice folding, split-slice bus ports, and intermediate proxy wires + `assign` when needed), operator expressions (`~en`, `a & b`, `sel ? a : b`), multi-dimensional and indexed part-selects (`arr[0][3:0]`, `bus[i +: 8]`), and resolved `localparam`s. Restructuring limits (refused with a message): flattening a module that has logic of its own (processes / assigns), unresolved `localparam`s, moving more than one level per step, moving generate copies, and hierarchical references into moved instances.
 
 ## Change set
 
@@ -75,7 +75,7 @@ Design > **Add IP…**, Tools > **IP Catalog**, the activity bar package icon, o
 You can also **drag an IP from the catalog onto the schematic**: it is chosen and placed in the module you are viewing,
 and the panel shows its parameters and connections to fill.
 
-1. Search the catalog (name, module, protocol, vendor). Broken manifests are listed, not hidden.
+1. Search the catalog (name, module, protocol, vendor). Broken manifests are listed, not hidden. Click **＋ Catalog…** in the IP Catalog panel to browse disk with the in-app folder picker (works locally and over remote SSH) and register another catalog directory in `project.yaml` via a reviewed change set.
 2. Pick an IP and version: the manifest shows parameters with ranges, ports with roles, interfaces, required / optional / tie connections.
 3. Fill *add to* (parent module), *instance name*, parameters and any connections you already know. Nothing has to be
    filled: inputs left empty are placed **open** (dashed, *open: connect later*; listed under the table and in the plan) and
@@ -89,8 +89,8 @@ The IP opens in a large dialog (Esc closes it); the catalog list stays in the le
 
 IP catalog → **＋ New IP…**:
 
-1. **Source**: *A module of this design* (its file and the files of the modules below it are filled in: add packages / include files it needs), *RTL files* (paths relative to the project folder), or an *Empty template* (a compilable `rtl/<module>.sv` with clk / rst_n / done).
-2. **Identity and catalog**: IP name, version, vendor, description, and the catalog folder (default: the project's first catalog, else `catalog/`).
+1. **Source**: *A module of this design* (its file and the files of the modules below it are filled in: add packages / include files it needs), *RTL files* (type paths or click **Browse…** to pick `.sv`/`.v`/`.vh`/`.vhd`/`.vhdl` files via the in-app disk browser), or an *Empty template* (a compilable `rtl/<module>.sv` with clk / rst_n / done).
+2. **Identity and catalog**: IP name, version, vendor, description, and the catalog folder (default: the project's first catalog, else `catalog/`; click **Browse…** to pick any folder on disk—works locally and over remote SSH).
 3. **Infer & preview**: the `ip.yaml` inferred from the RTL (ports with roles, parameters, interfaces, required connections), verified against the RTL. Edit it if needed: it is verified again before it is written; an IP that does not verify is refused and nothing is written.
 4. **Create IP**: written as `<catalog>/<name>/<version>/`. If the catalog is not in `project.yaml` yet, *Register … as an IP catalog* (a reviewed plan), then *Add it to the design…*.
 
@@ -110,7 +110,7 @@ All preview-first (sandbox validation, patch, *I reviewed this patch*, Apply). A
 | **Interface Compatibility…** | The per-check table of an interface link (read-only) |
 | **Restructure / Extract Hierarchy…** | Group sibling instances into a NEW module: module and instance name, proposed hierarchy, interface summary (*Preview RTL…*) |
 
-Extract Hierarchy refuses, with the reason: generate / array instances, different parents, a parent used twice, bindings that are not plain names / selects / constants, hierarchical references into the moved instances.
+Extract Hierarchy refuses, with the reason: generate / array instances, different parents, a parent used twice, hierarchical references into the moved instances, or unsupported interface ports. Concatenations (including constants), slice bus connections, operator expressions, multi-dim / indexed part-selects, and implicit `.sig` connections are supported.
 
 ## Edit RTL as text
 
