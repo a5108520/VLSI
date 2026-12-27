@@ -34,6 +34,12 @@ def test_new_check_export_with_schematic(soc, tmp_path):  # noqa: F811
     assert c.get("/api/spec").json()["specs"] == ["top"]
     assert c.post("/api/spec/check", json={"ip": "top"}).json()["problems"]
     assert c.post("/api/spec/refresh", json={"ip": "top"}).json()["changes"] == []
+    one = next(s for s in c.get("/api/spec/sections?ip=top").json()["sections"] if s["id"] == "function")
+    body = {"ip": "top", "id": "function", "text": "Edited in the panel.\n", "version": one["version"]}
+    assert c.post("/api/spec/section", json=body).status_code == 200
+    assert c.post("/api/spec/section", json=body).status_code == 422          # stale version: not overwritten
+    assert c.post("/api/spec/section", json={**body, "id": "nope"}).status_code == 422
+    assert c.get("/api/spec/sections?ip=../x").status_code == 422
     sch = {"nodes": [{"id": "a", "label": "u_arbiter", "x": 0, "y": 0}], "edges": []}
     written = c.post("/api/spec/export", json={"ip": "top", "schematic": sch}).json()["written"]
     with open(written, encoding="utf-8") as fh:

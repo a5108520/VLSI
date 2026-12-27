@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,15 +12,29 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from socrtl.services.spec_export import export_spec
-from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
+from socrtl.services.spec_service import SpecError, check_spec, load_template, new_spec, refresh_spec
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
+SpecName = re.compile(NAME)
 
 
 class SpecIn(BaseModel):
     ip: str = Field(pattern=NAME)
     instance: str | None = None                  # spec new: the instance to describe (None = the top)
     schematic: dict[str, Any] | None = None      # spec export: the laid-out schematic the GUI is showing
+
+
+class SectionIn(BaseModel):
+    ip: str = Field(pattern=NAME)
+    id: str = Field(pattern=NAME)
+    text: str
+    version: str                                 # of the text that was opened: a changed file is not overwritten
+
+
+def _read(path: Path) -> tuple[str, str]:
+    """(text, version) of a section file; a missing file is empty."""
+    text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+    return text, hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
@@ -40,6 +56,38 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
         folder = Path(model_of().project.root_dir) / "spec"
         names = sorted(p.parent.name for p in folder.glob("*/spec.yaml")) if folder.is_dir() else []
         return {"folder": folder.as_posix(), "specs": names}
+
+    def section_path(root: Path, ip: str, sid: str) -> Path:
+        if not (root / "spec" / ip / "spec.yaml").is_file():
+            raise SpecError(f"no spec '{ip}'")
+        if sid not in {s["id"] for s in load_template(root)[1]}:
+            raise SpecError(f"no section '{sid}' in the template")
+        return root / "spec" / ip / "sections" / f"{sid}.md"
+
+    @app.get("/api/spec/sections", tags=["spec"])
+    def spec_sections(ip: str) -> dict[str, Any]:
+        """The sections of the template with the text and version of each file of spec/<ip>/."""
+        def read(_m: Any, root: Path) -> dict[str, Any]:
+            out = []
+            for s in load_template(root)[1]:
+                text, version = _read(section_path(root, SpecIn(ip=ip).ip, s["id"]))
+                out.append({"id": s["id"], "title": s.get("title") or s["id"], "type": s["type"], "text": text,
+                            "version": version})
+            return {"sections": out}
+        if not SpecName.fullmatch(ip):
+            raise HTTPException(422, "not a spec name")
+        return run(read)
+
+    @app.post("/api/spec/section", tags=["spec"])
+    def spec_save(b: SectionIn) -> dict[str, Any]:
+        def save(_m: Any, root: Path) -> dict[str, Any]:
+            path = section_path(root, b.ip, b.id)
+            if _read(path)[1] != b.version:
+                raise SpecError(f"{path.name} changed on disk since you opened it: copy your text, then reopen the section")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(b.text, encoding="utf-8")
+            return {"version": _read(path)[1]}
+        return run(save)
 
     @app.post("/api/spec/new", tags=["spec"])
     def spec_new(b: SpecIn) -> dict[str, Any]:

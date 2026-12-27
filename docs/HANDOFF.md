@@ -42,6 +42,8 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - GUI (Spec panel, **File > Specification...**): `gui/src/components/SpecPanel.tsx`, `socrtl/apps/api/spec_routes.py`; bundle rebuilt. `tsc --noEmit` passed; spec, API, README and dossier tests 143 passed. The panel has not been tried in a browser; vitest / Playwright and the full suite were not run.
 - Possible next: panel text editing, human-style diagram. Done: spec and dossier restyled like a semiconductor reference manual (`_DOC_CSS`, `_MANUAL_CSS`); `test_spec.py`, `test_spec_api.py`, `test_dossier.py` 12 passed.
 
+- Done: section text editing in the Spec panel (`GET /api/spec/sections`, `POST /api/spec/section`; refuses a file changed on disk). `tsc` and build passed; `test_spec_api.py`, `test_spec.py`, `test_readme.py` 136 passed. Not tried in a browser.
+- Next: designer trial on one real block, then decide: diagram style or panel improvements.
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
 - The repo is on a UNC share (`\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\02_Design\HDL_BOX`). Run git commands from that folder.

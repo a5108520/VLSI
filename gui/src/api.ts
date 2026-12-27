@@ -267,6 +267,8 @@ export const api = {
   specNew: (ip: string, instance: string | null) => post<{ folder: string }>("spec/new", { ip, instance }),
   specCheck: (ip: string) => post<{ problems: string[] }>("spec/check", { ip }),
   specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
+  specSections: (ip: string) => get<{ sections: { id: string; title: string; type: string; text: string; version: string }[] }>("spec/sections", { ip }),
+  specSave: (ip: string, id: string, text: string, version: string) => post<{ version: string }>("spec/section", { ip, id, text, version }),
   specExport: (ip: string, schematic: unknown) => post<{ written: string }>("spec/export", { ip, schematic }),
   dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number; run: string | null; run_path: string | null }>("export/dossier", body),
     /** Start an output run: <project>/out/out_<what>_<date_time>/ (export/, filelist/, dossier/ inside). */
