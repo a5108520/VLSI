@@ -72,6 +72,35 @@ def markdown(text: str) -> str:
     return "".join(out)
 
 
+# reference-manual look, applied over the dossier's base style
+_DOC_CSS = """
+body{background:#fff;color:#1a1a1a;font:14px/1.6 "Segoe UI",Arial,sans-serif}
+.wrap{max-width:980px;padding:32px 40px 60px}
+.cover{border-top:8px solid #0b2a4a;padding:28px 0 18px;margin-bottom:28px}
+.cover h1{font-size:30px;font-weight:600;color:#0b2a4a;margin:0 0 4px}.cover .kind{font-size:16px;color:#555;margin-bottom:22px}
+.cover table{border-collapse:collapse;font-size:13px}.cover td{padding:3px 22px 3px 0;border-bottom:1px solid #ddd}
+.toc{margin-bottom:36px}.toc h2{border:0}.toc ol{columns:2;padding-left:22px}.toc a{color:#0b2a4a;text-decoration:none}
+section.ch1{margin-bottom:34px;counter-reset:h2}
+h2{font-size:21px;color:#0b2a4a;border-bottom:2px solid #0b2a4a;padding-bottom:4px;margin:0 0 14px}
+h2 .no{display:inline-block;min-width:38px}
+section.ch1 h3{counter-increment:h2;counter-reset:h3;font-size:16px;color:#0b2a4a;margin:22px 0 8px}
+section.ch1 h3::before{content:attr(data-ch) counter(h2) "  "}
+section.ch1 h4{font-size:14px;margin:16px 0 4px}
+.tw{border:0;border-radius:0;max-height:none}
+table.grid{border-collapse:collapse;border-top:2px solid #0b2a4a;border-bottom:2px solid #0b2a4a}
+table.grid th{position:static;background:#e9eef4;color:#0b2a4a;text-transform:none;letter-spacing:0;font-size:12.5px}
+table.grid th,table.grid td{border:1px solid #c9d1dc}
+table.grid tbody tr:nth-child(even) td{background:#fff}
+.sch{border-radius:0;max-height:none}
+@media print{.wrap{max-width:none;padding:0}section.ch1{break-before:page}h2,h3,h4{break-after:avoid}tr{break-inside:avoid}}
+"""
+
+
+def _chapter(sid: str, no: int, title: str, body: str) -> str:
+    body = body.replace("<h3>", f'<h3 data-ch="{no}.">')
+    return f'<section class="ch1" id="{D._esc(sid)}"><h2><span class="no">{no}</span>{D._esc(title)}</h2>{body}</section>'
+
+
 def _table(head: list[str], rows: list[list[Any]]) -> str:
     if not rows:
         return '<div class="empty">None.</div>'
@@ -118,21 +147,25 @@ def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, An
         if written.is_file():
             text = re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig"))   # the title is the section's
             html += markdown(text)
-        body.append(D._sec(f"sec-{sid}", no, str(s.get("title") or sid), html or '<div class="empty">Not written.</div>'))
+        body.append(_chapter(f"sec-{sid}", no, str(s.get("title") or sid), html or '<div class="empty">Not written.</div>'))
     history = data.get("history") or []
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
-        body.append(D._sec("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
+        body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
     used = {s["id"] for s in sections}
     unused = sorted(p.name for p in (folder / "sections").glob("*.md") if p.stem not in used)
     note = f'<div class="note warn">Not in the template, so not shown: {D._esc(", ".join(unused))}</div>' if unused else ""
     title = f"{ip} · implementation specification"
-    head = (f'<header class="hub"><h1>{D._esc(ip)} <span>· Implementation specification</span></h1><div class="meta">'
-            f'<span class="pill">Module <b class="nm">{D._esc(data.get("module"))}</b></span>'
-            f'<span class="pill">Status {D._esc(data.get("status"))}</span>'
-            f'<span class="pill">Snapshot <span class="nm">{D._esc(model.snapshot_id)}</span></span></div></header>')
+    info = (("Module", data.get("module")), ("Instance", data.get("instance")), ("Status", data.get("status")),
+            ("Revision", history[-1].get("rev") if history else "-"), ("Design snapshot", model.snapshot_id))
+    titles = [str(s.get("title") or s["id"]) for s in sections] + (["Revision history"] if history else [])
+    ids = [f"sec-{s['id']}" for s in sections] + (["sec-history"] if history else [])
+    toc = "".join(f'<li><a href="#{D._esc(i)}">{D._esc(t)}</a></li>' for i, t in zip(ids, titles))
+    head = (f'<header class="cover"><h1>{D._esc(ip)}</h1><div class="kind">Implementation Specification</div><table>'
+            + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
+            + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}</style><script>{D._PRO_JS}</script></head>'
+            f'<style>{D._PRO_CSS}{_DOC_CSS}</style></head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
 
 

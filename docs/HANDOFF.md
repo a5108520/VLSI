@@ -40,7 +40,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - **Next step:** block diagram in `spec export`.
 
 - GUI (Spec panel, **File > Specification...**): `gui/src/components/SpecPanel.tsx`, `socrtl/apps/api/spec_routes.py`; bundle rebuilt. `tsc --noEmit` passed; spec, API, README and dossier tests 143 passed. The panel has not been tried in a browser; vitest / Playwright and the full suite were not run.
-- Possible next: panel text editing, human-style diagram. Next (confirmed by the user): restyle spec / dossier like Arm / IMG reference manuals.
+- Possible next: panel text editing, human-style diagram. Done: spec and dossier restyled like a semiconductor reference manual (`_DOC_CSS`, `_MANUAL_CSS`); `test_spec.py`, `test_spec_api.py`, `test_dossier.py` 12 passed.
 
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
