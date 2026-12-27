@@ -10,13 +10,25 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
   - `aa12840` — Wave 5: fast scoped validation (84x speedup), `COMB001`, `checks:` config, IO bulk-fill, Search/PathFinder/UI polish.
   - `5c7ef59` — Wave 6: huge-design performance overhaul (86x connectivity, 14x graph, fast schematic/logic layout, GZip, paginated tables).
   - `9217342` — Release `2026.12.30`: 84x scoped validation, 86x connectivity, fast big-schematic layout, VHDL `process_trees`, Waves 4–6 (`socrtl/__init__.py`, `pyproject.toml`, `CHANGELOG.md`).
-- Only `.rica/` and `spec_studio_mockup.html` are untracked (never commit `.rica/` or `dist/`).
+- Untracked: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html` (never commit `.rica/` or `dist/`).
 - Release `2026.12.30` built from `9217342` and verified in `dist/`:
   - `SoCBuilder-Setup-2026.12.30.exe`, **143.2 MB** (`143,239,828` bytes), sha256 `c4110514701253a4e928c8557909c7ddd2846a37b84e2b82d2710fe1ea4d2b7a` (`.sha256` verified; staged with `libghdl 6.1.0`, clean `build/`).
   - `SoCBuilder-2026.12.30-linux-x86_64.tar`, **372.6 MB / 355 MiB** (`372,592,640` bytes), sha256 `7e85be74c98e88a97cb078713a9ae97cb952d498c0092df9843c08a4b725bdf7` (`.sha256` verified; runtime `35193a55389a`, code `56208f63cb4b`, Qt 6.9.3, 93 libraries from 73 packages, 6 fonts).
     - Verified inside tar: `runtime.tar` has `yowasp-yosys` in `requirements.txt` and `wheels/yowasp_yosys-0.72.0.0.post1310-py3-none-any.whl`, `wheels/wasmtime-47.0.1-py3-none-manylinux1_x86_64.whl`; `code.tar.gz` has only the 10 fresh GUI assets (`index-Bbx4e2Cp.js` / `index-DaRIvohd.css`, `SourceView-BcFpQKX9.js`, `elk.bundled-DkX8Jqo9.js`) + `index.html` (11 files total, zero stale bundles).
   - Neither `2026.12.30` installer package has been installed/smoke-tested on a target machine yet.
 - A schema 10 database does not open in older versions. Tell testers.
+
+## Next feature: Spec Studio (agreed in discussion, not implemented)
+- Goal: help engineers write specs for existing and new designs; diagrams should look hand-made (SoC / IP block diagram style).
+- Start at IP level. Editable source in `spec/<ip>/` (one file per section). Exports go to `out/out_<what>_<date_time>/spec/`.
+- Sections come from a versioned template (`text`, `generated`, `table`) with stable IDs; removed sections keep their content.
+- Export through the dossier renderer: **Spec** (to read) or **Dossier** (spec plus change details, findings, hierarchy, filelist). `render_dossier` currently hard-codes its sections and takes a compiled model.
+- ECRs: revision history in the spec; affected blocks marked `needs review`; a proposed ECR stays in its own document as `planned` until the RTL matches. Engineers need a way to assign an ECR to edits made outside SoC Builder.
+- GUI: show the full default output folder and its source; allow a per-export override; never overwrite silently.
+- Design for no-RTL use from step 1: blocks and ports are `planned` or `real`; `generated` sections can be filled by hand; create and export without a compiled design.
+- Order: (1) spec for existing designs, (2) draft without RTL, (3) module shells and spec-vs-RTL comparison, (4) planned blocks in a diagram editor. Later: human-style auto diagrams, SoC page, logic / gate views, AI-drafted text (needs an approved model).
+- Concept pictures, drawn by hand: `spec_studio_mockup.html` (four levels), `spec_studio_example.html` (IP-level spec).
+- **Next step:** write the step 1 design document (folder layout, template format, commands, GUI changes, tests) for review with designers. No code yet.
 
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
@@ -148,7 +160,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## Outstanding
 
 ### A. Release and verification (do first)
-1. Install and launch the Windows Setup and Linux tar on target machines (smoke test, and rebuild installers when cutting the post-Wave-4 release). See `docs/TEST_CHECKLIST.md`.
+1. Install and launch the `2026.12.30` Windows Setup (`dist/SoCBuilder-Setup-2026.12.30.exe`) and Linux tar (`dist/SoCBuilder-2026.12.30-linux-x86_64.tar`) on target machines (smoke test). `tools/release.py` now auto-prunes old `dist/` builds after a new build succeeds (`6328fca`). See `docs/TEST_CHECKLIST.md`.
 2. Re-run the full unit suite in the background, without `-x` (~44 min).
 3. Remaining Playwright spec not yet re-run: `engineer.spec.ts` (all 25 other specs in `gui/e2e/` passed in Waves 2 & 4).
 4. Test the 500 and 1000 node guards in a browser. Test the Functional and Trace views on the user's own RTL shape (`done_o`, `hdr_nonzero`); the browser tests so far used `soc_v1`.
@@ -157,7 +169,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ### B. Logic Detail: remaining gaps
 - VHDL: `process_trees` now covers synthesizable clocked/combinational `process(...)` blocks, but generics, arrays of vectors, and mixed-language bindings are not fully handled yet.
 - Still dashed or opaque: blocking and compound assignments (`+=`) in clocked blocks, latches, range `case ... inside`, loops and calls, struct/array selects, part-signal register targets.
-- Layout speed: bounded LRU layout caching is in place, but incremental layout (lay out only newly expanded nodes, keep existing positions) is still needed for large expansions. Measured on a synthetic dense graph: about 0.5 s at 200 operators, 3 to 4 s at 500, 27 to 48 s at 1000.
+- Layout speed: bounded LRU layout caching, `elk-fast` (>150 nodes), and `fastLogicGeometry` (>400 nodes) are now in place, leaving incremental layout (lay out only newly expanded nodes, keep existing positions) as the remaining layout enhancement for large expansions. (Prior unoptimized ELK timings on a synthetic dense graph: about 0.5 s at 200 operators, 3 to 4 s at 500, 27 to 48 s at 1000.)
 - Also missing: the 3-dependency-level limit, server-side cancel and progress, viewport culling below 400 nodes.
 - One unified trace at all three levels (including Abstract), expanding a single operator inside Detailed, RTL-to-schematic cross-probing.
 - Functional categories are coarse (no separate address-decode, priority or control logic).
@@ -171,7 +183,13 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 4. No test for the New module RTL box (`create_module` body from the GUI).
 5. Add to Change set is only offered where plans go through `usePlan`.
 
+### D. Optional future enhancements (scale, remote & ECO)
+- Lazy per-table `SnapshotStore.load()` for CLI commands on multi-GB DBs (avoid deserializing unused tables like `expressions`/`process_trees`/`syntax` during `hierarchy`/`ports`/`check`).
+- VHDL interactive blackboxing (`manager.py` / `desktop.py` missing-entity workflow matching SystemVerilog).
+- Remote SSH interactive server-before-compile startup + dedicated LSF/farm launch command field in `RemoteDialog.tsx`.
+- Direct "Add to Change set" before running preview/validation across all edit dialogs (`ConnectPanel`, `Dialogs`, `IpPanel`, `SearchDialog`, `SourceView`).
+
 ## Suggested order for the next session
-1. Install and smoke-test on target machines using `docs/TEST_CHECKLIST.md` (and cut a new installer build if shipping Wave 4 immediately).
+1. Install and smoke-test `2026.12.30` on target machines using `docs/TEST_CHECKLIST.md` (A1).
 2. Run the full unit suite and `engineer.spec.ts` in the background (A2, A3).
-3. Incremental Logic Detail layout and remaining VHDL generics/arrays & SV construct coverage (B).
+3. Tackle Logic Detail remaining gaps (B) and optional scale/remote/ECO enhancements (D) as needed.
