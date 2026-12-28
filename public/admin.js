@@ -319,13 +319,49 @@ async function adTeams() {
   document.querySelectorAll('[data-test]').forEach(b => { b.onclick = async () => { try { await post('/api/admin/teams/test', { code: b.dataset.test }); await again('Test message queued'); } catch (e) { note(e.message, false); } }; });
 }
 
+function tgtInherited(allCells, scope, code, defVal) {
+  const fallback = defVal != null ? defVal : 3.5;
+  const g = (s, c) => (allCells && allCells[s] && allCells[s][c] != null ? allCells[s][c] : null);
+  if (scope === 'Department') return code === 'AVG' ? null : (g('Department', 'AVG') != null ? g('Department', 'AVG') : fallback);
+  if (scope.startsWith('Dept:')) {
+    if (g('Department', code) != null) return g('Department', code);
+    if (code !== 'AVG' && g(scope, 'AVG') != null) return g(scope, 'AVG');
+    return g('Department', 'AVG') != null ? g('Department', 'AVG') : fallback;
+  }
+  const dk = scope.lastIndexOf('/') > 0 ? 'Dept:' + scope.slice(0, scope.lastIndexOf('/')) : null;
+  if (dk && g(dk, code) != null) return g(dk, code);
+  if (g('Department', code) != null) return g('Department', code);
+  if (code !== 'AVG') {
+    if (g(scope, 'AVG') != null) return g(scope, 'AVG');
+    if (dk && g(dk, 'AVG') != null) return g(dk, 'AVG');
+  }
+  return g('Department', 'AVG') != null ? g('Department', 'AVG') : fallback;
+}
+function tgtHeader(c) {
+  if (c === 'AVG') return '<th class="th-avg" title="Mandatory overall target (1-5). Individual skill targets are optional and default to AVG if left blank.">AVG <span class="th-req-star">*</span><small class="th-sub th-req">mandatory</small></th>';
+  return '<th title="Optional skill target (1-5). Leave blank to inherit parent target or AVG.">' + esc(c) + '<small class="th-sub">optional</small></th>';
+}
+function tgtInput(s, c, v, inh, ro) {
+  const isReq = s === 'Department' && c === 'AVG';
+  const ph = isReq ? 'required' : c === 'AVG' ? 'inherit (' + inh + ')' : 'opt. (' + inh + ')';
+  const title = isReq
+    ? 'Mandatory overall AVG target (1-5). Cannot be left blank.'
+    : c === 'AVG'
+      ? 'Optional override for AVG. Leave blank to inherit ' + inh + ' from parent.'
+      : s === 'Department'
+        ? 'Optional skill target. Leave blank to use AVG (' + inh + ').'
+        : 'Optional skill target. Leave blank to inherit ' + inh + '.';
+  return '<td class="' + (c === 'AVG' ? 'td-avg' : '') + '"><input type="number" class="n' + (isReq ? ' req-in' : '') + '" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '" placeholder="' + esc(ph) + '" title="' + esc(title) + '"' + (isReq ? ' required' : '') + (ro ? ' disabled' : '') + '></td>';
+}
+const tgtGuideHtml = isAdmin => '<div class="tgtnote"><b>AVG * (mandatory)</b> sets the overall target (1&ndash;5)' + (isAdmin ? ' &mdash; required on the <i>All departments</i> row and optionally overridden per department or section' : ' &mdash; optionally overridden for your scope') + '. <b>Individual skill columns (optional)</b> &mdash; leave any skill box blank to inherit from the row above or fall back to <b>AVG</b>. The grey watermark inside each empty box shows the exact target that applies.</div>';
+
 async function adTargets() {
   const d = await api('/api/admin/targets'), ro = d.state == null;
-  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. A blank cell inherits from the row above it: a section from its department, a department from the "All departments" row. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
+  $('#view').innerHTML = '<h2 class="pg">Targets ' + d.year + '</h2><p class="lead">Target average level per scope and skill. Shown next to Final, never changes Final. ' + (ro ? 'This year is not set up, so it is read-only.' : '') + '</p>' + adTabs('targets') +
+    tgtGuideHtml(true) +
     '<div class="tabs">' + (ro ? '' : '<button class="btn" id="bSave">Save changes</button><button class="btn" id="bTBulk" title="Set one target on many rows at once, with a preview">Bulk change...</button><button class="btn" id="bCopy">Copy from ' + (d.year - 1) + '</button> ' + pastSel()) + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
-    scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l">' + scopeRowLabel(s) + '</td>' + d.codes.map(c => {
-      const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="inherit"') + '></td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
+    '<div class="tblw"><table class="tgt-tbl"><thead><tr><th class="l">Scope</th>' + d.codes.map(tgtHeader).join('') + '</tr></thead><tbody>' +
+    scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l">' + scopeRowLabel(s) + '</td>' + d.codes.map(c => tgtInput(s, c, d.cells[s][c], tgtInherited(d.cells, s, c, d.default), ro)).join('') + '</tr>').join('') + '</tbody></table></div>';
   if (ro) return;
   $('#bSave').onclick = async () => {
     const cells = [...document.querySelectorAll('input[data-s]')].filter(i => i.value !== i.dataset.o).map(i => ({ scope: i.dataset.s, code: i.dataset.c, value: i.value }));
@@ -338,7 +374,7 @@ async function adTargets() {
     const v = await mDialog({ title: 'Bulk change of targets ' + d.year, text: 'Sets one target on many rows. You see a preview first.', ok: 'Preview', fields: [
       { id: 'code', label: 'Skill', type: 'select', options: [{ v: '*', l: 'All skills and AVG' }].concat(d.codes.map(c => ({ v: c, l: c }))) },
       { id: 'scope', label: 'Rows', type: 'select', options: [{ v: 'all', l: 'All rows' }, { v: 'departments', l: 'Department rows only' }, { v: 'sections', l: 'Section rows only' }].concat(depts.map(x => ({ v: 'dept:' + x, l: 'Department ' + x + ' and its sections' }))) },
-      { id: 'value', label: 'Target 1-5 (blank = inherit; the All departments row cannot be blank)', type: 'number' },
+      { id: 'value', label: 'Target 1-5 (blank = optional / inherit; All departments AVG is mandatory)', type: 'number' },
       { id: 'yrs', label: 'Also apply to past years: all, none, or a list like 2024,2025', value: 'none' }] });
     if (!v) return;
     const body = { year: d.year, code: v.code, scope: v.scope, value: v.value, years: parseYears(v.yrs), apply: false };
@@ -376,21 +412,159 @@ async function adScale() {
   };
 }
 
+const teamTabs = cur => '<div class="tabs"><a class="tab ' + (cur === 'targets' ? 'on' : '') + '" href="#myteam/targets">Targets</a><a class="tab ' + (cur === 'roles' ? 'on' : '') + '" href="#myteam/roles">Roles &amp; assignments</a></div>';
+
 async function pageMyTargets() {
   const d = await api('/api/my-targets');
-  const ro = !d.editable, dep = d.department || {};
-  const rows = scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l"><b>' + scopeRowLabel(s) + '</b></td>' + d.codes.map(c => {
-    const v = d.cells[s][c]; return '<td><input type="number" class="n" min="1" max="5" step="0.1" data-s="' + esc(s) + '" data-c="' + esc(c) + '" data-o="' + (v == null ? '' : v) + '" value="' + (v == null ? '' : v) + '"' + (ro ? ' disabled' : '') + (s === 'Department' ? '' : ' placeholder="' + (dep[c] == null ? 'inherit' : dep[c]) + '"') + '></td>'; }).join('') + '</tr>').join('');
+  const ro = !d.editable, dep = d.department || {}, allCells = Object.assign({}, d.parents || { Department: dep }, d.cells);
+  const rows = scopeSort(d.scopes).map((s, si, sl) => scopeHead(sl, si, d.codes.length + 1) + '<tr><td class="l"><b>' + scopeRowLabel(s) + '</b></td>' + d.codes.map(c => tgtInput(s, c, d.cells[s][c], tgtInherited(allCells, s, c, d.default), ro)).join('') + '</tr>').join('');
   const ref = d.scopes.includes('Department') ? '' : '<tr class="nv"><td class="l">Department (set by the department head)</td>' + d.codes.map(c => '<td>' + (dep[c] == null ? '-' : dep[c]) + '</td>').join('') + '</tr>';
-  $('#view').innerHTML = '<h2 class="pg">Team targets ' + d.year + '</h2><p class="lead">Target average level for ' + d.scopes.map(x => scopeLabel(x)).join(' and ') + ', per skill (AVG = overall average). A blank section cell inherits the department target. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
+  $('#view').innerHTML = '<h2 class="pg">My team &mdash; Targets ' + d.year + '</h2><p class="lead">Target average level for ' + d.scopes.map(x => scopeLabel(x)).join(' and ') + ', per skill. Admin sees and can adjust the same values in Admin &gt; Targets. ' + (ro ? 'This year is closed: ask Admin to change its targets.' : '') + '</p>' +
+    teamTabs('targets') +
+    tgtGuideHtml(false) +
     '<div class="tabs">' + (ro ? '' : '<button class="btn pri" id="bMtSave">Save targets</button>') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Scope</th>' + d.codes.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' + rows + ref + '</tbody></table></div>';
+    '<div class="tblw"><table class="tgt-tbl"><thead><tr><th class="l">Scope</th>' + d.codes.map(tgtHeader).join('') + '</tr></thead><tbody>' + rows + ref + '</tbody></table></div>';
   if (ro) return;
   $('#bMtSave').onclick = async () => {
     const cells = [...document.querySelectorAll('input[data-s]')].filter(i => i.value !== i.dataset.o).map(i => ({ scope: i.dataset.s, code: i.dataset.c, value: i.value }));
     if (!cells.length) return note('No changes', true);
     try { const r = await post('/api/my-targets/save', { year: d.year, cells }); await pageMyTargets(); note('Saved ' + r.changed + ' target(s)', true); } catch (e) { note(e.message, false); }
   };
+}
+
+async function pageMyTeam(sub) {
+  if (!sub || sub === 'targets') return pageMyTargets();
+  const d = await api('/api/my-team');
+  const sc = d.scope;
+  let sec = 'All';
+  let secs = [...new Set(d.people.map(p => p.section))].sort();
+  const opts = (list, cur) => { const l = cur && !list.includes(cur) ? list.concat(cur) : list; return '<option value=""></option>' + l.map(e => '<option' + (e === cur ? ' selected' : '') + '>' + esc(e) + '</option>').join(''); };
+  const draw = () => {
+    const refresh = async msg => { const fresh = await api('/api/my-team'); Object.assign(d, fresh); secs = [...new Set(d.people.map(p => p.section))].sort(); await loadMeta(); draw(); if (msg) note(msg, true); };
+    const scopeTxt = sc.section ? 'Section ' + esc(sc.section) + ' (Department ' + esc(sc.department) + ')' : 'Department ' + esc(sc.department);
+    const roleBoxes = (cur, attrs, allowOnly) => '<span class="rolebox">' + (allowOnly ? sc.allowedRoles : d.allRoles).map(r => {
+      const locked = sc.lockedRoles.includes(r);
+      return '<label><input type="checkbox" ' + attrs + ' value="' + r + '"' + (cur.includes(r) ? ' checked' : '') + (locked ? ' disabled title="Only Admin can grant or remove ' + r + '"' : '') + '>' + r + '</label>';
+    }).join('') + '</span>';
+    const nameIn = p => '<input type="text" maxlength="60" data-mt="' + esc(p.code) + '" data-f="name" value="' + esc(p.name) + '">';
+    const emIn = p => '<input type="text" style="width:190px" data-mt="' + esc(p.code) + '" data-f="email" value="' + esc(p.email) + '">';
+    const cdIn = p => '<input type="text" maxlength="12" style="width:84px" data-mt="' + esc(p.code) + '" data-f="ecode" value="' + esc(p.code) + '">';
+    const secCell = p => sc.isHead ? '<input type="text" maxlength="10" style="width:72px" data-mt="' + esc(p.code) + '" data-f="section" value="' + esc(p.section) + '">' : '<span>' + esc(p.section) + '</span>';
+    const rows = d.people.filter(p => sec === 'All' || p.section === sec).sort((a, b) => String(a.section).localeCompare(String(b.section)) || String(a.code).localeCompare(String(b.code)));
+    let addHtml = '<div class="tabs"><button class="btn" id="mtAddBtn">' + (S.mtAddOpen ? 'Close form' : '+ Add user') + '</button></div>';
+    if (S.mtAddOpen) {
+      addHtml += '<div class="card addu"><h3>Add user in ' + scopeTxt + ' <span>sign-in domains: ' + esc(d.domains.map(x => '@' + x).join(', ')) + '</span></h3><div class="frm">' +
+        '<label>Email<input id="mtAuE" type="text" placeholder="name@renesas.com"></label><label>Name<input id="mtAuN" type="text"></label>' +
+        '<label>Roles' + roleBoxes(['Engineer'], 'data-mtau="1"', true) + '</label>' +
+        '<label>Department<input type="text" value="' + esc(sc.department) + '" disabled></label>' +
+        '<label>Section' + (sc.isHead ? '<input id="mtAuS" type="text" placeholder="A">' : '<input id="mtAuS" type="text" value="' + esc(sc.section) + '" disabled>') + '</label>' +
+        '<label>Experience (yrs)<input id="mtAuX" type="number" min="0" max="60"></label>' +
+        '<label>Reviewer (same dept)<select id="mtAuV">' + opts(d.reviewers, '') + '</select></label>' +
+        '<label>Approver (same dept)<select id="mtAuA">' + opts(d.approvers, '') + '</select></label>' +
+        '<label>&nbsp;<button class="btn pri" id="mtAuGo">Add</button></label></div></div>';
+    }
+    if (d.inactive.length) {
+      addHtml += '<p class="lead">Inactive in your scope (kept for history): ' + d.inactive.slice(0, 30).map(x => esc(x.name) + ' <button class="btn" data-mton="' + esc(x.code) + '">Reactivate</button>').join(' &middot; ') + (d.inactive.length > 30 ? ' ... ' + (d.inactive.length - 30) + ' more' : '') + '</p>';
+    }
+    const collectRow = p => {
+      const code = p.code, q = f => document.querySelector('[data-mt="' + code + '"][data-f="' + f + '"]'), g = f => (q(f) ? q(f).value : '');
+      const body = {
+        code, name: g('name'), email: g('email'), newCode: g('ecode'),
+        roles: [...document.querySelectorAll('input[data-mt="' + code + '"][data-f="roles"]:checked')].map(i => i.value),
+        section: sc.isHead ? g('section') : sc.section,
+        department: sc.department,
+        reviewerEmail: g('reviewer'), approverEmail: g('approver'), backupEmail: g('backup'), expYears: g('exp'),
+      };
+      const changed = body.roles.slice().sort().join() !== (p.roles || [p.role]).slice().sort().join() ||
+        body.name.trim() !== p.name ||
+        body.section.trim().toUpperCase() !== String(p.section).toUpperCase() ||
+        body.email.trim().toLowerCase() !== String(p.email).toLowerCase() ||
+        body.newCode.trim().toUpperCase() !== p.code ||
+        body.reviewerEmail !== (p.reviewer || '') ||
+        body.approverEmail !== (p.approver || '') ||
+        body.backupEmail !== (p.backup || '') ||
+        String(body.expYears) !== String(p.exp == null ? '' : p.exp);
+      return { body, changed };
+    };
+    const secFilter = sc.isHead && secs.length > 1 ? '<label>Section <select id="mtSecF"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label>' : '';
+    $('#view').innerHTML = '<h2 class="pg">My team &mdash; Roles &amp; assignments</h2>' +
+      '<p class="lead">Managing <b>' + scopeTxt + '</b>. Reviewers and approvers must belong to <b>' + esc(sc.department) + '</b> (cross-department review is not allowed). Editable roles: <b>' + esc(sc.allowedRoles.join(', ')) + '</b>. Any role, section, email, code, or assignment change requires a reason and is audited.</p>' +
+      teamTabs('roles') + addHtml +
+      '<div class="flt">' + secFilter + '<span>' + rows.length + ' people</span> <button class="btn pri" id="mtSaveAll">Save all changes</button></div>' +
+      '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
+      rows.map(p => '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td>' +
+        '<td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleBoxes(p.roles || [p.role], 'data-mt="' + esc(p.code) + '" data-f="roles"', false) + '</td><td>' + secCell(p) + '</td>' +
+        '<td><input type="number" class="n" min="0" max="60" data-mt="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
+        '<td><select data-mt="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
+        '<td><select data-mt="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
+        '<td><select data-mt="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
+        '<td><button class="btn" data-mtsv="' + esc(p.code) + '">Save</button>' + (p.isSelf ? '' : ' <button class="btn" data-mtoff="' + esc(p.code) + '">Deactivate</button>') + '</td></tr>').join('') +
+      '</tbody></table></div>';
+    if ($('#mtSecF')) $('#mtSecF').onchange = ev => { sec = ev.target.value; draw(); };
+    $('#mtAddBtn').onclick = () => { S.mtAddOpen = !S.mtAddOpen; draw(); };
+    if ($('#mtAuGo')) $('#mtAuGo').onclick = async () => {
+      const g = id => ($('#' + id) ? $('#' + id).value.trim() : ''), nm = g('mtAuN');
+      try {
+        const r = await post('/api/my-team/add', { email: g('mtAuE'), name: nm, roles: [...document.querySelectorAll('input[data-mtau]:checked')].map(i => i.value), department: sc.department, section: sc.isHead ? g('mtAuS') : sc.section, expYears: g('mtAuX'), reviewerEmail: g('mtAuV'), approverEmail: g('mtAuA') });
+        S.mtAddOpen = false;
+        await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : ''));
+      } catch (e) { note(e.message, false); }
+    };
+    document.querySelectorAll('[data-mtoff],[data-mton]').forEach(b => {
+      b.onclick = async () => {
+        const on = b.dataset.mton !== undefined, code = b.dataset.mton || b.dataset.mtoff;
+        if (!on && !(await mConfirm('Deactivate ' + code, 'They can no longer sign in and disappear from the dashboards; history is kept.', 'Deactivate'))) return;
+        try { await post('/api/my-team/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); }
+      };
+    });
+    document.querySelectorAll('[data-mtsv]').forEach(b => {
+      b.onclick = async () => {
+        const code = b.dataset.mtsv, p = d.people.find(x => x.code === code);
+        const { body } = collectRow(p);
+        if (!body.roles.length) return note('Tick at least one role', false);
+        const needReason = body.roles.slice().sort().join() !== (p.roles || [p.role]).slice().sort().join() || body.section.trim().toUpperCase() !== String(p.section).toUpperCase() || body.email.trim().toLowerCase() !== String(p.email).toLowerCase() || body.newCode.trim().toUpperCase() !== p.code || body.reviewerEmail !== (p.reviewer || '') || body.approverEmail !== (p.approver || '') || body.backupEmail !== (p.backup || '');
+        if (needReason) {
+          const rv = await mDialog({ title: 'Save changes for ' + p.name, text: 'Reason is required for role, section, email, code, or assignment changes.', ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] });
+          if (!rv) return; body.reason = rv.r;
+        }
+        const send = force => post('/api/my-team/save', Object.assign({}, body, { force }));
+        try {
+          let r;
+          try { r = await send(false); }
+          catch (e) {
+            if (!/already has a manager|is still the|cannot change your own/.test(e.message)) throw e;
+            if (!(await mConfirm('Confirm this change', e.message + '\nApply anyway?', 'Apply anyway'))) return;
+            r = await send(true);
+          }
+          if (String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }
+          await refresh(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes');
+        } catch (e) { note(e.message, false); }
+      };
+    });
+    $('#mtSaveAll').onclick = async () => {
+      const items = [], names = [];
+      for (const p of rows) {
+        const { body, changed } = collectRow(p);
+        if (!body.roles.length) return note('Tick at least one role for ' + p.name, false);
+        if (changed) { items.push(body); names.push(p.name); }
+      }
+      if (!items.length) return note('No changes to save', true);
+      const rv = await mDialog({ title: 'Save ' + items.length + ' changed people', text: names.slice(0, 15).join(', ') + (names.length > 15 ? ' ... (' + (names.length - 15) + ' more)' : ''), ok: 'Save all', fields: [{ id: 'r', label: 'Reason (one for all rows)', type: 'textarea', required: true }] });
+      if (!rv) return;
+      const send = force => post('/api/my-team/save-bulk', { items, reason: rv.r, force });
+      try {
+        let r;
+        try { r = await send(false); }
+        catch (e) {
+          if (!/already has a manager|is still the|cannot change your own/.test(e.message)) throw e;
+          if (!(await mConfirm('Confirm these changes', e.message + '\nNothing was saved. Apply all changes anyway?', 'Apply anyway'))) return;
+          r = await send(true);
+        }
+        await refresh('Saved ' + r.saved + ' of ' + items.length + ' people' + (r.warning ? '. ' + r.warning : ''));
+      } catch (e) { note(e.message, false); }
+    };
+  };
+  draw();
 }
 
 async function adPast() {
@@ -420,4 +594,4 @@ async function adPast() {
     try { const r = await post('/api/admin/departments/rename', body); await loadMeta(); await adPast(); note('Renamed: ' + r.people + ' current people, ' + r.pastRows + ' past rows, ' + r.targets + ' targets', true); } catch (e) { note(e.message, false); }
   };
 }
-window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin, mytargets: pageMyTargets });
+window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin, myteam: pageMyTeam, mytargets: () => pageMyTeam('targets') });

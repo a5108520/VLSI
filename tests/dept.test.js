@@ -101,5 +101,60 @@ const H = p => call('GET', p, HEAD);
   r = await H('/api/home?department=D2');
   check('home?department=D2 now has 31 engineers and 3 sections', r.s === 200 && r.j.kpi.engineers === 31 && r.j.sections.length === 3, r.j && { k: r.j.kpi, s: r.j.sections && r.j.sections.length });
 
+  // ---- My team: scoped Roles & assignments for DeptHead and Section Manager, NO cross-department review
+  const MGA = 'manager.a@example.com', MGB = 'manager.b@example.com';
+  r = await call('GET', '/api/my-team', 'eng.a01@example.com');
+  check('engineer cannot access my-team -> 403', r.s === 403, r);
+
+  // Section Manager (Default/A)
+  r = await call('GET', '/api/my-team', MGA);
+  check('manager A sees only Default/A and Default reviewers/approvers', r.s === 200 && r.j.scope.section === 'A' && r.j.scope.department === 'Default' && r.j.people.every(p => p.section === 'A' && p.department === 'Default' && !p.roles.includes('Admin') && !p.roles.includes('DeptHead')) && !r.j.reviewers.includes(MGB) && !r.j.approvers.includes(MGB), r.j && { sc: r.j.scope, hasB: r.j.reviewers.includes(MGB) });
+  r = await call('POST', '/api/my-team/save', MGA, { code: 'A01', reviewerEmail: MGB, reason: 'cross dept test' });
+  check('manager A cannot assign reviewer from D2 -> 400', r.s === 400, r);
+  r = await call('POST', '/api/my-team/save', MGA, { code: 'A01', approverEmail: MGB, reason: 'cross dept test' });
+  check('manager A cannot assign approver from D2 -> 400', r.s === 400, r);
+  r = await call('POST', '/api/my-team/save', MGA, { code: 'B01', name: 'Hack', reason: 'x' });
+  check('manager A cannot edit engineer in D2/B -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/save', MGA, { code: 'A01', section: 'B', reason: 'move out' });
+  check('manager A cannot move engineer out of section A -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/save', MGA, { code: 'A01', roles: ['Engineer', 'Approver'], reason: 'escalate' });
+  check('manager A cannot grant Approver role -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/add', MGA, { email: 'mta.bad@example.com', name: 'Bad Sec', section: 'B', roles: ['Engineer'] });
+  check('manager A cannot add user in section B -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/add', MGA, { email: 'mta.new@example.com', name: 'New Sec A', roles: ['Engineer', 'Reviewer'], expYears: 2 });
+  check('manager A adds Engineer+Reviewer in section A -> 200', r.s === 200 && r.j.code, r);
+  const newACode = r.j && r.j.code;
+  r = await call('POST', '/api/my-team/save', MGA, { code: newACode, name: 'Renamed Sec A', email: 'mta.ren@example.com', newCode: 'MTA99', expYears: 3, reason: 'rename test' });
+  check('manager A edits name/email/code/exp in section A -> 200', r.s === 200 && r.j.changed >= 3, r);
+  r = await call('POST', '/api/my-team/active', MGA, { code: 'MGRA', active: false });
+  check('manager A cannot deactivate self -> 409', r.s === 409, r);
+  r = await call('POST', '/api/my-team/active', MGA, { code: 'MTA99', active: false });
+  check('manager A deactivates user in section A -> 200', r.s === 200, r);
+  r = await call('POST', '/api/my-team/active', MGA, { code: 'MTA99', active: true });
+  check('manager A reactivates user in section A -> 200', r.s === 200, r);
+  await call('POST', '/api/my-team/active', MGA, { code: 'MTA99', active: false });
+
+  // Department Head (Default)
+  r = await call('GET', '/api/my-team', HEAD);
+  check('dept head sees only Default (no D2, no Admin)', r.s === 200 && r.j.scope.isHead === true && r.j.people.every(p => p.department === 'Default' && !p.roles.includes('Admin')) && !r.j.reviewers.includes(MGB), r.j && { sc: r.j.scope, hasB: r.j.reviewers.includes(MGB) });
+  r = await call('POST', '/api/my-team/save', HEAD, { code: 'B01', name: 'Cross', reason: 'x' });
+  check('dept head cannot edit D2 engineer -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/add', HEAD, { email: 'hd.bad@example.com', name: 'Bad Dept', department: 'D2', section: 'B', roles: ['Engineer'] });
+  check('dept head cannot add user in D2 -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/save', HEAD, { code: 'A01', roles: ['Engineer', 'Admin'], reason: 'x' });
+  check('dept head cannot grant Admin role -> 403', r.s === 403, r);
+  r = await call('POST', '/api/my-team/add', HEAD, { email: 'hd.ok@example.com', name: 'HD Added', section: 'Z9', roles: ['Engineer', 'Approver'] });
+  check('dept head adds Approver in new section Z9 of Default -> 200', r.s === 200 && r.j.code, r);
+  const hdCode = r.j && r.j.code;
+  r = await call('POST', '/api/my-team/save', HEAD, { code: hdCode, section: 'Z8', reason: 'move within dept' });
+  check('dept head moves person to another section in Default -> 200', r.s === 200, r);
+  await call('POST', '/api/my-team/active', HEAD, { code: hdCode, active: false });
+
+  // Global no cross-department review (even Admin)
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', reviewerEmail: MGB, reason: 'cross dept admin' });
+  check('Admin cannot assign cross-department reviewer -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/people/save', { code: 'A01', approverEmail: MGB, reason: 'cross dept admin' });
+  check('Admin cannot assign cross-department approver -> 400', r.s === 400, r);
+
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

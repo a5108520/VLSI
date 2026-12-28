@@ -20,7 +20,7 @@ const lvSel = (c, v) => '<select data-k="' + esc(c) + '"><option value="">-</opt
 async function pageForm(code) {
   $('#banner').removeAttribute('style');
   const f = await api('/api/form/' + encodeURIComponent(code)), e = f.engineer;
-  const key = { self: ['self', 'selfNote'], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
+  const key = { self: ['self', null], review: ['reviewer', 'reviewerNote'], final: ['final', 'finalNote'] }[f.stage] || [null, null];
   const stageName = { goal: 'Personal goals', goal_review: 'Goal review', self: 'Self-evaluation', review: 'Review', final: 'Final & Approve' }[f.stage] || 'Locked';
   const optList = (v, blank) => '<option value="">' + (blank || '-') + '</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + n + '</option>').join('');
   const sel = (attrs, v, blank) => '<select ' + attrs + '>' + optList(v, blank) + '</select>';
@@ -28,8 +28,12 @@ async function pageForm(code) {
   const goalMode = f.stage === 'goal' && f.canEdit;   // first step: the engineer sets a personal goal per sub-skill
   const rq = (field, old) => (canReq ? '<td><button class="btn" data-rq="' + esc(field) + '" data-old="' + (old == null ? '' : old) + '">Request edit</button></td>' : '');
   const noteCell = k => {
-    if (f.canEdit && key[1]) return '<td class="wrap"><textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000" placeholder="' + (key[0] === 'final' ? 'Comment (required if you override the calculated level)' : 'Evidence note') + '">' + esc(k[key[1]]) + '</textarea></td>';
-    const t = [['Self', k.selfNote], ['Reviewer', k.reviewerNote], ['Final', k.finalNote]].filter(x => x[1]).map(x => esc(x[0]) + ': ' + esc(x[1])).join('<br>');
+    if (f.canEdit && key[1]) {
+      const ctx = key[0] === 'final' && k.reviewerNote ? '<div class="revnote-ctx"><b>Reviewer:</b> ' + esc(k.reviewerNote) + '</div>' : '';
+      const ph = key[0] === 'final' ? 'Approver comment (required if overriding calculated level or differing >= 2 from reviewer)' : 'Reviewer comment / feedback (optional)';
+      return '<td class="wrap">' + ctx + '<textarea class="ta" data-n="' + esc(k.code) + '" maxlength="1000" placeholder="' + ph + '">' + esc(k[key[1]]) + '</textarea></td>';
+    }
+    const t = [['Reviewer', k.reviewerNote], ['Approver', k.finalNote]].filter(x => x[1]).map(x => '<b>' + x[0] + ':</b> ' + esc(x[1])).join('<br>');
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
   let body = '';
@@ -70,7 +74,7 @@ async function pageForm(code) {
         ? ' Review the engineer&#39;s personal goals and L&amp;D plan, then Confirm goals (with optional feedback) or Send back with comments.'
         : ' Personal goals and L&amp;D plan are awaiting reviewer confirmation before Self-evaluation opens.')
       : f.stage === 'self'
-        ? ' Rate each sub-skill 1-5 (5 = highest), add evidence notes, and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals (requires re-confirmation).' : '')
+        ? ' Rate each sub-skill 1-5 (5 = highest) and update L&amp;D actual.' + (f.goalFlow ? ' To adjust Personal goals or L&amp;D plan, click Reopen goals (requires re-confirmation).' : '')
         : ' Rate each sub-skill 1-5 (5 = highest). The skill level is calculated as the weighted mean of its sub-skills, rounded half up' + (key[0] === 'final' ? '; as approver you may override a skill level with a comment' : '') + '.';
   const fmtRec = r => (r && r.name ? r.name + (r.email ? ' (' + r.email + ')' : '') : '');
   const watchNote = (w, rec) => (w && w.name && (!rec || rec.email !== w.email) ? '\nWatcher (' + (w.role || 'Approver') + '): ' + fmtRec(w) : '');
@@ -93,7 +97,7 @@ async function pageForm(code) {
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
     (f.canConfirmGoals ? '<button class="btn blue" id="bConfirmGoals">Confirm goals</button>' : '') +
     (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Final & Approve') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Note / evidence</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Reviewer / Approver notes</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
   const collect = () => {

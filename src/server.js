@@ -106,7 +106,8 @@ function targetOf(year, scope, code) {
   const r = one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, scope, code)
         || (scope.lastIndexOf('/') > 0 ? one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, 'Dept:' + scope.slice(0, scope.lastIndexOf('/')), code) : null)
         || one("SELECT value FROM target WHERE year=? AND scope='Department' AND skill_code=?", year, code);
-  return r ? r.value : 3.5;
+  if (r) return r.value;
+  return code !== 'AVG' ? targetOf(year, scope, 'AVG') : 3.5;
 }
 function skillsOf(year) {
   return all('SELECT k.id,k.code,COALESCE(cs.name,k.name) name,COALESCE(cs.weight,k.weight) weight FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? AND (k.retired_from IS NULL OR k.retired_from>?) ORDER BY k.sort_order', year, year, year);
@@ -124,7 +125,7 @@ function loadRows(year, me) {
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
-  const subAss = all('SELECT employee_id, subskill_id, goal_level, self_level, reviewer_level, final_level FROM sub_assessment WHERE year=?', year);
+  const subAss = all('SELECT employee_id, subskill_id, goal_level, self_level, reviewer_level, final_level, ld_plan, ld_actual FROM sub_assessment WHERE year=?', year);
   const SA = new Map();
   for (const s of subAss) { if (!SA.has(s.employee_id)) SA.set(s.employee_id, {}); SA.get(s.employee_id)[s.subskill_id] = s; }
   const F = finalsOf(year), SF = subFinalsOf(year);
@@ -377,9 +378,22 @@ function engineerRow(year, r, codes, me) {
     for (const [sid, s] of Object.entries(r.subAss || {})) { if (s[pCol] != null) pSubLevels[sid] = s[pCol]; }
     provisional = { stage: pStage, levels: pLevels, subLevels: pSubLevels, avg: r1(mean(Object.values(pLevels))) };
   }
+  const ldBySkill = {};
+  for (const c of codes) {
+    const a = r.ass[c];
+    if (a && ((a.ld_plan && String(a.ld_plan).trim()) || (a.ld_actual && String(a.ld_actual).trim()))) {
+      ldBySkill[c] = { plan: a.ld_plan || '', actual: a.ld_actual || '' };
+    }
+  }
+  const subLd = {};
+  for (const [sid, s] of Object.entries(r.subAss || {})) {
+    if ((s.ld_plan && String(s.ld_plan).trim()) || (s.ld_actual && String(s.ld_actual).trim())) {
+      subLd[sid] = { plan: s.ld_plan || '', actual: s.ld_actual || '' };
+    }
+  }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
-    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done !== 1) : null,
+    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, ldBySkill, subLd, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done !== 1) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }
@@ -445,26 +459,28 @@ function engineerDetail(code, year, me) {
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 5', year).map(r => r.year).reverse();
   const byYear = {};
   for (const y of years) byYear[y] = finalsOf(y).get(e.id) || {};
+  const ownUnapproved = me.id === e.id && !approved;   // engineers do not see reviewer levels or notes before approval (same rule as the form)
   const rows = skills.map(k => {
     const a = A[k.code] || {};
     const fin = approved ? a.final_level ?? null : null;
-    return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: a.reviewer_level ?? null, final: fin,
-      gap: a.self_level != null && a.reviewer_level != null ? a.reviewer_level - a.self_level : null,
+    return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: ownUnapproved ? null : (a.reviewer_level ?? null), final: fin,
+      gap: !ownUnapproved && a.self_level != null && a.reviewer_level != null ? a.reviewer_level - a.self_level : null,
       target: a.target_level ?? null, byYear: years.map(y => byYear[y][k.code] ?? null),
+      selfNote: a.self_note || '', reviewerNote: ownUnapproved ? '' : (a.reviewer_note || ''), finalNote: approved ? (a.final_note || '') : '',
       ldPlan: a.ld_plan ?? null, ldActual: a.ld_actual ?? null };
   });
   const SBd = subsBySkill(year);
   const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(x => [x.subskill_id, x]));
   const SBY = {}; for (const y of years) SBY[y] = subFinalsOf(y).get(e.id) || {};
-  const ownUnapproved = me.id === e.id && !approved;   // engineers do not see reviewer levels before approval (same rule as the form)
   rows.forEach(r => {
-    if (ownUnapproved) { r.reviewer = null; r.gap = null; }
     r.subs = (SBd[r.code] || []).map(b => { const x = SA[b.id] || {};
       return { id: b.id, name: b.name, share: b.share, goal: x.goal_level ?? null, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
-        final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
+        final: approved ? x.final_level ?? null : null, ldPlan: x.ld_plan || '', ldActual: x.ld_actual || '', byYear: years.map(y => SBY[y][b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
-  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 2 ? 'GoalsReview' : (cycleOf(year) || {}).goal_due && e.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
+  const revRow = me.role !== 'Guest' && e.reviewer_id != null ? one('SELECT name FROM employee WHERE id=?', e.reviewer_id) : null;
+  const appRow = me.role !== 'Guest' && e.approver_id != null ? one('SELECT name FROM employee WHERE id=?', e.approver_id) : null;
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, reviewer: revRow ? revRow.name : null, approver: appRow ? appRow.name : null, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 2 ? 'GoalsReview' : (cycleOf(year) || {}).goal_due && e.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
     avg: r1(mean(fin)), skills: rows };
 }
 
@@ -507,7 +523,7 @@ function api(url, res, method = 'GET', body = null) {
   const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
   const p = url.pathname;
   let out;
-  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets)/.test(p)) {
+  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets|my-team)/.test(p)) {
     try {
       let w = workflow.handle(method, p, q, body, me, year);
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);

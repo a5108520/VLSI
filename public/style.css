@@ -590,3 +590,58 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .cdef-t { font-weight:700; color:#0f172a; margin-bottom:1px; }
 .cdef-b { color:#334155; }
 .cdef-ev { font-size:.74rem; color:#64748b; margin-top:2px; }
+
+/* ---- drawer evidence notes & sub-skill L&D ---- */
+.dr-note { margin-top:3px; font-size:.78rem; color:#334155; }
+.dr-note span { display:inline-block; min-width:86px !important; color:#475569; font-weight:700; font-size:.68rem; text-transform:uppercase; }
+.dr-subld { margin-top:3px; padding:3px 0 0 10px; border-left:2px solid #cbd5e1; font-size:.75rem; color:#475569; }
+.dr-subld b { display:inline !important; margin-right:4px; color:#1e293b; }
+.notemk { display:inline-block; margin-left:5px; font-size:.72rem; cursor:help; vertical-align:middle; opacity:.85; }
+.revnote-ctx { font-size:.76rem; color:#475569; margin-bottom:4px; padding:4px 7px; background:#f1f5f9; border-radius:6px; text-align:left; }
+
+/* ---- targets tab: mandatory AVG & optional skill watermarks ---- */
+.tgtnote { margin:0 0 12px; padding:10px 14px; border-radius:12px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:.82rem; line-height:1.45; }
+.tgt-tbl th.th-avg { background:#1e3a8a; }
+.th-req-star { color:#fbbf24; font-weight:800; }
+.th-sub { display:block; font-size:.6rem; font-weight:600; text-transform:lowercase; letter-spacing:.02em; color:#cbd5e1; margin-top:2px; }
+.th-sub.th-req { color:#fde68a; font-weight:700; }
+.tgt-tbl td.td-avg { background:#f8fafc; }
+.tgt-tbl input.n { width:96px; text-align:center; }
+.tgt-tbl input.n::placeholder { color:#94a3b8; font-style:italic; font-size:.74rem; }
+.tgt-tbl input.req-in:placeholder-shown { border-color:#f59e0b; background:#fffbeb; }
+
+/* ---- landscape print & standalone engineer profile print ---- */
+.print-profile { display:none; }
+@media print {
+  @page { size:landscape; margin:10mm; }
+  .togpill, .sgo, .qchip, .basket, #tip, #drawer, .chg { display:none !important; }
+  .tblw { max-height:none !important; overflow:visible !important; box-shadow:none !important; border-radius:0 !important; }
+  .tblw table { font-size:9.5px !important; }
+  .tblw th, .tblw td { position:static !important; padding:3px 5px !important; box-shadow:none !important; }
+  .tblw td.wrap { min-width:90px; max-width:180px; }
+  .prg { min-width:70px; } .prg .pb { min-width:50px; height:14px; } .prg .pb .pctn { line-height:14px; font-size:9px; }
+  body.printing-profile header.top,
+  body.printing-profile main#view,
+  body.printing-profile footer,
+  body.printing-profile #banner,
+  body.printing-profile #drawer,
+  body.printing-profile #tip,
+  body.printing-profile .basket,
+  body.printing-profile .chg { display:none !important; }
+  body.printing-profile .print-profile { display:block !important; padding:0; color:#0f172a; font-family:Inter, 'Segoe UI', Arial, sans-serif; }
+  .pp-head { border:1px solid #cbd5e1; border-radius:10px; padding:12px 16px; margin-bottom:12px; page-break-inside:avoid; background:#f8fafc; }
+  .pp-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+  .pp-title h1 { margin:0; font-size:18px; color:#0f172a; }
+  .pp-meta { display:grid; grid-template-columns:repeat(4, 1fr); gap:5px 14px; font-size:10.5px; color:#334155; }
+  .pp-meta b { color:#64748b; text-transform:uppercase; font-size:9px; display:block; }
+  .pp-sec { margin:12px 0; page-break-inside:avoid; }
+  .pp-sec h2 { margin:0 0 6px; font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:#16256b; border-bottom:1.5px solid #cbd5e1; padding-bottom:3px; }
+  table.pp-tbl { width:100%; border-collapse:collapse; font-size:9.5px; }
+  table.pp-tbl th { position:static; background:#16256b !important; color:#fff !important; padding:4px 6px; border:1px solid #cbd5e1; text-align:center; font-size:8.5px; }
+  table.pp-tbl th.l, table.pp-tbl td.l { text-align:left; }
+  table.pp-tbl td { position:static; padding:3.5px 6px; border:1px solid #cbd5e1; text-align:center; vertical-align:top; white-space:normal; }
+  table.pp-tbl tr.sec td { background:#f1f5f9; font-weight:700; }
+  table.pp-tbl tr.sub td.l { padding-left:16px; color:#334155; }
+  table.pp-tbl tr.tot td { background:#e2e8f0; font-weight:800; }
+  .pp-foot { margin-top:10px; font-size:9px; color:#64748b; text-align:right; }
+}

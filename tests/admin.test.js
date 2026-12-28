@@ -615,8 +615,12 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('2027 targets: Department + 3 sections, AVG column', r.j && r.j.scopes.length === 4 && r.j.codes.includes('AVG') && r.j.state === 'Open', r.j);
   r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: 6 }] });
   check('target 6 -> 400', r.s === 400, r);
+  r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'AVG', value: '' }] });
+  check('blank department AVG target -> 400', r.s === 400, r);
   r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: '' }] });
-  check('blank department target -> 400', r.s === 400, r);
+  check('blank department skill target is allowed (falls back to AVG)', r.s === 200, r);
+  r = await A('GET', '/api/home', undefined, 2027);
+  check('blank RTL target falls back to Department AVG target', r.j && r.j.skills.find(k => k.code === 'RTL').target === r.j.kpi.target, r.j && { rtl: r.j.skills.find(k => k.code === 'RTL').target, avg: r.j.kpi.target });
   r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Nowhere', code: 'RTL', value: 3 }] });
   check('unknown scope -> 400', r.s === 400, r);
   r = await A('POST', '/api/admin/targets/save', { year: 2027, cells: [{ scope: 'Department', code: 'RTL', value: 4 }, { scope: 'A', code: 'DFT', value: 3.7 }] });

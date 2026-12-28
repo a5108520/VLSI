@@ -429,6 +429,19 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     check('engineer detail carries goal field on every sub-skill', ed.skills.every(s => (s.subs || []).every(b => 'goal' in b)), ed.skills[0] && ed.skills[0].subs && ed.skills[0].subs[0]);
     const ci = (await call('GET', '/api/cell-info?code=A01&field=final_level:RTL', HEAD)).j;
     check('cell-info returns 5-level default scale and goal field', Array.isArray(ci.scale) && ci.scale.length === 5 && ci.scale.every(x => x.level && x.name && 'descriptor' in x && 'evidence' in x) && 'goal' in ci, { scLen: ci.scale && ci.scale.length, hasGoal: 'goal' in ci });
+    // ---- export enrichments: ldBySkill / subLd, drawer notes, sub-skill L&D, and multi-sheet XLSX
+    check('heatmap rows carry ldBySkill and subLd objects', allEngs.every(e => e.ldBySkill && typeof e.ldBySkill === 'object' && e.subLd && typeof e.subLd === 'object'), allEngs[0] && { ld: allEngs[0].ldBySkill, sld: allEngs[0].subLd });
+    check('engineer detail carries evidence notes and sub-skill L&D fields', ed.skills.every(s => 'selfNote' in s && 'reviewerNote' in s && 'finalNote' in s && (s.subs || []).every(b => 'ldPlan' in b && 'ldActual' in b)), ed.skills[0]);
+    if (rvEng) {
+      const ownD = (await call('GET', '/api/engineer/' + rvEng.code, rvEng.email)).j;
+      check('engineer does NOT see reviewerNote on own unapproved detail', ownD.skills.every(s => !s.reviewerNote), ownD.skills.map(s => s.reviewerNote));
+    }
+    const XL = require('../public/xlsx.js');
+    const ms = XL.buildSheets([{ name: 'Summary', rows: [['A', 'B'], [1, 2]] }, { name: 'Sub-skills', rows: [['C'], ['ok']] }, { name: 'L&D', rows: [['D'], ['plan']] }]);
+    const msStr = Buffer.from(ms).toString('latin1');
+    check('XL.buildSheets produces valid 3-sheet ZIP', ms[0] === 0x50 && ms[1] === 0x4b && msStr.includes('xl/worksheets/sheet1.xml') && msStr.includes('xl/worksheets/sheet2.xml') && msStr.includes('xl/worksheets/sheet3.xml'), { len: ms.length });
+    const ss = XL.build([['H'], [42]], 'Single');
+    check('XL.build remains backwards-compatible', ss[0] === 0x50 && ss[1] === 0x4b && Buffer.from(ss).toString('latin1').includes('xl/worksheets/sheet1.xml'), { len: ss.length });
   }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

@@ -302,18 +302,68 @@ function create(db, { HttpError, snapshot, mail, teams }) {
       approvers: all("SELECT email,name FROM employee WHERE active=1 AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + ") ORDER BY name").map(r => r.email),
     };
   }
-  function peopleSave(me, body) {
-    needAdmin(me);
+  function teamScope(me) {
+    const isHead = hasRole(me, 'DeptHead');
+    const isMgr = hasRole(me, 'Approver') && !!me.section && me.section !== 'All';
+    if (!isHead && !isMgr) throw err(403, 'only department heads and section managers can manage their team');
+    const dept = me.department || 'Default';
+    const section = isHead ? null : me.section;
+    const allowedRoles = isHead ? ['Engineer', 'Reviewer', 'Approver'] : ['Engineer', 'Reviewer'];
+    const lockedRoles = ALL_ROLES.filter(r => !allowedRoles.includes(r));
+    const canManage = emp => {
+      if ((emp.department || 'Default') !== dept) return false;
+      if (section && emp.section !== section) return false;
+      const rr = rolesOf(emp);
+      if (rr.includes('Admin')) return false;
+      if (!isHead && rr.includes('DeptHead')) return false;
+      if (isHead && emp.id !== me.id && rr.includes('DeptHead')) return false;
+      return true;
+    };
+    return { isHead, dept, section, allowedRoles, lockedRoles, canManage };
+  }
+  function myTeamGet(me) {
+    const sc = teamScope(me);
+    const people = all(`SELECT e.*, r.email rev, a.email app, b.email bak FROM employee e
+      LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id
+      WHERE e.active=1 ORDER BY e.section, e.code`).filter(sc.canManage).map(e => ({
+      code: e.code, name: e.name, email: e.email, role: e.role, roles: rolesOf(e), adminOnly: false, isSelf: e.id === me.id, section: e.section, department: e.department || 'Default', exp: e.exp_years,
+      reviewer: e.rev, approver: e.app, backup: e.bak,
+      problem: e.role === 'Engineer' && (!e.rev || !e.app || e.reviewer_id === e.id || e.approver_id === e.id),
+      sameReviewerApprover: e.reviewer_id != null && e.reviewer_id === e.approver_id,
+    }));
+    const inactive = all('SELECT * FROM employee WHERE active=0 ORDER BY name').filter(e => {
+      if ((e.department || 'Default') !== sc.dept) return false;
+      if (sc.section && e.section !== sc.section) return false;
+      const rr = rolesOf(e);
+      if (rr.includes('Admin')) return false;
+      if (!sc.isHead && rr.includes('DeptHead')) return false;
+      return true;
+    }).map(e => ({ code: e.code, name: e.name, email: e.email, role: e.role, section: e.section, department: e.department || 'Default' }));
+    const reviewers = all("SELECT email,name FROM employee WHERE active=1 AND COALESCE(department,'Default')=? AND NOT (role='Admin' AND extra_roles='') ORDER BY name", sc.dept).map(r => r.email);
+    const approvers = all("SELECT email,name FROM employee WHERE active=1 AND COALESCE(department,'Default')=? AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + ") ORDER BY name", sc.dept).map(r => r.email);
+    return {
+      scope: { isHead: sc.isHead, department: sc.dept, section: sc.section, allowedRoles: sc.allowedRoles, lockedRoles: sc.lockedRoles },
+      people, inactive, allRoles: ALL_ROLES, domains: DOMAINS, reviewers, approvers,
+    };
+  }
+  function peopleSave(me, body, opts) {
+    const sc = opts && opts.scope ? opts.scope : null;
+    if (!sc) needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
     if (!e) throw err(404, 'person not found');
+    if (sc && !sc.canManage(e)) throw err(403, 'you can only manage people in your own ' + (sc.section ? 'section' : 'department'));
+    if (sc && pastYearsOf(body.applyYears).length) throw err(403, 'only Admin can edit past years');
     // Admin rows: name, role and section can be edited; assignments cannot (checked below)
     const next = { name: e.name, email: e.email, code: e.code, role: e.role, extra_roles: e.extra_roles || '', section: e.section, department: e.department || 'Default', reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
+    if (body.department !== undefined) { const dp = String(body.department || '').trim(); if (!dp || dp.length > 40) throw err(400, 'department is required (max 40 characters)'); next.department = dp; }
+    if (sc && next.department !== sc.dept) throw err(403, 'you can only manage people in department ' + sc.dept);
     const find = (email, label, roles) => {
       const v = String(email || '').trim().toLowerCase();
       if (!v) return null;
       const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
       if (!p) throw err(400, label + ' ' + v + ' not found');
       if (p.id === e.id) throw err(400, 'nobody can be their own ' + label);
+      if ((p.department || 'Default') !== next.department) throw err(400, label + ' must be in department ' + next.department + ' (cross-department review is not allowed)');
       const pr = rolesOf(p); if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
       if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
       return p.id;
@@ -348,6 +398,11 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const cur = rolesOf(e), pr = parseRoles(body);
     let nroles = cur;
     if (pr) { nroles = pr.roles; next.role = pr.role; next.extra_roles = pr.extra; }
+    if (sc && pr) {
+      for (const r of sc.lockedRoles) {
+        if (nroles.includes(r) !== cur.includes(r)) throw err(403, 'only Admin can grant or remove the ' + r + ' role');
+      }
+    }
     const rolesChanged = nroles.join(',') !== cur.join(',');
     const qualApp = nroles.includes('Approver') || nroles.includes('DeptHead'), qualRev = nroles.some(r => r !== 'Admin');   // Admin ALONE cannot review or approve
     const adminOnly = nroles.length === 1 && nroles[0] === 'Admin', wasAdminOnly = cur.length === 1 && cur[0] === 'Admin';
@@ -358,11 +413,11 @@ function create(db, { HttpError, snapshot, mail, teams }) {
       if (!qualApp && dep && body.force !== true) throw err(409, e.name + ' is still the approver or backup of ' + dep + ' people; reassign them before the roles change to ' + nroles.join('+'));
       if (!qualRev && rvc && body.force !== true) throw err(409, e.name + ' is still the reviewer of ' + rvc + ' people; reassign them first (Admin alone has no scoring rights)');
     }
-    if (body.department !== undefined) { const dp = String(body.department || '').trim(); if (!dp || dp.length > 40) throw err(400, 'department is required (max 40 characters)'); next.department = dp; }
     const glob = nroles.every(r => r === 'DeptHead' || r === 'Admin');   // a section is only dropped when every role is global
     if (glob) next.section = 'All';
     else {
       if (body.section !== undefined) next.section = String(body.section || '').trim().toUpperCase();
+      if (sc && sc.section && next.section !== sc.section) throw err(403, 'you can only manage people in section ' + sc.section);
       if ((rolesChanged || next.section !== e.section) && (!/^[A-Z0-9_-]{1,10}$/.test(next.section) || next.section === 'ALL')) throw err(400, 'section is required (letters or digits, max 10)');
     }
     if (nroles.includes('Approver') && (!cur.includes('Approver') || next.section !== e.section || next.department !== e.department) && body.force !== true && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=? AND id<>?", next.section, next.department, e.id)) throw err(409, 'section ' + next.section + ' of department ' + next.department + ' already has a manager (one per section)');
@@ -417,8 +472,9 @@ function create(db, { HttpError, snapshot, mail, teams }) {
 
   // ---------- add / deactivate people ----------
   // Bulk edit: the same rules and audit entries as peopleSave for every row, in ONE transaction (all or nothing). One reason for all rows.
-function peopleSaveBulk(me, body) {
-  needAdmin(me);
+function peopleSaveBulk(me, body, opts) {
+  const sc = opts && opts.scope ? opts.scope : null;
+  if (!sc) needAdmin(me);
   const items = Array.isArray(body.items) ? body.items : null;
   if (!items || !items.length) throw err(400, 'items list required');
   if (items.length > 200) throw err(400, 'too many people (max 200)');
@@ -429,7 +485,7 @@ function peopleSaveBulk(me, body) {
     let saved = 0; const warns = [];
     for (const it of items) {
       try {
-        const r = peopleSave(me, { ...it, reason: body.reason, force: body.force === true, applyYears: body.applyYears });
+        const r = peopleSave(me, { ...it, reason: body.reason, force: body.force === true, applyYears: body.applyYears }, opts);
         if (r.changed) saved++;
         if (r.warning) warns.push(it.code + ': ' + r.warning);
       } catch (e) { e.message = String(it.code) + ': ' + e.message; throw e; }
@@ -438,8 +494,9 @@ function peopleSaveBulk(me, body) {
     return { ok: true, saved, warning: warns.join('. ') || null };
   });
 }
-function peopleAdd(me, body) {
-    needAdmin(me);
+function peopleAdd(me, body, opts) {
+    const sc = opts && opts.scope ? opts.scope : null;
+    if (!sc) needAdmin(me);
     const email = String(body.email || '').trim().toLowerCase();
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw err(400, 'invalid email');
     if (!DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) throw err(400, 'email must end with ' + DOMAINS.map(x => '@' + x).join(' or '));
@@ -448,11 +505,17 @@ function peopleAdd(me, body) {
     const name = String(body.name || '').trim();
     if (!name || name.length > 60) throw err(400, 'name is required (max 60 characters)');
     const parsed = parseRoles(body) || splitRoles(['Engineer']);
+    if (sc) {
+      const bad = parsed.roles.find(r => sc.lockedRoles.includes(r));
+      if (bad) throw err(403, 'only Admin can assign the ' + bad + ' role');
+    }
     const role = parsed.role, isEng = parsed.roles.includes('Engineer');
     const global = parsed.roles.every(r => r === 'DeptHead' || r === 'Admin');
-    const section = global ? 'All' : String(body.section || '').trim().toUpperCase();
-    const department = String(body.department || '').trim() || 'Default';
+    const department = String(body.department || '').trim() || (sc ? sc.dept : 'Default');
     if (department.length > 40) throw err(400, 'department: max 40 characters');
+    if (sc && department !== sc.dept) throw err(403, 'you can only add people in department ' + sc.dept);
+    const section = global ? 'All' : (String(body.section || '').trim().toUpperCase() || (sc && sc.section ? sc.section : ''));
+    if (sc && sc.section && section !== sc.section) throw err(403, 'you can only add people in section ' + sc.section);
     if (!global && !/^[A-Z0-9_-]{1,10}$/.test(section)) throw err(400, 'section is required (letters or digits, max 10)');
     if (parsed.roles.includes('Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=?", section, department)) throw err(409, 'section ' + section + ' of department ' + department + ' already has a manager (one per section)');
     let exp = null;
@@ -461,6 +524,7 @@ function peopleAdd(me, body) {
       const v = String(v0 || '').trim().toLowerCase(); if (!v) return null;
       const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
       if (!p) throw err(400, label + ' ' + v + ' not found (add that person first)');
+      if ((p.department || 'Default') !== department) throw err(400, label + ' must be in department ' + department + ' (cross-department review is not allowed)');
       const pr = rolesOf(p); if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
       if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
       return p.id;
@@ -544,12 +608,19 @@ function peopleAdd(me, body) {
     run("UPDATE mail_outbox SET status='skipped', last_error='deactivated' WHERE status='queued' AND to_email IN (SELECT lower(email) FROM employee WHERE id=?)", id);
     if (teams) teams.setOptOut(id, true);
   }
-  function peopleActive(me, body) {
-    needAdmin(me);
+  function peopleActive(me, body, opts) {
+    const sc = opts && opts.scope ? opts.scope : null;
+    if (!sc) needAdmin(me);
     const e = one('SELECT * FROM employee WHERE code=?', String(body.code || ''));
     if (!e) throw err(404, 'person not found');
+    if (sc) {
+      if ((e.department || 'Default') !== sc.dept || (sc.section && e.section !== sc.section)) throw err(403, 'you can only manage people in your own ' + (sc.section ? 'section' : 'department'));
+      const rr = rolesOf(e);
+      if (rr.includes('Admin') || (!sc.isHead && rr.includes('DeptHead')) || (sc.isHead && e.id !== me.id && rr.includes('DeptHead'))) throw err(403, 'you cannot change this account');
+    }
     const on = body.active === true;
     if (on === !!e.active) return { ok: true, changed: 0 };
+    if (sc && !on && e.id === me.id) throw err(409, 'you cannot deactivate yourself');
     if (!on) {
       const n = one('SELECT COUNT(*) c FROM employee WHERE active=1 AND id<>? AND (reviewer_id=? OR approver_id=? OR backup_approver_id=?)', e.id, e.id, e.id, e.id).c;
       if (n) throw err(409, e.name + ' is still the reviewer, approver or backup of ' + n + ' people; reassign them first');
@@ -595,7 +666,9 @@ function peopleAdd(me, body) {
   const myScopesOrThrow = me => { const s = myScopes(me); if (!s.length) throw err(403, 'only section managers and the department head set targets here'); return s; };
   function myTargetsGet(me, year) {
     const sc = myScopesOrThrow(me), d = targetsData(year);
-    return { ...d, scopes: d.scopes.filter(s => sc.includes(s)), cells: Object.fromEntries(sc.filter(s => d.cells[s]).map(s => [s, d.cells[s]])), department: d.cells.Department || {}, editable: d.state === 'Open' || d.state === 'Planned' };
+    const parents = { Department: d.cells.Department || {} };
+    sc.forEach(s => { if (s.indexOf('/') > 0) { const dk = 'Dept:' + s.slice(0, s.indexOf('/')); if (d.cells[dk]) parents[dk] = d.cells[dk]; } });
+    return { ...d, scopes: d.scopes.filter(s => sc.includes(s)), cells: Object.fromEntries(sc.filter(s => d.cells[s]).map(s => [s, d.cells[s]])), department: d.cells.Department || {}, parents, editable: d.state === 'Open' || d.state === 'Planned' };
   }
   function targetsSave(me, year, body, only) {
     if (!only) needAdmin(me);
@@ -625,7 +698,7 @@ function peopleAdd(me, body) {
         if (!g.codes.includes(c.code)) throw err(400, 'unknown skill ' + c.code);
         const v = c.value === null || c.value === '' || c.value === undefined ? null : Math.round(Number(c.value) * 10) / 10;
         if (v !== null && !(v >= 1 && v <= 5)) throw err(400, 'target must be between 1 and 5');
-        if (v === null && c.scope === 'Department') throw err(400, 'department targets cannot be blank');
+        if (v === null && c.scope === 'Department' && c.code === 'AVG') throw err(400, 'AVG target on the All departments row is required');
         const before = g.cells[c.scope][c.code];
         if ((before === undefined ? null : before) === v) continue;
         if (v === null) run('DELETE FROM target WHERE year=? AND scope=? AND skill_code=?', y, c.scope, c.code);
@@ -912,7 +985,7 @@ function peopleAdd(me, body) {
     const dOf = s => (s.startsWith('Dept:') ? s.slice(5) : s.indexOf('/') > 0 ? s.slice(0, s.indexOf('/')) : 'Default');
     const inSel = s => sel === 'all' || (sel === 'departments' && isDept(s)) || (sel === 'sections' && !isDept(s)) || (sel.startsWith('dept:') && s !== 'Department' && dOf(s) === sel.slice(5));
     const cells = [];
-    for (const s of g.scopes) if (inSel(s)) for (const c of codes) { if (s === 'Department' && val === null) continue; cells.push({ scope: s, code: c, value: val }); }
+    for (const s of g.scopes) if (inSel(s)) for (const c of codes) { if (s === 'Department' && c === 'AVG' && val === null) continue; cells.push({ scope: s, code: c, value: val }); }
     if (!cells.length) throw err(400, 'nothing selected');
     const pyrs = pastYearsOf(body.years);
     if (body.apply !== true) return { ok: true, applied: false, cells: cells.length, changed: cells.filter(c => (g.cells[c.scope][c.code] ?? null) !== val).length, years: pyrs };
@@ -1079,7 +1152,7 @@ function peopleAdd(me, body) {
 
   // ---------- router: returns undefined when the path is not ours ----------
   function handle(method, p, q, body, me, year) {
-    if (!p.startsWith('/api/admin/') && !p.startsWith('/api/my-targets')) return undefined;
+    if (!p.startsWith('/api/admin/') && !p.startsWith('/api/my-targets') && !p.startsWith('/api/my-team')) return undefined;
     body = body && typeof body === 'object' ? body : {};
     switch (method + ' ' + p) {
       case 'GET /api/admin/overview': return overview(me);
@@ -1118,6 +1191,11 @@ function peopleAdd(me, body) {
       case 'POST /api/admin/teams/optout': return teamsOptout(me, body);
       case 'GET /api/my-targets': return myTargetsGet(me, year);
       case 'POST /api/my-targets/save': return targetsSave(me, year, body, myScopesOrThrow(me));
+      case 'GET /api/my-team': return myTeamGet(me);
+      case 'POST /api/my-team/save': return peopleSave(me, body, { scope: teamScope(me) });
+      case 'POST /api/my-team/save-bulk': return peopleSaveBulk(me, body, { scope: teamScope(me) });
+      case 'POST /api/my-team/add': return peopleAdd(me, body, { scope: teamScope(me) });
+      case 'POST /api/my-team/active': return peopleActive(me, body, { scope: teamScope(me) });
       case 'GET /api/admin/targets': return targetsGet(me, year);
       case 'POST /api/admin/targets/save': return targetsSave(me, year, body);
       case 'GET /api/admin/scale': return scaleGet(me);
