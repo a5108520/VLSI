@@ -55,7 +55,7 @@ function donut(parts, center, sub) {
   }).join('');
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
-function barChart(pts, target) {
+function barChart(pts, target, scopeLabel) {
   const W = 760, H = 210, pl = 30, pr = 8, pt = 22, pb = 26, n = Math.max(1, pts.length);
   const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(30, band * 0.4), gap = 4;
   const bar = (x, v, fill, tip) => {
@@ -66,7 +66,7 @@ function barChart(pts, target) {
   for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + l + '</text>';
   pts.forEach((p, i) => {
     const t = p.target != null ? p.target : target, x0 = pl + band * i + (band - 2 * bw - gap) / 2, last = i === pts.length - 1;
-    s += bar(x0, t, '#7cc4f5', p.year + '|Target ' + t + '|Department target (set in Admin > Targets)') +
+    s += bar(x0, t, '#7cc4f5', p.year + '|Target ' + t + '|' + (scopeLabel || 'Department') + ' target (set in Admin > Targets)') +
       '<text x="' + (x0 + bw / 2) + '" y="' + (y(t) - 4) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + t + '</text>';
     if (p.avg != null) s += bar(x0 + bw + gap, p.avg, '#16256b', p.year + '|Final ' + fmt(p.avg) + ' (target ' + t + ')|' + p.n + ' approved engineers') +
       '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(p.avg) - 4) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#16256b">' + fmt(p.avg) + '</text>';
@@ -207,8 +207,33 @@ const SKC = { RTL: '#2563eb', SYN: '#7c3aed', VER: '#0891b2', AI: '#f59e0b', SCR
 const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i % 4];
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
 S.homeDept = 'All';
+S.secExp = new Set();
 document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; route(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; route(); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-secexp]');
+  if (!b || e.target.closest('[data-go]')) return;
+  const k = b.dataset.secexp, list = document.querySelector('.seclist');
+  const st = [window.scrollX, window.scrollY, list ? list.scrollTop : 0];
+  if (S.secExp.has(k)) S.secExp.delete(k); else S.secExp.add(k);
+  Promise.resolve(pageHome()).then(() => {
+    const l2 = document.querySelector('.seclist'); if (l2) l2.scrollTop = st[2];
+    window.scrollTo(st[0], st[1]);
+  });
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-secexp-all]');
+  if (!b) return;
+  const list = document.querySelector('.seclist');
+  const st = [window.scrollX, window.scrollY, list ? list.scrollTop : 0];
+  const keys = b.dataset.keys ? b.dataset.keys.split('|').filter(Boolean) : [...document.querySelectorAll('.sexprow[data-secexp]')].map(el => el.dataset.secexp);
+  const allOpen = keys.length > 0 && keys.every(k => S.secExp.has(k));
+  if (allOpen) keys.forEach(k => S.secExp.delete(k)); else keys.forEach(k => S.secExp.add(k));
+  Promise.resolve(pageHome()).then(() => {
+    const l2 = document.querySelector('.seclist'); if (l2) l2.scrollTop = st[2];
+    window.scrollTo(st[0], st[1]);
+  });
+});
 
 function heroTrend(h) {
   const sp = h.spark || [], py = h.ptsYoY, pw = h.ptsWeek, pyr = h.prevYear;
@@ -228,7 +253,27 @@ function heroTrend(h) {
 }
 
 async function pageHome() {
-  const h = await api('/api/home' + (S.homeDept && S.homeDept !== 'All' ? '?department=' + encodeURIComponent(S.homeDept) : '')), k = h.kpi, v = $('#view');
+  let h = await api('/api/home' + (S.homeDept && S.homeDept !== 'All' ? '?department=' + encodeURIComponent(S.homeDept) : ''));
+  if (S.homeDept && S.homeDept !== 'All' && h.availableDepartments && h.availableDepartments.length && !h.availableDepartments.includes(S.homeDept)) {
+    S.homeDept = 'All';
+    h = await api('/api/home');
+  }
+  const k = h.kpi, v = $('#view');
+  const availDepts = h.availableDepartments || (h.departments || []).map(d => d.department);
+  const fullOrg = h.scope ? h.scope.fullOrg : true;
+  const oneDept = h.scope && h.scope.department ? h.scope.department : (h.departments && h.departments.length === 1 ? h.departments[0].department : null);
+  const scopeTitle = !fullOrg
+    ? (h.sections.length === 1 ? 'Section ' + (h.sections[0].name || h.sections[0].section) + (oneDept ? ' (' + oneDept + ')' : '') : (oneDept ? 'Your view \u00b7 Department ' + oneDept : 'Your visible scope'))
+    : oneDept
+      ? 'Department ' + oneDept
+      : (h.departments || []).length > 1
+        ? 'All departments (' + h.departments.length + ')'
+        : 'No engineers in cycle';
+  const shortScope = !fullOrg
+    ? (h.sections.length === 1 ? 'Section ' + (h.sections[0].name || h.sections[0].section) : 'your view')
+    : (oneDept ? oneDept : 'All departments');
+  const targetScopeLabel = !fullOrg ? shortScope : (oneDept ? 'Department ' + oneDept : 'All departments');
+  const secWord = n => n === 1 ? 'section' : 'sections';
   const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
   const kp = (l, big, sub, cls, go, q, tip) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
@@ -238,47 +283,74 @@ async function pageHome() {
   h.skills.forEach((s, i) => { idx[s.code] = i; });
   const col = c => skc(c, idx[c] || 0);
   const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
-  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + (s.dept ? '#sections/section' : '#heatmap/' + esc(s.section)) + '" style="cursor:pointer"><span>' + (s.dept ? 'Department' + (s.dname ? ' ' + esc(s.dname) : '') : 'Section ' + esc(s.name || s.section)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
+  const rowTitle = s => s.allDepts ? 'All departments' : s.dept ? 'Department ' + s.dname : 'Section ' + (s.name || s.section);
+  const rowDest = s => s.dept || M.me.role === 'Guest' ? '#sections/section' : '#heatmap/' + esc(s.section);
+  const row = (s, inner, label) => '<div class="srow w' + (s.dept ? ' dept' : '') + '" data-go="' + rowDest(s) + '" style="cursor:pointer"><span>' + esc(rowTitle(s)) + ' (' + s.total + ')</span>' + inner + '<span class="v">' + label + '</span></div>';
   const multiD = (h.departments || []).length > 1;
-  const base = (h.departments || []).length ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department })].concat(h.sections.filter(s => s.department === dp.department))) : h.sections;
-  const secs = h.department && multiD ? base.concat([Object.assign({ dept: true, section: 'All' }, h.department)]) : base;
+  const base = (h.departments || []).length ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department, key: 'dept:' + dp.department })].concat(h.sections.filter(s => s.department === dp.department).map(s => Object.assign({}, s, { key: 'sec:' + s.department + '/' + s.name })))) : h.sections.map(s => Object.assign({}, s, { key: 'sec:' + s.department + '/' + s.name }));
+  const secs = h.department && multiD ? base.concat([Object.assign({ dept: true, allDepts: true, dname: 'All departments', section: 'All', key: 'all' }, h.department)]) : base;
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
-    sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc('Section ' + s.section + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
+    sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc(rowTitle(s) + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
     leg = statusLegend();
   } else if (S.homeView === 'level') {
     cap = 'Approved engineers by final level &middot; label = avg / target';
-    sec = secs.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Section ' + s.section + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
+    sec = secs.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc(rowTitle(s) + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
     leg = levelLegend();
   } else {
-    cap = 'Avg final level stacked by skill &middot; label = avg / target (red line = target; hover it for details)';
-    sec = secs.map(s => row(s, stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc('Section ' + s.section + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target), fmt(s.avg) + ' / ' + s.target)).join('');
+    const allKeys = secs.map(s => s.key);
+    const allOpen = allKeys.length > 0 && allKeys.every(ky => S.secExp.has(ky));
+    cap = '<span class="seccap"><span>Avg final level stacked by skill &middot; click a row to expand skills &amp; targets</span>' + (allKeys.length ? '<button type="button" class="linkbtn secexpall" data-secexp-all="1" data-keys="' + esc(allKeys.join('|')) + '">' + (allOpen ? 'Collapse all' : 'Expand all') + '</button>' : '') + '</span>';
+    sec = secs.map(s => {
+      const open = S.secExp.has(s.key);
+      const title = rowTitle(s);
+      const dest = rowDest(s);
+      const bars = stk(h.skills.map(sk => { const a = (s.skills || {})[sk.code]; return a ? '<i style="width:' + a / (5 * K) * 100 + '%;background:' + col(sk.code) + '" data-tip="' + esc(title + '|' + sk.name + ': ' + fmt(a)) + '"></i>' : ''; }).join(''), s.target);
+      const head = '<div class="srow w sexprow' + (s.dept ? ' dept' : '') + (open ? ' open' : '') + '" data-secexp="' + esc(s.key) + '"><span class="slabel" title="' + esc(title + ' (' + s.total + ')') + '"><i class="stog">' + (open ? '&#9662;' : '&#9656;') + '</i>' + esc(title) + ' (' + s.total + ')</span>' + bars + '<span class="v">' + fmt(s.avg) + ' / ' + s.target + '</span><button type="button" class="sgo" data-go="' + dest + '" data-tip="' + esc('Open ' + title + '|Click to view details') + '">&#8599;</button></div>';
+      if (!open) return head;
+      const details = h.skills.map(sk => {
+        const avg = (s.skills || {})[sk.code];
+        const tgt = s.skillTargets && s.skillTargets[sk.code] != null ? s.skillTargets[sk.code] : (sk.target != null ? sk.target : s.target);
+        const diff = avg == null ? null : Math.round((avg - tgt) * 10) / 10;
+        const diffTxt = diff == null ? 'No approved ratings yet' : (diff >= 0 ? '+' + fmt(diff) + ' (meets target)' : fmt(diff) + ' vs target');
+        const met = avg != null && avg >= tgt;
+        return '<div class="ssrow"><span class="ssname" title="' + esc(sk.name) + '"><i class="sdot" style="background:' + col(sk.code) + '"></i><span class="sslabel">' + esc(sk.name) + '</span></span>' +
+          '<div class="t"><i style="width:' + (avg == null ? 0 : avg / 5 * 100) + '%;background:' + col(sk.code) + '" data-tip="' + esc(title + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(avg) + ' / 5 \u00b7 Target: ' + tgt + '|' + diffTxt) + '"></i>' +
+          '<u class="tk" style="left:' + tgt / 5 * 100 + '%" data-tip="' + esc('Target|Target ' + tgt + ' for ' + sk.name + ' in ' + title + ' (set in Admin > Targets / Team targets).') + '"></u></div>' +
+          '<span class="ssv' + (met ? ' met' : '') + '">' + fmt(avg) + ' / ' + tgt + '</span></div>';
+      }).join('');
+      return head + '<div class="ssub">' + details + '</div>';
+    }).join('');
     leg = '<div class="legend">' + h.skills.map(sk => '<span><i style="background:' + col(sk.code) + '"></i>' + esc(sk.code) + '</span>').join('') + '</div>';
   }
   const view = (id, l) => '<button class="' + (S.homeView === id ? 'on' : '') + '" data-hview="' + id + '">' + l + '</button>';
   const skillRows = h.skills.map(s => '<div class="brow" data-go="#sections/skill" style="cursor:pointer"><span><i class="chip" style="background:' + col(s.code) + '">' + esc(String(s.name).charAt(0).toUpperCase()) + '</i>' + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + s.target + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + s.target / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>' +
     (S.homeSubs ? (s.subs || []).map(b => bar(b, true, s.target)).join('') : '')).join('');
   const t0 = h.trend.length ? h.trend[0].year : h.year;
-  const deptBar = (M.departments || []).length > 1 ? '<div class="flt"><label>Department</label> <span class="sg">' + ['All'].concat(M.departments).map(dn => '<button class="' + ((S.homeDept || 'All') === dn ? 'on' : '') + '" data-hdept="' + esc(dn) + '">' + esc(dn) + '</button>').join('') + '</span></div>' : '';
+  const scopeSub = k.engineers === 0
+    ? 'Cycle ' + h.year
+    : (!fullOrg ? 'Filtered to your role\'s visibility \u00b7 ' : (availDepts.length > 1 ? 'Showing: ' + scopeTitle + ' \u00b7 ' : 'Single department \u00b7 ')) + k.sections + ' ' + secWord(k.sections) + ' \u00b7 ' + k.engineers + ' engineers';
+  const scopeBar = availDepts.length > 1
+    ? '<div class="scopebar"><span class="scopelbl">Overview scope</span><span class="sg"><button class="' + ((S.homeDept || 'All') === 'All' ? 'on' : '') + '" data-hdept="All">All departments (' + availDepts.length + ')</button>' + availDepts.map(dn => '<button class="' + ((S.homeDept || 'All') === dn ? 'on' : '') + '" data-hdept="' + esc(dn) + '">' + esc(dn) + '</button>').join('') + '</span><span class="scopesub">' + esc(scopeSub) + '</span></div>'
+    : '<div class="scopebar"><span class="scopelbl">Overview scope</span><span class="scopepill">' + esc(scopeTitle) + '</span><span class="scopesub">' + esc(scopeSub) + '</span></div>';
   v.innerHTML =
-    '' +
-    deptBar + '<div class="kpis">' +
-    kp('Engineers', k.engineers, 'across ' + k.sections + ' sections' + (k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +
+    scopeBar + '<div class="kpis">' +
+    kp('Engineers', k.engineers, 'across ' + k.sections + ' ' + secWord(k.sections) + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +
     kp('Avg final level', fmt(k.avgFinal), dl + ' &middot; target ' + k.target, 'ok', '#sections/skill', '', 'Click to see the averages by skill') +
     kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted', '', '#sections/flat', 'selfDone', 'Click to list the ' + k.selfDone + ' engineers who submitted') +
     kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed', '', '#sections/flat', 'reviewDone', 'Click to list the ' + k.reviewDone + ' engineers whose review is done') +
     kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok', '#sections/flat', 'approved', 'Click to list the ' + k.approved + ' approved engineers') +
     kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed') + '</div>' +
     '<div class="hg">' +
-    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers, ' + k.sections + ' sections, ' + h.skills.length + ' skills</div></div>' +
+    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers' + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' across ' + k.departments + ' departments' : '') + ', ' + k.sections + ' ' + secWord(k.sections) + ', ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
     heroTrend(h) + '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 7 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div></div>' +
-    '<div class="card span2"><h3>Average final level by year (approved) <span>' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target) + '</div>' +
+    '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">dept. avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div></div>' +
-    '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><p class="cap">' + cap + '</p>' + sec + leg + '</div>' +
+    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div></div>' +
+    '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><div class="cap">' + cap + '</div><div class="seclist">' + sec + '</div>' + leg + '</div>' +
     '</div>';
 }
 

@@ -17,6 +17,7 @@ const H = p => call('GET', p, HEAD);
   // ---- before: one department
   r = await H('/api/home');
   check('one department: home still returns the department list (Default only)', r.s === 200 && r.j.departments.length === 1 && r.j.departments[0].department === 'Default' && r.j.departments[0].total === 48, r.j && r.j.departments);
+  check('one department: home returns scope metadata and skillTargets', r.j.availableDepartments.join() === 'Default' && r.j.scope.mode === 'department' && r.j.scope.department === 'Default' && r.j.scope.fullOrg === true && r.j.sections.every(s => s.skillTargets && s.skillTargets.RTL != null) && r.j.department.skillTargets && r.j.department.skillTargets.RTL != null, r.j && { av: r.j.availableDepartments, sc: r.j.scope });
   r = await H('/api/sections');
   check('one department: section labels stay plain (A, B, C)', r.s === 200 && r.j.sections.map(s => s.section).join() === 'A,B,C', r.j && r.j.sections.map(s => s.section));
 
@@ -35,17 +36,28 @@ const H = p => call('GET', p, HEAD);
   // ---- home
   r = await H('/api/home');
   check('home: two department rows with 18 and 30 engineers', r.s === 200 && r.j.departments.length === 2 && r.j.departments.find(d => d.department === 'Default').total === 18 && r.j.departments.find(d => d.department === 'D2').total === 30, r.j && r.j.departments);
+  check('home: all departments scope metadata', r.j.availableDepartments.join() === 'D2,Default' && r.j.scope.mode === 'all' && r.j.scope.department === null && r.j.scope.fullOrg === true, r.j && { av: r.j.availableDepartments, sc: r.j.scope });
   check('home: every section row carries its department and plain name', r.j.sections.length === 3 && r.j.sections.every(s => s.department && /^[ABC]$/.test(s.name)) && r.j.sections.filter(s => s.department === 'D2').length === 2, r.j && r.j.sections.map(s => [s.section, s.name, s.department]));
   check('home: KPI engineers is 48 for All', r.j.kpi.engineers === 48, r.j.kpi);
   const approvedAll = r.j.kpi.approved;
   r = await H('/api/home?department=D2');
   check('home?department=D2: 30 engineers, 2 sections, only D2', r.s === 200 && r.j.kpi.engineers === 30 && r.j.sections.length === 2 && r.j.sections.every(s => s.department === 'D2'), r.j && { k: r.j.kpi, s: r.j.sections && r.j.sections.map(s => s.department) });
+  check('home?department=D2: scope metadata reflects selected dept', r.j.scope.mode === 'department' && r.j.scope.department === 'D2' && r.j.availableDepartments.join() === 'D2,Default', r.j && { av: r.j.availableDepartments, sc: r.j.scope });
   const approvedD2 = r.j.kpi.approved;
   r = await H('/api/home?department=Default');
   check('home?department=Default: 18 engineers, section A only', r.s === 200 && r.j.kpi.engineers === 18 && r.j.sections.length === 1 && r.j.sections[0].name === 'A', r.j && { k: r.j.kpi, s: r.j.sections });
   check('home: approved counts of the two departments add up to All', r.j.kpi.approved + approvedD2 === approvedAll, [r.j.kpi.approved, approvedD2, approvedAll]);
   r = await H('/api/home?department=All');
   check('home?department=All = no filter', r.s === 200 && r.j.kpi.engineers === 48, r.j && r.j.kpi);
+  // per-skill section target override reflected in /api/home skillTargets
+  r = await A('POST', '/api/admin/targets/save', { cells: [{ scope: 'D2/B', code: 'RTL', value: 4.2 }] });
+  check('admin sets D2/B RTL target override to 4.2', r.s === 200, r);
+  r = await H('/api/home?department=D2');
+  const secB = r.j && r.j.sections && r.j.sections.find(s => s.name === 'B');
+  check('home skillTargets reflects D2/B RTL target 4.2', secB && secB.skillTargets && secB.skillTargets.RTL === 4.2, secB && secB.skillTargets);
+  // restricted visibility user
+  r = await call('GET', '/api/home', 'manager.b@example.com');
+  check('approver home: fullOrg is false and availableDepartments is D2 only', r.s === 200 && r.j.scope && r.j.scope.fullOrg === false && r.j.availableDepartments.join() === 'D2', r.j && { av: r.j.availableDepartments, sc: r.j.scope });
 
   // ---- sections table
   r = await H('/api/sections');
