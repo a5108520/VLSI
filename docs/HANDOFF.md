@@ -2,6 +2,31 @@
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
+## Start here (end of session, 2026-12-28)
+This section is current. Where older sections below disagree (for example "uncommitted" Wave 1 edits, "Spec Studio not implemented"), this one wins.
+
+**State:** branch `HDL_BOX`, code pushed up to `1925ba0`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
+
+**Release:** `dist/SoCBuilder-2026.12.31-linux-x86_64.tar` (Linux only, built from `e63f6f3`, not installed or run on Linux by RICA). The release tool pruned the 2026.12.30 Linux tar from `dist/`. NOT in the release: lighter per-block save, spec block diagrams, draft specs, `spec shells`, table font fix.
+
+**Waiting on the user**
+- Linux compile with 2026.12.31 was running: did it finish, database size, memory, time to the first screen.
+- Repeated snapshots on every open of an unchanged project: not reproduced on `soc_v1` with the CLI. Need the `compiling:` line from `<project>/logs/socbuilder.log`.
+- Slow flatten validation on the GPU: run `tools/why_full_validation.py` again after the rebuild (the last run said `HASH_MISMATCH`: database older than the file).
+- Spec Studio: designer feedback on the sections and on the new diagrams (not reviewed in a browser by RICA).
+- The user cannot share the GPU design. Test on `showcase_soc` or temporary copies of it; keep test designs few.
+
+**Spec Studio: done** new / check / refresh / export, GUI panel with text editing, documentation-site layout, own block diagrams, draft specs without RTL (CLI and panel), `spec shells` (CLI only, numeric widths, one instance per block).
+**Spec Studio: not done** RTL logic diagrams (next), automatic ECR history, drag-and-drop diagram editor (design with the user first), gate level (real cells need netlist and libraries), AI-drafted text (needs an approved model). The dossier still uses the GUI schematic.
+
+**Large-design performance**
+- Measured on the user's GPU (130k instances): full load 330 s, 205 GB of 256 GB.
+- Level-by-level: the first screen comes from per-block rows (`query_service/light.py`, `persistence/blocks.py`). Search, trace, edit and expanded blocks still load everything. 40k instances: first screen under 1 s server time; database about 2.6x larger.
+- Next candidate: compact entity classes. `tools/proto_compact.py`, 40k instances: five largest kinds 1.79 GB -> 1.02 GB as slotted dataclasses (prototype only).
+- GPU build warns `mixed-vhdl-not-elaborated` (GHDL crash, `no field Identifier`): VHDL entities are ports only. Not investigated.
+
+**Tests:** full suite not run. `test_readonly_open_does_not_upgrade_older_db_and_future_version_returns_409` also fails at `100cc0f`. Long test runs: start with `Start-Process` and poll in a separate call.
+
 ## State at the end of the last session
 - Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Latest release code commit: `9217342` (pushed to `origin/HDL_BOX`).
 - **Commits pushed to `origin/HDL_BOX` since `13002c6` (`2026.12.29`):**
