@@ -34,6 +34,7 @@ from typing import Any, get_args, get_origin
 import pydantic_core
 from pydantic import BaseModel
 
+from socrtl.model.persistence.blocks import save_blocks
 from socrtl.model.schema.design_model import DesignModel
 from socrtl.model.schema.entities import (
     CheckFinding,
@@ -416,6 +417,7 @@ class SnapshotStore:
                  json.dumps({"project": model.project.model_dump(mode="json"),
                              "compilation": comp.model_dump(mode="json")}, sort_keys=True)))
             self._save_packed(sid, model)
+            save_blocks(c, sid, model)   # per-block copies for level-by-level views
             c.execute("UPDATE snapshots SET sealed = 1 WHERE snapshot_id = ?", (sid,))
             c.execute("INSERT INTO compile_log (snapshot_id) VALUES (?)", (sid,))
             c.execute("COMMIT")
@@ -605,6 +607,8 @@ class SnapshotStore:
                     c.execute(f"DELETE FROM {t.name} WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshot_archive WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshot_chunks WHERE snapshot_id = ?", (sid,))
+                if self._has_table("snapshot_blocks"):
+                    c.execute("DELETE FROM snapshot_blocks WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM snapshots WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM compile_log WHERE snapshot_id = ?", (sid,))
                 c.execute("DELETE FROM artifacts WHERE kind IN ('checkpoint', 'auto', 'build') AND name = ?", (sid,))

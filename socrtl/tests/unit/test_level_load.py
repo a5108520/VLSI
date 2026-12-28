@@ -2,8 +2,27 @@
 
 from __future__ import annotations
 
+from socrtl.model.persistence import SnapshotStore
+from socrtl.model.persistence.blocks import read_blocks
 from socrtl.services.query_service.level import level_model
 from socrtl.services.query_service.schematic import scope_graph
+
+
+def test_saved_blocks_hold_what_a_level_needs(compile_design, tmp_path):
+    _root, out = compile_design("soc_v1")
+    m = out.model
+    with SnapshotStore(tmp_path / "b.db") as st:
+        st.save(m)
+    with SnapshotStore(tmp_path / "b.db", read_only=True) as st:
+        top = next(i for i in m.instances if i.path == m.project.top)
+        kids = read_blocks(st._conn, m.snapshot_id, "children", [top.id])
+        blocks = [top.id, *(k.id for k in kids)]
+        ports = read_blocks(st._conn, m.snapshot_id, "ports", blocks)
+        edges = read_blocks(st._conn, m.snapshot_id, "edges", blocks)
+    part = level_model(m, top.path)
+    assert {k.id for k in kids} == {i.id for i in m.instances if i.parent_id == top.id}
+    assert {e.id for e in part.endpoints} <= {e.id for e in ports} | {e.id for e in m.endpoints if e.instance_id == top.id}
+    assert {e.id for e in part.edges} <= {e.id for e in edges}
 
 
 def test_one_level_gives_the_same_schematic_at_every_scope(compile_design):
