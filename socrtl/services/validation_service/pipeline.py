@@ -96,11 +96,14 @@ def validate_plan(plan: TransformationPlan, base: DesignModel, project: Resolved
         scoped_detail: str | None = None
 
         # 3a. Sound local-scope fast validation (when scope="auto" and store is None) -------
+        why: list[str] = []
         sel = (
-            select_validation_scope(plan, base, project)
+            select_validation_scope(plan, base, project, why=why)
             if scope == "auto" and store is None
             else None
         )
+        if sel is None:
+            say(f"full-chip validation: {why[0] if why else 'scoped validation is off for this run'} ...")
         if sel is not None:
             sc = run_scoped_compile(
                 sel, plan, base, ws.project, ws.root, ws.source_root,
