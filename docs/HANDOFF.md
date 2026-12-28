@@ -56,6 +56,8 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 
 - 2026-12-28: release `2026.12.31` (Linux only) built and pushed (`e63f6f3`); not installed on a target yet. `gui/e2e/spec.spec.ts` (first screen + Spec panel on soc_v1, Edge): 1 passed against the source tree. Per-block save: 40k instances 11.5 s -> 44 s; peak memory stayed below the model-load peak (not a real compile measurement).
 
+- Per-block save now groups one kind of data at a time (after release `2026.12.31`, not in it). 40k instances, one run: `save_blocks` 20.0 s -> 12.6 s, its own peak Python memory 132 -> 78 MB, same row count and stored bytes. So the block save is a small part of compile memory. RICA's view on section E: compact entity classes (Wave 3) is the most valuable item for the 205 GB load; prototype and measure first.
+
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
 - The repo is on a UNC share (`\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\02_Design\HDL_BOX`). Run git commands from that folder.

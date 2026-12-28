@@ -10,6 +10,7 @@ import json
 import sqlite3
 import zlib
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -27,25 +28,35 @@ _SCHEMA = ("CREATE TABLE IF NOT EXISTS snapshot_blocks (snapshot_id TEXT, kind T
            "PRIMARY KEY (snapshot_id, kind, block)) WITHOUT ROWID")
 
 
-def block_rows(model: DesignModel) -> dict[tuple[str, str], list[Any]]:
-    """{(kind, block instance id): objects}."""
+def block_rows(model: DesignModel) -> Iterator[dict[tuple[str, str], list[Any]]]:
+    """{(kind, block instance id): objects}, one group of kinds at a time so only its lists are held in memory."""
     rows: dict[tuple[str, str], list[Any]] = {}
 
     def put(kind: str, block: str | None, obj: Any) -> None:
         if block:
             rows.setdefault((kind, block), []).append(obj)
 
+    def done() -> dict[tuple[str, str], list[Any]]:
+        nonlocal rows
+        out, rows = rows, {}
+        return out
+
     for i in model.instances:
         put("children", i.parent_id or "<top>", i)
+    yield done()
     for e in model.endpoints:
         put("ports" if e.kind == EndpointKind.PORT else "inner", e.instance_id, e)
+    yield done()
     for c in model.port_connections:
         put("connections", c.instance_id, c)
+    yield done()
     for e in model.edges:
         if e.binding_id:
             put("edges", e.binding_id.partition("/")[0], e)
+    yield done()
     for g in model.interface_groups:
         put("groups", g.instance_id, g)
+    yield done()
     by_path = {i.path: i.id for i in model.instances}
     for f in model.check_findings:   # "findings": at an instance or anywhere below it (a node's badge counts them all)
         put("all_findings", "<all>", f)
@@ -53,20 +64,24 @@ def block_rows(model: DesignModel) -> dict[tuple[str, str], list[Any]]:
         while path:
             put("findings", by_path.get(path), f)
             path = path.rpartition(".")[0]
+    yield done()
     regions = {r.id: r for r in model.regions}
     for d in model.definitions:
         put("definitions", d.id, d)
         if d.region_id in regions:
             put("def_regions", d.id, regions[d.region_id])
+    yield done()
     for p in model.ports:
         put("def_ports", p.definition_id, p)
+    yield done()
     exprs = {x.id: x for x in model.expressions}
     for c in model.port_connections:
         if c.expression_id in exprs:
             put("expressions", c.instance_id, exprs[c.expression_id])
+    yield done()
     for f in model.files:
         put("files", "<all>", f)
-    return rows
+    yield done()
 
 
 def head_info(model: DesignModel) -> dict[str, Any]:
@@ -91,7 +106,7 @@ def save_blocks(conn: sqlite3.Connection, sid: str, model: DesignModel) -> None:
     conn.executemany(
         "INSERT OR REPLACE INTO snapshot_blocks VALUES (?,?,?,?)",
         ((sid, kind, block, zlib.compress(_ADAPTERS[kind].dump_json(objs), 1))
-         for (kind, block), objs in block_rows(model).items()))
+         for rows in block_rows(model) for (kind, block), objs in rows.items()))
     conn.execute("INSERT OR REPLACE INTO snapshot_blocks VALUES (?,'head','<all>',?)",
                  (sid, zlib.compress(json.dumps(head_info(model)).encode("utf-8"), 1)))
 
