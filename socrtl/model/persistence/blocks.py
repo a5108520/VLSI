@@ -6,8 +6,10 @@ One row per (kind, block): compressed JSON of the objects of that block. The chi
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import zlib
+from collections import Counter
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -66,6 +68,22 @@ def block_rows(model: DesignModel) -> dict[tuple[str, str], list[Any]]:
     return rows
 
 
+def head_info(model: DesignModel) -> dict[str, Any]:
+    """What the first screen shows about the whole design, kept so it needs no full load."""
+    return {"instances": len(model.instances), "endpoints": len(model.endpoints), "edges": len(model.edges),
+            "findings": len(model.check_findings), "errors": model.error_count, "warnings": model.warning_count,
+            "issues": dict(Counter(f.severity.value for f in model.check_findings))}
+
+
+def load_head_info(conn: sqlite3.Connection, sid: str) -> dict[str, Any] | None:
+    """None when the snapshot was built without per-block data (an older build): use the full load then."""
+    try:
+        row = conn.execute("SELECT data FROM snapshot_blocks WHERE snapshot_id = ? AND kind = 'head'", (sid,)).fetchone()
+    except sqlite3.OperationalError:   # no such table
+        return None
+    return json.loads(zlib.decompress(row[0])) if row else None
+
+
 def save_blocks(conn: sqlite3.Connection, sid: str, model: DesignModel) -> None:
     """Write the per-block rows of a snapshot (inside the caller's transaction)."""
     conn.execute(_SCHEMA)
@@ -73,6 +91,8 @@ def save_blocks(conn: sqlite3.Connection, sid: str, model: DesignModel) -> None:
         "INSERT OR REPLACE INTO snapshot_blocks VALUES (?,?,?,?)",
         ((sid, kind, block, zlib.compress(_ADAPTERS[kind].dump_json(objs), 1))
          for (kind, block), objs in block_rows(model).items()))
+    conn.execute("INSERT OR REPLACE INTO snapshot_blocks VALUES (?,'head','<all>',?)",
+                 (sid, zlib.compress(json.dumps(head_info(model)).encode("utf-8"), 1)))
 
 
 def load_level(conn: sqlite3.Connection, sid: str, scope: str, project: Project, compilation: Compilation) -> DesignModel:

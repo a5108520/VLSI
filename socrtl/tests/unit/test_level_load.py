@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from socrtl.model.persistence import SnapshotStore
-from socrtl.model.persistence.blocks import load_level, read_blocks
+from socrtl.model.persistence.blocks import load_head_info, load_level, read_blocks
 from socrtl.services.query_service.level import level_model
 from socrtl.services.query_service.schematic import scope_graph
 
@@ -63,3 +63,15 @@ def test_one_level_gives_the_same_schematic_at_every_scope(compile_design):
             if got != full:
                 wrong.append((path, detail, sorted(k for k in full if full[k] != got.get(k))))
     assert not wrong, f"{len(wrong)} of {2 * len(scopes)} views differ, e.g. {wrong[:6]}"
+
+
+def test_head_info_matches_the_design(compile_design, tmp_path):
+    _root, out = compile_design("soc_v1")
+    m = out.model
+    with SnapshotStore(tmp_path / "h.db") as st:
+        st.save(m)
+    with SnapshotStore(tmp_path / "h.db", read_only=True) as st:
+        info = load_head_info(st._conn, m.snapshot_id)
+        assert load_head_info(st._conn, "snap-none") is None
+    assert info["instances"] == len(m.instances) and info["endpoints"] == len(m.endpoints)
+    assert sum(info["issues"].values()) == len(m.check_findings)
