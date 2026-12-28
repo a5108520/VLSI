@@ -47,6 +47,13 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 
 - Done: section text editing in the Spec panel (`GET /api/spec/sections`, `POST /api/spec/section`; refuses a file changed on disk). `tsc` and build passed; `test_spec_api.py`, `test_spec.py`, `test_readme.py` 136 passed. Not tried in a browser.
 - Next: designer trial on one real block, then decide: diagram style or panel improvements.
+## Who is doing what (read before editing: RICA and Gemini share this folder)
+- **RICA has claimed level-by-level loading** (overlaps Wave 3 "lazy per-table load" and "lazy resolved edges" in section E: **Gemini, please do not start those**). Stage 1: block index written at compile, a loader for one level, used by hierarchy and schematic. Files: `socrtl/model/persistence/`, `socrtl/services/query_service/`, the hierarchy / schematic routes in `socrtl/apps/api/app.py`. Nothing in these is changed yet.
+- Measured: full load on a 130k-instance GPU 330 s / 205 GB. Prototype (`tools/proto_level_load.py`, not used by the tool), 40k instances: full load 52 s, top level only 0.01 s of row reads, matching the full load for instances / endpoints / edges.
+- Gemini's Wave 1 (`100cc0f`) is committed and pushed: related tests 288 passed (not the full suite), so the "uncommitted" text above is out of date.
+- Also pushed: `b367e6a` (scoped validation reports why it compiles the full chip; `tools/why_full_validation.py`, `tools/time_design_load.py`), `3931f39` (spec / dossier documentation layout).
+- Open: the user's slow flatten on the GPU (waiting for the output of `why_full_validation.py`).
+
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
 - The repo is on a UNC share (`\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\02_Design\HDL_BOX`). Run git commands from that folder.
