@@ -12,11 +12,13 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from socrtl.model.schema import (CheckFinding, ConnectivityEdge, DesignModel, Endpoint, EndpointKind, Instance,
-                                 InterfaceGroup, PortConnection)
+from socrtl.model.schema import (CheckFinding, Compilation, ConnectivityEdge, Definition, DesignModel, Endpoint, EndpointKind,
+                                 Expression, Instance, InterfaceGroup, Port, PortConnection, Project, SourceFile, SourceRegion)
 
 _CLASSES: dict[str, type] = {"children": Instance, "ports": Endpoint, "inner": Endpoint, "connections": PortConnection,
-                             "edges": ConnectivityEdge, "groups": InterfaceGroup, "findings": CheckFinding}
+                             "edges": ConnectivityEdge, "groups": InterfaceGroup, "findings": CheckFinding,
+                             "definitions": Definition, "def_ports": Port, "def_regions": SourceRegion,
+                             "expressions": Expression, "files": SourceFile}
 _ADAPTERS = {k: TypeAdapter(list[c]) for k, c in _CLASSES.items()}   # type: ignore[valid-type]
 
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS snapshot_blocks (snapshot_id TEXT, kind TEXT, block TEXT, data BLOB, "
@@ -43,8 +45,24 @@ def block_rows(model: DesignModel) -> dict[tuple[str, str], list[Any]]:
     for g in model.interface_groups:
         put("groups", g.instance_id, g)
     by_path = {i.path: i.id for i in model.instances}
-    for f in model.check_findings:
-        put("findings", by_path.get(f.instance_path or ""), f)
+    for f in model.check_findings:   # "findings": at an instance or anywhere below it (a node's badge counts them all)
+        path = f.instance_path or ""
+        while path:
+            put("findings", by_path.get(path), f)
+            path = path.rpartition(".")[0]
+    regions = {r.id: r for r in model.regions}
+    for d in model.definitions:
+        put("definitions", d.id, d)
+        if d.region_id in regions:
+            put("def_regions", d.id, regions[d.region_id])
+    for p in model.ports:
+        put("def_ports", p.definition_id, p)
+    exprs = {x.id: x for x in model.expressions}
+    for c in model.port_connections:
+        if c.expression_id in exprs:
+            put("expressions", c.instance_id, exprs[c.expression_id])
+    for f in model.files:
+        put("files", "<all>", f)
     return rows
 
 
@@ -55,6 +73,62 @@ def save_blocks(conn: sqlite3.Connection, sid: str, model: DesignModel) -> None:
         "INSERT OR REPLACE INTO snapshot_blocks VALUES (?,?,?,?)",
         ((sid, kind, block, zlib.compress(_ADAPTERS[kind].dump_json(objs), 1))
          for (kind, block), objs in block_rows(model).items()))
+
+
+def load_level(conn: sqlite3.Connection, sid: str, scope: str, project: Project, compilation: Compilation) -> DesignModel:
+    """A partial model holding what the schematic of the instance ``scope`` needs, read from the per-block rows only."""
+    scope_id = f"inst:{scope}"
+    # the parent is not always "the path before the last dot": a generate block is part of the path but is no instance
+    siblings = read_blocks(conn, sid, "children", ["<top>", *_owners(scope_id)])
+    top = next((i for i in siblings if i.path == scope), None)
+    if top is None:
+        raise KeyError(f"no instance '{scope}' in the per-block data")
+    kids = read_blocks(conn, sid, "children", [scope_id])
+    kid_ids = [k.id for k in kids]
+    blocks = [scope_id, *kid_ids]
+    edges = [e for e in read_blocks(conn, sid, "edges", blocks)
+             if e.binding_id.partition("/")[0] == scope_id or "/conn:" in e.binding_id]
+    groups = read_blocks(conn, sid, "groups", blocks)
+    wired = {x for e in edges for x in (e.source_id, e.target_id)} | {m.endpoint_id for g in groups for m in g.members}
+    eps = [*read_blocks(conn, sid, "ports", blocks),
+           *read_blocks(conn, sid, "inner", [scope_id]),
+           *(e for e in read_blocks(conn, sid, "inner", kid_ids) if e.id in wired)]
+    def_ids = sorted({i.definition_id for i in (top, *kids)})
+    # an edge can end outside the level (a binding through to an outer net): fetch those ends from their own blocks
+    missing = {x for e in edges for x in (e.source_id, e.target_id)} - {e.id for e in eps}
+    if missing:
+        outer = sorted({owner for x in missing for owner in _owners(x)})
+        found = [*read_blocks(conn, sid, "ports", outer), *read_blocks(conn, sid, "inner", outer)]
+        eps += [e for e in found if e.id in missing]
+    ep_ids = {e.id for e in eps}
+    findings = {f.id: f for f in read_blocks(conn, sid, "findings", [scope_id])
+                if f.instance_path == scope or f.endpoint_id in ep_ids or (f.instance_path or "").startswith(scope + ".")}
+
+    def ordered(items: Any) -> tuple[Any, ...]:   # by id, the order of a full load
+        return tuple(sorted(items, key=lambda o: o.id))
+
+    fields: dict[str, Any] = {name: () for name, f in DesignModel.model_fields.items() if name not in ("project", "compilation")}
+    fields.update(
+        instances=ordered([top, *kids, *read_blocks(conn, sid, "children", kid_ids)]),
+        endpoints=ordered(eps), edges=ordered(edges), interface_groups=ordered(groups),
+        definitions=ordered(read_blocks(conn, sid, "definitions", def_ids)),
+        regions=ordered(read_blocks(conn, sid, "def_regions", def_ids)),
+        ports=ordered(read_blocks(conn, sid, "def_ports", def_ids)),
+        port_connections=ordered(read_blocks(conn, sid, "connections", kid_ids)),
+        expressions=ordered(read_blocks(conn, sid, "expressions", kid_ids)),
+        files=ordered(read_blocks(conn, sid, "files", ["<all>"])),
+        check_findings=ordered(findings.values()))
+    return DesignModel.model_construct(project=project, compilation=compilation, **fields)
+
+
+def _owners(endpoint_id: str) -> list[str]:
+    """The instance ids an endpoint id can belong to: every prefix of its path ("ep:a.b.net" -> inst:a.b, inst:a)."""
+    path = endpoint_id.split(":", 1)[1]
+    out = []
+    while "." in path:
+        path = path.rpartition(".")[0]
+        out.append(f"inst:{path}")
+    return out
 
 
 def read_blocks(conn: sqlite3.Connection, sid: str, kind: str, blocks: list[str]) -> list[Any]:
