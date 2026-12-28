@@ -666,6 +666,16 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             finally:
                 store.close()
 
+    def light(snapshot: str | None):
+        """The per-block view while the design is not in memory yet; None = use the full model."""
+        from socrtl.services.query_service.light import LightView
+
+        if snapshot:   # an explicitly chosen (older) snapshot is loaded as before
+            return None
+        path = db()
+        sid = latest_sid(path)
+        return None if sid is None or (str(path), sid) in cache else LightView(path, sid)
+
     def prune_search() -> None:
         """Search lookup contexts, schematic response cache, and logic caches only for the designs the model cache still holds (GBs)."""
         keep = {k[1] for k in cache}
@@ -858,6 +868,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
     @app.get("/api/summary", response_model=Summary, tags=["meta"])
     def summary(snapshot: Snap = None) -> Summary:
+        lv = light(snapshot)
+        quick = lv.summary() if lv else None
+        if quick is not None:
+            from socrtl.services import outputs as OUT
+            return Summary(**quick, outputs_dir=str(OUT.root(quick["project_dir"])), version=socrtl.__version__,
+                           built_by_older=older(lv.sid))
         q = svc(snapshot)
         m = q.model
         issues: dict[str, int] = {"error": 0, "warning": 0, "note": 0}
@@ -888,6 +904,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     @app.get("/api/hierarchy", tags=["query"])
     def hierarchy(root: str | None = None, depth: Annotated[int, Query(ge=0, le=64)] = 3,
                   group: bool = True, snapshot: Snap = None) -> list[dict]:
+        lv = light(snapshot)
+        rows = lv.hierarchy(depth, root, group) if lv else None
+        if rows is not None:
+            return rows
         return guard(lambda: svc(snapshot).hierarchy(depth=depth, root=root, group_replicated=group))
 
     @app.get("/api/hierarchy/search", tags=["query"])
@@ -965,8 +985,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def graph(scope: str, expand: str = "", max_nodes: Annotated[int, Query(ge=1, le=5000)] = DEFAULT_MAX_NODES,
               group: bool = True, detail: bool = False, snapshot: Snap = None) -> Response:
         """`detail=true`: every port as a pin with its exact bit range, every wire unbundled."""
-        q = svc(snapshot)
         exp = tuple(x for x in expand.split(",") if x)
+        lv = light(snapshot)
+        quick = lv.graph(scope, exp, max_nodes, group, detail) if lv else None
+        if quick is not None:
+            return Response(content=quick.model_dump_json().encode("utf-8"), media_type="application/json")
+        q = svc(snapshot)
         wv = waiver_view(q)
         act_findings = wv["applied"].active
         sid = q.model.snapshot_id
@@ -1420,6 +1444,9 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         once with the last scan (``checking``: a scan is running; the first answer of a big design may be empty)."""
         import time as _t
 
+        lv = light(snapshot)
+        if lv and lv.summary() is not None:   # nothing loaded yet: source files are checked after the full load
+            return {"snapshot_id": lv.sid, "changed": [], "checking": False}
         q = svc(snapshot)
         sid = q.model.snapshot_id
         with stale_guard:
@@ -1479,6 +1506,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                 sev = Severity(severity.lower())
             except ValueError:
                 raise HTTPException(422, "severity must be note, warning or error") from None
+        lv = light(snapshot) if sev is None and instance is None and check is None else None
+        everything = lv.findings() if lv else None
+        if everything is not None:
+            return [finding_row(f, None) for f in sort_for_display(everything)]
         q = svc(snapshot)
         shown = sort_for_display(filter_findings(q.model.check_findings, sev, instance, None, check))
         by_id = {f.id: w for f, w in waiver_view(q)["applied"].rows}

@@ -18,7 +18,7 @@ from socrtl.model.schema import (CheckFinding, Compilation, ConnectivityEdge, De
                                  Expression, Instance, InterfaceGroup, Port, PortConnection, Project, SourceFile, SourceRegion)
 
 _CLASSES: dict[str, type] = {"children": Instance, "ports": Endpoint, "inner": Endpoint, "connections": PortConnection,
-                             "edges": ConnectivityEdge, "groups": InterfaceGroup, "findings": CheckFinding,
+                             "edges": ConnectivityEdge, "groups": InterfaceGroup, "findings": CheckFinding, "all_findings": CheckFinding,
                              "definitions": Definition, "def_ports": Port, "def_regions": SourceRegion,
                              "expressions": Expression, "files": SourceFile}
 _ADAPTERS = {k: TypeAdapter(list[c]) for k, c in _CLASSES.items()}   # type: ignore[valid-type]
@@ -48,6 +48,7 @@ def block_rows(model: DesignModel) -> dict[tuple[str, str], list[Any]]:
         put("groups", g.instance_id, g)
     by_path = {i.path: i.id for i in model.instances}
     for f in model.check_findings:   # "findings": at an instance or anywhere below it (a node's badge counts them all)
+        put("all_findings", "<all>", f)
         path = f.instance_path or ""
         while path:
             put("findings", by_path.get(path), f)
