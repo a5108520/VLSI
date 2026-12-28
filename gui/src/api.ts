@@ -264,7 +264,7 @@ export const api = {
   candidates: (port: string, q?: string) => get<CandidateList>("candidates", { port, limit: 15, q }),
   plan: (op: ConnectOp) => post<PlanResult>("edit/plan", { operations: [op], validate_plan: true }),
   specList: () => get<{ folder: string; specs: string[] }>("spec"),
-  specNew: (ip: string, instance: string | null) => post<{ folder: string }>("spec/new", { ip, instance }),
+  specNew: (ip: string, instance: string | null, draft = false) => post<{ folder: string }>("spec/new", { ip, instance, draft }),
   specCheck: (ip: string) => post<{ problems: string[] }>("spec/check", { ip }),
   specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
   specSections: (ip: string) => get<{ sections: { id: string; title: string; type: string; text: string; version: string }[] }>("spec/sections", { ip }),

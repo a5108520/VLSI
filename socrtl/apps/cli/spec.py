@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail
+from socrtl.services.spec_draft import is_draft
 from socrtl.services.spec_export import export_spec
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
 
@@ -21,14 +22,17 @@ def new(
     db: DbOpt = None,
     snapshot: SnapOpt = None,
     project: ProjOpt = None,
+    draft: Annotated[bool, typer.Option("--draft", help="A new design with no RTL: no database is needed.")] = False,
+    block: Annotated[list[str] | None, typer.Option("--block", help="With --draft: a planned block (repeatable).")] = None,
 ) -> None:
-    """Create spec/<IP>/ from the section template and the compiled design. An existing spec is never overwritten."""
-    model, _graph = _ctx(db, snapshot, project)
+    """Create spec/<IP>/ from the section template and the compiled design (--draft: without RTL). An existing spec is
+    never overwritten."""
+    model = None if draft else _ctx(db, snapshot, project)[0]
     root = Path(project).resolve().parent if project else Path.cwd()
-    if not (root / "project.yaml").is_file() and not project:
+    if not draft and not (root / "project.yaml").is_file() and not project:
         raise _fail("no project.yaml here: run in the project folder or pass --project")
     try:
-        folder = new_spec(model, root, ip, instance)
+        folder = new_spec(model, root, ip, instance, block)
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"created {folder}")
@@ -43,8 +47,8 @@ def export(
     project: ProjOpt = None,
 ) -> None:
     """Write the specification as one self-contained HTML page. An existing file is never overwritten."""
-    model, _graph = _ctx(db, snapshot, project)
     root = Path(project).resolve().parent if project else Path.cwd()
+    model = None if is_draft(root, ip) else _ctx(db, snapshot, project)[0]
     try:
         path = export_spec(model, root, ip, out)
     except SpecError as exc:
@@ -59,10 +63,12 @@ def check(
     snapshot: SnapOpt = None,
     project: ProjOpt = None,
 ) -> None:
-    """Differences from the RTL, blocks to review and required sections not written (exit 1 if any)."""
-    model, _graph = _ctx(db, snapshot, project)
+    """Differences from the RTL, blocks to review and required sections not written (exit 1 if any). A draft is checked
+    for consistency only."""
+    root = Path(project).resolve().parent if project else Path.cwd()
+    model = None if is_draft(root, ip) else _ctx(db, snapshot, project)[0]
     try:
-        problems = check_spec(model, Path(project).resolve().parent if project else Path.cwd(), ip)
+        problems = check_spec(model, root, ip)
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     for p in problems:

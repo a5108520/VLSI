@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from socrtl.services.spec_draft import is_draft
 from socrtl.services.spec_export import export_spec
 from socrtl.services.spec_service import SpecError, check_spec, load_template, new_spec, refresh_spec
 
@@ -22,6 +23,7 @@ class SpecIn(BaseModel):
     ip: str = Field(pattern=NAME)
     instance: str | None = None                  # spec new: the instance to describe (None = the top)
     schematic: dict[str, Any] | None = None      # spec export: the laid-out schematic the GUI is showing
+    draft: bool = False                          # spec new: a new design with no RTL
 
 
 class SectionIn(BaseModel):
@@ -91,11 +93,11 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
 
     @app.post("/api/spec/new", tags=["spec"])
     def spec_new(b: SpecIn) -> dict[str, Any]:
-        return run(lambda m, root: {"folder": new_spec(m, root, b.ip, b.instance).as_posix()})
+        return run(lambda m, root: {"folder": new_spec(None if b.draft else m, root, b.ip, b.instance).as_posix()})
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:
-        return run(lambda m, root: {"problems": check_spec(m, root, b.ip)})
+        return run(lambda m, root: {"problems": check_spec(None if is_draft(root, b.ip) else m, root, b.ip)})
 
     @app.post("/api/spec/refresh", tags=["spec"])
     def spec_refresh(b: SpecIn) -> dict[str, Any]:
@@ -103,4 +105,5 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
 
     @app.post("/api/spec/export", tags=["spec"])
     def spec_export(b: SpecIn) -> dict[str, Any]:
-        return run(lambda m, root: {"written": str(export_spec(m, root, b.ip, schematic=b.schematic))})
+        return run(lambda m, root: {"written": str(export_spec(None if is_draft(root, b.ip) else m, root, b.ip,
+                                                           schematic=b.schematic))})

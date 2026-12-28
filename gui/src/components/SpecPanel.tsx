@@ -56,6 +56,8 @@ export function SpecPanel({ onClose, instance, schematic }: {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button disabled={busy || !valid || exists}
                 onClick={() => run(async () => { const r = await api.specNew(ip, instance); await load(); return [`Created ${r.folder}`]; })}>New</button>
+        <button disabled={busy || !valid || exists} title="A new design that has no RTL yet"
+                onClick={() => run(async () => { const r = await api.specNew(ip, null, true); await load(); return [`Created a draft in ${r.folder}. Type ports, blocks and connections in spec.yaml.`]; })}>New draft (no RTL)</button>
         <button disabled={busy || !exists}
                 onClick={() => run(async () => { const r = await api.specCheck(ip); return r.problems.length ? r.problems : ["No problems."]; })}>Check</button>
         <button disabled={busy || !exists}
@@ -64,7 +66,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
                 onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export</button>
       </div>
       <p style={{ fontSize: 12, color: "#64748b" }}>
-        Export draws the schematic as it is shown now: open the spec's block in the schematic first. Save your text before exporting.
+        Export draws the block diagram from the design (a draft: from the lists in spec.yaml). Save your text before exporting.
       </p>
       {exists && (
         <div style={{ marginTop: 8 }}>

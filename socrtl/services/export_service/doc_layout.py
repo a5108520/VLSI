@@ -20,6 +20,7 @@ h1,h2,h3,h4,.sec>summary,.sec .no{color:#1f1e5a}
 .sec[open]>summary{border-bottom:0}.sec .no{font-size:20px}
 section.ch1 h3{font-size:19px}.cover{border-top:0;padding-top:0}.cover h1{color:#1f1e5a}
 .toc,.act a{display:none}
+table.grid td,table.grid td .nm,table.grid td.nm{font-family:inherit;font-size:13.5px}table.grid td.b,table.grid td .b{font-weight:400}
 table.grid{border-top:1px solid #dcdcde;border-bottom:1px solid #dcdcde}
 table.grid th{background:#fbfafd;color:#1f1e5a}table.grid th,table.grid td{border:1px solid #dcdcde}
 @media (max-width:1100px){.dl-right{display:none}.wrap{margin-right:0}}

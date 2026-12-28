@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from socrtl.model.schema import DesignModel
+from socrtl.services.spec_draft import draft_data, draft_problems, dump
 
 TEMPLATE_FILE = "spec_template.yaml"
 TYPES = ("text", "generated", "table")
@@ -90,7 +91,8 @@ def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], li
     return inst.definition_name, blocks, ports
 
 
-def new_spec(model: DesignModel, root: Path, ip: str, instance: str | None = None) -> Path:
+def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | None = None,
+             blocks_planned: list[str] | None = None) -> Path:
     """Create ``spec/<ip>/`` (spec.yaml + one file per written or table section). An existing spec is refused."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", ip):
         raise SpecError(f"'{ip}': a spec name has letters, digits, _ and - only")
@@ -98,11 +100,15 @@ def new_spec(model: DesignModel, root: Path, ip: str, instance: str | None = Non
     if folder.exists():
         raise SpecError(f"{folder} already exists: nothing written")
     version, sections = load_template(root)
-    module, blocks, ports = _facts(model, instance or model.project.top)
-    data = {"module": module, "instance": instance or model.project.top, "level": "ip", "template_version": version,
-            "status": "draft", "blocks": blocks, "ports": ports, "history": []}
+    if model is None:   # a new design: nothing to read, the lists are typed by hand
+        data = draft_data(ip, blocks_planned or [], version)
+        module, blocks = ip, data["blocks"]
+    else:
+        module, blocks, ports = _facts(model, instance or model.project.top)
+        data = {"module": module, "instance": instance or model.project.top, "level": "ip", "template_version": version,
+                "status": "draft", "blocks": blocks, "ports": ports, "history": []}
     (folder / "sections").mkdir(parents=True)
-    (folder / "spec.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    (folder / "spec.yaml").write_text(dump(data) if model is None else yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     for s in sections:
         if s["type"] == "generated":
             continue
@@ -153,10 +159,13 @@ def _compare(model: DesignModel, data: dict[str, Any]) -> list[tuple[str, str, s
     return diffs
 
 
-def check_spec(model: DesignModel, root: Path, ip: str) -> list[str]:
+def check_spec(model: DesignModel | None, root: Path, ip: str) -> list[str]:
     """Problems of spec/<ip>/: differences from the RTL, blocks to review, required sections not written."""
     folder, data = _load(root, ip)
-    out = [f"{kind} {name}: {msg}" for kind, name, msg, _f in _compare(model, data)]
+    if model is None:
+        out = draft_problems(data)
+    else:
+        out = [f"{kind} {name}: {msg}" for kind, name, msg, _f in _compare(model, data)]
     out += [f"block {b['name']}: needs review" for b in data.get("blocks") or [] if b.get("review") == "needs_review"]
     for s in load_template(root)[1]:
         if not s.get("required") or s["type"] == "generated":
@@ -176,6 +185,8 @@ def check_spec(model: DesignModel, root: Path, ip: str) -> list[str]:
 def refresh_spec(model: DesignModel, root: Path, ip: str) -> list[str]:
     """Bring the facts of spec.yaml up to date. Descriptions and section files are kept; nothing is deleted."""
     folder, data = _load(root, ip)
+    if data.get("draft") and not data.get("instance"):
+        raise SpecError(f"{ip} is a draft with no RTL yet: nothing to refresh from")
     done = []
     for kind, name, msg, fact in _compare(model, data):
         done.append(f"{kind} {name}: {msg}")

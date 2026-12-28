@@ -12,6 +12,8 @@ from socrtl.model.schema import DesignModel
 from socrtl.services import outputs as OUT
 from socrtl.services.export_service import dossier as D
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
+from socrtl.services.spec_diagram import diagrams
+from socrtl.services.spec_draft import draft_diagram
 from socrtl.services.spec_service import SpecError, load_template
 
 
@@ -110,8 +112,8 @@ def _table(head: list[str], rows: list[list[Any]]) -> str:
     return f'<div class="tw"><table class="grid"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def _generated(source: str, model: DesignModel, data: dict[str, Any], schematic: dict[str, Any] | None = None) -> str:
-    root = D._root(model, data.get("instance"))
+def _generated(source: str, model: DesignModel | None, data: dict[str, Any], schematic: dict[str, Any] | None = None) -> str:
+    root = D._root(model, data.get("instance")) if model is not None else None
     ports = data.get("ports") or []
 
     def port_table(rows: list[dict[str, Any]]) -> str:
@@ -119,21 +121,20 @@ def _generated(source: str, model: DesignModel, data: dict[str, Any], schematic:
                       [[p.get("name", ""), p.get("direction", ""), p.get("width", ""), p.get("description", "")] for p in rows])
 
     if source == "interfaces":
-        return D._top_interfaces(model, root) + "<h3>Ports</h3>" + port_table(ports)
+        return (D._top_interfaces(model, root) + "<h3>Ports</h3>" if model is not None else "") + port_table(ports)
     if source == "clocks_resets":   # recognised by port name
         return port_table([p for p in ports if D._guess_kind(str(p.get("name", ""))) in ("clock", "reset")])
     if source == "parameters":
-        return D._params_v2(model, data.get("instance"))
-    if source == "schematic":   # the diagram layout only exists in the GUI
-        picture = (f'<div class="sch">{D.render_svg(D.from_payload(schematic))}</div>' if schematic else
-                   '<div class="empty">No diagram: export from the GUI with this block open in the schematic.</div>')
+        return D._params_v2(model, data.get("instance")) if model is not None else ""
+    if source == "schematic":   # drawn from the design (or the typed lists), so it needs no open GUI view
+        picture = draft_diagram(data) if model is None else diagrams(model, data.get("instance") or model.project.top)
         return (picture
-                + _table(["Block", "Module", "State"], [[b.get("name"), b.get("module"), b.get("state")]
-                                                        for b in data.get("blocks") or []]))
+                + _table(["Block", "Module", "State"], [[x.get("name"), x.get("module"), x.get("state")]
+                                                        for x in data.get("blocks") or []]))
     return f'<div class="empty">No generator for "{D._esc(source)}".</div>'
 
 
-def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, Any] | None = None) -> str:
+def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None) -> str:
     folder = root / "spec" / ip
     try:
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8")) or {}
@@ -158,7 +159,7 @@ def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, An
     note = f'<div class="note warn">Not in the template, so not shown: {D._esc(", ".join(unused))}</div>' if unused else ""
     title = f"{ip} · implementation specification"
     info = (("Module", data.get("module")), ("Instance", data.get("instance")), ("Status", data.get("status")),
-            ("Revision", history[-1].get("rev") if history else "-"), ("Design snapshot", model.snapshot_id))
+            ("Revision", history[-1].get("rev") if history else "-"), ("Design snapshot", model.snapshot_id if model is not None else "none (draft, no RTL)"))
     titles = [str(s.get("title") or s["id"]) for s in sections] + (["Revision history"] if history else [])
     ids = [f"sec-{s['id']}" for s in sections] + (["sec-history"] if history else [])
     toc = "".join(f'<li><a href="#{D._esc(i)}">{D._esc(t)}</a></li>' for i, t in zip(ids, titles))
@@ -170,14 +171,14 @@ def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, An
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
 
 
-def export_spec(model: DesignModel, root: Path, ip: str, out: Path | None = None,
+def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None = None,
                 schematic: dict[str, Any] | None = None) -> Path:
     """Write the HTML to ``out``, or into a new run folder ``out/out_<ip>_<date>/spec/``. Never overwrites."""
     html = render_spec(model, root, ip, schematic)
     run = None
     if out is None:
         project = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8")) if (root / "project.yaml").is_file() else {}
-        run = OUT.new_run(root, ip, output_dir=(project or {}).get("output_dir"), snapshot=model.snapshot_id, scope=ip)
+        run = OUT.new_run(root, ip, output_dir=(project or {}).get("output_dir"), snapshot=model.snapshot_id if model is not None else None, scope=ip)
         out = OUT.part(run, "spec") / f"spec_{ip}.html"
     if out.exists():
         raise SpecError(f"{out} already exists: nothing written")

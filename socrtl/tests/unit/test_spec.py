@@ -58,3 +58,20 @@ def test_check_and_refresh_keep_descriptions_and_delete_nothing(soc, tmp_path): 
 def test_markdown_table_and_code():
     h = markdown("| A | B |\n|---|---|\n| 1 | `x` |\n\n```\n<raw>\n```\n")
     assert "<th>A</th>" in h and "<td><code>x</code></td>" in h and "&lt;raw&gt;" in h
+
+
+def test_draft_spec_needs_no_design(tmp_path):
+    folder = new_spec(None, tmp_path, "dma", blocks_planned=["regs", "arbiter"])
+    f = folder / "spec.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert data["draft"] and [b["state"] for b in data["blocks"]] == ["planned", "planned"]
+    assert "block arbiter: not connected" in check_spec(None, tmp_path, "dma")
+    data["ports"] = [{"name": "req_i", "direction": "input", "width": "2", "state": "planned"}]
+    data["connections"] = [{"from": "req_i", "to": "arbiter", "signals": 2}, {"from": "regs", "to": "arbiter"},
+                           {"from": "arbiter", "to": "nothing"}]
+    f.write_text(yaml.safe_dump(data), encoding="utf-8")
+    problems = check_spec(None, tmp_path, "dma")
+    assert "connection arbiter -> nothing: no port or block named nothing" in problems
+    assert not any("not connected" in p for p in problems)
+    h = export_spec(None, tmp_path, "dma").read_text(encoding="utf-8")
+    assert "<svg" in h and "arbiter" in h and "none (draft, no RTL)" in h
