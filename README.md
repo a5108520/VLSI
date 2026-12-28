@@ -61,20 +61,55 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 
 `?as=<email>` or `?as=guest` · `?exp=RTL,AI` (expand skill columns) · `?hsubs=1` (sub-skills on home bars) · `?hview=status|level` · `?cf=Header~v1|v2;Header2~v` (preset column filters) · `?pollms=<ms>` (refresh interval, default `5000`) · `?bell=open`.
 
-## 3. Roles, Departments & Sections
+## 3. Roles, Permissions & Visibility
 
-| Role | Visibility | Capabilities |
-|---|---|---|
-| **Engineer** | Own record and history | Submits personal goals and self-evaluation; proposes cell edits. |
-| **Reviewer** | Assigned engineers | Enters reviewer levels and notes; submits reviews. |
-| **Approver** *(section manager)* | Own section in own department | Sets final levels, approves records, decides change requests, sets section targets (`#mytargets`). |
-| **DeptHead** | All departments (read-only outside own), audit log | Approves in **own** department when reviewer = approver; sets department targets (`#mytargets`). |
-| **Admin** | Everything, Admin console, audit log | Manages skills, cycles, people, targets, level scale, mail/Teams. **No scoring or approval rights on its own.** |
-| **Guest** | Home, section table, skill table (no emails or engineer details) | Read-only. |
+### 3.1 What Each Role Can View / See
 
+| Role | Pages / tabs accessible | Visible people & scope | Unapproved ratings & notes | Emails, managers & audit log |
+|---|---|---|---|---|
+| **Guest** | `#home`, `#sections/section`, `#sections/skill` | Aggregate section/department counts & averages only | Hidden (`Approved` averages only) | No emails, managers, engineer details, or audit log |
+| **Engineer** | `#home`, `#sections/*`, `#engineer/<self>`, `#form/<self>`, `#requests` | **Own record and history** only | **Cannot see Reviewer/Final levels or Reviewer/Approver notes** on own unapproved cycle *(enforced in form, Engineers tab provisional preview, detail drawer, cell details & exports)* | Own info only; no audit log |
+| **Reviewer** | `#home`, `#sections/*`, `#engineer/*`, `#form/*`, `#requests` | **Assigned engineers** (`reviewer_id = me`) | Sees Self + Reviewer levels & notes | Sees assigned engineers' emails/managers; no audit log |
+| **Approver** *(section manager)* | Same as above + **`#myteam`** (`Targets` & `Roles & assignments`) | **Own section & department** + engineers where assigned as `approver_id` or `backup_approver_id` (read-only watcher at every stage) | Sees Self + Reviewer + Final levels & notes | Sees emails/managers in scope; no audit log |
+| **DeptHead** | Same as above + **`#myteam`** + **`#audit`** | **All departments** (read-only outside own department) | Sees Self + Reviewer + Final levels & notes | Sees all emails/managers + **Audit log** |
+| **Admin** | Everything + **`#audit`** + **`#admin/*`** | **All departments & people** | Sees everything | Sees all emails/managers + **Audit log** *(Admin alone has no scoring/approval rights)* |
+
+### 3.2 What Each Role Can Edit & Approve
+
+| Action | Engineer | Reviewer | Approver *(Section Mgr)* | DeptHead | Admin *(alone)* |
+|---|---|---|---|---|---|
+| Set **Personal goals** & **L&D plan** | Own record (`Draft`, `goal_done=0`) | — | — | — | — *(Direct edit outside form)* |
+| **Goal review** (Confirm / Send back) | — | Assigned engineers | — | — | — |
+| **Reopen goals** (before self-eval submit) | Own record | — | — | — | Any record |
+| Submit **Self-evaluation** & **L&D actual** | Own record (`goal_done=1`) | — | — | — | — |
+| Submit **Review** & **Reviewer notes** | — | Assigned engineers | — | — | — |
+| **Final & Approve** + **Approver notes** | — | — | Assigned / backup engineers | Own dept when `reviewer = approver` | — |
+| **Send back** (from Self-eval / Review) | — | Assigned (`SelfEvaluated`) | Assigned (`Reviewed`) | Escalated (`Reviewed`) | — |
+| Propose **Change request** (level / L&D) | Own record (open cycle) | Assigned engineers (open cycle) | Own assigned role only | Own assigned role only | — *(uses Direct edit)* |
+| Propose **Change request** (own Experience) | Own record (open cycle) | — | — | — | — |
+| Approve / Reject **Change request** | — | — | Assigned / backup *(never requester)* | Own dept when `reviewer = approver` | — |
+| **Edit directly (Admin)** *(no approval; reason required)* | — | — | — | — | Open & closed years |
+| Set **Targets** (`#myteam/targets` / `#admin/targets`) | — | — | Own section (open/planned) | Own department (open/planned) | All scopes + closed years + bulk + copy |
+
+### 3.3 Team & People Management (`#myteam/roles` vs `#admin/people`)
+
+| Capability | Approver *(Section Mgr)* | DeptHead | Admin |
+|---|---|---|---|
+| **People in scope** | Active & inactive in **own section & department** *(no `Admin` or `DeptHead` accounts)* | Active & inactive in **own department** *(no `Admin` accounts or other `DeptHead`s)* | Everyone |
+| **Editable roles** | `Engineer`, `Reviewer` only *(locked roles preserved)* | `Engineer`, `Reviewer`, `Approver` *(cannot grant/revoke `DeptHead` or `Admin`)* | All 5 roles |
+| **Edit Name / Email / Code / Exp** | Yes *(within scope)* | Yes *(within scope)* | Yes |
+| **Edit Reviewer / Approver / Backup** | Yes *(same department only)* | Yes *(same department only)* | Yes *(same department only)* |
+| **Add user / Deactivate / Reactivate** | Yes *(within own section; cannot deactivate self)* | Yes *(within own dept; cannot deactivate self)* | Yes *(cannot deactivate domain self)* |
+| **Move Section** | No *(locked to own section)* | Yes *(within own department)* | Yes *(any section)* |
+| **Move / Rename Department** | No | No | Yes |
+| **CSV import / Bulk change / Past years** | No | No | Yes |
+
+### 3.4 Key Permission Rules
+
+- **No cross-department review/approval:** Reviewer, approver, and backup approver **must belong to the same department** as the engineer. Enforced globally across `My team` and `Admin` (`peopleSave` & `peopleAdd`).
 - **Multiple roles per person:** Rights are the union of all roles. `employee.role` holds the primary role (precedence: `Engineer`, `Approver`, `DeptHead`, `Reviewer`, `Admin`); `employee.extra_roles` holds additional roles. Admin *alone* cannot review, approve, or act as backup; Admin combined with another role can. Addresses in `SKILL_ADMIN_EMAILS` always receive Admin on top of their assigned roles.
-- **Departments and sections:** Every person belongs to one `department` (default `Default`) and one `section`. Section names are unique per department. `DeptHead` and `Admin` use section `All` when they hold no other role. Each `(department, section)` has one `Approver`. Reviewer, approver, and backup approver are assigned per engineer (cross-department assignments are allowed when explicitly set by Admin).
-- **Manager resolution:** An engineer's `manager_email` mirrors their assigned approver (updated automatically on people/role/assignment changes; never self). A section's displayed manager is its Approver, else the most common engineer manager. Hidden from Guests.
+- **Conflict of interest & escalation:** Nobody may review or approve their own record. If an engineer's Reviewer and Approver are the same person, final approval automatically escalates to the **DeptHead** of that engineer's department. A **backup approver** shares full approval rights with the primary approver.
+- **Departments, sections & managers:** Every person belongs to one `department` (default `Default`) and one `section`. Section names are unique per department. `DeptHead` and `Admin` use section `All` when they hold no other role. Each `(department, section)` has one `Approver`. An engineer's `manager_email` mirrors their assigned approver (never self). Hidden from Guests.
 - **Deactivation & historical integrity:** Deactivating an employee (single, bulk, or by domain) automatically opts them out of **both E-mail (`mail_optout`) and Teams (`teams_optout`)** and marks already-queued messages as `skipped`. Past **closed** years are unaffected because `cycle_employee` freezes each person's snapshot when a cycle closes.
 
 ## 4. Assessment Workflow & Scoring
@@ -133,13 +168,13 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | **0. Open cycle** | Admin | Set mandatory `goal_due` (≤ `self_due`), `self_due`, `review_due`, and `final_due`, then **Open**. Creates `Draft` records (`goal_done=0`) and copies targets. | **Not started** (`Draft`, `goal_done=0`) |
 | **1. Personal goals** *(mandatory)* | Engineer | Set a goal level (1–5) for every sub-skill (skill goal = weighted mean) and fill in **L&D plan** (skill and/or sub-skill, optional), then click **Submit goals** (sent to Reviewer). | **Goals in review** (`Draft`, `goal_done=2`) |
 | **2. Goal review** | Reviewer | Check Personal goals and **L&D plan** (read-only). Click **Confirm goals** (optional feedback shown to the engineer) to unlock Self-evaluation, or **Send back** (mandatory feedback) for revision. | **Goals confirmed** (`Draft`, `goal_done=1`) |
-| **3. Self-evaluation** | Engineer | Rate each sub-skill 1–5, enter notes/evidence, and update **L&D actual** (learning completed), then **Submit** (locks stage, sent to Reviewer). **L&D plan** stays locked; **Reopen goals** returns to Step 1 and requires re-confirmation. | **Self-evaluated** (`SelfEvaluated`) |
-| **4. Review** | Reviewer | Enter reviewer levels and notes per sub-skill, then **Submit** (sent to Approver / DeptHead). Ratings and notes remain hidden from the engineer until **Approved**. | **Reviewed** (`Reviewed`) |
-| **5. Final & Approve** | Approver *(or own DeptHead if reviewer = approver)* | Review/adjust final sub-skill levels (comment required if `\|final - reviewer\| >= 2` or overriding a calculated skill level) and click **Final & Approve** to lock the record and release levels to the engineer in one step. | **Approved** (`Approved`) |
+| **3. Self-evaluation** | Engineer | Rate each sub-skill 1–5 and update **L&D actual** (learning completed), then **Submit** (locks stage, sent to Reviewer). **L&D plan** stays locked; **Reopen goals** returns to Step 1 and requires re-confirmation. | **Self-evaluated** (`SelfEvaluated`) |
+| **4. Review** | Reviewer | Enter reviewer levels and optional **Reviewer notes** per skill, then **Submit** (sent to Approver / DeptHead). Ratings and notes remain hidden from the engineer until **Approved**. | **Reviewed** (`Reviewed`) |
+| **5. Final & Approve** | Approver *(or own DeptHead if reviewer = approver)* | Review/adjust final sub-skill levels (sees Reviewer's comment above the Approver note box; comment required if `\|final - reviewer\| >= 2` or overriding a calculated skill level) and click **Final & Approve** to lock the record and release levels to the engineer in one step. | **Approved** (`Approved`) |
 
 **Field editability by stage** *(open cycle with mandatory `goal_due`; Admin can always direct-edit cells outside the form with a reason)*:
 
-| Stage | Actor | Personal goal | L&D plan | Self + note | L&D actual | Reviewer + note | Final + note |
+| Stage | Actor | Personal goal | L&D plan | Self | L&D actual | Reviewer + note | Final + note |
 |---|---|---|---|---|---|---|---|
 | **Personal goals** | Engineer | **Editable** | **Editable** | Locked | Locked | Hidden | Hidden |
 | **Goal review** | Reviewer | Read-only | Read-only | Locked | Locked | Hidden | Hidden |
@@ -147,6 +182,8 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | **Review** | Reviewer | Read-only | Read-only | Read-only | Read-only | **Editable** | — |
 | **Final & Approve** | Approver / DeptHead | Read-only | Read-only | Read-only | Read-only | Read-only | Default = Reviewer, **Editable** |
 | **Approved** | All | Locked | Locked *(change request)* | Locked | Locked *(change request)* | Visible to all | Visible, Locked *(change request)* |
+
+*(The form's notes column is **Reviewer / Approver notes** — engineers do not have a separate `self_note` box; **L&D actual** covers learning/delivery notes.)*
 
 ### 4.3 Visibility, Send-Back, Escalation & Deadlines
 
@@ -171,7 +208,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 - **Averages:** Engineer average = mean of skill finals. Section and department averages = mean of **Approved** engineers only (1 decimal; missing values show `-`, never `0`).
 - **L&D plan & actual:** Available **per skill** (`assessment.ld_plan` / `ld_actual`) and **per sub-skill** (`sub_assessment.ld_plan` / `ld_actual`). Stage-gated by workflow step: **L&D plan** in **Personal goals** (locked on submit), **L&D actual** in **Self-evaluation** (both locked during Review and Final & Approve). Stage-gated only—text is not forced on every row.
 - **Fill from past year:** While editing `#form/<code>`, choose an earlier approved year and click **Fill** to copy values into **empty editable fields only** (`GET /api/form/<code>/past?from=<year>`): during **Personal goals**, fills goal levels and skill/sub-skill **L&D plan**; during **Self-evaluation**, fills final levels, personal target, and skill/sub-skill **L&D actual**. Notes are not copied, and nothing is saved until you click **Save draft**.
-- **Level definitions:** Extra definitions configured in **Admin > Level scale** (`level_def`, scoped to all skills, one skill, or one sub-skill) render beneath the assessment form as a collapsible **Sub-skill × Level (`L1`–`L5`) matrix table** (with deduplicated level headers, color-coded badges, sticky sub-skill column, and multi-skill filter pills) and inside the cell details panel.
+- **Level definitions:** The **`Default scale`** (`L1`–`L5` Description & Expected evidence from `level_scale`) always renders beneath the assessment form alongside any custom `level_def` matrices configured in **Admin > Level scale** (e.g. `AI_ML`, scoped to all skills, one skill, or one sub-skill) as collapsible **Sub-skill × Level (`L1`–`L5`) matrix tables** with color-coded badges, sticky sub-skill column, and multi-skill filter pills. Level definitions also appear on legend/cell hover and inside the **Cell Details**, **Propose Changes**, **Direct Edit**, and **Request an Edit** dialogs (with live row highlight as you pick a level).
 
 ## 5. UI, Inline Editing & Change Requests
 
@@ -179,21 +216,21 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 
 | Route | View |
 |---|---|
-| `#home` | Clickable KPI cards, cumulative approval trendline (vs. last year & 7 days ago), 12-year Target vs. Final chart, status/skill bars (sub-skills toggle), section card grouped under department rows. When 2+ departments exist, a **Department switcher** filters KPIs and charts (`GET /api/home?department=`). |
-| `#sections/section` · `skill` · `flat` | **By section** expands departments → sections → engineers in place; Guests see summary counts and averages only. |
+| `#home` | Always-visible **Overview scope bar** (single-dept pill / role scope, or multi-dept switcher via `GET /api/home?department=`; single non-`Default` dept consistently resolves `Dept:<name>` targets). Clickable KPI cards, cumulative approval trendline, 12-year Target vs. Final chart, status/skill bars (sub-skills toggle), and **Section card** where **`By skill`** rows click to expand inline per-skill bars with per-section/department target lines (`skillTargets`), `Expand all / Collapse all`, and `↗` drill-down. |
+| `#sections/section` · `skill` · `flat` | **By section** expands departments → sections → engineers in place; Guests see summary counts and averages only. Engineers tab shows **vs Personal goal** cues (Option A: `▼` below, `✓` met, `▲` above, muted `G#` when unrated), **provisional Self/Reviewer preview** (`3ˢ`/`3ᴿ` dashed cells, ON by default via toolbar toggles; hidden from engineers on own unapproved cycle), and a sortable **`vs Goal` summary column & filter**. |
 | `#heatmap/<section>` · `#sections/engineer` | Engineers list (filtered entry views). |
-| `#engineer/<code>` | Side panel with self/reviewer/final, gap, target, 5-year trend, sub-skills, L&D per skill, and History tab (`Esc` closes). |
-| `#form/<code>` | Stage-aware assessment form (goals, self-eval, review, Final & Approve, Fill from past year). |
+| `#engineer/<code>` | Side panel with Self/Reviewer/Final (level definitions on hover), gap, **Personal goal & `vs Goal`** for skills and sub-skills, 5-year trend, **Reviewer / Approver notes & L&D** (including sub-skill L&D), History tab, and **Engineer Profile exports** (**Excel** 2-sheet Profile + History, **CSV**, and standalone **PDF / Print** dossier). `Esc` closes. |
+| `#form/<code>` | Stage-aware assessment form (goals, goal review, self-eval, review, Final & Approve, Fill from past year, `Reviewer / Approver notes`, `Default scale` + custom level definition matrices). |
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
-| `#mytargets` | Team targets (`Approver`: own section; `DeptHead`: own department; open/planned years only). |
+| `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
 | `#admin/...` | Admin console (see [Section 6](#6-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
 
-### Tables, inline editing & live updates
+### Tables, exports, inline editing & live updates
 
-- **Tables:** Excel-style column filters (search, tick values, Select all; group/total rows stay visible), sortable columns, expandable skill → sub-skill headers, **Copy / CSV / Excel** (`public/xlsx.js`, no library) exports of visible rows, and browser **Print / Save as PDF**. Ctrl-click selects individual level cells; Shift-click selects the visible column (`Set level for all`, max 200 cells, non-calculated cells only).
+- **Tables & exports:** Excel-style column filters (search, tick values, Select all; group/total rows stay visible; strips goal markers cleanly), sortable columns, expandable skill → sub-skill headers, **Copy / CSV / Excel** (`public/xlsx.js`, zero-dependency multi-sheet `.xlsx`), and **landscape Print / Save as PDF**. On the **Engineers tab**, `Excel` exports **all filtered engineers** (even when sections/sub-skills are collapsed) into a **3-sheet workbook** (`Summary`, `Sub-skills`, `L&D`) with clean numeric cells; `CSV` and `Copy` export the `Summary` sheet. Ctrl-click selects individual level cells; Shift-click selects the visible column (`Set level for all`, max 200 cells, non-calculated cells only).
 - **Proposals & basket:** Any cell (final level, Exp, L&D plan/actual, including empty `-` cells) in an open cycle can be edited through approval. Click a cell → **Propose changes** → adds to the bottom basket (one engineer per batch) → **Review and submit for approval** with one Reason, Evidence, and chosen Approver (defaults to assigned approver). Approvers decide per line or **Approve all / Reject all** per batch (reject requires a comment). Rejected requests can be revised and resent. Admin sees **Edit directly (Admin)** (immediate save, reason required, audited). Note: an approved edit to a level on an unapproved record is stored, but averages count only `Approved` records.
 - **Bell & live refresh:** Notification bell separates **To do** (drives badge count; own-department only for DeptHead when reviewer = approver) from **Sent / updates**. Clients poll `/api/version` every 5 seconds; read-only views refresh in place, while forms and Admin screens display an update notice instead of overwriting edits.
 - **Sign-in (email only — no SSO yet):** Accepts listed-domain emails from the people list (or `SKILL_ADMIN_EMAILS`). **No password is checked**; run on a trusted internal network only until SSO is integrated.
@@ -205,8 +242,8 @@ With two or more departments, sections display as `Department/Section` and table
 | **Overview** | High-level cycle and setup summary. |
 | **Skills & sub-skills** | Weights must total 100%, sub-skill shares 100% per skill. Supports `Active from`, retiring (preserves history), and renaming skill codes (2–8 chars `[A-Z0-9_]`, `AVG` reserved; updates targets and pending requests). |
 | **Cycles & deadlines** | Plan, open (prefills experience +1 and copies targets; `goal_due` mandatory), and close cycles; **+ Add past year**, **Fill missing people / cells**, and **Add person** for historical years. |
-| **Roles & assignments** | Edit name, email, code, roles, department, section, experience, reviewer, approver, backup. Role/dept/section/assignment edits require a reason. Includes **Save all changes** (up to 200 rows, transactional), **Bulk change...** (`POST /api/admin/people/bulk-change`), **Import CSV** (preview first, up to 500 rows, comma/semicolon), and single/bulk/domain deactivation (`Deactivate placeholder people`), which auto opts users out of E-mail and Teams. |
-| **Targets** | Default `3.5`. Lookup precedence: exact section (`A` in `Default`, `Dept/A` elsewhere) → `Dept:<name>` → `Department`. Includes **Bulk change...** (`POST /api/admin/targets/bulk`). Open/planned edits are also exposed in `#mytargets`. |
+| **Roles & assignments** | Edit name, email, code, roles, department, section, experience, reviewer, approver, backup (**same department only — no cross-dept review**). Role/dept/section/assignment edits require a reason. Includes **Save all changes** (up to 200 rows, transactional), **Bulk change...** (`POST /api/admin/people/bulk-change`), **Import CSV** (preview first, up to 500 rows, comma/semicolon), and single/bulk/domain deactivation (`Deactivate placeholder people`), which auto opts users out of E-mail and Teams. Scoped management for `Approver` / `DeptHead` lives in `#myteam/roles`. |
+| **Targets** | **`AVG *` (mandatory on *All departments*)** sets the overall target (1–5; default `3.5`). **Individual skill targets are optional** — blank cells inherit from the parent row or fall back to **`AVG`**, shown as grey watermarks inside empty boxes. Lookup precedence: exact section (`A` in `Default`, `Dept/A` elsewhere) → `Dept:<name>` → `Department` → scope `AVG` → `3.5`. Includes **Bulk change...** (`POST /api/admin/targets/bulk`). Open/planned edits are also exposed in `#myteam/targets`. |
 | **Level scale** | Edit level 1–5 names, descriptors, evidence, colors, and extra `level_def` rows (all skills, one skill, or one sub-skill). |
 | **Past years** | Enter pre-dashboard years cell by cell (no CSV import of results): set skill `Active from` → **+ Add past year** → **Edit directly (Admin)** in the Engineers list (level `0`/blank clears) → set targets. A person is `Approved` in a past year while at least one level exists. Also edit stored `cycle_employee` records and **Rename a department** (targets follow; refuses duplicate Approvers). |
 | **E-mail** | View mode, token status, agent heartbeat, recent messages, **Scan now**, **Send test mail**, and per-person opt-out. |
@@ -304,8 +341,8 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 
 All UI routes accept `?year=` and `?as=<email>`.
 
-- **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/version`.
-- **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`.
+- **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
+- **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
 - **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/hook|test|optout`, plus skills, targets, and level-scale endpoints.
 - **Agents (`Authorization: Bearer <token>`):**
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
@@ -329,7 +366,7 @@ src/
   teams.js     Teams Adaptive Cards, outbox, webhooks, and Teams agent endpoints
   portcheck.js Port availability helper for run_skill_dashboard.csh
 public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
-               colfilter.js, modal.js, cell.js, xlsx.js
+               colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
 tools/         teams_agent.csh, mail_agent.csh, mail_agent.js
 tests/         run.js + 10 suites (migrate, guest, workflow, admin, notify,
                empty, mail, dept, agent, teams)
@@ -342,7 +379,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (760 assertions)** — `migrate 16`, `guest 38`, `workflow 180`, `admin 309`, `notify 40`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (800 assertions)** — `migrate 16`, `guest 38`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 21`, `dept 59`, `agent 25`, `teams 32`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

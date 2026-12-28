@@ -12,19 +12,18 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Seed data:** `data/skill.db` uses placeholder `@example.com` data (48 engineers across A/B/C, 6 skills / 20 sub-skills, 2023–2025 closed, 2026 open, 2027 planned). Switch to real data via Admin or start empty (`node src/seed.js --empty --force` / `START_EMPTY = 1`).
 
 ## 2. State now
-- **Latest pushed commit before this doc update:** `000b51e` (Approver as watcher across all assessment workflow steps).
+- **Latest pushed commit before this doc update:** `d564b01` (Exports, reviewer/approver notes, mandatory AVG target, My team scoped management).
   - Recent commits:
+    - `d564b01` Upgrade exports and profile print, use reviewer/approver notes, clarify AVG target, add My team scoped management
+    - `464ae71` Add goal comparison cues on Engineers tab and default-scale level definitions across UI
+    - `4af7fe7` Clarify Overview department scope and add expandable skill targets in Section card
+    - `4d60652` Update HANDOFF.md to current state (v17, goal review, watcher, Teams verified)
     - `000b51e` Add Approver as watcher across all assessment workflow steps
     - `ba065ef` Add Reviewer confirmation gate for Personal goals
     - `775f692` Show receiver on assessment form submit confirmation and banner
     - `159f5ad` Expand Assessment Workflow & Scoring guide in README
     - `c611012` Stage-gate L&D plan in Personal goals and L&D actual in Self-evaluation
     - `ecb1f42` Render assessment form level definitions as a Sub-skill x Level matrix table
-    - `6e7ac44` Auto opt-out deactivated users from mail/Teams and consolidate README
-    - `6abd170` Configure TEAMS_NO_PROXY for Power Automate webhooks in run_skill_dashboard.csh
-    - `6934e01` Warn on proxy env at startup and log Teams agent proxy mode
-    - `9393586` Add -f to avoid proxy problem
-    - `b609f2a` Fix L&D for sub-skills, fix MSTeam failure
 - **Schema version: `v17`** (`MIGRATIONS` in `src/db.js`). Older programs refuse a newer DB—back up `skill.db` before upgrading on shared `DATA_DIR`.
   - `v1`–`v12`: baseline, `skill.retired_from`, `cycle_employee`, cycle snapshots, `chosen_approver_id`, `batch_id`, `employee.extra_roles`, `level_def.subskill_id`, manager fixes, `department`, `cycle_employee.extra_roles`.
   - `v13`: goal step (`cycle.goal_due`, `assessment_status.goal_done` default `1`, `sub_assessment.goal_level`).
@@ -32,7 +31,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **10 suites (760 assertions, 0 failures)**: `migrate 16`, `guest 38`, `workflow 180`, `admin 309`, `notify 40`, `empty 67`, `mail 21`, `dept 32`, `agent 25`, `teams 32`. (API-level tests only; front end is not click-tested automatically.)
+- **Tests:** `tests/run.js` passes all **10 suites (800 assertions, 0 failures)**: `migrate 16`, `guest 38`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 21`, `dept 59`, `agent 25`, `teams 32`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -75,14 +74,18 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Stage-gated L&D:** Enforced both in `src/workflow.js` (`writeLevels`, `canEditLdPlan`, `canEditLdActual`) and `public/workflow.js`. `L&D plan` editable in `Personal goals` (locked once submitted; legacy cycles without `goal_due` allow plan in `self`); `L&D actual` editable in `Self-evaluation`. Both locked in `Review` and `Final & Approve`. Text is not forced on every row.
 - **Receiver routing:** `/api/form/<code>` returns `routing: { reviewer, approver, watcher, nextReceiver }`. Every `/submit`, `/confirm-goals`, `/approve`, and `/reject` returns `receiver` and `watcher`; dialogs and banners name the exact receiver.
 - **Approver as Watcher:** Assigned `approver_id` and `backup_approver_id` (or department's `DeptHead` when Reviewer = Approver) have read visibility at every stage (`visible()` in `src/server.js`). Shown as `Watcher (Approver)` / `Watcher (Department Head)` in the form header, dialogs, and banners (deduplicated when already the active receiver). In `src/notify.js`, `isWatcher` posts `kind: 'watcher'` updates to **Sent / updates** (excluding active reviewer; `backup_approver_id` does **not** inflate `todo` badge!). Primary approvers receive overdue alerts at every stage including **Personal goals** and **Goal review**. `src/mail.js` copies `approversOf(e)` on goal confirmation, self-evaluation review, and all due/overdue mails.
-- **Level definitions matrix:** `levelDefs` in `public/app.js` + `.ldm` rules in `public/style.css` render definitions beneath the assessment form as collapsible **Sub-skill × Level (`L1`–`L5`)** matrices with deduplicated level headers, color-coded `L1`–`L5` badges, sticky sub-skill column, and multi-skill filter pills (`.ldm-wrap` keeps CSV/Excel export and column filters untouched).
+- **Level definitions matrix & dialogs:** `levelDefs` in `public/app.js` always includes a **`Default scale`** (`L1`–`L5` Description & Expected evidence) matrix alongside custom `level_def` matrices (e.g. `AI_ML`). Level definitions also show on legend/cell hover and inside Cell Details, Propose Changes, Direct Edit, and Request Edit dialogs (`public/cell.js`, `public/modal.js`, `public/workflow.js`) with live row highlighting.
+- **Reviewer / Approver notes:** Replaced the form's `Note / evidence` column with **`Reviewer / Approver notes`** (no engineer `self_note` box; `L&D actual` covers engineer learning/delivery; Approver sees Reviewer's comment above their textarea). DB columns kept for backwards compatibility.
+- **Overview scope & expandable Section card:** `/api/home` returns `availableDepartments`, `scope`, and per-scope `skillTargets`; single non-`Default` depts resolve `Dept:<name>` targets consistently. Always-visible `.scopebar` clarifies scope; Section card `By skill` rows click to expand inline per-skill bars with individual red target lines + `↗` drill-down.
+- **Engineers tab goals, provisional preview & exports:** Option A `▼`/`✓`/`▲` goal indicators + `G#` unrated markers + dashed `3ˢ`/`3ᴿ` provisional Self/Reviewer preview (both toggles ON by default; reviewer privacy preserved) + sortable `vs Goal` column & filter. `public/xlsx.js` supports multi-sheet `.xlsx`: Engineers tab exports 3-sheet workbook (`Summary`, `Sub-skills`, `L&D` across all filtered rows); Engineer drawer shows `Personal goal`, `vs Goal`, **Reviewer / Approver notes & L&D**, and exports 2-sheet Profile + History `.xlsx`, CSV, and standalone `#printProfile` PDF/Print.
 - **Fill from past year:** `GET /api/form/<code>/past?from=<year>` copies empty editable fields only (`goal` stage: goal levels + skill/sub-skill `L&D plan`; `self` stage: final levels + personal target + skill/sub-skill `L&D actual`).
 - **Any-cell editing & basket:** Open-cycle cell edits go through change requests (single or batch per engineer, chosen approver, revise & resend on rejection). Admin has **Edit directly (Admin)** with mandatory reason.
 
-### Admin, roles, departments & deactivation
-- **Multi-role & departments:** `employee.role` (primary order: Engineer, Approver, DeptHead, Reviewer, Admin) + `employee.extra_roles`. One `department` (default `Default`) and `section` per person; one `Approver` per `(department, section)`. DeptHead reads all departments and approves only in own department when Reviewer = Approver. Admin alone has no scoring/approval rights.
+### Admin, My team, roles, departments & deactivation
+- **Multi-role & departments:** `employee.role` (primary order: Engineer, Approver, DeptHead, Reviewer, Admin) + `employee.extra_roles`. One `department` (default `Default`) and `section` per person; one `Approver` per `(department, section)`. DeptHead reads all departments and approves only in own department when Reviewer = Approver. Admin alone has no scoring/approval rights. **No cross-department review/approval** is enforced globally in `peopleSave()` and `peopleAdd()`.
+- **Unified `My team` (`#myteam/targets` & `#myteam/roles`):** Replaces `#mytargets` (kept as redirect). `Approver` manages own section (`Engineer`/`Reviewer` roles only) and `DeptHead` manages own dept (`Engineer`/`Reviewer`/`Approver` roles, section moves within dept); both can add/deactivate/reactivate and edit Name/Email/Code/Exp/assignments within scope (same-dept reviewers/approvers only, cannot deactivate self, cannot touch `Admin`/`DeptHead`).
 - **Deactivation & historical integrity:** Single, bulk, and domain deactivation call `autoOptOut(id)` in `src/admin.js` (inserts into `mail_optout`, skips queued `mail_outbox` rows, calls `teams.setOptOut(id, true)`). Past closed years are **unaffected** because `cycle_employee` freezes each person when a cycle closes.
-- **Bulk & Past years:** `Save all changes` (up to 200), `Bulk change...` (people + targets), CSV import (up to 500), manual past-year entry (`+ Add past year`, `Fill missing people / cells`, `Add person`), `Also apply to past years` (`applyYears`), `Rename a department`. Targets precedence: exact section → `Dept:<name>` → `Department` (default `3.5`); `#mytargets` for Approvers/DeptHeads.
+- **Bulk, Targets & Past years:** `Save all changes` (up to 200), `Bulk change...` (people + targets), CSV import (up to 500), manual past-year entry (`+ Add past year`, `Fill missing people / cells`, `Add person`), `Also apply to past years` (`applyYears`), `Rename a department`. **Targets:** `AVG *` is mandatory on *All departments*; individual skill targets are optional and fall back to scope `AVG` (`targetOf` → `3.5`), shown as watermarks in empty boxes (`Admin > Targets` and `#myteam/targets`).
 
 ### Teams, mail, snapshots & launchers
 - **Teams (`SKILL_TEAMS=agent`):** `tools/teams_agent.csh` (`csh` + `curl`) posts Adaptive Cards to personal Power Automate webhooks configured in Admin > Teams (`teams_webhook`, whitespace stripped automatically on save, never returned by API or written to audit/CSV; optional fallback `~/.teams_webhook`). Daily digest OFF by default (`SKILL_TEAMS_DIGEST=on`).
