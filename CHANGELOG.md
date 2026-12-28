@@ -3,6 +3,15 @@
 Releases use calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.31
+(Built on 2026-12-28; the number follows 2026.12.30 so that it sorts as the newer release.)
+
+**Spec Studio (first version).** `socbuilder spec new / check / refresh / export`, and **File > Specification...** in the app: an implementation spec per block in `spec/<name>/` (sections from a template, ports and sub-blocks from the RTL), edited in the panel, exported as one HTML page with the block diagram. Spec and dossier use a documentation-site layout.
+
+**Level-by-level opening (large designs).** Each build also stores per-block data, so the first screen (summary, hierarchy, findings, top schematic) is served without loading the whole design. Rebuild the database once. The database is larger (about 2.6x on a 40k-instance test design) and saving it takes longer and more memory. Search, trace, editing and expanded blocks still load the whole design.
+
+**Edit validation:** the progress log says why the full chip is compiled; module headers with macros can be stubbed (port widths are verified). `tools/why_full_validation.py` and `tools/time_design_load.py` diagnose slow cases.
+
 ## 2026.12.30
 **Huge-design performance overhaul (Wave 6 — backend & GUI).**
 - **Bounded `instance_connectivity` (86x faster on 5,000-load nets, 22x on `gen_real`)**: added `max_peers_per_port=200` (`0` = unlimited), `max_rows=2000` (`0` = unlimited), `ignore_clk_rst=False`, `truncated_ports` / `rows_truncated` / `skipped_clk_rst`, eliminated per-pop `_next_edges` and O(fanout) pass-through list allocations inside BFS, and added a 64-entry thread-safe LRU cache on `QueryService`. GUI `InstanceConnectivityView` now shows an actionable truncation banner with one-click *Hide Clk/Rst* and *Load all rows*.
