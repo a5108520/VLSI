@@ -5,6 +5,9 @@ from __future__ import annotations
 import pytest
 import yaml
 
+from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.project_service import load_project
+from socrtl.services.spec_shells import write_shells
 from socrtl.services.spec_export import export_spec, markdown
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
 
@@ -75,3 +78,25 @@ def test_draft_spec_needs_no_design(tmp_path):
     assert not any("not connected" in p for p in problems)
     h = export_spec(None, tmp_path, "dma").read_text(encoding="utf-8")
     assert "<svg" in h and "arbiter" in h and "none (draft, no RTL)" in h
+
+
+def test_shells_of_a_draft_compile_and_match_the_spec(tmp_path):
+    f = new_spec(None, tmp_path, "dma", blocks_planned=["regs", "arbiter"]) / "spec.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    data["ports"] = [{"name": "clk", "direction": "input", "width": "1", "state": "planned"},
+                     {"name": "req_i", "direction": "input", "width": "2", "state": "planned"},
+                     {"name": "gnt_o", "direction": "output", "width": "2", "state": "planned"}]
+    data["connections"] = [{"from": "clk", "to": "regs"}, {"from": "clk", "to": "arbiter"}, {"from": "req_i", "to": "arbiter"},
+                           {"from": "regs", "to": "arbiter", "signals": 4}, {"from": "arbiter", "to": "gnt_o"}]
+    f.write_text(yaml.safe_dump(data), encoding="utf-8")
+    out = write_shells(tmp_path, "dma")
+    with pytest.raises(SpecError):
+        write_shells(tmp_path, "dma")
+    (tmp_path / "project.yaml").write_text(
+        'schema_version: "1.0"\nproject: {name: dma, top: dma}\nsources:\n'
+        "  - {language: systemverilog, filelist: spec/dma/rtl/dma.f}\n", encoding="utf-8")
+    m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    assert m.error_count == 0, (str(out), [d.message for d in m.diagnostics])
+    data["instance"] = "dma"
+    f.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert not [p for p in check_spec(m, tmp_path, "dma") if p.startswith(("port ", "block ")) and "planned, now in" not in p]

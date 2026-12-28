@@ -58,7 +58,7 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 
 - Per-block save now groups one kind of data at a time (after release `2026.12.31`, not in it). 40k instances, one run: `save_blocks` 20.0 s -> 12.6 s, its own peak Python memory 132 -> 78 MB, same row count and stored bytes. So the block save is a small part of compile memory. RICA's view on section E: compact entity classes (Wave 3) is the most valuable item for the 205 GB load; prototype and measure first.
 
-- Spec Studio (after release 2026.12.31): own block diagram (`spec_diagram.py`), draft specs with no RTL (`spec_draft.py`, CLI `spec new --draft` and the panel), table font fix. Spec / API / README / dossier tests 144 passed. Still to do: RTL logic diagrams, ECR history, module shells from a draft, diagram editor, compact entity classes (measured 43% less for the five largest kinds, `tools/proto_compact.py`).
+- Spec Studio (after release 2026.12.31): own block diagram (`spec_diagram.py`), draft specs with no RTL (`spec_draft.py`, CLI `spec new --draft` and the panel), table font fix. Spec / API / README / dossier tests 144 passed. Still to do: RTL logic diagrams, ECR history, (module shells from a draft are done: ``spec shells``, ``spec_shells.py``; ``test_spec.py`` + ``test_readme.py`` 138 passed), diagram editor, compact entity classes (measured 43% less for the five largest kinds, `tools/proto_compact.py`).
 
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.

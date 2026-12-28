@@ -10,6 +10,7 @@ import typer
 from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail
 from socrtl.services.spec_draft import is_draft
 from socrtl.services.spec_export import export_spec
+from socrtl.services.spec_shells import write_shells
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
 
 spec_app = typer.Typer(help="Design specifications (spec/<ip>/ next to project.yaml).", no_args_is_help=True)
@@ -36,6 +37,19 @@ def new(
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"created {folder}")
+
+
+@spec_app.command("shells")
+def shells(
+    ip: Annotated[str, typer.Argument(help="Name of a draft spec: spec/<IP>/.")],
+    project: ProjOpt = None,
+) -> None:
+    """Write empty SystemVerilog modules (ports and wiring) from a draft into spec/<IP>/rtl/. Never overwrites."""
+    try:
+        out = write_shells(Path(project).resolve().parent if project else Path.cwd(), ip)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"wrote {out}: review, then add the files to your project")
 
 
 @spec_app.command("export")
