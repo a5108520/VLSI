@@ -54,6 +54,8 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 - Also pushed: `b367e6a` (scoped validation reports why it compiles the full chip; `tools/why_full_validation.py`, `tools/time_design_load.py`), `3931f39` (spec / dossier documentation layout).
 - Open: the user's slow flatten on the GPU (waiting for the output of `why_full_validation.py`).
 
+- 2026-12-28: release `2026.12.31` (Linux only) built and pushed (`e63f6f3`); not installed on a target yet. `gui/e2e/spec.spec.ts` (first screen + Spec panel on soc_v1, Edge): 1 passed against the source tree. Per-block save: 40k instances 11.5 s -> 44 s; peak memory stayed below the model-load peak (not a real compile measurement).
+
 ## How to work on this machine
 - Python: `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe`. The Anaconda `python`/`py` fails to launch.
 - The repo is on a UNC share (`\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\02_Design\HDL_BOX`). Run git commands from that folder.
