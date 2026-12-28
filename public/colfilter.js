@@ -10,7 +10,7 @@
   const norm = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   function tx(n) {
     if (n.nodeType === 3) return n.nodeValue;
-    if (n.nodeType !== 1 || n.classList.contains('fl')) return '';
+    if (n.nodeType !== 1 || n.classList.contains('fl') || n.classList.contains('gmk')) return '';
     let s = ''; n.childNodes.forEach(c => { s += tx(c); });
     return /^(DIV|P|BR|LI|TR)$/.test(n.tagName) ? ' ' + s + ' ' : s;
   }

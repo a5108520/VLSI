@@ -410,5 +410,25 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     g = await setGoalDue('');
     check('clearing mandatory goal deadline rejected -> 400', g.s === 400, g);
   }
+  {
+    // ---- goals, provisional Self/Reviewer, sub-skill goal in engineer detail, and default scale in cell-info
+    const hmH = (await call('GET', '/api/heatmap', HEAD)).j;
+    const allEngs = hmH.sections.flatMap(s => s.engineers);
+    check('heatmap rows carry goals and subGoals objects', allEngs.every(e => e.goals && typeof e.goals === 'object' && e.subGoals && typeof e.subGoals === 'object'), allEngs[0] && { g: allEngs[0].goals, sg: allEngs[0].subGoals });
+    const apEng = allEngs.find(e => e.status === 'Approved');
+    const drEng = allEngs.find(e => e.status === 'Draft');
+    const rvEng = allEngs.find(e => e.status === 'Reviewed');
+    check('approved and draft rows have provisional=null', (!apEng || apEng.provisional === null) && (!drEng || drEng.provisional === null), { ap: apEng && apEng.provisional, dr: drEng && drEng.provisional });
+    if (rvEng) {
+      check('head sees reviewer provisional levels for Reviewed engineer', !!rvEng.provisional && rvEng.provisional.stage === 'reviewer', rvEng.provisional);
+      const ownRows = (await call('GET', '/api/engineers', rvEng.email)).j.engineers;
+      const own = ownRows.find(e => e.code === rvEng.code);
+      check('engineer does NOT see reviewer provisional levels on own unapproved row', !own || !own.provisional || own.provisional.stage === 'self', own && own.provisional);
+    }
+    const ed = (await call('GET', '/api/engineer/A01', HEAD)).j;
+    check('engineer detail carries goal field on every sub-skill', ed.skills.every(s => (s.subs || []).every(b => 'goal' in b)), ed.skills[0] && ed.skills[0].subs && ed.skills[0].subs[0]);
+    const ci = (await call('GET', '/api/cell-info?code=A01&field=final_level:RTL', HEAD)).j;
+    check('cell-info returns 5-level default scale and goal field', Array.isArray(ci.scale) && ci.scale.length === 5 && ci.scale.every(x => x.level && x.name && 'descriptor' in x && 'evidence' in x) && 'goal' in ci, { scLen: ci.scale && ci.scale.length, hasGoal: 'goal' in ci });
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

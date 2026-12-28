@@ -124,6 +124,9 @@ function loadRows(year, me) {
   const ass = all(`SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year);
   const A = new Map();
   for (const a of ass) { if (!A.has(a.employee_id)) A.set(a.employee_id, {}); A.get(a.employee_id)[a.skill] = a; }
+  const subAss = all('SELECT employee_id, subskill_id, goal_level, self_level, reviewer_level, final_level FROM sub_assessment WHERE year=?', year);
+  const SA = new Map();
+  for (const s of subAss) { if (!SA.has(s.employee_id)) SA.set(s.employee_id, {}); SA.get(s.employee_id)[s.subskill_id] = s; }
   const F = finalsOf(year), SF = subFinalsOf(year);
   const GS = new Set(all('SELECT DISTINCT employee_id id FROM sub_assessment WHERE year=? AND goal_level IS NOT NULL', year).map(r => r.id));   // people who really saved goals
   return emps.map(e => {
@@ -131,7 +134,7 @@ function loadRows(year, me) {
     const finals = approved ? (F.get(e.id) || {}) : {};
     const lv = A.get(e.id) || {};
     const gap = Object.values(lv).some(a => a.self_level != null && a.reviewer_level != null && Math.abs(a.reviewer_level - a.self_level) >= 1);
-    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, avg: approved ? engAvg(finals) : null, gap, dstatus: e.status === 'Draft' ? (cy && cy.goal_due && e.goal_done === 2 ? 'GoalsReview' : cy && cy.goal_due && e.goal_done === 1 && GS.has(e.id) ? 'GoalsSet' : 'Draft') : e.status, ...dueInfo(cy, e.status, e.goal_done !== 1) };
+    return { ...e, approved, finals, subFinals: approved ? (SF.get(e.id) || {}) : {}, ass: lv, subAss: SA.get(e.id) || {}, avg: approved ? engAvg(finals) : null, gap, dstatus: e.status === 'Draft' ? (cy && cy.goal_due && e.goal_done === 2 ? 'GoalsReview' : cy && cy.goal_due && e.goal_done === 1 && GS.has(e.id) ? 'GoalsSet' : 'Draft') : e.status, ...dueInfo(cy, e.status, e.goal_done !== 1) };
   });
 }
 
@@ -349,7 +352,7 @@ function skillTable(year, me, q) {
   };
 }
 
-function engineerRow(year, r, codes) {
+function engineerRow(year, r, codes, me) {
   // L&D shown in lists: the skill with the largest gap to its target
   let best = null;
   for (const c of codes) {
@@ -359,9 +362,24 @@ function engineerRow(year, r, codes) {
   }
   // no gap to show: the first skill that has an L&D text, else the first skill, so the cell can still be edited (Admin direct edit, or a proposal)
   const ld = best ? { a: best.a, c: best.c } : (() => { const c = codes.find(k => r.ass[k] && (r.ass[k].ld_plan || r.ass[k].ld_actual)) || codes[0] || null; return { a: c ? r.ass[c] || null : null, c }; })();
+  const goals = {};
+  for (const c of codes) { const a = r.ass[c]; if (a && a.target_level != null) goals[c] = a.target_level; }
+  const subGoals = {};
+  for (const [sid, s] of Object.entries(r.subAss || {})) { if (s.goal_level != null) subGoals[sid] = s.goal_level; }
+  let provisional = null;
+  if (!r.approved && (r.status === 'SelfEvaluated' || r.status === 'Reviewed')) {
+    const hideRev = !!(me && me.id === r.id && !r.approved);
+    const pStage = r.status === 'Reviewed' && !hideRev ? 'reviewer' : 'self';
+    const pCol = pStage === 'reviewer' ? 'reviewer_level' : 'self_level';
+    const pLevels = {};
+    for (const c of codes) { const v = r.ass[c] ? r.ass[c][pCol] : null; if (v != null) pLevels[c] = v; }
+    const pSubLevels = {};
+    for (const [sid, s] of Object.entries(r.subAss || {})) { if (s[pCol] != null) pSubLevels[sid] = s[pCol]; }
+    provisional = { stage: pStage, levels: pLevels, subLevels: pSubLevels, avg: r1(mean(Object.values(pLevels))) };
+  }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
-    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done !== 1) : null,
+    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done !== 1) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }
@@ -374,7 +392,7 @@ function engineers(year, me, q) {
   if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => (r.dstatus || r.status) === q.get('status'));
   if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
   if (q.get('lte')) rows = rows.filter(r => Object.values(r.finals).some(v => v <= Number(q.get('lte'))));
-  return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes)) };
+  return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes, me)) };
 }
 
 function heatmap(year, me) {
@@ -397,7 +415,7 @@ function heatmap(year, me) {
     sections: secs.map(s => {
       const rs = rows.filter(r => secLabel(r, multi) === s);
       return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
-        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes)) };
+        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes, me)) };
     }),
   };
 }
@@ -442,7 +460,7 @@ function engineerDetail(code, year, me) {
   rows.forEach(r => {
     if (ownUnapproved) { r.reviewer = null; r.gap = null; }
     r.subs = (SBd[r.code] || []).map(b => { const x = SA[b.id] || {};
-      return { id: b.id, name: b.name, share: b.share, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
+      return { id: b.id, name: b.name, share: b.share, goal: x.goal_level ?? null, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
         final: approved ? x.final_level ?? null : null, byYear: years.map(y => SBY[y][b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);

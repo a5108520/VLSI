@@ -10,10 +10,12 @@ function mDialog(o) {
       if (f.type === 'textarea') return '<textarea id="' + id + '" rows="3" maxlength="1000" placeholder="' + esc(f.placeholder || '') + '">' + esc(f.value || '') + '</textarea>';
       return '<input id="' + id + '" type="' + (f.type || 'text') + '" value="' + esc(f.value || '') + '" placeholder="' + esc(f.placeholder || '') + '" autocomplete="off">';
     };
-    ov.innerHTML = '<div class="mdlg" role="dialog" aria-modal="true"><h3>' + esc(o.title || '') + '</h3>' + (o.text ? '<p class="mtext">' + esc(o.text).replace(/\n/g, '<br>') + '</p>' : '') +
+    ov.innerHTML = '<div class="mdlg' + (o.html ? ' wide' : '') + '" role="dialog" aria-modal="true"><h3>' + esc(o.title || '') + '</h3>' + (o.text ? '<p class="mtext">' + esc(o.text).replace(/\n/g, '<br>') + '</p>' : '') +
       fields.map(f => '<label class="mf"><span>' + esc(f.label) + (f.required ? ' *' : '') + '</span>' + fh(f) + '</label>').join('') +
+      (o.html ? '<div class="mhtml">' + o.html + '</div>' : '') +
       '<div class="merr" hidden></div><div class="mb"><button type="button" class="btn" data-m="cancel">Cancel</button><button type="button" class="btn pri' + (o.danger ? ' danger' : '') + '" data-m="ok">' + esc(o.ok || 'OK') + '</button></div></div>';
     document.body.appendChild(ov);
+    if (typeof o.onOpen === 'function') o.onOpen(ov);
     const err = ov.querySelector('.merr'), okB = ov.querySelector('[data-m=ok]');
     const val = f => ov.querySelector('#mf_' + f.id).value;
     function close(v) { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); }
@@ -42,7 +44,7 @@ function mDialog(o) {
 async function mConfirm(title, text, ok) { return !!(await mDialog({ title, text, ok: ok || 'OK' })); }
 
 // edit from a cell: an approved final level becomes clickable and opens a "Request an edit" dialog
-const ceAttr = (code, field, label, old) => ' data-ce="1" data-ce-code="' + esc(code) + '" data-ce-field="' + esc(field) + '" data-ce-label="' + esc(label) + '" data-ce-old="' + esc(old) + '" data-tip="' + esc(label + '|Current: ' + (old === '' ? '(empty)' : old) + '|Click to view or propose a change') + '"';
+const ceAttr = (code, field, label, old, tip) => ' data-ce="1" data-ce-code="' + esc(code) + '" data-ce-field="' + esc(field) + '" data-ce-label="' + esc(label) + '" data-ce-old="' + esc(old) + '" data-tip="' + esc(tip || (label + '|Current: ' + (old === '' ? '(empty)' : old) + '|Click to view or propose a change')) + '"';
 function fcell(v, code, field, label) { return '<td class="c ' + lvCls(v) + ' ce"' + ceAttr(code, field, label, v == null ? '' : v) + '>' + (v == null ? '-' : v) + '</td>'; }
 document.addEventListener('click', e => {
   const c = e.target.closest && e.target.closest('[data-ce]'); if (!c) return;

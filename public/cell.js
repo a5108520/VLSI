@@ -17,6 +17,56 @@ function ldSpan(code, name, s, kind) {
   const v = kind === 'plan' ? s.ldPlan : s.ldActual;
   return '<em class="ldv ce"' + ceAttr(code, 'ld_' + kind + ':' + s.code, name + ' / L&D ' + kind + ' / ' + s.name, v || '') + '>' + esc(v || '-') + '</em>';
 }
+function cellDefsMeta(d) {
+  const scale = (d && d.scale && d.scale.length ? d.scale : (typeof M !== 'undefined' && M && M.scale ? M.scale : [])).slice().sort((a, b) => a.level - b.level);
+  const byLv = Object.fromEntries(scale.map(s => [s.level, s]));
+  const defs = (d && d.defs) || [];
+  const hasCustom = defs.length > 0;
+  const rows = [1, 2, 3, 4, 5].map(lv => {
+    const sc = byLv[lv] || {};
+    const items = defs.filter(x => x.level === lv);
+    if (items.length) {
+      return {
+        level: lv,
+        title: (items[0].title || '').trim() || sc.name || '',
+        body: items.map(x => (items.length > 1 && x.title ? x.title + ': ' : '') + (x.body || '')).join('\n'),
+        evidence: null,
+        custom: true,
+      };
+    }
+    return { level: lv, title: sc.name || '', body: sc.descriptor || '', evidence: sc.evidence || '', custom: false };
+  }).filter(r => r.title || r.body || r.evidence);
+  return { hasCustom, rows, source: hasCustom ? ((d.skill || 'Custom') + (d.subName ? ' \u203a ' + d.subName : '')) : 'Default scale' };
+}
+function cellDefsBlock(d, curLv) {
+  if (!d || d.kind !== 'level') return '';
+  const meta = cellDefsMeta(d);
+  if (!meta.rows.length) return '';
+  const cur = curLv != null && curLv !== '' ? Number(curLv) : null;
+  const body = meta.rows.map(r => '<tr data-clv="' + r.level + '"' + (cur === r.level ? ' class="cur"' : '') + '>' +
+    '<td class="cdef-lv"><span class="ldm-badge l' + r.level + '">L' + r.level + '</span></td>' +
+    '<td>' + (r.title ? '<div class="cdef-t">' + esc(r.title) + '</div>' : '') + (r.body ? '<div class="cdef-b">' + esc(r.body).replace(/\n/g, '<br>') + '</div>' : '') + (r.evidence ? '<div class="cdef-ev"><b>Evidence:</b> ' + esc(r.evidence) + '</div>' : '') + '</td></tr>').join('');
+  return '<h4 class="cph">Level definitions <span class="cdef-src">(' + esc(meta.source) + ')</span></h4><div class="cdefbox"><table class="cdeftbl"><tbody>' + body + '</tbody></table></div>';
+}
+function levelOptions(d, includeClear) {
+  const meta = cellDefsMeta(d);
+  const byLv = Object.fromEntries(meta.rows.map(r => [r.level, r]));
+  const opts = [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => {
+    const r = byLv[n];
+    return { v: String(n), l: r && r.title ? n + ' \u2014 ' + r.title : String(n) };
+  }));
+  if (includeClear) opts.push({ v: '0', l: '(clear this level)' });
+  return opts;
+}
+function bindDefHighlight(ov) {
+  const sel = ov.querySelector('#mf_nv');
+  if (!sel) return;
+  const paint = () => {
+    const lv = sel.value === '' ? null : Number(sel.value);
+    ov.querySelectorAll('[data-clv]').forEach(tr => tr.classList.toggle('cur', lv != null && Number(tr.dataset.clv) === lv));
+  };
+  sel.addEventListener('change', paint);
+}
 // step 2: details panel. Resolves 'propose' or null.
 function cellPanel(d) {
   return new Promise(resolve => {
@@ -24,11 +74,21 @@ function cellPanel(d) {
     const lv = d.levelInfo, empty = x => x == null || x === '';
     const shown = d.kind === 'level' ? (empty(d.value) ? '-' : d.value + (lv ? ' - ' + lv.name : '')) : (empty(d.value) ? '-' : d.value);
     const kv = (k, v) => '<dt>' + esc(k) + '</dt><dd>' + esc(empty(v) ? '-' : v) + '</dd>';
-    ov.innerHTML = '<div class="mdlg cpanel" role="dialog" aria-modal="true"><h3>' + esc(d.label) + '</h3><p class="mtext">' + esc(d.engineer) + '</p>' +
-      '<h4 class="cph">Summary</h4><dl class="ckv">' + kv(d.kind === 'level' ? 'Final level' : 'Current value', shown) + kv('Assessment status', STAT[d.status] || d.status) + kv('Cycle', d.cycleState) + kv('Assigned approver', d.assignedApprover) + '</dl>' +
-      (lv && lv.evidence ? '<h4 class="cph">Evidence expected at this level</h4><p class="cpt">' + esc(lv.evidence) + '</p>' : '') +
-      (lv && lv.descriptor ? '<h4 class="cph">Details</h4><p class="cpt">' + esc(lv.descriptor) + '</p>' : '') +
-      (d.defs && d.defs.length ? '<h4 class="cph">Level definitions' + (d.skill ? ' (' + esc(d.skill) + ')' : '') + '</h4><ul class="cdefs">' + d.defs.map(x => '<li' + (d.kind === 'level' && Number(d.value) === x.level ? ' class="cur"' : '') + '><b>' + x.level + (x.sub ? ' &rsaquo; ' + esc(x.sub) : '') + (x.title ? ' ' + esc(x.title) : '') + (x.skill ? '' : ' <small>(all skills)</small>') + '</b>: ' + esc(x.body) + '</li>').join('') + '</ul>' : '') +
+    const goalText = (() => {
+      if (d.goal == null) return '-';
+      const ref = d.value != null ? d.value : (d.reviewerLevel != null ? d.reviewerLevel : d.selfLevel);
+      const tag = d.value != null ? '' : (d.reviewerLevel != null ? ' vs Rev.' : d.selfLevel != null ? ' vs Self' : '');
+      if (ref == null) return String(d.goal);
+      const diff = ref - d.goal;
+      return d.goal + ' (' + (diff < 0 ? diff + ', below' : diff > 0 ? '+' + diff + ', above' : 'met') + tag + ')';
+    })();
+    ov.innerHTML = '<div class="mdlg wide cpanel" role="dialog" aria-modal="true"><h3>' + esc(d.label) + '</h3><p class="mtext">' + esc(d.engineer) + '</p>' +
+      '<h4 class="cph">Summary</h4><dl class="ckv">' + kv(d.kind === 'level' ? 'Final level' : 'Current value', shown) + (d.kind === 'level' ? kv('Personal goal', goalText) : '') + kv('Assessment status', STAT[d.status] || d.status) + kv('Cycle', d.cycleState) + kv('Assigned approver', d.assignedApprover) + '</dl>' +
+      (d.kind === 'level' ? cellDefsBlock(d, d.value) : (
+        (lv && lv.evidence ? '<h4 class="cph">Evidence expected at this level</h4><p class="cpt">' + esc(lv.evidence) + '</p>' : '') +
+        (lv && lv.descriptor ? '<h4 class="cph">Details</h4><p class="cpt">' + esc(lv.descriptor) + '</p>' : '') +
+        (d.defs && d.defs.length ? '<h4 class="cph">Level definitions' + (d.skill ? ' (' + esc(d.skill) + ')' : '') + '</h4><ul class="cdefs">' + d.defs.map(x => '<li><b>' + x.level + (x.sub ? ' &rsaquo; ' + esc(x.sub) : '') + (x.title ? ' ' + esc(x.title) : '') + (x.skill ? '' : ' <small>(all skills)</small>') + '</b>: ' + esc(x.body) + '</li>').join('') + '</ul>' : '')
+      )) +
       (d.pending ? '<div class="cpend">Pending approval, awaiting ' + esc(d.pending.awaiting || 'an approver') + '. Proposed: ' + esc(d.pending.newValue) + ' (by ' + esc(d.pending.requester) + '). Reason: ' + esc(d.pending.reason) + '</div>' : '') +
       (!d.directEdit && !d.canPropose && d.why && !d.pending ? '<div class="cwhy">' + esc(d.why) + '</div>' : '') +
       '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (d.directEdit ? '<button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : !d.canPropose && d.formEdit ?'<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
@@ -72,11 +132,13 @@ async function proposeCell(d) {
   const b0 = bkLoad(), live = bkLive(b0);
   if (live && b0.code !== d.code) { note('Your basket holds changes for ' + b0.engineer + '. Submit or clear them before proposing changes for someone else.', false); return; }
   const cur = d.value == null || d.value === '' ? '(empty)' : String(d.value);
-  const nv = d.kind === 'level' ? { id: 'nv', label: 'Proposed level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }
+  const nv = d.kind === 'level' ? { id: 'nv', label: 'Proposed level', type: 'select', required: true, options: levelOptions(d, false) }
     : d.kind === 'number' ? { id: 'nv', label: 'Proposed experience (years)', type: 'number', required: true }
     : { id: 'nv', label: 'Proposed text', type: 'textarea', required: true, value: d.value || '' };
   const v = await mDialog({
-    title: 'Propose changes', text: d.label + '\nCurrent: ' + cur + '\nThe change goes to your basket. Nothing is sent until you submit the basket.', ok: 'Add to basket', fields: [nv],
+    title: 'Propose changes', text: d.label + '\nCurrent: ' + cur + (d.goal != null ? ' · Personal goal: ' + d.goal : '') + '\nThe change goes to your basket. Nothing is sent until you submit the basket.', ok: 'Add to basket', fields: [nv],
+    html: d.kind === 'level' ? cellDefsBlock(d, d.value) : '',
+    onOpen: d.kind === 'level' ? bindDefHighlight : undefined,
     submit: async x => { const same = d.kind === 'text' ? x.nv.trim() === String(d.value || '').trim() : (d.value != null && d.value !== '' && Number(x.nv) === Number(d.value)); if (same) throw new Error('The proposed value equals the current value'); },
   });
   if (!v) return;
@@ -104,12 +166,14 @@ async function submitBasket(pre) {
 // Admin only, closed (past) years: the value is saved at once (no approval), with a reason, and written to the audit log
 async function directEditCell(d) {
   const cur = d.value == null || d.value === '' ? '(empty)' : String(d.value);
-  const nv = d.kind === 'level' ? { id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))).concat([{ v: '0', l: '(clear this level)' }]) }
+  const nv = d.kind === 'level' ? { id: 'nv', label: 'New level', type: 'select', required: true, options: levelOptions(d, true) }
     : d.kind === 'number' ? { id: 'nv', label: 'Experience in years (blank = clear)', type: 'number' }
     : { id: 'nv', label: 'Text (blank = clear)', type: 'textarea', value: d.value || '' };
   const v = await mDialog({
-    title: 'Edit directly (Admin)', text: d.label + ' - ' + S.year + '\nCurrent: ' + cur + '\nSaved at once, without approval, and written to the audit log.', ok: 'Save',
+    title: 'Edit directly (Admin)', text: d.label + ' - ' + S.year + '\nCurrent: ' + cur + (d.goal != null ? ' · Personal goal: ' + d.goal : '') + '\nSaved at once, without approval, and written to the audit log.', ok: 'Save',
     fields: [nv, { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' }],
+    html: d.kind === 'level' ? cellDefsBlock(d, d.value) : '',
+    onOpen: d.kind === 'level' ? bindDefHighlight : undefined,
     submit: x => post('/api/admin/direct-edit', { code: d.code, year: S.year, field: d.field, newValue: x.nv, reason: x.reason }),
   });
   if (!v) return;
@@ -173,7 +237,7 @@ function selDraw() {
 }
 async function selApply() {
   const items = [...SEL.values()], admin = selAdmin();
-  const lvl = { id: 'nv', label: 'Level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))).concat(admin ? [{ v: '0', l: '(clear these levels)' }] : []) };
+  const lvl = { id: 'nv', label: 'Level', type: 'select', required: true, options: levelOptions({ scale: typeof M !== 'undefined' && M ? M.scale : [], defs: [] }, admin) };
   if (admin) {
     let res = null;
     const v = await mDialog({

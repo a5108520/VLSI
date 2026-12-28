@@ -2,7 +2,7 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
@@ -92,11 +92,40 @@ function lineChart(pts, target) {
   return s + '</svg>';
 }
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
+function levelDefSummary(skillCode, subId, lv) {
+  const n = Number(lv);
+  if (!n || !M) return null;
+  const sc = (M.scale || []).find(x => x.level === n) || null;
+  const defs = M.levelDefs || [];
+  let hit = null;
+  if (skillCode && subId != null) hit = defs.find(d => d.skill === skillCode && d.subId != null && String(d.subId) === String(subId) && d.level === n);
+  if (!hit && skillCode) hit = defs.find(d => d.skill === skillCode && d.subId == null && d.level === n);
+  if (!hit) hit = defs.find(d => !d.skill && d.level === n);
+  if (hit) {
+    return { title: (hit.title || '').trim() || (sc ? sc.name : ''), body: hit.body || '', evidence: null, source: hit.skill ? (hit.sub ? hit.skill + ' \u203a ' + hit.sub : hit.skill) : 'All skills' };
+  }
+  if (sc) return { title: sc.name || '', body: sc.descriptor || '', evidence: sc.evidence || '', source: 'Default scale' };
+  return null;
+}
 const levelDefs = skillCodes => {
-  const defs = M.levelDefs || []; if (!defs.length) return '';
+  const defs = M.levelDefs || [];
+  const scale = (M.scale || []).slice().sort((a, b) => a.level - b.level);
+  if (!defs.length && !scale.length) return '';
   const LEVELS = [1, 2, 3, 4, 5];
   const groups = [];
+  const customCodes = new Set(defs.filter(d => d.skill).map(d => d.skill));
+  const defaultSkills = (skillCodes || []).filter(c => !customCodes.has(c));
   const allList = defs.filter(d => !d.skill);
+  if (scale.length) {
+    groups.push({
+      key: '__scale__',
+      tab: 'Default scale',
+      title: 'Default scale' + (defaultSkills.length ? ' (' + defaultSkills.join(', ') + ')' : ' (all skills)'),
+      isScale: true,
+      scale,
+      countLabel: defaultSkills.length ? (defaultSkills.length === 1 ? '1 skill' : defaultSkills.length + ' skills') : scale.length + ' levels',
+    });
+  }
   if (allList.length) groups.push({ key: '__all__', tab: 'All skills', title: 'All skills', skill: null, list: allList });
   (skillCodes || []).forEach(c => {
     const list = defs.filter(d => d.skill === c);
@@ -107,6 +136,20 @@ const levelDefs = skillCodes => {
   });
   if (!groups.length) return '';
   const renderGroup = g => {
+    if (g.isScale) {
+      const byLv = Object.fromEntries(g.scale.map(x => [x.level, x]));
+      const hasEv = g.scale.some(x => x.evidence && String(x.evidence).trim());
+      const thead = '<thead><tr><th class="ldm-sub">Criteria</th>' +
+        LEVELS.map(lv => {
+          const sc = byLv[lv];
+          return '<th class="ldm-lv ldm-l' + lv + '"><div class="ldm-lh"><span class="ldm-badge l' + lv + '">L' + lv + '</span>' + (sc && sc.name ? '<span class="ldm-ltitle">' + esc(sc.name) + '</span>' : '') + '</div></th>';
+        }).join('') + '</tr></thead>';
+      const descRow = '<tr><td class="ldm-sub"><span class="ldm-sname">Description</span></td>' +
+        LEVELS.map(lv => { const sc = byLv[lv]; return sc && sc.descriptor ? '<td><div class="ldm-cb">' + esc(sc.descriptor) + '</div></td>' : '<td class="ldm-empty">&ndash;</td>'; }).join('') + '</tr>';
+      const evRow = hasEv ? '<tr><td class="ldm-sub"><span class="ldm-sname">Expected evidence</span></td>' +
+        LEVELS.map(lv => { const sc = byLv[lv]; return sc && sc.evidence ? '<td><div class="ldm-cb">' + esc(sc.evidence) + '</div></td>' : '<td class="ldm-empty">&ndash;</td>'; }).join('') + '</tr>' : '';
+      return '<details class="ldef-sec" data-ldsec="' + esc(g.key) + '" open><summary class="ldef-sum"><span class="ldef-name">' + esc(g.title) + '</span><small class="ldef-cnt">' + esc(g.countLabel) + '</small></summary><div class="ldm-wrap"><table class="ldm">' + thead + '<tbody>' + descRow + evRow + '</tbody></table></div></details>';
+    }
     const shared = {}, hTitle = {};
     LEVELS.forEach(lv => {
       const items = g.list.filter(d => d.level === lv);
@@ -174,7 +217,11 @@ document.addEventListener('click', e => {
     if (show) sec.open = true;
   });
 });
-const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return '<span><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>'; }).join('') + '</div>';
+const levelLegend = () => '<div class="legend">' + [5, 4, 3, 2, 1].map(l => {
+  const sc = (M.scale || []).find(x => x.level === l) || {};
+  const tip = 'Level ' + l + (sc.name ? ' \u2014 ' + sc.name : '') + (sc.descriptor ? '|' + sc.descriptor : '') + (sc.evidence ? '|Evidence: ' + sc.evidence : '');
+  return '<span style="cursor:help" data-tip="' + esc(tip) + '"><i style="background:' + LC[l] + '"></i>' + l + ' ' + esc(sc.name || '') + '</span>';
+}).join('') + '</div>';
 
 // ---------- export ----------
 const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="xlsx">Excel</button><button class="btn" data-exp="print">PDF / Print</button>';
@@ -502,9 +549,63 @@ async function pageEngineers(mode, focus) {
   const chips = sec => { const c = sec === '__all' ? sc.total : sec.startsWith('__d:') ? (sc.departments || []).find(z => z.department === sec.slice(4)) : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' not submitted</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
   { const hit = d.sections.find(s => s.section === focus) || d.sections.find(s => s.department + '/' + s.name === focus) || d.sections.find(s => s.name === focus); if (focus && hit) S.exp.add(hit.section); }
   const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
-  const pass = e => (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || (e.dstatus || e.status) === f.status) &&
-    (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
-  const val = (e, k) => k === 'avg' ? e.avg : k === 'name' ? e.name : k === 'sec' ? e.section : k === 'mgr' ? e.manager : k === 'exp' ? e.exp : k === 'status' ? DORDER.indexOf(e.dstatus || e.status) : k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
+  const engGoalStats = e => {
+    const src = e.status === 'Approved' ? 'final' : (S.showProg && e.provisional ? e.provisional.stage : null);
+    const lvs = src === 'final' ? (e.levels || {}) : src ? (e.provisional.levels || {}) : {};
+    const goals = e.goals || {};
+    let withGoal = 0, compared = 0, below = 0, met = 0, above = 0;
+    sk.forEach(c => {
+      const g = goals[c], v = lvs[c];
+      if (g != null) withGoal++;
+      if (g != null && v != null) {
+        compared++;
+        if (v < g) below++;
+        else if (v > g) above++;
+        else met++;
+      }
+    });
+    return { src, withGoal, compared, below, met, above };
+  };
+  const goalSummaryTd = e => {
+    const gs = engGoalStats(e);
+    const tag = gs.src === 'reviewer' ? ' (Rev.)' : gs.src === 'self' ? ' (Self)' : '';
+    const stageLbl = gs.src === 'final' ? 'Final (official)' : gs.src === 'reviewer' ? 'Reviewer (provisional)' : gs.src === 'self' ? 'Self-eval (provisional)' : 'Not yet rated';
+    if (!gs.withGoal) return '<td class="nv" data-tip="' + esc(e.name + '|No personal goals set') + '">-</td>';
+    if (!gs.compared) return '<td data-tip="' + esc(e.name + '|Personal goals set: ' + gs.withGoal + ' skills|Cannot compare until Self-eval / Review / Approval') + '"><span class="gsum gwait">Goals set</span></td>';
+    const metOrAbove = gs.met + gs.above;
+    const tip = e.name + ' \u00b7 ' + stageLbl + '|' + gs.below + ' below \u00b7 ' + gs.met + ' met \u00b7 ' + gs.above + ' above (of ' + gs.compared + ' rated with goal)';
+    if (gs.below > 0) return '<td data-tip="' + esc(tip) + '"><span class="gsum gbelow">' + gs.below + ' below' + tag + '</span></td>';
+    if (gs.above > 0) return '<td data-tip="' + esc(tip) + '"><span class="gsum gabove">' + metOrAbove + '/' + gs.compared + ' met \u25B2' + tag + '</span></td>';
+    return '<td data-tip="' + esc(tip) + '"><span class="gsum gmet">' + metOrAbove + '/' + gs.compared + ' met' + tag + '</span></td>';
+  };
+  const groupGoalTd = list => {
+    let engBelow = 0, engMet = 0, engCmp = 0;
+    list.forEach(e => {
+      const gs = engGoalStats(e);
+      if (gs.compared > 0) { engCmp++; if (gs.below > 0) engBelow++; else engMet++; }
+    });
+    if (!engCmp) return '<td class="nv">-</td>';
+    const tip = 'Group vs Personal goal|' + engBelow + ' engineer(s) below at least 1 goal|' + engMet + ' engineer(s) met or above all rated goals';
+    return engBelow > 0
+      ? '<td data-tip="' + esc(tip) + '"><span class="gsum gbelow">' + engBelow + ' below</span></td>'
+      : '<td data-tip="' + esc(tip) + '"><span class="gsum gmet">All met</span></td>';
+  };
+  const pass = e => {
+    const gs = engGoalStats(e);
+    const gOk = !f.goal || f.goal === 'All' || (f.goal === 'below' ? gs.below > 0 : f.goal === 'met' ? (gs.compared > 0 && gs.below === 0) : gs.compared === 0);
+    return (f.section === 'All' || e.section === f.section) && (!f.department || f.department === 'All' || e.department === f.department) && (f.manager === 'All' || e.manager === f.manager) && (f.status === 'All' || (e.dstatus || e.status) === f.status) &&
+      gOk && (!f.q || !QF[f.q] || QF[f.q](e)) && (f.expMin === '' || (e.exp || 0) >= Number(f.expMin)) && (f.lte === '' || Object.values(e.levels).some(v => v <= Number(f.lte)));
+  };
+  const val = (e, k) => {
+    if (k === 'avg') return e.avg;
+    if (k === 'name') return e.name;
+    if (k === 'sec') return e.section;
+    if (k === 'mgr') return e.manager;
+    if (k === 'exp') return e.exp;
+    if (k === 'status') return DORDER.indexOf(e.dstatus || e.status);
+    if (k === 'goal') { const gs = engGoalStats(e); return gs.compared ? (gs.below > 0 ? -gs.below : gs.above > 0 ? 1 + gs.above / 100 : 1) : null; }
+    return k.startsWith('s:') ? (e.subLevels || {})[k.slice(2)] : e.levels[k];
+  };
   const sorter = (k, dir) => (a, b) => { const x = val(a, k), y = val(b, k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : String(x).localeCompare(String(y)) * 0) * dir; };
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
   const arrow = k => (S.esort.k === k ? (S.esort.dir > 0 ? ' &uarr;' : ' &darr;') : '');
@@ -514,9 +615,38 @@ async function pageEngineers(mode, focus) {
   const bcell = (v, c, e) => {
     const fld = e && (c.sub ? 'final_sub:' + c.id : !(sm[c.code] || []).length ? 'final_level:' + c.code : null);   // a skill with sub-skills is calculated, so only sub-skills and skills without sub-skills are editable
     const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
-    return v == null ? '<td class="nv' + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, '') : '') + '>-</td>' :
-      '<td class="c ' + lvCls(v) + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + (fld ? ceAttr(e.code, fld, lab, v) : '') + (!c.sub && f.lte !== '' && v <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + v + '</td>';
-  };  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' +
+    const prov = v == null && e && S.showProg && e.provisional;
+    const pVal = prov ? (c.sub ? (e.provisional.subLevels || {})[c.id] : (e.provisional.levels || {})[c.code]) : null;
+    const valShown = v != null ? v : (pVal != null ? pVal : null);
+    const isProv = v == null && pVal != null;
+    const srcTag = isProv ? (e.provisional.stage === 'reviewer' ? 'R' : 'S') : '';
+    const srcLabel = isProv ? (e.provisional.stage === 'reviewer' ? 'Reviewer (provisional)' : 'Self-eval (provisional)') : 'Final (official)';
+    const g = e ? (c.sub ? (e.subGoals || {})[c.id] : (e.goals || {})[c.code]) : null;
+    const diff = valShown != null && g != null ? valShown - g : null;
+    const gMark = S.showGoal && diff != null
+      ? (diff < 0 ? ' <span class="gmk gb">\u25BC</span>' : diff > 0 ? ' <span class="gmk ga">\u25B2</span>' : ' <span class="gmk gm">\u2713</span>')
+      : '';
+    const tipParts = [lab];
+    if (valShown != null) {
+      const def = levelDefSummary(c.code, c.sub ? c.id : null, valShown);
+      tipParts.push(srcLabel + ': ' + valShown + (def && def.title ? ' \u2014 ' + def.title : ''));
+      if (def && def.body) tipParts.push(def.body + (def.source === 'Default scale' && def.evidence ? ' (Evidence: ' + def.evidence + ')' : ''));
+    } else {
+      tipParts.push('Not yet approved' + (e && e.provisional && !S.showProg ? ' (enable "Include Self / Rev." to preview)' : ''));
+    }
+    if (g != null) {
+      tipParts.push('Personal goal: ' + g + (diff == null ? ' (not yet rated)' : diff < 0 ? ' (' + diff + ', below goal)' : diff > 0 ? ' (+' + diff + ', above goal)' : ' (met goal)'));
+    }
+    if (fld) tipParts.push('Click to view details & definitions or propose a change');
+    const tip = tipParts.join('|');
+    const attr = fld ? ceAttr(e.code, fld, lab, v == null ? '' : v, tip) : ' data-tip="' + esc(tip) + '"';
+    if (valShown == null) {
+      const inner = S.showGoal && g != null ? '<span class="gonly">G' + g + '</span>' : '-';
+      return '<td class="nv' + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + '>' + inner + '</td>';
+    }
+    return '<td class="c ' + lvCls(valShown) + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + valShown + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</td>';
+  };
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
   const draw = () => {
     const flat = S.emode === 'flat';
@@ -529,23 +659,30 @@ async function pageEngineers(mode, focus) {
       body = list.map(e => engRow(e, false)).join('');
     } else {
       d.sections.forEach(s => {
-        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l"><b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(ds.flatMap(x => x.engineers)) + '</td><td class="l chipcell">' + chips('__d:' + s.department) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + avgCells(dx) + '<td></td><td></td></tr>'; }
+        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l"><b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(ds.flatMap(x => x.engineers)) + '</td><td class="l chipcell">' + chips('__d:' + s.department) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(ds.flatMap(x => x.engineers)) + avgCells(dx) + '<td></td><td></td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
-        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.section) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + avgCells(s) + '<td></td><td></td></tr>';
+        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.section) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
       });
     }
     const dp = d.department;
-    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(d.sections.flatMap(s => s.engineers)) + '</td><td class="l chipcell">' + chips('__all') + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + avgCells(dp) + '<td></td><td></td></tr>';
+    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(d.sections.flatMap(s => s.engineers)) + '</td><td class="l chipcell">' + chips('__all') + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(d.sections.flatMap(s => s.engineers)) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
-    $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. "-" = not approved. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
+    const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup></span> Provisional Self / Reviewer (dashed, not yet approved)</span></div>';
+    $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. Hover any skill cell for its level definition and personal goal comparison. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
       '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + DORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
+      '<label>vs Goal <select id="eGoal"><option value="All"' + (!f.goal || f.goal === 'All' ? ' selected' : '') + '>All</option><option value="below"' + (f.goal === 'below' ? ' selected' : '') + '>Any below goal</option><option value="met"' + (f.goal === 'met' ? ' selected' : '') + '>All met / above</option><option value="none"' + (f.goal === 'none' ? ' selected' : '') + '>No goal / not rated</option></select></label>' +
       '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
-      '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') + '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
-      '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend();
+      '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') +
+      '<label class="togpill"><input type="checkbox" id="tShowGoal"' + (S.showGoal ? ' checked' : '') + '> vs Personal goal</label>' +
+      '<label class="togpill"><input type="checkbox" id="tShowProg"' + (S.showProg ? ' checked' : '') + '> Include Self / Rev.</label>' +
+      '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
+      '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + th('vs Goal', 'goal') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() + goalLeg;
     const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
-    bind('#eDept', 'department'); bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
+    bind('#eDept', 'department'); bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eGoal', 'goal'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
+    if ($('#tShowGoal')) $('#tShowGoal').addEventListener('change', ev => { S.showGoal = ev.target.checked; draw(); });
+    if ($('#tShowProg')) $('#tShowProg').addEventListener('change', ev => { S.showProg = ev.target.checked; draw(); });
     if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-tog="' + s + '"]'); }));
@@ -565,18 +702,43 @@ function drDetailBody(d) {
   const e = d.engineer;
   const yrs = vs => vs.map((v, i) => '<span class="yc ' + lvCls(v) + '" data-tip="' + d.years[i] + '|' + (v == null ? 'not approved' : 'Final ' + v) + '">' + (v == null ? '-' : v) + '</span>').join('');
   const gapc = g => '<td class="' + (g != null && Math.abs(g) >= 1 ? 'gapc' : '') + '">' + (g == null ? '-' : (g > 0 ? '+' : '') + g) + '</td>';
+  const drLvCell = (v, code, subId, stageLbl) => {
+    if (v == null) return '<td class="nv">-</td>';
+    const def = levelDefSummary(code, subId, v);
+    const tip = stageLbl + ': ' + v + (def && def.title ? ' \u2014 ' + def.title : '') + (def && def.body ? '|' + def.body : '') + (def && def.source === 'Default scale' && def.evidence ? '|Evidence: ' + def.evidence : '');
+    return '<td class="c ' + lvCls(v) + '" data-tip="' + esc(tip) + '">' + v + '</td>';
+  };
+  const vsGoalTd = (obj, goal) => {
+    if (goal == null) return '<td class="nv">-</td>';
+    const approved = e.status === 'Approved';
+    let v = null, tag = '';
+    if (approved && obj.final != null) { v = obj.final; }
+    else if (e.status === 'Reviewed' && obj.reviewer != null) { v = obj.reviewer; tag = ' (Rev.)'; }
+    else if ((e.status === 'SelfEvaluated' || e.status === 'Reviewed') && obj.self != null) { v = obj.self; tag = ' (Self)'; }
+    if (v == null) return '<td class="nv" data-tip="Goal set, waiting for rating">-</td>';
+    const diff = v - goal;
+    if (diff < 0) return '<td><span class="gsum gbelow">Below (' + diff + ')' + tag + '</span></td>';
+    if (diff > 0) return '<td><span class="gsum gabove">Above (+' + diff + ')' + tag + '</span></td>';
+    return '<td><span class="gsum gmet">Met' + tag + '</span></td>';
+  };
   let body = '', ld = '';
   d.skills.forEach(s => {
     const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
-    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + cell(s.self) + cell(s.reviewer) + ((s.subs || []).length ? cell(s.final) : fcell(s.final, e.code, 'final_level:' + s.code, e.name + ' / ' + s.name)) + gapc(s.gap) + '<td>' + (s.target == null ? '-' : s.target) + '</td><td>' + yrs(s.byYear) + '</td></tr>';
+    const finDef = s.final != null ? levelDefSummary(s.code, null, s.final) : null;
+    const finTip = s.final != null ? (e.name + ' / ' + s.name + '|Final: ' + s.final + (finDef && finDef.title ? ' \u2014 ' + finDef.title : '') + (finDef && finDef.body ? '|' + finDef.body : '') + '|Click to view definitions or propose a change') : '';
+    const finTd = subs.length ? drLvCell(s.final, s.code, null, 'Final') : '<td class="' + (s.final == null ? 'nv' : 'c ' + lvCls(s.final)) + ' ce"' + ceAttr(e.code, 'final_level:' + s.code, e.name + ' / ' + s.name, s.final == null ? '' : s.final, finTip || undefined) + '>' + (s.final == null ? '-' : s.final) + '</td>';
+    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + '</td>' + drLvCell(s.self, s.code, null, 'Self') + drLvCell(s.reviewer, s.code, null, 'Reviewer') + finTd + gapc(s.gap) + '<td>' + (s.target == null ? '-' : s.target) + '</td>' + vsGoalTd(s, s.target) + '<td>' + yrs(s.byYear) + '</td></tr>';
     if (open) subs.forEach(b => {
       const g = b.self != null && b.reviewer != null ? b.reviewer - b.self : null;
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + cell(b.self) + cell(b.reviewer) + fcell(b.final, e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name) + gapc(g) + '<td></td><td>' + yrs(b.byYear) + '</td></tr>';
+      const bFinDef = b.final != null ? levelDefSummary(s.code, b.id, b.final) : null;
+      const bFinTip = b.final != null ? (e.name + ' / ' + s.name + ' / ' + b.name + '|Final: ' + b.final + (bFinDef && bFinDef.title ? ' \u2014 ' + bFinDef.title : '') + (bFinDef && bFinDef.body ? '|' + bFinDef.body : '') + '|Click to view definitions or propose a change') : '';
+      const bFinTd = '<td class="' + (b.final == null ? 'nv' : 'c ' + lvCls(b.final)) + ' ce"' + ceAttr(e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name, b.final == null ? '' : b.final, bFinTip || undefined) + '>' + (b.final == null ? '-' : b.final) + '</td>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + drLvCell(b.self, s.code, b.id, 'Self') + drLvCell(b.reviewer, s.code, b.id, 'Reviewer') + bFinTd + gapc(g) + '<td>' + (b.goal == null ? '-' : b.goal) + '</td>' + vsGoalTd(b, b.goal) + '<td>' + yrs(b.byYear) + '</td></tr>';
     });
     ld += '<div class="dr-ld"><b>' + esc(s.name) + '</b><div><span>Plan</span> ' + ldSpan(e.code, e.name, s, 'plan') + '</div><div><span>Actual</span> ' + ldSpan(e.code, e.name, s, 'actual') + '</div></div>';
   });
-  return '<p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Click the arrow on a skill for its sub-skills.</p>' +
-    '<div class="tblw dr-t2"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Rev.</th><th>Final</th><th>Gap</th><th>Target</th><th>Final ' + d.years[0] + '-' + d.years[d.years.length - 1] + '</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() +
+  return '<p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Hover any level for its definition. Click the arrow on a skill for its sub-skills.</p>' +
+    '<div class="tblw dr-t2"><table><thead><tr><th class="l">Skill</th><th>Self</th><th>Rev.</th><th>Final</th><th>Gap</th><th>Personal goal</th><th>vs Goal</th><th>Final ' + d.years[0] + '-' + d.years[d.years.length - 1] + '</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() +
     '<h3 class="dr-h3">Learning &amp; development</h3>' + ld;
 }
 S.hYear = 'all';

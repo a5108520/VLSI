@@ -174,7 +174,17 @@ async function pageForm(code) {
   };
   document.querySelectorAll('[data-rq]').forEach(el => el.addEventListener('click', async () => {
     const field = el.dataset.rq;
-    const rv = await mDialog({ title: 'Request an edit', text: e.name + ' (final level now ' + (el.dataset.old || '-') + '). Nothing changes until the approver accepts it.', ok: 'Send request', fields: [{ id: 'nv', label: 'New level', type: 'select', required: true, options: [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))) }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }] }); if (!rv) return; const nv = rv.nv;
+    const sm = /^final_sub:(\d+)$/.exec(field), km = /^final_level:([A-Za-z0-9_]+)$/.exec(field);
+    let skCode = km ? km[1] : null, subName = null;
+    if (sm) {
+      const skObj = f.skills.find(k => k.subs.some(b => String(b.id) === sm[1]));
+      if (skObj) { skCode = skObj.code; const b = skObj.subs.find(x => String(x.id) === sm[1]); subName = b ? b.name : null; }
+    }
+    const defs = skCode && M && M.levelDefs ? M.levelDefs.filter(d => !d.skill || (d.skill === skCode && (d.subId == null || (sm && String(d.subId) === sm[1])))) : [];
+    const dd = { kind: 'level', skill: skCode, subName, defs, scale: M ? M.scale : [] };
+    const opts = typeof levelOptions === 'function' ? levelOptions(dd, false) : [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) })));
+    const html = typeof cellDefsBlock === 'function' ? cellDefsBlock(dd, el.dataset.old) : '';
+    const rv = await mDialog({ title: 'Request an edit', text: e.name + ' (final level now ' + (el.dataset.old || '-') + '). Nothing changes until the approver accepts it.', ok: 'Send request', fields: [{ id: 'nv', label: 'New level', type: 'select', required: true, options: opts }, { id: 'reason', label: 'Reason', type: 'textarea', required: true }, { id: 'ev', label: 'Evidence (optional)', type: 'textarea' }], html, onOpen: typeof bindDefHighlight === 'function' ? bindDefHighlight : undefined }); if (!rv) return; const nv = rv.nv;
     const reason = rv.reason;
     const ev = rv.ev || '';
     try { await post('/api/change-requests', { code: e.code, field, newValue: Number(nv), reason, evidence: ev }); note('Change request sent to the approver', true); }

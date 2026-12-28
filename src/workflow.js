@@ -495,10 +495,20 @@ function create(db, { visible }) {
     const cy = one('SELECT state FROM cycle WHERE year=?', year);
     const sm = /^final_sub:(\d+)$/.exec(field), km = /^final_level:([A-Za-z0-9_]+)$/.exec(field), lm = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field);
     const mine = me.id === e.id, rev = canReview(me, e), open = !!cy && cy.state === 'Open', approved = !!st && st.status === 'Approved';
-    let kind = 'level', value = null, lv = null, allowed = false, why = '';
+    let kind = 'level', value = null, lv = null, allowed = false, why = '', goal = null, selfLevel = null, reviewerLevel = null, subName = null;
+    const hideRev = mine && !approved;
     if (sm || km) {
-      if (sm) { const s = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, year, Number(sm[1])); if (!s && !one('SELECT 1 x FROM subskill WHERE id=? AND active_from<=?', Number(sm[1]), year)) throw err(404, 'unknown sub-skill'); lv = s ? s.lv : null; }
-      else { const a = one('SELECT a.final_level lv FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, km[1]); if (!a && !one('SELECT 1 x FROM skill WHERE code=? AND active_from<=?', km[1], year)) throw err(404, 'unknown skill'); lv = a ? a.lv : null; }
+      if (sm) {
+        const s = one('SELECT final_level lv, goal_level gl, self_level sl, reviewer_level rl FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, year, Number(sm[1]));
+        const sb = one('SELECT name FROM subskill WHERE id=?', Number(sm[1]));
+        if (!s && !one('SELECT 1 x FROM subskill WHERE id=? AND active_from<=?', Number(sm[1]), year)) throw err(404, 'unknown sub-skill');
+        subName = sb ? sb.name : null;
+        lv = s ? s.lv : null; goal = s ? (s.gl ?? null) : null; selfLevel = s ? (s.sl ?? null) : null; reviewerLevel = hideRev ? null : (s ? (s.rl ?? null) : null);
+      } else {
+        const a = one('SELECT a.final_level lv, a.target_level gl, a.self_level sl, a.reviewer_level rl FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, km[1]);
+        if (!a && !one('SELECT 1 x FROM skill WHERE code=? AND active_from<=?', km[1], year)) throw err(404, 'unknown skill');
+        lv = a ? a.lv : null; goal = a ? (a.gl ?? null) : null; selfLevel = a ? (a.sl ?? null) : null; reviewerLevel = hideRev ? null : (a ? (a.rl ?? null) : null);
+      }
       value = lv;
       allowed = (mine || rev) && open && !(km && hasSubs(year, km[1]));
       why = !(mine || rev) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : (km && hasSubs(year, km[1])) ? 'rated per sub-skill: propose the change on a sub-skill' : '';
@@ -518,13 +528,14 @@ function create(db, { visible }) {
     let skCode = km ? km[1] : lm ? lm[2] : null;
     if (sm) { const r0 = one('SELECT k.code c FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(sm[1])); skCode = r0 ? r0.c : null; }
     const defs = skCode ? all('SELECT d.level, d.title, d.body, k.code skill, b.name sub FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id WHERE d.skill_id IS NULL OR (k.code=? AND (d.subskill_id IS NULL OR d.subskill_id=?)) ORDER BY d.level DESC, d.sort_order, d.id', skCode, sm ? Number(sm[1]) : -1) : [];
+    const scale = all('SELECT l.level, COALESCE(c.name,l.name) name, COALESCE(c.descriptor,l.descriptor) descriptor, COALESCE(c.evidence,l.evidence) evidence, COALESCE(c.color,l.color) color FROM level_scale l LEFT JOIN cycle_level c ON c.level=l.level AND c.year=? ORDER BY l.level ASC', year);
     const info = lv != null ? (one('SELECT name, descriptor, evidence FROM cycle_level WHERE year=? AND level=?', year, lv) || one('SELECT name, descriptor, evidence FROM level_scale WHERE level=?', lv) || null) : null;
     const pend = one("SELECT c.id, c.new_value nv, c.reason, r.name rname, w.name wname FROM change_request c JOIN employee r ON r.id=c.requester_id LEFT JOIN employee w ON w.id=c.chosen_approver_id WHERE c.employee_id=? AND c.year=? AND c.field=? AND c.decision='Pending'", e.id, year, field);
     const approvers = all("SELECT id, name, email, role, extra_roles FROM employee WHERE active=1 ORDER BY name").filter(p => p.id !== me.id && canApprove(p, e)).map(p => ({ id: p.id, name: p.name, email: p.email }));
     const asg = e.approver_id != null ? one('SELECT name FROM employee WHERE id=?', e.approver_id) : null;
     const def = approvers.find(p => p.id === e.approver_id) || approvers[0] || null;
-    return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, status: st ? st.status : null, cycleState: cy ? cy.state : null,
-      assignedApprover: asg ? asg.name : null, levelInfo: info, defs, skill: skCode, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
+    return { code: e.code, engineer: e.name, field, label: fieldLabel(field), kind, value, goal, selfLevel, reviewerLevel, subName, status: st ? st.status : null, cycleState: cy ? cy.state : null,
+      assignedApprover: asg ? asg.name : null, levelInfo: info, defs, scale, skill: skCode, pending: pend ? { id: pend.id, newValue: pend.nv, reason: pend.reason, requester: pend.rname, awaiting: pend.wname || null } : null,
       canPropose: !!allowed && !pend, formEdit: false, directEdit: hasRole(me, 'Admin') && !!cy && cy.state !== 'Planned', why: pend ? 'a request is already pending for this cell' : why, approvers, defaultApproverId: def ? def.id : null };
   }
   function auditList(me, q) {
