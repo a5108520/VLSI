@@ -1,4 +1,4 @@
-# Handoff (last updated 2026-12-27, release 2026.12.30)
+# Handoff (last updated 2026-12-28, release 2026.12.30)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
@@ -10,6 +10,9 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
   - `aa12840` — Wave 5: fast scoped validation (84x speedup), `COMB001`, `checks:` config, IO bulk-fill, Search/PathFinder/UI polish.
   - `5c7ef59` — Wave 6: huge-design performance overhaul (86x connectivity, 14x graph, fast schematic/logic layout, GZip, paginated tables).
   - `9217342` — Release `2026.12.30`: 84x scoped validation, 86x connectivity, fast big-schematic layout, VHDL `process_trees`, Waves 4–6 (`socrtl/__init__.py`, `pyproject.toml`, `CHANGELOG.md`).
+- **Uncommitted local edits on `HDL_BOX` (Wave 1 large-design perf, 2026-12-28 — code-audited, awaiting `pytest`, `git commit`, and `git push origin HDL_BOX`):**
+  - 11 modified files: `socrtl/frontends/slang/adapter.py`, `socrtl/services/interface_service/inference.py`, `socrtl/services/check_service/base.py`, `socrtl/services/check_service/checks.py`, `socrtl/model/normalizer/normalizer.py`, `socrtl/model/connectivity/builder.py`, `socrtl/services/query_service/service.py`, `socrtl/services/query_service/schematic.py`, `socrtl/services/search_service/__init__.py`, `socrtl/services/validation_service/scoped.py`, `socrtl/apps/api/app.py`.
+  - Not yet tested/committed because shell commands cannot launch from the UNC CWD in the last session. See **Outstanding > E** below.
 - Untracked: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html` (never commit `.rica/` or `dist/`).
 - Release `2026.12.30` built from `9217342` and verified in `dist/`:
   - `SoCBuilder-Setup-2026.12.30.exe`, **143.2 MB** (`143,239,828` bytes), sha256 `c4110514701253a4e928c8557909c7ddd2846a37b84e2b82d2710fe1ea4d2b7a` (`.sha256` verified; staged with `libghdl 6.1.0`, clean `build/`).
@@ -198,12 +201,64 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 5. Add to Change set is only offered where plans go through `usePlan`.
 
 ### D. Optional future enhancements (scale, remote & ECO)
-- Lazy per-table `SnapshotStore.load()` for CLI commands on multi-GB DBs (avoid deserializing unused tables like `expressions`/`process_trees`/`syntax` during `hierarchy`/`ports`/`check`).
+- Lazy per-table `SnapshotStore.load()` for CLI commands on multi-GB DBs (detailed in **E > Wave 3** below).
 - VHDL interactive blackboxing (`manager.py` / `desktop.py` missing-entity workflow matching SystemVerilog).
 - Remote SSH interactive server-before-compile startup + dedicated LSF/farm launch command field in `RemoteDialog.tsx`.
 - Direct "Add to Change set" before running preview/validation across all edit dialogs (`ConnectPanel`, `Dialogs`, `IpPanel`, `SearchDialog`, `SourceView`).
 
+### E. Large-design performance — remaining waves (2026-12-28)
+
+#### Pending commit & test — Wave 1 (implemented locally, uncommitted)
+Code-audited across all 11 files (caught and fixed parameterized `width == 1` check in `inference.py` and `s is not None` guard in `CONN004`/`CONN009`):
+- `socrtl/frontends/slang/adapter.py`: per-definition `_seen_refs` cache (initialized in `export_model()`, cleared in `finally`) for O(1) dedup in `_refs_from_node` / `_refs_from_expr`.
+- `socrtl/services/interface_service/inference.py`: pre-sorted `_SORTED_MEMBERS` cache + per-`(definition_id, frozenset(claimed))` `_infer_template` cache, keeping per-instance `ep.width == 1` and `width_parameters`.
+- `socrtl/services/check_service/base.py`: restricted `CheckContext.operands` collection/sorting to implicit `CAST` expressions (`cast_ids`); replaced `setdefault` in tight loops with `get` / `if lst is None`.
+- `socrtl/services/check_service/checks.py`: `s is not None and s.in_edges < 2` fast-skip in `CONN004`/`CONN009`, `kind == "CAST"` / `implicit` / `owner_id` pre-check in `CONN012`, and `proc_max_ends` prefix-max early-exit in `COMB001` `_is_always_comb`.
+- `socrtl/model/normalizer/normalizer.py` & `socrtl/model/connectivity/builder.py`: switched 12 high-cardinality entity construction sites to `model_construct(...)` with all fields explicitly populated in exact normalized types; avoided throwaway allocations on duplicate keys.
+- `socrtl/services/query_service/service.py`: added read-only accessors (`inst_by_path`, `children_map`, `ep_by_id_map`, `ep_by_inst_map`); `_sorted_children` replaces lists atomically under `_idx_lock`.
+- `socrtl/services/query_service/schematic.py`: decoupled structural `_Index` from `check_findings` (keyed by `snapshot_id`, capped at 2, reuses `QueryService` maps), cached `_FindingOverlay` separately with strong tuple refs, added `prune_schematic_index(keep)`, and added optional `active_findings` / `query_service` kwargs to `scope_graph(...)`.
+- `socrtl/services/search_service/__init__.py`: wrapped `_Ctx.__init__` and lazy index builders in `gc_pause.paused()`, replaced `setdefault` in tight loops, and converted `conn`, `regions`, `isyn`, `summary` to lazy `@property` accessors.
+- `socrtl/services/validation_service/scoped.py`: scoped `ep_by_path`, `params_by_def`, `ports_by_def`, and `dsyntax_by_def` to `sub_inst_ids` / `sub_def_ids` instead of scanning the full chip.
+- `socrtl/apps/api/app.py`: wired `prune_schematic_index(keep)` into `prune_search()`, updated `GET /api/graph` to pass `q.model` with `active_findings=wv["applied"].active` and `query_service=q` (keying `gkey` on `id(act_findings)`), parallelized `os.stat` in `_stale_scan` (`ThreadPoolExecutor(max_workers=8)` for `>200` files), and added a 10 s backoff in `GET /api/stale` for `>500` files.
+
+Verify, commit, and push from a Linux terminal or mapped Windows drive:
+```bash
+pytest socrtl/tests/unit/
+git add socrtl/frontends/slang/adapter.py socrtl/services/interface_service/inference.py socrtl/services/check_service/base.py socrtl/services/check_service/checks.py socrtl/model/normalizer/normalizer.py socrtl/model/connectivity/builder.py socrtl/services/query_service/service.py socrtl/services/query_service/schematic.py socrtl/services/search_service/__init__.py socrtl/services/validation_service/scoped.py socrtl/apps/api/app.py
+git commit -m "perf: Wave 1 large-design optimizations (compile, checks, indexing, stale scan)"
+git push origin HDL_BOX
+```
+
+#### Wave 2 — Findings API pagination & GUI responsiveness (next up)
+Deferred due to session quota (Claude 5.5 returned `429 Third-party quota reached`; Gemini kept above reserve):
+- **Backend (`socrtl/apps/api/app.py`):**
+  - In `waiver_view()`, cache `by_check` (`[{check_id, title, severity, active, waived}]`) and pre-sorted `(finding, waiver)` rows + serialized dicts (including compile error rows when `status != OK`).
+  - Keep `GET /api/findings` 100% backward-compatible.
+  - Add `GET /api/findings/summary` returning `{total, active, waived, issues, by_check, inst_issues}` (using active severities + compile errors).
+  - Add `GET /api/findings/page` (`offset`, `limit` 1..2000 default 200, `severity`, `instance`, `check`, `q` using `socrtl.services.pattern.compile_pattern(q, "substring")`, `waived`, `snapshot`) returning `{total, filtered, active_total, waived_total, offset, limit, items}`.
+- **Frontend (`gui/src/api.ts`, `gui/src/App.tsx`, `gui/src/components/Workbench.tsx`, `gui/src/components/HierarchyTree.tsx`):**
+  - Add `FindingsSummary`, `FindingsPage`, `findingsSummary()`, and `findingsPage(opts)` in `api.ts`.
+  - Switch `App.tsx` startup/reload/snapshot-switch from full `api.findings()` download + JS `issuesByPath` rollup to `api.findingsSummary()`.
+  - Update `onIssues(path)` in `App.tsx` to fetch the first active finding via `api.findingsPage({ instance: path, waived: false, limit: 1 })`.
+  - Update `OverviewView` to consume `findingsSummary.by_check` (with optional `findings` fallback), and `ProblemsView` to fetch paginated rows via `api.findingsPage(...)` (debounced filter ~150 ms, Load more / page controls, request sequence guard, preserve all `data-testid`s and waiver drawer actions).
+  - Add fixed-row-height scroll virtualization inside `.tree-body` in `HierarchyTree.tsx` when `visibleNodes.length > 150` (overscan 20 rows, top/bottom spacers, preserve keyboard nav/scroll/context menus/`data-testid`s).
+  - Back off `/api/stale` polling in `App.tsx`: pause while `document.hidden`, re-poll on `visibilitychange`, and use `15000` ms when `(summary?.counts?.instances ?? 0) > 2000` (keep `4000` ms for small designs).
+- **Verify:** Rebuild GUI bundle (`robocopy` to `%TEMP%\socbuilder-gui-build`, `npx tsc --noEmit`, `npm run build`, mirror back to `socrtl/apps/api/static`), run `vitest`, and run Playwright (`problems.spec.ts`, `acceptance.spec.ts`).
+
+#### Wave 3 — Deep architectural scale (100k+ instances; benchmark on `gen_big.py` / `gen_real.py`)
+- **Lazy per-table `SnapshotStore.load()` (`snapshot_chunks` / `load_tables()`):** load core hierarchy/definitions/ports/endpoints/hierarchical edges/summaries/findings/interfaces on open; defer `expressions`, `expression_operands`, `process_trees`, `resolved_edges`, `instance_syntax`, and `references` until Logic Detail, RTL navigation, or edit planning needs them.
+- **Hot entity classes (`socrtl/model/schema/entities.py`):** replace Pydantic `BaseModel` with `@dataclass(slots=True, frozen=True)` or `msgspec.Struct` for the 6 highest-cardinality tables (`Endpoint`, `ConnectivityEdge`, `Expression`, `ExpressionOperand`, `PortConnection`, `EndpointConnectivitySummary`) — expected 3–5x RAM reduction and 5–10x faster load/save/normalize.
+- **Lazy `resolved_edges` (`normalizer.py` / `graph.py`):** stop eagerly materializing chip-wide `resolved_edges` via `build_resolved_edges()`; resolve on demand via `Graph.downstream()` / `upstream()` (or cap high-fanout nets).
+- **Edit/recompile loop:** add optional batch-apply / deferred full recompile, or keep a persistent in-memory Slang `SyntaxTree` cache keyed by `(path, mtime, size)` inside the server process so unchanged SV files skip re-parsing on recompile.
+
+#### Immediate operational tips (no code changes)
+- Keep `SOCBUILDER_DB` on a local SSD/NVMe (never SMB/NFS), and run on a Linux host close to RTL storage (`bs -os RHEL8 -M 64000 socbuilder -gui` or **File > Connect to Server**).
+- Disable noisy informational checks in `project.yaml` while iterating (`checks: {disable: [CONN007, CONN002]}`).
+- Blackbox heavy leaf/IP subtrees via `blackbox:` in `project.yaml` during top-level integration.
+- Batch multiple edits into one Change Set before previewing/applying, and keep **Auto snapshot** off.
+
 ## Suggested order for the next session
-1. Install and smoke-test `2026.12.30` on target machines using `docs/TEST_CHECKLIST.md` (A1).
-2. Run the full unit suite and `engineer.spec.ts` in the background (A2, A3).
-3. Tackle Logic Detail remaining gaps (B) and optional scale/remote/ECO enhancements (D) as needed.
+1. Run `pytest socrtl/tests/unit/` and commit/push the 11 Wave 1 edits (**E > Wave 1**).
+2. Implement **Wave 2** (findings API pagination, `HierarchyTree` virtualization, `/api/stale` backoff — **E > Wave 2**), rebuild the GUI bundle, and run `vitest` + Playwright (`problems.spec.ts`, `acceptance.spec.ts`).
+3. Install and smoke-test `2026.12.30` on target machines using `docs/TEST_CHECKLIST.md` (A1) and run `engineer.spec.ts` (A3).
+4. Benchmark `gen_big.py` / `gen_real.py` before tackling **Wave 3** architectural changes (**E > Wave 3**), Logic Detail gaps (B), and remaining optional items (D).

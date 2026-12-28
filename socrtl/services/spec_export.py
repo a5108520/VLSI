@@ -11,6 +11,7 @@ import yaml
 from socrtl.model.schema import DesignModel
 from socrtl.services import outputs as OUT
 from socrtl.services.export_service import dossier as D
+from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_service import SpecError, load_template
 
 
@@ -165,7 +166,7 @@ def render_spec(model: DesignModel, root: Path, ip: str, schematic: dict[str, An
             + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
             + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{_DOC_CSS}</style></head>'
+            f'<style>{D._PRO_CSS}{_DOC_CSS}{LAYOUT_CSS}</style><script>{LAYOUT_JS}</script></head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
 
 
