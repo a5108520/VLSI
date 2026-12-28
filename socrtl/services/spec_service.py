@@ -20,19 +20,18 @@ levels:
   ip:
     - {id: overview,  type: text,      title: Overview, required: true, guide: "Purpose, place in the SoC, main use cases."}
     - {id: features,  type: table,     title: Features and requirements, columns: [ID, Feature, Requirement ref, Block]}
-    - {id: diagram,   type: generated, source: schematic, title: Block diagram}
+    - {id: diagram,   type: generated, source: schematic, title: Architecture}
     - {id: ifs,       type: generated, source: interfaces, title: Interfaces and I/O}
-    - {id: clocks,    type: generated, source: clocks_resets, title: Clocks and resets}
     - {id: params,    type: generated, source: parameters, title: Parameters}
     - {id: function,  type: text,      title: Functional description, required: true, guide: "Each function: inputs, processing, outputs, corner cases."}
     - {id: operation, type: text,      title: Operation, required: true, guide: "Modes, reset and initialization, programming sequence, normal flow, stop and abort. Add timing diagrams."}
+    - {id: registers, type: table,     title: Registers, columns: [Offset, Name, Bits, Access, Reset, Description]}
+    - {id: errors,    type: table,     title: Interrupts and errors, columns: [Source, Condition, Hardware action, Software recovery]}
     - id: blocks
       type: text
       title: Detailed design
       required: true
       per_block: [Function, Operation, State machine (states and transitions), Datapath and buffers, Control and handshake, Timing and latency, Corner cases and errors]
-    - {id: registers, type: table,     title: Registers, columns: [Offset, Name, Bits, Access, Reset, Description]}
-    - {id: errors,    type: table,     title: Interrupts and errors, columns: [Source, Condition, Hardware action, Software recovery]}
     - {id: perf,      type: text,      title: Performance and timing, guide: "Throughput, latency, clock target, critical paths, clock domain crossings."}
     - {id: powerdft,  type: text,      title: Low power and DFT, guide: "Clock gating, power domains, scan and test considerations."}
     - {id: verif,     type: table,     title: Verification points, columns: [ID, Feature ID, Scenario, Expected result]}

@@ -44,7 +44,7 @@ def test_new_check_export_with_schematic(soc, tmp_path):  # noqa: F811
     written = c.post("/api/spec/export", json={"ip": "top", "schematic": sch}).json()["written"]
     with open(written, encoding="utf-8") as fh:
         h = fh.read()
-    assert "<svg" in h and "Line width shows bus size" in h
+    assert "<svg" in h and "A thick line is a bus" in h
     assert c.post("/api/spec/new", json={"ip": "fresh", "draft": True}).status_code == 200
     assert c.post("/api/spec/check", json={"ip": "fresh"}).status_code == 200
     assert c.post("/api/spec/refresh", json={"ip": "fresh"}).status_code == 422

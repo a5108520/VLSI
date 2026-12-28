@@ -352,24 +352,8 @@ def build_graph_cmd(as_json: Annotated[bool, typer.Option("--json")] = False,
     for d in graph.unresolved:
         typer.echo(f"  UNRESOLVED {d}")
 
-@export_app.command("dossier")
-def dossier(
-    out: Annotated[Path, typer.Argument(help="Write the self-contained HTML dossier here.")],
-    select: SelOpt = None,
-    db: DbOpt = None,
-    snapshot: SnapOpt = None,
-    project: ProjOpt = None,
-    filelist: Annotated[bool, typer.Option("--filelist/--no-filelist", help="Include the scope's filelist.")] = True,
-    changes: Annotated[bool, typer.Option("--changes/--no-changes", help="Include the change / review record.")] = True,
-) -> None:
-    """A nicely styled, self-contained HTML with the (scoped) design: hierarchy, parameters, interfaces, errors and
-    findings, the filelist and the change record. Headless, so it has no schematic - open the scope in the GUI and use
-    Export there for the diagram."""
-    import socrtl
-    from socrtl.services.export_service.dossier import render_dossier
-
-    model, graph = _ctx(db, snapshot, project)
-    scope = (select or [None])[0]
+def dossier_inputs(model, graph, scope, db, filelist: bool = True, changes: bool = True):
+    """(filelist text, review record, change report page) of a dossier."""
     fl = None
     if filelist:
         try:
@@ -393,6 +377,28 @@ def dossier(
                                           structure=True)
         except Exception as exc:  # noqa: BLE001 - the dossier still renders; it says why the report is missing
             review, report_html = {"error": str(exc)}, None
+    return fl, review, report_html
+
+
+@export_app.command("dossier")
+def dossier(
+    out: Annotated[Path, typer.Argument(help="Write the self-contained HTML dossier here.")],
+    select: SelOpt = None,
+    db: DbOpt = None,
+    snapshot: SnapOpt = None,
+    project: ProjOpt = None,
+    filelist: Annotated[bool, typer.Option("--filelist/--no-filelist", help="Include the scope's filelist.")] = True,
+    changes: Annotated[bool, typer.Option("--changes/--no-changes", help="Include the change / review record.")] = True,
+) -> None:
+    """A nicely styled, self-contained HTML with the (scoped) design: hierarchy, parameters, interfaces, errors and
+    findings, the filelist and the change record. Headless, so it has no schematic - open the scope in the GUI and use
+    Export there for the diagram."""
+    import socrtl
+    from socrtl.services.export_service.dossier import render_dossier
+
+    model, graph = _ctx(db, snapshot, project)
+    scope = (select or [None])[0]
+    fl, review, report_html = dossier_inputs(model, graph, scope, db, filelist, changes)
     html = render_dossier(model, scope=scope, schematic=None, filelist_text=fl, review=review,
                           change_report_html=report_html, tool_version=socrtl.__version__)
     out.parent.mkdir(parents=True, exist_ok=True)

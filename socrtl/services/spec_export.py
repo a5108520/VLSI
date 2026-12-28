@@ -11,8 +11,9 @@ import yaml
 from socrtl.model.schema import DesignModel
 from socrtl.services import outputs as OUT
 from socrtl.services.export_service import dossier as D
+from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
-from socrtl.services.spec_diagram import diagrams
+from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
 from socrtl.services.spec_service import SpecError, load_template
 
@@ -95,6 +96,8 @@ table.grid th{position:static;background:#e9eef4;color:#0b2a4a;text-transform:no
 table.grid th,table.grid td{border:1px solid #c9d1dc}
 table.grid tbody tr:nth-child(even) td{background:#fff}
 .sch{border-radius:0;max-height:none}
+table.grid .nm{font-family:inherit;font-size:inherit}
+table.grid td.io-open{color:#b42318}
 @media print{.wrap{max-width:none;padding:0}section.ch1{break-before:page}h2,h3,h4{break-after:avoid}tr{break-inside:avoid}}
 """
 
@@ -112,7 +115,43 @@ def _table(head: list[str], rows: list[list[Any]]) -> str:
     return f'<div class="tw"><table class="grid"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def _generated(source: str, model: DesignModel | None, data: dict[str, Any], schematic: dict[str, Any] | None = None) -> str:
+def _io_table(model: DesignModel, root: Any, ports: list[dict[str, Any]]) -> str:
+    """The dossier's .io table (IO Studio columns), with the description of each port from spec.yaml."""
+    html = io_section(model, root) or D._top_io(model, root)[1]
+    table = re.search(r'<table class="grid" id="io">.*?</table>', html, re.S)
+    if not table:
+        return html
+    text = {D._esc(p.get("name", "")): D._esc(p.get("description", "")) for p in ports}
+    heads = re.findall(r"<th[^>]*>(.*?)</th>", table.group(0))
+    at = next((i for i, h in enumerate(heads) if h in ("PORT", "Port")), 0)
+
+    def add(row: re.Match) -> str:
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row.group(0))
+        if len(cells) != len(heads):   # a group title
+            return row.group(0).replace(f'colspan="{len(heads)}"', f'colspan="{len(heads) + 1}"')
+        return f'{row.group(0)[:-5]}<td>{text.get(cells[at], "")}</td></tr>'
+
+    out = re.sub(r"<tr[ >].*?</tr>", add, table.group(0), flags=re.S)
+    return f'<div class="tw">{out.replace("</tr></thead>", "<th>Description</th></tr></thead>")}</div>'
+
+
+def _block_notes(path: Path) -> dict[str, str]:
+    """The "## name (module)" parts of the detailed design, by module, to show under the module's diagrams."""
+    if not path.is_file():
+        return {}
+    text = re.sub(r"\A\s*# .*\n", "", path.read_text(encoding="utf-8-sig"))
+    out: dict[str, str] = {}
+    for part in re.split(r"(?m)^(?=## )", text):
+        head = re.match(r"## .*?\(([^()]+)\)\s*\n", part)
+        key = head.group(1) if head else ""
+        body = markdown(part[head.end():] if head else part)
+        if body:
+            out[key] = out.get(key, "") + body
+    return out
+
+
+def _generated(source: str, model: DesignModel | None, data: dict[str, Any], schematic: dict[str, Any] | None = None,
+               detailed: bool = True) -> str:
     root = D._root(model, data.get("instance")) if model is not None else None
     ports = data.get("ports") or []
 
@@ -121,39 +160,70 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
                       [[p.get("name", ""), p.get("direction", ""), p.get("width", ""), p.get("description", "")] for p in rows])
 
     if source == "interfaces":
-        return (D._top_interfaces(model, root) + "<h3>Ports</h3>" if model is not None else "") + port_table(ports)
+        return _io_table(model, root, ports) if model is not None else port_table(ports)
     if source == "clocks_resets":   # recognised by port name
         return port_table([p for p in ports if D._guess_kind(str(p.get("name", ""))) in ("clock", "reset")])
     if source == "parameters":
         return D._params_v2(model, data.get("instance")) if model is not None else ""
     if source == "schematic":   # drawn from the design (or the typed lists), so it needs no open GUI view
-        picture = draft_diagram(data) if model is None else diagrams(model, data.get("instance") or model.project.top)
+        scope = None if model is None else data.get("instance") or model.project.top
+        picture = draft_diagram(data) if model is None else (architecture if detailed else diagrams)(model, scope)
         return (picture
                 + _table(["Block", "Module", "State"], [[x.get("name"), x.get("module"), x.get("state")]
                                                         for x in data.get("blocks") or []]))
     return f'<div class="empty">No generator for "{D._esc(source)}".</div>'
 
 
-def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None) -> str:
+def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None,
+                dossier: dict[str, Any] | None = None) -> str:
+    """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
     folder = root / "spec" / ip
     try:
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
     _version, sections = load_template(root)
+    scope = None if model is None else data.get("instance") or model.project.top
+    charts = hierarchy = ""
+    if dossier is not None:
+        if model is None:
+            raise SpecError("a draft has no design to make a dossier from: export the spec only")
+        found = [f for f in model.check_findings if D._in(scope, f.instance_path or f.endpoint_path)]
+        charts = ('<div id="sec-stats"><h3>Design statistics</h3>'
+                  + D._dash(model, D._scope_instances(model, scope), D._root(model, scope), found, dossier.get("review")) + "</div>")
+        hierarchy = '<div id="sec-hier"><h3>Hierarchy</h3>' + D._hier_v2(model, scope) + "</div>"
+    detailed = any(s["id"] == "blocks" for s in sections)
     body = []
     for no, s in enumerate(sections, 1):
         sid = s["id"]
         written = folder / "sections" / f"{sid}.md"
-        html = _generated(str(s.get("source", "")), model, data, schematic) if s["type"] == "generated" else ""
+        text = ""
         if written.is_file():
-            text = re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig"))   # the title is the section's
-            html += markdown(text)
+            text = markdown(re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig")))   # the title is the section's
+        if s["type"] == "generated":
+            html = _generated(str(s.get("source", "")), model, data, schematic, detailed) + text
+        elif sid == "blocks" and model is not None:   # per module: written text with its diagrams
+            html = module_details(model, scope, _block_notes(written))
+        else:
+            html = text
+        if sid == "overview":
+            html += charts
+        if s.get("source") == "schematic":
+            html += hierarchy
         body.append(_chapter(f"sec-{sid}", no, str(s.get("title") or sid), html or '<div class="empty">Not written.</div>'))
     history = data.get("history") or []
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
         body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
+    extra: list[tuple[str, str, str]] = []
+    if dossier is not None:
+        filelist = dossier.get("filelist")
+        extra = [("sec-chk", "Errors and findings", D._findings_v2(model, scope)),
+                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"))),
+                 ("sec-fl", "Filelist", f'<pre class="code">{D._esc(filelist)}</pre>' if filelist
+                  else '<div class="empty">Not included.</div>')]
+        for letter, (sid, title, html) in zip("ABC", extra):
+            body.append(_chapter(sid, letter, f"Appendix: {title}", html))
     used = {s["id"] for s in sections}
     unused = sorted(p.name for p in (folder / "sections").glob("*.md") if p.stem not in used)
     note = f'<div class="note warn">Not in the template, so not shown: {D._esc(", ".join(unused))}</div>' if unused else ""
@@ -163,18 +233,19 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     titles = [str(s.get("title") or s["id"]) for s in sections] + (["Revision history"] if history else [])
     ids = [f"sec-{s['id']}" for s in sections] + (["sec-history"] if history else [])
     toc = "".join(f'<li><a href="#{D._esc(i)}">{D._esc(t)}</a></li>' for i, t in zip(ids, titles))
+    toc += "".join(f'<li style="list-style:none"><a href="#{i}">Appendix {c}: {D._esc(t)}</a></li>' for c, (i, t, _h) in zip("ABC", extra))
     head = (f'<header class="cover"><h1>{D._esc(ip)}</h1><div class="kind">Implementation Specification</div><table>'
             + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
             + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{_DOC_CSS}{LAYOUT_CSS}</style><script>{LAYOUT_JS}</script></head>'
+            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script></head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
 
 
 def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None = None,
-                schematic: dict[str, Any] | None = None) -> Path:
+                schematic: dict[str, Any] | None = None, dossier: dict[str, Any] | None = None) -> Path:
     """Write the HTML to ``out``, or into a new run folder ``out/out_<ip>_<date>/spec/``. Never overwrites."""
-    html = render_spec(model, root, ip, schematic)
+    html = render_spec(model, root, ip, schematic, dossier)
     run = None
     if out is None:
         project = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8")) if (root / "project.yaml").is_file() else {}

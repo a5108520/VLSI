@@ -17,7 +17,8 @@ This section is current. Where older sections below disagree (for example "uncom
 - The user cannot share the GPU design. Test on `showcase_soc` or temporary copies of it; keep test designs few.
 
 **Spec Studio: done** new / check / refresh / export, GUI panel with text editing, documentation-site layout, own block diagrams, draft specs without RTL (CLI and panel), `spec shells` (CLI only, numeric widths, one instance per block).
-**Spec Studio: not done** RTL logic diagrams (next), automatic ECR history, drag-and-drop diagram editor (design with the user first), gate level (real cells need netlist and libraries), AI-drafted text (needs an approved model). The dossier still uses the GUI schematic.
+**Spec Studio: RTL logic diagrams (uncommitted)** `spec_logic.py`, section `logic` in the built-in template (a project's own `spec_template.yaml` needs the line added). `test_spec`, `test_spec_api`, `test_readme`, `test_dossier`: 147 passed. `showcase_soc`: 12 drawings. Not viewed in a browser.
+**Spec Studio: not done** automatic ECR history, drag-and-drop diagram editor (design with the user first), gate level (real cells need netlist and libraries), AI-drafted text (needs an approved model). The dossier still uses the GUI schematic.
 
 **Large-design performance**
 - Measured on the user's GPU (130k instances): full load 330 s, 205 GB of 256 GB.

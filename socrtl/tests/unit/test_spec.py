@@ -8,6 +8,7 @@ import yaml
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_shells import write_shells
+from socrtl.services.spec_diagram import diagrams
 from socrtl.services.spec_export import export_spec, markdown
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
 
@@ -100,3 +101,26 @@ def test_shells_of_a_draft_compile_and_match_the_spec(tmp_path):
     data["instance"] = "dma"
     f.write_text(yaml.safe_dump(data), encoding="utf-8")
     assert not [p for p in check_spec(m, tmp_path, "dma") if p.startswith(("port ", "block ")) and "planned, now in" not in p]
+
+
+def test_logic_diagrams_draw_registers_and_muxes(tmp_path):
+    (tmp_path / "t.sv").write_text(
+        "module t(input logic clk, rst_n, en, sel, input logic [3:0] a, b, output logic [3:0] q, y);\n"
+        "  assign y = sel ? a : b;\n"
+        "  always_ff @(posedge clk or negedge rst_n)\n"
+        "    if (!rst_n) q <= '0; else if (en) q <= a & b;\n"
+        "endmodule\n", encoding="utf-8")
+    (tmp_path / "project.yaml").write_text(
+        'schema_version: "1.0"\nproject: {name: t, top: t}\nsources:\n'
+        "  - {language: systemverilog, files: [t.sv]}\n", encoding="utf-8")
+    m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    h = diagrams(m, "t")
+    assert h.count("<svg") == 1 and ">q</text>" in h and ">y</text>" in h and h.count(">a</text>") == 1 and ">DFF<" in h and ">MUX<" in h and "rst !rst_n" in h
+
+
+def test_dossier_mode_adds_the_design_chapters(soc, tmp_path):  # noqa: F811
+    _root, _proj, m, _g = soc
+    new_spec(m, tmp_path, "top")
+    h = export_spec(m, tmp_path, "top", tmp_path / "d.html", dossier={"filelist": "a.sv"}).read_text(encoding="utf-8")
+    assert all(f'id="sec-{x}"' in h for x in ("stats", "chk", "chg", "hier", "fl")) and "a.sv" in h
+    assert 'id="sec-hier"' not in export_spec(m, tmp_path, "top", tmp_path / "s.html").read_text(encoding="utf-8")

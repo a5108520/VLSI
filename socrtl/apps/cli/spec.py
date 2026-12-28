@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 
-from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail
+from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail, dossier_inputs
 from socrtl.services.spec_draft import is_draft
 from socrtl.services.spec_export import export_spec
 from socrtl.services.spec_shells import write_shells
@@ -59,12 +60,20 @@ def export(
     db: DbOpt = None,
     snapshot: SnapOpt = None,
     project: ProjOpt = None,
+    dossier: Annotated[bool, typer.Option("--dossier", help="Also add findings, changes, hierarchy and filelist.")] = False,
 ) -> None:
     """Write the specification as one self-contained HTML page. An existing file is never overwritten."""
     root = Path(project).resolve().parent if project else Path.cwd()
-    model = None if is_draft(root, ip) else _ctx(db, snapshot, project)[0]
+    model, graph = (None, None) if is_draft(root, ip) else _ctx(db, snapshot, project)
+    extra = None
+    if dossier and model is not None:
+        spec = yaml.safe_load((root / "spec" / ip / "spec.yaml").read_text(encoding="utf-8-sig")) or {}
+        fl, review, report = dossier_inputs(model, graph, spec.get("instance") or model.project.top, db)
+        extra = {"filelist": fl, "review": review, "report": report}
+    elif dossier:
+        raise _fail("a draft has no design to make a dossier from: export the spec only")
     try:
-        path = export_spec(model, root, ip, out)
+        path = export_spec(model, root, ip, out, dossier=extra)
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"wrote {path}")

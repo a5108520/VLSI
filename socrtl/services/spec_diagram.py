@@ -9,11 +9,14 @@ from dataclasses import dataclass, field
 
 from socrtl.model.schema import DesignModel
 from socrtl.services.query_service.schematic import SchGraph, scope_graph
+from socrtl.services.spec_logic import anchor, drawn_instances, module_logic
+from socrtl.services.spec_wires import wires
 
 _W, _H, _GAPX, _GAPY = 190, 64, 120, 34
 _COLORS = (("#fde9d9", r"fifo|mem|ram|cache|buf|store"), ("#e7dcf5", r"arb|sched|ctrl|ctl|seq|fsm|pm"),
            ("#dcefd9", r"reg|csr|cfg|apb|host"), ("#fbdcdc", r"axi|bus|noc|bif|ifc|interface|bridge"))
 _DEFAULT = "#d8e8fb"
+MAX_BOXES = 16
 _CLKRST = re.compile(r"(^|[._])(a?rst|reset|clk|clock)[a-z0-9_]*(\[[^\]]*\])?$", re.I)
 
 
@@ -48,6 +51,17 @@ def _boxes(g: SchGraph) -> tuple[list[Box], dict[str, str]]:
         b.copies += max(1, n.group_size)
         b.ids.append(n.id)
         of[n.id] = key
+    if len(out) > MAX_BOXES:   # too many to read: one stacked box per module
+        merged: dict[str, Box] = {}
+        for key, b in out.items():
+            name = b.sub or b.title
+            m = merged.get(name)
+            if m is None:
+                merged[name] = m = Box(f"m:{name}", name, b.sub, b.kind, copies=0)
+            m.copies += b.copies
+            m.ids += b.ids
+            of.update({i: m.id for i in b.ids})
+        return list(merged.values()), of
     return list(out.values()), of
 
 
@@ -112,7 +126,7 @@ def _text(x: float, y: float, s: str, size: int = 13, weight: str = "400", fill:
             f'text-anchor="middle">{html.escape(s)}</text>')
 
 
-def draw(g: SchGraph, title: str) -> str:
+def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset()) -> str:
     """One inline SVG for one level."""
     boxes, of = _boxes(g)
     if not boxes:
@@ -155,6 +169,7 @@ def draw(g: SchGraph, title: str) -> str:
         total[(a, "o")] = total.get((a, "o"), 0) + 1
         total[(b, "i")] = total.get((b, "i"), 0) + 1
     lanes: dict[int, int] = {}
+    routes = []
     bottom = 0
     for (a, b), (count, iface, names) in sorted(links.items()):
         s, t = by_id.get(a) or ends[a], by_id.get(b) or ends[b]
@@ -169,16 +184,16 @@ def draw(g: SchGraph, title: str) -> str:
         if t.kind != "port" and s.kind != "port" and t.layer != s.layer + 1:   # skips a column or goes back
             bottom += 1
             low = height - 34 + bottom * 9
-            d = f"M{x1:.0f} {ys:.0f}H{mid:.0f}V{low:.0f}H{x2 - 18:.0f}V{yt:.0f}H{x2:.0f}"
+            turn = x2 - 14 - (bottom * 7) % 40   # its own vertical track into the target
+            points = [(x1, ys), (mid, ys), (mid, low), (turn, low), (turn, yt), (x2, yt)]
         else:
-            d = f"M{x1:.0f} {ys:.0f}H{mid:.0f}V{yt:.0f}H{x2:.0f}"
-        wide = 5 if iface or count >= 16 else 3 if count >= 4 else 1.4
+            points = [(x1, ys), (mid, ys), (mid, yt), (x2, yt)]
         tip = html.escape(f"{count} signal(s): " + ", ".join(names[:8]))
-        out.append(f'<path d="{d}" fill="none" stroke="#64748b" stroke-width="{wide}" marker-end="url(#sa)">'
-                   f'<title>{tip}</title></path>')
-        if count > 1:
-            out.append(_text(x2 - 24, yt - 4, str(count), 10, fill="#475569"))
+        routes.append((f"{a}>{b}", points, iface or count >= 4, str(count) if count > 1 else "", tip))
+    out.append(wires(routes, "sa"))
     for b in boxes:
+        if b.sub in linked:   # click to open the logic schematic of the module
+            out.append(f'<a href="#{html.escape(anchor(b.sub))}">')
         color = next((c for c, pat in _COLORS if re.search(pat, f"{b.title} {b.sub}", re.I)), _DEFAULT)
         for n in range(min(b.copies, 3) - 1, 0, -1):
             out.append(f'<rect x="{b.x + n * 6:.0f}" y="{b.y - n * 6:.0f}" width="{_W}" height="{_H}" rx="6" '
@@ -187,25 +202,53 @@ def draw(g: SchGraph, title: str) -> str:
         name = re.sub(r"^(u|i)_", "", b.title) + (f"  ×{b.copies}" if b.copies > 1 else "")
         out.append(_text(b.x + _W / 2, b.y + 28, name, 14, "600"))
         out.append(_text(b.x + _W / 2, b.y + 48, b.sub, 11, fill="#475569"))
+        if b.sub in linked:
+            out.append("</a>")
     extra = bottom * 9
     out[0] = out[0].replace(f'viewBox="0 0 {width:.0f} {height:.0f}"', f'viewBox="0 0 {width:.0f} {height + extra:.0f}"')
     return "".join(out) + "</svg>"
 
 
-def diagrams(model: DesignModel, scope: str, max_sub: int = 12) -> str:
-    """The block itself, then one diagram for each direct sub-block that has blocks of its own."""
-    parents = {i.parent_id for i in model.instances}
-    top = next((i for i in model.instances if i.path == scope), None)
-    if top is None:
+LEGEND = ('<p class="empty">A thick line is a bus, the number is the signal count, stacked boxes are repeated blocks. '
+          "A dot joins wires, a hop only crosses. Clock and reset are not wired.</p>")
+
+
+def _level(model: DesignModel, inst, linked: frozenset[str]) -> str:
+    return draw(scope_graph(model, inst.path, (), 400, True, False, active_findings=()), inst.path, linked)
+
+
+def architecture(model: DesignModel, scope: str) -> str:
+    """The block itself: its sub-blocks and how they connect. A box links to its detailed design."""
+    todo, _rest = drawn_instances(model, scope)
+    if not todo:
         return '<div class="empty">The instance of this spec is not in the design.</div>'
-    kids = [i for i in model.instances if i.parent_id == top.id and i.id in parents]
-    out, seen = [], set()
-    for inst in [top, *kids]:
-        if inst.definition_id in seen or len(seen) > max_sub:
-            continue
-        seen.add(inst.definition_id)
-        g = scope_graph(model, inst.path, (), 400, True, False, active_findings=())
-        out.append(f"<h3>{html.escape(inst.name)} ({html.escape(inst.definition_name)})</h3>"
-                   + draw(g, inst.path))
-    return "".join(out) + ('<p class="empty">Line width shows bus size, the number is the signal count, stacked boxes are '
-                           "repeated blocks. Clock, reset, constants and glue logic are not drawn.</p>")
+    return _level(model, todo[0], frozenset(i.definition_name for i in todo)) + LEGEND
+
+
+def module_details(model: DesignModel, scope: str, notes: dict[str, str] | None = None, max_sub: int = 12) -> str:
+    """Per module, under one heading: block diagram (sub-modules with blocks of their own), RTL logic, written text."""
+    todo, rest = drawn_instances(model, scope, max_sub)
+    parents = {i.parent_id for i in model.instances}
+    linked = frozenset(i.definition_name for i in todo)
+    left = dict(notes or {})
+    out = []
+    for inst in todo:
+        out.append(f'<h3><span id="{html.escape(anchor(inst.definition_name))}"></span>{html.escape(inst.name)} '
+                   f"({html.escape(inst.definition_name)})</h3>")
+        written = left.pop(inst.definition_name, "")
+        if written:
+            out.append(written)
+        if inst.id in parents and inst.path != scope:   # the top one is in the architecture chapter
+            out.append("<h4>Block diagram</h4>" + _level(model, inst, linked))
+        out.append("<h4>RTL logic</h4>" + module_logic(model, inst))
+    if left:   # text of blocks that have no diagram here is never dropped
+        out.append("<h3>Other blocks</h3>" + "".join(left.values()))
+    if rest:
+        names = ", ".join(i.definition_name for i in rest)
+        out.append(f'<p class="empty">Modules not drawn: {html.escape(names)}</p>')
+    return "".join(out)
+
+
+def diagrams(model: DesignModel, scope: str) -> str:
+    """Architecture and module details together (for a template without a detailed design section)."""
+    return architecture(model, scope) + module_details(model, scope)
