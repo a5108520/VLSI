@@ -51,6 +51,7 @@ from socrtl.model.schema.entities import (
 )
 from socrtl.model.schema.enums import (
     EdgeKind,
+    EdgeLayer,
     EndpointKind,
     ExprKind,
     MappingKind,
@@ -143,18 +144,19 @@ def _endpoint(re_: RawEndpoint, inst: Instance, ports: dict[str, Port], out: End
     dt_id = None
     if re_.type_text is not None:
         dt_id = ids.datatype_id(re_.type_text, re_.width, re_.signed)
-        out.data_types.setdefault(dt_id, DataType(id=dt_id, text=re_.type_text, width=re_.width,
-                                                  signed=re_.signed))
+        if dt_id not in out.data_types:
+            out.data_types[dt_id] = DataType(id=dt_id, text=re_.type_text, width=re_.width,
+                                             signed=re_.signed)
     port_id = None
     if re_.kind == "port":
         cand = ids.port_id(inst.definition_id, re_.name)
         port_id = cand if cand in ports else None
-    return Endpoint(
+    return Endpoint.model_construct(
         id=ids.endpoint_id(re_.path), instance_id=inst.id, kind=_EKIND[re_.kind], name=re_.name,
         path=re_.path, direction=PortDirection(re_.direction) if re_.direction else None,
         data_type_id=dt_id, width=re_.width, msb=re_.msb, lsb=re_.lsb,
-        descending=re_.descending, unpacked=re_.unpacked, port_id=port_id,
-        modport=re_.modport, region_id=region_of(re_.location))
+        descending=bool(re_.descending), unpacked=bool(re_.unpacked), constant_value=None,
+        port_id=port_id, modport=re_.modport, region_id=region_of(re_.location))
 
 
 # --------------------------------------------------------------- assignments
@@ -208,12 +210,13 @@ def build_expressions(exports: list[FrontendExport], eps: EndpointSet, region_of
             cid = ids.child_expression_id(eid, i)
             deps.update(walk(o, cid, owner, None)[1])
             oid = ids.operand_id(eid, i)
-            ops[oid] = ExpressionOperand(id=oid, expression_id=eid, ordinal=i, operand_id=cid)
-        node = Expression(
+            ops[oid] = ExpressionOperand.model_construct(
+                id=oid, expression_id=eid, ordinal=i, operand_id=cid)
+        node = Expression.model_construct(
             id=eid, kind=e.kind.value, text=e.text, region_id=region_of(e.location),
-            owner_id=owner, role=role, width=e.width, signed=e.signed, op=e.op, const=e.const,
+            owner_id=owner, role=role, width=e.width, signed=bool(e.signed), op=e.op, const=e.const,
             endpoint_id=endpoint, index_lo=e.index_lo, sel_width=e.sel_width, count=e.count,
-            implicit=e.implicit, dependencies=tuple(deps) if role is not None else ())
+            implicit=bool(e.implicit), dependencies=tuple(deps) if role is not None else ())
         if eid in exprs:
             raise ConnectivityError(f"duplicate expression id {eid}")
         exprs[eid] = node
@@ -444,10 +447,11 @@ class _EdgeSink:
         if target_width == width:
             target_width = None
         eid = ids.edge_id(kind.value, src, slo, dst, dlo, width, f"{via}|{region_id}|{target_width}")
-        self.edges.setdefault(eid, ConnectivityEdge(
-            id=eid, kind=kind, source_id=src, source_lsb=slo, target_id=dst, target_lsb=dlo,
-            width=width, target_width=target_width, mapping=mapping, binding_id=via,
-            detail=detail, region_id=region_id))
+        if eid not in self.edges:
+            self.edges[eid] = ConnectivityEdge.model_construct(
+                id=eid, kind=kind, layer=EdgeLayer.HIERARCHICAL, source_id=src, source_lsb=slo,
+                target_id=dst, target_lsb=dlo, width=width, target_width=target_width,
+                mapping=mapping, binding_id=via, path_edges=(), detail=detail, region_id=region_id)
 
     def note(self, code: str, msg: str, region_id: str | None) -> None:
         self.notes.append(ConnNote(code, msg, region_id))
@@ -456,10 +460,13 @@ class _EdgeSink:
                           region_id: str | None) -> str:
         inst = self._inst[owner_path]
         cid = ids.constant_endpoint_id(f"{via}|{region_id}|{tag}")
-        self.new_endpoints.setdefault(cid, Endpoint(
-            id=cid, instance_id=inst.id, kind=EndpointKind.CONSTANT, name=f"const:{c.value}",
-            path=cid.removeprefix("ep:"), width=c.width, msb=(c.width - 1) if c.width else None,
-            lsb=0 if c.width else None, constant_value=c.value, region_id=region_id))
+        if cid not in self.new_endpoints:
+            self.new_endpoints[cid] = Endpoint.model_construct(
+                id=cid, instance_id=inst.id, kind=EndpointKind.CONSTANT, name=f"const:{c.value}",
+                path=cid.removeprefix("ep:"), direction=None, data_type_id=None,
+                width=c.width, msb=(c.width - 1) if c.width else None,
+                lsb=0 if c.width else None, descending=True, unpacked=False,
+                constant_value=c.value, port_id=None, modport=None, region_id=region_id)
         return cid
 
     # ------------------------------------------------------------ expression flow
@@ -750,7 +757,7 @@ def summarize(endpoints: dict[str, Endpoint],
             fully = None
         else:
             fully = False
-        result.append(EndpointConnectivitySummary(
+        result.append(EndpointConnectivitySummary.model_construct(
             endpoint_id=eid, width=ep.width, in_edges=len(incoming), out_edges=outs.get(eid, 0),
             driven_ranges=tuple((lo, hi) for lo, hi in merged), has_unknown_in=has_unknown,
             has_const_in=any(e.kind == EdgeKind.CONSTANT_DRIVE for e in incoming),

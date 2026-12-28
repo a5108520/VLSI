@@ -36,7 +36,7 @@ from socrtl.services.project_service import load_project
 from socrtl.services import trace_service as TR
 from socrtl.services.query_service import DEFAULT_MAX_NODES, QueryError, QueryService
 from socrtl.services.query_service.portgroups import GROUPS, port_group
-from socrtl.services.query_service.schematic import SchGraph, scope_graph
+from socrtl.services.query_service.schematic import SchGraph, prune_schematic_index, scope_graph
 from socrtl.services.transformation_service import Operation, TransformationEngine
 from socrtl.services.validation_service import (
     ChangeSetError,
@@ -673,6 +673,10 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             for gk in [gk for gk in graph_cache if gk[0] not in keep]:
                 graph_cache.pop(gk, None)
         try:
+            prune_schematic_index(keep)
+        except Exception:  # noqa: BLE001 - only memory housekeeping
+            pass
+        try:
             from socrtl.services import search_service as _SS
 
             with _SS._CTX_LOCK:
@@ -963,15 +967,19 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         """`detail=true`: every port as a pin with its exact bit range, every wire unbundled."""
         q = svc(snapshot)
         exp = tuple(x for x in expand.split(",") if x)
-        m_act = active_model(q)
+        wv = waiver_view(q)
+        act_findings = wv["applied"].active
         sid = q.model.snapshot_id
-        gkey = (sid, id(m_act), scope, exp, max_nodes, group, detail)
+        gkey = (sid, id(act_findings), scope, exp, max_nodes, group, detail)
         with graph_cache_lock:
             cached = graph_cache.get(gkey)
             if cached is not None:
                 graph_cache.move_to_end(gkey)
                 return Response(content=cached, media_type="application/json")
-        sg = guard(lambda: scope_graph(m_act, scope, exp, max_nodes, group, detail))
+        sg = guard(lambda: scope_graph(
+            q.model, scope, exp, max_nodes, group, detail,
+            active_findings=act_findings, query_service=q,
+        ))
         payload = sg.model_dump_json().encode("utf-8")
         with graph_cache_lock:
             graph_cache[gkey] = payload
@@ -1361,18 +1369,36 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         import hashlib
         import os as _os
         import time as _t
+        from concurrent.futures import ThreadPoolExecutor
 
         try:
             stat: dict[str, tuple] = ent["stat"]
+            files_list = model.files
+            if len(files_list) > 200:
+                def _stat_one(path: str) -> tuple[int, int] | None:
+                    try:
+                        st = _os.stat(path)
+                        return (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        return None
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    stat_results = list(pool.map(_stat_one, (f.path for f in files_list)))
+            else:
+                stat_results = []
+                for f in files_list:
+                    try:
+                        st = _os.stat(f.path)
+                        stat_results.append((st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        stat_results.append(None)
+
             changed = []
-            for f in model.files:
-                try:
-                    st = _os.stat(f.path)
-                except OSError:
+            for f, key in zip(files_list, stat_results):
+                if key is None:
                     stat.pop(f.path, None)
                     changed.append({"rel_path": f.rel_path, "state": "missing"})
                     continue
-                key = (st.st_mtime_ns, st.st_size)
                 old = stat.get(f.path)
                 if old is not None and old[0] == key:
                     state = old[1]
@@ -1392,11 +1418,19 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     def stale(snapshot: Snap = None) -> dict[str, Any]:
         """IDE sync: compiled files whose bytes on disk differ from the snapshot (edited outside the GUI). Answers at
         once with the last scan (``checking``: a scan is running; the first answer of a big design may be empty)."""
+        import time as _t
+
         q = svc(snapshot)
         sid = q.model.snapshot_id
         with stale_guard:
             ent = stale_cache.setdefault(sid, {"stat": {}, "changed": None, "running": False, "at": 0.0})
-            start = not ent["running"]
+            recent = (
+                not ent["running"]
+                and ent["changed"] is not None
+                and len(q.model.files) > 500
+                and (_t.time() - ent["at"]) < 10.0
+            )
+            start = (not ent["running"]) and (not recent)
             if start:
                 ent["running"] = True
                 th = threading.Thread(target=_stale_scan, args=(q.model, ent), daemon=True, name="stale-scan")

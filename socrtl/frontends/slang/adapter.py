@@ -202,6 +202,7 @@ class SlangFrontend(HdlFrontend):
     _bbox: set[str] = set()      # undefined modules kept as black boxes (project.yaml blackbox.modules)
     _for_validation: bool = False
     _need_inst_syntax: bool = False
+    _seen_refs: dict[str, set[tuple[str, int]]] | None = None
 
     def version(self) -> str:
         return importlib.metadata.version("pyslang")
@@ -489,38 +490,42 @@ class SlangFrontend(HdlFrontend):
         self._gen_unelaborated = set()
         self._for_validation = bool(result.request.for_validation)
         self._need_inst_syntax = bool(result.request.need_instance_syntax)
-        root = h.compilation.getRoot()
-        for top in root.topInstances:
-            exp.top_paths.append(top.hierarchicalPath)
-            self._visit_instance(top, None, h, loc, defs, exp)
+        self._seen_refs = {}
+        try:
+            root = h.compilation.getRoot()
+            for top in root.topInstances:
+                exp.top_paths.append(top.hierarchicalPath)
+                self._visit_instance(top, None, h, loc, defs, exp)
 
-        # Definitions never reached from the top.
-        for d in h.compilation.getDefinitions():
-            if d.name in defs or d.name in self._stubs:
-                continue
-            if d.definitionKind == ast.DefinitionKind.Program:
-                exp.diagnostics.append(RawDiagnostic(
-                    severity="warning", stage="elaborate", code="socrtl-unsupported-program",
-                    message=f"program '{d.name}' is not modeled in V1",
-                    location=loc.from_range(_sym_range(d))))
-                continue
-            kind = "interface" if d.definitionKind == ast.DefinitionKind.Interface else "module"
-            defs[d.name] = RawDefinition(
-                name=d.name, kind=kind, language=Language.SYSTEMVERILOG,
-                location=loc.from_range(_sym_range(d)), elaborated=False)
+            # Definitions never reached from the top.
+            for d in h.compilation.getDefinitions():
+                if d.name in defs or d.name in self._stubs:
+                    continue
+                if d.definitionKind == ast.DefinitionKind.Program:
+                    exp.diagnostics.append(RawDiagnostic(
+                        severity="warning", stage="elaborate", code="socrtl-unsupported-program",
+                        message=f"program '{d.name}' is not modeled in V1",
+                        location=loc.from_range(_sym_range(d))))
+                    continue
+                kind = "interface" if d.definitionKind == ast.DefinitionKind.Interface else "module"
+                defs[d.name] = RawDefinition(
+                    name=d.name, kind=kind, language=Language.SYSTEMVERILOG,
+                    location=loc.from_range(_sym_range(d)), elaborated=False)
 
-        for pkg in h.compilation.getPackages():
-            if pkg.name == "std":
-                continue
-            defs[pkg.name] = RawDefinition(
-                name=pkg.name, kind="package", language=Language.SYSTEMVERILOG,
-                location=loc.from_range(_sym_range(pkg)), elaborated=True)
+            for pkg in h.compilation.getPackages():
+                if pkg.name == "std":
+                    continue
+                defs[pkg.name] = RawDefinition(
+                    name=pkg.name, kind="package", language=Language.SYSTEMVERILOG,
+                    location=loc.from_range(_sym_range(pkg)), elaborated=True)
 
-        for name in self._gen_unelaborated or ():
-            if name in defs and defs[name].syntax is not None:
-                defs[name].syntax.has_uninstantiated_generate = True  # type: ignore[union-attr]
-        exp.definitions = sorted(defs.values(), key=lambda d: (d.kind, d.name))
-        return exp
+            for name in self._gen_unelaborated or ():
+                if name in defs and defs[name].syntax is not None:
+                    defs[name].syntax.has_uninstantiated_generate = True  # type: ignore[union-attr]
+            exp.definitions = sorted(defs.values(), key=lambda d: (d.kind, d.name))
+            return exp
+        finally:
+            self._seen_refs = None
 
     # ----------------------------------------------------------------- helpers
     def _export_files(self, h: _Handle, loc: _Locator) -> list[RawFile]:
@@ -810,9 +815,18 @@ class SlangFrontend(HdlFrontend):
                     kind="continuous", target=self._expr(loc, a.left), source=self._expr(loc, a.right),
                     location=loc.from_range(_sym_range(m))))
 
+    def _seen_for(self, defn: RawDefinition) -> set[tuple[str, int]]:
+        if self._seen_refs is None:
+            return {(r.endpoint_path, r.location.start_byte if r.location else -1) for r in defn.references}
+        seen = self._seen_refs.get(defn.name)
+        if seen is None:
+            seen = {(r.endpoint_path, r.location.start_byte if r.location else -1) for r in defn.references}
+            self._seen_refs[defn.name] = seen
+        return seen
+
     def _refs_from_node(self, node: Any, defn: RawDefinition, loc: _Locator) -> None:
         """Every NamedValue reference under ``node`` (conditions and all, not only assignments)."""
-        seen = {(r.endpoint_path, r.location.start_byte if r.location else -1) for r in defn.references}
+        seen = self._seen_for(defn)
 
         def cb(n: Any) -> None:
             # `u.inner` (hierarchical) is a distinct node class from a plain name: both are references
@@ -832,13 +846,17 @@ class SlangFrontend(HdlFrontend):
         except Exception:  # noqa: BLE001 - a gap must make rename refuse, never be silent
             defn.references.append(RawRef(endpoint_path="<unvisitable>", location=None))
 
-    def _refs_from_expr(self, e: RawExpr, defn: RawDefinition) -> None:
+    def _refs_from_expr(self, e: RawExpr, defn: RawDefinition,
+                        seen: set[tuple[str, int]] | None = None) -> None:
+        if seen is None:
+            seen = self._seen_for(defn)
         if e.kind == ExprKind.ENDPOINT_REFERENCE and e.endpoint and e.location is not None:
-            if not any(r.endpoint_path == e.endpoint and r.location is not None
-                       and r.location.start_byte == e.location.start_byte for r in defn.references):
+            key = (e.endpoint, e.location.start_byte)
+            if key not in seen:
+                seen.add(key)
                 defn.references.append(RawRef(endpoint_path=e.endpoint, location=e.location))
         for o in e.operands:
-            self._refs_from_expr(o, defn)
+            self._refs_from_expr(o, defn, seen)
 
     def _definition_syntax(self, definition: Any, loc: _Locator) -> RawDefinitionSyntax | None:
         s = getattr(definition, "syntax", None)

@@ -229,6 +229,26 @@ class QueryService:
                         self._expr_idx = idx
         return idx
 
+    @property
+    def inst_by_path(self) -> dict[str, Instance]:
+        """Read-only view of instance path -> Instance mapping."""
+        return self._inst
+
+    @property
+    def children_map(self) -> dict[str, list[Instance]]:
+        """Read-only view of parent instance id -> child Instance list."""
+        return self._children
+
+    @property
+    def ep_by_id_map(self) -> dict[str, Endpoint]:
+        """Read-only view of endpoint id -> Endpoint mapping (lazily built)."""
+        return self._ep_by_id
+
+    @property
+    def ep_by_inst_map(self) -> dict[str, list[Endpoint]]:
+        """Read-only view of instance id -> Endpoint list (lazily built)."""
+        return self._ep_by_inst
+
     @classmethod
     def from_store(cls, store: SnapshotStore, snapshot_id: str | None = None) -> QueryService:
         sid = snapshot_id or store.latest_snapshot_id()
@@ -291,9 +311,10 @@ class QueryService:
         if len(kids) > 1 and inst_id not in self._children_sorted:
             with self._idx_lock:
                 if inst_id not in self._children_sorted:
-                    kids.sort(key=lambda i: _natural(i.path))
+                    kids = sorted(kids, key=lambda i: _natural(i.path))
+                    self._children[inst_id] = kids
                     self._children_sorted.add(inst_id)
-        return kids
+        return self._children[inst_id]
 
     def list_children(self, path: str) -> list[Instance]:
         i = self.get_instance(path).instance

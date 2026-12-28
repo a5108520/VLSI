@@ -43,14 +43,36 @@ class CheckContext:
         self.expr = {x.id: x for x in model.expressions}
         self.conn_by_id = {c.id: c for c in model.port_connections}
         self.syntax = {s.instance_id: s for s in model.instance_syntax}
+        cast_ids = {x.id for x in model.expressions if x.kind == "CAST" and x.implicit}
         self.operands: dict[str, list[str]] = {}
-        for o in sorted(model.expression_operands, key=lambda o: (o.expression_id, o.ordinal)):
-            self.operands.setdefault(o.expression_id, []).append(o.operand_id)
+        if cast_ids:
+            cast_ops = [o for o in model.expression_operands if o.expression_id in cast_ids]
+            cast_ops.sort(key=lambda o: (o.expression_id, o.ordinal))
+            operands = self.operands
+            for o in cast_ops:
+                eid = o.expression_id
+                lst = operands.get(eid)
+                if lst is None:
+                    operands[eid] = [o.operand_id]
+                else:
+                    lst.append(o.operand_id)
         self.in_edges: dict[str, list[ConnectivityEdge]] = {}
         self.out_edges: dict[str, list[ConnectivityEdge]] = {}
+        in_edges = self.in_edges
+        out_edges = self.out_edges
         for e in model.edges:
-            self.in_edges.setdefault(e.target_id, []).append(e)
-            self.out_edges.setdefault(e.source_id, []).append(e)
+            tid = e.target_id
+            lst = in_edges.get(tid)
+            if lst is None:
+                in_edges[tid] = [e]
+            else:
+                lst.append(e)
+            sid = e.source_id
+            lst = out_edges.get(sid)
+            if lst is None:
+                out_edges[sid] = [e]
+            else:
+                lst.append(e)
 
     # ----------------------------------------------------------- locations
     def loc(self, region_id: str | None) -> tuple[str | None, int | None, int | None]:

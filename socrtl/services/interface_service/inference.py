@@ -44,11 +44,20 @@ _ROLE_WORDS = {"master": "master", "mst": "master", "manager": "master", "source
 
 SOURCES = ("SV_INTERFACE", "IP_MANIFEST", "USER_DEFINED", "INFERRED")
 
+_SORTED_MEMBERS: dict[str, tuple[str, ...]] = {
+    name: tuple(sorted((x.name for x in proto.members), key=len, reverse=True))
+    for name, proto in PROTOCOLS.items()
+}
+
 
 def _lower_matches(port: str, protocol: Protocol) -> tuple[str, str] | None:
     """(prefix, member) if `port` is `<prefix><member>` with prefix '' or ending in '_'."""
     low = port.lower()
-    for m in sorted((x.name for x in protocol.members), key=len, reverse=True):
+    members = _SORTED_MEMBERS.get(protocol.name)
+    if members is None:
+        members = tuple(sorted((x.name for x in protocol.members), key=len, reverse=True))
+        _SORTED_MEMBERS[protocol.name] = members
+    for m in members:
         if low.endswith(m):
             prefix = port[: len(port) - len(m)]
             if prefix == "" or prefix.endswith("_"):
@@ -113,6 +122,7 @@ def build_interface_groups(model: DesignModel, user_decls: list[dict[str, Any]] 
     for src, decls in (("IP_MANIFEST", manifest_decls), ("USER_DEFINED", user_decls)):
         for d in decls:
             decls_by_def[d["definition"]].append((src, d))
+    infer_cache: dict[tuple[str, frozenset[str]], tuple[list, list]] = {}
 
     for inst in sorted(model.instances, key=lambda i: i.path):
         ports = ctx.ports_by_def.get(inst.definition_id, [])
@@ -154,7 +164,7 @@ def build_interface_groups(model: DesignModel, user_decls: list[dict[str, Any]] 
                 out.append(g)
 
         # ---- 4. naming-rule inference
-        out.extend(_infer(ctx, inst, ports, claimed, unique))
+        out.extend(_infer(ctx, inst, ports, claimed, unique, infer_cache))
 
     return tuple(sorted(out, key=lambda g: g.id)), notes
 
@@ -202,11 +212,17 @@ def _apply_decl(ctx: _Ctx, inst, d: dict[str, Any], source: str, pname: dict, cl
                  prefix=d.get("prefix"), polarity=d.get("polarity"), proto=proto)
 
 
-def _infer(ctx: _Ctx, inst, ports: list, claimed: set[str], unique) -> list[InterfaceGroup]:
-    out: list[InterfaceGroup] = []
+def _infer_template(
+    ports: list, initial_claimed: frozenset[str]
+) -> tuple[
+    list[tuple[str, str, str, Protocol, tuple[tuple[str, str, bool], ...]]],
+    list[tuple[str, str, str, str, str | None]],
+]:
+    claimed = set(initial_claimed)
     free = [p for p in ports if p.name not in claimed and p.direction != PortDirection.INTERFACE]
 
     # bus protocols
+    bus_specs: list[tuple[str, str, str, Protocol, tuple[tuple[str, str, bool], ...]]] = []
     for key in ("AXI4", "AHB", "APB", "CHI"):
         proto = PROTOCOLS[key]
         by_prefix: dict[str, dict[str, str]] = defaultdict(dict)
@@ -223,37 +239,65 @@ def _infer(ctx: _Ctx, inst, ports: list, claimed: set[str], unique) -> list[Inte
                 continue
             pr = classify_axi(set(found)) if key == "AXI4" else key
             actual = PROTOCOLS[pr]
-            members = []
-            for member, port in found.items():
-                mm = _member(ctx, inst.path, member, port, member in actual.required)
-                if mm:
-                    members.append(mm)
+            req_set = set(actual.required)
+            member_specs = tuple((member, port, member in req_set) for member, port in found.items())
+            for _, port, _ in member_specs:
                 claimed.add(port)
-            directions = {m.name: m.direction.value for m in members if m.direction}
             name = prefix.rstrip("_") or pr.lower().replace("-", "_")
-            out.append(_make(ctx, inst, unique(name), "bus", pr, role_for(actual, directions),
-                             "INFERRED", members, prefix=prefix, proto=actual))
+            bus_specs.append((name, pr, prefix, actual, member_specs))
 
-    # single-signal groups
+    # single-signal groups (endpoint existence and width == 1 checked per instance)
+    single_specs: list[tuple[str, str, str, str, str | None]] = []
     for p in free:
         if p.name in claimed:
-            continue
-        ep = ctx.ep.get(f"{inst.path}.{p.name}")
-        if ep is None or p.width != 1:
             continue
         d = p.direction.value
         kind = None
         if _DFT.search(p.name):
-            kind, proto, role, pol = "dft", "DFT", ("sink" if d == "input" else "source"), None
+            kind, proto_name, role, pol = "dft", "DFT", ("sink" if d == "input" else "source"), None
         elif _CLK.search(p.name):
-            kind, proto, role, pol = "clock", "clock", ("sink" if d == "input" else "source"), None
+            kind, proto_name, role, pol = "clock", "clock", ("sink" if d == "input" else "source"), None
         elif _RST.search(p.name):
-            kind, proto, role = "reset", "reset", ("sink" if d == "input" else "source")
+            kind, proto_name, role = "reset", "reset", ("sink" if d == "input" else "source")
             pol = "active_low" if _LOW.search(p.name) else "active_high"
         elif _IRQ.search(p.name):
-            kind, proto, role, pol = "interrupt", "interrupt", ("sink" if d == "input" else "source"), None
+            kind, proto_name, role, pol = "interrupt", "interrupt", ("sink" if d == "input" else "source"), None
         if kind:
-            mem = InterfaceMember(name=p.name, endpoint_id=ep.id, port_name=p.name, direction=ep.direction)
-            out.append(_make(ctx, inst, unique(p.name), kind, proto, role, "INFERRED", [mem], polarity=pol))
-            claimed.add(p.name)
+            single_specs.append((p.name, kind, proto_name, role, pol))
+
+    return bus_specs, single_specs
+
+
+def _infer(ctx: _Ctx, inst, ports: list, claimed: set[str], unique,
+           infer_cache: dict[tuple[str, frozenset[str]], tuple[list, list]] | None = None
+           ) -> list[InterfaceGroup]:
+    cache_key = (inst.definition_id, frozenset(claimed))
+    if infer_cache is not None:
+        cached = infer_cache.get(cache_key)
+        if cached is None:
+            cached = _infer_template(ports, cache_key[1])
+            infer_cache[cache_key] = cached
+        bus_specs, single_specs = cached
+    else:
+        bus_specs, single_specs = _infer_template(ports, cache_key[1])
+
+    out: list[InterfaceGroup] = []
+    for name, pr, prefix, actual, member_specs in bus_specs:
+        members = []
+        for member, port, req in member_specs:
+            mm = _member(ctx, inst.path, member, port, req)
+            if mm:
+                members.append(mm)
+            claimed.add(port)
+        directions = {m.name: m.direction.value for m in members if m.direction}
+        out.append(_make(ctx, inst, unique(name), "bus", pr, role_for(actual, directions),
+                         "INFERRED", members, prefix=prefix, proto=actual))
+
+    for pname, kind, proto_name, role, pol in single_specs:
+        ep = ctx.ep.get(f"{inst.path}.{pname}")
+        if ep is None or ep.width != 1:
+            continue
+        mem = InterfaceMember(name=pname, endpoint_id=ep.id, port_name=pname, direction=ep.direction)
+        out.append(_make(ctx, inst, unique(pname), kind, proto_name, role, "INFERRED", [mem], polarity=pol))
+        claimed.add(pname)
     return out

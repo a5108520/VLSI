@@ -276,14 +276,17 @@ def group_of(path: str) -> str:
 
 class _Ctx:
     def __init__(self, model: DesignModel) -> None:
+        from socrtl.model.gc_pause import paused
+
         self.m = model
-        self.inst = {i.id: i for i in model.instances}
-        self.conn = {(c.instance_id, c.port_name): c for c in model.port_connections}
-        self.regions = {r.id: r for r in model.regions}
-        self.files = {f.id: f for f in model.files}
-        self.isyn = {s.instance_id: s for s in model.instance_syntax}
-        self.summary = {s.endpoint_id: s for s in model.endpoint_summaries}
-        self.defs = {d.id: d for d in model.definitions}
+        with paused():
+            self.inst = {i.id: i for i in model.instances}
+            self.files = {f.id: f for f in model.files}
+            self.defs = {d.id: d for d in model.definitions}
+        self._conn: dict[tuple[str, str], Any] | None = None
+        self._regions: dict[str, Any] | None = None
+        self._isyn: dict[str, Any] | None = None
+        self._summary: dict[str, Any] | None = None
         self._lines: dict[str, list[str]] = {}
         self._where_cache: dict[str, dict[str, Any] | None] = {}
         self._key_cache: dict[str, str | None] = {}
@@ -300,28 +303,82 @@ class _Ctx:
         self._members: dict[str, list[str]] | None = None
         self._inst_members: dict[str, list[str]] | None = None
 
+    @property
+    def conn(self) -> dict[tuple[str, str], Any]:
+        if self._conn is None:
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._conn = {(c.instance_id, c.port_name): c for c in self.m.port_connections}
+        return self._conn
+
+    @property
+    def regions(self) -> dict[str, Any]:
+        if self._regions is None:
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._regions = {r.id: r for r in self.m.regions}
+        return self._regions
+
+    @property
+    def isyn(self) -> dict[str, Any]:
+        if self._isyn is None:
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._isyn = {s.instance_id: s for s in self.m.instance_syntax}
+        return self._isyn
+
+    @property
+    def summary(self) -> dict[str, Any]:
+        if self._summary is None:
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._summary = {s.endpoint_id: s for s in self.m.endpoint_summaries}
+        return self._summary
+
     # computed once per snapshot (a snapshot never changes), then reused by every query / export / impact
     def endpoints_sorted(self) -> list[Any]:
         if self._eps_sorted is None:
-            self._eps_sorted = sorted(self.m.endpoints, key=lambda x: x.path)
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._eps_sorted = sorted(self.m.endpoints, key=lambda x: x.path)
         return self._eps_sorted
 
     def instances_sorted(self) -> list[Any]:
         if self._inst_sorted is None:
-            self._inst_sorted = sorted(self.m.instances, key=lambda x: x.path)
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._inst_sorted = sorted(self.m.instances, key=lambda x: x.path)
         return self._inst_sorted
 
     def instances_dot_sorted(self) -> list[Any]:
         if self._insts_dot_sorted is None:
-            self._insts_dot_sorted = sorted(self.m.instances, key=lambda x: x.path + ".")
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._insts_dot_sorted = sorted(self.m.instances, key=lambda x: x.path + ".")
         return self._insts_dot_sorted
 
     def eps_by_kind(self, kind_str: str) -> list[Any]:
         if self._eps_by_kind is None:
-            by_k: dict[EndpointKind, list[Any]] = {}
-            for ep in self.endpoints_sorted():
-                by_k.setdefault(ep.kind, []).append(ep)
-            self._eps_by_kind = by_k
+            from socrtl.model.gc_pause import paused
+
+            eps = self.endpoints_sorted()
+            with paused():
+                by_k: dict[EndpointKind, list[Any]] = {}
+                for ep in eps:
+                    k = ep.kind
+                    lst = by_k.get(k)
+                    if lst is None:
+                        by_k[k] = [ep]
+                    else:
+                        lst.append(ep)
+                self._eps_by_kind = by_k
         if kind_str == "signal":
             return self.endpoints_sorted()
         want = next(iter(_EP_KINDS[kind_str]))
@@ -329,18 +386,36 @@ class _Ctx:
 
     def eps_by_inst(self) -> dict[str, list[Any]]:
         if self._eps_by_inst is None:
-            by_i: dict[str, list[Any]] = {}
-            for ep in self.endpoints_sorted():
-                by_i.setdefault(ep.instance_id, []).append(ep)
-            self._eps_by_inst = by_i
+            from socrtl.model.gc_pause import paused
+
+            eps = self.endpoints_sorted()
+            with paused():
+                by_i: dict[str, list[Any]] = {}
+                for ep in eps:
+                    iid = ep.instance_id
+                    lst = by_i.get(iid)
+                    if lst is None:
+                        by_i[iid] = [ep]
+                    else:
+                        lst.append(ep)
+                self._eps_by_inst = by_i
         return self._eps_by_inst
 
     def eps_by_name_lower(self) -> dict[str, list[Any]]:
         if self._eps_by_name_lower is None:
-            by_n: dict[str, list[Any]] = {}
-            for ep in self.endpoints_sorted():
-                by_n.setdefault(ep.name.lower(), []).append(ep)
-            self._eps_by_name_lower = by_n
+            from socrtl.model.gc_pause import paused
+
+            eps = self.endpoints_sorted()
+            with paused():
+                by_n: dict[str, list[Any]] = {}
+                for ep in eps:
+                    nl = ep.name.lower()
+                    lst = by_n.get(nl)
+                    if lst is None:
+                        by_n[nl] = [ep]
+                    else:
+                        lst.append(ep)
+                self._eps_by_name_lower = by_n
         return self._eps_by_name_lower
 
     def group_of_inst(self, inst_id: str, fallback_path: str) -> str:
@@ -354,12 +429,18 @@ class _Ctx:
 
     def eps_by_path(self) -> dict[str, Any]:
         if self._by_path is None:
-            self._by_path = {e.path: e for e in self.m.endpoints}
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._by_path = {e.path: e for e in self.m.endpoints}
         return self._by_path
 
     def insts_by_path(self) -> dict[str, Any]:
         if self._inst_by_path is None:
-            self._inst_by_path = {i.path: i for i in self.m.instances}
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                self._inst_by_path = {i.path: i for i in self.m.instances}
         return self._inst_by_path
 
     def inst_template_of(self, inst: Any) -> dict[str, Any] | None:
@@ -397,24 +478,39 @@ class _Ctx:
     def template_members(self) -> dict[str, list[str]]:
         """statement key -> every elaborated endpoint it binds (model order), for the 'affected' counts."""
         if self._members is None:
-            by_key: dict[str, list[str]] = {}
-            for ep in self.m.endpoints:
-                k = self._template_key(ep)
-                if k:
-                    by_key.setdefault(k, []).append(ep.path)
-            self._members = by_key
+            from socrtl.model.gc_pause import paused
+
+            with paused():
+                by_key: dict[str, list[str]] = {}
+                for ep in self.m.endpoints:
+                    k = self._template_key(ep)
+                    if k:
+                        lst = by_key.get(k)
+                        if lst is None:
+                            by_key[k] = [ep.path]
+                        else:
+                            lst.append(ep.path)
+                self._members = by_key
         return self._members
 
     def inst_template_members(self) -> dict[str, list[str]]:
         """statement key -> every elaborated instance created by that instantiation statement."""
         if self._inst_members is None:
-            by_key: dict[str, list[str]] = {}
-            for inst in self.m.instances:
-                syn = self.isyn.get(inst.id)
-                k = self._region_key(syn.statement_region_id) if syn is not None else None
-                if k:
-                    by_key.setdefault(k, []).append(inst.path)
-            self._inst_members = by_key
+            from socrtl.model.gc_pause import paused
+
+            isyn = self.isyn
+            with paused():
+                by_key: dict[str, list[str]] = {}
+                for inst in self.m.instances:
+                    syn = isyn.get(inst.id)
+                    k = self._region_key(syn.statement_region_id) if syn is not None else None
+                    if k:
+                        lst = by_key.get(k)
+                        if lst is None:
+                            by_key[k] = [inst.path]
+                        else:
+                            lst.append(inst.path)
+                self._inst_members = by_key
         return self._inst_members
 
     def drivers(self) -> dict[str, list[str]]:
@@ -422,55 +518,78 @@ class _Ctx:
         assignment edge of the compiled model, placed in the process whose source region contains it."""
         if self._drivers is not None:
             return self._drivers
-        procs: dict[str, list[tuple[int, int, str]]] = {}
-        for p in self.m.processes:
-            r = self.regions.get(p.region_id or "")
-            if r is not None and p.kind.value != "continuous_assign":
-                procs.setdefault(r.file_id, []).append((r.start_byte, r.end_byte, p.kind.value))
-        proc_starts: dict[str, list[int]] = {}
-        proc_max_ends: dict[str, list[int]] = {}
-        for fid, plist in procs.items():
-            plist.sort(key=lambda x: (x[0], -(x[1] - x[0])))
-            proc_starts[fid] = [x[0] for x in plist]
-            max_ends: list[int] = []
-            cur_max = -1
-            for _, pe, _ in plist:
-                if pe > cur_max:
-                    cur_max = pe
-                max_ends.append(cur_max)
-            proc_max_ends[fid] = max_ends
-        region_kind: dict[str, str] = {}
-        out: dict[str, set[str]] = {}
-        for e in self.m.edges:
-            if e.kind == EdgeKind.CONTINUOUS_ASSIGNMENT:
-                out.setdefault(e.target_id, set()).add("assign")
-            elif e.kind == EdgeKind.PROCEDURAL_ASSIGNMENT:
-                rid = e.region_id
-                if rid is None:
-                    kind = "always"
-                elif rid in region_kind:
-                    kind = region_kind[rid]
-                else:
-                    kind = "always"
-                    r = self.regions.get(rid)
-                    if r is not None:   # the innermost process containing the assignment
-                        plist = procs.get(r.file_id)
-                        if plist:
-                            idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
-                            max_ends = proc_max_ends[r.file_id]
-                            best_span = None
-                            sb = r.start_byte
-                            while idx >= 0 and max_ends[idx] > sb:
-                                ps, pe, pk = plist[idx]
-                                if sb < pe:
-                                    span = pe - ps
-                                    if best_span is None or span < best_span:
-                                        best_span = span
-                                        kind = pk
-                                idx -= 1
-                    region_kind[rid] = kind
-                out.setdefault(e.target_id, set()).add(kind)
-        self._drivers = {k: sorted(v) for k, v in out.items()}
+        from socrtl.model.gc_pause import paused
+
+        regions = self.regions
+        with paused():
+            procs: dict[str, list[tuple[int, int, str]]] = {}
+            for p in self.m.processes:
+                r = regions.get(p.region_id or "")
+                if r is not None and p.kind.value != "continuous_assign":
+                    fid = r.file_id
+                    lst = procs.get(fid)
+                    item = (r.start_byte, r.end_byte, p.kind.value)
+                    if lst is None:
+                        procs[fid] = [item]
+                    else:
+                        lst.append(item)
+            proc_starts: dict[str, list[int]] = {}
+            proc_max_ends: dict[str, list[int]] = {}
+            for fid, plist in procs.items():
+                plist.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+                proc_starts[fid] = [x[0] for x in plist]
+                max_ends: list[int] = []
+                cur_max = -1
+                for _, pe, _ in plist:
+                    if pe > cur_max:
+                        cur_max = pe
+                    max_ends.append(cur_max)
+                proc_max_ends[fid] = max_ends
+            region_kind: dict[str, str] = {}
+            out: dict[str, set[str]] = {}
+            ek_cont = EdgeKind.CONTINUOUS_ASSIGNMENT
+            ek_proc = EdgeKind.PROCEDURAL_ASSIGNMENT
+            for e in self.m.edges:
+                ek = e.kind
+                if ek == ek_cont:
+                    tid = e.target_id
+                    s = out.get(tid)
+                    if s is None:
+                        out[tid] = {"assign"}
+                    else:
+                        s.add("assign")
+                elif ek == ek_proc:
+                    rid = e.region_id
+                    if rid is None:
+                        kind = "always"
+                    elif rid in region_kind:
+                        kind = region_kind[rid]
+                    else:
+                        kind = "always"
+                        r = regions.get(rid)
+                        if r is not None:   # the innermost process containing the assignment
+                            plist = procs.get(r.file_id)
+                            if plist:
+                                idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
+                                max_ends = proc_max_ends[r.file_id]
+                                best_span = None
+                                sb = r.start_byte
+                                while idx >= 0 and max_ends[idx] > sb:
+                                    ps, pe, pk = plist[idx]
+                                    if sb < pe:
+                                        span = pe - ps
+                                        if best_span is None or span < best_span:
+                                            best_span = span
+                                            kind = pk
+                                    idx -= 1
+                        region_kind[rid] = kind
+                    tid = e.target_id
+                    s = out.get(tid)
+                    if s is None:
+                        out[tid] = {kind}
+                    else:
+                        s.add(kind)
+            self._drivers = {k: sorted(v) for k, v in out.items()}
         return self._drivers
 
     def where(self, region_id: str | None) -> dict[str, Any] | None:

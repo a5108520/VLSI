@@ -126,7 +126,7 @@ class ModelNormalizer:
                     origin = SourceOrigin.INCLUDED_SOURCE
                 else:
                     origin = f.origin  # DIRECT / GENERATED / VENDOR from the manifest
-                regions[rid] = SourceRegion(
+                regions[rid] = SourceRegion.model_construct(
                     id=rid, file_id=f.id, start_byte=loc.start_byte, end_byte=loc.end_byte,
                     start_line=loc.start_line, start_col=loc.start_col,
                     end_line=loc.end_line, end_col=loc.end_col, origin=origin,
@@ -157,7 +157,7 @@ class ModelNormalizer:
                     raise ModelIntegrityError(
                         f"instance {ri.path} references unknown definition {ri.definition_name}")
                 iid = ids.instance_id(ri.path)
-                _unique(insts, iid, Instance(
+                _unique(insts, iid, Instance.model_construct(
                     id=iid, path=ri.path, name=ri.name,
                     parent_id=ids.instance_id(ri.parent_path) if ri.parent_path else None,
                     definition_id=did, definition_name=ri.definition_name,
@@ -165,7 +165,7 @@ class ModelNormalizer:
                     is_top=ri.path in exp.top_paths, region_id=region_of(ri.location)), "instance")
                 for pname, pval in sorted(ri.parameter_values.items()):
                     ipid = ids.instance_param_id(iid, pname)
-                    _unique(iparams, ipid, InstanceParameter(
+                    _unique(iparams, ipid, InstanceParameter.model_construct(
                         id=ipid, instance_id=iid, name=pname, value=pval), "instance parameter")
         for iid, inst in insts.items():
             if inst.parent_id is not None and inst.parent_id not in insts:
@@ -190,17 +190,20 @@ class ModelNormalizer:
                         eid = ids.expression_id(cid)  # the tree root; built below
                     elif rc.expression_text is not None:  # interface bindings carry no tree
                         eid = ids.expression_id(cid)
-                        _unique(exprs, eid, Expression(
+                        _unique(exprs, eid, Expression.model_construct(
                             id=eid, kind="INTERFACE_REFERENCE", text=rc.expression_text,
-                            owner_id=cid, role="connection", region_id=region_of(rc.location)),
+                            region_id=region_of(rc.location), owner_id=cid, role="connection",
+                            width=None, signed=False, op=None, const=None, endpoint_id=None,
+                            index_lo=None, sel_width=None, count=None, implicit=False,
+                            dependencies=()),
                             "expression")
                     pep = ids.endpoint_id(f"{ri.path}.{rc.port_name}")
-                    _unique(conns, cid, PortConnection(
+                    _unique(conns, cid, PortConnection.model_construct(
                         id=cid, instance_id=iid, port_name=rc.port_name,
                         port_id=pid if port else None,
                         direction=port.direction if port else None,
                         port_endpoint_id=pep if pep in eps.endpoints else None,
-                        expression_id=eid, implicit=rc.implicit,
+                        expression_id=eid, implicit=bool(rc.implicit),
                         region_id=region_of(rc.location)), "port connection")
 
         try:
@@ -270,7 +273,7 @@ class ModelNormalizer:
                         continue
                     seen_ref.add((r.endpoint_path, rid))
                     key = f"ref:{did}/{len(seen_ref)}"
-                    refs[key] = Reference(
+                    refs[key] = Reference.model_construct(
                         id=key, definition_id=did,
                         target_definition_id=tgt[0] if tgt else None,
                         target_name=tgt[1] if tgt else None, endpoint_path=r.endpoint_path,

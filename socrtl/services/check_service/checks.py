@@ -166,6 +166,9 @@ class MultipleDrivers(DesignCheck):
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
         for ep in ctx.model.endpoints:
+            s = ctx.summary.get(ep.id)
+            if s is not None and s.in_edges < 2:
+                continue
             edges = [e for e in ctx.in_edges.get(ep.id, ()) if e.kind in _DRIVING and _extent(e)]
             groups: dict[str, list[ConnectivityEdge]] = {}
             for e in edges:
@@ -367,6 +370,9 @@ class OutputToOutput(DesignCheck):
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
         for ep in ctx.model.endpoints:
+            s = ctx.summary.get(ep.id)
+            if s is not None and s.in_edges < 2:
+                continue
             outs = []
             for e in ctx.in_edges.get(ep.id, ()):
                 c = _conn_of(ctx, e)
@@ -450,7 +456,8 @@ class ImplicitResize(DesignCheck):
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         out = []
         for x in ctx.model.expressions:
-            if x.role != "source" or "/assign:" not in x.owner_id:  # type: ignore[operator]
+            if (x.role != "source" or x.kind != "CAST" or not x.implicit
+                    or not x.owner_id or "/assign:" not in x.owner_id):
                 continue
             conv = ctx.conversion(x)
             if conv is None:
@@ -491,6 +498,7 @@ def _comb_proc_regions(ctx: CheckContext) -> dict[str, list[tuple[int, int, str]
 def _is_always_comb(ctx: CheckContext, region_id: str | None,
                     procs: dict[str, list[tuple[int, int, str]]],
                     proc_starts: dict[str, list[int]],
+                    proc_max_ends: dict[str, list[int]],
                     cache: dict[str, bool]) -> bool:
     if not region_id:
         return False
@@ -502,12 +510,14 @@ def _is_always_comb(ctx: CheckContext, region_id: str | None,
     if r is not None:
         plist = procs.get(r.file_id)
         if plist:
-            idx = bisect_right(proc_starts[r.file_id], r.start_byte) - 1
+            sb = r.start_byte
+            idx = bisect_right(proc_starts[r.file_id], sb) - 1
+            max_ends = proc_max_ends[r.file_id]
             best_span: int | None = None
             best_kind = ""
-            while idx >= 0:
+            while idx >= 0 and max_ends[idx] > sb:
                 ps, pe, pk = plist[idx]
-                if r.start_byte < pe:
+                if sb < pe:
                     span = pe - ps
                     if best_span is None or span < best_span:
                         best_span = span
@@ -655,6 +665,15 @@ class CombinationalLoop(DesignCheck):
     def run(self, ctx: CheckContext) -> list[CheckFinding]:
         procs = _comb_proc_regions(ctx)
         proc_starts = {fid: [x[0] for x in plist] for fid, plist in procs.items()}
+        proc_max_ends: dict[str, list[int]] = {}
+        for fid, plist in procs.items():
+            me: list[int] = []
+            cur = -1
+            for _, pe, _ in plist:
+                if pe > cur:
+                    cur = pe
+                me.append(cur)
+            proc_max_ends[fid] = me
         comb_cache: dict[str, bool] = {}
 
         adj: dict[str, list[ConnectivityEdge]] = {}
@@ -664,7 +683,7 @@ class CombinationalLoop(DesignCheck):
             if e.kind in (EdgeKind.PORT_BINDING, EdgeKind.CONTINUOUS_ASSIGNMENT):
                 adj.setdefault(e.source_id, []).append(e)
             elif e.kind == EdgeKind.PROCEDURAL_ASSIGNMENT:
-                if _is_always_comb(ctx, e.region_id, procs, proc_starts, comb_cache):
+                if _is_always_comb(ctx, e.region_id, procs, proc_starts, proc_max_ends, comb_cache):
                     adj.setdefault(e.source_id, []).append(e)
 
         if not adj:

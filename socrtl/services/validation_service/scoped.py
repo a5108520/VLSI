@@ -257,6 +257,7 @@ def _build_stub_text(
 
     # Method 1 (preferred): exact ANSI module header from original source file.
     # Preserves parameterized widths (`[W-1:0]`, `[N*W-1:0]`), package types, defaults, signedness.
+    macro_stub: str | None = None   # header with macros: last resort, widths are verified after the compile
     ds = dsyntax_by_def.get(d.id)
     if (ds is not None and ds.ports_style == "ansi"
             and ds.header_region_id is not None and ds.semi_region_id is not None):
@@ -272,27 +273,29 @@ def _build_stub_text(
                     header = raw[hr.start_byte:sr.end_byte].decode("utf-8", "replace").strip()
                 except OSError:
                     header = ""
-                if header and "`" not in header and header.endswith(";"):
-                    return f"{header}{body}endmodule\n"
+                if header and header.endswith(";"):
+                    if "`" not in header:
+                        return f"{header}{body}endmodule\n"
+                    macro_stub = f"{header}{body}endmodule\n"
 
     # Method 2 (fallback): synthesize port stub when widths are uniform across all instances in S
     if not uniform:
-        return None
+        return macro_stub
     d_params = [p for p in params_by_def.get(d.id, []) if not p.is_local]
     param_decls: list[str] = []
     for p in d_params:
         if p.type_text == "type":
-            return None
+            return macro_stub
         val = _sv_param_override(p.value)
         if val is None:
-            return None
+            return macro_stub
         param_decls.append(f"parameter {p.name} = {val}")
 
     port_decls: list[str] = []
     for p in d_ports:
         direction, width, msb, lsb, signed = ref_sig[p.name]
         if width is None:
-            return None
+            return macro_stub
         sign_kw = " signed" if signed else ""
         if width > 1:
             if msb is not None and lsb is not None:
@@ -317,15 +320,21 @@ def select_validation_scope(
     project: ResolvedProject,
     *,
     min_instances: int = 50,
+    why: list[str] | None = None,
 ) -> ScopeSelection | None:
     """Return a sound ``ScopeSelection`` for ``plan``, or ``None`` if full-chip validation is needed."""
+
+    def no(reason: str) -> None:
+        if why is not None:
+            why.append(reason)
+
     if len(base.instances) < min_instances:
-        return None
+        return no("design has fewer than 50 instances")
     if not plan.expectations:
-        return None
+        return no("plan has nothing to verify")
     exp_kinds = {e["kind"] for e in plan.expectations}
     if not exp_kinds <= _LOCAL_EXPECTATIONS:
-        return None
+        return no("this kind of change needs the whole design")
 
     files_by_id = {f.id: f for f in base.files}
     files_by_rel = {f.rel_path: f for f in base.files}
@@ -351,26 +360,26 @@ def select_validation_scope(
     for rel in plan.files_affected:
         if rel in created_set:
             if not is_extract_only or not _is_sv_source_rel(rel):
-                return None
+                return no("a new file is created")
             continue
         if rel not in files_by_rel:
             # Allow project.yaml / filelist edits ONLY for hierarchy_extracted registering the created module
             if is_extract_only and (rel == manifest_rel or rel.endswith((".f", ".vf", ".list"))):
                 continue
-            return None
+            return no("a changed file is not part of the compiled sources")
         sf = files_by_rel[rel]
         if sf.language not in _SV_LANGS or sf.origin == SourceOrigin.INCLUDED_SOURCE:
-            return None
+            return no("a changed file is VHDL or an included file")
         fdefs = defs_by_file.get(sf.id, [])
         if not fdefs:
-            return None
+            return no("a changed file defines no module")
         # Editing a package, interface, VHDL unit, or unelaborated definition requires full-chip validation
         if any(d.kind != DefinitionKind.SV_MODULE or not d.elaborated or d.language not in _SV_LANGS for d in fdefs):
-            return None
+            return no("a package, interface, VHDL or unelaborated unit changes")
         edited_rtl_rels.append(rel)
 
     if not edited_rtl_rels:
-        return None
+        return no("no RTL file changes")
 
     edited_defs: list[Definition] = []
     for rel in edited_rtl_rels:
@@ -399,12 +408,12 @@ def select_validation_scope(
     for d in edited_defs:
         d_insts = by_def.get(d.id, [])
         if not d_insts:
-            return None
+            return no("an edited module has no instance")
         need_parent = d.name in port_changed_mods or ("hierarchy_moved" in exp_kinds and port_changing)
         for inst in d_insts:
             if need_parent:
                 if inst.parent_id is None:
-                    return None
+                    return no("the ports of the top module change")
                 req_insts.append(inst_by_id[inst.parent_id])
             else:
                 req_insts.append(inst)
@@ -416,13 +425,13 @@ def select_validation_scope(
         if k == "hierarchy_flattened":
             inst = inst_by_path.get(e["instance"])
             if inst is None or inst.parent_id is None:
-                return None
+                return no("the flattened instance is the top or unknown")
             flattened_inst_ids.add(inst.id)
             req_insts.append(inst_by_id[inst.parent_id])
         elif k == "parameter_set":
             inst = inst_by_path.get(e["instance"])
             if inst is None or inst.parent_id is None:
-                return None
+                return no("the parameterised instance is the top or unknown")
             param_set_inst_ids.add(inst.id)
             req_insts.append(inst_by_id[inst.parent_id])
         elif k == "hierarchy_moved":
@@ -452,13 +461,13 @@ def select_validation_scope(
     S = _lca(req_insts, inst_by_id)
     if S is None or S.parent_id is None:
         # S IS the top module -> full-chip validation is already the minimal scope
-        return None
+        return no("the smallest common scope is the top module")
     s_def = defs_by_id.get(S.definition_id)
     if s_def is None or s_def.kind != DefinitionKind.SV_MODULE or s_def.language not in _SV_LANGS:
-        return None
+        return no("the scope is not a SystemVerilog module")
     # S's module must have a single instance (otherwise editing inside S affects siblings outside S)
     if len(by_def.get(S.definition_id, ())) != 1:
-        return None
+        return no("the scope module is instantiated more than once")
 
     s_prefix = S.path + "."
 
@@ -468,7 +477,7 @@ def select_validation_scope(
     # Every instance of every edited module must be under S
     for did in edited_def_ids:
         if any(not under_s(i.path) for i in by_def.get(did, ())):
-            return None
+            return no("an edited module is also instantiated outside the scope")
 
     # Gather all instances strictly under S (and S itself)
     sub_insts: list[Instance] = []
@@ -477,34 +486,41 @@ def select_validation_scope(
         cur = stack.pop()
         sub_insts.append(cur)
         stack.extend(by_parent.get(cur.id, ()))
+    sub_inst_ids = {i.id for i in sub_insts}
     sub_def_ids = {i.definition_id for i in sub_insts}
 
     # Soundness: no hierarchical references crossing S's boundary (nor unvisitable refs inside S)
     for r in base.references:
         if r.endpoint_path == "<unvisitable>" and r.definition_id in sub_def_ids:
-            return None
+            return no("a reference in the scope cannot be followed")
         if r.hierarchical:
             src_in = r.definition_id in sub_def_ids
             dst_in = under_s(r.endpoint_path)
             if src_in != dst_in:
-                return None
+                return no("a hierarchical reference crosses the scope boundary")
 
-    # Extract -G parameter overrides for S's top elaboration
+    # Extract -G parameter overrides for S's top elaboration (only for definitions inside S)
     params_by_def: dict[str, list[Any]] = {}
     for p in base.parameters:
-        params_by_def.setdefault(p.definition_id, []).append(p)
+        did = p.definition_id
+        if did in sub_def_ids:
+            lst = params_by_def.get(did)
+            if lst is None:
+                params_by_def[did] = [p]
+            else:
+                lst.append(p)
     param_overrides: dict[str, str] = {}
     for p in params_by_def.get(S.definition_id, ()):
         if p.is_local:
             continue
         if p.type_text == "type":
             if p.name in S.parameter_values and S.parameter_values[p.name] != p.value:
-                return None
+                return no("a type parameter of the scope is overridden")
             continue
         if p.name in S.parameter_values:
             val = _sv_param_override(S.parameter_values[p.name])
             if val is None:
-                return None
+                return no("a parameter value of the scope is not a simple literal")
             param_overrides[p.name] = val
 
     # Identify definitions inside S that MUST be compiled from real source:
@@ -552,11 +568,17 @@ def select_validation_scope(
 
     ports_by_def: dict[str, list[Any]] = {}
     for p in base.ports:
-        ports_by_def.setdefault(p.definition_id, []).append(p)
-    dsyntax_by_def = {ds.definition_id: ds for ds in base.definition_syntax}
+        did = p.definition_id
+        if did in sub_def_ids:
+            lst = ports_by_def.get(did)
+            if lst is None:
+                ports_by_def[did] = [p]
+            else:
+                lst.append(p)
+    dsyntax_by_def = {ds.definition_id: ds for ds in base.definition_syntax if ds.definition_id in sub_def_ids}
     ep_by_path: dict[str, Endpoint] = {}
     for e in base.endpoints:
-        if e.kind != EndpointKind.CONSTANT:
+        if e.instance_id in sub_inst_ids and e.kind != EndpointKind.CONSTANT:
             ep_by_path[e.path] = e
     bbox_names = set(project.blackbox_modules)
 
@@ -581,11 +603,11 @@ def select_validation_scope(
             # Boundary child instance!
             cd = defs_by_id.get(cur.definition_id)
             if cd is None:
-                return None
+                return no("a child module definition is unknown")
             if cd.kind == DefinitionKind.BLACKBOX and cd.name in bbox_names:
                 continue  # Slang handles project.blackbox_modules natively
             if cd.language not in _SV_LANGS:
-                return None  # mixed-language VHDL under S -> fall back to full
+                return no("a child module is not SystemVerilog")  # mixed-language VHDL under S -> fall back to full
             if cd.kind == DefinitionKind.SV_INTERFACE:
                 # Interfaces are never stubbed: promote to real
                 real_def_ids.add(cd.id)
@@ -593,7 +615,7 @@ def select_validation_scope(
                 boundary_by_def = {}
                 break
             if cd.kind != DefinitionKind.SV_MODULE:
-                return None
+                return no("a child is not a plain module")
             boundary_by_def.setdefault(cd.id, []).append(cur)
         else:
             # Check all boundary defs for stubbing
@@ -614,25 +636,25 @@ def select_validation_scope(
                     real_def_ids.add(cdid)
                     real_file_ids = absorb_same_file_defs()
                     if len(real_file_ids) > _MAX_REAL_FILES:
-                        return None
+                        return no("more than 24 source files would be needed (child modules cannot be stubbed)")
                     promoted = True
             if not promoted:
                 break
             continue
         if len(real_file_ids) > _MAX_REAL_FILES:
-            return None
+            return no("more than 24 source files would be needed")
     else:
-        return None
+        return no("child stubs did not settle")
 
     # Verify all real definitions have SV source files and no VHDL crept in
     for did in real_def_ids:
         d = defs_by_id[did]
         if d.language not in _SV_LANGS:
-            return None
+            return no("a required definition is not SystemVerilog")
 
     skipped_instances = len(base.instances) - kept_count
     if skipped_instances < 10:
-        return None
+        return no("fewer than 10 instances would be skipped")
 
     # Order package files and real files in the exact order of project.sources
     real_rel_set = {files_by_id[fid].rel_path for fid in real_file_ids if fid in files_by_id}
@@ -693,6 +715,25 @@ def _should_fallback_on_diags(model: DesignModel, sel: ScopeSelection, stub_rel:
         for tok in _FALLBACK_DIAG_TOKENS:
             if tok in code or tok in msg:
                 return f"missing external symbol/type/dependency ({code}: {msg[:120]})"
+    return None
+
+
+def _stub_mismatch(raw: DesignModel, base: DesignModel, stub_names: frozenset[str]) -> str | None:
+    """A reason when a stubbed module got a port shape that the full design does not have."""
+    def shapes(m: DesignModel) -> dict[tuple[str, str], set[tuple[Any, ...]]]:
+        name = {d.id: d.name for d in m.definitions}
+        of_inst = {i.id: name.get(i.definition_id) for i in m.instances}
+        out: dict[tuple[str, str], set[tuple[Any, ...]]] = {}
+        for e in m.endpoints:
+            mod = of_inst.get(e.instance_id)
+            if mod in stub_names and e.kind == EndpointKind.PORT:
+                out.setdefault((mod, e.name), set()).add((e.direction, e.width, e.msb, e.lsb))
+        return out
+
+    full = shapes(base)
+    for (mod, port), got in shapes(raw).items():
+        if not got <= full.get((mod, port), set()):
+            return f"stub of {mod} does not match the design at port {port}"
     return None
 
 
@@ -1104,6 +1145,10 @@ def run_scoped_compile(
             if reason is not None:
                 return ScopedCompileOutcome(fallback_reason=reason, elapsed_s=time.perf_counter() - t0)
             return ScopedCompileOutcome(raw_model=raw_model, elapsed_s=time.perf_counter() - t0)
+
+        mismatch = _stub_mismatch(raw_model, base, sel.stub_def_names)
+        if mismatch is not None:
+            return ScopedCompileOutcome(fallback_reason=mismatch, elapsed_s=time.perf_counter() - t0)
 
         expect_modules = {
             str(e[k]) for e in plan.expectations for k in ("module",) if e.get(k)

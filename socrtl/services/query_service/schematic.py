@@ -17,11 +17,15 @@ Everything is capped by ``max_nodes`` (default 500) and says so when truncated.
 
 from __future__ import annotations
 
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from socrtl.model.connectivity.graph import is_transparent
 from socrtl.model.schema import (
+    CheckFinding,
     ConnectivityEdge,
     DesignModel,
     EdgeKind,
@@ -173,10 +177,10 @@ def _rng(ep: Endpoint, lsb_off: int | None, width: int | None) -> str | None:
 
 
 class _Index:
-    """Whole-design lookups built ONCE per (immutable) snapshot model, so a scope request only touches its scope:
-    the cost of one schematic level no longer grows with the size of the design."""
+    """Whole-design structural lookups built ONCE per (immutable) snapshot, decoupled from check_findings,
+    so waiver changes never rebuild the full-chip structural index and a scope request only touches its scope."""
 
-    def __init__(self, model: DesignModel) -> None:
+    def __init__(self, model: DesignModel, *, query_service: Any | None = None) -> None:
         from socrtl.model.gc_pause import paused
 
         self._model = model
@@ -185,22 +189,31 @@ class _Index:
         self._port_order: dict[str, int] | None = None
 
         with paused():
-            self._build(model)
+            self._build(model, query_service=query_service)
 
-    def _build(self, model: DesignModel) -> None:
-        inst: dict[str, object] = {}
-        children: dict[str, list] = {}
-        for i in model.instances:
-            inst[i.path] = i
-            pid = i.parent_id
-            if pid:
-                lst = children.get(pid)
-                if lst is None:
-                    children[pid] = [i]
-                else:
-                    lst.append(i)
-        self.inst = inst
-        self.children = children
+    def _build(self, model: DesignModel, *, query_service: Any | None = None) -> None:
+        qs_ok = (
+            query_service is not None
+            and getattr(query_service, "model", None) is not None
+            and query_service.model.instances is model.instances
+        )
+        if qs_ok:
+            self.inst: dict[str, Any] = query_service.inst_by_path
+            self.children: dict[str, list] = query_service.children_map
+        else:
+            inst: dict[str, Any] = {}
+            children: dict[str, list] = {}
+            for i in model.instances:
+                inst[i.path] = i
+                pid = i.parent_id
+                if pid:
+                    lst = children.get(pid)
+                    if lst is None:
+                        children[pid] = [i]
+                    else:
+                        lst.append(i)
+            self.inst = inst
+            self.children = children
 
         # definition id -> "SV" / "V" / "VHDL" (the file extension tells Verilog-2001 .v from SystemVerilog)
         files = {f.id: f.rel_path.lower() for f in model.files}
@@ -216,16 +229,20 @@ class _Index:
             )
         self.lang = lang_map
 
-        ep_by_id: dict[str, Endpoint] = {}
-        eps_of: dict[str, list[Endpoint]] = {}
-        for e in model.endpoints:
-            ep_by_id[e.id] = e
-            iid = e.instance_id
-            lst = eps_of.get(iid)
-            if lst is None:
-                eps_of[iid] = [e]
-            else:
-                lst.append(e)
+        if qs_ok:
+            ep_by_id: dict[str, Endpoint] = query_service.ep_by_id_map
+            eps_of: dict[str, list[Endpoint]] = query_service.ep_by_inst_map
+        else:
+            ep_by_id = {}
+            eps_of = {}
+            for e in model.endpoints:
+                ep_by_id[e.id] = e
+                iid = e.instance_id
+                lst = eps_of.get(iid)
+                if lst is None:
+                    eps_of[iid] = [e]
+                else:
+                    lst.append(e)
         self.ep_by_id = ep_by_id
         self.eps_of = eps_of
 
@@ -241,51 +258,9 @@ class _Index:
                     lst.append((n, e))
         self.edges_by_owner = edges_by_owner
 
-        # findings: counts at an instance path and everything below it; worst severity per endpoint
-        sev_under: dict[str, dict[str, int]] = {}
-        sev_at: dict[str, dict[str, int]] = {}
-        sev_by_ep: dict[str, str] = {}
-        if_findings = []
-        sev_rank = _SEV_RANK
-        for f in model.check_findings:
-            if f.check_id.startswith("IF"):
-                if_findings.append(f)
-            sv = f.severity.value
-            ip = f.instance_path or ""
-            if ip:
-                b_at = sev_at.get(ip)
-                if b_at is None:
-                    sev_at[ip] = {sv: 1}
-                else:
-                    b_at[sv] = b_at.get(sv, 0) + 1
-                # Walk ancestor prefixes without allocating intermediate split lists when possible
-                pos = ip.find(".")
-                while pos != -1:
-                    anc = ip[:pos]
-                    b_u = sev_under.get(anc)
-                    if b_u is None:
-                        sev_under[anc] = {sv: 1}
-                    else:
-                        b_u[sv] = b_u.get(sv, 0) + 1
-                    pos = ip.find(".", pos + 1)
-                b_u = sev_under.get(ip)
-                if b_u is None:
-                    sev_under[ip] = {sv: 1}
-                else:
-                    b_u[sv] = b_u.get(sv, 0) + 1
-            epid = f.endpoint_id
-            if epid:
-                cur = sev_by_ep.get(epid)
-                if cur is None or sev_rank[sv] > sev_rank[cur]:
-                    sev_by_ep[epid] = sv
-        self.sev_under = sev_under
-        self.sev_at = sev_at
-        self.sev_by_ep = sev_by_ep
-        self.if_findings = if_findings
-
-        iface_by_id: dict[str, object] = {}
+        iface_by_id: dict[str, Any] = {}
         bus_by_inst: dict[str, list] = {}
-        grp_by_ep: dict[str, object] = {}
+        grp_by_ep: dict[str, Any] = {}
         for g_ in model.interface_groups:
             iface_by_id[g_.id] = g_
             if g_.kind == "bus":
@@ -344,22 +319,121 @@ class _Index:
         return self._port_order
 
 
-_INDEX: list[tuple[DesignModel, _Index]] = []   # a few recent snapshot models (identity-checked)
+class _FindingOverlay:
+    """Finding rollups (counts per instance/subtree, worst severity per endpoint, IF findings),
+    cached separately from the structural _Index so waiver changes are cheap."""
+
+    __slots__ = ("sev_under", "sev_at", "sev_by_ep", "if_findings")
+
+    def __init__(self, findings: Sequence[CheckFinding]) -> None:
+        from socrtl.model.gc_pause import paused
+
+        with paused():
+            sev_under: dict[str, dict[str, int]] = {}
+            sev_at: dict[str, dict[str, int]] = {}
+            sev_by_ep: dict[str, str] = {}
+            if_findings: list[CheckFinding] = []
+            sev_rank = _SEV_RANK
+            for f in findings:
+                if f.check_id.startswith("IF"):
+                    if_findings.append(f)
+                sv = f.severity.value
+                ip = f.instance_path or ""
+                if ip:
+                    b_at = sev_at.get(ip)
+                    if b_at is None:
+                        sev_at[ip] = {sv: 1}
+                    else:
+                        b_at[sv] = b_at.get(sv, 0) + 1
+                    # Walk ancestor prefixes without allocating intermediate split lists
+                    pos = ip.find(".")
+                    while pos != -1:
+                        anc = ip[:pos]
+                        b_u = sev_under.get(anc)
+                        if b_u is None:
+                            sev_under[anc] = {sv: 1}
+                        else:
+                            b_u[sv] = b_u.get(sv, 0) + 1
+                        pos = ip.find(".", pos + 1)
+                    b_u = sev_under.get(ip)
+                    if b_u is None:
+                        sev_under[ip] = {sv: 1}
+                    else:
+                        b_u[sv] = b_u.get(sv, 0) + 1
+                epid = f.endpoint_id
+                if epid:
+                    cur = sev_by_ep.get(epid)
+                    if cur is None or sev_rank[sv] > sev_rank[cur]:
+                        sev_by_ep[epid] = sv
+            self.sev_under = sev_under
+            self.sev_at = sev_at
+            self.sev_by_ep = sev_by_ep
+            self.if_findings = if_findings
 
 
-def model_index(model: DesignModel) -> _Index:
-    for m, ix in _INDEX:
-        if m is model:
+_INDEX_LOCK = threading.Lock()
+_INDEX_MAX = 2
+_INDEX: OrderedDict[str, _Index] = OrderedDict()   # snapshot_id -> structural _Index
+_OVERLAY_MAX = 8
+# (snapshot_id, id(findings)) -> (strong ref to findings to prevent id reuse, _FindingOverlay)
+_OVERLAY: OrderedDict[tuple[str, int], tuple[Sequence[CheckFinding], _FindingOverlay]] = OrderedDict()
+
+
+def prune_schematic_index(keep: set[str]) -> None:
+    """Drop cached structural indexes and finding overlays for snapshots not in ``keep``."""
+    with _INDEX_LOCK:
+        for sid in [k for k in _INDEX if k not in keep]:
+            _INDEX.pop(sid, None)
+        for okey in [k for k in _OVERLAY if k[0] not in keep]:
+            _OVERLAY.pop(okey, None)
+
+
+def model_index(model: DesignModel, *, query_service: Any | None = None) -> _Index:
+    sid = model.snapshot_id
+    with _INDEX_LOCK:
+        ix = _INDEX.get(sid)
+        if ix is not None and ix._model.instances is model.instances and ix._model.edges is model.edges:
+            _INDEX.move_to_end(sid)
             return ix
-    ix = _Index(model)
-    _INDEX.insert(0, (model, ix))
-    del _INDEX[4:]
-    return ix
+        ix = _Index(model, query_service=query_service)
+        _INDEX[sid] = ix
+        _INDEX.move_to_end(sid)
+        while len(_INDEX) > _INDEX_MAX:
+            _INDEX.popitem(last=False)
+        return ix
 
 
-def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
-                max_nodes: int = 500, group_replicated: bool = True, detail: bool = False) -> SchGraph:
-    ix = model_index(model)
+def _finding_overlay(snapshot_id: str, findings: Sequence[CheckFinding]) -> _FindingOverlay:
+    okey = (snapshot_id, id(findings))
+    with _INDEX_LOCK:
+        hit = _OVERLAY.get(okey)
+        if hit is not None and hit[0] is findings:
+            _OVERLAY.move_to_end(okey)
+            return hit[1]
+        ov = _FindingOverlay(findings)
+        _OVERLAY[okey] = (findings, ov)
+        _OVERLAY.move_to_end(okey)
+        while len(_OVERLAY) > _OVERLAY_MAX:
+            _OVERLAY.popitem(last=False)
+        return ov
+
+
+def scope_graph(
+    model: DesignModel,
+    scope: str,
+    expand: tuple[str, ...] = (),
+    max_nodes: int = 500,
+    group_replicated: bool = True,
+    detail: bool = False,
+    *,
+    active_findings: Sequence[CheckFinding] | None = None,
+    query_service: Any | None = None,
+) -> SchGraph:
+    ix = model_index(model, query_service=query_service)
+    ov = _finding_overlay(
+        model.snapshot_id,
+        model.check_findings if active_findings is None else active_findings,
+    )
     inst = ix.inst
     if scope not in inst:
         raise KeyError(scope)
@@ -497,15 +571,15 @@ def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
 
     # ---- findings overlay
     sev_by_inst: dict[str, dict[str, int]] = {}
-    sev_under = ix.sev_under
+    sev_under = ov.sev_under
     for c in children:
         su = sev_under.get(c.path)
         if su is not None:
             sev_by_inst[c.path] = su
-    sa = ix.sev_at.get(scope)
+    sa = ov.sev_at.get(scope)
     if sa is not None:
         sev_by_inst[BOUNDARY] = sa
-    sev_by_ep = ix.sev_by_ep
+    sev_by_ep = ov.sev_by_ep
 
     # ---- connections between nodes
     bundles: dict[tuple[str, str], list[SchSignal]] = defaultdict(list)
@@ -779,7 +853,7 @@ def scope_graph(model: DesignModel, scope: str, expand: tuple[str, ...] = (),
             label=lbl_text,
             signal_count=len(nets), signals=tuple(sigs), kind=kind, issue=worst,
             width=next(iter(w)) if len(w) == 1 else None))
-    if_findings = ix.if_findings
+    if_findings = ov.if_findings
     for (a, b, ga_id, gb_id), slot in sorted(iface_edges.items()):
         ra, rb = reps.get(a, a), reps.get(b, b)
         if ra not in ids or rb not in ids or ra == rb:
