@@ -818,6 +818,14 @@ function peopleAdd(me, body, opts) {
     }
     run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
   }
+  function deriveGoal(id, y, skillId) {   // skill personal goal = weighted mean of sub-skill goal_level, rounded half up
+    let S = 0, T = 0;
+    for (const b of all('SELECT b.id, COALESCE(cb.share,b.share) share FROM subskill b LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=? WHERE b.skill_id=? AND b.active_from<=?', y, skillId, y)) {
+      const x = one('SELECT goal_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', id, y, b.id);
+      if (x && x.lv != null) { S += b.share * x.lv; T += b.share; }
+    }
+    run('UPDATE assessment SET target_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
+  }
   function syncStatus(id, y) {   // a past person counts (Approved) as soon as one final level is entered, and goes back to Draft when none is left
     const n = one('SELECT (SELECT COUNT(*) FROM assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) + (SELECT COUNT(*) FROM sub_assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) c', id, y, id, y).c;
     run('UPDATE assessment_status SET status=?, updated_at=? WHERE employee_id=? AND year=?', n > 0 ? 'Approved' : 'Draft', y + '-12-31 12:00', id, y);
@@ -1070,6 +1078,19 @@ function peopleAdd(me, body, opts) {
         if (one('SELECT 1 x FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) throw err(409, k.code + ' is rated per sub-skill: edit a sub-skill (the skill level is calculated)');
         now = level(); old = row.lv; label = k.code;
         if (old !== now) { run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id); lvl = true; }
+      } else if ((m = /^goal_sub:(\d+)$/.exec(field))) {
+        const sid = Number(m[1]);
+        const row = one('SELECT s.goal_level lv, b.skill_id sk, b.name bn, k.code kc FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id JOIN skill k ON k.id=b.skill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, y, sid);
+        if (!row) throw err(404, 'that sub-skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = level(); old = row.lv; label = 'Goal ' + row.kc + ' / ' + row.bn;
+        if (old !== now) { run('UPDATE sub_assessment SET goal_level=? WHERE employee_id=? AND year=? AND subskill_id=?', now, e.id, y, sid); deriveGoal(e.id, y, row.sk); }
+      } else if ((m = /^goal_level:([A-Za-z0-9_]+)$/.exec(field))) {
+        const k = one('SELECT id, code FROM skill WHERE code=?', m[1]);
+        const row = k && one('SELECT target_level lv FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+        if (!row) throw err(404, 'that skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        if (one('SELECT 1 x FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) throw err(409, k.code + ' has sub-skills: edit a sub-skill personal goal (the skill goal is calculated)');
+        now = level(); old = row.lv; label = 'Goal ' + k.code;
+        if (old !== now) run('UPDATE assessment SET target_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id);
       } else if ((m = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field))) {
         const col = m[1] === 'plan' ? 'ld_plan' : 'ld_actual';
         const k = one('SELECT id, code FROM skill WHERE code=?', m[2]);

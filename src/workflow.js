@@ -19,7 +19,8 @@ function create(db, { visible }) {
   const one = (s, ...p) => db.prepare(s).get(...p);
   const run = (s, ...p) => db.prepare(s).run(...p);
   const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
-  const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && hasRole(me, 'Admin');
+  const isAdmin = me => hasRole(me, 'Admin');
+  const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && isAdmin(me);
 
   function tx(fn) {
     db.exec('BEGIN');
@@ -75,7 +76,7 @@ function create(db, { visible }) {
     return null;
   }
   const isActor = (stage, me, e) =>
-    isTestAdmin(me) || ((stage === 'self' || stage === 'goal') ? me.id === e.id : (stage === 'review' || stage === 'goal_review') ? canReview(me, e) : stage === 'final' ? canApprove(me, e) : false);
+    isAdmin(me) || ((stage === 'self' || stage === 'goal') ? me.id === e.id : (stage === 'review' || stage === 'goal_review') ? canReview(me, e) : stage === 'final' ? canApprove(me, e) : false);
 
   function ctx(code, year, me) {
     const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer' AND active=1", code);
@@ -234,9 +235,9 @@ function create(db, { visible }) {
     const x = ctx(code, year, me), { e, cy, st } = x;
     const stage = stageOf(st, cy) || null;
     const edit = cy.state === 'Open' && !!stage && stage !== 'goal_review' && isActor(stage, me, e);
-    const canConfirmGoals = cy.state === 'Open' && stage === 'goal_review' && (canReview(me, e) || isTestAdmin(me));
+    const canConfirmGoals = cy.state === 'Open' && stage === 'goal_review' && (canReview(me, e) || isAdmin(me));
     if (edit && stage === 'review' && !st.opened) run('UPDATE assessment_status SET opened=1 WHERE employee_id=? AND year=?', e.id, year);
-    const hide = me.id === e.id && st.status !== 'Approved' && !isTestAdmin(me);   // engineer does not see reviewer / final until approved
+    const hide = me.id === e.id && st.status !== 'Approved' && !isAdmin(me);   // engineer does not see reviewer / final until approved
     const A = Object.fromEntries(all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year).map(a => [a.skill, a]));
     const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const objName = e.name + ' ' + year;
@@ -255,7 +256,7 @@ function create(db, { visible }) {
       ? (cy.goal_due && st.goal_done === 2 ? 'GoalsReview' : cy.goal_due && st.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft')
       : st.status;
     return {
-      year, cycleState: cy.state, testAdmin: isTestAdmin(me), goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
+      year, cycleState: cy.state, adminEdit: isAdmin(me), testAdmin: isTestAdmin(me), goalFlow: !!cy.goal_due, goalDue: cy.goal_due || null, pastYears: all("SELECT year FROM assessment_status WHERE employee_id=? AND year<? AND status='Approved' ORDER BY year DESC", e.id, year).map(r => r.year),
       engineer: { code: e.code, name: e.name, section: e.section, status: st.status, dstatus, goalStage: st.status === 'Draft' && st.goal_done === 0 && !!cy.goal_due },
       routing: { reviewer: rev ? { name: rev.name, email: rev.email } : null, approver: apInfo, watcher: apInfo, nextReceiver: receiverFor(e, stage) },
       stage, canEdit: edit, canSubmit: edit && st.status !== 'Reviewed', canConfirmGoals,
@@ -368,7 +369,7 @@ function create(db, { visible }) {
     const field = String(body.field || '');
     const isLd = /^ld_(plan|actual):/.test(field);
     const nv = isLd ? String(body.newValue == null ? '' : body.newValue).trim().slice(0, 500) : Number(body.newValue);
-    const ta = isTestAdmin(me);
+    const ta = isAdmin(me);
     let oldV; const sm = /^final_sub:(\d+)$/.exec(field);
     if (sm) {
       if (!(me.id === e.id || canReview(me, e) || ta)) throw err(403, 'only the engineer or the assigned reviewer can request an edit');
@@ -414,7 +415,7 @@ function create(db, { visible }) {
     if (!cr) throw err(404, 'request not found');
     if (cr.decision !== 'Pending') throw err(409, 'request is already ' + cr.decision.toLowerCase());
     const e = one('SELECT * FROM employee WHERE id=?', cr.employee_id);
-    const ta = isTestAdmin(me);
+    const ta = isAdmin(me);
     if (!ta && (me.id === cr.requester_id || !canApprove(me, e))) throw err(403, 'only the approver of this engineer can decide');
     if (!ta && cr.chosen_approver_id != null && cr.chosen_approver_id !== me.id) throw err(403, 'this request was sent to another approver');
     const cy = one('SELECT state FROM cycle WHERE year=?', cr.year);
@@ -484,7 +485,7 @@ function create(db, { visible }) {
       const pend = r.decision === 'Pending';
       out.push({ id: r.id, year: r.year, engineer: r.ename, code: r.ecode, section: r.section, field: fieldLabel(r.field), oldValue: r.old_value, newValue: r.new_value,
         reason: r.reason, evidence: r.evidence, requester: r.rname, awaiting: r.wname || null, batchId: r.batch_id || null, fieldKey: r.field, canRevise: r.decision === 'Rejected' && me.id === r.requester_id, decision: r.decision, decisionComment: r.decision_comment, createdAt: r.created_at, decidedAt: r.decided_at,
-        canDecide: pend && (isTestAdmin(me) || (me.id !== r.requester_id && canApprove(me, emp) && (r.chosen_approver_id == null || r.chosen_approver_id === me.id))), canCancel: pend && me.id === r.requester_id });
+        canDecide: pend && (isAdmin(me) || (me.id !== r.requester_id && canApprove(me, emp) && (r.chosen_approver_id == null || r.chosen_approver_id === me.id))), canCancel: pend && me.id === r.requester_id });
     }
     return { requests: out };
   }
@@ -497,7 +498,7 @@ function create(db, { visible }) {
     const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
     const cy = one('SELECT state FROM cycle WHERE year=?', year);
     const sm = /^final_sub:(\d+)$/.exec(field), km = /^final_level:([A-Za-z0-9_]+)$/.exec(field), lm = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field);
-    const mine = me.id === e.id, rev = canReview(me, e), open = !!cy && cy.state === 'Open', approved = !!st && st.status === 'Approved', ta = isTestAdmin(me);
+    const mine = me.id === e.id, rev = canReview(me, e), open = !!cy && cy.state === 'Open', approved = !!st && st.status === 'Approved', ta = isAdmin(me);
     let kind = 'level', value = null, lv = null, allowed = false, why = '', goal = null, selfLevel = null, reviewerLevel = null, subName = null;
     const hideRev = mine && !approved && !ta;
     if (sm || km) {

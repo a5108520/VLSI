@@ -7,8 +7,9 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { open } = require('./db.js');
 const { rolesOf } = require('./roles.js');
+const isAdmin = me => rolesOf(me).includes('Admin');
 const testMode = () => process.env.SKILL_TEST_MODE === '1';
-const isTestAdmin = me => testMode() && rolesOf(me).includes('Admin');
+const isTestAdmin = me => testMode() && isAdmin(me);
 
 const db = open();
 const PORT = Number(process.env.PORT || 3000);
@@ -475,7 +476,7 @@ function engineerRow(year, r, codes, me, cy) {
   for (const [sid, s] of Object.entries(r.subAss || {})) { if (s.goal_level != null) subGoals[sid] = s.goal_level; }
   let provisional = null;
   if (!r.approved && (r.status === 'SelfEvaluated' || r.status === 'Reviewed')) {
-    const hideRev = !!(me && me.id === r.id && !r.approved && !isTestAdmin(me));
+    const hideRev = !!(me && me.id === r.id && !r.approved && !isAdmin(me));
     const pStage = r.status === 'Reviewed' && !hideRev ? 'reviewer' : 'self';
     const pCol = pStage === 'reviewer' ? 'reviewer_level' : 'self_level';
     const pLevels = {};
@@ -568,7 +569,7 @@ function engineerDetail(code, year, me) {
   const A = Object.fromEntries(ass.map(a => [a.skill, a]));
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 5', year).map(r => r.year).reverse();
   const byYear = finalsOfEmployee(e.id, years);
-  const ownUnapproved = me.id === e.id && !approved && !isTestAdmin(me);   // engineers do not see reviewer levels or notes before approval (same rule as the form)
+  const ownUnapproved = me.id === e.id && !approved && !isAdmin(me);   // engineers do not see reviewer levels or notes before approval (same rule as the form)
   const rows = skills.map(k => {
     const a = A[k.code] || {};
     const fin = approved ? a.final_level ?? null : null;
@@ -682,7 +683,7 @@ function api(url, res, method = 'GET', body = null, req = null) {
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'") || one('SELECT MAX(year) year FROM cycle');
   const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
   const p = url.pathname;
-  const meKey = (me.id < 0 ? me.email : me.id) + ':' + (isTestAdmin(me) ? 'ta' : me.role);
+  const meKey = (me.id < 0 ? me.email : me.id) + ':' + (isAdmin(me) ? 'adm' : me.role);
   if (method === 'GET' && p === '/api/notifications') {
     const ver = dataVersion();
     const ck = ver + '|' + ymdLocal(nowD()) + '|/api/notifications|' + year + '|' + meKey + '|';
@@ -857,5 +858,5 @@ mail.start();
 server.listen(PORT, HOST, () => {
   const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
   console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
-  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can edit/approve all workflow stages and self-assign for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
+  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can self-assign as reviewer/approver for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
 });

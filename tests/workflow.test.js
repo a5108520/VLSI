@@ -443,5 +443,54 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
     const ss = XL.build([['H'], [42]], 'Single');
     check('XL.build remains backwards-compatible', ss[0] === 0x50 && ss[1] === 0x4b && Buffer.from(ss).toString('latin1').includes('xl/worksheets/sheet1.xml'), { len: ss.length });
   }
+  {
+    // ---- Admin can edit goals and run full workflow / change requests in production mode (SKILL_TEST_MODE=0)
+    const AD = 'admin.1@example.com';
+    const drList = (await call('GET', '/api/engineers?status=Draft', AD)).j.engineers;
+    const targetE = drList.find(x => x.goalStage) || drList[0];
+    check('Draft engineer available for production-mode Admin edit test', !!targetE, drList.length);
+    if (targetE) {
+      let af = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+      const gSkill = af.skills.find(k => k.subs && k.subs.length);
+      const gSub = gSkill.subs[0];
+      r = await call('POST', '/api/admin/direct-edit', AD, { code: targetE.code, year: 2026, field: 'goal_sub:' + gSub.id, newValue: 5, reason: 'admin goal adjust' });
+      check('Admin can direct-edit personal goal sub-skill in production mode', r.s === 200 && r.j.changed === 1, r);
+      const afAfterGoal = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+      const gSkillAfter = afAfterGoal.skills.find(k => k.code === gSkill.code);
+      check('direct-edited goal sub-skill persists and derives parent target', gSkillAfter.subs.find(b => b.id === gSub.id).goal === 5 && gSkillAfter.target != null, { subGoal: gSkillAfter.subs.find(b => b.id === gSub.id).goal, target: gSkillAfter.target });
+
+      const mkP = (form, lv, key) => {
+        const out = {};
+        form.skills.forEach(k => {
+          if (key === 'goal') out[k.code] = k.subs.length ? { goals: Object.fromEntries(k.subs.map(b => [b.id, lv])) } : { target: lv };
+          else out[k.code] = k.subs.length ? { subs: Object.fromEntries(k.subs.map(b => [b.id, lv])) } : { level: lv };
+        });
+        return out;
+      };
+      if (afAfterGoal.stage === 'goal') {
+        r = await call('POST', '/api/form/' + targetE.code + '/submit', AD, { levels: mkP(afAfterGoal, 3, 'goal') });
+        check('Admin submits personal goals in production mode', r.s === 200 && r.j.goalsSubmitted === true, r);
+        af = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+        check('Admin can confirm goals in production mode', af.stage === 'goal_review' && af.canConfirmGoals === true && af.adminEdit === true && af.testAdmin === false, { st: af.stage, cg: af.canConfirmGoals, ae: af.adminEdit, ta: af.testAdmin });
+        r = await call('POST', '/api/form/' + targetE.code + '/confirm-goals', AD, { comment: 'admin confirmed' });
+        check('Admin confirms goals in production mode', r.s === 200 && r.j.goalsConfirmed === true, r);
+      }
+      af = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+      r = await call('POST', '/api/form/' + targetE.code + '/submit', AD, { levels: mkP(af, 3, 'self') });
+      check('Admin submits self-eval in production mode', r.s === 200 && r.j.status === 'SelfEvaluated', r);
+      af = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+      r = await call('POST', '/api/form/' + targetE.code + '/submit', AD, { levels: mkP(af, 4, 'review') });
+      check('Admin submits review in production mode', r.s === 200 && r.j.status === 'Reviewed', r);
+      af = (await call('GET', '/api/form/' + targetE.code, AD)).j;
+      r = await call('POST', '/api/form/' + targetE.code + '/approve', AD, { levels: mkP(af, 4, 'final') });
+      check('Admin approves final levels in production mode', r.s === 200 && r.j.status === 'Approved', r);
+
+      const crSub = af.skills.find(k => k.subs && k.subs.length).subs[0];
+      r = await call('POST', '/api/change-requests', AD, { code: targetE.code, field: 'final_sub:' + crSub.id, newValue: 5, reason: 'admin prod cr' });
+      check('Admin proposes change request in production mode', r.s === 200 && r.j.id, r);
+      r = await call('POST', '/api/change-requests/' + r.j.id + '/approve', AD, {});
+      check('Admin approves change request in production mode', r.s === 200, r);
+    }
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

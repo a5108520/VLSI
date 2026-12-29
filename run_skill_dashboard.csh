@@ -28,9 +28,9 @@ endif
 ## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 
-## Test mode (0 = production; 1 = Admin can edit/submit/approve all workflow stages,
-## including personal goals, self-eval, review, final approval, and assign self as reviewer/approver.
-## Outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only when TEST_MODE = 1.)
+## Test mode (0 = production; 1 = Admin can self-assign as reviewer/approver for testing,
+## and outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only.
+## Admin can edit/submit/confirm/approve all workflow stages in all modes.)
 ## Set TEST_MODE = 0 before production use.
 set TEST_MODE = 1
 setenv SKILL_TEST_MODE "$TEST_MODE"

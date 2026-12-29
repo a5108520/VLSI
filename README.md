@@ -54,7 +54,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
 | `SKILL_NOW` *(test)* | current time | Override current ISO date to test overdue / due-soon logic. |
-| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, Admin can self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests. Shows an amber **TEST MODE** badge next to the title. **Outgoing E-mail and Teams notifications are restricted strictly to `SKILL_ADMIN_EMAILS`** (fail-closed if empty). **Set `TEST_MODE = 0` for production.** |
+| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, Admin can also self-assign as Reviewer/Approver for testing, and **outgoing E-mail and Teams notifications are restricted strictly to `SKILL_ADMIN_EMAILS`** (fail-closed if empty). Shows an amber **TEST MODE** badge next to the title. *(Admin can edit/submit/confirm/approve all workflow stages in all modes.)* **Set `TEST_MODE = 0` for production.** |
 | `SKILL_TEST_TICK` *(test)* | — | Forces `/api/version` to report a change on every call. |
 | `SKILL_TEAMS_ALLOW_EXAMPLE` *(test)* | — | `1` allows `@example.com` recipients to receive Teams cards. |
 
@@ -77,19 +77,19 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 
 ### 3.2 What Each Role Can Edit & Approve
 
-| Action | Engineer | Reviewer | Approver *(Section Mgr)* | DeptHead | Admin *(alone)* |
+| Action | Engineer | Reviewer | Approver *(Section Mgr)* | DeptHead | Admin |
 |---|---|---|---|---|---|
-| Set **Personal goals** & **L&D plan** | Own record (`Draft`, `goal_done=0`) | — | — | — | — *(Direct edit outside form)* |
-| **Goal review** (Confirm / Send back) | — | Assigned engineers | — | — | — |
-| **Reopen goals** (before self-eval submit) | Own record | — | — | — | Any record |
-| Submit **Self-evaluation** & **L&D actual** | Own record (`goal_done=1`) | — | — | — | — |
-| Submit **Review** & **Reviewer notes** | — | Assigned engineers | — | — | — |
-| **Final & Approve** + **Approver notes** | — | — | Assigned / backup engineers | Own dept when `reviewer = approver` | — |
-| **Send back** (from Self-eval / Review) | — | Assigned (`SelfEvaluated`) | Assigned (`Reviewed`) | Escalated (`Reviewed`) | — |
-| Propose **Change request** (level / L&D) | Own record (open cycle) | Assigned engineers (open cycle) | Own assigned role only | Own assigned role only | — *(uses Direct edit)* |
-| Propose **Change request** (own Experience) | Own record (open cycle) | — | — | — | — |
-| Approve / Reject **Change request** | — | — | Assigned / backup *(never requester)* | Own dept when `reviewer = approver` | — |
-| **Edit directly (Admin)** *(no approval; reason required)* | — | — | — | — | Open & closed years |
+| Set **Personal goals** & **L&D plan** | Own record (`Draft`, `goal_done=0`) | — | — | — | **Yes (any record & direct edit)** |
+| **Goal review** (Confirm / Send back) | — | Assigned engineers | — | — | **Yes (any record)** |
+| **Reopen goals** (before self-eval submit) | Own record | — | — | — | **Yes (any record)** |
+| Submit **Self-evaluation** & **L&D actual** | Own record (`goal_done=1`) | — | — | — | **Yes (any record)** |
+| Submit **Review** & **Reviewer notes** | — | Assigned engineers | — | — | **Yes (any record)** |
+| **Final & Approve** + **Approver notes** | — | — | Assigned / backup engineers | Own dept when `reviewer = approver` | **Yes (any record)** |
+| **Send back** (from Self-eval / Review) | — | Assigned (`SelfEvaluated`) | Assigned (`Reviewed`) | Escalated (`Reviewed`) | **Yes (any record)** |
+| Propose **Change request** (level / L&D) | Own record (open cycle) | Assigned engineers (open cycle) | Own assigned role only | Own assigned role only | **Yes (or Direct edit)** |
+| Propose **Change request** (own Experience) | Own record (open cycle) | — | — | — | **Yes (or Direct edit)** |
+| Approve / Reject **Change request** | — | — | Assigned / backup *(never requester)* | Own dept when `reviewer = approver` | **Yes** |
+| **Edit directly (Admin)** *(no approval; reason required)* | — | — | — | — | **Open & closed years (incl. goals)** |
 | Set **Targets** (`#myteam/targets` / `#admin/targets`) | — | — | Own section (open/planned) | Own department (open/planned) | All scopes + closed years + bulk + copy |
 
 ### 3.3 Team & People Management (`#myteam/roles` vs `#admin/people`)
@@ -380,7 +380,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (848 assertions)** — `migrate 16`, `guest 43`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 27`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (859 assertions)** — `migrate 16`, `guest 43`, `workflow 202`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 27`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
