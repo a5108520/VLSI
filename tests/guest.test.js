@@ -42,5 +42,20 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
     r.j && { cycle: r.j.cycle, stageMeta: r.j.stageMeta, pendingCR: r.j.pendingCR, myStage: r.j.myStage });
   r = await get('/api/home', 'eng.a01@example.com');
   check('home returns myStage for signed-in engineer', r.s === 200 && r.j.myStage && r.j.myStage.code === 'A01' && r.j.myStage.status === 'Approved', r.j && r.j.myStage);
+  // ---- static ETag / 304 and gzip compression
+  const http = require('node:http');
+  const rawGet = (p, hdrs = {}) => new Promise((resolve, reject) => {
+    const req = http.get(base + p, { headers: hdrs }, res => {
+      const chunks = []; res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ s: res.statusCode, h: res.headers, len: Buffer.concat(chunks).length }));
+    });
+    req.on('error', reject);
+  });
+  const st1 = await rawGet('/style.css', { 'Accept-Encoding': 'gzip' });
+  check('static asset returns 200, ETag, and gzip encoding', st1.s === 200 && !!st1.h.etag && st1.h['content-encoding'] === 'gzip' && st1.len > 0, { s: st1.s, h: st1.h, len: st1.len });
+  const st2 = await rawGet('/style.css', { 'If-None-Match': st1.h.etag, 'Accept-Encoding': 'gzip' });
+  check('static asset returns 304 Not Modified on matching ETag', st2.s === 304, { s: st2.s });
+  const gzApi = await rawGet('/api/heatmap?as=head.dept%40example.com&year=2026', { 'Accept-Encoding': 'gzip' });
+  check('large JSON API returns gzipped response', gzApi.s === 200 && gzApi.h['content-encoding'] === 'gzip' && gzApi.len < 20000, { s: gzApi.s, enc: gzApi.h['content-encoding'], len: gzApi.len });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

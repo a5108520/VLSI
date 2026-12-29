@@ -4,6 +4,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { open } = require('./db.js');
 const { rolesOf } = require('./roles.js');
 const testMode = () => process.env.SKILL_TEST_MODE === '1';
@@ -16,10 +17,13 @@ const PUB = path.join(__dirname, '..', 'public');
 const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());   // live clock (SKILL_NOW pins it for tests)
 const DUE_SOON_DAYS = 3;
 
-const all = (sql, ...p) => db.prepare(sql).all(...p);
-const one = (sql, ...p) => db.prepare(sql).get(...p);
+const stmts = new Map();
+const prep = sql => { let s = stmts.get(sql); if (!s) { s = db.prepare(sql); stmts.set(sql, s); } return s; };
+const all = (sql, ...p) => prep(sql).all(...p);
+const one = (sql, ...p) => prep(sql).get(...p);
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
+const ymdLocal = t => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
 const STATUSES = ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved'];
 const workflow = require('./workflow.js')(db, { visible });
 const { HttpError } = require('./workflow.js');
@@ -86,6 +90,49 @@ function finalsOf(year) {
   for (const r of rows) { if (!m.has(r.id)) m.set(r.id, {}); m.get(r.id)[r.code] = r.lv; }
   return m;
 }
+function finalsOfYears(years) {
+  const byYear = new Map();
+  const uniq = [...new Set(years)];
+  for (const y of uniq) byYear.set(y, new Map());
+  if (!uniq.length) return byYear;
+  const ph = uniq.map(() => '?').join(',');
+  const rows = all(`SELECT a.year y, a.employee_id id, k.code code, a.final_level lv
+    FROM assessment a JOIN skill k ON k.id=a.skill_id
+    JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+    WHERE a.year IN (${ph}) AND s.status='Approved' AND a.final_level IS NOT NULL`, ...uniq);
+  for (const r of rows) {
+    const m = byYear.get(r.y);
+    let obj = m.get(r.id); if (!obj) { obj = {}; m.set(r.id, obj); }
+    obj[r.code] = r.lv;
+  }
+  return byYear;
+}
+function finalsOfEmployee(empId, years) {
+  const byYear = new Map();
+  const uniq = [...new Set(years)];
+  for (const y of uniq) byYear.set(y, {});
+  if (!uniq.length) return byYear;
+  const ph = uniq.map(() => '?').join(',');
+  const rows = all(`SELECT a.year y, k.code code, a.final_level lv
+    FROM assessment a JOIN skill k ON k.id=a.skill_id
+    JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+    WHERE a.employee_id=? AND a.year IN (${ph}) AND s.status='Approved' AND a.final_level IS NOT NULL`, empId, ...uniq);
+  for (const r of rows) byYear.get(r.y)[r.code] = r.lv;
+  return byYear;
+}
+function subFinalsOfEmployee(empId, years) {
+  const byYear = new Map();
+  const uniq = [...new Set(years)];
+  for (const y of uniq) byYear.set(y, {});
+  if (!uniq.length) return byYear;
+  const ph = uniq.map(() => '?').join(',');
+  const rows = all(`SELECT a.year y, a.subskill_id sid, a.final_level lv
+    FROM sub_assessment a
+    JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+    WHERE a.employee_id=? AND a.year IN (${ph}) AND s.status='Approved' AND a.final_level IS NOT NULL`, empId, ...uniq);
+  for (const r of rows) byYear.get(r.y)[r.sid] = r.lv;
+  return byYear;
+}
 const engAvg = f => (f ? mean(Object.values(f)) : null);
 // ---- sub-skills (levels live in sub_assessment; skill level = weighted mean, half up) ----
 function subsOfYear(year) {
@@ -104,6 +151,29 @@ function subFinalsOf(year) {
   return m;
 }
 
+function makeTargetResolver(years) {
+  const uniq = [...new Set(years)];
+  const map = new Map();
+  if (uniq.length) {
+    const ph = uniq.map(() => '?').join(',');
+    for (const r of all(`SELECT year, scope, skill_code, value FROM target WHERE year IN (${ph})`, ...uniq)) {
+      map.set(r.year + '|' + r.scope + '|' + r.skill_code, r.value);
+    }
+  }
+  const resolve = (year, scope, code) => {
+    let v = map.get(year + '|' + scope + '|' + code);
+    if (v !== undefined) return v;
+    const sl = scope.lastIndexOf('/');
+    if (sl > 0) {
+      v = map.get(year + '|Dept:' + scope.slice(0, sl) + '|' + code);
+      if (v !== undefined) return v;
+    }
+    v = map.get(year + '|Department|' + code);
+    if (v !== undefined) return v;
+    return code !== 'AVG' ? resolve(year, scope, 'AVG') : 3.5;
+  };
+  return resolve;
+}
 function targetOf(year, scope, code) {
   const r = one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, scope, code)
         || (scope.lastIndexOf('/') > 0 ? one('SELECT value FROM target WHERE year=? AND scope=? AND skill_code=?', year, 'Dept:' + scope.slice(0, scope.lastIndexOf('/')), code) : null)
@@ -116,8 +186,8 @@ function skillsOf(year) {
 }
 
 // Visible engineers for a year, enriched
-function loadRows(year, me) {
-  const cy = cycleOf(year);
+function loadRows(year, me, opts = {}) {
+  const cy = opts.cy !== undefined ? opts.cy : cycleOf(year);
   const frozen = !!cy && cy.state === 'Closed';   // a closed year reads only its frozen people data (cycle_employee)
   const emps = (frozen ? all(`SELECT e.id, e.code, c.name, c.email, c.section, c.department, c.manager_email, c.exp_years, c.role, c.reviewer_id, c.approver_id, c.backup_approver_id, c.active, s.status, s.goal_done, s.opened, s.updated_after_review, s.updated_at
     FROM cycle_employee c JOIN employee e ON e.id=c.employee_id JOIN assessment_status s ON s.employee_id=c.employee_id AND s.year=c.year
@@ -130,7 +200,7 @@ function loadRows(year, me) {
   const subAss = all('SELECT employee_id, subskill_id, goal_level, self_level, reviewer_level, final_level, ld_plan, ld_actual FROM sub_assessment WHERE year=?', year);
   const SA = new Map();
   for (const s of subAss) { if (!SA.has(s.employee_id)) SA.set(s.employee_id, {}); SA.get(s.employee_id)[s.subskill_id] = s; }
-  const F = finalsOf(year), SF = subFinalsOf(year);
+  const F = opts.finals || finalsOf(year), SF = opts.subFinals || subFinalsOf(year);
   const GS = new Set(all('SELECT DISTINCT employee_id id FROM sub_assessment WHERE year=? AND goal_level IS NOT NULL', year).map(r => r.id));   // people who really saved goals
   return emps.map(e => {
     const approved = e.status === 'Approved';
@@ -193,7 +263,13 @@ function approvedTrend(rows, year) {
   return { spark, ptsYoY, prevYear, ptsWeek: total ? Math.round((cnt(endT) - cnt(endT - 7 * DAY)) / total * 1000) / 10 : null };
 }
 function home(year, me, q) {
-  const allRows = loadRows(year, me);
+  const cy = cycleOf(year);
+  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 12', year).map(r => r.year).reverse();   // last 12 years only
+  const fYears = years.includes(year - 1) ? years : years.concat(year - 1);
+  if (!fYears.includes(year)) fYears.push(year);
+  const finalsByYear = finalsOfYears(fYears);
+  const tRes = makeTargetResolver(fYears);
+  const allRows = loadRows(year, me, { cy, finals: finalsByYear.get(year) });
   const availableDepartments = [...new Set(allRows.map(r => r.department || 'Default'))].sort();
   const dsel = q && q.get('department') && q.get('department') !== 'All' ? q.get('department') : null;   // the home page for ONE department
   const rows = dsel ? allRows.filter(r => (r.department || 'Default') === dsel) : allRows;
@@ -207,24 +283,23 @@ function home(year, me, q) {
     department: effDept,
     fullOrg,
   };
-  const F = finalsOf(year), P = finalsOf(year - 1);
+  const P = finalsByYear.get(year - 1) || new Map();
   const ids = new Set(rows.map(r => r.id));
   const approved = rows.filter(r => r.approved);
   const avgFinal = mean(approved.map(r => r.avg));
   const both = approved.filter(r => P.has(r.id));
   const delta = both.length ? mean(both.map(r => r.avg)) - mean(both.map(r => engAvg(P.get(r.id)))) : null;
-  const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 12', year).map(r => r.year).reverse();   // last 12 years only
   const trend = years.map(y => {
-    const f = finalsOf(y);
+    const f = finalsByYear.get(y) || new Map();
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
-    return { year: y, avg: r1(mean(a)), n: a.length, target: targetOf(y, dsc, 'AVG') };
+    return { year: y, avg: r1(mean(a)), n: a.length, target: tRes(y, dsc, 'AVG') };
   });
   const skList = skillsOf(year);
-  const skillTargetsFor = sc => Object.fromEntries(skList.map(k => [k.code, targetOf(year, sc, k.code)]));
+  const skillTargetsFor = sc => Object.fromEntries(skList.map(k => [k.code, tRes(year, sc, k.code)]));
   const SBh = subsBySkill(year);
   const skills = skList.map(k => {
     const v = approved.map(r => r.finals[k.code]).filter(x => x != null);
-    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: targetOf(year, dsc, k.code),
+    return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: tRes(year, dsc, k.code),
       subs: (SBh[k.code] || []).map(b => { const v2 = approved.map(r => r.subFinals[b.id]).filter(x => x != null); return { id: b.id, name: b.name, avg: r1(mean(v2)), n: v2.length }; }) };
   });
   const multi = multiDept(rows);
@@ -232,25 +307,24 @@ function home(year, me, q) {
     const rs = rows.filter(r => secLabel(r, multi) === sec);
     const ap = rs.filter(r => r.approved);
     const sc = secScope(rs[0]);
-    return { section: sec, name: rs[0].section, department: rs[0].department || 'Default', total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sc, 'AVG'),
+    return { section: sec, name: rs[0].section, department: rs[0].department || 'Default', total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: tRes(year, sc, 'AVG'),
       skillTargets: skillTargetsFor(sc),
       skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
-  const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: targetOf(year, dsc, 'AVG'),
+  const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: tRes(year, dsc, 'AVG'),
     skillTargets: skillTargetsFor(dsc),
     skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(approved.map(r => r.finals[k.code]).filter(x => x != null)))])),
     levels: [1, 2, 3, 4, 5].map(l => approved.filter(r => Math.round(r.avg) === l).length) };
   const depts = [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => {
     const rs = rows.filter(r => (r.department || 'Default') === dn), ap = rs.filter(r => r.approved);
     const sc = dn === 'Default' ? 'Department' : 'Dept:' + dn;
-    return { department: dn, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: targetOf(year, sc, 'AVG'),
+    return { department: dn, total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: tRes(year, sc, 'AVG'),
       skillTargets: skillTargetsFor(sc),
       sections: new Set(rs.map(r => r.section)).size,
       skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
-  const cy = cycleOf(year);
   const sc = statusCounts(rows);
   const stageMeta = {};
   for (const st of ['Draft', 'GoalsReview', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved']) {
@@ -272,7 +346,7 @@ function home(year, me, q) {
     pendingCR,
     kpi: {
       engineers: rows.length, sections: sections.length, departments: depts.length,
-      avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, dsc, 'AVG'),
+      avgFinal: r1(avgFinal), delta: r1(delta), target: tRes(year, dsc, 'AVG'),
       selfDone: rows.filter(r => r.status !== 'Draft').length,
       reviewDone: rows.filter(r => STATUSES.indexOf(r.status) >= 2).length,
       approved: approved.length,
@@ -291,14 +365,22 @@ const secScope = r => (!r.department || r.department === 'Default' ? r.section :
 const secLabel = (r, multi) => (multi ? (r.department || 'Default') + '/' + r.section : r.section);
 
 // Manager of a section = its Approver (open year: the live record, closed year: the frozen row). Without one: the most common manager among its engineers.
-function sectionManager(year, section, rs) {
-  const cy = cycleOf(year);
+function sectionManagersMap(year, cy) {
   const closed = !!cy && cy.state === 'Closed';
-  const dept = (rs.find(r => r.department) || {}).department || 'Default';   // a section name is unique only inside its department
-  const a = closed
-    ? one("SELECT email FROM cycle_employee WHERE year=? AND section=? AND department=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) AND active=1 ORDER BY employee_id LIMIT 1", year, section, dept)
-    : one("SELECT email FROM employee WHERE active=1 AND section=? AND department=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) ORDER BY id LIMIT 1", section, dept);
-  if (a && a.email) return a.email;
+  const rows = closed
+    ? all("SELECT department, section, email FROM cycle_employee WHERE year=? AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) AND active=1 ORDER BY employee_id", year)
+    : all("SELECT department, section, email FROM employee WHERE active=1 AND (role='Approver' OR instr(',' || extra_roles || ',', ',Approver,')>0) ORDER BY id");
+  const m = new Map();
+  for (const r of rows) {
+    const k = (r.department || 'Default') + '|' + r.section;
+    if (!m.has(k) && r.email) m.set(k, r.email);
+  }
+  return m;
+}
+function sectionMgrFromMap(mgrMap, section, rs) {
+  const dept = (rs.find(r => r.department) || {}).department || 'Default';
+  const hit = mgrMap.get(dept + '|' + section);
+  if (hit) return hit;
   const n = new Map();
   for (const r of rs) if (r.manager_email) n.set(r.manager_email, (n.get(r.manager_email) || 0) + 1);
   let best = null, c = 0;
@@ -307,11 +389,14 @@ function sectionManager(year, section, rs) {
 }
 
 function sectionTable(year, me) {
-  const rows = loadRows(year, me);
+  const cy = cycleOf(year);
+  const rows = loadRows(year, me, { cy });
+  const tRes = makeTargetResolver([year]);
+  const mgrMap = me.role !== 'Guest' ? sectionManagersMap(year, cy) : null;
   const mk = (label, rs, scope) => {
     const ap = rs.filter(r => r.approved);
     return {
-      section: label, name: rs[0] ? rs[0].section : label, department: label !== 'ALL' && rs[0] ? rs[0].department || 'Default' : null, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionManager(year, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
+      section: label, name: rs[0] ? rs[0].section : label, department: label !== 'ALL' && rs[0] ? rs[0].department || 'Default' : null, manager: me.role !== 'Guest' && label !== 'ALL' ? sectionMgrFromMap(mgrMap, rs[0] ? rs[0].section : label, rs) : null, total: rs.length, approved: ap.length,
       progress: rs.length ? ap.length / rs.length : 0,
       inReview: rs.filter(r => ['SelfEvaluated', 'Reviewed'].includes(r.status)).length,
       draft: rs.filter(r => r.status === 'Draft').length,
@@ -319,7 +404,7 @@ function sectionTable(year, me) {
       gaps: rs.filter(r => r.gap).length,
       toReviewNew: rs.filter(r => r.status === 'SelfEvaluated' && !r.opened).length,
       toReviewUpdated: rs.filter(r => r.updated_after_review).length,
-      avg: r1(mean(ap.map(r => r.avg))), target: targetOf(year, scope, 'AVG'),
+      avg: r1(mean(ap.map(r => r.avg))), target: tRes(year, scope, 'AVG'),
     };
   };
   const multi = multiDept(rows);
@@ -332,12 +417,14 @@ function sectionTable(year, me) {
 }
 
 function skillTable(year, me, q) {
-  let rows = loadRows(year, me).filter(r => r.approved);
+  const cy = cycleOf(year);
+  let rows = loadRows(year, me, { cy }).filter(r => r.approved);
   if (q && q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
   if (q && q.get('department') && q.get('department') !== 'All') rows = rows.filter(r => (r.department || 'Default') === q.get('department'));
   if (q && q.get('manager') && q.get('manager') !== 'All' && me.role !== 'Guest') rows = rows.filter(r => r.manager_email === q.get('manager'));
   const P = finalsOf(year - 1);
   const SB = subsBySkill(year), PS = subFinalsOf(year - 1);
+  const tRes = makeTargetResolver([year]);
   const substats = (rs, bid, code) => {
     const cur = [], c2 = [], p2 = [], mix = [0, 0, 0, 0, 0];
     for (const r of rs) {
@@ -346,7 +433,7 @@ function skillTable(year, me, q) {
       const p = (PS.get(r.id) || {})[bid];
       if (p != null) { c2.push(v); p2.push(p); }
     }
-    const avg = mean(cur), t = targetOf(year, 'Department', code);
+    const avg = mean(cur), t = tRes(year, 'Department', code);
     return { avg: r1(avg), n: cur.length, delta: c2.length ? r1(mean(c2) - mean(p2)) : null, vsTarget: avg == null ? null : r1(avg - t), target: t, mix, low: cur.filter(v => v <= 2).length };
   };
   const stats = (rs, code, scope) => {
@@ -357,7 +444,7 @@ function skillTable(year, me, q) {
       const p = (P.get(r.id) || {})[code];
       if (p != null) { c2.push(v); p2.push(p); }
     }
-    const avg = mean(cur), t = targetOf(year, scope, code);
+    const avg = mean(cur), t = tRes(year, scope, code);
     return { avg: r1(avg), n: cur.length, delta: c2.length ? r1(mean(c2) - mean(p2)) : null,
              vsTarget: avg == null ? null : r1(avg - t), target: t, mix, low: cur.filter(v => v <= 2).length };
   };
@@ -371,7 +458,8 @@ function skillTable(year, me, q) {
   };
 }
 
-function engineerRow(year, r, codes, me) {
+function engineerRow(year, r, codes, me, cy) {
+  if (cy === undefined) cy = cycleOf(year);
   // L&D shown in lists: the skill with the largest gap to its target
   let best = null;
   for (const c of codes) {
@@ -411,26 +499,29 @@ function engineerRow(year, r, codes, me) {
   }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
-    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cycleOf(year) || {}).goal_due, avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, ldBySkill, subLd, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cycleOf(year), r.status, r.goal_done !== 1) : null,
+    status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cy && cy.goal_due), avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, ldBySkill, subLd, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cy, r.status, r.goal_done !== 1) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
   };
 }
 function engineers(year, me, q) {
+  const cy = cycleOf(year);
   const codes = skillsOf(year).map(k => k.code);
-  let rows = loadRows(year, me);
+  let rows = loadRows(year, me, { cy });
   if (q.get('section') && q.get('section') !== 'All') rows = rows.filter(r => r.section === q.get('section'));
   if (q.get('department') && q.get('department') !== 'All') rows = rows.filter(r => (r.department || 'Default') === q.get('department'));
   if (q.get('manager') && q.get('manager') !== 'All') rows = rows.filter(r => r.manager_email === q.get('manager'));
   if (q.get('status') && q.get('status') !== 'All') rows = rows.filter(r => (r.dstatus || r.status) === q.get('status'));
   if (q.get('expMin')) rows = rows.filter(r => (r.exp_years || 0) >= Number(q.get('expMin')));
   if (q.get('lte')) rows = rows.filter(r => Object.values(r.finals).some(v => v <= Number(q.get('lte'))));
-  return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes, me)) };
+  return { year, skills: codes, subs: subsMeta(year), engineers: rows.map(r => engineerRow(year, r, codes, me, cy)) };
 }
 
 function heatmap(year, me) {
+  const cy = cycleOf(year);
   const codes = skillsOf(year).map(k => k.code);
-  const rows = loadRows(year, me);
+  const rows = loadRows(year, me, { cy });
   const SBM = subsBySkill(year);
+  const mgrMap = me.role !== 'Guest' ? sectionManagersMap(year, cy) : null;
   const avgBy = rs => {
     const ap = rs.filter(r => r.approved);
     const sk = {}; codes.forEach(c => { sk[c] = r1(mean(ap.map(r => r.finals[c]).filter(x => x != null))); });
@@ -446,8 +537,8 @@ function heatmap(year, me) {
     departments: [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => ({ department: dn, ...avgBy(rows.filter(r => (r.department || 'Default') === dn)) })),
     sections: secs.map(s => {
       const rs = rows.filter(r => secLabel(r, multi) === s);
-      return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionManager(year, rs[0].section, rs) : null, ...avgBy(rs),
-        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes, me)) };
+      return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionMgrFromMap(mgrMap, rs[0].section, rs) : null, ...avgBy(rs),
+        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes, me, cy)) };
     }),
   };
 }
@@ -465,6 +556,7 @@ function empAt(code, year) {
   return e;
 }
 function engineerDetail(code, year, me) {
+  const cy = cycleOf(year);
   const e0 = empAt(code, year);
   if (!e0) return null;
   const st0 = one('SELECT status, goal_done FROM assessment_status WHERE employee_id=? AND year=?', e0.id, year);
@@ -475,30 +567,30 @@ function engineerDetail(code, year, me) {
   const ass = all('SELECT a.*, k.code skill FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=?', e.id, year);
   const A = Object.fromEntries(ass.map(a => [a.skill, a]));
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 5', year).map(r => r.year).reverse();
-  const byYear = {};
-  for (const y of years) byYear[y] = finalsOf(y).get(e.id) || {};
+  const byYear = finalsOfEmployee(e.id, years);
   const ownUnapproved = me.id === e.id && !approved && !isTestAdmin(me);   // engineers do not see reviewer levels or notes before approval (same rule as the form)
   const rows = skills.map(k => {
     const a = A[k.code] || {};
     const fin = approved ? a.final_level ?? null : null;
     return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: ownUnapproved ? null : (a.reviewer_level ?? null), final: fin,
       gap: !ownUnapproved && a.self_level != null && a.reviewer_level != null ? a.reviewer_level - a.self_level : null,
-      target: a.target_level ?? null, byYear: years.map(y => byYear[y][k.code] ?? null),
+      target: a.target_level ?? null, byYear: years.map(y => (byYear.get(y) || {})[k.code] ?? null),
       selfNote: a.self_note || '', reviewerNote: ownUnapproved ? '' : (a.reviewer_note || ''), finalNote: approved ? (a.final_note || '') : '',
       ldPlan: a.ld_plan ?? null, ldActual: a.ld_actual ?? null };
   });
   const SBd = subsBySkill(year);
   const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(x => [x.subskill_id, x]));
-  const SBY = {}; for (const y of years) SBY[y] = subFinalsOf(y).get(e.id) || {};
+  const SBY = subFinalsOfEmployee(e.id, years);
   rows.forEach(r => {
     r.subs = (SBd[r.code] || []).map(b => { const x = SA[b.id] || {};
       return { id: b.id, name: b.name, share: b.share, goal: x.goal_level ?? null, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
-        final: approved ? x.final_level ?? null : null, ldPlan: x.ld_plan || '', ldActual: x.ld_actual || '', byYear: years.map(y => SBY[y][b.id] ?? null) }; });
+        final: approved ? x.final_level ?? null : null, ldPlan: x.ld_plan || '', ldActual: x.ld_actual || '', byYear: years.map(y => (SBY.get(y) || {})[b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
   const revRow = me.role !== 'Guest' && e.reviewer_id != null ? one('SELECT name FROM employee WHERE id=?', e.reviewer_id) : null;
   const appRow = me.role !== 'Guest' && e.approver_id != null ? one('SELECT name FROM employee WHERE id=?', e.approver_id) : null;
-  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, reviewer: revRow ? revRow.name : null, approver: appRow ? appRow.name : null, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? ((cycleOf(year) || {}).goal_due && e.goal_done === 2 ? 'GoalsReview' : (cycleOf(year) || {}).goal_due && e.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && !!(cycleOf(year) || {}).goal_due },
+  const goalDue = !!(cy && cy.goal_due);
+  return { year, years, engineer: { code: e.code, name: e.name, email: e.email, section: e.section, department: e.department || 'Default', manager: e.manager_email, reviewer: revRow ? revRow.name : null, approver: appRow ? appRow.name : null, exp: e.exp_years, status: e.status, dstatus: e.status === 'Draft' ? (goalDue && e.goal_done === 2 ? 'GoalsReview' : goalDue && e.goal_done === 1 && !!one('SELECT 1 x FROM sub_assessment WHERE employee_id=? AND year=? AND goal_level IS NOT NULL', e.id, year) ? 'GoalsSet' : 'Draft') : e.status, goalStage: e.status === 'Draft' && e.goal_done === 0 && goalDue },
     avg: r1(mean(fin)), skills: rows };
 }
 
@@ -506,19 +598,19 @@ function history(code, year, me) {
   const e = empAt(code, year);
   if (!e || !visible(me, e)) return null;
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year', year).map(r => r.year);
-  const F = Object.fromEntries(years.map(y => [y, finalsOf(y).get(e.id) || {}]));
+  const F = finalsOfEmployee(e.id, years);
   const skills = all('SELECT k.code, COALESCE(cs.name,k.name) name FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=? WHERE k.active_from<=? ORDER BY k.sort_order', year, year);
   const LDH = {}; all('SELECT a.year y, k.code c, a.ld_plan lp, a.ld_actual la FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=?', e.id).forEach(r => { if ((r.lp && r.lp.trim()) || (r.la && r.la.trim())) LDH[r.c + '|' + r.y] = { plan: r.lp || '', actual: r.la || '' }; });
   const rows = skills.map(k => {
-    const v = years.map(y => F[y][k.code] ?? null);
+    const v = years.map(y => (F.get(y) || {})[k.code] ?? null);
     const nz = v.filter(x => x != null);
     return { code: k.code, name: k.name, values: v, ld: years.map(y => LDH[k.code + '|' + y] || null), change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null };
   });
   const SBH = subsBySkill(year);
-  const SFH = Object.fromEntries(years.map(y => [y, subFinalsOf(y).get(e.id) || {}]));
-  rows.forEach(r => { r.subs = (SBH[r.code] || []).map(b => { const v = years.map(y => SFH[y][b.id] ?? null), nz = v.filter(x => x != null);
+  const SFH = subFinalsOfEmployee(e.id, years);
+  rows.forEach(r => { r.subs = (SBH[r.code] || []).map(b => { const v = years.map(y => (SFH.get(y) || {})[b.id] ?? null), nz = v.filter(x => x != null);
     return { id: b.id, name: b.name, values: v, change: nz.length > 1 ? nz[nz.length - 1] - nz[nz.length - 2] : null }; }); });
-  const avgs = years.map(y => r1(engAvg(Object.keys(F[y]).length ? F[y] : null)));
+  const avgs = years.map(y => { const fy = F.get(y) || {}; return r1(engAvg(Object.keys(fy).length ? fy : null)); });
   const na = avgs.filter(x => x != null);
   return { engineer: { code: e.code, name: e.name, section: e.section, department: e.department || 'Default' }, years, skills: rows, avg: avgs,
     avgChange: na.length > 1 ? r1(na[na.length - 1] - na[na.length - 2]) : null };
@@ -527,12 +619,62 @@ function history(code, year, me) {
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
-const send = (res, code, body, type = 'application/json') => {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+const wantsGzip = req => !!(req && /\bgzip\b/i.test(req.headers['accept-encoding'] || ''));
+const send = (res, code, body, type = 'application/json', req = null) => {
+  const raw = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  const hdrs = { 'Content-Type': type, 'Cache-Control': 'no-store' };
+  if (raw.length >= 1024 && wantsGzip(req)) {
+    const gz = zlib.gzipSync(raw, { level: 6 });
+    hdrs['Content-Encoding'] = 'gzip';
+    hdrs['Vary'] = 'Accept-Encoding';
+    res.writeHead(code, hdrs);
+    return res.end(gz);
+  }
+  res.writeHead(code, hdrs);
+  res.end(raw);
 };
+function sendCached(req, res, entry, type = 'application/json') {
+  const hdrs = { 'Content-Type': type, 'Cache-Control': 'no-store' };
+  if (entry.raw.length >= 1024 && wantsGzip(req)) {
+    if (!entry.gz) entry.gz = zlib.gzipSync(entry.raw, { level: 6 });
+    hdrs['Content-Encoding'] = 'gzip';
+    hdrs['Vary'] = 'Accept-Encoding';
+    res.writeHead(200, hdrs);
+    return res.end(entry.gz);
+  }
+  res.writeHead(200, hdrs);
+  res.end(entry.raw);
+}
 
-function api(url, res, method = 'GET', body = null) {
+// Opaque value that changes whenever skill.db changes (also from another process on the same DATA_DIR). Used by the browser to refresh and to key apiCache.
+let verTick = 0, localVer = 0, statCache = { at: 0, val: 'x' }, lastCacheVer = '';
+const apiCache = new Map();
+const staticCache = new Map();
+const MAX_API_CACHE = 80;
+function bumpVer() { localVer++; statCache.at = 0; apiCache.clear(); }
+function dataVersion() {
+  const now = Date.now();
+  if (process.env.SKILL_TEST_TICK || now - statCache.at >= 250) {
+    try { const st = fs.statSync(require('./db.js').DB_PATH); statCache = { at: now, val: st.mtimeMs + '-' + st.size }; } catch (e) { statCache = { at: now, val: 'x' }; }
+  }
+  let s = statCache.val + '-' + localVer;
+  if (process.env.SKILL_TEST_TICK) s += '-' + (++verTick);   // test only: every call looks like a change
+  return s;
+}
+function cacheGet(key, ver) {
+  if (ver !== lastCacheVer) { apiCache.clear(); lastCacheVer = ver; return null; }
+  return apiCache.get(key) || null;
+}
+function cacheSet(key, ver, obj) {
+  if (ver !== lastCacheVer) { apiCache.clear(); lastCacheVer = ver; }
+  if (apiCache.size >= MAX_API_CACHE) { const first = apiCache.keys().next().value; if (first !== undefined) apiCache.delete(first); }
+  const entry = { obj, raw: Buffer.from(JSON.stringify(obj)), gz: null };
+  apiCache.set(key, entry);
+  return entry;
+}
+const CACHEABLE_READ = p => p === '/api/home' || p === '/api/sections' || p === '/api/skills' || p === '/api/heatmap' || p === '/api/engineers' || p === '/api/notifications' || p.startsWith('/api/engineer/') || p.startsWith('/api/history/');
+
+function api(url, res, method = 'GET', body = null, req = null) {
   const me = getMe(url);
   if (!me || me.reject) return send(res, 401, { error: me ? me.reject : 'unknown email' });
   if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(url.pathname)) return send(res, 403, { error: 'sign in with your email to see this' });
@@ -540,40 +682,59 @@ function api(url, res, method = 'GET', body = null) {
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'") || one('SELECT MAX(year) year FROM cycle');
   const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
   const p = url.pathname;
-  let out;
+  const meKey = (me.id < 0 ? me.email : me.id) + ':' + (isTestAdmin(me) ? 'ta' : me.role);
+  if (method === 'GET' && p === '/api/notifications') {
+    const ver = dataVersion();
+    const ck = ver + '|' + ymdLocal(nowD()) + '|/api/notifications|' + year + '|' + meKey + '|';
+    const hit = cacheGet(ck, ver);
+    if (hit) return sendCached(req, res, hit);
+    try {
+      const w = notify.handle(method, p, q, body, me, year);
+      if (w === undefined) return send(res, 404, { error: 'not found' });
+      return sendCached(req, res, cacheSet(ck, ver, w));
+    } catch (e) {
+      if (e instanceof HttpError) return send(res, e.code, { error: e.message });
+      throw e;
+    }
+  }
   if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets|my-team)/.test(p)) {
     try {
       let w = workflow.handle(method, p, q, body, me, year);
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
       if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
-      if (method !== 'GET') { snapshot.schedule(); mail.schedule(); teams.schedule(); }
-      return send(res, 200, w);
+      if (method !== 'GET') { bumpVer(); snapshot.schedule(); mail.schedule(); teams.schedule(); }
+      else if (p.startsWith('/api/form/')) bumpVer();
+      return send(res, 200, w, 'application/json', req);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.code, { error: e.message });
       throw e;
     }
   }
-  if (p === '/api/meta') out = meta(me, year);
-  else if (p === '/api/home') out = home(year, me, q);
-  else if (p === '/api/sections') out = sectionTable(year, me);
-  else if (p === '/api/skills') out = skillTable(year, me, q);
-  else if (p === '/api/engineers') out = engineers(year, me, q);
-  else if (p === '/api/heatmap') out = heatmap(year, me);
-  else if (p.startsWith('/api/engineer/')) out = engineerDetail(decodeURIComponent(p.slice(14)), year, me);
-  else if (p.startsWith('/api/history/')) out = history(decodeURIComponent(p.slice(13)), year, me);
-  else return send(res, 404, { error: 'not found' });
-  if (out == null) return send(res, 404, { error: 'not found or not permitted' });
-  send(res, 200, out);
-}
-
-// Opaque value that changes whenever skill.db changes (also from another process on the same DATA_DIR). Used by the browser to refresh.
-let verTick = 0;
-function dataVersion() {
-  let s = 'x';
-  try { const st = fs.statSync(require('./db.js').DB_PATH); s = st.mtimeMs + '-' + st.size; } catch (e) { /* db not readable */ }
-  if (process.env.SKILL_TEST_TICK) s += '-' + (++verTick);   // test only: every call looks like a change
-  return s;
+  if (p === '/api/meta') {
+    const ver = dataVersion();
+    const ck = ver + '|meta|' + year + '|' + meKey;
+    const hit = cacheGet(ck, ver);
+    const base = hit ? hit.obj : cacheSet(ck, ver, meta(me, year)).obj;
+    return send(res, 200, { ...base, now: nowD().toISOString() }, 'application/json', req);
+  }
+  if (CACHEABLE_READ(p)) {
+    const ver = dataVersion();
+    const ck = ver + '|' + ymdLocal(nowD()) + '|' + p + '|' + year + '|' + meKey + '|' + q.toString();
+    const hit = cacheGet(ck, ver);
+    if (hit) return sendCached(req, res, hit);
+    let out;
+    if (p === '/api/home') out = home(year, me, q);
+    else if (p === '/api/sections') out = sectionTable(year, me);
+    else if (p === '/api/skills') out = skillTable(year, me, q);
+    else if (p === '/api/engineers') out = engineers(year, me, q);
+    else if (p === '/api/heatmap') out = heatmap(year, me);
+    else if (p.startsWith('/api/engineer/')) out = engineerDetail(decodeURIComponent(p.slice(14)), year, me);
+    else if (p.startsWith('/api/history/')) out = history(decodeURIComponent(p.slice(13)), year, me);
+    if (out == null) return send(res, 404, { error: 'not found or not permitted' });
+    return sendCached(req, res, cacheSet(ck, ver, out));
+  }
+  return send(res, 404, { error: 'not found' });
 }
 // Mail pull agent (SKILL_MAIL=agent): protected by a secret token (Authorization: Bearer), NOT by the email sign-in.
 function mailAgentRoute(req, res, url) {
@@ -647,20 +808,43 @@ const server = http.createServer((req, res) => {
         try {
           let body = {};
           try { body = raw ? JSON.parse(raw) : {}; } catch (e) { return send(res, 400, { error: 'invalid JSON' }); }
-          api(url, res, 'POST', body);
+          api(url, res, 'POST', body, req);
         } catch (e) { console.error(e); send(res, 500, { error: String(e.message || e) }); }
       });
       return;
     }
     if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
-    if (url.pathname.startsWith('/api/')) return api(url, res);
+    if (url.pathname.startsWith('/api/')) return api(url, res, 'GET', null, req);
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
     const file = path.normalize(path.join(PUB, rel));
     if (!file.startsWith(PUB)) return send(res, 403, 'forbidden', 'text/plain');
-    fs.readFile(file, (err, buf) => {
-      if (err) return send(res, 404, 'not found', 'text/plain');
-      send(res, 200, buf, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
+    fs.stat(file, (statErr, st) => {
+      if (statErr || !st.isFile()) return send(res, 404, 'not found', 'text/plain');
+      const etag = '"' + st.mtimeMs.toString(36) + '-' + st.size.toString(36) + '"';
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { 'Cache-Control': 'no-cache', 'ETag': etag, 'Vary': 'Accept-Encoding' });
+        return res.end();
+      }
+      const mime = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      const serve = entry => {
+        const hdrs = { 'Content-Type': mime, 'Cache-Control': 'no-cache', 'ETag': etag, 'Vary': 'Accept-Encoding' };
+        if (entry.gz && wantsGzip(req)) {
+          hdrs['Content-Encoding'] = 'gzip';
+          res.writeHead(200, hdrs);
+          return res.end(entry.gz);
+        }
+        res.writeHead(200, hdrs);
+        res.end(entry.raw);
+      };
+      const hit = staticCache.get(file);
+      if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return serve(hit);
+      fs.readFile(file, (err, buf) => {
+        if (err) return send(res, 404, 'not found', 'text/plain');
+        const entry = { mtimeMs: st.mtimeMs, size: st.size, etag, raw: buf, gz: buf.length >= 1024 ? zlib.gzipSync(buf, { level: 6 }) : null };
+        staticCache.set(file, entry);
+        serve(entry);
+      });
     });
   } catch (e) {
     console.error(e);

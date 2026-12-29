@@ -29,12 +29,11 @@
     if (e.target.closest && e.target.closest('#bpAll')) { try { await post('/api/notifications/read', { all: true }); } catch (err) { /* ignore */ } await refresh(); return; }
     if (inside && e.target.closest('a.bp-i')) { open = false; render(); return; }
     if (!inside && open) { open = false; render(); }
-    if (e.target.closest && e.target.closest('button.btn')) setTimeout(refresh, 1500);
   });
-  window.addEventListener('hashchange', refresh);
   window.addEventListener('sd:changed', refresh);
+  window.addEventListener('sd:mutated', refresh);
   setInterval(() => {
     const who = show() ? M.me.email + '|' + M.me.role : '';
-    if (who !== last) { last = who; N = null; refresh(); } else if (++ticks % 30 === 0) refresh();
+    if (who !== last) { last = who; N = null; refresh(); } else if (++ticks % 30 === 0 && document.visibilityState === 'visible') refresh();
   }, 1000);
 })();

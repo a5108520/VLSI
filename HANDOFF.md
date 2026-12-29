@@ -12,8 +12,9 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Seed data:** `data/skill.db` uses placeholder `@example.com` data (48 engineers across A/B/C, 6 skills / 20 sub-skills, 2023–2025 closed, 2026 open, 2027 planned). Switch to real data via Admin or start empty (`node src/seed.js --empty --force` / `START_EMPTY = 1`).
 
 ## 2. State now
-- **Latest update (this commit):** Admin test mode (`SKILL_TEST_MODE=1` / `TEST_MODE`), MS Teams event parity with E-mail + 3-day due-soon threshold, and Home page horizontal **Workflow pipeline** git graph.
+- **Latest update (this commit):** Performance optimizations across SQLite indexes/cache, N+1 query elimination, version-keyed API cache, gzip, static ETag/304 cache, and frontend rendering/polling.
   - Previous commits:
+    - `f8b59c9` Add Admin test mode, Teams event parity (3-day due soon), and Home workflow pipeline graph
     - `c1fc45b` Consolidate README with role/permission matrices and sync HANDOFF.md
     - `d564b01` Upgrade exports and profile print, use reviewer/approver notes, clarify AVG target, add My team scoped management
     - `464ae71` Add goal comparison cues on Engineers tab and default-scale level definitions across UI
@@ -32,7 +33,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **11 suites (838 assertions, 0 failures)**: `migrate 16`, `guest 40`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 20`. (API-level tests only; front end is not click-tested automatically.)
+- **Tests:** `tests/run.js` passes all **11 suites (841 assertions, 0 failures)**: `migrate 16`, `guest 43`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 20`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -74,6 +75,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Deadlines:** `cycle.goal_due` is **mandatory** (`<= self_due`) and covers both **Personal goals** and **Goal review**; `self_due`, `review_due`, `final_due` cover remaining stages. *Due soon* threshold is **3 days** across server, mail, Teams, and UI (`DUE_SOON_DAYS = 3`, `DAYS = 3`).
 - **Admin test mode (`SKILL_TEST_MODE=1` / `TEST_MODE` in `run_skill_dashboard.csh`):** Allows Admin to self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests; displays an amber `TEST MODE` pill next to the title. **Set `TEST_MODE = 0` for production.**
 - **Home page Workflow pipeline:** `/api/home` returns `cycle`, `stageMeta`, `myStage`, and `pendingCR`. `#home` renders a horizontal 90°-rotated VS Code Source Control graph showing all 6 stages, send-back loops, post-approval `change-req` branch, counts, deadlines, active-stage highlight (`CURRENT`/`DONE`), signed-in engineer marker (`YOU`), and click-to-filter navigation to `#sections/flat`.
+- **Performance & caching:** `src/db.js` adds 4 indexes (`ix_audit_obj`, `ix_cr_dec`, `ix_emp_active_role`, `ix_emp_email_lo`) plus `temp_store=MEMORY` and 16 MB `cache_size` (keeping `journal_mode=DELETE`). `src/server.js` and `src/notify.js` use prepared-statement caching, bulk multi-year/target/manager/note/audit queries (eliminating N+1 loops), a version-keyed in-memory API cache (cleared on writes and `/api/form/*` opens), gzip compression for JSON/static responses ≥1 KB (agents stay uncompressed), and static `ETag`/`304` caching. Frontend removes render-blocking Google Fonts, caches `/api/home` locally for instant view/expand toggles, removes the redundant `/api/sections` call on Engineers tab, memoizes goal stats, optimizes tooltip `mousemove` and `colfilter.js`, and refreshes notifications on `sd:mutated`/`sd:changed` (plus 30s visible-tab fallback).
 - **Stage-gated L&D:** Enforced both in `src/workflow.js` (`writeLevels`, `canEditLdPlan`, `canEditLdActual`) and `public/workflow.js`. `L&D plan` editable in `Personal goals` (locked once submitted; legacy cycles without `goal_due` allow plan in `self`); `L&D actual` editable in `Self-evaluation`. Both locked in `Review` and `Final & Approve`. Text is not forced on every row.
 - **Receiver routing:** `/api/form/<code>` returns `routing: { reviewer, approver, watcher, nextReceiver }`. Every `/submit`, `/confirm-goals`, `/approve`, and `/reject` returns `receiver` and `watcher`; dialogs and banners name the exact receiver.
 - **Approver as Watcher:** Assigned `approver_id` and `backup_approver_id` (or department's `DeptHead` when Reviewer = Approver) have read visibility at every stage (`visible()` in `src/server.js`). Shown as `Watcher (Approver)` / `Watcher (Department Head)` in the form header, dialogs, and banners (deduplicated when already the active receiver). In `src/notify.js`, `isWatcher` posts `kind: 'watcher'` updates to **Sent / updates** (excluding active reviewer; `backup_approver_id` does **not** inflate `todo` badge!). Primary approvers receive overdue alerts at every stage including **Personal goals** and **Goal review**. `src/mail.js` copies `approversOf(e)` on goal confirmation, self-evaluation review, and all due/overdue mails.
@@ -117,7 +119,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 4. **Parked security note (outside this repo):** `Redmine-HTML/run_redmine_subticket_summary.csh` holds a plain-text password. Also check for any stray untracked `bao.phan.uj@renesas.com` file if ever seen.
 
 ## 8. Known gaps and caveats
-- Automated tests cover APIs only (`838` assertions across 11 suites), not interactive browser clicks.
+- Automated tests cover APIs only (`841` assertions across 11 suites), not interactive browser clicks.
 - Approving a level edit on an unapproved record stores it, but averages count `Approved` records only.
 - Basket is browser-tab scoped, one engineer at a time; batch approve/reject is all-or-nothing.
 - `head.dept` is seeded as `backup_approver_id` for all A/B/C engineers: receives **Sent / updates** watcher entries without inflating **To do** badge.

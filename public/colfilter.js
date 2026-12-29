@@ -22,11 +22,18 @@
     const n = t.tHead.rows[0].cells.length;
     return [...t.tBodies[0].rows].filter(r => !/\btot\b/.test(r.className) && !r.hasAttribute('data-tog') && r.cells.length === n && ![...r.cells].some(c => c.colSpan > 1));
   }
-  function passes(r, skip, cols) {
-    for (const k in CF) { if (k === skip) continue; const i = cols[k]; if (i == null) continue; const c = r.cells[i]; if (c && CF[k].indexOf(cellText(c)) < 0) return false; }
+  function passes(r, skip, cols, sets, cache) {
+    for (const k in CF) {
+      if (k === skip) continue;
+      const i = cols[k]; if (i == null) continue;
+      const c = r.cells[i]; if (!c) continue;
+      let v = cache.get(c); if (v === undefined) { v = cellText(c); cache.set(c, v); }
+      if (!sets[k].has(v)) return false;
+    }
     return true;
   }
   function closePop() { if (pop) { pop.remove(); pop = null; } }
+  let hadFilter = false;
   function apply() {
     obs.disconnect();
     try {
@@ -35,12 +42,13 @@
       const t = table(), hash = location.hash || '#home';
       if (!t || !ALLOW.test(hash)) return;
       const rk = hash.split('/').slice(0, 2).join('/');
-      if (rk !== routeKey) { routeKey = rk; CF = {}; }
+      if (rk !== routeKey) { routeKey = rk; CF = {}; hadFilter = false; }
       if (pending) { CF = pending; pending = null; }
       const ths = [...t.tHead.rows[0].cells], cols = {};
       ths.forEach((th, i) => { const k = keyOf(th); if (k && !(k in cols)) cols[k] = i; });
       ths.forEach(th => { th.querySelectorAll('.fl').forEach(x => x.remove()); });
       [...t.tHead.rows].filter(r => r.classList.contains('fltrow')).forEach(r => r.remove());
+      const thH = t.tHead.rows[0].offsetHeight;
       const fr = t.tHead.insertRow(-1); fr.className = 'fltrow';   // second header row: one "All v" box per column
       ths.forEach(th => {
         const k = keyOf(th), c = document.createElement('th');
@@ -55,20 +63,29 @@
         }
         fr.appendChild(c);
       });
-      t.style.setProperty('--hh', t.tHead.rows[0].offsetHeight + 'px');   // the filter row sticks right under the header row
-      const rows = dataRows(t); let shown = 0;
-      rows.forEach(r => { const ok = passes(r, null, cols); r.style.display = ok ? '' : 'none'; if (ok) shown++; const nx = r.nextElementSibling; if (nx && nx.classList.contains('subrow')) nx.style.display = ok ? '' : 'none'; });
-      if (Object.keys(CF).length) {
-        const p = document.createElement('p'); p.className = 'lead fcnt';
-        p.innerHTML = 'Filter active: showing ' + shown + ' of ' + rows.length + ' rows. <button class="linkbtn" id="cfClear">Clear all filters</button>';
-        t.closest('.tblw').insertAdjacentElement('afterend', p);
+      t.style.setProperty('--hh', thH + 'px');   // the filter row sticks right under the header row
+      const hasFilter = Object.keys(CF).length > 0;
+      if (hasFilter || hadFilter) {
+        const sets = {};
+        for (const k in CF) sets[k] = new Set(CF[k]);
+        const cache = new WeakMap();
+        const rows = dataRows(t); let shown = 0;
+        rows.forEach(r => { const ok = hasFilter ? passes(r, null, cols, sets, cache) : true; r.style.display = ok ? '' : 'none'; if (ok) shown++; const nx = r.nextElementSibling; if (nx && nx.classList.contains('subrow')) nx.style.display = ok ? '' : 'none'; });
+        if (hasFilter) {
+          const p = document.createElement('p'); p.className = 'lead fcnt';
+          p.innerHTML = 'Filter active: showing ' + shown + ' of ' + rows.length + ' rows. <button class="linkbtn" id="cfClear">Clear all filters</button>';
+          t.closest('.tblw').insertAdjacentElement('afterend', p);
+        }
       }
+      hadFilter = hasFilter;
     } finally { obs.observe(view, { childList: true }); }
   }
   function openFilter(k, anchor, t, cols) {
     closePop();
     const idx = cols[k], counts = {};
-    dataRows(t).filter(r => passes(r, k, cols)).forEach(r => { const v = cellText(r.cells[idx]); counts[v] = (counts[v] || 0) + 1; });
+    const sets = {}; for (const fk in CF) sets[fk] = new Set(CF[fk]);
+    const cache = new WeakMap();
+    dataRows(t).filter(r => passes(r, k, cols, sets, cache)).forEach(r => { const c = r.cells[idx]; let v = cache.get(c); if (v === undefined) { v = cellText(c); cache.set(c, v); } counts[v] = (counts[v] || 0) + 1; });
     const vals = Object.keys(counts).sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })));
     const sel = {}; (CF[k] || []).forEach(v => { sel[v] = true; });
     const el = document.createElement('div'); el.className = 'fpop';

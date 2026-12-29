@@ -221,6 +221,10 @@ CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
 CREATE INDEX IF NOT EXISTS ix_emp_section  ON employee(section);
 CREATE INDEX IF NOT EXISTS ix_audit_ts     ON audit_log(ts);
+CREATE INDEX IF NOT EXISTS ix_audit_obj    ON audit_log(object, id DESC);
+CREATE INDEX IF NOT EXISTS ix_cr_dec       ON change_request(decision, employee_id);
+CREATE INDEX IF NOT EXISTS ix_emp_active_role ON employee(active, role);
+CREATE INDEX IF NOT EXISTS ix_emp_email_lo ON employee(lower(email));
 `;
 
 const hasCol = (db, t, c) => db.prepare('PRAGMA table_info(' + t + ')').all().some(x => x.name === c);
@@ -309,6 +313,8 @@ function open() {
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA journal_mode = DELETE;'); // safer than WAL on network shares
   db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA temp_store = MEMORY;');
+  db.exec('PRAGMA cache_size = -16000;');
   db.exec(SCHEMA);
   // numbered migrations (see MIGRATIONS above)
   migrate(db);

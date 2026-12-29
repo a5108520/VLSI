@@ -34,11 +34,16 @@ async function api(p) {
 }
 
 // ---------- tooltip ----------
+let tipEl = null, tipTxt = '';
 document.addEventListener('mousemove', e => {
   const t = $('#tip'), el = e.target.closest && e.target.closest('[data-tip],[data-go]');
-  if (!el) { t.style.display = 'none'; return; }
-  const parts = (el.getAttribute('data-tip') || 'Click to open').split('|');
-  t.innerHTML = '<b>' + esc(parts[0]) + '</b>' + parts.slice(1).map(esc).join('<br>');
+  if (!el) { if (tipEl) { t.style.display = 'none'; tipEl = null; tipTxt = ''; } return; }
+  const raw = el.getAttribute('data-tip') || 'Click to open';
+  if (el !== tipEl || raw !== tipTxt) {
+    const parts = raw.split('|');
+    t.innerHTML = '<b>' + esc(parts[0]) + '</b>' + parts.slice(1).map(esc).join('<br>');
+    tipEl = el; tipTxt = raw;
+  }
   t.style.display = 'block';
   t.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px';
   t.style.top = (e.clientY + 14) + 'px';
@@ -337,31 +342,34 @@ const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i %
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
 S.homeDept = 'All';
 S.secExp = new Set();
-document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; route(); } });
-document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; route(); } });
+let homeCache = null;
+const homeCacheValid = () => homeCache && homeCache.year === S.year && homeCache.dept === (S.homeDept || 'All');
+const redrawHomeLocal = listScroll => {
+  if (!homeCacheValid()) return pageHome();
+  const st = [window.scrollX, window.scrollY, listScroll];
+  renderHome(homeCache.data);
+  const l2 = document.querySelector('.seclist'); if (l2 && st[2] != null) l2.scrollTop = st[2];
+  window.scrollTo(st[0], st[1]);
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; homeCache = null; route(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; redrawHomeLocal(); } });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp]');
   if (!b || e.target.closest('[data-go]')) return;
   const k = b.dataset.secexp, list = document.querySelector('.seclist');
-  const st = [window.scrollX, window.scrollY, list ? list.scrollTop : 0];
+  const lTop = list ? list.scrollTop : 0;
   if (S.secExp.has(k)) S.secExp.delete(k); else S.secExp.add(k);
-  Promise.resolve(pageHome()).then(() => {
-    const l2 = document.querySelector('.seclist'); if (l2) l2.scrollTop = st[2];
-    window.scrollTo(st[0], st[1]);
-  });
+  redrawHomeLocal(lTop);
 });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp-all]');
   if (!b) return;
   const list = document.querySelector('.seclist');
-  const st = [window.scrollX, window.scrollY, list ? list.scrollTop : 0];
+  const lTop = list ? list.scrollTop : 0;
   const keys = b.dataset.keys ? b.dataset.keys.split('|').filter(Boolean) : [...document.querySelectorAll('.sexprow[data-secexp]')].map(el => el.dataset.secexp);
   const allOpen = keys.length > 0 && keys.every(k => S.secExp.has(k));
   if (allOpen) keys.forEach(k => S.secExp.delete(k)); else keys.forEach(k => S.secExp.add(k));
-  Promise.resolve(pageHome()).then(() => {
-    const l2 = document.querySelector('.seclist'); if (l2) l2.scrollTop = st[2];
-    window.scrollTo(st[0], st[1]);
-  });
+  redrawHomeLocal(lTop);
 });
 
 function heroTrend(h) {
@@ -503,6 +511,10 @@ async function pageHome() {
     S.homeDept = 'All';
     h = await api('/api/home');
   }
+  homeCache = { year: S.year, dept: S.homeDept || 'All', data: h };
+  renderHome(h);
+}
+function renderHome(h) {
   const k = h.kpi, v = $('#view');
   const availDepts = h.availableDepartments || (h.departments || []).map(d => d.department);
   const fullOrg = h.scope ? h.scope.fullOrg : true;
@@ -663,7 +675,7 @@ document.addEventListener('click', e => {
     return;
   }
   const h = e.target.closest('[data-hsub]');
-  if (h) { e.stopPropagation(); S.homeSubs = !S.homeSubs; const sy = [window.scrollX, window.scrollY]; Promise.resolve(route()).then(() => window.scrollTo(sy[0], sy[1])); }
+  if (h) { e.stopPropagation(); S.homeSubs = !S.homeSubs; if ((location.hash || '#home') === '#home' && homeCacheValid()) redrawHomeLocal(); else { const sy = [window.scrollX, window.scrollY]; Promise.resolve(route()).then(() => window.scrollTo(sy[0], sy[1])); } }
 }, true);
 // ---- smooth expand / collapse: fade rows and columns out before the rebuild, in after it, and keep the scroll positions ----
 function sectionRows(tr) {
@@ -742,13 +754,25 @@ const apprCell = (a, t) => '<td><div class="prg"><div class="pb"><i style="width
 S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
 async function pageEngineers(mode, focus) {
   S.emode = mode;
-  const [d, sc] = await Promise.all([api('/api/heatmap'), api('/api/sections')]); const sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm), f = S.flt;
-  const cnt = {}; sc.sections.forEach(x => { cnt[x.section] = x; });
+  const d = await api('/api/heatmap'); const sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm), f = S.flt;
   const expAvg = list => { const v = list.map(e => e.exp).filter(x => x != null); return v.length ? '<span data-tip="Average experience (years)">' + (Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10) + '</span>' : '-'; };
-  const chips = sec => { const c = sec === '__all' ? sc.total : sec.startsWith('__d:') ? (sc.departments || []).find(z => z.department === sec.slice(4)) : cnt[sec]; return c ? '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + c.inReview + ' in review</span> <span class="chipn gr">' + c.draft + ' not submitted</span> <span class="chipn ' + (c.overdue ? 'rd' : 'gr') + '">' + c.overdue + ' overdue</span> <span class="chipn ' + (c.gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + c.gaps + ' gaps</span>' : ''; };
+  const chips = list => {
+    let inReview = 0, draft = 0, overdue = 0, gaps = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (e.status === 'SelfEvaluated' || e.status === 'Reviewed') inReview++;
+      else if (e.status === 'Draft') draft++;
+      if (e.overdue) overdue++;
+      if (e.gap) gaps++;
+    }
+    return '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + inReview + ' in review</span> <span class="chipn gr">' + draft + ' not submitted</span> <span class="chipn ' + (overdue ? 'rd' : 'gr') + '">' + overdue + ' overdue</span> <span class="chipn ' + (gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + gaps + ' gaps</span>';
+  };
   { const hit = d.sections.find(s => s.section === focus) || d.sections.find(s => s.department + '/' + s.name === focus) || d.sections.find(s => s.name === focus); if (focus && hit) S.exp.add(hit.section); }
-  const total = d.sections.reduce((n, s) => n + s.engineers.length, 0);
+  const allEngineers = d.sections.flatMap(s => s.engineers);
+  const total = allEngineers.length;
+  let goalMemo = new Map();
   const engGoalStats = e => {
+    const hit = goalMemo.get(e); if (hit) return hit;
     const src = e.status === 'Approved' ? 'final' : (S.showProg && e.provisional ? e.provisional.stage : null);
     const lvs = src === 'final' ? (e.levels || {}) : src ? (e.provisional.levels || {}) : {};
     const goals = e.goals || {};
@@ -763,7 +787,9 @@ async function pageEngineers(mode, focus) {
         else met++;
       }
     });
-    return { src, withGoal, compared, below, met, above };
+    const out = { src, withGoal, compared, below, met, above };
+    goalMemo.set(e, out);
+    return out;
   };
   const goalSummaryTd = e => {
     const gs = engGoalStats(e);
@@ -848,25 +874,26 @@ async function pageEngineers(mode, focus) {
   const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
   const draw = () => {
+    goalMemo = new Map();
     const flat = S.emode === 'flat';
     let body = '', shown = 0;
-    let lastDept = null; const deptAvg = dn => { const x = (sc.departments || []).find(z => z.department === dn); return x ? ' &middot; avg ' + fmt(x.avg) + ' / ' + x.target + ' &middot; ' + x.overdue + ' overdue &middot; ' + x.gaps + ' gaps' : ''; };
+    let lastDept = null;
     if (flat) {
-      let list = d.sections.flatMap(s => s.engineers).filter(pass);
+      let list = allEngineers.filter(pass);
       const k = S.esort.k || 'avg', dir = S.esort.k ? S.esort.dir : 1;
       list = list.slice().sort(sorter(k, dir)); shown = list.length;
       body = list.map(e => engRow(e, false)).join('');
     } else {
       d.sections.forEach(s => {
-        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l"><b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(ds.flatMap(x => x.engineers)) + '</td><td class="l chipcell">' + chips('__d:' + s.department) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(ds.flatMap(x => x.engineers)) + avgCells(dx) + '<td></td><td></td></tr>'; }
+        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dengs = ds.flatMap(x => x.engineers); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l"><b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(dengs) + '</td><td class="l chipcell">' + chips(dengs) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(dengs) + avgCells(dx) + '<td></td><td></td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
-        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.section) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
+        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.engineers) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
       });
     }
     const dp = d.department;
     engExportCtx = { d, pass, engGoalStats, sk, sm };
-    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(d.sections.flatMap(s => s.engineers)) + '</td><td class="l chipcell">' + chips('__all') + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(d.sections.flatMap(s => s.engineers)) + avgCells(dp) + '<td></td><td></td></tr>';
+    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(allEngineers) + '</td><td class="l chipcell">' + chips(allEngineers) + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(allEngineers) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup></span> Provisional Self / Reviewer (dashed, not yet approved)</span></div>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. Hover any skill cell for its level definition and personal goal comparison. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
@@ -1209,8 +1236,8 @@ async function loadMeta() {
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + 'Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
-$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); loadMeta().then(route); });
-$('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });
+$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); homeCache = null; loadMeta().then(route); });
+$('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; homeCache = null; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });
 window.addEventListener('hashchange', route);
 function showLogin(msg) {
   $('#login').hidden = false; $('#view').innerHTML = ''; $('#banner').hidden = true;
@@ -1239,7 +1266,10 @@ document.addEventListener('DOMContentLoaded', boot);
   window.fetch = function (input, init) {   // own writes (and opening a form, which marks it opened) must not look like someone else's change
     const p = origFetch.apply(null, arguments);
     const u = typeof input === 'string' ? input : (input && input.href) || String(input), m = (init && init.method) || 'GET';
-    if (!/\/api\/version/.test(u) && (m !== 'GET' || /\/api\/form\//.test(u))) p.then(() => setTimeout(rebase, 300), () => {});
+    if (!/\/api\/version/.test(u) && (m !== 'GET' || /\/api\/form\//.test(u))) p.then(r => {
+      if (m !== 'GET' && r && r.ok) { homeCache = null; window.dispatchEvent(new Event('sd:mutated')); }
+      setTimeout(rebase, 300);
+    }, () => {});
     return p;
   };
   const editing = () => { const e = document.activeElement; return !!document.querySelector('.fpop') || !!(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && e.closest && e.closest('#view')); };
@@ -1260,6 +1290,7 @@ document.addEventListener('DOMContentLoaded', boot);
       const v = (await r.json()).v;
       if (last === null) { last = v; return; }
       if (v === last) return;
+      homeCache = null;
       window.dispatchEvent(new Event('sd:changed'));
       if (!SAFE.test(location.hash)) { last = v; showToast(); return; }
       if (editing()) return;                       // try again at the next poll
