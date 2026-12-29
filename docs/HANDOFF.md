@@ -1,4 +1,4 @@
-# Handoff (last updated 2026-12-28, release 2026.12.30)
+# Handoff (last updated 2026-12-29, release 2026.12.35)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
