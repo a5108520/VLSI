@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 import yaml
+from fastapi.testclient import TestClient
 
+from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_shells import write_shells
@@ -22,7 +24,7 @@ def test_new_spec_takes_ports_and_refuses_an_existing_one(soc, tmp_path):  # noq
     top = next(i for i in m.instances if i.path == m.project.top)
     ports = {e.name for e in m.endpoints if e.instance_id == top.id and str(getattr(e.kind, "value", e.kind)).lower() == "port"}
     assert {p["name"] for p in data["ports"]} == ports
-    assert "### Operation" in (folder / "sections" / "blocks.md").read_text(encoding="utf-8")
+    assert "### State machine" in (folder / "sections" / "design.md").read_text(encoding="utf-8")
     with pytest.raises(SpecError):
         new_spec(m, tmp_path, "top")
 
@@ -30,11 +32,11 @@ def test_new_spec_takes_ports_and_refuses_an_existing_one(soc, tmp_path):  # noq
 def test_export_shows_written_text_and_never_overwrites(soc, tmp_path):  # noqa: F811
     _root, _proj, m, _g = soc
     folder = new_spec(m, tmp_path, "top")
-    (folder / "sections" / "function.md").write_text("# Functional description\n\nRound-robin <arbiter>.\n",
+    (folder / "sections" / "design.md").write_text("# Design description\n\nRound-robin <arbiter>.\n",
                                                      encoding="utf-8")
     out = export_spec(m, tmp_path, "top")
     h = out.read_text(encoding="utf-8")
-    assert out.parent.name == "spec" and "Round-robin &lt;arbiter&gt;." in h and 'id="sec-operation"' in h
+    assert out.parent.name == "spec" and "Round-robin &lt;arbiter&gt;." in h and 'id="sec-design"' in h
     assert "<!--" not in h.split("<body>", 1)[1]
     with pytest.raises(SpecError):
         export_spec(m, tmp_path, "top", out)
@@ -52,7 +54,7 @@ def test_check_and_refresh_keep_descriptions_and_delete_nothing(soc, tmp_path): 
     problems = check_spec(m, tmp_path, "top")
     assert any(f"port {first['name']}: width: 99" in p for p in problems)
     assert "port gone: in the spec, not in the RTL" in problems and not any("later" in p for p in problems)
-    assert any(p.startswith("section blocks:") for p in problems)
+    assert any(p.startswith("section design:") for p in problems)
     refresh_spec(m, tmp_path, "top")
     ports = {p["name"]: p for p in yaml.safe_load(f.read_text(encoding="utf-8"))["ports"]}
     assert ports[first["name"]]["description"] == "mine" and ports[first["name"]]["width"] != "99"
@@ -124,3 +126,32 @@ def test_dossier_mode_adds_the_design_chapters(soc, tmp_path):  # noqa: F811
     h = export_spec(m, tmp_path, "top", tmp_path / "d.html", dossier={"filelist": "a.sv"}).read_text(encoding="utf-8")
     assert all(f'id="sec-{x}"' in h for x in ("stats", "chk", "chg", "hier", "fl")) and "a.sv" in h
     assert 'id="sec-hier"' not in export_spec(m, tmp_path, "top", tmp_path / "s.html").read_text(encoding="utf-8")
+
+
+def test_figures_are_drawn_and_old_sections_are_still_shown(soc, tmp_path):  # noqa: F811
+    _root, _proj, m, _g = soc
+    folder = new_spec(m, tmp_path, "top") / "sections"
+    (folder / "design.md").write_text("```fsm\nIDLE -> RUN : go\nRUN -> IDLE\n```\n\n```timing\nclk : clock 3\n"
+                                      "d : x A .\n```\n\n```fsm\nbroken line\n```\n", encoding="utf-8")
+    (folder / "operation.md").write_text("# Operation\n\nKept from the former section.\n", encoding="utf-8")
+    h = export_spec(m, tmp_path, "top").read_text(encoding="utf-8")
+    assert 'aria-label="state machine"' in h and 'aria-label="timing diagram"' in h
+    assert "fsm figure not drawn" in h and "broken line" in h and "Kept from the former section." in h
+
+
+def test_editor_edits_adds_and_removes_sections_without_a_design(tmp_path):
+    f = new_spec(None, tmp_path, "dma", blocks_planned=["regs"])
+    c = TestClient(create_app(tmp_path, "dma"))
+    assert c.post("/api/section/add", json={"id": "security", "title": "Security"}).status_code == 200
+    one = c.get("/api/file?id=security").json()
+    body = {"id": "security", "text": "Locked registers.\n", "version": one["version"]}
+    assert c.post("/api/file", json=body).status_code == 200
+    assert c.post("/api/file", json=body).status_code == 422                      # stale
+    assert "Locked registers." in c.get("/preview").text
+    assert c.post("/api/section/remove", json={"id": "security"}).status_code == 200
+    assert "Locked registers." not in c.get("/preview").text
+    assert (f / "sections" / "security.md").is_file()
+    yml = c.get("/api/file?id=spec.yaml").json()
+    assert c.post("/api/file", json={"id": "spec.yaml", "text": "a: [", "version": yml["version"]}).status_code == 422
+    assert c.get("/api/file?id=../x").status_code == 422
+    assert c.get("/", headers={"host": "evil.example"}).status_code == 400

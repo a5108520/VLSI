@@ -23,15 +23,14 @@ levels:
     - {id: diagram,   type: generated, source: schematic, title: Architecture}
     - {id: ifs,       type: generated, source: interfaces, title: Interfaces and I/O}
     - {id: params,    type: generated, source: parameters, title: Parameters}
-    - {id: function,  type: text,      title: Functional description, required: true, guide: "Each function: inputs, processing, outputs, corner cases."}
-    - {id: operation, type: text,      title: Operation, required: true, guide: "Modes, reset and initialization, programming sequence, normal flow, stop and abort. Add timing diagrams."}
+    - id: design
+      type: text
+      title: Design description
+      required: true
+      guide: "Functions, modes, reset and programming sequence, normal and error flow. Figures: ```fsm (FROM -> TO : condition) and ```timing (name : clock 6, or name : 0 1 1 . x)."
+      per_block: [Behaviour, State machine, Timing, Corner cases and errors]
     - {id: registers, type: table,     title: Registers, columns: [Offset, Name, Bits, Access, Reset, Description]}
     - {id: errors,    type: table,     title: Interrupts and errors, columns: [Source, Condition, Hardware action, Software recovery]}
-    - id: blocks
-      type: text
-      title: Detailed design
-      required: true
-      per_block: [Function, Operation, State machine (states and transitions), Datapath and buffers, Control and handshake, Timing and latency, Corner cases and errors]
     - {id: perf,      type: text,      title: Performance and timing, guide: "Throughput, latency, clock target, critical paths, clock domain crossings."}
     - {id: powerdft,  type: text,      title: Low power and DFT, guide: "Clock gating, power domains, scan and test considerations."}
     - {id: verif,     type: table,     title: Verification points, columns: [ID, Feature ID, Scenario, Expected result]}
@@ -62,6 +61,57 @@ def load_template(root: Path, level: str = "ip") -> tuple[int, list[dict[str, An
             raise SpecError(f"{path}: section '{sid}': type must be one of {', '.join(TYPES)}")
         seen.add(sid)
     return int(data.get("version", 1)), sections
+
+
+def spec_sections(root: Path, data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sections of one spec: its own list in spec.yaml when the designer changed it, else the template's."""
+    own = data.get("sections")
+    if not own:
+        return load_template(root)[1]
+    seen: set[str] = set()
+    for s in own:
+        sid = str(s.get("id", "")) if isinstance(s, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or sid in seen or s.get("type") not in TYPES:
+            raise SpecError(f"spec.yaml: a section needs a unique id and a type ({', '.join(TYPES)}): {s}")
+        seen.add(sid)
+    return own
+
+
+def sections_of(root: Path, ip: str) -> list[dict[str, Any]]:
+    return spec_sections(root, _load(root, ip)[1])
+
+
+def _write_sections(folder: Path, sections: list[dict[str, Any]]) -> None:
+    """Replace only the ``sections:`` list of spec.yaml, so the rest of the file (and its comments) stays as written."""
+    path = folder / "spec.yaml"
+    text = path.read_text(encoding="utf-8-sig").rstrip("\n") + "\n"
+    text = re.sub(r"(?m)^sections:.*\n(?:[ \t-].*\n)*", "", text)
+    path.write_text(text + yaml.safe_dump({"sections": sections}, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def add_section(root: Path, ip: str, sid: str, title: str = "") -> None:
+    """Add a section to one spec. A removed template section comes back as it was; its text file was kept."""
+    folder, data = _load(root, ip)
+    sections = list(spec_sections(root, data))
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or any(s["id"] == sid for s in sections):
+        raise SpecError(f"section '{sid}': the id is not valid or already used")
+    known = next((s for s in load_template(root)[1] if s["id"] == sid), None)
+    sections.append(known or {"id": sid, "type": "text", "title": title or sid})
+    _write_sections(folder, sections)
+    file = folder / "sections" / f"{sid}.md"
+    if not file.exists() and sections[-1]["type"] != "generated":
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(f"# {sections[-1].get('title') or sid}\n\n", encoding="utf-8")
+
+
+def remove_section(root: Path, ip: str, sid: str) -> None:
+    """Take a section out of one spec. Its text file is never deleted."""
+    folder, data = _load(root, ip)
+    sections = list(spec_sections(root, data))
+    left = [s for s in sections if s["id"] != sid]
+    if len(left) == len(sections) or not left:
+        raise SpecError(f"cannot remove section '{sid}'")
+    _write_sections(folder, left)
 
 
 def _value(x: Any) -> str:
@@ -166,7 +216,7 @@ def check_spec(model: DesignModel | None, root: Path, ip: str) -> list[str]:
     else:
         out = [f"{kind} {name}: {msg}" for kind, name, msg, _f in _compare(model, data)]
     out += [f"block {b['name']}: needs review" for b in data.get("blocks") or [] if b.get("review") == "needs_review"]
-    for s in load_template(root)[1]:
+    for s in spec_sections(root, data):
         if not s.get("required") or s["type"] == "generated":
             continue
         path = folder / "sections" / f"{s['id']}.md"

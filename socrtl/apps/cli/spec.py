@@ -53,6 +53,26 @@ def shells(
     typer.echo(f"wrote {out}: review, then add the files to your project")
 
 
+@spec_app.command("edit")
+def edit(
+    ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],
+    project: ProjOpt = None,
+    port: Annotated[int, typer.Option("--port", help="Local port of the editor.")] = 8765,
+) -> None:
+    """Edit spec/<IP>/ in the browser with a live preview. No compiled design is needed; only this computer can connect.
+    Stop it by closing the command (kill the process)."""
+    import uvicorn
+
+    from socrtl.apps.api.spec_editor import create_app
+
+    try:
+        app = create_app(Path(project).resolve().parent if project else Path.cwd(), ip)
+    except SpecError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"spec editor: http://127.0.0.1:{port}/")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
 @spec_app.command("export")
 def export(
     ip: Annotated[str, typer.Argument(help="Name of the spec folder: spec/<IP>/.")],

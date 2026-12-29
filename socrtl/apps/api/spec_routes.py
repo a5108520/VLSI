@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from socrtl.services.spec_draft import is_draft
 from socrtl.services.spec_export import export_spec
-from socrtl.services.spec_service import SpecError, check_spec, load_template, new_spec, refresh_spec
+from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec, sections_of
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
 SpecName = re.compile(NAME)
@@ -62,7 +62,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
     def section_path(root: Path, ip: str, sid: str) -> Path:
         if not (root / "spec" / ip / "spec.yaml").is_file():
             raise SpecError(f"no spec '{ip}'")
-        if sid not in {s["id"] for s in load_template(root)[1]}:
+        if sid not in {s["id"] for s in sections_of(root, ip)}:
             raise SpecError(f"no section '{sid}' in the template")
         return root / "spec" / ip / "sections" / f"{sid}.md"
 
@@ -71,7 +71,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
         """The sections of the template with the text and version of each file of spec/<ip>/."""
         def read(_m: Any, root: Path) -> dict[str, Any]:
             out = []
-            for s in load_template(root)[1]:
+            for s in sections_of(root, SpecIn(ip=ip).ip):
                 text, version = _read(section_path(root, SpecIn(ip=ip).ip, s["id"]))
                 out.append({"id": s["id"], "title": s.get("title") or s["id"], "type": s["type"], "text": text,
                             "version": version})

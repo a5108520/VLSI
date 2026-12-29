@@ -15,7 +15,8 @@ from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
-from socrtl.services.spec_service import SpecError, load_template
+from socrtl.services.spec_figures import KINDS, figure
+from socrtl.services.spec_service import SpecError, spec_sections
 
 
 def _inline(text: str) -> str:
@@ -30,6 +31,7 @@ def markdown(text: str) -> str:
     block: list[str] = []
     kind = ""
     code: list[str] | None = None
+    lang = ""
 
     def flush() -> None:
         nonlocal kind
@@ -51,8 +53,10 @@ def markdown(text: str) -> str:
             if code is None:
                 flush()
                 code = []
+                lang = line.strip()[3:].strip().lower()
             else:
-                out.append(f'<pre class="code">{D._esc(chr(10).join(code))}</pre>')
+                source = chr(10).join(code)
+                out.append(figure(lang, source) if lang in KINDS else f'<pre class="code">{D._esc(source)}</pre>')
                 code = None
             continue
         if code is not None:
@@ -182,7 +186,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
-    _version, sections = load_template(root)
+    sections = spec_sections(root, data)
     scope = None if model is None else data.get("instance") or model.project.top
     charts = hierarchy = ""
     if dossier is not None:
@@ -192,7 +196,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         charts = ('<div id="sec-stats"><h3>Design statistics</h3>'
                   + D._dash(model, D._scope_instances(model, scope), D._root(model, scope), found, dossier.get("review")) + "</div>")
         hierarchy = '<div id="sec-hier"><h3>Hierarchy</h3>' + D._hier_v2(model, scope) + "</div>"
-    detailed = any(s["id"] == "blocks" for s in sections)
+    detailed = any(s["id"] in ("design", "blocks") for s in sections)
     body = []
     for no, s in enumerate(sections, 1):
         sid = s["id"]
@@ -202,7 +206,24 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             text = markdown(re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig")))   # the title is the section's
         if s["type"] == "generated":
             html = _generated(str(s.get("source", "")), model, data, schematic, detailed) + text
-        elif sid == "blocks" and model is not None:   # per module: written text with its diagrams
+        elif sid == "design":   # block-level text (and that of the former sections), then each module
+            old = [folder / "sections" / f"{x}.md" for x in ("function", "operation", "blocks") if x not in {s["id"] for s in sections}]
+            former = ""
+            for path in (p for p in old if p.stem != "blocks"):
+                if path.is_file():
+                    former += markdown(re.sub(r"\A\s*# .*\n", "", path.read_text(encoding="utf-8-sig")))
+            notes = {}
+            for path in [*(p for p in old if p.stem == "blocks"), written]:
+                for name, part in _block_notes(path).items():
+                    notes[name] = notes.get(name, "") + part
+            if model is None:   # a draft: the written file as it is, with its block headings
+                for path in [*(p for p in old if p.stem == "blocks"), written]:
+                    if path.is_file():
+                        former += markdown(re.sub(r"\A\s*# .*\n", "", path.read_text(encoding="utf-8-sig")))
+                notes, text = {}, ""
+            general = notes.pop("", "")
+            html = former + general + (module_details(model, scope, notes) if model is not None else "")
+        elif sid == "blocks" and model is not None:   # a project template that keeps its own detailed design
             html = module_details(model, scope, _block_notes(written))
         else:
             html = text
@@ -225,6 +246,8 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         for letter, (sid, title, html) in zip("ABC", extra):
             body.append(_chapter(sid, letter, f"Appendix: {title}", html))
     used = {s["id"] for s in sections}
+    if "design" in used:
+        used |= {"function", "operation", "blocks"}
     unused = sorted(p.name for p in (folder / "sections").glob("*.md") if p.stem not in used)
     note = f'<div class="note warn">Not in the template, so not shown: {D._esc(", ".join(unused))}</div>' if unused else ""
     title = f"{ip} · implementation specification"
