@@ -54,7 +54,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
 | `SKILL_NOW` *(test)* | current time | Override current ISO date to test overdue / due-soon logic. |
-| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, automatically uses an isolated copy in **`<DATA_DIR>/test_sandbox/skill.db`** (real `skill.db`, snapshots, and dry-run mails are **never modified**; controlled by `TEST_FRESH_COPY` / `SKILL_TEST_FRESH=1` to re-clone on each start), lets Admin self-assign as Reviewer/Approver (with full self-testing bell/E-mail/Teams notifications even when `reviewer === approver` without `DeptHead`), and **restricts outgoing E-mail and Teams notifications strictly to `SKILL_ADMIN_EMAILS`** (fail-closed if empty). Shows an amber **TEST MODE · SANDBOX** badge next to the title. *(Admin can edit/submit/confirm/approve all workflow stages in all modes.)* **Set `TEST_MODE = 0` for production.** |
+| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, automatically uses an isolated copy in **`<DATA_DIR>/test_sandbox/skill.db`** (real `skill.db`, snapshots, and dry-run mails are **never modified**; controlled by `TEST_FRESH_COPY` / `SKILL_TEST_FRESH=1` to re-clone on each start), and enables **zero-setup testing**: no Reviewer/Approver reassignment needed — all workflow/CR bell `To do` items and outgoing E-mail/Teams notifications are **automatically redirected strictly to `SKILL_ADMIN_EMAILS`** (separate baseline avoids startup floods; fail-closed if empty; other users receive nothing). Shows an amber **TEST MODE · SANDBOX** badge next to the title. *(Admin can edit/submit/confirm/approve all workflow stages in all modes.)* **Set `TEST_MODE = 0` for production.** |
 | `SKILL_TEST_FRESH` (`TEST_FRESH_COPY` *(csh)*) | `1` | When `SKILL_TEST_MODE=1`, `1` clones a fresh `test_sandbox/skill.db` from real `skill.db` on each start (`VACUUM INTO`, read-only on source); `0` reuses the existing sandbox DB. |
 | `SKILL_TEST_TICK` *(test)* | — | Forces `/api/version` to report a change on every call. |
 | `SKILL_TEAMS_ALLOW_EXAMPLE` *(test)* | — | `1` allows `@example.com` recipients to receive Teams cards. |
@@ -381,7 +381,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (865 assertions)** — `migrate 17`, `guest 43`, `workflow 202`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (875 assertions)** — `migrate 17`, `guest 43`, `workflow 202`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 42`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

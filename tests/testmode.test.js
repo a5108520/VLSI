@@ -167,5 +167,83 @@ const ADM = 'admin.1@example.com', ENG = 'eng.a01@example.com';
       { cr2, todo: n3.todo.map(i => i.key + ':' + i.title) });
   }
 
+  // 9. Zero-setup testing: NO role/assignment change needed — bell, mail, and Teams auto-redirect to SKILL_ADMIN_EMAILS
+  const E3 = drafts[2] ? drafts[2].code : null;
+  check('third Draft engineer exists for zero-setup test', !!E3, drafts.length);
+  if (E3) {
+    const drainT = async () => {
+      const out = [];
+      for (let i = 0; i < 40; i++) {
+        const tr = await fetch(base + '/api/teams/next', { headers: { Authorization: 'Bearer test-token-123' } });
+        if (tr.status !== 200) break;
+        const to = tr.headers.get('x-teams-to'), tid = Number(tr.headers.get('x-teams-id')), tx = await tr.text();
+        out.push({ to, tx });
+        await fetch(base + '/api/teams/result', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token-123' }, body: JSON.stringify({ results: [{ id: tid, ok: true }] }) });
+      }
+      return out;
+    };
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    await drainT(); // clear any prior cards
+
+    let f3 = (await call('GET', '/api/form/' + E3, ADM)).j;
+    await call('POST', '/api/form/' + E3 + '/submit', ADM, { levels: mkPayload(f3, 3, 'goal') });
+    let nb = (await call('GET', '/api/notifications', ADM)).j;
+    check('zero-setup bell shows Confirm personal goals without reassigning reviewer',
+      nb.todo.some(i => i.title === 'Confirm personal goals' && i.href === '#form/' + E3),
+      nb.todo.map(i => i.title + ' ' + i.href));
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    let tc = await drainT();
+    check('zero-setup Teams redirects Goal confirmation card to Admin with redirect note',
+      tc.some(c => c.to === ADM && /Goal confirmation needed:/.test(c.tx) && /Test mode redirect/.test(c.tx)) && tc.every(c => ALLOW.includes(c.to)),
+      tc.map(c => c.to + ':' + c.tx.slice(0, 120)));
+
+    await call('POST', '/api/form/' + E3 + '/confirm-goals', ADM, { comment: 'zero setup ok' });
+    f3 = (await call('GET', '/api/form/' + E3, ADM)).j;
+    await call('POST', '/api/form/' + E3 + '/submit', ADM, { levels: mkPayload(f3, 3, 'self') });
+    nb = (await call('GET', '/api/notifications', ADM)).j;
+    check('zero-setup bell shows Review request without reassigning reviewer',
+      nb.todo.some(i => i.title === 'Review request' && i.href === '#form/' + E3),
+      nb.todo.map(i => i.title + ' ' + i.href));
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    tc = await drainT();
+    check('zero-setup Teams redirects Review needed card to Admin',
+      tc.some(c => c.to === ADM && /Review needed:/.test(c.tx) && /Test mode redirect/.test(c.tx)) && tc.every(c => ALLOW.includes(c.to)),
+      tc.map(c => c.to));
+
+    f3 = (await call('GET', '/api/form/' + E3, ADM)).j;
+    await call('POST', '/api/form/' + E3 + '/submit', ADM, { levels: mkPayload(f3, 4, 'review') });
+    nb = (await call('GET', '/api/notifications', ADM)).j;
+    check('zero-setup bell shows Final approval needed without reassigning approver',
+      nb.todo.some(i => i.title === 'Final approval needed' && i.href === '#form/' + E3),
+      nb.todo.map(i => i.title + ' ' + i.href));
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    tc = await drainT();
+    check('zero-setup Teams redirects Approval needed card to Admin',
+      tc.some(c => c.to === ADM && /Approval needed:/.test(c.tx) && /Test mode redirect/.test(c.tx)) && tc.every(c => ALLOW.includes(c.to)),
+      tc.map(c => c.to));
+
+    f3 = (await call('GET', '/api/form/' + E3, ADM)).j;
+    await call('POST', '/api/form/' + E3 + '/approve', ADM, { levels: mkPayload(f3, 4, 'final') });
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    tc = await drainT();
+    check('zero-setup Teams redirects Approved card to Admin',
+      tc.some(c => c.to === ADM && /skill levels were approved/.test(c.tx) && /Test mode redirect/.test(c.tx)) && tc.every(c => ALLOW.includes(c.to)),
+      tc.map(c => c.to));
+
+    const ci3 = (await call('GET', '/api/cell-info?code=' + E3 + '&field=' + encodeURIComponent('ld_plan:SYN'), ADM)).j;
+    const otherApr = ci3.approvers.find(p => p.email !== ADM);
+    const cr3 = await call('POST', '/api/change-requests', ADM, { code: E3, field: 'ld_plan:SYN', newValue: 'zero setup cr', reason: 'ZERO_SECRET_REASON', approverId: otherApr ? otherApr.id : undefined });
+    nb = (await call('GET', '/api/notifications', ADM)).j;
+    check('zero-setup bell shows CR Approval request even when assigned to another approver',
+      cr3.s === 200 && nb.todo.some(i => i.title === 'Approval request' && i.key === 'cr:' + cr3.j.id),
+      nb.todo.map(i => i.key + ':' + i.title));
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    tc = await drainT();
+    const crCard = tc.find(c => c.to === ADM && /Change request waiting for your approval/.test(c.tx));
+    check('zero-setup Teams redirects CR waiting card to Admin without sensitive fields',
+      !!crCard && /Test mode redirect/.test(crCard.tx) && !/->|final_level|Reason|ZERO_SECRET_REASON/.test(crCard.tx),
+      crCard && crCard.tx);
+  }
+
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

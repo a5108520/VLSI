@@ -32,7 +32,7 @@ setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 ## When TEST_MODE = 1, the dashboard uses an isolated copy in $DATA_DIR/test_sandbox/skill.db
 ## so test edits NEVER modify the real $DATA_DIR/skill.db (snapshots & dry-run mails stay in test_sandbox/ too).
 ## TEST_FRESH_COPY = 1 clones a fresh copy from real skill.db on every start; 0 keeps your previous sandbox state.
-## Outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only when TEST_MODE = 1.
+## Outgoing E-mail and Teams notifications (and bell To-do items) are automatically redirected to SKILL_ADMIN_EMAILS only (no reassignment needed).
 ## (Admin can edit/submit/confirm/approve all workflow stages in all modes.)
 ## Set TEST_MODE = 0 before production use.
 set TEST_MODE = 1
@@ -92,7 +92,7 @@ setenv SKILL_BASE_URL "http://${FQDN}:${PORT}"
 
 echo "Starting Skill Dashboard on $FQDN (data: $DATA_DIR) ..."
 if ("$TEST_MODE" == "1") then
-  echo "  TEST MODE: isolated sandbox ($DATA_DIR/test_sandbox/skill.db) - real data is NOT modified; notifications go to SKILL_ADMIN_EMAILS only."
+  echo "  TEST MODE: isolated sandbox ($DATA_DIR/test_sandbox/skill.db) - real data is NOT modified; all notifications redirect to SKILL_ADMIN_EMAILS only."
 endif
 echo ""
 echo "  Open this link in your browser:   http://${FQDN}:${PORT}/"

@@ -12,13 +12,13 @@ function create(db, { HttpError }) {
   const one = (s, ...p) => prep(s).get(...p);
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && hasRole(me, 'Admin');
-  const isReviewer = (me, e) => me.id === e.reviewer_id && (me.id !== e.id || isTestAdmin(me));
-  const isApprover = (me, e) => (me.id !== e.id || isTestAdmin(me)) && (
+  const isReviewer = (me, e) => isTestAdmin(me) || (me.id === e.reviewer_id && me.id !== e.id);
+  const isApprover = (me, e) => isTestAdmin(me) || (me.id !== e.id && (
     e.reviewer_id === e.approver_id
-      ? ((hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department)) || (isTestAdmin(me) && me.id === e.approver_id))
+      ? hasRole(me, 'DeptHead') && (me.department == null || e.department == null || me.department === e.department)
       : me.id === e.approver_id
-  );
-  const isWatcher = (me, e) => (isApprover(me, e) || (me.id !== e.id && me.id === e.backup_approver_id)) && me.id !== e.reviewer_id;
+  ));
+  const isWatcher = (me, e) => !isTestAdmin(me) && (isApprover(me, e) || (me.id !== e.id && me.id === e.backup_approver_id)) && me.id !== e.reviewer_id;
   const DUE = { Goal: 'goal_due', GoalReview: 'goal_due', Draft: 'self_due', SelfEvaluated: 'review_due', Reviewed: 'final_due' };
   const WHAT = { Goal: 'personal goals', GoalReview: 'personal goal confirmations', Draft: 'self-evaluations', SelfEvaluated: 'reviews', Reviewed: 'final approvals' };
   const ownerOf = (status, e) => (status === 'Draft' || status === 'Goal' ? e.id : status === 'SelfEvaluated' || status === 'GoalReview' ? e.reviewer_id : e.approver_id);
@@ -127,7 +127,7 @@ function create(db, { HttpError }) {
     for (const c of rows) {
       const emp = { id: c.employee_id, department: c.department, reviewer_id: c.reviewer_id, approver_id: c.approver_id };
       const what = c.ename + ' ' + label(c.field, subLabels) + ' ' + c.old_value + ' -> ' + c.new_value;
-      if (c.decision === 'Pending' && (c.requester_id !== me.id || isTestAdmin(me)) && (isApprover(me, emp) || (isTestAdmin(me) && c.chosen_approver_id === me.id)) && (c.chosen_approver_id == null || c.chosen_approver_id === me.id)) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
+      if (c.decision === 'Pending' && (isTestAdmin(me) || (c.requester_id !== me.id && isApprover(me, emp) && (c.chosen_approver_id == null || c.chosen_approver_id === me.id)))) todo.push({ key: 'cr:' + c.id, kind: 'approve', title: 'Approval request', text: what + ' (edit request). Reason: ' + clip(c.reason), ts: c.created_at, href: '#requests' });
       if (c.requester_id === me.id) {
         const d = c.decision;
         sent.push({ key: 'crs:' + c.id + ':' + d, kind: 'request', status: d, title: { Pending: 'Request pending', Approved: 'Request approved', Rejected: 'Request rejected', Cancelled: 'Request cancelled' }[d] || d,

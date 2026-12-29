@@ -61,19 +61,40 @@ function create(db, { build, events }) {
   function scan() {
     if (mode() !== 'agent') return { mode: 'off', queued: 0 };
     lastScan = Date.now();
+    const tm = testMode();
     const t = now(), day = ymd(t), at = String(process.env.SKILL_TEAMS_DIGEST_AT || '08:30').split(':');
     const digestOn = t.getDay() >= 1 && t.getDay() <= 5 && t.getHours() * 60 + t.getMinutes() >= Number(at[0]) * 60 + Number(at[1] || 0);
-    const base = state('teams_baseline') == null;   // the first scan marks old events as skipped: nobody gets a flood
+    const baseKey = tm ? 'teams_baseline_test' : 'teams_baseline';
+    const base = state(baseKey) == null;   // the first scan marks old events as skipped: nobody gets a flood
     const active = all('SELECT * FROM employee WHERE active=1 ORDER BY id');
     const empByEmail = new Map(active.map(p => [String(p.email || '').trim().toLowerCase(), p]));
     let n = 0;
     if (typeof events === 'function') {
-      for (const ev of events()) {
-        const ec = eventCard(ev);
-        for (const to of new Set((ev.to || []).filter(Boolean).map(x => String(x).trim().toLowerCase()))) {
-          const p = empByEmail.get(to);
-          if (!p || !reachable(p)) continue;
-          n += queue('ev:' + ev.key, p, ec.title, ec.card, base ? 'skipped' : 'queued');
+      if (tm) {
+        const admins = [...testAllow()];
+        if (admins.length) {
+          for (const ev of events()) {
+            const orig = [...new Set((ev.to || []).filter(Boolean).map(x => String(x).trim().toLowerCase()))];
+            if (!orig.length) continue;
+            const title = String(ev.subject || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+            for (const adm of admins) {
+              const p = empByEmail.get(adm);
+              if (!p || !reachable(p)) continue;
+              const redirected = !orig.includes(adm);
+              const lines = [ev.summary || 'Details are in the dashboard.'];
+              if (redirected) lines.push('Test mode redirect (originally for: ' + orig.join(', ') + ')');
+              n += queue('ev:' + ev.key, p, title, card(title, lines, ev.href || ''), base ? 'skipped' : 'queued');
+            }
+          }
+        }
+      } else {
+        for (const ev of events()) {
+          const ec = eventCard(ev);
+          for (const to of new Set((ev.to || []).filter(Boolean).map(x => String(x).trim().toLowerCase()))) {
+            const p = empByEmail.get(to);
+            if (!p || !reachable(p)) continue;
+            n += queue('ev:' + ev.key, p, ec.title, ec.card, base ? 'skipped' : 'queued');
+          }
         }
       }
     }
@@ -84,7 +105,7 @@ function create(db, { build, events }) {
         if (b.todo.length) n += queue('digest:' + day, p, 'Daily digest (' + b.todo.length + ')', digestCard(p, b.todo), 'queued');
       }
     }
-    if (base) setState('teams_baseline', stamp());
+    if (base) setState(baseKey, stamp());
     return { mode: 'agent', queued: n, baseline: base };
   }
   let tick = null;

@@ -123,10 +123,27 @@ function create(db, { dir }) {
 
   function scan() {
     const m = mode(); if (m === 'off') return { mode: 'off', queued: 0 };
-    const base = (m === 'on' || m === 'agent') && state('baseline_on') == null;
+    const tm = testMode();
+    const baseKey = tm ? 'baseline_on_test' : 'baseline_on';
+    const base = (m === 'on' || m === 'agent') && state(baseKey) == null;
     let n = 0;
-    for (const ev of events()) for (const to of new Set(ev.to.filter(Boolean).map(x => String(x).toLowerCase()))) n += queue(ev.key, to, ev.subject, ev.body, base ? 'skipped' : 'queued');
-    if (base) setState('baseline_on', stamp());
+    if (tm) {
+      const admins = [...testAllow()];
+      if (admins.length) {
+        for (const ev of events()) {
+          const orig = [...new Set((ev.to || []).filter(Boolean).map(x => String(x).trim().toLowerCase()))];
+          if (!orig.length) continue;
+          for (const adm of admins) {
+            const redirected = !orig.includes(adm);
+            const body = redirected ? '[Test mode redirect - originally for: ' + orig.join(', ') + ']\n\n' + ev.body : ev.body;
+            n += queue(ev.key, adm, ev.subject, body, base ? 'skipped' : 'queued');
+          }
+        }
+      }
+    } else {
+      for (const ev of events()) for (const to of new Set(ev.to.filter(Boolean).map(x => String(x).toLowerCase()))) n += queue(ev.key, to, ev.subject, ev.body, base ? 'skipped' : 'queued');
+    }
+    if (base) setState(baseKey, stamp());
     return { mode: m, queued: n, baseline: base };
   }
 
