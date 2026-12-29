@@ -10,7 +10,8 @@ from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.logic_service.builder import build_logic_graph
 from socrtl.services.project_service import load_project
-from socrtl.services.spec_shells import write_shells
+from socrtl.services.spec_draft import draft_problems
+from socrtl.services.spec_shells import build_shells, write_shells
 from socrtl.services.spec_diagram import diagrams
 from socrtl.services.spec_export import design_dossier, export_spec, markdown
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
@@ -94,11 +95,11 @@ def test_shells_of_a_draft_compile_and_match_the_spec(tmp_path):
                            {"from": "regs", "to": "arbiter", "signals": 4}, {"from": "arbiter", "to": "gnt_o"}]
     f.write_text(yaml.safe_dump(data), encoding="utf-8")
     out = write_shells(tmp_path, "dma")
-    with pytest.raises(SpecError):
-        write_shells(tmp_path, "dma")
+    assert out.name == "rtl" and out.parent.parent == tmp_path / "out" and not (f.parent / "rtl").exists()
+    assert write_shells(tmp_path, "dma") != out
     (tmp_path / "project.yaml").write_text(
         'schema_version: "1.0"\nproject: {name: dma, top: dma}\nsources:\n'
-        "  - {language: systemverilog, filelist: spec/dma/rtl/dma.f}\n", encoding="utf-8")
+        f"  - {{language: systemverilog, filelist: {(out / 'dma.f').relative_to(tmp_path).as_posix()}}}\n", encoding="utf-8")
     m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
     assert m.error_count == 0, (str(out), [d.message for d in m.diagnostics])
     data["instance"] = "dma"
@@ -181,3 +182,48 @@ def test_reset_value_is_on_the_flip_flop_and_a_leaf_block_is_not_empty(tmp_path)
     new_spec(m, tmp_path, "r")
     h = export_spec(m, tmp_path, "r", tmp_path / "r.html").read_text(encoding="utf-8")
     assert "Registers: q" in h and "No sub-blocks at this level" not in h
+
+
+def test_draft_connections_may_name_block_pins():
+    data = {"module": "top", "ports": [{"name": "clk", "direction": "input", "width": "1"}],
+            "blocks": [{"name": "gpc"}, {"name": "cmn"}],
+            "connections": [{"from": "clk", "to": "gpc.clk_i"}, {"from": "gpc.req_o", "to": "cmn.req_i", "signals": 4}]}
+    assert not draft_problems(data)
+    files = build_shells(data)
+    assert ".clk_i(clk)" in files["top.sv"] and ".req_i(gpc_req_o)" in files["top.sv"]
+    assert "output logic [3:0] req_o" in files["gpc.sv"]
+
+
+def test_draft_blocks_from_existing_rtl_get_no_shell():
+    pins = [{"name": "clk", "direction": "input", "width": "1"}, {"name": "q", "direction": "output", "width": "4"}]
+    data = {"module": "top", "ports": [{"name": "clk", "direction": "input", "width": "1"}],
+            "blocks": [{"name": n, "module": "ip_core", "source": "rtl", "pins": pins} for n in ("u0", "u1")]
+            + [{"name": "sink"}],
+            "connections": [{"from": "clk", "to": "u0"}, {"from": "clk", "to": "u1.clk"}, {"from": "u0.q", "to": "sink.d"}]}
+    assert not draft_problems(data)
+    files = build_shells(data)
+    assert "ip_core.sv" not in files and "ip_core u1 (" in files["top.sv"] and "[3:0] d" in files["sink.sv"]
+    data["connections"].append({"from": "clk", "to": "u0.nope"})
+    assert "has no pin nope" in draft_problems(data)[0]
+    with pytest.raises(SpecError):
+        build_shells(data)
+
+
+def test_draft_interfaces_expand_into_checked_wired_shells(tmp_path):
+    data = {"module": "top", "ports": [], "blocks": [{"name": "gpc"}, {"name": "msys"}],
+            "interfaces": [{"block": "gpc", "name": "m_axi", "protocol": "AXI3", "role": "master", "addr": 40, "data": 128},
+                           {"block": "msys", "name": "s_axi", "protocol": "AXI3", "role": "slave", "addr": 40, "data": 128},
+                           {"name": "s_apb", "protocol": "APB", "role": "slave"},
+                           {"block": "gpc", "name": "cfg", "protocol": "APB", "role": "slave"}],
+            "connections": [{"from": "gpc.m_axi", "to": "msys.s_axi"}, {"from": "s_apb", "to": "gpc.cfg"}]}
+    assert not draft_problems(data)
+    for name, text in build_shells(data).items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert "[3:0] m_axi_wid" in (tmp_path / "gpc.sv").read_text() and "[3:0] m_axi_awlen" in (tmp_path / "gpc.sv").read_text()
+    (tmp_path / "project.yaml").write_text(
+        'schema_version: "1.0"\nproject: {name: t, top: top}\nsources:\n'
+        "  - {language: systemverilog, files: [gpc.sv, msys.sv, top.sv]}\n", encoding="utf-8")
+    m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    assert m.error_count == 0, [d.message for d in m.diagnostics]
+    data["interfaces"][1]["data"] = 64
+    assert "data width differ" in draft_problems(data)[0]

@@ -1,6 +1,6 @@
 """Empty SystemVerilog modules from a draft spec: the top with its ports, one shell per block, and the wiring.
 
-Written to ``spec/<name>/rtl/`` only: they join the project when the engineer adds them. A block is instantiated once
+Written to a new run folder ``out/out_<name>-shells_<date>/rtl/``, never into ``spec/``: they join the project when the engineer adds them. A block is instantiated once
 under its own name, so ``spec check`` can match it after ``instance:`` is set in spec.yaml.
 """
 
@@ -12,6 +12,8 @@ from typing import Any
 
 import yaml
 
+from socrtl.services import outputs as OUT
+from socrtl.services import spec_interfaces
 from socrtl.services.spec_service import SpecError
 
 _ID = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
@@ -43,12 +45,17 @@ def _module(name: str, ports: list[str], body: list[str], note: str) -> str:
 
 def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
     """{file name: text}. SpecError when the lists cannot be turned into legal modules."""
+    data, bus_pins, found = spec_interfaces.expand(data)
+    if found:
+        raise SpecError(found[0])
     top = _name(data.get("module"), "module")
     ports = {_name(p.get("name"), "port"): (str(p.get("direction") or "input"), _width(p.get("width"), f"port {p.get('name')}"))
              for p in data.get("ports") or []}
     blocks = {_name(b.get("name"), "block"): b for b in data.get("blocks") or []}
     modules = {n: _name(b.get("module") or n, "module of block") for n, b in blocks.items()}
-    if top in modules.values() or len(set(modules.values())) != len(modules):
+    real = {n: {str(p["name"]): p for p in b.get("pins") or []} for n, b in blocks.items() if b.get("source") == "rtl"}
+    new = [m for n, m in modules.items() if n not in real]   # only these get a shell
+    if top in modules.values() or len(set(new)) != len(new) or set(new) & {modules[n] for n in real}:
         raise SpecError("each block needs its own module name, different from the top")
     if set(ports) & set(blocks):
         raise SpecError("a port and a block share a name")
@@ -57,20 +64,36 @@ def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
     assigns: list[str] = []
     driven: set[tuple[str, str]] = set()
     for c in data.get("connections") or []:
-        a, b = str(c.get("from")), str(c.get("to"))
-        label = f"connection {a} -> {b}"
+        label = f"connection {c.get('from')} -> {c.get('to')}"
+        (a, adot, apin), (b, bdot, bpin) = (str(c.get(k)).partition(".") for k in ("from", "to"))
+        if adot and a not in blocks or bdot and b not in blocks:
+            raise SpecError(f"{label}: only a block has pins")
+        apin, bpin = (_name(p, "pin") if dot else "" for p, dot in ((apin, adot), (bpin, bdot)))
         if a not in ports and a not in blocks or b not in ports and b not in blocks:
             raise SpecError(f"{label}: unknown port or block")
         if a in ports and ports[a][0] == "output" or b in ports and ports[b][0] == "input":
             raise SpecError(f"{label}: goes from an output port or into an input port")
-        width = ports[a][1] if a in ports else ports[b][1] if b in ports else _width(c.get("signals"), label)
+        apin, bpin = apin or (b if b in ports else ""), bpin or (a if a in ports else "")
+        widths = []
+        for block, pin, direction in ((a, apin, "output"), (b, bpin, "input")):
+            if block in real:
+                have = real[block].get(pin)
+                if have is None:
+                    raise SpecError(f"{label}: {modules[block]} has no pin '{pin}'")
+                if have.get("direction") not in (direction, "inout"):
+                    raise SpecError(f"{label}: {block}.{pin} is an {have.get('direction')}")
+                widths.append(_width(have.get("width"), f"pin {block}.{pin}"))
+        widths += [ports[x][1] for x in (a, b) if x in ports]
+        if len(set(widths)) > 1:
+            raise SpecError(f"{label}: widths differ ({', '.join(map(str, widths))})")
+        width = widths[0] if widths else _width(c.get("signals"), label)
         if a in ports and b in ports:
             if ports[a][1] != ports[b][1]:
                 raise SpecError(f"{label}: the two ports have different widths")
             assigns.append(f"    assign {b} = {a};")
             net = a
         else:
-            net = a if a in ports else b if b in ports else f"{a}_to_{b}"
+            net = a if a in ports else b if b in ports else f"{a}_{apin}" if apin else f"{a}_to_{b}"
             if a in blocks and b in blocks:
                 if net in ports or net in blocks:
                     raise SpecError(f"{label}: the net name {net} is already used")
@@ -79,11 +102,17 @@ def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
             if (top, b) in driven:
                 raise SpecError(f"{label}: {b} already has a driver")
             driven.add((top, b))
-        for block, direction in ((a, "output"), (b, "input")):
+        for block, pin, direction in ((a, apin, "output"), (b, bpin, "input")):
             if block in blocks:
-                if net in pins[block]:
-                    raise SpecError(f"{label}: {block} would get the pin {net} twice (one net per block output)")
-                pins[block][net] = (direction, width, net)
+                pin = pin or net
+                new = (direction, width, net)
+                old = pins[block].get(pin)
+                if old and (old != new or direction == "input"):   # one output may feed several places
+                    raise SpecError(f"{label}: the pin {block}.{pin} is already connected differently")
+                pins[block][pin] = new
+    for block, wanted in bus_pins.items():   # every interface signal is a pin, connected or not
+        for pin, (direction, width) in wanted.items():
+            pins[block].setdefault(pin, (direction, width, ""))
     body = [f"    logic{f' [{w - 1}:0]' if w > 1 else ''} {n};" for n, w in nets.items()] + assigns
     for name, block in blocks.items():
         copies = int(block.get("copies") or 1)
@@ -92,14 +121,14 @@ def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
         conn = ",\n".join(f"        .{p}({net})" for p, (_d, _w, net) in pins[name].items())
         body.append(f"    {modules[name]} {name} (\n{conn}\n    );" if conn else f"    {modules[name]} {name} ();")
     files = {f"{modules[n]}.sv": _module(modules[n], [_decl(d, w, p) for p, (d, w, _n) in pins[n].items()], [],
-                                         f"Block {n} of {top}") for n in blocks}
+                                         f"Block {n} of {top}") for n in blocks if n not in real}
     files[f"{top}.sv"] = _module(top, [_decl(d, w, n) for n, (d, w) in ports.items()], body, f"Top of {top}")
-    files[f"{top}.f"] = "".join(f"{prefix}{modules[n]}.sv\n" for n in blocks) + f"{prefix}{top}.sv\n"
+    files[f"{top}.f"] = "".join(f"{prefix}{modules[n]}.sv\n" for n in blocks if n not in real) + f"{prefix}{top}.sv\n"
     return files
 
 
 def write_shells(root: Path, ip: str) -> Path:
-    """Write the shells of spec/<ip>/ into spec/<ip>/rtl/. Nothing is written when a file already exists."""
+    """Write the shells of spec/<ip>/ into a new run folder; returns its rtl/ folder. Nothing is written for a bad draft."""
     folder = root / "spec" / ip
     try:
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8-sig"))
@@ -107,12 +136,17 @@ def write_shells(root: Path, ip: str) -> Path:
         raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
     if not isinstance(data, dict) or not data.get("draft"):
         raise SpecError(f"{ip} is not a draft spec")
-    files = build_shells(data, f"spec/{ip}/rtl/")   # filelist paths are read from the project folder
-    out = folder / "rtl"
-    existing = [n for n in files if (out / n).exists()]
-    if existing:
-        raise SpecError(f"{out}: {', '.join(existing[:5])} already exist(s): nothing written")
-    out.mkdir(parents=True, exist_ok=True)
-    for name, text in files.items():
+    build_shells(data)   # fail before a run folder is created
+    manifest = root / "project.yaml"
+    project = yaml.safe_load(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    run = OUT.new_run(root, f"{ip}-shells", output_dir=(project or {}).get("output_dir"), scope=ip)
+    out = OUT.part(run, "rtl")
+    try:
+        prefix = out.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:   # output_dir outside the project
+        prefix = out.resolve().as_posix()
+    out.mkdir(parents=True)
+    for name, text in build_shells(data, f"{prefix}/").items():   # filelist paths are read from the project folder
         (out / name).write_text(text, encoding="utf-8")
+    OUT.record(run, "rtl", out, f"module shells of {ip}")
     return out

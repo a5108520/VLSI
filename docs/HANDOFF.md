@@ -5,6 +5,9 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
 
+### Spec Studio
+Requirements, status and design: `docs/SPEC_STUDIO_REQUIREMENTS.md` (the only list; keep it current).
+
 **State:** branch `HDL_BOX`, release code pushed at `e260a80`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
 
 **Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.36.
@@ -66,7 +69,7 @@ This section is current. Where older sections below disagree (for example "uncom
 - Design for no-RTL use from step 1: blocks and ports are `planned` or `real`; `generated` sections can be filled by hand; create and export without a compiled design.
 - Order: (1) spec for existing designs, (2) draft without RTL, (3) module shells and spec-vs-RTL comparison, (4) planned blocks in a diagram editor. Later: human-style auto diagrams, SoC page, logic / gate views, AI-drafted text (needs an approved model).
 - Concept pictures, drawn by hand: `spec_studio_mockup.html` (four levels), `spec_studio_example.html` (IP-level spec).
-- Step 1 design: `docs/SPEC_STUDIO_DESIGN.md` (draft, not yet reviewed with designers). No code yet.
+- Step 1 design: `docs/SPEC_STUDIO_REQUIREMENTS.md` (draft, not yet reviewed with designers). No code yet.
 - Defaults accepted for step 1: HTML only; registers as a hand-filled table; edit Markdown files first, GUI panel after.
 - Still open: are the sections right for designers / RTL / DV, and which IP is the pilot.
 - Done: dossier sections are now providers (`SECTION_PROVIDERS`, `DOSSIER_SECTIONS` in `dossier.py`). Dossier HTML for `soc_v1` (CLI, no schematic) is identical before and after apart from timestamps; `test_dossier.py` 7 passed. The full suite and the GUI export with a schematic were not run.

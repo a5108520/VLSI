@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import yaml
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from socrtl.services.spec_draft import is_draft
-from socrtl.services.spec_export import export_spec, render_spec
-from socrtl.services.spec_service import SpecError, add_section, check_spec, new_spec, refresh_spec, remove_section, sections_of
+from socrtl.services.spec_draft import dump, is_draft
+from socrtl.services.spec_export import export_spec, preview_section, render_spec
+from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_pins, sections_of
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
 SpecName = re.compile(NAME)
@@ -37,6 +40,39 @@ class SectionRef(BaseModel):
     ip: str = Field(pattern=NAME)
     id: str = Field(pattern=NAME)
     title: str = ""
+
+
+class ListsIn(BaseModel):
+    ip: str = Field(pattern=NAME)
+    ports: list[dict[str, Any]]
+    blocks: list[dict[str, Any]]
+    connections: list[dict[str, Any]]
+    interfaces: list[dict[str, Any]] = Field(default_factory=list)
+    parameters: list[dict[str, Any]] = Field(default_factory=list)
+    version: str                                 # of spec.yaml as it was opened
+
+
+LISTS = ("ports", "blocks", "connections", "parameters", "interfaces")
+
+
+def _draft_file(root: Path, ip: str) -> tuple[Path, dict[str, Any], str]:
+    if not SpecName.fullmatch(ip) or not is_draft(root, ip):
+        raise SpecError("tables edit a draft spec only: the ports and blocks of other specs come from the RTL")
+    path = root / "spec" / ip / "spec.yaml"
+    text, version = _read(path)
+    return path, yaml.safe_load(text), version
+
+
+class TextIn(BaseModel):
+    ip: str = Field(pattern=NAME)
+    id: str = Field(pattern=NAME)
+    text: str
+
+
+class ImageIn(BaseModel):
+    ip: str = Field(pattern=NAME)
+    name: str = Field(pattern=r"^[A-Za-z0-9_-]+\.(png|jpg|jpeg|gif|svg)$")
+    data: str = Field(max_length=7_000_000)      # base64
 
 
 def _read(path: Path) -> tuple[str, str]:
@@ -63,7 +99,8 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
         """The specs of the project (folders of spec/ that have a spec.yaml)."""
         folder = Path(model_of().project.root_dir) / "spec"
         names = sorted(p.parent.name for p in folder.glob("*/spec.yaml")) if folder.is_dir() else []
-        return {"folder": folder.as_posix(), "specs": names}
+        return {"folder": folder.as_posix(), "specs": names,
+                "drafts": [n for n in names if is_draft(folder.parent, n)]}
 
     def section_path(root: Path, ip: str, sid: str) -> Path:
         if not (root / "spec" / ip / "spec.yaml").is_file():
@@ -104,6 +141,68 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
     @app.post("/api/spec/section/remove", tags=["spec"])
     def spec_remove(b: SectionRef) -> dict[str, Any]:
         return run(lambda _m, root: remove_section(root, b.ip, b.id) or {"ok": True})
+
+    @app.get("/api/spec/lists", tags=["spec"])
+    def spec_lists(ip: str) -> dict[str, Any]:
+        """The typed ports, blocks and connections of a draft spec."""
+        def read(_m: Any, root: Path) -> dict[str, Any]:
+            _path, data, version = _draft_file(root, ip)
+            return {**{k: data.get(k) or [] for k in LISTS}, "version": version}
+        return run(read)
+
+    @app.post("/api/spec/lists", tags=["spec"])
+    def spec_lists_save(b: ListsIn) -> dict[str, Any]:
+        def save(_m: Any, root: Path) -> dict[str, Any]:
+            path, data, version = _draft_file(root, b.ip)
+            if version != b.version:
+                raise SpecError("spec.yaml changed on disk since you opened it: reopen the tables")
+            required = {"ports": ("name",), "blocks": ("name",), "connections": ("from", "to"), "parameters": ("name",), "interfaces": ("name", "protocol", "role")}
+            for key, rows in zip(LISTS, (b.ports, b.blocks, b.connections, b.parameters, b.interfaces)):
+                for n, row in enumerate(rows, 1):
+                    if any(not str(row.get(c) or "").strip() for c in required[key]):
+                        raise SpecError(f"{key} row {n}: {' and '.join(required[key])} must be filled")
+                data[key] = rows
+            path.write_text(dump(data), encoding="utf-8")
+            add_block_notes(root, b.ip, b.blocks)
+            return {"version": _read(path)[1]}
+        return run(save)
+
+    @app.get("/api/spec/rtl-modules", tags=["spec"])
+    def spec_rtl_modules() -> dict[str, Any]:
+        """The modules of the compiled design that a draft block can use."""
+        return run(lambda m, _root: {"modules": sorted({i.definition_name for i in m.instances})})
+
+    @app.get("/api/spec/rtl-pins", tags=["spec"])
+    def spec_rtl_pins(module: str) -> dict[str, Any]:
+        """The pins of one module, as elaborated in its first instance."""
+        return run(lambda m, _root: {"pins": rtl_pins(m, module)})
+
+    @app.post("/api/spec/preview-section", tags=["spec"])
+    def spec_preview_section(b: TextIn) -> dict[str, Any]:
+        def show(_m: Any, root: Path) -> dict[str, Any]:
+            section_path(root, b.ip, b.id)
+            return {"html": preview_section(root, b.ip, b.id, b.text)}
+        return run(show)
+
+    @app.post("/api/spec/image", tags=["spec"])
+    def spec_image(b: ImageIn) -> dict[str, Any]:
+        """A figure for the text, kept in spec/<ip>/images/. An existing file is not overwritten."""
+        def save(_m: Any, root: Path) -> dict[str, Any]:
+            folder = root / "spec" / b.ip
+            if not (folder / "spec.yaml").is_file():
+                raise SpecError(f"no spec '{b.ip}'")
+            try:
+                raw = base64.b64decode(b.data, validate=True)
+            except binascii.Error as exc:
+                raise SpecError("the picture could not be read") from exc
+            stem, ext = b.name.rsplit(".", 1)
+            path, n = folder / "images" / b.name, 2
+            while path.exists() and path.read_bytes() != raw:
+                path, n = folder / "images" / f"{stem}_{n}.{ext}", n + 1
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(raw)
+            return {"path": f"images/{path.name}"}
+        return run(save)
 
     @app.get("/api/spec/preview", tags=["spec"])
     def spec_preview(ip: str) -> dict[str, Any]:

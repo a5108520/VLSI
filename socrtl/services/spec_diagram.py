@@ -67,7 +67,7 @@ def _boxes(g: SchGraph) -> tuple[list[Box], dict[str, str]]:
     return list(out.values()), of
 
 
-def _links(g: SchGraph, of: dict[str, str]) -> dict[tuple[str, str], list]:
+def _links(g: SchGraph, of: dict[str, str], clocks: bool = False) -> dict[tuple[str, str], list]:
     """(from, to) -> [signals, interface?, names]. The scope's own ports are split into an input and an output side;
     glue logic and constants are not drawn."""
     kinds = {n.id: n.kind for n in g.nodes}
@@ -79,7 +79,7 @@ def _links(g: SchGraph, of: dict[str, str]) -> dict[tuple[str, str], list]:
         b = "out" if kinds.get(e.target) == "boundary" else of.get(e.target)
         if not a or not b or a == b:
             continue
-        real = [s for s in e.signals if not _CLKRST.search(s.name)]
+        real = [s for s in e.signals if clocks or not _CLKRST.search(s.name)]
         if e.signals and not real:
             continue
         item = links.setdefault((a, b), [0, False, []])
@@ -128,12 +128,13 @@ def _text(x: float, y: float, s: str, size: int = 13, weight: str = "400", fill:
             f'text-anchor="middle">{html.escape(s)}</text>')
 
 
-def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset()) -> str:
+def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset(), clocks: bool = False,
+         colors: dict[str, str] | None = None) -> str:
     """One inline SVG for one level."""
     boxes, of = _boxes(g)
     if not boxes:
         return '<div class="empty">No sub-blocks at this level.</div>'
-    links = _links(g, of)
+    links = _links(g, of, clocks)
     last = _layers(boxes, links) + 1
     columns: dict[int, list[Box]] = {}
     for b in boxes:
@@ -197,6 +198,7 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset()) -> str:
         if b.sub in linked:   # click to open the logic schematic of the module
             out.append(f'<a href="#{html.escape(anchor(b.sub))}">')
         color = next((c for c, pat in _COLORS if re.search(pat, f"{b.title} {b.sub}", re.I)), _DEFAULT)
+        color = next(((colors or {})[i] for i in b.ids if i in (colors or {})), color)
         for n in range(min(b.copies, 3) - 1, 0, -1):
             out.append(f'<rect x="{b.x + n * 6:.0f}" y="{b.y - n * 6:.0f}" width="{_W}" height="{_H}" rx="6" '
                        f'fill="{color}" stroke="#334155" stroke-dasharray="4 3"/>')

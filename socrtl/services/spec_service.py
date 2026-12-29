@@ -1,4 +1,4 @@
-"""Spec Studio, step 1: the section template and the creation of ``spec/<ip>/``. See docs/SPEC_STUDIO_DESIGN.md."""
+"""Spec Studio, step 1: the section template and the creation of ``spec/<ip>/``. See docs/SPEC_STUDIO_REQUIREMENTS.md."""
 
 from __future__ import annotations
 
@@ -138,6 +138,32 @@ def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], li
     ports = [{"name": e.name, "state": "real", "direction": _value(e.direction).lower(), "width": str(e.width or 1),
               "description": ""} for e in ends]
     return inst.definition_name, blocks, ports
+
+
+def add_block_notes(root: Path, ip: str, blocks: list[dict[str, Any]]) -> None:
+    """A "## name (module)" part in the design description for every block that has none. Nothing is removed."""
+    folder, data = _load(root, ip)
+    section = next((s for s in spec_sections(root, data) if s["id"] == "design"), None)
+    if not section or not section.get("per_block"):
+        return
+    path = folder / "sections" / "design.md"
+    text = path.read_text(encoding="utf-8-sig") if path.is_file() else f"# {section.get('title') or 'design'}\n\n"
+    added = ""
+    for b in blocks:
+        name, module = str(b.get("name")), str(b.get("module") or b.get("name"))
+        if not re.search(rf"(?m)^## {re.escape(name)} \(", text):
+            added += f"## {name} ({module})\n\n" + "".join(f"### {h}\n\nTODO\n\n" for h in section["per_block"])
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.rstrip() + "\n\n" + added, encoding="utf-8")
+
+
+def rtl_pins(model: DesignModel, module: str) -> list[dict[str, str]]:
+    """name / direction / width of the ports of ``module``, taken from its first instance."""
+    path = min((i.path for i in model.instances if i.definition_name == module), default=None)
+    if path is None:
+        raise SpecError(f"no instance of module '{module}' in the design")
+    return [{k: p[k] for k in ("name", "direction", "width")} for p in _facts(model, path)[2]]
 
 
 def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | None = None,

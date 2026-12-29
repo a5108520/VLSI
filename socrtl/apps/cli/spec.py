@@ -45,7 +45,7 @@ def shells(
     ip: Annotated[str, typer.Argument(help="Name of a draft spec: spec/<IP>/.")],
     project: ProjOpt = None,
 ) -> None:
-    """Write empty SystemVerilog modules (ports and wiring) from a draft into spec/<IP>/rtl/. Never overwrites."""
+    """Write empty SystemVerilog modules (ports and wiring) from a draft into out/out_<IP>-shells_<date>/rtl/. Never overwrites."""
     try:
         out = write_shells(Path(project).resolve().parent if project else Path.cwd(), ip)
     except SpecError as exc:

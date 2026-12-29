@@ -1,7 +1,9 @@
 /** Spec Studio dialog: create, check, refresh and export the specs in spec/<name>/. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { DossierSchematic } from "./Schematic";
+import { SpecTables } from "./SpecTables";
+import { SpecToolbar } from "./SpecToolbar";
 
 export function SpecPanel({ onClose, instance, schematic }: {
   onClose: () => void; instance: string | null; schematic: DossierSchematic | null;
@@ -17,7 +19,10 @@ export function SpecPanel({ onClose, instance, schematic }: {
   const [draft, setDraft] = useState("");
   const [preview, setPreview] = useState("");
   const dirty = open !== null && draft !== open.text;
-  const discard = () => !dirty || window.confirm("Discard the unsaved text?");
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const [tables, setTables] = useState(false);
+  const [tablesDirty, setTablesDirty] = useState(false);
+  const discard = () => (!dirty && !tablesDirty) || window.confirm("Discard the unsaved changes?");
   const close = () => { setOpen(null); setDraft(""); };
   const edit = async (id: string) => {
     if (!discard()) return;
@@ -27,7 +32,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
     if (found) { setOpen(found); setDraft(found.text); }
   };
 
-  const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); }).catch((e) => setLines([String(e)]));
+  const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); setDrafts(r.drafts); }).catch((e) => setLines([String(e)]));
   useEffect(() => { load(); }, []);
 
   const run = async (action: () => Promise<string[]>) => {
@@ -56,7 +61,22 @@ export function SpecPanel({ onClose, instance, schematic }: {
   // links stay inside the preview
   const fetchPreview = async () => setPreview((await api.specPreview(ip)).html.replace("<head>", '<head><base href="about:srcdoc">'));
   const show = () => run(async () => { await fetchPreview(); return []; });
-  useEffect(() => { setPreview(""); }, [ip]);
+  useEffect(() => { setPreview(""); setTables(false); }, [ip]);
+  const area = useRef<HTMLTextAreaElement>(null);
+  // inside a block of the design description a subsection is one level deeper
+  const [sub, setSub] = useState<{ title: string; after: number } | null>(null);   // after: line of a heading, -1 = the end
+  const headings = () => draft.split("\n").map((l, line) => ({ line, level: /^(#{2,4}) /.exec(l)?.[1].length ?? 0, text: l.replace(/^#+ /, "") })).filter((h) => h.level);
+  const subsection = () => {
+    const title = sub?.title.trim();
+    if (!sub || !title) return;
+    const chosen = headings().find((h) => h.line === sub.after);
+    const next = chosen && headings().find((h) => h.line > chosen.line && h.level <= chosen.level);
+    const at = next ? draft.split("\n").slice(0, next.line).join("\n").length : draft.length;
+    const before = draft.slice(0, at).replace(/\n*$/, ""), after = draft.slice(at).replace(/^\n*/, "");
+    setSub(null);
+    const mark = /^## .*\(.*\)\s*$/m.test(before) ? "###" : "##";
+    setDraft(`${before}\n\n${mark} ${title}\n\nTODO\n${after ? `\n${after}` : ""}`);
+  };
   const insert = (text: string) => setDraft((d) => `${d.replace(/\n*$/, "")}\n\n${text}\n`);
   const add = () => {
     const title = window.prompt("Section title");
@@ -105,6 +125,10 @@ export function SpecPanel({ onClose, instance, schematic }: {
         <button disabled={busy || !exists}
                 onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export</button>
         <button disabled={busy || !exists} onClick={show} data-testid="spec-preview-button">Preview</button>
+        {drafts.includes(ip) && (
+          <button disabled={busy} aria-pressed={tables} data-testid="spec-tables-button" title="Edit ports, blocks and connections"
+                  onClick={() => { if (!tables) setTables(true); else if (!tablesDirty || window.confirm("Discard the unsaved tables?")) setTables(false); }}>Tables</button>
+        )}
       </div>
       <p style={{ fontSize: 12, color: "#64748b" }}>
         Export draws the block diagram from the design (a draft: from the lists in spec.yaml). Save your text before exporting.
@@ -131,11 +155,25 @@ export function SpecPanel({ onClose, instance, schematic }: {
           {open && (
             <>
               <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                <button onClick={() => setSub({ title: "", after: -1 })} title="Choose a title and where it goes">+ Add subsection</button>
                 <button onClick={() => insert("```fsm\nIDLE -> RUN : start\nRUN -> IDLE : done\n```")}>Insert FSM</button>
                 <button onClick={() => insert("```timing\nclk : clock 4\nreq : 0 1 1 0\n```")}>Insert timing</button>
                 <button disabled={busy} onClick={remove}>Remove section</button>
               </div>
-              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={16} spellCheck
+              {sub && (
+                <div style={{ display: "flex", gap: 6, marginTop: 6, fontSize: 12, alignItems: "center", flexWrap: "wrap" }}>
+                  <input aria-label="Subsection title" placeholder="Title" value={sub.title} onChange={(e) => setSub({ ...sub, title: e.target.value })} />
+                  <span>place</span>
+                  <select aria-label="Subsection place" value={sub.after} onChange={(e) => setSub({ ...sub, after: Number(e.target.value) })}>
+                    <option value={-1}>at the end</option>
+                    {headings().map((h) => <option key={h.line} value={h.line}>{"\u00a0\u00a0".repeat(h.level - 2)}after {h.text}</option>)}
+                  </select>
+                  <button disabled={!sub.title.trim()} onClick={subsection}>Add</button>
+                  <button onClick={() => setSub(null)}>Close</button>
+                </div>
+              )}
+              <SpecToolbar key={`${ip}/${open.id}`} ip={ip} section={open.id} draft={draft} setDraft={setDraft} area={area} onMessage={setLines} />
+              <textarea ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={16} spellCheck
                         style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
               {open.type === "generated" && <p style={{ fontSize: 12 }}>Extra notes: the facts of this section come from the RTL.</p>}
               <button disabled={busy || !dirty}
@@ -152,6 +190,8 @@ export function SpecPanel({ onClose, instance, schematic }: {
           )}
         </div>
       )}
+      {tables && drafts.includes(ip) && <SpecTables key={ip} ip={ip} onDirty={setTablesDirty} onMessage={setLines}
+        onSaved={() => { if (!dirty) { close(); loadSections(); } else loadSections(); if (preview) fetchPreview().catch((e) => setLines([String(e)])); }} />}
       <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{lines.join("\n")}</pre>
       </div>
       {preview && <iframe title="Spec preview" data-testid="spec-preview" sandbox="allow-scripts" srcDoc={preview}

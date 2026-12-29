@@ -12,6 +12,7 @@ import yaml
 
 from socrtl.model.schema import DesignModel
 from socrtl.services import outputs as OUT
+from socrtl.services import spec_format as F
 from socrtl.services.export_service import dossier as D
 from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
@@ -19,12 +20,6 @@ from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
 from socrtl.services.spec_figures import KINDS, figure
 from socrtl.services.spec_service import TEMPLATE_FILE, SpecError, new_spec, spec_sections
-
-
-def _inline(text: str) -> str:
-    s = D._esc(text)
-    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
-    return re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
 
 
 def markdown(text: str) -> str:
@@ -40,13 +35,13 @@ def markdown(text: str) -> str:
         if kind == "table":
             rows = [[c.strip() for c in x.strip().strip("|").split("|")] for x in block]
             rows = [r for r in rows if not all(re.fullmatch(r":?-+:?", c) for c in r)]
-            head = "".join(f"<th>{_inline(c)}</th>" for c in rows[0]) if rows else ""
-            body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
+            head = "".join(f"<th>{F.inline(c)}</th>" for c in rows[0]) if rows else ""
+            body = "".join("<tr>" + "".join(f"<td>{F.inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
             out.append(f'<div class="tw"><table class="grid"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
         elif kind == "list":
-            out.append("<ul>" + "".join(f"<li>{_inline(x.lstrip()[2:])}</li>" for x in block) + "</ul>")
+            out.append("<ul>" + "".join(f"<li>{F.inline(x.lstrip()[2:])}</li>" for x in block) + "</ul>")
         elif kind == "p":
-            out.append(f"<p>{_inline(' '.join(x.strip() for x in block))}</p>")
+            out.append(f"<p>{F.inline(' '.join(x.strip() for x in block))}</p>")
         block.clear()
         kind = ""
 
@@ -69,7 +64,12 @@ def markdown(text: str) -> str:
             flush()
             if head:
                 level = len(head.group(1)) + 1
-                out.append(f"<h{level}>{_inline(head.group(2))}</h{level}>")
+                out.append(F.heading(level, head.group(2)))
+            continue
+        cap = F.caption(line)
+        if cap:
+            flush()
+            out.append(cap)
             continue
         now = "table" if line.lstrip().startswith("|") else "list" if line.lstrip().startswith(("- ", "* ")) else "p"
         if kind and now != kind:
@@ -109,7 +109,7 @@ table.grid td.io-open{color:#b42318}
 
 
 def _chapter(sid: str, no: int, title: str, body: str) -> str:
-    body = body.replace("<h3>", f'<h3 data-ch="{no}.">')
+    body = re.sub(r"<h3(?=[ >])", f'<h3 data-ch="{no}."', body)
     return f'<section class="ch1" id="{D._esc(sid)}"><h2><span class="no">{no}</span>{D._esc(title)}</h2>{body}</section>'
 
 
@@ -166,11 +166,23 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
                       [[p.get("name", ""), p.get("direction", ""), p.get("width", ""), p.get("description", "")] for p in rows])
 
     if source == "interfaces":
-        return _io_table(model, root, ports) if model is not None else port_table(ports)
+        if model is not None:
+            return _io_table(model, root, ports)
+        buses = data.get("interfaces") or []
+        keys = ("block", "name", "protocol", "role", "addr", "data", "id")
+        return port_table(ports) + (("<h3>Bus interfaces</h3>" + _table(["Block", "Interface", "Protocol", "Role", "Address", "Data", "ID"],
+                                    [[x.get(k, "") for k in keys] for x in buses])) if buses else "")
     if source == "clocks_resets":   # recognised by port name
         return port_table([p for p in ports if D._guess_kind(str(p.get("name", ""))) in ("clock", "reset")])
     if source == "parameters":
-        return D._params_v2(model, data.get("instance")) if model is not None else ""
+        if model is not None:
+            return D._params_v2(model, data.get("instance"))
+        by: dict[str, list[list[Any]]] = {}
+        for p in data.get("parameters") or []:
+            by.setdefault(str(p.get("block") or data.get("module")), []).append(
+                [p.get("name", ""), p.get("type", ""), p.get("value", ""), p.get("description", "")])
+        return "".join(f"<h4>{D._esc(k)}</h4>" + _table(["Parameter", "Type", "Value", "Description"], v)
+                       for k, v in by.items()) or '<div class="empty">No parameters.</div>'
     if source == "schematic":   # drawn from the design (or the typed lists), so it needs no open GUI view
         scope = None if model is None else data.get("instance") or model.project.top
         picture = draft_diagram(data) if model is None else (architecture if detailed else diagrams)(model, scope)
@@ -199,6 +211,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         hierarchy = '<div id="sec-hier"><h3>Hierarchy</h3>' + D._hier_v2(model, scope) + "</div>"
     detailed = any(s["id"] in ("design", "blocks") for s in sections)
     body = []
+    refs: dict[str, str] = {}
     for no, s in enumerate(sections, 1):
         sid = s["id"]
         written = folder / "sections" / f"{sid}.md"
@@ -232,7 +245,8 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             html += charts
         if s.get("source") == "schematic":
             html += hierarchy
-        body.append(_chapter(f"sec-{sid}", no, str(s.get("title") or sid), html or '<div class="empty">Not written.</div>'))
+        refs[f"sec-{sid}"] = f"Chapter {no}"
+        body.append(F.number(no, _chapter(f"sec-{sid}", no, str(s.get("title") or sid), html or '<div class="empty">Not written.</div>'), refs))
     history = data.get("history") or []
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
@@ -261,9 +275,24 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     head = (f'<header class="cover"><h1>{D._esc(ip)}</h1><div class="kind">Implementation Specification</div><table>'
             + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
             + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script></head>'
+    page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
+            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{F.CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script></head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
+    return F.finish(page, refs, folder)
+
+
+def preview_section(root: Path, ip: str, sid: str, text: str) -> str:
+    """One section as it will look, from text that is not saved yet. Numbers follow the section order."""
+    data = yaml.safe_load((root / "spec" / ip / "spec.yaml").read_text(encoding="utf-8-sig")) or {}
+    sections = spec_sections(root, data)
+    at = next(((n, s) for n, s in enumerate(sections, 1) if s["id"] == sid), None)
+    if at is None:
+        raise SpecError(f"no section '{sid}'")
+    refs: dict[str, str] = {}
+    body = F.number(at[0], _chapter(f"sec-{sid}", at[0], str(at[1].get("title") or sid),
+                                    markdown(re.sub(r"\A\s*# .*\n", "", text))), refs)
+    page = f'<!doctype html><html><head><meta charset="utf-8"><style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style></head><body><div class="wrap">{body}</div></body></html>'
+    return F.finish(page, refs, root / "spec" / ip)
 
 
 def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None = None,

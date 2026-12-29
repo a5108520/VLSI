@@ -51,3 +51,35 @@ def test_new_check_export_with_schematic(soc, tmp_path):  # noqa: F811
     w2 = c.post("/api/spec/export", json={"ip": "fresh"}).json()["written"]
     with open(w2, encoding="utf-8") as fh:
         assert "none (draft, no RTL)" in fh.read()
+
+    # tables of a draft
+    assert c.get("/api/spec").json()["drafts"] == ["fresh"]
+    assert c.get("/api/spec/lists?ip=top").status_code == 422
+    lists = c.get("/api/spec/lists?ip=fresh").json()
+    body = {"ip": "fresh", "version": lists["version"], "blocks": [{"name": "regs"}], "connections": [{"from": "clk", "to": "regs"}],
+            "ports": [{"name": "clk", "direction": "input", "width": "1"}]}
+    assert c.post("/api/spec/lists", json={**body, "ports": [{"name": " "}]}).status_code == 422
+    assert c.post("/api/spec/lists", json=body).status_code == 200
+    assert c.post("/api/spec/lists", json=body).status_code == 422          # stale version
+    assert c.get("/api/spec/lists?ip=fresh").json()["ports"] == body["ports"]
+    modules = c.get("/api/spec/rtl-modules").json()["modules"]
+    assert modules
+    pins = c.get(f"/api/spec/rtl-pins?module={modules[0]}").json()["pins"]
+    assert pins and set(pins[0]) == {"name", "direction", "width"}
+    assert c.get("/api/spec/rtl-pins?module=nope").status_code == 422
+    design = next(x for x in c.get("/api/spec/sections?ip=fresh").json()["sections"] if x["id"] == "design")
+    assert "## regs (regs)" in design["text"]
+    assert "<path" in c.get("/api/spec/preview?ip=fresh").json()["html"]          # the typed clock wire is drawn
+    now = c.get("/api/spec/lists?ip=fresh").json()
+    now["parameters"] = [{"block": "regs", "name": "DEPTH", "value": "16"}]
+    assert c.post("/api/spec/lists", json={"ip": "fresh", **now}).status_code == 200
+    assert ">DEPTH<" in c.get("/api/spec/preview?ip=fresh").json()["html"]
+    pic = c.post("/api/spec/image", json={"ip": "fresh", "name": "a.png", "data": "iVBORw0KGgo="}).json()["path"]
+    assert c.post("/api/spec/image", json={"ip": "fresh", "name": "../a.png", "data": "iVBORw0KGgo="}).status_code == 422
+    text = ("## Arbiter {#sec-arb}\n\nTable: Priorities {#tbl-prio}\n| a |\n|---|\n| 1 |\n\n"
+            f"![Path]({pic}){{#fig-path}}\n\nSee [@tbl-prio], [@fig-path], [@sec-arb] and [@nope]. "
+            "{red:hot} ==mark== *it* `**raw**` <script>")
+    h = c.post("/api/spec/preview-section", json={"ip": "fresh", "id": "design", "text": text}).json()["html"]
+    for part in (">Table 6-1</a>", ">Figure 6-1</a>", ">Section 6.1</a>", "missing reference: nope", "color:#b42318",
+                 "<mark>mark</mark>", "<i>it</i>", "<code>**raw**</code>", "data:image/png;base64,", "&lt;script&gt;"):
+        assert part in h, part

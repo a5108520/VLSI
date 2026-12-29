@@ -496,13 +496,14 @@ def _params_v2(model: DesignModel, scope: str | None) -> str:
                 by.setdefault(p.definition_id, []).append(p)
     if not by:
         return '<div class="empty">No parameters for the modules in this scope.</div>'
-    cards = []
+    out = []
     for did in sorted(by, key=lambda d: name.get(d, d)):
-        rows = "".join(f'<div class="pr"><span class="nm">{_esc(p.name)}</span><span class="mut">{_esc(p.type_text)}</span>'
-                       f'<b class="nm">{_esc(p.value)}</b></div>' for p in sorted(by[did], key=lambda x: x.name))
-        cards.append(f'<div class="pc"><h4 class="nm">{_esc(name.get(did, did))}</h4>{rows}</div>')
+        rows = "".join(f'<tr><td class="nm">{_esc(p.name)}</td><td>{_esc(p.type_text)}</td><td class="nm">{_esc(p.value)}</td></tr>'
+                       for p in sorted(by[did], key=lambda x: x.name))
+        out.append(f'<h4 class="nm">{_esc(name.get(did, did))}</h4><div class="tw"><table class="grid"><thead><tr><th>Parameter</th>'
+                   f'<th>Type</th><th>Value</th></tr></thead><tbody>{rows}</tbody></table></div>')
     note = f'<div class="empty">{local} localparam(s) not shown.</div>' if local else ""
-    return f'<div class="pg">{"".join(cards)}</div>{note}'
+    return "".join(out) + note
 
 
 def _filelist_v2(text: str | None) -> str:
