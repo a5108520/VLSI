@@ -39,6 +39,18 @@ function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?:
   );
 }
 
+/** The specification of the selected instance. */
+function SpecSection({ instance, onOpen }: { instance: string; onOpen: (instance: string) => void }) {
+  const [specs, setSpecs] = useState<string[] | null>(null);
+  useEffect(() => { setSpecs(null); api.specFor(instance).then((r) => setSpecs(r.specs)).catch(() => setSpecs([])); }, [instance]);
+  return (
+    <details open data-testid="props-spec"><summary>Specification</summary>
+      <div className="muted">{specs === null ? "looking..." : specs.length ? `Written in spec/${specs.join(", spec/")}` : "No spec for this instance yet. A new one takes its ports and sub-blocks from the RTL."}</div>
+      <div className="btns"><button data-testid="btn-specstudio" onClick={() => onOpen(instance)}>{specs?.length ? "Open in Spec Studio" : "Create in Spec Studio"}</button></div>
+    </details>
+  );
+}
+
 function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onConnectivity, onLogicDetail, onIoStudio, onSpecStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
   const [d, setD] = useState<InstanceDetail | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -81,7 +93,6 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
         {onConnectivity && <button data-testid="btn-connectivity" title="Show all connected instances/cells and their port/net table" onClick={() => onConnectivity(d.path)}>Connectivity</button>}
         {onLogicDetail && <button data-testid="btn-logic-detail" title="Open operator-level Logic Detail for this instance" onClick={() => onLogicDetail(d.path)}>Logic Detail</button>}
         {onIoStudio && <button data-testid="btn-iostudio" title="The .io definition of this instance's module" onClick={() => onIoStudio(d.path)}>IO Studio</button>}
-{onSpecStudio && <button data-testid="btn-specstudio" title="The specification of this instance" onClick={() => onSpecStudio(d.path)}>Spec Studio</button>}
         {onChangeSet && <button data-testid="btn-addport" title={`add a port to module ${d.definition} (queued in the Change set)`} onClick={() => onChangeSet(d.definition, d.path)}>Add port…</button>}
         {onChangeSet && <button data-testid="btn-changeset" onClick={() => onChangeSet(d.definition, d.path)}>Change set…</button>}
         {onDesign && !d.is_top && <>
@@ -90,6 +101,7 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
           <button data-testid="btn-param" onClick={() => onDesign("param", d.path)}>Parameters…</button>
         </>}
       </div>
+      {onSpecStudio && <SpecSection instance={d.path} onOpen={onSpecStudio} />}
       {Object.keys(d.parameters).length > 0 && (
         <details open><summary>Parameters</summary>
           <table className="plain"><tbody>
@@ -268,7 +280,7 @@ export function Properties(p: Props) {
     <div className="panel props" data-testid="properties">
       <div className="props-body">
         {!sel && <div className="empty">Select an instance, connection or port.</div>}
-        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onConnectivity={p.onConnectivity} onLogicDetail={p.onLogicDetail} onIoStudio={p.onIoStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} onEdit={p.onEdit} onConnect={p.onConnect} />}
+        {sel?.type === "instance" && <InstanceProps path={sel.path} onSelectEndpoint={p.onSelectEndpoint} onOpenSource={p.onOpenSource} onDrill={p.onDrill} onDesign={p.onDesign} onPortMap={p.onPortMap} onConnectivity={p.onConnectivity} onLogicDetail={p.onLogicDetail} onIoStudio={p.onIoStudio} onSpecStudio={p.onSpecStudio} onChangeSet={p.onChangeSet} onIssues={p.onIssues} onEdit={p.onEdit} onConnect={p.onConnect} />}
         {sel?.type === "endpoint" && <EndpointProps path={sel.path} onTrace={p.onTrace} onOpenSource={p.onOpenSource} onConnect={p.onConnect} onPathFrom={p.onPathFrom} onBulkFrom={p.onBulkFrom} onEdit={p.onEdit} />}
         {sel?.type === "edge" && <EdgeProps edge={sel.edge} onSelectEndpoint={p.onSelectEndpoint} />}
       </div>

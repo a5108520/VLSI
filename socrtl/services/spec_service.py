@@ -166,6 +166,14 @@ def rtl_pins(model: DesignModel, module: str) -> list[dict[str, str]]:
     return [{k: p[k] for k in ("name", "direction", "width")} for p in _facts(model, path)[2]]
 
 
+def rtl_params(model: DesignModel, module: str) -> list[dict[str, str]]:
+    """name / type / value of the parameters of ``module`` (localparams left out)."""
+    ids = {i.definition_id for i in model.instances if i.definition_name == module}
+    found = {p.name: {"name": p.name, "type": p.type_text or "", "value": str(p.value or "")}
+             for p in model.parameters if p.definition_id in ids and not p.is_local}
+    return [found[n] for n in sorted(found)]
+
+
 def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | None = None,
              blocks_planned: list[str] | None = None) -> Path:
     """Create ``spec/<ip>/`` (spec.yaml + one file per written or table section). An existing spec is refused."""

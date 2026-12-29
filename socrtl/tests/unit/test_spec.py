@@ -11,6 +11,8 @@ from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.logic_service.builder import build_logic_graph
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_draft import draft_diagram, draft_problems
+from socrtl.services.spec_interfaces import rtl_buses
+from socrtl.services.spec_service import rtl_pins
 from socrtl.services.spec_shells import build_shells, write_shells
 from socrtl.services.spec_diagram import diagrams
 from socrtl.services.spec_export import design_dossier, export_spec, markdown
@@ -251,3 +253,29 @@ def test_draft_interface_sidebands_are_generated_and_checked():
     assert "sideband signals differ" in draft_problems(data)[0]
     data["interfaces"][1]["sideband"] = "awaddr:8"
     assert "sideband is a list" in draft_problems(data)[0]
+
+
+def test_draft_connects_the_detected_interface_of_an_rtl_block(tmp_path):
+    (tmp_path / "uart.sv").write_text(
+        "module uart(input logic s_apb_psel, s_apb_penable, s_apb_pwrite, input logic [31:0] s_apb_paddr, s_apb_pwdata,\n"
+        "            output logic [31:0] s_apb_prdata, output logic s_apb_pready);\n"
+        "  assign s_apb_prdata = '0; assign s_apb_pready = 1'b1;\nendmodule\n", encoding="utf-8")
+    (tmp_path / "project.yaml").write_text(
+        'schema_version: "1.0"\nproject: {name: u, top: uart}\nsources:\n  - {language: systemverilog, files: [uart.sv]}\n',
+        encoding="utf-8")
+    m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    bus = rtl_buses(m, "uart")
+    assert [(b["protocol"], b["role"]) for b in bus] == [("APB", "slave")]
+    pins = rtl_pins(m, "uart")
+    data = {"module": "top", "blocks": [{"name": "cpu"}, {"name": "u_uart", "module": "uart", "source": "rtl", "pins": pins, "bus": bus}],
+            "interfaces": [{"block": "cpu", "name": "m_apb", "protocol": "APB", "role": "master"}],
+            "connections": [{"from": "cpu.m_apb", "to": f"u_uart.{bus[0]['name']}"}]}
+    assert not draft_problems(data)
+    for name, text in build_shells(data).items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert ".s_apb_paddr(cpu_m_apb_paddr)" in (tmp_path / "top.sv").read_text()
+    (tmp_path / "project.yaml").write_text(
+        'schema_version: "1.0"\nproject: {name: t, top: top}\nsources:\n  - {language: systemverilog, files: [uart.sv, cpu.sv, top.sv]}\n',
+        encoding="utf-8")
+    out = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    assert out.error_count == 0, [d.message for d in out.diagnostics]

@@ -106,6 +106,11 @@ module soc_top #(
         .rd       (mixed_rd)
     );
 
+    proto_ss u_proto (                   // AXI3 / AXI4 / AXI4-Lite / AHB / APB master-slave pairs
+        .clk   (clk_sys),
+        .rst_n (rst_sys_n)
+    );
+
     mc_array u_many (                    // 100 sibling cores: drill in for the big-scope behaviour
         .clk     (clk_sys),
         .rst_n   (rst_sys_n),

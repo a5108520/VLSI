@@ -15,8 +15,9 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from socrtl.services.spec_draft import dump, is_draft
+from socrtl.services.spec_interfaces import rtl_buses
 from socrtl.services.spec_export import export_spec, preview_section, render_spec
-from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_pins, sections_of
+from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_params, rtl_pins, sections_of
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
 SpecName = re.compile(NAME)
@@ -102,6 +103,21 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
         return {"folder": folder.as_posix(), "specs": names,
                 "drafts": [n for n in names if is_draft(folder.parent, n)]}
 
+    @app.get("/api/spec/for", tags=["spec"])
+    def spec_for(instance: str = "") -> dict[str, Any]:
+        """The specs that describe one instance (empty = the top)."""
+        def find(m: Any, root: Path) -> dict[str, Any]:
+            wanted, out = instance or m.project.top, []
+            for f in sorted((root / "spec").glob("*/spec.yaml")):
+                try:
+                    data = yaml.safe_load(f.read_text(encoding="utf-8-sig")) or {}
+                except (OSError, yaml.YAMLError):
+                    continue
+                if (data.get("instance") or (None if data.get("draft") else m.project.top)) == wanted:
+                    out.append(f.parent.name)
+            return {"specs": out}
+        return run(find)
+
     def section_path(root: Path, ip: str, sid: str) -> Path:
         if not (root / "spec" / ip / "spec.yaml").is_file():
             raise SpecError(f"no spec '{ip}'")
@@ -175,7 +191,8 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
     @app.get("/api/spec/rtl-pins", tags=["spec"])
     def spec_rtl_pins(module: str) -> dict[str, Any]:
         """The pins of one module, as elaborated in its first instance."""
-        return run(lambda m, _root: {"pins": rtl_pins(m, module)})
+        return run(lambda m, _root: {"pins": rtl_pins(m, module), "bus": rtl_buses(m, module),
+                                  "params": rtl_params(m, module)})
 
     @app.post("/api/spec/preview-section", tags=["spec"])
     def spec_preview_section(b: TextIn) -> dict[str, Any]:

@@ -10,6 +10,9 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await expect(page.getByTestId("node-soc_top.u_cluster")).toBeVisible();
   await expect(page.getByTestId("tree-node-soc_top.u_cluster")).toBeVisible();
 
+  // the right panel offers the spec of the clicked instance
+  await page.getByTestId("tree-node-soc_top.u_cluster").click();
+  await expect(page.getByTestId("props-spec")).toBeVisible();
   await page.getByTestId("menu-file-btn").click();
   await page.getByText("Spec Studio...").click();
   const panel = page.getByTestId("spec-panel");
@@ -79,5 +82,23 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await panel.getByTestId("spec-tables-button").click();
   await panel.getByTestId("spec-tables-button").click();
   await expect(panel.getByLabel("Ports 1 name")).toHaveValue("clk");
+  // a whole bus in one row: two interfaces, a proposed connection, the label in the drawing
+  await panel.getByTestId("spec-table-blocks").getByRole("button", { name: "+ Add row" }).click();
+  await panel.getByLabel("Blocks 3 name").fill("msys");
+  const buses = panel.getByTestId("spec-table-interfaces");
+  for (const [n, block, name, role] of [["1", "gpc", "m_axi", "master"], ["2", "msys", "s_axi", "slave"]]) {
+    await buses.getByRole("button", { name: "+ Add row" }).click();
+    await panel.getByLabel(`Interfaces ${n} block`).fill(block);
+    await panel.getByLabel(`Interfaces ${n} name`).fill(name);
+    await panel.getByLabel(`Interfaces ${n} role`).selectOption(role);
+  }
+  await panel.getByRole("button", { name: "Propose interface connections" }).click();
+  await panel.getByRole("button", { name: "Add ticked rows" }).click();
+  await expect(panel.getByLabel("Connections 2 from")).toHaveValue("gpc.m_axi");
+  await expect(panel.getByLabel("Connections 2 to")).toHaveValue("msys.s_axi");
+  await panel.getByTestId("spec-tables-save").click();
+  await expect(panel).toContainText("Saved the tables");
+  await panel.getByTestId("spec-preview-button").click();
+  await expect(view.locator("body")).toContainText("AXI4: m_axi \u2192 s_axi");
   expect(errors).toEqual([]);
 });

@@ -70,7 +70,7 @@ def draft_diagram(data: dict[str, Any]) -> str:
     nodes.append(NS(id="<boundary>", kind="boundary", label="", group_label=None, definition=None, group_size=1))
     edges = []
     buses = {(f"{r.get('block')}.{r.get('name')}" if r.get("block") else str(r.get("name"))): r
-             for r in data.get("interfaces") or [] if r.get("protocol") in spec_interfaces.PROTOCOLS}
+             for r in spec_interfaces.all_rows(data) if r.get("protocol") in spec_interfaces.PROTOCOLS}
     ports |= {end for end, r in buses.items() if not r.get("block")}
     for c in data.get("connections") or []:
         a, b = (("<boundary>" if str(x) in ports else str(x).partition(".")[0]) for x in (c.get("from"), c.get("to")))

@@ -1215,7 +1215,8 @@ export default function App() {
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
       {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={specFor ?? selectedInstance} schematic={dossierSch.current} onHelp={() => setHelpDoc("gui-spec")} />}
-      {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current} />}
+      {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current}
+        onIoStudio={(p) => setIoOpen(p)} onSpecStudio={openSpec} refresh={(ioOpen !== false ? 1 : 0) + (specOpen ? 2 : 0)} />}
     </div>
   );
 }

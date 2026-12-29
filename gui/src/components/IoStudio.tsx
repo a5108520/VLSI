@@ -45,7 +45,7 @@ export function IoStudio({ instance, onClose, onHelp, recipe, onBack }: { instan
   const apply = (p: Promise<IoOut>, msg?: string) => run(p, (r) => { setOut(r); if (msg) setNote(msg); });
 
   return (
-    <div className="xw io" data-testid="io-studio" role="dialog" aria-label="IO Studio">
+    <div className="xw io" style={{ zIndex: 60 }} data-testid="io-studio" role="dialog" aria-label="IO Studio">
       <div className="xw-title">
         <b>IO Studio</b>
         {st ? <span data-testid="io-module"><code>{st.module}</code> <span className="muted">{st.instances.length} instance(s)

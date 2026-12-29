@@ -29,6 +29,7 @@ sources:
       - rtl/mc_leaf.sv
       - rtl/mc_core.sv
       - rtl/mc_array.sv
+      - rtl/proto_ss.sv
       - rtl/sync_ff.sv
       - rtl/rst_sync.sv
       - rtl/sw_cell.sv

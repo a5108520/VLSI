@@ -33,7 +33,7 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   };
 
   const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); setDrafts(r.drafts); }).catch((e) => setLines([String(e)]));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); if (instance) api.specFor(instance).then((r) => { if (r.specs.length) { setPicked(r.specs[0]); setIp(r.specs[0]); } }).catch(() => {}); }, []);
 
   const run = async (action: () => Promise<string[]>) => {
     setBusy(true);

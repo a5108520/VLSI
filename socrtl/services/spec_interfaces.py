@@ -75,10 +75,47 @@ def signals(row: dict[str, Any]) -> list[tuple[str, int, str]]:
         (f"{row['name']}_{n}", w, flow) for n, w, flow in sidebands(row) or []]
 
 
+def rtl_buses(model: Any, module: str) -> list[dict[str, Any]]:
+    """The AXI / AHB / APB interfaces detected on ``module`` (first instance), with the real port of each signal."""
+    inst = min((i for i in model.instances if i.definition_name == module), key=lambda i: i.path, default=None)
+    if inst is None:
+        return []
+    widths = {e.id: e.width or 1 for e in model.endpoints if e.instance_id == inst.id}
+    ports = {e.name: e.width or 1 for e in model.endpoints if e.instance_id == inst.id}
+    out = []
+    for g in model.interface_groups:
+        if g.instance_id != inst.id or g.kind != "bus" or g.protocol not in PROTOCOLS or g.role not in ROLES:
+            continue
+        members = {m.name: [m.port_name, widths.get(m.endpoint_id, 1)] for m in g.members}
+        protocol, wid = g.protocol, f"{g.prefix or ''}wid"
+        if protocol == "AXI4" and wid in ports:   # WID exists in AXI3 only
+            protocol, members["wid"] = "AXI3", [wid, ports[wid]]
+        row = {"name": g.name, "protocol": protocol, "role": g.role, "members": members}
+        for key, param in (("addr", "ADDR_WIDTH"), ("data", "DATA_WIDTH"), ("id", "ID_WIDTH")):
+            if g.parameters.get(param):
+                row[key] = g.parameters[param]
+        out.append(row)
+    return out
+
+
+def all_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The typed interface rows and the interfaces of the blocks taken from RTL."""
+    return list(data.get("interfaces") or []) + [{**r, "block": str(b.get("name"))}
+                                                for b in data.get("blocks") or [] for r in b.get("bus") or []]
+
+
+def _by_member(row: dict[str, Any]) -> dict[str, tuple[str, int, str]]:
+    """{standard signal name: (pin, width, flow)}."""
+    if "members" in row:
+        flows = {n: f for n, _w, f in PROTOCOLS[row["protocol"]]}
+        return {m: (pin, int(width), flows[m]) for m, (pin, width) in row["members"].items() if m in flows}
+    return {pin[len(str(row["name"])) + 1:]: (pin, width, flow) for pin, width, flow in signals(row)}
+
+
 def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tuple[str, int]]], list[str]]:
     """(data with every interface written out as ports and connections,
     {block: {pin: (direction, width)}} of all interface pins, problems)."""
-    rows = data.get("interfaces") or []
+    rows = all_rows(data)
     if not rows:
         return data, {}, []
     problems: list[str] = []
@@ -92,7 +129,7 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
         bad = (not name and "no name" or row.get("protocol") not in PROTOCOLS and f"unknown protocol {row.get('protocol')}"
                or row.get("role") not in ROLES and "role must be master or slave"
                or block and block not in blocks and f"no block named {block}"
-               or block and blocks[block].get("source") == "rtl" and "a block from RTL has its own pins"
+               or block and blocks[block].get("source") == "rtl" and "members" not in row and "a block from RTL has its own interfaces"
                or any(_number(row, k) is None for k in DEFAULTS) and "addr, data and id must be numbers"
                or _number(row, "data") % 8 and "data width must be a multiple of 8"
                or sidebands(row) is None and "sideband is a list of name:width or name:width:s2m, with names not used by the protocol" or end in found and "defined twice")
@@ -100,6 +137,8 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
             problems.append(f"interface {end}: {bad}")
             continue
         found[end] = row
+        if "members" in row:   # real pins of an RTL module
+            continue
         for signal, width, flow in signals(row):
             direction = "output" if (flow == "m2s") == (row["role"] == "master") else "input"
             if block:
@@ -131,7 +170,12 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
         elif sidebands(x) != sidebands(y):
             problems.append(f"{label}: sideband signals differ: both ends need the same names, widths and directions")
         else:
-            for (sa, width, flow), (sb, _w, _f) in zip(signals(x), signals(y)):
+            left, right = _by_member(x), _by_member(y)
+            for member in (m for m in left if m in right):
+                (sa, width, flow), (sb, other, _f) = left[member], right[member]
+                if width != other:
+                    problems.append(f"{label}: {member} is {width} bit(s) on one side and {other} on the other")
+                    continue
                 ea = f"{x['block']}.{sa}" if x.get("block") else sa
                 eb = f"{y['block']}.{sb}" if y.get("block") else sb
                 source, target = (ea, eb) if flow == "m2s" else (eb, ea)

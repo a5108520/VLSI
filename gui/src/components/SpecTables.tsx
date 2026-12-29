@@ -32,6 +32,7 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
   const [pin, setPin] = useState("");
   const [modules, setModules] = useState<string[]>([]);
   const [module, setModule] = useState("");
+  const [proposals, setProposals] = useState<{ row: Row; on: boolean }[]>([]);
   useEffect(() => { api.specRtlModules().then((r) => setModules(r.modules)).catch(say); }, []);
   const mark = (value: boolean) => { setDirty(value); onDirty(value); };
   const say = (e: unknown) => onMessage([e instanceof Error ? e.message : String(e)]);
@@ -46,19 +47,20 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
   const rtl = lists.blocks.flatMap((b) => ((b.pins as Row[] | undefined) ?? []).map((p) => ({ end: `${text(b.name)}.${text(p.name)}`, direction: text(p.direction) })));
   const addRtl = async () => {
     try {
-      const { pins: found } = await api.specRtlPins(module);
+      const { pins: found, bus, params } = await api.specRtlPins(module);
       const used = new Set(names);
       let name = `u_${module}`;
       for (let n = 2; used.has(name); n++) name = `u_${module}_${n}`;
-      change("blocks", [...lists.blocks, { name, module, copies: 1, state: "real", review: "ok", source: "rtl", pins: found }]);
-      onMessage([`Added ${name} with ${found.length} pins from the RTL. Save the tables to keep it.`]);
+      change("blocks", [...lists.blocks, { name, module, copies: 1, state: "real", review: "ok", source: "rtl", pins: found, bus, params }]);
+      onMessage([`Added ${name} with ${found.length} pins from the RTL; interfaces: ${bus.map((b) => `${String(b.name)} (${String(b.protocol)} ${String(b.role)})`).join(", ") || "none detected"}. Save the tables to keep it.`]);
     } catch (e) { say(e); }
   };
   const names = [...lists.ports, ...lists.blocks].map((r) => text(r.name));
   const pins = lists.connections.flatMap((c) => [text(c.from), text(c.to)]).filter((x) => x.includes("."));
-  const buses = lists.interfaces.filter((r) => text(r.name)).map((r) => {
+  const fromRtl = lists.blocks.flatMap((b) => ((b.bus as Row[] | undefined) ?? []).map((r): Row => ({ ...r, block: b.name })));
+  const buses = [...lists.interfaces, ...fromRtl].filter((r) => text(r.name)).map((r) => {
     const end = text(r.block) ? `${text(r.block)}.${text(r.name)}` : text(r.name);
-    return { end, protocol: text(r.protocol), widths: `${text(r.addr)}/${text(r.data)}/${text(r.id)}/${text(r.sideband)}`, drives: (text(r.role) === "master") === !!text(r.block) };
+    return { end, protocol: text(r.protocol), widths: `${text(r.addr) || "32"}/${text(r.data) || "32"}/${["AXI3", "AXI4"].includes(text(r.protocol)) ? text(r.id) || "4" : ""}/${text(r.sideband)}`, drives: (text(r.role) === "master") === !!text(r.block) };
   });
   const busEnds = new Set(buses.map((b) => b.end));
   const propose = () => {
@@ -68,13 +70,22 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
       const to = buses.find((b) => !b.drives && !taken.has(b.end) && b.protocol === from.protocol && b.widths === from.widths && b.end.split(".")[0] !== from.end.split(".")[0]);
       if (to) { added.push({ from: from.end, to: to.end }); taken.add(to.end); }
     }
-    change("connections", [...lists.connections, ...added]);
-    onMessage([added.length ? `Proposed ${added.length} rows (same protocol and widths, paired in table order). Check them, then save.` : "No free master and slave with the same protocol and widths."]);
+    setProposals(added.map((row) => ({ row, on: true })));
+    onMessage([added.length ? `${added.length} proposals (same protocol and widths, paired in table order): tick the ones you want.` : "No free master and slave with the same protocol and widths."]);
   };
   const ends = (not: string) => [...new Set([...[...ports].filter(([n, d]) => n && d !== not).map(([n]) => n), ...blocks,
     ...buses.filter((b) => b.drives === (not === "output")).map((b) => b.end),
     ...rtl.filter((p) => p.direction !== (not === "output" ? "input" : "output")).map((p) => p.end),
     ...blocks.flatMap((b) => [...ports.keys()].filter(Boolean).map((n) => `${b}.${n}`)), ...pins])];
+  // shown beside each suggestion, so "blocka." lists what that block has
+  const about = (end: string) => {
+    const bus = buses.find((b) => b.end === end);
+    if (bus) return `${bus.protocol} interface`;
+    const pinned = lists.blocks.flatMap((b) => rows(b, "pins").map((p) => ({ end: `${text(b.name)}.${text(p.name)}`, p }))).find((x) => x.end === end);
+    if (pinned) return `${text(pinned.p.direction)} ${text(pinned.p.width)} bit, RTL pin`;
+    if (ports.has(end)) return `${ports.get(end)} port`;
+    return blocks.includes(end) ? "block" : "pin";
+  };
   const problem = (c: Row) => {
     const from = text(c.from), to = text(c.to), width = text(c.signals);
     if (!from || !to) return "fill From and To";
@@ -94,6 +105,45 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
     change("connections", [...lists.connections, ...added]);
     onMessage([added.length ? `Added ${added.length} rows. Check them, then save.` : "Every block already has that pin connected."]);
   };
+  const rows = (b: Row, key: string) => (b[key] as Row[] | undefined) ?? [];
+  const paramsOf = (block: string) => lists.blocks.filter((b) => !block || text(b.name) === block).flatMap((b) => rows(b, "params"));
+  const knownPins = lists.blocks.flatMap((b) => rows(b, "pins"));
+  // what follows from the value just typed: only empty or default cells are filled
+  const complete = (key: Key, row: Row, column: string): Row => {
+    if (key === "parameters" && column === "name") {
+      const known = paramsOf(text(row.block)).find((p) => text(p.name) === text(row.name));
+      if (known) return { ...row, type: text(row.type) || known.type, value: text(row.value) || known.value };
+    }
+    if (key === "ports" && column === "name") {
+      const known = knownPins.find((p) => text(p.name) === text(row.name));
+      if (known) return { ...row, direction: known.direction, width: known.width };
+    }
+    if (key === "interfaces" && (column === "protocol" || column === "role" || column === "block")) {
+      const auto = !text(row.name) || /^[ms]_(axi|ahb|apb)\d*$/.test(text(row.name));
+      const stem = `${text(row.role) === "slave" ? "s" : "m"}_${text(row.protocol).slice(0, 3).toLowerCase()}`;
+      const used = new Set(lists.interfaces.filter((x) => x !== row && text(x.block) === text(row.block)).map((x) => text(x.name)));
+      let name = stem;
+      for (let n = 2; used.has(name); n++) name = `${stem}${n}`;
+      const next: Row = auto ? { ...row, name } : { ...row };
+      const same = column === "protocol" && [...lists.interfaces, ...fromRtl].find((x) => x !== row && text(x.protocol) === text(row.protocol));
+      if (same) for (const k of ["addr", "data", "id"]) if (same[k]) next[k] = String(same[k]);
+      return next;
+    }
+    return row;
+  };
+  const proposePins = () => {
+    const taken = new Set(lists.connections.map((c) => text(c.to)));
+    const added: Row[] = [];
+    for (const b of lists.blocks) {
+      for (const p of rows(b, "pins")) {
+        const name = text(p.name), end = `${text(b.name)}.${name}`, side = ports.get(name);
+        if (side === "input" && text(p.direction) === "input" && !taken.has(end)) added.push({ from: name, to: end });
+        if (side === "output" && text(p.direction) === "output" && !taken.has(name)) { added.push({ from: end, to: name }); taken.add(name); }
+      }
+    }
+    setProposals(added.map((row) => ({ row, on: true })));
+    onMessage([added.length ? `${added.length} proposals: tick the ones you want.` : "No unconnected RTL pin has the name of a port."]);
+  };
   const save = async () => {
     try {
       const r = await api.specSaveLists(ip, lists);
@@ -106,10 +156,11 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
 
   return (
     <div data-testid="spec-tables" style={{ marginTop: 8, fontSize: 12 }}>
+      <datalist id="spec-pins">{[...new Set(knownPins.map((p) => text(p.name)))].filter((n) => !ports.has(n)).map((n) => <option key={n} value={n} />)}</datalist>
       <datalist id="spec-blocks">{blocks.map((n) => <option key={n} value={n} />)}</datalist>
       <datalist id="spec-types">{["int", "integer", "bit", "logic [7:0]", "string", "real"].map((n) => <option key={n} value={n} />)}</datalist>
-      <datalist id="spec-from">{ends("output").map((n) => <option key={n} value={n} />)}</datalist>
-      <datalist id="spec-to">{ends("input").map((n) => <option key={n} value={n} />)}</datalist>
+      <datalist id="spec-from">{ends("output").map((n) => <option key={n} value={n} label={about(n)} />)}</datalist>
+      <datalist id="spec-to">{ends("input").map((n) => <option key={n} value={n} label={about(n)} />)}</datalist>
       {TABLES.map(({ key, title, columns, row }) => (
         <div key={key} data-testid={`spec-table-${key}`} style={{ marginBottom: 12 }}>
           <b>{title}</b>
@@ -118,7 +169,7 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
             <thead><tr>{columns.map((c) => <th key={c} style={{ textAlign: "left" }}>{LABELS[c] ?? c}</th>)}<th /></tr></thead>
             <tbody>
               {lists[key].map((r, i) => {
-                const set = (column: string, value: string) => change(key, lists[key].map((x, j) => (j === i ? { ...x, [column]: value } : x)));
+                const set = (column: string, value: string) => change(key, lists[key].map((x, j) => (j === i ? complete(key, Object.assign(x, { [column]: value }), column) : x)));
                 return (
                   <tr key={i}>
                     {columns.map((c) => (
@@ -137,8 +188,9 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
                             {["blue", "green", "orange", "purple", "red", "yellow", "gray"].map((d) => <option key={d}>{d}</option>)}
                           </select>
                         ) : (
-                          <input aria-label={`${title} ${i + 1} ${c}`} value={String(r[c] ?? "")} list={c === "from" || c === "to" ? `spec-${c}` : c === "block" ? "spec-blocks" : c === "type" ? "spec-types" : undefined}
-                                 onChange={(e) => set(c, e.target.value)} style={{ width: "100%" }} />
+                          <>{c === "name" && key === "parameters" && <datalist id={`spec-param-${i}`}>{paramsOf(text(r.block)).map((p, n) => <option key={n} value={text(p.name)} />)}</datalist>}
+                          <input aria-label={`${title} ${i + 1} ${c}`} value={String(r[c] ?? "")} list={c === "from" || c === "to" ? `spec-${c}` : c === "block" ? "spec-blocks" : c === "type" ? "spec-types" : c === "name" && key === "parameters" ? `spec-param-${i}` : c === "name" && key === "ports" ? "spec-pins" : undefined}
+                                 onChange={(e) => set(c, e.target.value)} style={{ width: "100%" }} /></>
                         )}
                       </td>
                     ))}
@@ -147,8 +199,25 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
                   </tr>
                 );
               })}
+              {key === "interfaces" && fromRtl.map((r, i) => (
+                <tr key={`rtl-${i}`} data-testid="spec-rtl-interface" style={{ color: "#64748b" }} title="Detected on the RTL module; read only here">
+                  {columns.map((c) => <td key={c}>{String(r[c] ?? "")}</td>)}<td>from RTL</td>
+                </tr>
+              ))}
             </tbody>
           </table>
+          {key === "connections" && proposals.length > 0 && (
+            <div data-testid="spec-proposals" style={{ border: "1px solid #cbd5e1", padding: 6, margin: "6px 0" }}>
+              {proposals.map((p, i) => (
+                <label key={i} style={{ display: "block" }}>
+                  <input type="checkbox" checked={p.on} onChange={(e) => setProposals(proposals.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} />
+                  {` ${text(p.row.from)} \u2192 ${text(p.row.to)}`}
+                </label>
+              ))}
+              <button disabled={!proposals.some((p) => p.on)} onClick={() => { change("connections", [...lists.connections, ...proposals.filter((p) => p.on).map((p) => p.row)]); setProposals([]); }}>Add ticked rows</button>
+              <button onClick={() => setProposals([])} style={{ marginLeft: 6 }}>Discard</button>
+            </div>
+          )}
           <button onClick={() => change(key, [...lists[key], { ...row }])}>+ Add row</button>
           {key === "blocks" && (
             <span style={{ marginLeft: 12 }}>
@@ -159,6 +228,7 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
               <button disabled={!module} onClick={addRtl} style={{ marginLeft: 6 }}>Add from existing RTL</button>
             </span>
           )}
+          {key === "connections" && knownPins.length > 0 && <button onClick={proposePins} style={{ marginLeft: 8 }}>Propose pin connections</button>}
           {key === "connections" && buses.length > 0 && <button onClick={propose} style={{ marginLeft: 8 }}>Propose interface connections</button>}
           {key === "connections" && (
             <div data-testid="spec-bulk" style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>

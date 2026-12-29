@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, outputRun, type ExportOut, type FilelistOut } from "../api";
+import { ExportMissing } from "./ExportMissing";
 
 /* "Export & filelists" as a short wizard: the first choice decides which steps are shown below it.
    1 What to make:   files in a folder | a filelist | an HTML design dossier
@@ -82,7 +83,8 @@ function Choices<T extends string>({ name, items, value, onPick, testid, idPrefi
   );
 }
 
-export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, scope, schematic }: {
+export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, scope, schematic, onIoStudio, onSpecStudio, refresh = 0 }: {
+  onIoStudio: (instance: string) => void; onSpecStudio: (instance: string) => void; refresh?: number;
   onClose: () => void; initialRoot: string | null; defaultSnapshot: string; scope?: string | null; schematic?: import("./Schematic").DossierSchematic | null; focus?: number;
 }) {
   // ---------------------------------------------------------------- shared
@@ -702,6 +704,7 @@ export function ExportWorkspace({ onClose, initialRoot, defaultSnapshot, focus, 
 
 
       <section className="xp xstep" data-testid="xp-make">
+                      {want.DOSSIER && <ExportMissing scope={dScope} refresh={refresh} onIo={onIoStudio} onSpec={onSpecStudio} />}
         <div className="xfoot">
           <span className="muted">Everything ticked goes into one run folder: <code>{outBase}</code></span>
           {makeBlocked() && <span className="muted small" data-testid="xw-make-why">{makeBlocked()}</span>}

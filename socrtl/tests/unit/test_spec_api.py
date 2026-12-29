@@ -83,3 +83,6 @@ def test_new_check_export_with_schematic(soc, tmp_path):  # noqa: F811
     for part in (">Table 6-1</a>", ">Figure 6-1</a>", ">Section 6.1</a>", "missing reference: nope", "color:#b42318",
                  "<mark>mark</mark>", "<i>it</i>", "<code>**raw**</code>", "data:image/png;base64,", "&lt;script&gt;"):
         assert part in h, part
+    assert "params" in c.get(f"/api/spec/rtl-pins?module={modules[0]}").json()
+    assert c.get(f"/api/spec/for?instance={m.project.top}").json()["specs"] == ["top"]
+    assert c.get("/api/spec/for?instance=nowhere").json()["specs"] == []

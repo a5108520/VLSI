@@ -37,7 +37,14 @@ Keep this file current: add every new request, and change a status only after it
 | 22 | Sideband signals in interfaces | Done |
 | 23 | Block diagram wires carry text saying what is connected | Done, not reviewed visually |
 | 24 | Larger Spec Studio window | Done, not reviewed visually |
-| 25 | Detect AXI / APB interfaces on existing RTL blocks (proposed by RICA) | Not started |
+| 25 | Detect AXI / APB interfaces on existing RTL blocks (proposed by RICA) | Done (first instance of the module) |
+| 26 | Suggest values (parameters, interfaces, connectivity) from RTL, IP catalog and defined rows | Partly: from RTL blocks and the tables; IP catalog comes with requirement 6 |
+| 29 | At export, when the IO definition or spec does not exist: offer to create it, or skip it | Done: Export window, Design dossier step |
+| 27 | Spec Studio in the right panel when an instance is clicked | Done: Specification section in Properties |
+| 30 | Suggest registers from existing RTL; the user can edit them | Not started |
+| 31 | A block from the IP catalog brings the spec of the IP (kept beside ip.yaml) | Not started, needs requirement 6 |
+| 32 | RTL interfaces listed in the Interfaces table; proposals with tick boxes; `block.` suggestions | Done, not reviewed visually |
+| 33 | Connectivity / Port map: reconnect, modify or add connections; type an instance name to list its ports; propose by name or protocol interface (reuse bulk search / edit) | Not started |
 
 ## Proposed order (not yet agreed)
 1. Real editor (14 to 17): toolbar and live preview over the same `sections/*.md` files, so export and version control stay as they are.

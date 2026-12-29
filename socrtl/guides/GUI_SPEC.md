@@ -2,6 +2,8 @@
 
 Write the implementation specification of a block or design. Open it with **File > Spec Studio...**. Specs are kept in `spec/<name>/` next to `project.yaml`; generated files go to `out/`.
 
+Click an instance: **Properties** has a **Specification** section to create or open its spec. When you export a design dossier and the instance has no IO definition or spec, the export window offers to create it or **Skip**; export is never blocked.
+
 ## Start a spec
 
 | Button | What it does |
@@ -24,6 +26,8 @@ Press **Save tables** when done. An existing name is suggested while you type.
 | **Connections** | one row per wire or bus: **From (driver)** to **To (receiver)**. Use a port, a block or `block.pin`. **Width** is only needed between two blocks |
 | **Parameters** | **Block** empty = this module. **Type** is the Verilog type (`int`, `bit [3:0]`, `string`) and may stay empty. **Value** is the default |
 
+Values are suggested from the RTL blocks and your own rows: a parameter name fills its type and value; a port named like a block pin takes its direction and width; a new interface gets a name and the widths of one with the same protocol. **Propose pin connections** wires RTL pins to ports of the same name. Check what is filled in. The IP catalog is not a source yet.
+
 To connect one signal to every block (a clock, a reset), use **Connect ... of every block** under Connections.
 
 ## Interfaces (AXI3, AXI4, AXI4-Lite, AHB, APB)
@@ -38,7 +42,7 @@ One row stands for all signals of a bus.
 | **addr**, **data**, **id** | widths in bits (empty = 32, 32, 4) |
 | **sideband** | extra signals: `awuser:8, ruser:4:s2m` is name:width; `s2m` = slave to master, otherwise master to slave |
 
-Connect two buses with **one** Connections row, e.g. `gpc.m_axi` to `msys.s_axi`. **Propose interface connections** adds rows for free masters and slaves; check each one. Protocol, widths and sideband signals must be the same on both ends. AHB is the point-to-point (AHB-Lite) set. Blocks added from RTL keep their own pins and cannot use interface rows.
+Connect two buses with **one** Connections row, e.g. `gpc.m_axi` to `msys.s_axi`. **Propose interface connections** (and **Propose pin connections**) lists proposals with tick boxes; **Add ticked rows** puts only those into Connections. Interfaces of RTL blocks are listed in the Interfaces table, grey and read only. Type `blockname.` in From or To to see that block's interfaces and pins. Protocol, widths and sideband signals must be the same on both ends. AHB is the point-to-point (AHB-Lite) set. A block **added from existing RTL** brings the AXI / AHB / APB interfaces detected on its ports (the message after adding lists them). Use them in Connections like any other, e.g. `u_dma.m_axi` to `msys.s_axi`; signals that only one side has stay unconnected. If none is detected, connect pins one by one.
 
 ## Writing the text
 
@@ -57,6 +61,37 @@ Pick a section on the left. Select text, then use the toolbar.
 | **Insert timing** | one line per signal: `clk : clock 4` or `req : 0 1 1 0` |
 
 Sections, subsections, tables and figures are numbered by themselves. **Save** keeps the text; **Cancel** drops it.
+
+## Markdown you can type
+
+Section text is Markdown. Type it yourself or use the toolbar.
+
+```text
+## Subsection                  (### and #### go one level deeper)
+
+A paragraph. Leave an empty line between paragraphs.
+
+- a bullet                     (* works too)
+- another bullet
+
+**bold**   *italic*   `code`   ==highlight==   {red:warning}
+[link text](https://example.com)
+
+Table: Channel priorities {#tbl-prio}
+| Channel | Priority |
+|---|---|
+| 0 | high |
+
+![Request path](images/path.png){#fig-path}
+
+See [@tbl-prio].               (becomes "Table 3-1")
+
+<!-- a comment: not shown in the export -->
+```
+
+The first `# Title` line of a section is not repeated in the export. Three backticks around lines keep them as they are (code); `fsm` or `timing` after the opening backticks draws a figure.
+
+Not supported yet: numbered lists, nested lists, block quotes (`>`), `_underscore italic_`, strikethrough, horizontal lines, images from a web address, HTML tags.
 
 ## Module shells
 

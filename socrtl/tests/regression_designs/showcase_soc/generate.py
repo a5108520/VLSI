@@ -3,6 +3,7 @@ soc_v1_rs (soc_v1 + deep rs fan-out), axi_soc (AXI/APB), mixed_soc (VHDL + SV), 
 always-on power branch generated here.   python socrtl/tests/regression_designs/showcase_soc/generate.py
 """
 import shutil
+import sys
 from pathlib import Path
 
 D = Path(__file__).resolve().parent
@@ -163,10 +164,37 @@ top = top.replace("    assign status_o = gpu_status ^ {24'd0, cfg_bus[7:0]};",
     );
 
     assign status_o = gpu_status ^ {24'd0, cfg_bus[7:0]} ^ many_q ^ {23'd0, mixed_rd, irq_axi ^ many_v ^ (|many_irq) ^ aon_pwr_ok};""", 1)
+# protocol pairs: one master and one slave per bus, for Spec Studio / Interfaces ("Add from existing RTL")
+sys.path.insert(0, str(D.parents[3]))
+from socrtl.services.spec_interfaces import signals  # noqa: E402
+
+PAIRS = [("axi3", "AXI3", "axi"), ("axi4", "AXI4", "axi"), ("axil", "AXI4-Lite", "axi"), ("ahb", "AHB", "ahb"), ("apb", "APB", "apb")]
+nets, insts, mods = [], [], []
+for tag, protocol, short in PAIRS:
+    for role, prefix in (("master", f"m_{short}"), ("slave", f"s_{short}")):
+        ports, ties, pins = ["    input  logic        clk", "    input  logic        rst_n"], [], ["        .clk (clk)", "        .rst_n (rst_n)"]
+        for name, width, flow in signals({"name": prefix, "protocol": protocol}):
+            out = (flow == "m2s") == (role == "master")
+            rng = f"[{width - 1}:0] " if width > 1 else ""
+            ports.append(f"    {'output' if out else 'input ':<6} logic {rng}{name}")
+            if out:
+                ties.append(f"    assign {name} = '0;")
+            member = name[len(prefix) + 1:]
+            pins.append(f"        .{name} ({tag}_{member})")
+            if role == "master":
+                nets.append(f"    logic {rng}{tag}_{member};")
+        mod = f"{tag}_{role}_ip"
+        mods.append(f"// {protocol} {role} (showcase protocol pair)\nmodule {mod} (\n" + ",\n".join(ports) + "\n);\n" + "\n".join(ties) + "\nendmodule\n")
+        insts.append(f"    {mod} u_{tag}_{role} (\n" + ",\n".join(pins) + "\n    );")
+mods.append("module proto_ss (\n    input logic clk,\n    input logic rst_n\n);\n" + "\n".join(nets + insts) + "\nendmodule\n")
+(D/"rtl/proto_ss.sv").write_text("\n".join(mods))
+assert top.count("    mc_array u_many (") == 1
+top = top.replace("    mc_array u_many (", "    proto_ss u_proto (                   // AXI3 / AXI4 / AXI4-Lite / AHB / APB master-slave pairs\n"
+                  "        .clk   (clk_sys),\n        .rst_n (rst_sys_n)\n    );\n\n    mc_array u_many (")
 (D/"rtl/soc_top.sv").write_text(top)
 sv = ["gpc_top","gpu_top","pwr_ctl","accel_top","cluster_top","cpu","noc","smmu","ddr",
       "gpu_ip","noc_ip","apb_bridge","apb_periph","axi_soc","crc_lane","cfg_regs","msoc_top",
-      "mc_leaf","mc_core","mc_array"] + list(reversed(aon_files)) + ["soc_top"]
+      "mc_leaf","mc_core","mc_array","proto_ss"] + list(reversed(aon_files)) + ["soc_top"]
 (D/"project.yaml").write_text("""schema_version: "1.0"
 # showcase_soc: ONE design with every demo scenario (see README "Showcase SoC"). Not a test fixture of exact counts
 # beyond test_showcase.py: soc_v1 / soc_v1_rs / axi_soc / mixed_soc stay the regression fixtures.
