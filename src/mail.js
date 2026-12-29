@@ -42,7 +42,10 @@ function create(db, { dir }) {
 
   function events() {
     const out = [], t = nowD();
-    const emp = new Map(all('SELECT * FROM employee').map(e => [e.id, e]));
+    const empRows = all('SELECT * FROM employee');
+    const emp = new Map(empRows.map(e => [e.id, e]));
+    const empByEmail = new Map(empRows.map(e => [String(e.email || '').toLowerCase(), e.name]));
+    const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 220 ? s.slice(0, 217) + '...' : s; };
     const em = id => (id != null && emp.get(id) ? emp.get(id).email : null);
     const headRows = all("SELECT email, department FROM employee WHERE active=1 AND " + sqlHas('DeptHead'));
     const headsOf = e => headRows.filter(h => e.department == null || h.department == null || h.department === e.department).map(h => h.email);   // the head of the engineer's own department
@@ -52,6 +55,10 @@ function create(db, { dir }) {
     for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
       const y = c.year, others = new Set();
       const rows = all("SELECT e.*, s.status st, s.goal_done gd, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
+      const latestSbAct = new Map();
+      for (const r of all("SELECT id, object, ts, actor, action, after FROM audit_log WHERE action IN ('Sent back','Submitted goals','Confirmed goals','Reopened goals','Submitted self level','Submitted review level') AND object LIKE ? ORDER BY id DESC", '% ' + y)) {
+        if (!latestSbAct.has(r.object)) latestSbAct.set(r.object, r);
+      }
       for (const e of rows) {
         out.push({ key: 'open:' + y, to: [e.email], subject: 'Skill assessment ' + y + ' is open - please complete your self-evaluation',
           href: '#form/' + e.code,
@@ -65,11 +72,30 @@ function create(db, { dir }) {
         body: 'Hello,\n\nThe ' + y + ' skill assessment is open. Review deadline: ' + (c.review_due || '-') + ', final approval deadline: ' + (c.final_due || '-') + '. You will get a mail whenever an engineer is waiting for you.' + link('#sections/section') });
       for (const e of rows) {
         const link1 = link('#form/' + e.code);
+        const sb = latestSbAct.get(e.name + ' ' + y);
+        const isSb = !!(sb && sb.action === 'Sent back' && sb.after);
+        const sbComment = isSb ? sb.after.slice(sb.after.indexOf(': ') + 2) : '';
+        const sbActor = isSb ? (empByEmail.get(String(sb.actor || '').toLowerCase()) || sb.actor) : '';
+        const sbGoal = isSb && e.st === 'Draft' && e.gd === 0 && !!c.goal_due && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: '));
+        const sbSelf = isSb && e.st === 'Draft' && e.gd === 1 && sb.after.startsWith('Draft: ');
+        const sbRev = isSb && e.st === 'SelfEvaluated' && sb.after.startsWith('SelfEvaluated: ');
+        if (sbGoal) out.push({ key: 'sb:' + y + ':' + e.code + ':Goal:' + sb.id, to: [e.email].concat(approversOf(e)), subject: 'Sent back (Personal goals): ' + e.name,
+          href: '#form/' + e.code,
+          summary: sbActor + ' sent back ' + e.name + "'s personal goals — Feedback: " + clip(sbComment),
+          body: sbActor + ' sent back ' + e.name + "'s " + y + ' personal goals for revision.\n\nFeedback: ' + sbComment + link1 });
+        if (sbSelf) out.push({ key: 'sb:' + y + ':' + e.code + ':Self:' + sb.id, to: [e.email].concat(approversOf(e)), subject: 'Sent back (Self-evaluation): ' + e.name,
+          href: '#form/' + e.code,
+          summary: sbActor + ' sent back ' + e.name + "'s self-evaluation — Feedback: " + clip(sbComment),
+          body: sbActor + ' sent back ' + e.name + "'s " + y + ' self-evaluation for revision.\n\nFeedback: ' + sbComment + link1 });
+        if (sbRev) out.push({ key: 'sb:' + y + ':' + e.code + ':Review:' + sb.id, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Sent back (Review): ' + e.name,
+          href: '#form/' + e.code,
+          summary: sbActor + ' sent back ' + e.name + "'s review — Feedback: " + clip(sbComment),
+          body: sbActor + ' sent back ' + e.name + "'s " + y + ' review for revision.\n\nFeedback: ' + sbComment + link1 });
         if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Goal confirmation needed: ' + e.name,
           href: '#form/' + e.code,
           summary: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation.',
           body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation (approver copied as watcher).' + link1 });
-        if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Review needed: ' + e.name,
+        if (e.st === 'SelfEvaluated' && !sbRev) out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Review needed: ' + e.name,
           href: '#form/' + e.code,
           summary: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for review.',
           body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review (approver copied as watcher).' + link1 });

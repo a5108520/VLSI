@@ -100,5 +100,22 @@ const MGR = 'manager.a@example.com', A01 = 'eng.a01@example.com';
   check('engineer sees published update with reviewer notes and approver comments', r.j.sent.some(i => i.kind === 'published' && /Reviewer notes/.test(i.text) && /Approver comments - RTL: Agree, approve/.test(i.text)), r.j.sent.map(i => i.text));
   const V1 = (await (await fetch(base + '/api/version')).json()).v;
   check('data version changed after the writes of this suite', V1 !== V0, { V0, V1 });
+  // ---- send-back notifications clearly show revision title + actor name + comment
+  r = await call('POST', '/api/form/A12/reject', MGR, { comment: 'Please check RTL score' });
+  check('approver sends back A12 review', r.s === 200 && r.j.status === 'SelfEvaluated', r);
+  r = await call('GET', '/api/notifications', 'reviewer.a1@example.com');
+  check('reviewer todo shows Sent back: Revise review with approver name and comment (not Review request)',
+    r.j.todo.some(i => i.kind === 'sentback' && i.crit && /Sent back: Revise review/.test(i.title) && /Manager A/.test(i.text) && /Please check RTL score/.test(i.text)) &&
+    !r.j.todo.some(i => i.title === 'Review request' && i.href === '#form/A12'),
+    r.j.todo.map(i => i.title + ' | ' + i.text));
+  r = await call('POST', '/api/form/A12/reject', 'reviewer.a1@example.com', { comment: 'Update L&D actual' });
+  check('reviewer sends back A12 self-evaluation', r.s === 200 && r.j.status === 'Draft', r);
+  r = await call('GET', '/api/notifications', 'eng.a12@example.com');
+  check('engineer todo shows Sent back: Revise self-evaluation with reviewer name and comment',
+    r.j.todo.some(i => i.kind === 'sentback' && i.crit && /Sent back: Revise self-evaluation/.test(i.title) && /Reviewer A1/.test(i.text) && /Update L&D actual/.test(i.text)),
+    r.j.todo.map(i => i.title + ' | ' + i.text));
+  check('engineer sent also shows send-back comment',
+    r.j.sent.some(i => i.kind === 'sentback' && /Self-evaluation/.test(i.text) && /Reviewer A1/.test(i.text) && /Update L&D actual/.test(i.text)),
+    r.j.sent.map(i => i.title + ' | ' + i.text));
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

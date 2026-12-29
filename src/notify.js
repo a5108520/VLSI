@@ -52,10 +52,11 @@ function create(db, { HttpError }) {
     }
     const latestGoalAct = new Map();
     const latestSbAct = new Map();
-    for (const r of all("SELECT object, ts, actor, action, after FROM audit_log WHERE action IN ('Confirmed goals','Reopened goals','Submitted goals','Sent back','Submitted self level','Submitted review level') AND object LIKE ? ORDER BY id DESC", '% ' + y)) {
+    for (const r of all("SELECT id, object, ts, actor, action, after FROM audit_log WHERE action IN ('Confirmed goals','Reopened goals','Submitted goals','Sent back','Submitted self level','Submitted review level') AND object LIKE ? ORDER BY id DESC", '% ' + y)) {
       if (!latestSbAct.has(r.object)) latestSbAct.set(r.object, r);
       if ((r.action === 'Confirmed goals' || r.action === 'Reopened goals' || r.action === 'Submitted goals') && !latestGoalAct.has(r.object)) latestGoalAct.set(r.object, r);
     }
+    const empNameByEmail = new Map(all('SELECT lower(email) em, name FROM employee').map(r => [r.em, r.name]));
     const subLabels = new Map(all('SELECT b.id, b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id').map(b => [Number(b.id), b]));
     const noteList = (id, yr, col, labelTxt) => {
       if (!['self_note', 'reviewer_note', 'final_note'].includes(col)) return '';
@@ -70,10 +71,35 @@ function create(db, { HttpError }) {
     };
     for (const e of emps) {
       const ts = e.updated_at || '', objKey = e.name + ' ' + y;
-      if (goalOpen(e) && me.id === e.id) todo.push({ key: 'goal:' + y + ':' + e.id, kind: 'goal', title: 'Set your personal goals', text: 'Cycle ' + y + ': set a goal for every skill and sub-skill, then submit. Due ' + cy.goal_due + '.', ts, href: '#form/' + e.code });
+      const sb = latestSbAct.get(objKey);
+      const isSb = !!(sb && sb.action === 'Sent back' && sb.after);
+      const sbComment = isSb ? sb.after.slice(sb.after.indexOf(': ') + 2) : '';
+      const sbActor = isSb ? (empNameByEmail.get(String(sb.actor || '').toLowerCase()) || sb.actor) : '';
+      const sbForGoal = isSb && goalOpen(e) && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: '));
+      const sbForSelf = isSb && e.status === 'Draft' && !goalOpen(e) && !goalReview(e) && sb.after.startsWith('Draft: ');
+      const sbForReview = isSb && e.status === 'SelfEvaluated' && sb.after.startsWith('SelfEvaluated: ');
+      if (goalOpen(e)) {
+        if (sbForGoal && (me.id === e.id || isTestAdmin(me))) {
+          todo.push({ key: 'goal:' + y + ':' + e.id + ':sb:' + sb.id, kind: 'sentback', crit: true, title: 'Sent back: Revise personal goals' + (me.id === e.id ? '' : ' (' + e.name + ')'), text: sbActor + ' sent back personal goals for ' + e.name + ': "' + clip(sbComment) + '" (Due ' + cy.goal_due + ').', ts: sb.ts, href: '#form/' + e.code });
+        } else if (me.id === e.id) {
+          todo.push({ key: 'goal:' + y + ':' + e.id, kind: 'goal', title: 'Set your personal goals', text: 'Cycle ' + y + ': set a goal for every skill and sub-skill, then submit. Due ' + cy.goal_due + '.', ts, href: '#form/' + e.code });
+        }
+      }
       if (goalReview(e) && isReviewer(me, e)) todo.push({ key: 'grev:' + y + ':' + e.id, kind: 'goal_review', title: 'Confirm personal goals', text: e.name + ' submitted personal goals and L&D plan for your confirmation. Due ' + cy.goal_due + '.', ts, href: '#form/' + e.code });
-      if (e.status === 'Draft' && !goalOpen(e) && !goalReview(e) && me.id === e.id) todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
-      if (e.status === 'SelfEvaluated' && isReviewer(me, e)) todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
+      if (e.status === 'Draft' && !goalOpen(e) && !goalReview(e)) {
+        if (sbForSelf && (me.id === e.id || isTestAdmin(me))) {
+          todo.push({ key: 'self:' + y + ':' + e.id + ':sb:' + sb.id, kind: 'sentback', crit: true, title: 'Sent back: Revise self-evaluation' + (me.id === e.id ? '' : ' (' + e.name + ')'), text: sbActor + ' sent back self-evaluation for ' + e.name + ': "' + clip(sbComment) + '" (Due ' + cy.self_due + ').', ts: sb.ts, href: '#form/' + e.code });
+        } else if (me.id === e.id) {
+          todo.push({ key: 'self:' + y + ':' + e.id, kind: 'self', title: 'Fill your self-evaluation', text: 'Cycle ' + y + ': rate each sub-skill. Due ' + cy.self_due + '.', ts, href: '#form/' + e.code });
+        }
+      }
+      if (e.status === 'SelfEvaluated' && isReviewer(me, e)) {
+        if (sbForReview) {
+          todo.push({ key: 'rev:' + y + ':' + e.id + ':sb:' + sb.id, kind: 'sentback', crit: true, title: 'Sent back: Revise review (' + e.name + ')', text: sbActor + ' sent back the review for ' + e.name + ': "' + clip(sbComment) + '".' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts: sb.ts, href: '#form/' + e.code });
+        } else {
+          todo.push({ key: 'rev:' + y + ':' + e.id, kind: 'review', title: 'Review request', text: e.name + ' submitted the self-evaluation.' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
+        }
+      }
       if (e.status === 'Reviewed' && isApprover(me, e)) todo.push({ key: 'apr:' + y + ':' + e.id, kind: 'approve', title: 'Final approval needed', text: e.name + ': review is done, set final level and approve.' + noteList(e.id, y, 'reviewer_note', 'Reviewer notes'), ts, href: '#form/' + e.code });
       if (e.status === 'Approved' && me.id === e.id) sent.push({ key: 'pub:' + y + ':' + e.id + ':' + ts, kind: 'published', title: 'Final levels approved', text: 'Your final levels for ' + y + ' are published.' + notesOf(e.id), ts, href: '#engineer/' + e.code });
       if (e.status === 'Reviewed' && me.id === e.id) sent.push({ key: 'rvd:' + y + ':' + e.id + ':' + ts, kind: 'reviewed', title: 'Review done', text: 'Your reviewer finished the review. Levels and notes are shown after approval.', ts, href: '#form/' + e.code });
@@ -84,12 +110,12 @@ function create(db, { HttpError }) {
           sent.push({ key: 'gok:' + y + ':' + e.id + ':' + gc.ts, kind: 'goals_confirmed', title: 'Personal goals confirmed', text: gc.actor + ' confirmed your personal goals. Self-evaluation is now open.' + fb, ts: gc.ts, href: '#form/' + e.code });
         }
       }
-      if (e.status === 'Draft' && me.id === e.id) {
-        const sb = latestSbAct.get(objKey);
-        if (sb && sb.action === 'Sent back' && sb.after) {
-          if (e.goal_done === 0 && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: '))) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(sb.after.indexOf(': ') + 2), ts: sb.ts, href: '#form/' + e.code });
-          else if (e.goal_done === 1 && sb.after.startsWith('Draft: ')) sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'sentback', title: 'Sent back to you', text: sb.actor + ': ' + sb.after.slice(7), ts: sb.ts, href: '#form/' + e.code });
-        }
+      if (e.status === 'Draft' && me.id === e.id && (sbForGoal || sbForSelf)) {
+        const stLbl = sbForGoal ? 'Personal goals' : 'Self-evaluation';
+        sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.id, kind: 'sentback', title: 'Sent back to you', text: stLbl + ' — ' + sbActor + ': ' + sbComment, ts: sb.ts, href: '#form/' + e.code });
+      }
+      if (sbForReview && isReviewer(me, e) && !isTestAdmin(me)) {
+        sent.push({ key: 'sb:' + y + ':' + e.id + ':' + sb.id, kind: 'sentback', title: 'Sent back to you', text: sbActor + ' sent back ' + e.name + "'s review: " + clip(sbComment), ts: sb.ts, href: '#form/' + e.code });
       }
       if (isWatcher(me, e)) {
         if (goalReview(e)) sent.push({ key: 'watch:grev:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' submitted personal goals', text: e.name + ' submitted personal goals and L&D plan for reviewer confirmation.', ts, href: '#form/' + e.code });
@@ -100,12 +126,10 @@ function create(db, { HttpError }) {
             sent.push({ key: 'watch:gok:' + y + ':' + e.id + ':' + gc.ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' personal goals confirmed', text: gc.actor + ' confirmed personal goals for ' + e.name + '. Self-evaluation is now open.' + fb, ts: gc.ts, href: '#form/' + e.code });
           }
         }
-        if (e.status === 'SelfEvaluated') sent.push({ key: 'watch:self:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' submitted self-evaluation', text: e.name + ' submitted the ' + y + ' self-evaluation (waiting for review).' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
-        if (e.status === 'Draft') {
-          const sb = latestSbAct.get(objKey);
-          if (sb && sb.action === 'Sent back' && sb.after && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: ')) && me.email !== sb.actor) {
-            sent.push({ key: 'watch:sb:' + y + ':' + e.id + ':' + sb.ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' sent back', text: sb.actor + ' sent back ' + e.name + ': ' + sb.after.slice(sb.after.indexOf(': ') + 2), ts: sb.ts, href: '#form/' + e.code });
-          }
+        if (e.status === 'SelfEvaluated' && !sbForReview) sent.push({ key: 'watch:self:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' submitted self-evaluation', text: e.name + ' submitted the ' + y + ' self-evaluation (waiting for review).' + noteList(e.id, y, 'self_note', 'Self-evaluation notes'), ts, href: '#form/' + e.code });
+        if ((sbForGoal || sbForSelf || sbForReview) && me.email !== sb.actor) {
+          const stLbl = sbForGoal ? 'personal goals' : sbForSelf ? 'self-evaluation' : 'review';
+          sent.push({ key: 'watch:sb:' + y + ':' + e.id + ':' + sb.id, kind: 'watcher', title: 'Watcher: ' + e.name + ' sent back (' + stLbl + ')', text: sbActor + ' sent back ' + e.name + "'s " + stLbl + ': ' + clip(sbComment), ts: sb.ts, href: '#form/' + e.code });
         }
         if (e.status === 'Approved') sent.push({ key: 'watch:pub:' + y + ':' + e.id + ':' + ts, kind: 'watcher', title: 'Watcher: ' + e.name + ' approved', text: e.name + "'s " + y + ' final levels were approved.', ts, href: '#engineer/' + e.code });
       }

@@ -243,6 +243,28 @@ const ADM = 'admin.1@example.com', ENG = 'eng.a01@example.com';
     check('zero-setup Teams redirects CR waiting card to Admin without sensitive fields',
       !!crCard && /Test mode redirect/.test(crCard.tx) && !/->|final_level|Reason|ZERO_SECRET_REASON/.test(crCard.tx),
       crCard && crCard.tx);
+
+    // 10. Goal-review send-back clearly shows revision title + comment across bell, mail, and Teams
+    const E4 = drafts[3] ? drafts[3].code : null;
+    if (E4) {
+      const f4 = (await call('GET', '/api/form/' + E4, ADM)).j;
+      await call('POST', '/api/form/' + E4 + '/submit', ADM, { levels: mkPayload(f4, 3, 'goal') });
+      await call('POST', '/api/form/' + E4 + '/reject', ADM, { comment: 'Raise AI_ML goal' });
+      const nb4 = (await call('GET', '/api/notifications', ADM)).j;
+      check('zero-setup bell shows Sent back: Revise personal goals with comment',
+        nb4.todo.some(i => i.kind === 'sentback' && i.crit && /Sent back: Revise personal goals/.test(i.title) && /Raise AI_ML goal/.test(i.text)),
+        nb4.todo.map(i => i.title + ' | ' + i.text));
+      await call('POST', '/api/admin/mail/scan', ADM, {});
+      const m4 = (await call('GET', '/api/admin/mail?limit=500', ADM)).j;
+      check('mail delivers Sent back (Personal goals) to Admin',
+        m4.recent.some(x => x.to_email === ADM && /^Sent back \(Personal goals\):/.test(x.subject)),
+        m4.recent.slice(0, 5).map(x => x.subject));
+      await call('POST', '/api/admin/teams/scan', ADM, {});
+      const tc4 = await drainT();
+      check('Teams delivers Sent back (Personal goals) with feedback comment to Admin',
+        tc4.some(c => c.to === ADM && /Sent back \(Personal goals\):/.test(c.tx) && /Raise AI_ML goal/.test(c.tx)),
+        tc4.map(c => c.tx.slice(0, 200)));
+    }
   }
 
   console.log('RESULT pass=' + pass + ' fail=' + fail);

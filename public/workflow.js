@@ -91,8 +91,8 @@ async function pageForm(code) {
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
     '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + (f.testAdmin ? ' <b>[Admin test mode]</b>' : f.adminEdit && (f.canEdit || f.canConfirmGoals) ? ' <b>[Admin]</b>' : '') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
     (routeParts.length ? '<p class="lead" style="margin-top:-8px">' + routeParts.join(' &middot; ') + '</p>' : '') +
-    (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
-    (f.goalFeedback ? '<div class="gfb">Goal confirmed by ' + esc(f.goalFeedback.by) + ' (' + esc(f.goalFeedback.ts) + '): ' + esc(f.goalFeedback.comment) + '</div>' : '') +
+    (f.sentBack ? '<div class="sent"><b>Sent back for revision by ' + esc(f.sentBack.byName || f.sentBack.by) + '</b> (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
+    (f.goalFeedback ? '<div class="gfb"><b>Goal confirmed by ' + esc(f.goalFeedback.byName || f.goalFeedback.by) + '</b> (' + esc(f.goalFeedback.ts) + '): ' + esc(f.goalFeedback.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
     (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
     (f.canConfirmGoals ? '<button class="btn blue" id="bConfirmGoals">Confirm goals</button>' : '') +

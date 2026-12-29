@@ -260,7 +260,7 @@ With two or more departments, sections display as `Department/Section` and table
 Because no host is allowed to send SMTP mail, Teams is the active notification channel. The server queues Adaptive Cards in `teams_outbox`; `tools/teams_agent.csh` (`csh` + `curl`) polls with the shared Bearer token and posts each card to the recipient's personal Power Automate webhook. Verified live against Power Automate webhooks.
 
 - **What is sent:**
-  1. Immediate privacy-safe Adaptive Cards for the **same workflow & change-request events as E-mail**: cycle open, goal confirmation needed (approver watcher copied), review needed (approver watcher copied), approval needed, final levels approved, due in 3 days, overdue, change request waiting for approval, and change request approved/rejected.
+  1. Immediate privacy-safe Adaptive Cards for the **same workflow & change-request events as E-mail**: cycle open, goal confirmation needed (approver watcher copied), review needed (approver watcher copied), approval needed, **sent back for revision (personal goals, self-evaluation, or review — includes actor name & feedback comment)**, final levels approved, due in 3 days, overdue, change request waiting for approval, and change request approved/rejected.
   2. Optional **daily working-day digest** (`SKILL_TEAMS_DIGEST=on`, from `SKILL_TEAMS_DIGEST_AT`, default `08:30`; **off by default**).
   - Cards contain titles, short summaries/counts, and a dashboard link only—never levels, old/new values, reasons, or comments. The first scan marks pre-existing events as `skipped` to avoid floods.
 - **Webhooks & opt-out:** Set per person in **Admin > Teams** (all whitespace is stripped automatically on save). Links are stored in `teams_webhook`, never returned by API, never audited, and excluded from CSV snapshots; fallback file `~/.teams_webhook` (`email=URL`, `chmod 600`) is optional. `teams_optout` is separate from `mail_optout`; deactivating a user automatically opts them out and skips queued cards.
@@ -275,7 +275,7 @@ Because no host is allowed to send SMTP mail, Teams is the active notification c
 E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site hosts cannot deliver mail via `sendmail`.
 
 - **Modes:** `off`, `dry-run`, `on` (`sendmail`), or `agent` (`tools/mail_agent.csh` or `tools/mail_agent.js` using `~/.skill_mail_token`, checking every 60s; options `-dry`, `-once`).
-- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), change request waiting/decided, levels approved, due in 3 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no send-back mail; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
+- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), **sent back for revision (personal goals, self-evaluation, or review — includes actor name & feedback comment)**, change request waiting/decided, levels approved, due in 3 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
 
 ## 8. Data Storage, Schema & Maintenance
 
@@ -381,7 +381,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (875 assertions)** — `migrate 17`, `guest 43`, `workflow 202`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 42`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (883 assertions)** — `migrate 17`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
@@ -391,5 +391,5 @@ Front-end views are not click-tested automatically; multi-department behavior is
 - No CSV import for past-year assessment results (enter manually via **Edit directly (Admin)**).
 - No dedicated server-side PDF export (use browser Print → Save as PDF).
 - No direct SMTP sender; `tools/mail_agent.csh` is untested against a live SMTP host.
-- E-mail sends one message per event (no daily digest) and sends no mail on send-back.
+- E-mail sends one message per event (no daily digest).
 - `snapshot/people.csv` omits the `department` column (available in `snapshot/tables/employee.csv`).

@@ -242,14 +242,15 @@ function create(db, { visible }) {
     const SA = Object.fromEntries(all('SELECT * FROM sub_assessment WHERE employee_id=? AND year=?', e.id, year).map(s => [s.subskill_id, s]));
     const objName = e.name + ' ' + year;
     const lw = one("SELECT ts,actor,action,after FROM audit_log WHERE action IN ('Sent back','Submitted goals','Confirmed goals','Submitted self level','Submitted review level') AND object=? ORDER BY id DESC LIMIT 1", objName);
+    const nameOf = em => { if (!em) return ''; const r = one('SELECT name FROM employee WHERE lower(email)=?', String(em).toLowerCase()); return r ? r.name : em; };
     let sentBack = null;
     if (lw && lw.action === 'Sent back' && lw.after) {
-      if (stage === 'goal' && (lw.after.startsWith('Goal: ') || lw.after.startsWith('Draft: '))) sentBack = { ts: lw.ts, by: lw.actor, comment: lw.after.slice(lw.after.indexOf(': ') + 2) };
-      else if (stage === 'self' && lw.after.startsWith('Draft: ')) sentBack = { ts: lw.ts, by: lw.actor, comment: lw.after.slice(7) };
-      else if (stage === 'review' && lw.after.startsWith('SelfEvaluated: ')) sentBack = { ts: lw.ts, by: lw.actor, comment: lw.after.slice(15) };
+      if (stage === 'goal' && (lw.after.startsWith('Goal: ') || lw.after.startsWith('Draft: '))) sentBack = { ts: lw.ts, by: lw.actor, byName: nameOf(lw.actor), comment: lw.after.slice(lw.after.indexOf(': ') + 2) };
+      else if (stage === 'self' && lw.after.startsWith('Draft: ')) sentBack = { ts: lw.ts, by: lw.actor, byName: nameOf(lw.actor), comment: lw.after.slice(7) };
+      else if (stage === 'review' && lw.after.startsWith('SelfEvaluated: ')) sentBack = { ts: lw.ts, by: lw.actor, byName: nameOf(lw.actor), comment: lw.after.slice(15) };
     }
     const gf = one("SELECT ts,actor,action,after FROM audit_log WHERE action IN ('Confirmed goals','Reopened goals','Submitted goals') AND object=? ORDER BY id DESC LIMIT 1", objName);
-    const goalFeedback = st.goal_done === 1 && gf && gf.action === 'Confirmed goals' && gf.after && gf.after.startsWith('Confirmed: ') ? { ts: gf.ts, by: gf.actor, comment: gf.after.slice(11) } : null;
+    const goalFeedback = st.goal_done === 1 && gf && gf.action === 'Confirmed goals' && gf.after && gf.after.startsWith('Confirmed: ') ? { ts: gf.ts, by: gf.actor, byName: nameOf(gf.actor), comment: gf.after.slice(11) } : null;
     const rev = personInfo(e.reviewer_id);
     const apInfo = approverInfo(e);
     const dstatus = st.status === 'Draft'
