@@ -33,7 +33,11 @@ Keep this file current: add every new request, and change a status only after it
 | 18 | Colours for blocks and diagrams, with a legend | Partly: block colour can be chosen in drafts; no legend |
 | 19 | Timing editor: pick signals from the top and sub-block interfaces | Not started |
 | 20 | FSM editor | Not started |
-| 21 | Explanations everywhere, and a `.md` guide | Partly: help above each table |
+| 21 | Explanations everywhere, and a `.md` guide | Done: help on each table and the toolbar, guide `socrtl/guides/GUI_SPEC.md` (Help > Spec Studio); keep it current |
+| 22 | Sideband signals in interfaces | Done |
+| 23 | Block diagram wires carry text saying what is connected | Done, not reviewed visually |
+| 24 | Larger Spec Studio window | Done, not reviewed visually |
+| 25 | Detect AXI / APB interfaces on existing RTL blocks (proposed by RICA) | Not started |
 
 ## Proposed order (not yet agreed)
 1. Real editor (14 to 17): toolbar and live preview over the same `sections/*.md` files, so export and version control stay as they are.

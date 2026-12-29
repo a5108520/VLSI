@@ -16,6 +16,11 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await panel.getByPlaceholder("Spec name, e.g. dma").fill("top");
   await panel.getByRole("button", { name: "New", exact: true }).click();
   await expect(panel).toContainText("Created");
+  await panel.getByTestId("spec-help").click();
+  await expect(page.getByTestId("help-viewer")).toContainText("Interfaces (AXI3");
+  await page.getByTestId("help-viewer").click({ position: { x: 5, y: 5 } });
+  await page.mouse.click(5, 5);
+  await expect(page.getByTestId("help-viewer")).toHaveCount(0);
   await panel.getByTestId("spec-sec-design").click();
   await panel.locator("textarea").fill("Written in the browser.\n");
   await panel.getByRole("button", { name: "Insert FSM" }).click();

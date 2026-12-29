@@ -5,8 +5,8 @@ import type { DossierSchematic } from "./Schematic";
 import { SpecTables } from "./SpecTables";
 import { SpecToolbar } from "./SpecToolbar";
 
-export function SpecPanel({ onClose, instance, schematic }: {
-  onClose: () => void; instance: string | null; schematic: DossierSchematic | null;
+export function SpecPanel({ onClose, instance, schematic, onHelp }: {
+  onClose: () => void; onHelp: () => void; instance: string | null; schematic: DossierSchematic | null;
 }) {
   const [folder, setFolder] = useState("");
   const [specs, setSpecs] = useState<string[]>([]);
@@ -95,11 +95,11 @@ export function SpecPanel({ onClose, instance, schematic }: {
 
   return (
     <div role="dialog" aria-label="Specification" data-testid="spec-panel"
-         style={{ position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", width: preview ? "94vw" : 860, maxHeight: "85vh", overflow: "auto",
+         style={{ position: "fixed", top: "2vh", left: "1vw", width: "98vw", height: "96vh", boxSizing: "border-box", overflow: "auto",
                   zIndex: 1000, background: "#fff", color: "#0b1324", border: "1px solid #cbd5e1", borderRadius: 10,
                   boxShadow: "0 12px 40px rgba(0,0,0,.35)", padding: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <b>Specification</b><button onClick={() => { if (discard()) onClose(); }}>Close</button>
+        <b>Specification</b><button onClick={onHelp} data-testid="spec-help" style={{ marginLeft: "auto", marginRight: 8 }} title="How to use Spec Studio">? Help</button><button onClick={() => { if (discard()) onClose(); }}>Close</button>
       </div>
       <p style={{ fontSize: 12, color: "#64748b", wordBreak: "break-all" }}>Folder: {folder}</p>
       <div style={{ display: "flex", gap: 8 }}>
@@ -135,7 +135,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
       </p>
       <div style={{ display: "flex", gap: 12 }}>
       {exists && (
-        <nav data-testid="spec-sections" aria-label="Sections" style={{ width: 190, flexShrink: 0, maxHeight: "60vh", overflow: "auto", marginTop: 8 }}>
+        <nav data-testid="spec-sections" aria-label="Sections" style={{ width: 230, flexShrink: 0, maxHeight: "80vh", overflow: "auto", marginTop: 8 }}>
           {sections.map((x, i) => (
             <button key={x.id} data-testid={`spec-sec-${x.id}`} aria-current={open?.id === x.id} onClick={() => { if (open?.id !== x.id) edit(x.id); }}
                     style={{ display: "flex", gap: 6, width: "100%", textAlign: "left", border: 0, borderRadius: 4, padding: "5px 6px",
@@ -173,7 +173,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
                 </div>
               )}
               <SpecToolbar key={`${ip}/${open.id}`} ip={ip} section={open.id} draft={draft} setDraft={setDraft} area={area} onMessage={setLines} />
-              <textarea ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={16} spellCheck
+              <textarea ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={24} spellCheck
                         style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
               {open.type === "generated" && <p style={{ fontSize: 12 }}>Extra notes: the facts of this section come from the RTL.</p>}
               <button disabled={busy || !dirty}
@@ -195,7 +195,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
       <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{lines.join("\n")}</pre>
       </div>
       {preview && <iframe title="Spec preview" data-testid="spec-preview" sandbox="allow-scripts" srcDoc={preview}
-                          style={{ flex: 1.4, height: "60vh", border: "1px solid #cbd5e1" }} />}
+                          style={{ flex: 1, height: "80vh", border: "1px solid #cbd5e1" }} />}
       </div>
     </div>
   );

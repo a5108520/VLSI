@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 _R = 5          # hop radius
 _STROKE = "#64748b"
 _BUS = "#3b5b85"
@@ -26,7 +28,8 @@ def _dots(segments: list) -> set[tuple[float, float]]:
     return out
 
 
-def wires(routes: list[tuple[str, list[tuple[float, float]], bool, str, str]], marker: str) -> str:
+def wires(routes: list[tuple[str, list[tuple[float, float]], bool, str, str]], marker: str,
+          labels: dict[str, str] | None = None) -> str:
     """SVG of ``routes`` = (net, points, bus?, bus size, tooltip). Only horizontal and vertical segments."""
     vertical = [(net, a[0], min(a[1], b[1]), max(a[1], b[1])) for net, pts, _bus, _s, _t in routes
                 for a, b in _segments(pts) if a[0] == b[0]]
@@ -55,6 +58,14 @@ def wires(routes: list[tuple[str, list[tuple[float, float]], bool, str, str]], m
             x, y = pts[0][0] + 7, pts[0][1]
             out.append(f'<path d="M{x - 3:.0f} {y + 4:.0f}L{x + 3:.0f} {y - 4:.0f}" stroke="{_BUS}" stroke-width="1"/>'
                        f'<text x="{x:.0f}" y="{y - 5:.0f}" font-size="8" text-anchor="middle" fill="{_BUS}">{size}</text>')
+    for net, pts, _bus, _size, _tip in routes:   # what the wire carries, above its last level stretch
+        text = (labels or {}).get(net)
+        level = [(a, b) for a, b in _segments(pts) if a[1] == b[1]]
+        if text and level:
+            (ax, ay), (bx, _by) = level[-1]
+            text = text if len(text) <= 34 else text[:33] + "\u2026"
+            out.append(f'<text x="{max(ax, bx) - 12:.0f}" y="{ay - 3:.0f}" font-size="9" text-anchor="end" fill="#0b2a4a" '
+                       f'stroke="#fff" stroke-width="3" paint-order="stroke">{html.escape(text)}</text>')
     for segs in nets.values():
         out += [f'<circle cx="{x:.0f}" cy="{y:.0f}" r="3.5" fill="#334155"/>' for x, y in _dots(segs)]
     return "".join(out)

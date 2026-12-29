@@ -14,7 +14,7 @@ from socrtl.services.query_service.schematic import SchGraph, scope_graph
 from socrtl.services.spec_logic import anchor, drawn_instances, module_logic
 from socrtl.services.spec_wires import wires
 
-_W, _H, _GAPX, _GAPY = 190, 64, 120, 34
+_W, _H, _GAPX, _GAPY = 190, 64, 210, 34
 _COLORS = (("#fde9d9", r"fifo|mem|ram|cache|buf|store"), ("#e7dcf5", r"arb|sched|ctrl|ctl|seq|fsm|pm"),
            ("#dcefd9", r"reg|csr|cfg|apb|host"), ("#fbdcdc", r"axi|bus|noc|bif|ifc|interface|bridge"))
 _DEFAULT = "#d8e8fb"
@@ -173,6 +173,7 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset(), clocks: 
         total[(b, "i")] = total.get((b, "i"), 0) + 1
     lanes: dict[int, int] = {}
     routes = []
+    labels: dict[str, str] = {}
     bottom = 0
     for (a, b), (count, iface, names) in sorted(links.items()):
         s, t = by_id.get(a) or ends[a], by_id.get(b) or ends[b]
@@ -192,8 +193,11 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset(), clocks: 
         else:
             points = [(x1, ys), (mid, ys), (mid, yt), (x2, yt)]
         tip = html.escape(f"{count} signal(s): " + ", ".join(names[:8]))
+        shown = list(dict.fromkeys(n for n in names if n))
+        if shown:
+            labels[f"{a}>{b}"] = ", ".join(shown[:3]) + (f" +{len(shown) - 3}" if len(shown) > 3 else "")
         routes.append((f"{a}>{b}", points, iface or count >= 4, str(count) if count > 1 else "", tip))
-    out.append(wires(routes, "sa"))
+    out.append(wires(routes, "sa", labels))
     for b in boxes:
         if b.sub in linked:   # click to open the logic schematic of the module
             out.append(f'<a href="#{html.escape(anchor(b.sub))}">')

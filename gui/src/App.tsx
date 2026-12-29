@@ -745,6 +745,7 @@ export default function App() {
       { id: "menu-h-history", label: "Snapshots, history and comparing", run: () => setHelpDoc("gui-history") },
       { id: "menu-h-export", label: "Export and filelists", run: () => setHelpDoc("gui-export") },
       { id: "menu-h-recipes", label: "Recipes", run: () => setHelpDoc("gui-recipes") },
+      { id: "menu-h-spec", label: "Spec Studio", run: () => setHelpDoc("gui-spec") },
       { id: "menu-h-remote", label: "Working on a remote Linux server", run: () => setHelpDoc("gui-remote") }, "-",
       { id: "menu-h-project", label: "project.yaml guide", run: () => setHelpDoc("project-yaml") }, "-",
       { id: "menu-h-io", label: "IO Studio guide", run: () => setHelpDoc("io-studio") },
@@ -1213,7 +1214,7 @@ export default function App() {
       {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
-      {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={specFor ?? selectedInstance} schematic={dossierSch.current} />}
+      {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={specFor ?? selectedInstance} schematic={dossierSch.current} onHelp={() => setHelpDoc("gui-spec")} />}
       {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current} />}
     </div>
   );

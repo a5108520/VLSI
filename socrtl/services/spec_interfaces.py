@@ -4,11 +4,13 @@
     connections: - {from: gpc.m_axi, to: msys.s_axi}      From = the master side, To = the slave side
 
 ``block`` empty = an interface of the specified module itself (there a slave is in From, a master in To).
-USER signals are left out; AHB is the point-to-point (AHB-Lite) set, without HSEL / HREADYOUT.
+Extra signals go in ``sideband``: "awuser:8, ruser:4:s2m" (name:width, s2m = slave to master; else master to slave).
+USER signals are only there when listed so; AHB is the point-to-point (AHB-Lite) set, without HSEL / HREADYOUT.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 ROLES = ("master", "slave")
@@ -53,11 +55,24 @@ def _number(row: dict[str, Any], key: str) -> int | None:
     return int(text) if text.isdigit() and int(text) > 0 else None
 
 
+def sidebands(row: dict[str, Any]) -> list[tuple[str, int, str]] | None:
+    """(name, width, flow) of the ``sideband`` text, sorted by name; None when it cannot be read."""
+    out: dict[str, tuple[str, int, str]] = {}
+    used = {n for n, _w, _f in PROTOCOLS[row["protocol"]]}
+    for word in filter(None, (w.strip() for w in str(row.get("sideband") or "").split(","))):
+        m = re.fullmatch(r"([A-Za-z_]\w*)(?:\s*:\s*([1-9]\d*))?(?:\s*:\s*(m2s|s2m))?", word)
+        if not m or m[1] in used or m[1] in out:
+            return None
+        out[m[1]] = (m[1], int(m[2] or 1), m[3] or "m2s")
+    return [out[n] for n in sorted(out)]
+
+
 def signals(row: dict[str, Any]) -> list[tuple[str, int, str]]:
     """(signal name with the interface prefix, width, flow) of one valid interface row."""
     addr, data, ident = (_number(row, k) for k in ("addr", "data", "id"))
     widths = {"ADDR": addr, "DATA": data, "STRB": data // 8, "ID": ident}
-    return [(f"{row['name']}_{n}", widths.get(w) or int(w), flow) for n, w, flow in PROTOCOLS[row["protocol"]]]
+    return [(f"{row['name']}_{n}", widths.get(w) or int(w), flow) for n, w, flow in PROTOCOLS[row["protocol"]]] + [
+        (f"{row['name']}_{n}", w, flow) for n, w, flow in sidebands(row) or []]
 
 
 def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tuple[str, int]]], list[str]]:
@@ -79,7 +94,8 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
                or block and block not in blocks and f"no block named {block}"
                or block and blocks[block].get("source") == "rtl" and "a block from RTL has its own pins"
                or any(_number(row, k) is None for k in DEFAULTS) and "addr, data and id must be numbers"
-               or _number(row, "data") % 8 and "data width must be a multiple of 8" or end in found and "defined twice")
+               or _number(row, "data") % 8 and "data width must be a multiple of 8"
+               or sidebands(row) is None and "sideband is a list of name:width or name:width:s2m, with names not used by the protocol" or end in found and "defined twice")
         if bad:
             problems.append(f"interface {end}: {bad}")
             continue
@@ -112,6 +128,8 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
             problems.append(f"{label}: {' and '.join(differ)} width differ: a converter is needed")
         elif x["protocol"] in ("AXI3", "AXI4") and _number(x, "id") != _number(y, "id"):
             problems.append(f"{label}: id widths differ ({_number(x, 'id')}, {_number(y, 'id')})")
+        elif sidebands(x) != sidebands(y):
+            problems.append(f"{label}: sideband signals differ: both ends need the same names, widths and directions")
         else:
             for (sa, width, flow), (sb, _w, _f) in zip(signals(x), signals(y)):
                 ea = f"{x['block']}.{sa}" if x.get("block") else sa

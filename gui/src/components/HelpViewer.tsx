@@ -14,7 +14,7 @@ export function HelpViewer({ name, onClose, onOpen }: { name: string; onClose: (
   useEffect(() => { setDoc(null); setErr(null); api.help(name).then(setDoc).catch((e) => setErr(e.message)); }, [name]);
   useEffect(() => { api.helpList().then(setList).catch(() => setList([])); }, []);
   return (
-    <div className="xmodal-bg" onClick={onClose}>
+    <div className="xmodal-bg" style={{ zIndex: 1500 }} onClick={onClose}>
       <div className="xmodal dlg help-dlg" data-testid="help-viewer" role="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="dlg-head"><h4>{doc?.title ?? "Help"}</h4>
           <span className="help-nav"><select data-testid="help-pick" value={name} title="Every guide" onChange={(e) => onOpen?.(e.target.value)}>

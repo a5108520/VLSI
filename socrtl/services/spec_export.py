@@ -169,8 +169,8 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
         if model is not None:
             return _io_table(model, root, ports)
         buses = data.get("interfaces") or []
-        keys = ("block", "name", "protocol", "role", "addr", "data", "id")
-        return port_table(ports) + (("<h3>Bus interfaces</h3>" + _table(["Block", "Interface", "Protocol", "Role", "Address", "Data", "ID"],
+        keys = ("block", "name", "protocol", "role", "addr", "data", "id", "sideband")
+        return port_table(ports) + (("<h3>Bus interfaces</h3>" + _table(["Block", "Interface", "Protocol", "Role", "Address", "Data", "ID", "Sideband"],
                                     [[x.get(k, "") for k in keys] for x in buses])) if buses else "")
     if source == "clocks_resets":   # recognised by port name
         return port_table([p for p in ports if D._guess_kind(str(p.get("name", ""))) in ("clock", "reset")])

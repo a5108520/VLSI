@@ -78,7 +78,9 @@ def draft_diagram(data: dict[str, Any]) -> str:
         name = str(c.get("from") if a == "<boundary>" else c.get("to") if b == "<boundary>" else "")
         bus = buses.get(str(c.get("from")))
         count = len(spec_interfaces.PROTOCOLS[bus["protocol"]]) if bus else int(found.group()) if found else 1
-        name = name or (bus["protocol"] if bus else "")
+        ends = [str(c.get(k)).rsplit(".", 1)[-1] for k in ("from", "to")]
+        name = ends[0] if ends[0] == ends[1] else f"{ends[0]} \u2192 {ends[1]}"
+        name = f"{bus['protocol']}: {name}" if bus else name
         edges.append(NS(source=a, target=b, kind="interface" if bus else "wire", signal_count=count,
                         signals=(NS(name=name),) if name else ()))
     return spec_diagram.draw(NS(nodes=nodes, edges=edges), str(data.get("module")), clocks=True,

@@ -5,12 +5,12 @@ import { api } from "../api";
 export type Row = Record<string, unknown>;
 type Key = "ports" | "blocks" | "connections" | "parameters" | "interfaces";
 
-const LABELS: Record<string, string> = { from: "From (driver)", to: "To (receiver)", signals: "Width", block: "Block (empty = this module)", copies: "Copies", module: "Module", color: "Colour in diagram" };
+const LABELS: Record<string, string> = { from: "From (driver)", to: "To (receiver)", signals: "Width", block: "Block (empty = this module)", copies: "Copies", sideband: "Sideband (name:width)", module: "Module", color: "Colour in diagram" };
 const HELP: Record<Key, string> = {
   ports: "The pins of the block you are specifying.",
   blocks: "The sub-blocks inside it. New: type a name; its pins come from the connections. From RTL: pick a module of the compiled design; its real pins are filled in.",
   parameters: "Configuration values of this module or of a block. Type is the Verilog type, e.g. int, bit [3:0] or string (may stay empty). Value is its default, e.g. 16.",
-  interfaces: "A whole bus in one row (AXI3, AXI4, AXI4-Lite, AHB, APB); its signals are generated. Block empty = a bus of this module. Addr, data, id are widths (empty = 32, 32, 4). Connect master to slave with one Connections row, e.g. gpc.m_axi \u2192 msys.s_axi.",
+  interfaces: "A whole bus in one row (AXI3, AXI4, AXI4-Lite, AHB, APB); its signals are generated. Block empty = a bus of this module. Addr, data, id are widths (empty = 32, 32, 4). Sideband adds signals, e.g. awuser:8, ruser:4:s2m (s2m = slave to master); list the same ones on both ends. Connect master to slave with one Connections row, e.g. gpc.m_axi \u2192 msys.s_axi.",
   connections: "One row per wire: where the signal starts, and where it goes. Use a port name, a block name or block.pin (e.g. clk \u2192 gpc.clk). Width is only needed between two blocks.",
 };
 type Lists = Record<Key, Row[]> & { version: string };
@@ -18,7 +18,7 @@ type Lists = Record<Key, Row[]> & { version: string };
 const TABLES: { key: Key; title: string; columns: string[]; row: Row }[] = [
   { key: "ports", title: "Ports", columns: ["name", "direction", "width", "description"], row: { direction: "input", width: "1", state: "planned" } },
   { key: "blocks", title: "Blocks", columns: ["name", "module", "copies", "color"], row: { copies: 1, state: "planned", review: "ok" } },
-  { key: "interfaces", title: "Interfaces", columns: ["block", "name", "protocol", "role", "addr", "data", "id"], row: { protocol: "AXI4", role: "master", addr: "40", data: "128", id: "4" } },
+  { key: "interfaces", title: "Interfaces", columns: ["block", "name", "protocol", "role", "addr", "data", "id", "sideband"], row: { protocol: "AXI4", role: "master", addr: "40", data: "128", id: "4" } },
   { key: "connections", title: "Connections", columns: ["from", "to", "signals"], row: {} },
   { key: "parameters", title: "Parameters", columns: ["block", "name", "type", "value", "description"], row: {} },
 ];
@@ -58,7 +58,7 @@ export function SpecTables({ ip, onDirty, onMessage, onSaved }: {
   const pins = lists.connections.flatMap((c) => [text(c.from), text(c.to)]).filter((x) => x.includes("."));
   const buses = lists.interfaces.filter((r) => text(r.name)).map((r) => {
     const end = text(r.block) ? `${text(r.block)}.${text(r.name)}` : text(r.name);
-    return { end, protocol: text(r.protocol), widths: `${text(r.addr)}/${text(r.data)}/${text(r.id)}`, drives: (text(r.role) === "master") === !!text(r.block) };
+    return { end, protocol: text(r.protocol), widths: `${text(r.addr)}/${text(r.data)}/${text(r.id)}/${text(r.sideband)}`, drives: (text(r.role) === "master") === !!text(r.block) };
   });
   const busEnds = new Set(buses.map((b) => b.end));
   const propose = () => {

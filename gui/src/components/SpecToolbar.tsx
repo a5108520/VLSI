@@ -134,7 +134,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         </div>
       )}
       {live && page && <iframe title="Section preview" data-testid="spec-live" sandbox="" srcDoc={page}
-                               style={{ width: "100%", height: 260, marginTop: 6, border: "1px solid #cbd5e1" }} />}
+                               style={{ width: "100%", height: "36vh", marginTop: 6, border: "1px solid #cbd5e1" }} />}
     </div>
   );
 }

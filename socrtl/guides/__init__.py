@@ -16,6 +16,7 @@ HELP = {
     "gui-history": ("Snapshots, history and comparing", "guides/GUI_HISTORY.md"),
     "gui-export": ("Export and filelists", "guides/GUI_EXPORT.md"),
     "gui-recipes": ("Recipes", "guides/GUI_RECIPES.md"),
+    "gui-spec": ("Spec Studio", "guides/GUI_SPEC.md"),
     "gui-remote": ("Working on a remote Linux server", "guides/GUI_REMOTE.md"),
     "project-yaml": ("project.yaml guide", "guides/PROJECT_YAML.md"),
     "io-studio": ("IO Studio guide", "iostudio/docs/IO_STUDIO_GUIDE.md"),

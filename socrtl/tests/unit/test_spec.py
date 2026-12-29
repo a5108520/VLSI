@@ -10,7 +10,7 @@ from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.logic_service.builder import build_logic_graph
 from socrtl.services.project_service import load_project
-from socrtl.services.spec_draft import draft_problems
+from socrtl.services.spec_draft import draft_diagram, draft_problems
 from socrtl.services.spec_shells import build_shells, write_shells
 from socrtl.services.spec_diagram import diagrams
 from socrtl.services.spec_export import design_dossier, export_spec, markdown
@@ -227,3 +227,27 @@ def test_draft_interfaces_expand_into_checked_wired_shells(tmp_path):
     assert m.error_count == 0, [d.message for d in m.diagnostics]
     data["interfaces"][1]["data"] = 64
     assert "data width differ" in draft_problems(data)[0]
+
+
+def test_draft_diagram_names_the_connections():
+    data = {"module": "top", "ports": [{"name": "clk", "direction": "input"}], "blocks": [{"name": "gpc"}, {"name": "msys"}],
+            "interfaces": [{"block": "gpc", "name": "m_axi", "protocol": "AXI4", "role": "master"},
+                           {"block": "msys", "name": "s_axi", "protocol": "AXI4", "role": "slave"}],
+            "connections": [{"from": "clk", "to": "gpc.clk_i"}, {"from": "gpc.m_axi", "to": "msys.s_axi"}]}
+    svg = draft_diagram(data)
+    assert ">clk \u2192 clk_i</text>" in svg and ">AXI4: m_axi \u2192 s_axi</text>" in svg
+
+
+def test_draft_interface_sidebands_are_generated_and_checked():
+    row = {"protocol": "AXI4", "sideband": "awuser:8, ruser:4:s2m"}
+    data = {"module": "top", "blocks": [{"name": "gpc"}, {"name": "msys"}],
+            "interfaces": [{**row, "block": "gpc", "name": "m_axi", "role": "master"},
+                           {**row, "block": "msys", "name": "s_axi", "role": "slave"}],
+            "connections": [{"from": "gpc.m_axi", "to": "msys.s_axi"}]}
+    assert not draft_problems(data)
+    gpc = build_shells(data)["gpc.sv"]
+    assert "output logic [7:0] m_axi_awuser" in gpc and "input  logic [3:0] m_axi_ruser" in gpc
+    data["interfaces"][1]["sideband"] = "awuser:8"
+    assert "sideband signals differ" in draft_problems(data)[0]
+    data["interfaces"][1]["sideband"] = "awaddr:8"
+    assert "sideband is a list" in draft_problems(data)[0]
