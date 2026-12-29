@@ -1229,7 +1229,7 @@ async function loadMeta() {
   const isAdm = (M.me.roles || [M.me.role]).includes('Admin');
   let tb = $('#testBadge');
   if (M.testMode && isAdm) {
-    if (!tb) { tb = document.createElement('span'); tb.id = 'testBadge'; tb.className = 'testpill'; tb.textContent = 'TEST MODE'; tb.title = 'SKILL_TEST_MODE=1: Admin can self-assign as reviewer/approver for testing and outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only. (Admin can edit/approve all workflow stages in all modes.) Set TEST_MODE=0 in run_skill_dashboard.csh for production.'; const h1 = document.querySelector('.brand h1'); if (h1) h1.appendChild(tb); }
+    if (!tb) { tb = document.createElement('span'); tb.id = 'testBadge'; tb.className = 'testpill'; tb.textContent = M.testSandbox ? 'TEST MODE \u00b7 SANDBOX' : 'TEST MODE'; tb.title = 'SKILL_TEST_MODE=1: ' + (M.testSandbox ? 'Running on isolated test_sandbox/skill.db copy — real production data is NOT modified. ' : '') + 'Admin can self-assign as reviewer/approver for testing and outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only. (Admin can edit/approve all workflow stages in all modes.) Set TEST_MODE=0 in run_skill_dashboard.csh for production.'; const h1 = document.querySelector('.brand h1'); if (h1) h1.appendChild(tb); }
   } else if (tb) tb.remove();
   $('#navAdmin').hidden = !isAdm;
   $('#navTargets').hidden = !(M.me.roles || [M.me.role]).some(r => r === 'Approver' || r === 'DeptHead');

@@ -6,8 +6,30 @@ const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
 
 // Database file: SKILL_DB (full path) wins, else SKILL_DATA_DIR/skill.db (shared data folder), else ./data/skill.db
-const DB_PATH = process.env.SKILL_DB || (process.env.SKILL_DATA_DIR ? path.join(process.env.SKILL_DATA_DIR, 'skill.db') : path.join(__dirname, '..', 'data', 'skill.db'));
+// In SKILL_TEST_MODE=1 (without explicit SKILL_DB), automatically redirects to <DATA_DIR>/test_sandbox/skill.db so test edits never touch real data.
+const BASE_DATA_DIR = process.env.SKILL_DATA_DIR || path.join(__dirname, '..', 'data');
+const REAL_DB_PATH = path.join(BASE_DATA_DIR, 'skill.db');
+const IS_AUTO_SANDBOX = process.env.SKILL_TEST_MODE === '1' && !process.env.SKILL_DB;
+const SANDBOX_DIR = path.basename(BASE_DATA_DIR) === 'test_sandbox' ? BASE_DATA_DIR : path.join(BASE_DATA_DIR, 'test_sandbox');
+const DB_PATH = process.env.SKILL_DB || (IS_AUTO_SANDBOX ? path.join(SANDBOX_DIR, 'skill.db') : REAL_DB_PATH);
+const IS_SANDBOX = process.env.SKILL_TEST_MODE === '1' && /[\\/]test_sandbox([\\/]|$)/i.test(DB_PATH);
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+
+function cloneDb(src, dst) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  const tmp = dst + '.tmp';
+  try { fs.rmSync(tmp, { force: true }); } catch (_) {}
+  try { fs.rmSync(tmp + '-journal', { force: true }); } catch (_) {}
+  try {
+    const r = new DatabaseSync(src, { readOnly: true });
+    try { r.exec("VACUUM INTO '" + tmp.replace(/'/g, "''") + "'"); }
+    finally { r.close(); }
+  } catch (e) {
+    fs.copyFileSync(src, tmp);
+  }
+  try { fs.rmSync(dst + '-journal', { force: true }); } catch (_) {}
+  fs.renameSync(tmp, dst);
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS level_scale (
@@ -309,6 +331,10 @@ function migrate(db) {
 }
 
 function open() {
+  if (IS_AUTO_SANDBOX && fs.existsSync(REAL_DB_PATH) && (process.env.SKILL_TEST_FRESH === '1' || !fs.existsSync(DB_PATH))) {
+    cloneDb(REAL_DB_PATH, DB_PATH);
+    console.log('Test sandbox: cloned from ' + REAL_DB_PATH + ' -> ' + DB_PATH + ' (real database untouched)');
+  }
   const db = new DatabaseSync(DB_PATH);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA journal_mode = DELETE;'); // safer than WAL on network shares
@@ -321,4 +347,11 @@ function open() {
   return db;
 }
 
-module.exports = { open, DB_PATH, SCHEMA, SCHEMA_VERSION };
+if (require.main === module && process.argv[2] === '--clone') {
+  const src = process.argv[3], dst = process.argv[4];
+  if (!src || !dst) { console.error('Usage: node src/db.js --clone <src> <dst>'); process.exit(2); }
+  cloneDb(src, dst);
+  process.exit(0);
+}
+
+module.exports = { open, DB_PATH, SCHEMA, SCHEMA_VERSION, IS_SANDBOX, cloneDb };

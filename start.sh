@@ -12,6 +12,17 @@ FLAGS=""
 if [ "$major" -eq 22 ] && [ "$minor" -lt 13 ]; then FLAGS="--experimental-sqlite"; fi
 export PORT="${PORT:-3000}" HOST="${HOST:-127.0.0.1}"
 if [ -n "$SKILL_DB" ]; then DB="$SKILL_DB"; elif [ -n "$SKILL_DATA_DIR" ]; then DB="$SKILL_DATA_DIR/skill.db"; else DB="data/skill.db"; fi
+if [ "$SKILL_TEST_MODE" = "1" ] && [ -z "$SKILL_DB" ]; then
+  REAL_DB="$DB"
+  DB="$(dirname "$DB")/test_sandbox/skill.db"
+  mkdir -p "$(dirname "$DB")" || { echo "Cannot create the test sandbox folder for $DB" >&2; exit 1; }
+  if [ -f "$REAL_DB" ] && { [ "$SKILL_TEST_FRESH" = "1" ] || [ ! -f "$DB" ]; }; then
+    echo "Test mode: cloning fresh sandbox database from $REAL_DB -> $DB (real data will NOT be modified)..."
+    node $FLAGS src/db.js --clone "$REAL_DB" "$DB" || exit 1
+  elif [ -f "$DB" ]; then
+    echo "Test mode: reusing sandbox database $DB (real data will NOT be modified)."
+  fi
+fi
 mkdir -p "$(dirname "$DB")" || { echo "Cannot create the data folder for $DB" >&2; exit 1; }
 if [ ! -f "$DB" ]; then
   if [ "$SKILL_START_EMPTY" = "1" ]; then

@@ -228,6 +228,7 @@ function meta(me, year) {
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: nowD().toISOString(),
     testMode: testMode(),
+    testSandbox: !!require('./db.js').IS_SANDBOX,
     placeholder: !!one("SELECT 1 x FROM employee WHERE lower(email) LIKE '%@example.com'"),
   };
 }
@@ -858,5 +859,5 @@ mail.start();
 server.listen(PORT, HOST, () => {
   const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
   console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
-  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can self-assign as reviewer/approver for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
+  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (' + (require('./db.js').IS_SANDBOX ? 'isolated sandbox DB — real data is NOT modified' : 'explicit SKILL_DB') + '; Admin can self-assign as reviewer/approver for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
 });

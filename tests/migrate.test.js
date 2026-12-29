@@ -55,6 +55,19 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
     q = seedRun(['--empty']); check('--empty refuses to wipe a database that holds data', q.status === 2 && /--force/.test(q.stderr) && cnt() > 40, q.stderr);
     q = seedRun(['--empty', '--force']); check('--empty --force wipes it after making a backup copy', q.status === 0 && cnt() === 0 && fs.readdirSync(tmp).some(f => f.startsWith('seeded.db.bak-')), q.stderr);
   }
+  {
+    const sdir = path.join(tmp, 'sbdata');
+    fs.mkdirSync(sdir, { recursive: true });
+    const realDb = path.join(sdir, 'skill.db');
+    spawnSync(process.execPath, [...flags, 'src/seed.js'], { cwd: root, env: { ...process.env, SKILL_DB: realDb }, encoding: 'utf8' });
+    const rSb = spawnSync(process.execPath, [...flags, '-e', `const m=require('./src/db.js');const d=m.open();d.prepare("INSERT INTO employee(code,name,email,section,role) VALUES ('SBX','Sandbox Only','sbx@example.com','A','Engineer')").run();console.log(JSON.stringify({p:m.DB_PATH,sb:m.IS_SANDBOX,c:d.prepare("SELECT COUNT(*) c FROM employee WHERE code='SBX'").get().c}));`],
+      { cwd: root, env: { ...process.env, SKILL_DB: '', SKILL_DATA_DIR: sdir, SKILL_TEST_MODE: '1', SKILL_TEST_FRESH: '1' }, encoding: 'utf8' });
+    const jSb = parse({ out: (rSb.stdout || '').trim().split('\n').pop() });
+    const rReal = js(realDb, OPEN + "process.stdout.write(String(d.prepare(\"SELECT COUNT(*) c FROM employee WHERE code='SBX'\").get().c))");
+    check('test mode auto-redirects to test_sandbox/skill.db and leaves real DB untouched',
+      !!jSb && jSb.sb === true && /test_sandbox[\\/]skill\.db$/i.test(jSb.p) && jSb.c === 1 && rReal.out === '0',
+      { jSb, realOut: rReal.out, err: rSb.stderr });
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 })();

@@ -46,7 +46,9 @@ function create(db, { dir }) {
     const em = id => (id != null && emp.get(id) ? emp.get(id).email : null);
     const headRows = all("SELECT email, department FROM employee WHERE active=1 AND " + sqlHas('DeptHead'));
     const headsOf = e => headRows.filter(h => e.department == null || h.department == null || h.department === e.department).map(h => h.email);   // the head of the engineer's own department
-    const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id ? headsOf(e) : [em(e.approver_id), em(e.backup_approver_id)]);
+    const approversOf = e => (e.reviewer_id != null && e.reviewer_id === e.approver_id
+      ? (testMode() ? [em(e.approver_id), em(e.backup_approver_id)].concat(headsOf(e)) : headsOf(e))
+      : [em(e.approver_id), em(e.backup_approver_id)]);
     for (const c of all("SELECT * FROM cycle WHERE state='Open' ORDER BY year")) {
       const y = c.year, others = new Set();
       const rows = all("SELECT e.*, s.status st, s.goal_done gd, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);

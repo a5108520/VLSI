@@ -117,6 +117,55 @@ const ADM = 'admin.1@example.com', ENG = 'eng.a01@example.com';
   check('teams test to SKILL_ADMIN_EMAILS succeeds -> 200', r.s === 200 && r.j.queued === 1, r);
   const nxt = await fetch(base + '/api/teams/next', { headers: { Authorization: 'Bearer test-token-123' } });
   check('teams agent receives only admin card', nxt.status === 200 && nxt.headers.get('x-teams-to') === ADM, { s: nxt.status, to: nxt.headers.get('x-teams-to') });
+  if (nxt.status === 200) {
+    await fetch(base + '/api/teams/result', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token-123' }, body: JSON.stringify({ results: [{ id: Number(nxt.headers.get('x-teams-id')), ok: true }] }) });
+  }
+
+  // 8. Self-assigning Admin as BOTH reviewer & approver sends Approval needed to Admin (bell + mail + Teams) without DeptHead
+  const E2 = drafts[1] ? drafts[1].code : null;
+  check('second Draft engineer exists for self-notification test', !!E2, drafts.length);
+  if (E2) {
+    await call('POST', '/api/admin/people/save', ADM, { code: E2, reviewerEmail: ADM, approverEmail: ADM, reason: 'test mode self-notif' });
+    let f2 = (await call('GET', '/api/form/' + E2, ADM)).j;
+    await call('POST', '/api/form/' + E2 + '/submit', ADM, { levels: mkPayload(f2, 3, 'goal') });
+    await call('POST', '/api/form/' + E2 + '/confirm-goals', ADM, { comment: 'ok' });
+    f2 = (await call('GET', '/api/form/' + E2, ADM)).j;
+    await call('POST', '/api/form/' + E2 + '/submit', ADM, { levels: mkPayload(f2, 3, 'self') });
+    f2 = (await call('GET', '/api/form/' + E2, ADM)).j;
+    await call('POST', '/api/form/' + E2 + '/submit', ADM, { levels: mkPayload(f2, 4, 'review') });
+
+    const n2 = (await call('GET', '/api/notifications', ADM)).j;
+    check('bell todo includes Final approval needed for Admin when reviewer === approver',
+      n2.todo.some(i => i.title === 'Final approval needed' && i.href === '#form/' + E2),
+      n2.todo.map(i => i.title + ' ' + i.href));
+
+    await call('POST', '/api/admin/mail/scan', ADM, {});
+    const m2 = (await call('GET', '/api/admin/mail?limit=500', ADM)).j;
+    check('mail scan delivers Approval needed to Admin (no non-admins)',
+      m2.recent.some(x => x.to_email === ADM && /^Approval needed:/.test(x.subject)) && m2.recent.every(x => ALLOW.includes(x.to_email)),
+      m2.recent.filter(x => /^Approval needed:/.test(x.subject)));
+
+    await call('POST', '/api/admin/teams/scan', ADM, {});
+    const cards = [];
+    for (let i = 0; i < 30; i++) {
+      const tr = await fetch(base + '/api/teams/next', { headers: { Authorization: 'Bearer test-token-123' } });
+      if (tr.status !== 200) break;
+      const to = tr.headers.get('x-teams-to'), tid = Number(tr.headers.get('x-teams-id')), tx = await tr.text();
+      cards.push({ to, tx });
+      await fetch(base + '/api/teams/result', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token-123' }, body: JSON.stringify({ results: [{ id: tid, ok: true }] }) });
+    }
+    check('Teams delivers Approval needed card to Admin only',
+      cards.some(c => c.to === ADM && /Approval needed:/.test(c.tx)) && cards.every(c => ALLOW.includes(c.to)),
+      cards.map(c => c.to));
+
+    const crCi = (await call('GET', '/api/cell-info?code=' + E + '&field=' + encodeURIComponent('ld_plan:SYN'), ADM)).j;
+    const admAp = crCi.approvers.find(p => p.email === ADM);
+    const cr2 = await call('POST', '/api/change-requests', ADM, { code: E, field: 'ld_plan:SYN', newValue: 'self cr bell test', reason: 'test bell', approverId: admAp.id });
+    const n3 = (await call('GET', '/api/notifications', ADM)).j;
+    check('bell todo includes own pending CR Approval request in test mode',
+      cr2.s === 200 && n3.todo.some(i => i.title === 'Approval request' && i.key === 'cr:' + cr2.j.id),
+      { cr2, todo: n3.todo.map(i => i.key + ':' + i.title) });
+  }
 
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

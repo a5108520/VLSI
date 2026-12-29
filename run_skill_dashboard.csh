@@ -28,12 +28,17 @@ endif
 ## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 
-## Test mode (0 = production; 1 = Admin can self-assign as reviewer/approver for testing,
-## and outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only.
-## Admin can edit/submit/confirm/approve all workflow stages in all modes.)
+## Test mode (0 = production; 1 = isolated sandbox + self-assign + admin-only notifications).
+## When TEST_MODE = 1, the dashboard uses an isolated copy in $DATA_DIR/test_sandbox/skill.db
+## so test edits NEVER modify the real $DATA_DIR/skill.db (snapshots & dry-run mails stay in test_sandbox/ too).
+## TEST_FRESH_COPY = 1 clones a fresh copy from real skill.db on every start; 0 keeps your previous sandbox state.
+## Outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only when TEST_MODE = 1.
+## (Admin can edit/submit/confirm/approve all workflow stages in all modes.)
 ## Set TEST_MODE = 0 before production use.
 set TEST_MODE = 1
+set TEST_FRESH_COPY = 1
 setenv SKILL_TEST_MODE "$TEST_MODE"
+setenv SKILL_TEST_FRESH "$TEST_FRESH_COPY"
 
 setenv HOST 0.0.0.0
 
@@ -86,6 +91,9 @@ setenv SKILL_MAIL_FROM "bao.phan.uj@renesas.com"
 setenv SKILL_BASE_URL "http://${FQDN}:${PORT}"
 
 echo "Starting Skill Dashboard on $FQDN (data: $DATA_DIR) ..."
+if ("$TEST_MODE" == "1") then
+  echo "  TEST MODE: isolated sandbox ($DATA_DIR/test_sandbox/skill.db) - real data is NOT modified; notifications go to SKILL_ADMIN_EMAILS only."
+endif
 echo ""
 echo "  Open this link in your browser:   http://${FQDN}:${PORT}/"
 echo ""
