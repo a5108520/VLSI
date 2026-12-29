@@ -399,7 +399,10 @@ def dossier(
     model, graph = _ctx(db, snapshot, project)
     scope = (select or [None])[0]
     fl, review, report_html = dossier_inputs(model, graph, scope, db, filelist, changes)
-    html = render_dossier(model, scope=scope, schematic=None, filelist_text=fl, review=review,
+    from socrtl.services.spec_export import design_dossier
+
+    html = design_dossier(model, scope, filelist=fl, review=review, report=report_html) or render_dossier(
+        model, scope=scope, schematic=None, filelist_text=fl, review=review,
                           change_report_html=report_html, tool_version=socrtl.__version__)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")

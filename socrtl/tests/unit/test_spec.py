@@ -11,7 +11,7 @@ from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_shells import write_shells
 from socrtl.services.spec_diagram import diagrams
-from socrtl.services.spec_export import export_spec, markdown
+from socrtl.services.spec_export import design_dossier, export_spec, markdown
 from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec
 
 from .test_export import soc  # noqa: F401  (fixture: a compiled design)
@@ -155,3 +155,12 @@ def test_editor_edits_adds_and_removes_sections_without_a_design(tmp_path):
     assert c.post("/api/file", json={"id": "spec.yaml", "text": "a: [", "version": yml["version"]}).status_code == 422
     assert c.get("/api/file?id=../x").status_code == 422
     assert c.get("/", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_design_dossier_uses_the_written_spec_and_writes_nothing_without_one(soc, tmp_path):  # noqa: F811
+    _root, _proj, m, _g = soc
+    model = m.model_copy(update={"project": m.project.model_copy(update={"root_dir": str(tmp_path)})})
+    assert 'id="sec-stats"' in design_dossier(model, None) and not (tmp_path / "spec").exists()
+    (new_spec(model, tmp_path, "top") / "sections" / "overview.md").write_text("My overview.\n", encoding="utf-8")
+    assert "My overview." in design_dossier(model, None)
+    assert design_dossier(model, "no.such.scope") is None

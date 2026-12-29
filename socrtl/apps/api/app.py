@@ -3859,7 +3859,11 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
                                                   structure=True, trace=trace_settings())
                 except Exception as exc:  # noqa: BLE001 - the dossier still renders and says why
                     review, report_html = {"error": str(exc)}, None
-            html = render_dossier(model, scope=b.scope, scope_kind=b.scope_kind, schematic=b.schematic,
+            from socrtl.services.spec_export import design_dossier
+
+            html = None if b.scope_kind != "real" else design_dossier(
+                model, b.scope, filelist=filelist, review=review, report=report_html, schematic=b.schematic)
+            html = html or render_dossier(model, scope=b.scope, scope_kind=b.scope_kind, schematic=b.schematic,
                                   filelist_text=filelist, review=review, change_report_html=report_html,
                                   tool_version=socrtl.__version__)
             written = None

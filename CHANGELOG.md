@@ -3,11 +3,15 @@
 Releases use versions `YYYY.MM.NN` (year, month, release number) (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.33
+
+**Export dossier** (GUI button and `export dossier`) now uses the Spec Studio layout, with the written spec of the block when there is one. Virtual and wrapper scopes keep the previous layout.
+
 ## 2026.12.32
 
 **Spec Studio.** RTL logic diagrams; wires with dots (joined) and hops (crossing); one **Design description** chapter with `fsm` and `timing` figures written as text; `socbuilder spec edit` (browser editor with preview, add or remove sections, no compiled design needed); draft specs and `spec shells`; the I/O table uses the IO Studio columns; `spec export --dossier` adds charts, findings, changes and filelist.
 
-Windows build. The GUI's Export dossier button still produces the previous dossier layout.
+Windows build.
 
 ## 2026.12.31
 (Built on 2026-12-28; the number follows 2026.12.30 so that it sorts as the newer release.)

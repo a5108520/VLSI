@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +18,7 @@ from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
 from socrtl.services.spec_figures import KINDS, figure
-from socrtl.services.spec_service import SpecError, spec_sections
+from socrtl.services.spec_service import TEMPLATE_FILE, SpecError, new_spec, spec_sections
 
 
 def _inline(text: str) -> str:
@@ -281,3 +283,29 @@ def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None
     if run:
         OUT.record(run, "spec", out, ip)
     return out
+
+def design_dossier(model: DesignModel, scope: str | None, *, filelist: str | None = None, review: dict[str, Any] | None = None,
+                   report: str | None = None, schematic: dict[str, Any] | None = None) -> str | None:
+    """The dossier in the spec layout: the written spec of ``scope`` when there is one, else an empty spec made in a
+    temporary folder (nothing is written to the project). None when the scope is not an elaborated instance."""
+    path = scope or model.project.top
+    if not any(i.path == path for i in model.instances):
+        return None
+    extra = {"filelist": filelist, "review": review, "report": report}
+    root = Path(model.project.root_dir)
+    for f in sorted((root / "spec").glob("*/spec.yaml")):
+        try:
+            data = yaml.safe_load(f.read_text(encoding="utf-8-sig")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if (data.get("instance") or (None if data.get("draft") else model.project.top)) == path:
+            return render_spec(model, root, f.parent.name, schematic, extra)
+    ip = re.sub(r"[^A-Za-z0-9_-]+", "_", path)
+    with tempfile.TemporaryDirectory() as tmp:
+        template = root / "spec" / TEMPLATE_FILE
+        if template.is_file():
+            (Path(tmp) / "spec").mkdir()
+            shutil.copy(template, Path(tmp) / "spec" / TEMPLATE_FILE)
+        for text in (new_spec(model, Path(tmp), ip, path) / "sections").glob("*.md"):
+            text.unlink()   # unwritten sections say so, without TODO skeletons
+        return render_spec(model, Path(tmp), ip, schematic, extra)
