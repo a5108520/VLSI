@@ -2,31 +2,38 @@
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
-## Start here (end of session, 2026-12-28)
-This section is current. Where older sections below disagree (for example "uncommitted" Wave 1 edits, "Spec Studio not implemented"), this one wins.
+## Start here (end of session, 2026-12-29)
+This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
 
-**State:** branch `HDL_BOX`, code pushed up to `1925ba0`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
+**State:** branch `HDL_BOX`, release code pushed at `469ab62`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
 
-**Release:** `dist/SoCBuilder-2026.12.31-linux-x86_64.tar` (Linux only, built from `e63f6f3`, not installed or run on Linux by RICA). The release tool pruned the 2026.12.30 Linux tar from `dist/`. NOT in the release: lighter per-block save, spec block diagrams, draft specs, `spec shells`, table font fix.
+**Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.35.
+
+**Release:** `dist/SoCBuilder-Setup-2026.12.34.exe` (Windows, sha256 `920412ea084eb9201a6bb7860ae2b75bed47925c38e7c399b05b99adb3719f55`), not installed by RICA. The newest Linux build is still `2026.12.31` (none of the work below). `release.py --no-linux` keeps the Linux tar; each build prunes the older Windows Setup.
+
+**Done this session (in 2026.12.34)**
+- Spec: one "Design description" chapter (old `function` / `operation` / `blocks` files are still shown); per module text, block diagram and RTL logic together; `fsm` / `timing` figures (`spec_figures.py`); I/O table with IO Studio columns; leaf blocks show ports, registers and signals.
+- Diagrams: `spec_logic.py`, `spec_wires.py` (dot = joined, hop = crossing, one track per net).
+- `export dossier` and the GUI button use the spec layout (`design_dossier`); virtual / wrapper scopes keep the old one.
+- `socbuilder spec edit IP` (`spec_editor.py`, no design needed); add / remove sections per spec (`sections:` in spec.yaml, text files kept).
+- GUI: Spec Studio on right-click and Properties, preview, Insert FSM / timing, sections; New module RTL box is Monaco (`RtlEditor.tsx`), reserved words refused; reset value shown on the register.
+
+**Tests:** full suite not run. Related Python tests passed except one outdated assertion in `test_spec.py`, corrected and NOT rerun: rerun `test_spec.py` first. Edge: `spec.spec.ts` and `schematic_edit.spec.ts` passed (the new-module test on a second run, after fixing the test). Drawings were not reviewed visually by RICA.
 
 **Waiting on the user**
-- Linux compile with 2026.12.31 was running: did it finish, database size, memory, time to the first screen.
-- Repeated snapshots on every open of an unchanged project: not reproduced on `soc_v1` with the CLI. Need the `compiling:` line from `<project>/logs/socbuilder.log`.
-- Slow flatten validation on the GPU: run `tools/why_full_validation.py` again after the rebuild (the last run said `HASH_MISMATCH`: database older than the file).
-- Spec Studio: designer feedback on the sections and on the new diagrams (not reviewed in a browser by RICA).
-- The user cannot share the GPU design. Test on `showcase_soc` or temporary copies of it; keep test designs few.
+- Feedback on 2026.12.34: diagram readability, Spec Studio, the module editor.
+- Linux compile with 2026.12.31: did it finish, database size, memory, time to first screen.
+- Repeated snapshots on unchanged open: need the `compiling:` line from `<project>/logs/socbuilder.log`.
+- Slow flatten validation on the GPU: run `tools/why_full_validation.py` again after a rebuild.
+- The GPU design cannot be shared: test on `showcase_soc` or copies; keep test designs few.
 
-**Spec Studio: done** new / check / refresh / export, GUI panel with text editing, documentation-site layout, own block diagrams, draft specs without RTL (CLI and panel), `spec shells` (CLI only, numeric widths, one instance per block).
-**Spec Studio: RTL logic diagrams (uncommitted)** `spec_logic.py`, section `logic` in the built-in template (a project's own `spec_template.yaml` needs the line added). `test_spec`, `test_spec_api`, `test_readme`, `test_dossier`: 147 passed. `showcase_soc`: 12 drawings. Not viewed in a browser.
-**Spec Studio: not done** automatic ECR history, drag-and-drop diagram editor (design with the user first), gate level (real cells need netlist and libraries), AI-drafted text (needs an approved model). The dossier still uses the GUI schematic.
+**Spec Studio: not done**
+- SoC-level page; gate level (simplified first; real cells need netlist and libraries).
+- Export / preview of an existing design without loading it (save facts and diagrams in `spec/IP/`).
+- Drag-and-drop diagram editor; FSM extraction from RTL; automatic ECR history; AI-drafted text (needs an approved model).
+- Monaco in the New IP RTL box; live compile errors in the module editor; section reordering in the UI.
 
-**Large-design performance**
-- Measured on the user's GPU (130k instances): full load 330 s, 205 GB of 256 GB.
-- Level-by-level: the first screen comes from per-block rows (`query_service/light.py`, `persistence/blocks.py`). Search, trace, edit and expanded blocks still load everything. 40k instances: first screen under 1 s server time; database about 2.6x larger.
-- Next candidate: compact entity classes. `tools/proto_compact.py`, 40k instances: five largest kinds 1.79 GB -> 1.02 GB as slotted dataclasses (prototype only).
-- GPU build warns `mixed-vhdl-not-elaborated` (GHDL crash, `no field Identifier`): VHDL entities are ports only. Not investigated.
-
-**Tests:** full suite not run. `test_readonly_open_does_not_upgrade_older_db_and_future_version_returns_409` also fails at `100cc0f`. Long test runs: start with `Start-Process` and poll in a separate call.
+**Browser tests on this machine:** copy `gui` to `%TEMP%\socbuilder-gui-build`; set `E2E_PYTHON`, `E2E_PYTHONPATH`, `E2E_DB` to `E2E_DB5`, `E2E_DB7` + `E2E_PROJECT7` in the SAME command that starts Playwright (the shell keeps nothing). Long commands: `Start-Process` and poll.
 
 ## State at the end of the last session
 - Branch `HDL_BOX`, remote `origin` = https://github.com/a5108520/VLSI.git. Latest release code commit: `9217342` (pushed to `origin/HDL_BOX`).
