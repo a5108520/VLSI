@@ -3,12 +3,12 @@
 and the Windows portable zip (build_windows.py --portable) are built only when asked for.
 
     python tools/release.py                 # version from socrtl/__init__.py
-    python tools/release.py --set 2027.01.15  # bump the calendar version first (socrtl/__init__.py + pyproject.toml)
+    python tools/release.py --set 2026.12.32  # bump the version first (socrtl/__init__.py + pyproject.toml)
 
 The zip is what users unpack and install from (install.sh / "Install SoC Builder.cmd"): the package with the built GUI
 (socrtl/apps/api/static), the installers, docs, the demo designs and the IP catalog used by the demo. Development-only
 material (GUI sources' node_modules, caches, databases, change sets) is left out. Checks before packing: the version
-is a calendar date, pyproject.toml agrees, the built GUI exists, and CHANGELOG.md has an entry for the version.
+is YYYY.MM.NN, pyproject.toml agrees, the built GUI exists, and CHANGELOG.md has an entry for the version.
 
 The zip also carries server/socbuilder-server-runtime-linux-x86_64.tar (~70 MB): what File > Connect to Server copies to a
 Linux server that has nothing installed (socrtl/services/server_deploy.py). It is built once into dist/server/ (needs
@@ -57,10 +57,10 @@ def pep440(v: str) -> str:
 
 
 def check_calendar(v: str) -> None:
-    try:
-        dt.datetime.strptime(v, "%Y.%m.%d")
-    except ValueError:
-        sys.exit(f"version {v!r} is not a calendar version YYYY.MM.DD")
+    """YYYY.MM.NN: year, month and a release sequence number (not the day of the month)."""
+    m = re.fullmatch(r"(\d{4})\.(\d{2})\.(\d{2,})", v)
+    if not m or not 1 <= int(m.group(2)) <= 12 or int(m.group(3)) < 1:
+        sys.exit(f"version {v!r} is not YYYY.MM.NN (year, month, release number)")
 
 
 def set_version(v: str) -> None:
@@ -99,7 +99,7 @@ def _prune_old_releases(dist: Path, pattern: str, keep: set[str]) -> list[str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--set", metavar="YYYY.MM.DD", help="bump the version first")
+    ap.add_argument("--set", metavar="YYYY.MM.NN", help="bump the version first")
     ap.add_argument("--with-zip", action="store_true", help="also build dist/socbuilder-<version>.zip (not part of a normal release)")
     ap.add_argument("--with-wheel", action="store_true", help="also build the Python wheel (not part of a normal release)")
     ap.add_argument("--no-server-runtime", action="store_true", help="leave the Linux server runtime out of the zip")

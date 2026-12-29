@@ -1402,7 +1402,7 @@ separate, project-independent engine (`socrtl/iostudio/`) used by the GUI, the C
 
 ## Releases
 
-Calendar versions `YYYY.MM.DD` (`socbuilder --version`, the GUI title bar, `GET /api/health`; the wheel uses the PEP 440 form
+Versions `YYYY.MM.NN` (year, month, release number) (`socbuilder --version`, the GUI title bar, `GET /api/health`; the wheel uses the PEP 440 form
 `2026.12.4`). `python tools/release.py` checks the version, `pyproject.toml`, the built GUI and the `CHANGELOG.md` entry, then writes
 `dist/socbuilder-<version>.zip` (+ `.sha256`; with the Linux server runtime in `server/`, `--no-server-runtime` to leave it out)
 and the wheel; `--set YYYY.MM.DD` bumps the version, `--no-wheel` skips the wheel. On Windows it also runs
