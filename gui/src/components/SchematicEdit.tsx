@@ -1,6 +1,6 @@
 import { NetPicker } from "./NetPicker";
 import { PortTable, parsePorts } from "./PortTable";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { SchEdge, SchGraph, SchNode, SchPin } from "../types";
 import { describe, type Op } from "./ChangeSet";
 import { PlanView, usePlan } from "./ConnectPanel";
@@ -49,6 +49,28 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
 }
 
 // ------------------------------------------------------------------------------------------------ edit panel
+const RtlEditor = lazy(() => import("./RtlEditor"));   // Monaco is loaded only when the box is shown
+
+// SystemVerilog words that cannot name a module, instance, port or signal
+const RESERVED = new Set(("always and assign automatic begin bit break buf byte case cell chandle class clocking config const " +
+  "context continue cover cross deassign default design disable dist do edge else end enum event expect export extends extern " +
+  "final for force foreach forever fork function generate genvar global if iff ignore import incdir include initial inout input " +
+  "inside instance int integer interface join large let liblist library local localparam logic longint macromodule matches " +
+  "medium modport module nand negedge new nor not null or output package packed parameter posedge primitive priority program " +
+  "property protected pull0 pull1 pulsestyle pure rand randc randcase real realtime ref reg release repeat restrict return " +
+  "scalared sequence shortint shortreal signed small solve specify specparam static string strong struct super supply0 " +
+  "supply1 table tagged task this throughout time timeprecision timeunit tran tri triand trior trireg type typedef union " +
+  "unique unsigned until use uwire var vectored virtual void wait wand weak while wildcard wire with within wor xnor xor").split(" "));
+function reservedUse(names: string[], body: string): string | null {
+  const declared = [...body.matchAll(/\b(?:logic|wire|reg|bit|int)\b\s*(?:\[[^\]]*\]\s*)?([A-Za-z_]\w*)/g)].map((m) => m[1]);
+  const bad = [...names, ...declared].find((n) => RESERVED.has(n));
+  return bad ? `"${bad}" is a SystemVerilog reserved word: use another name` : null;
+}
+function formPorts(json: string) {
+  const ports = parsePorts(json);
+  return typeof ports === "string" ? [] : ports.map((p) => ({ name: p.name, direction: p.direction, width: Number(p.width) || 1, type: "logic" }));
+}
+
 export interface Field { key: string; label: string; value: string; placeholder?: string; options?: string[]; kind?: "ports" | "nets" | "text"; instances?: string[] }
 export interface EditSpec {
   title: string;
@@ -88,8 +110,9 @@ export function EditPanel({ spec, onApplied, onQueue, readOnly }: { spec: EditSp
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><PortTable value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
           ) : f.kind === "text" ? (
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div>
-              <textarea className="rtl-body" data-testid={`edit-f-${f.key}`} rows={10} spellCheck={false} value={v[f.key] ?? ""} placeholder={f.placeholder}
-                        style={{ width: "100%", fontFamily: "var(--mono, monospace)" }} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} /></div>
+              <Suspense fallback={<div className="small muted">loading editor...</div>}>
+                <RtlEditor value={v[f.key] ?? ""} module={(v.module ?? "").trim()} ports={formPorts(v.ports ?? "[]")} onChange={(body) => setV((old) => ({ ...old, [f.key]: body }))} />
+              </Suspense></div>
           ) : f.kind === "nets" ? (
             <div key={f.key} className="pt-field"><div className="small muted">{f.label}</div><NetPicker instances={f.instances ?? []} value={v[f.key] ?? ""} onChange={(s) => setV({ ...v, [f.key]: s })} /></div>
           ) : (
@@ -184,6 +207,7 @@ export interface Ctx {
   onConnect: (port: string) => void; onTrace: (ep: string, dir: string) => void; onOpenSource: (obj: string) => void;
   onSelectPinList: (p: string[]) => void; onSelectNodes: (p: string[]) => void; onDrill: (p: string) => void;
   onProps: (sel: { type: "instance" | "endpoint"; path: string }) => void; onPortMap: (p: string) => void; onConnectivity?: (p: string) => void; onIoStudio?: (p: string) => void;
+  onSpecStudio?: (p: string) => void;
   onLogicDetail?: (p: string) => void;
   onDesign: (kind: "replace" | "remove" | "param", inst: string) => void; onSearch: (query: string | null, source: string) => void;
   onUp: () => void; onAddIp: () => void; onToggleView: () => void; detail: boolean; instDef: (path: string) => Promise<{ definition: string; ports: { name: string; connected: boolean; direction: string }[] }>;
@@ -487,7 +511,8 @@ export function nodeMenu(c: Ctx, node: SchNode): MenuState["items"] {
     { id: "node-ports", label: "Port map", run: () => c.onPortMap(inst) },
     ...(c.onConnectivity ? [{ id: "node-conn", label: "Connectivity trace (connected instances)", run: () => c.onConnectivity!(inst) }] : []),
     ...(c.onLogicDetail ? [{ id: "node-logic", label: "Logic Detail", run: () => c.onLogicDetail!(inst) }] : []),
-    ...(c.onIoStudio ? [{ id: "node-io", label: "IO Studio (.io)…", run: () => c.onIoStudio!(inst) }] : []), "-",
+    ...(c.onIoStudio ? [{ id: "node-io", label: "IO Studio (.io)…", run: () => c.onIoStudio!(inst) }] : []),
+      ...(c.onSpecStudio ? [{ id: "node-spec", label: "Spec Studio\u2026", run: () => c.onSpecStudio!(inst) }] : []), "-",
     { id: "node-addport", label: `Add port to ${def}…`, disabled: roDis(c), run: () => c.run({
       title: `Add a port to module ${def}`, lines: [`every instance of ${def} gets the port (unconnected)`],
       fields: [{ key: "name", label: "name", value: "" }, { key: "dir", label: "direction", value: "input", options: ["input", "output", "inout"] }, { key: "w", label: "width", value: "1" }],
@@ -542,6 +567,8 @@ export function paneMenu(c: Ctx): MenuState["items"] {
         if (!IDENT.test(v.module.trim()) || !IDENT.test(v.inst.trim())) return "enter the module and instance names";
         const ports = parsePorts(v.ports);
         if (typeof ports === "string") return ports;
+        const bad = reservedUse([v.module.trim(), v.inst.trim(), ...ports.map((p) => p.name)], v.body ?? "");
+        if (bad) return bad;
         return [{ operation: "create_module", module: v.module.trim(), ports, body: v.body ?? "", parent: c.scope, instance_name: v.inst.trim() }];
       } }) },
     { id: "pane-ungroup", label: `Ungroup this level (flatten ${leaf(c.scope)} into ${c.scopeParent ? leaf(c.scopeParent) : "—"})`,

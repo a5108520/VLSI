@@ -12,8 +12,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from socrtl.services.spec_draft import is_draft
-from socrtl.services.spec_export import export_spec
-from socrtl.services.spec_service import SpecError, check_spec, new_spec, refresh_spec, sections_of
+from socrtl.services.spec_export import export_spec, render_spec
+from socrtl.services.spec_service import SpecError, add_section, check_spec, new_spec, refresh_spec, remove_section, sections_of
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
 SpecName = re.compile(NAME)
@@ -31,6 +31,12 @@ class SectionIn(BaseModel):
     id: str = Field(pattern=NAME)
     text: str
     version: str                                 # of the text that was opened: a changed file is not overwritten
+
+
+class SectionRef(BaseModel):
+    ip: str = Field(pattern=NAME)
+    id: str = Field(pattern=NAME)
+    title: str = ""
 
 
 def _read(path: Path) -> tuple[str, str]:
@@ -90,6 +96,21 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
             path.write_text(b.text, encoding="utf-8")
             return {"version": _read(path)[1]}
         return run(save)
+
+    @app.post("/api/spec/section/add", tags=["spec"])
+    def spec_add(b: SectionRef) -> dict[str, Any]:
+        return run(lambda _m, root: add_section(root, b.ip, b.id, b.title) or {"ok": True})
+
+    @app.post("/api/spec/section/remove", tags=["spec"])
+    def spec_remove(b: SectionRef) -> dict[str, Any]:
+        return run(lambda _m, root: remove_section(root, b.ip, b.id) or {"ok": True})
+
+    @app.get("/api/spec/preview", tags=["spec"])
+    def spec_preview(ip: str) -> dict[str, Any]:
+        """The page as it would be exported; nothing is written."""
+        if not SpecName.fullmatch(ip):
+            raise HTTPException(422, "not a spec name")
+        return run(lambda m, root: {"html": render_spec(None if is_draft(root, ip) else m, root, ip)})
 
     @app.post("/api/spec/new", tags=["spec"])
     def spec_new(b: SpecIn) -> dict[str, Any]:

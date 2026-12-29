@@ -269,6 +269,9 @@ export const api = {
   specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
   specSections: (ip: string) => get<{ sections: { id: string; title: string; type: string; text: string; version: string }[] }>("spec/sections", { ip }),
   specSave: (ip: string, id: string, text: string, version: string) => post<{ version: string }>("spec/section", { ip, id, text, version }),
+  specAddSection: (ip: string, id: string, title: string) => post<{ ok: boolean }>("spec/section/add", { ip, id, title }),
+  specRemoveSection: (ip: string, id: string) => post<{ ok: boolean }>("spec/section/remove", { ip, id }),
+  specPreview: (ip: string) => get<{ html: string }>("spec/preview", { ip }),
   specExport: (ip: string, schematic: unknown) => post<{ written: string }>("spec/export", { ip, schematic }),
   dossier: (body: Record<string, unknown>) => post<{ html: string; written: string | null; scope: string; bytes: number; run: string | null; run_path: string | null }>("export/dossier", body),
     /** Start an output run: <project>/out/out_<what>_<date_time>/ (export/, filelist/, dossier/ inside). */

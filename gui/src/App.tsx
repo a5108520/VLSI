@@ -125,6 +125,8 @@ export default function App() {
   const [drawn, setDrawn] = useState<DrawnWire | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [specOpen, setSpecOpen] = useState(false);
+  const [specFor, setSpecFor] = useState<string | null>(null);   // the instance Spec Studio was opened from
+  const openSpec = useCallback((p: string | null) => { setSpecFor(p); setSpecOpen(true); }, []);
   const [ioOpen, setIoOpen] = useState<string | null | false>(false);
   const [ioRecipe, setIoRecipe] = useState<string | undefined>(undefined);
   const [vsysOpen, setVsysOpen] = useState(false);
@@ -584,7 +586,7 @@ export default function App() {
     scope: scope ?? "", scopeDef, scopeParent: scope ? parentPath(scope) : null, graph, selPins, selNodes, detail, readOnly: viewingOld, run: runEdit, fail: (m) => setToast(m),
     onConnect, onTrace: (ep, dir) => onTrace(ep, dir, true, false), onOpenSource,
     onSelectPinList: setSelPins, onSelectNodes: setSelNodes, onDrill,
-    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onConnectivity: openInstConnectivity, onLogicDetail: openLogicDetail, onIoStudio: (p: string) => setIoOpen(p),
+    onProps: (s) => { setSelection(s); setRightTab("properties"); setRightOpen(true); }, onPortMap: openPortMap, onConnectivity: openInstConnectivity, onLogicDetail: openLogicDetail, onIoStudio: (p: string) => setIoOpen(p), onSpecStudio: openSpec,
     onDesign: (k, i) => openDesign(k, i), onSearch: (query, source) => { setSearchInit({ query: query ?? undefined, source }); setSearchOpen(true); },
     onUp: () => { if (scope) setScopeTo(parentPath(scope) ?? scope); }, onAddIp: () => { setLeftPanel("ip"); setLeftOpen(true); },
     onToggleView: () => setDetail((d) => !d),
@@ -687,7 +689,7 @@ export default function App() {
           run: () => { api.appOpen(r.project).then(() => window.location.reload()).catch((e) => setToast(e.message)); } })),
         "-" as const] : []),
       { id: "menu-connect", label: "Connect to Server…", run: () => setRemoteDlg(true) }, "-",
-      { id: "menu-spec", label: "Specification...", run: () => setSpecOpen(true) },
+      { id: "menu-spec", label: "Spec Studio...", run: () => openSpec(null) },
       { id: "menu-export", label: "Export Design…", run: () => setExportOpen(true) },
       { id: "menu-filelist", label: "Generate Filelist…", run: () => setExportOpen(true) }, "-",
       { id: "menu-edit-rtl", label: "Edit RTL (open the RTL editor)…", run: showRtlPanel }] },
@@ -1147,7 +1149,7 @@ export default function App() {
               <div className="dock-body">
                 {rightTab === "properties" && <Properties key={`props-${epoch}`} selection={selection} onSelectEndpoint={onSelectEndpoint} onTrace={onTrace}
                   onOpenSource={onOpenSource} onDrill={onDrill} onConnect={onConnect} onDesign={(k, i) => openDesign(k, i)}
-                  onPortMap={openPortMap} onConnectivity={openInstConnectivity} onLogicDetail={openLogicDetail} onIoStudio={(p: string) => setIoOpen(p)} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
+                  onPortMap={openPortMap} onConnectivity={openInstConnectivity} onLogicDetail={openLogicDetail} onIoStudio={(p: string) => setIoOpen(p)} onSpecStudio={openSpec} onPathFrom={(p) => openPathFinder(p)} onChangeSet={(m, i) => openChangeSet(m, i)}
                   onBulkFrom={viewingOld ? undefined : openBulkFrom} onIssues={onIssues} onEdit={viewingOld ? undefined : runEdit} />}
                 {rightTab === "outline" && <OutlinePanel selection={selection} onSelect={(p) => { onSelectEndpoint(p); setRightTab("connectivity"); }} />}
                 {rightTab === "connectivity" && <ConnectivityPanel selection={selection} onOpenInstanceConnectivity={openInstConnectivity} onSelectEndpoint={onSelectEndpoint} />}
@@ -1211,7 +1213,7 @@ export default function App() {
       {ioOpen !== false && <IoStudio instance={ioOpen} recipe={ioRecipe} onClose={() => { setIoOpen(false); setIoRecipe(undefined); setVsysHidden(false); }} onHelp={setHelpDoc}
         onBack={vsysOpen && vsysHidden ? () => { setIoOpen(false); setVsysHidden(false); } : undefined} />}
       {helpDoc && <HelpViewer name={helpDoc} onClose={() => setHelpDoc(null)} onOpen={setHelpDoc} />}
-      {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={selectedInstance} schematic={dossierSch.current} />}
+      {specOpen && <SpecPanel onClose={() => setSpecOpen(false)} instance={specFor ?? selectedInstance} schematic={dossierSch.current} />}
       {exportOpen && <ExportWorkspace onClose={() => setExportOpen(false)} initialRoot={selectedInstance} defaultSnapshot={summary.snapshot_id} scope={scope ?? null} schematic={dossierSch.current} />}
     </div>
   );

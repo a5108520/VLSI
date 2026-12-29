@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass, field
 
 from socrtl.model.schema import DesignModel
+from socrtl.services.logic_service.ir import Op
+from socrtl.services.logic_service.service import logic_graph
 from socrtl.services.query_service.schematic import SchGraph, scope_graph
 from socrtl.services.spec_logic import anchor, drawn_instances, module_logic
 from socrtl.services.spec_wires import wires
@@ -199,7 +201,7 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset()) -> str:
             out.append(f'<rect x="{b.x + n * 6:.0f}" y="{b.y - n * 6:.0f}" width="{_W}" height="{_H}" rx="6" '
                        f'fill="{color}" stroke="#334155" stroke-dasharray="4 3"/>')
         out.append(f'<rect x="{b.x:.0f}" y="{b.y:.0f}" width="{_W}" height="{_H}" rx="6" fill="{color}" stroke="#334155"/>')
-        name = re.sub(r"^(u|i)_", "", b.title) + (f"  ×{b.copies}" if b.copies > 1 else "")
+        name = b.title + (f"  ×{b.copies}" if b.copies > 1 else "")
         out.append(_text(b.x + _W / 2, b.y + 28, name, 14, "600"))
         out.append(_text(b.x + _W / 2, b.y + 48, b.sub, 11, fill="#475569"))
         if b.sub in linked:
@@ -222,7 +224,46 @@ def architecture(model: DesignModel, scope: str) -> str:
     todo, _rest = drawn_instances(model, scope)
     if not todo:
         return '<div class="empty">The instance of this spec is not in the design.</div>'
-    return _level(model, todo[0], frozenset(i.definition_name for i in todo)) + LEGEND
+    top = todo[0]
+    if any(i.parent_id == top.id for i in model.instances):
+        return _level(model, top, frozenset(i.definition_name for i in todo)) + LEGEND
+    return overview_box(model, top)   # no sub-blocks: what it is, from its ports, registers and outputs
+
+
+def overview_box(model: DesignModel, inst) -> str:
+    """A block without sub-blocks: one box with its inputs and outputs, and a short list of what is inside."""
+    ends = [e for e in model.endpoints if e.instance_id == inst.id and str(getattr(e.kind, "value", e.kind)).lower() == "port"]
+    sides: dict[str, list[str]] = {"input": [], "output": []}
+    for e in ends:
+        way = str(getattr(e.direction, "value", e.direction)).lower()
+        width = e.width or 1
+        sides["input" if way == "input" else "output"].append(e.name + (f" [{width - 1}:0]" if width > 1 else ""))
+    rows = max(len(sides["input"]), len(sides["output"]), 1)
+    shown = min(rows, 24)
+    height = 60 + shown * 20
+    out = [f'<svg viewBox="0 0 640 {height + 10}" style="width:100%;max-width:640px;height:auto" role="img" '
+           f'aria-label="{html.escape(inst.path)}">'
+           f'<rect x="200" y="10" width="240" height="{height - 10}" rx="6" fill="{_DEFAULT}" stroke="#334155"/>',
+           _text(320, 34, inst.name, 14, "600"), _text(320, 52, inst.definition_name, 11, fill="#475569")]
+    for side, names in sides.items():
+        x1, x2, tx, anchor = (120, 200, 114, "end") if side == "input" else (440, 520, 526, "start")
+        more = len(names) - shown
+        for n, name in enumerate(names[:shown]):
+            y = 70 + n * 20 - 4
+            label = f"+{more + 1} more" if more > 0 and n == shown - 1 else name
+            out.append(f'<path d="M{x1} {y}H{x2}" stroke="#64748b"/><text x="{tx}" y="{y + 4}" font-size="11" '
+                       f'text-anchor="{anchor}">{html.escape(label)}</text>')
+    graph, _info = logic_graph(model, inst.path, max_ops=1000)
+    regs = [n.label for n in graph.nodes if n.op == Op.SIGNAL and any(
+        p.src and graph.by_id()[p.src].op == Op.DFF for p in n.pins)]
+    driven = [n.label for n in graph.nodes if n.op == Op.SIGNAL and n.pins and n.label not in regs]
+    facts = []
+    if regs:
+        facts.append(f"Registers: {', '.join(regs[:12])}{' …' if len(regs) > 12 else ''}")
+    if driven:
+        facts.append(f"Combinational signals: {', '.join(driven[:12])}{' …' if len(driven) > 12 else ''}")
+    note = "".join(f"<p>{html.escape(x)}</p>" for x in facts) or '<p class="empty">No logic of its own.</p>'
+    return "".join(out) + "</svg><p>This block has no sub-blocks; its logic is drawn under Design description.</p>" + note
 
 
 def module_details(model: DesignModel, scope: str, notes: dict[str, str] | None = None, max_sub: int = 12) -> str:

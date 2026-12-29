@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
+from socrtl.services.logic_service.builder import build_logic_graph
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_shells import write_shells
 from socrtl.services.spec_diagram import diagrams
@@ -117,7 +118,7 @@ def test_logic_diagrams_draw_registers_and_muxes(tmp_path):
         "  - {language: systemverilog, files: [t.sv]}\n", encoding="utf-8")
     m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
     h = diagrams(m, "t")
-    assert h.count("<svg") == 1 and ">q</text>" in h and ">y</text>" in h and h.count(">a</text>") == 1 and ">DFF<" in h and ">MUX<" in h and "rst !rst_n" in h
+    assert h.count('marker id="la"') == 1 and ">q</text>" in h and ">y</text>" in h and h.count(">a</text>") == 1 and ">DFF<" in h and ">MUX<" in h and "rst !rst_n" in h
 
 
 def test_dossier_mode_adds_the_design_chapters(soc, tmp_path):  # noqa: F811
@@ -164,3 +165,19 @@ def test_design_dossier_uses_the_written_spec_and_writes_nothing_without_one(soc
     (new_spec(model, tmp_path, "top") / "sections" / "overview.md").write_text("My overview.\n", encoding="utf-8")
     assert "My overview." in design_dossier(model, None)
     assert design_dossier(model, "no.such.scope") is None
+
+
+def test_reset_value_is_on_the_flip_flop_and_a_leaf_block_is_not_empty(tmp_path):
+    (tmp_path / "r.sv").write_text(
+        "module r(input logic clk, rst_n, input logic [2:0] d, output logic [2:0] o);\n  logic [2:0] q;\n"
+        "  always_ff @(posedge clk or negedge rst_n)\n    if (!rst_n) q <= 3'b0; else q <= d;\n"
+        "  assign o = q;\nendmodule\n", encoding="utf-8")
+    (tmp_path / "project.yaml").write_text('schema_version: "1.0"\nproject: {name: r, top: r}\nsources:\n'
+                                           "  - {language: systemverilog, files: [r.sv]}\n", encoding="utf-8")
+    m = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    g = build_logic_graph(m, "r")
+    assert not [n for n in g.nodes if n.op.value == "CONST"]
+    assert next(n for n in g.nodes if n.op.value == "DFF").params["rst_value"] == "3'b0"
+    new_spec(m, tmp_path, "r")
+    h = export_spec(m, tmp_path, "r", tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "Registers: q" in h and "No sub-blocks at this level" not in h

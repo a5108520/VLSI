@@ -3,6 +3,12 @@
 Releases use versions `YYYY.MM.NN` (year, month, release number) (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.34
+
+**Spec Studio in the app.** Right-click an instance (or Properties) > Spec Studio; live preview, Insert FSM / timing, add and remove sections. A block without sub-blocks shows its ports, registers and signals instead of an empty chapter; block diagrams keep the real instance names (`u_many`).
+
+**New module.** The RTL box is a code editor (completion, snippets, hover, auto-closed begin/end); reserved words as names are refused before the preview. Logic Detail shows a reset value on the register, not as an unconnected constant.
+
 ## 2026.12.33
 
 **Export dossier** (GUI button and `export dossier`) now uses the Spec Studio layout, with the written spec of the block when there is one. Virtual and wrapper scopes keep the previous layout.

@@ -153,3 +153,20 @@ test("Properties panel: quick tie / float on a port row (hover buttons and right
   await expect(page.getByTestId("plan-status")).toHaveText("VALIDATED", { timeout: 60000 });
   await shot(page, "75-props-tie-float");
 });
+
+test("new module: the RTL editor completes, and a reserved name is refused", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("node-soc_top.u_cluster")).toBeVisible();
+  await page.locator(".react-flow__pane").first().click({ button: "right", position: { x: 20, y: 20 } });
+  await page.getByText(/^New module in /).click();
+  await page.getByTestId("edit-f-module").fill("new");
+  await page.getByTestId("edit-f-inst").fill("u_new");
+  const editor = page.getByTestId("edit-f-body").locator(".monaco-editor");
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.keyboard.type("alwa");
+  await expect(page.locator(".suggest-widget")).toContainText("always_ff");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("edit-preview")).toBeDisabled();
+  await expect(page.getByText("reserved word").first()).toBeVisible();
+});

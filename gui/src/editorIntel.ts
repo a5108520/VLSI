@@ -18,7 +18,12 @@ const paths = new Map<string, string>();
 const cache = new Map<string, Promise<Completions>>();
 export function bindModelPath(uri: string, rel: string) { paths.set(uri, rel); }
 export function resetCompletions() { cache.clear(); }
+// an editor with no file yet (the RTL box of New module): its scope comes from the form, the modules from the design
+const local = new Map<string, { scope: CompScope; modules: () => Promise<CompModule[]> }>();
+export function bindLocalScope(uri: string, scope: CompScope, modules: () => Promise<CompModule[]>) { local.set(uri, { scope, modules }); }
 function dataFor(uri: string): Promise<Completions> {
+  const own = local.get(uri);
+  if (own) return own.modules().catch(() => []).then((modules) => ({ modules, scopes: [own.scope] }));
   const rel = paths.get(uri) ?? "";
   let p = cache.get(rel);
   if (!p) {

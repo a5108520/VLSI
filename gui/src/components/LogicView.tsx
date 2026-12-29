@@ -25,7 +25,7 @@ function LogicOpNode({ id, data, selected }: NodeProps<Node<LogicNodeData>>) {
       ))}
       <div className="lop-title">{n.label}{w && <span className="lop-w">{w}</span>}</div>
       {!SYMBOL_OPS.has(n.op) && n.op !== "EXPAND" && n.op !== "GROUP" && n.pins.map((p) => <div key={p.name} className="lop-pin">{p.name.replace(/#\d+$/, "")}</div>)}
-      {n.op === "DFF" && <div className="lop-sub">{n.params.edge === "negedge" ? "↓" : "↑"} {n.params.rst_kind ? `rst ${n.params.rst_active}→${n.params.rst_value}` : ""}</div>}
+      {n.op === "DFF" && <div className="lop-sub">{n.params.rst_kind ? `rst \u2192 ${n.params.rst_value}` : ""}</div>}
       <Handle id={OUT_HANDLE} type="source" position={Position.Right} className="pin-h" />
     </div>
   );

@@ -19,6 +19,7 @@ interface Props {
   onConnectivity?: (instance: string) => void;
   onLogicDetail?: (instance: string) => void;
   onIoStudio?: (instance: string) => void;
+  onSpecStudio?: (instance: string) => void;
   onChangeSet?: (module: string, instance: string) => void;
   onPathFrom?: (endpoint: string) => void;
   onBulkFrom?: (source: string) => void;
@@ -38,7 +39,7 @@ function Issues({ issues, onClick }: { issues: Record<string, number>; onClick?:
   );
 }
 
-function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onConnectivity, onLogicDetail, onIoStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
+function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign, onPortMap, onConnectivity, onLogicDetail, onIoStudio, onSpecStudio, onChangeSet, onIssues, onEdit, onConnect }: { path: string } & Omit<Props, "selection" | "onTrace">) {
   const [d, setD] = useState<InstanceDetail | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -80,6 +81,7 @@ function InstanceProps({ path, onSelectEndpoint, onOpenSource, onDrill, onDesign
         {onConnectivity && <button data-testid="btn-connectivity" title="Show all connected instances/cells and their port/net table" onClick={() => onConnectivity(d.path)}>Connectivity</button>}
         {onLogicDetail && <button data-testid="btn-logic-detail" title="Open operator-level Logic Detail for this instance" onClick={() => onLogicDetail(d.path)}>Logic Detail</button>}
         {onIoStudio && <button data-testid="btn-iostudio" title="The .io definition of this instance's module" onClick={() => onIoStudio(d.path)}>IO Studio</button>}
+{onSpecStudio && <button data-testid="btn-specstudio" title="The specification of this instance" onClick={() => onSpecStudio(d.path)}>Spec Studio</button>}
         {onChangeSet && <button data-testid="btn-addport" title={`add a port to module ${d.definition} (queued in the Change set)`} onClick={() => onChangeSet(d.definition, d.path)}>Add port…</button>}
         {onChangeSet && <button data-testid="btn-changeset" onClick={() => onChangeSet(d.definition, d.path)}>Change set…</button>}
         {onDesign && !d.is_top && <>

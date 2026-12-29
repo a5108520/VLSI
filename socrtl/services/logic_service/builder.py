@@ -663,6 +663,10 @@ class _Builder:
                             pins=tuple(pins), params=prm, process_tree_id=tree.id, region_id=tree.region_id,
                             expression_ids=tuple(e.expression_id for e in tree.events if e.expression_id))
             self._attach(self.sig(T), Pin(name="d", src=ffid, width=self.nodes[ffid].width))
+            # the reset value is shown on the flip-flop: its constant is not left behind as an unconnected node
+            if rv is not None and not any(p.src == rv for n in self.nodes.values() for p in n.pins):
+                del self.nodes[rv]
+                self.memo = {k: v for k, v in self.memo.items() if v != rv}
 
     # ------------------------------------------------------------------ everything else: one explicit process node
     def _root_endpoint(self, eid: str) -> str | None:

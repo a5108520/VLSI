@@ -15,6 +15,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
   const [sections, setSections] = useState<Section[]>([]);
   const [open, setOpen] = useState<Section | null>(null);   // the section being edited
   const [draft, setDraft] = useState("");
+  const [preview, setPreview] = useState("");
   const dirty = open !== null && draft !== open.text;
   const discard = () => !dirty || window.confirm("Discard the unsaved text?");
   const close = () => { setOpen(null); setDraft(""); };
@@ -37,11 +38,26 @@ export function SpecPanel({ onClose, instance, schematic }: {
   const exists = specs.includes(ip);
   const loadSections = () => api.specSections(ip).then((r) => setSections(r.sections)).catch((e) => setLines([String(e)]));
   useEffect(() => { close(); setSections([]); if (exists) loadSections(); }, [ip, exists]);
+  // links stay inside the preview
+  const fetchPreview = async () => setPreview((await api.specPreview(ip)).html.replace("<head>", '<head><base href="about:srcdoc">'));
+  const show = () => run(async () => { await fetchPreview(); return []; });
+  useEffect(() => { setPreview(""); }, [ip]);
+  const insert = (text: string) => setDraft((d) => `${d.replace(/\n*$/, "")}\n\n${text}\n`);
+  const add = () => {
+    const title = window.prompt("Section title");
+    const id = (title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (!title || !id || !discard()) return;
+    run(async () => { await api.specAddSection(ip, id, title); close(); await loadSections(); return [`Added ${title}`]; });
+  };
+  const remove = () => {
+    if (!open || !window.confirm(`Remove section "${open.title}" from this spec? Its text file is kept.`)) return;
+    run(async () => { await api.specRemoveSection(ip, open.id); close(); await loadSections(); return [`Removed ${open.title}`]; });
+  };
   const valid = /^[A-Za-z0-9_-]+$/.test(ip);
 
   return (
     <div role="dialog" aria-label="Specification" data-testid="spec-panel"
-         style={{ position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", width: 620, maxHeight: "75vh", overflow: "auto",
+         style={{ position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", width: preview ? "92vw" : 620, maxHeight: "85vh", overflow: "auto",
                   zIndex: 1000, background: "#fff", color: "#0b1324", border: "1px solid #cbd5e1", borderRadius: 10,
                   boxShadow: "0 12px 40px rgba(0,0,0,.35)", padding: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -64,10 +80,14 @@ export function SpecPanel({ onClose, instance, schematic }: {
                 onClick={() => run(async () => { const r = await api.specRefresh(ip); await loadSections(); return r.changes.length ? r.changes : ["Already up to date."]; })}>Refresh from RTL</button>
         <button disabled={busy || !exists}
                 onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export</button>
+        <button disabled={busy || !exists} onClick={show} data-testid="spec-preview-button">Preview</button>
+        <button disabled={busy || !exists} onClick={add}>Add section</button>
       </div>
       <p style={{ fontSize: 12, color: "#64748b" }}>
         Export draws the block diagram from the design (a draft: from the lists in spec.yaml). Save your text before exporting.
       </p>
+      <div style={{ display: "flex", gap: 12 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
       {exists && (
         <div style={{ marginTop: 8 }}>
           <select value={open?.id ?? ""} onChange={(e) => edit(e.target.value)} data-testid="spec-section">
@@ -76,6 +96,11 @@ export function SpecPanel({ onClose, instance, schematic }: {
           </select>
           {open && (
             <>
+              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                <button onClick={() => insert("```fsm\nIDLE -> RUN : start\nRUN -> IDLE : done\n```")}>Insert FSM</button>
+                <button onClick={() => insert("```timing\nclk : clock 4\nreq : 0 1 1 0\n```")}>Insert timing</button>
+                <button disabled={busy} onClick={remove}>Remove section</button>
+              </div>
               <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={16} spellCheck
                         style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
               {open.type === "generated" && <p style={{ fontSize: 12 }}>Extra notes: the facts of this section come from the RTL.</p>}
@@ -84,6 +109,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
                         const r = await api.specSave(ip, open.id, draft, open.version);
                         setOpen({ ...open, text: draft, version: r.version });
                         await loadSections();
+                        if (preview) await fetchPreview();
                         return [`Saved ${open.title}`];
                       })}>Save</button>
               {dirty && <span style={{ fontSize: 12, marginLeft: 8 }}>not saved</span>}
@@ -92,6 +118,10 @@ export function SpecPanel({ onClose, instance, schematic }: {
         </div>
       )}
       <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{lines.join("\n")}</pre>
+      </div>
+      {preview && <iframe title="Spec preview" data-testid="spec-preview" sandbox="allow-scripts" srcDoc={preview}
+                          style={{ flex: 1.4, height: "60vh", border: "1px solid #cbd5e1" }} />}
+      </div>
     </div>
   );
 }

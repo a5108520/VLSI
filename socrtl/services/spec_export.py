@@ -174,9 +174,8 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
     if source == "schematic":   # drawn from the design (or the typed lists), so it needs no open GUI view
         scope = None if model is None else data.get("instance") or model.project.top
         picture = draft_diagram(data) if model is None else (architecture if detailed else diagrams)(model, scope)
-        return (picture
-                + _table(["Block", "Module", "State"], [[x.get("name"), x.get("module"), x.get("state")]
-                                                        for x in data.get("blocks") or []]))
+        blocks = [[x.get("name"), x.get("module"), x.get("state")] for x in data.get("blocks") or []]
+        return picture + (_table(["Block", "Module", "State"], blocks) if blocks else "")
     return f'<div class="empty">No generator for "{D._esc(source)}".</div>'
 
 
