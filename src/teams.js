@@ -13,6 +13,8 @@ function create(db, { build, events }) {
     status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL, sent_at TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS teams_webhook (employee_id INTEGER PRIMARY KEY REFERENCES employee(id), url TEXT NOT NULL, updated_at TEXT NOT NULL)`);   // personal Teams webhook links (secret: never returned by any API, not in the snapshots)
   const mode = () => (String(process.env.SKILL_TEAMS || 'off').toLowerCase() === 'agent' ? 'agent' : 'off');
+  const testMode = () => process.env.SKILL_TEST_MODE === '1';
+  const testAllow = () => new Set(String(process.env.SKILL_ADMIN_EMAILS || '').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase()));
   const BASE = () => String(process.env.SKILL_BASE_URL || '').replace(/\/+$/, '');
   const now = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
   const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
@@ -48,6 +50,7 @@ function create(db, { build, events }) {
     if (!p.active) return false;
     const e = String(p.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(e)) return false;
+    if (testMode() && !testAllow().has(e)) return false;   // test mode: only SKILL_ADMIN_EMAILS may receive Teams messages
     if (/@example\.com$/.test(e) && process.env.SKILL_TEAMS_ALLOW_EXAMPLE !== '1') return false;   // placeholder people
     if (one('SELECT 1 x FROM teams_optout WHERE employee_id=?', p.id)) return false;
     return true;
@@ -95,6 +98,11 @@ function create(db, { build, events }) {
     lastAgent = stamp();
     if (lastScan == null || Date.now() - lastScan > every() * 1000) scan();
     run("UPDATE teams_outbox SET status='skipped', last_error='opted out' WHERE status='queued' AND (to_email IN (SELECT lower(e.email) FROM teams_optout o JOIN employee e ON e.id=o.employee_id) OR to_email IN (SELECT lower(email) FROM employee WHERE active=0))");
+    if (testMode()) {
+      const allow = [...testAllow()];
+      if (allow.length) run(`UPDATE teams_outbox SET status='skipped', last_error='test mode: admin only' WHERE status='queued' AND to_email NOT IN (${allow.map(() => '?').join(',')})`, ...allow);
+      else run("UPDATE teams_outbox SET status='skipped', last_error='test mode: admin only' WHERE status='queued'");
+    }
     return one("SELECT t.id, t.to_email, t.title, t.card, (SELECT w.url FROM teams_webhook w JOIN employee e ON e.id=w.employee_id WHERE lower(e.email)=t.to_email) hook FROM teams_outbox t WHERE t.status='queued' ORDER BY t.id LIMIT 1") || null;
   }
   function result(items) {
@@ -119,7 +127,7 @@ function create(db, { build, events }) {
   }
   function adminView() {
     const st = status();
-    return { mode: st.mode, digest: digestMode(), agentSeen: st.agentSeen, counts: st.counts,
+    return { mode: st.mode, testMode: testMode(), testRecipients: testMode() ? [...testAllow()] : null, digest: digestMode(), agentSeen: st.agentSeen, counts: st.counts,
       people: all('SELECT e.code, e.name, e.email, EXISTS(SELECT 1 FROM teams_webhook w WHERE w.employee_id=e.id) has, EXISTS(SELECT 1 FROM teams_optout o WHERE o.employee_id=e.id) oo FROM employee e WHERE e.active=1 ORDER BY e.name').map(p => ({ code: p.code, name: p.name, email: p.email, hasWebhook: !!p.has, optOut: !!p.oo })),
       recent: all('SELECT id, to_email, title, status, attempts, last_error, created_at, sent_at FROM teams_outbox ORDER BY id DESC LIMIT 30') };
   }

@@ -14,6 +14,8 @@ function create(db, { dir }) {
   const one = (s, ...p) => db.prepare(s).get(...p);
   const run = (s, ...p) => db.prepare(s).run(...p);
   const mode = () => { const m = String(process.env.SKILL_MAIL || 'off').toLowerCase(); return m === 'on' || m === 'dry-run' || m === 'agent' ? m : 'off'; };
+  const testMode = () => process.env.SKILL_TEST_MODE === '1';
+  const testAllow = () => new Set(String(process.env.SKILL_ADMIN_EMAILS || '').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase()));
   const FROM = () => process.env.SKILL_MAIL_FROM || 'skill-dashboard@renesas.com';
   const BASE = () => String(process.env.SKILL_BASE_URL || '').replace(/\/+$/, '');
   const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());
@@ -26,6 +28,7 @@ function create(db, { dir }) {
   function deliverable(email) {
     const e = String(email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(e)) return false;
+    if (testMode() && !testAllow().has(e)) return false;   // test mode: only SKILL_ADMIN_EMAILS may receive outgoing mail
     if (/@example\.com$/.test(e) && !(mode() === 'dry-run' && process.env.SKILL_MAIL_ALLOW_EXAMPLE === '1')) return false;   // placeholder people are never mailed
     const p = one('SELECT id, active FROM employee WHERE lower(email)=?', e);
     if (p && (!p.active || one('SELECT 1 x FROM mail_optout WHERE employee_id=?', p.id))) return false;
@@ -143,6 +146,11 @@ function create(db, { dir }) {
   }
   function skipBlocked() {
     run("UPDATE mail_outbox SET status='skipped', last_error='opted out' WHERE status='queued' AND to_email IN (SELECT lower(email) FROM employee WHERE active=0 UNION SELECT lower(e.email) FROM mail_optout o JOIN employee e ON e.id=o.employee_id)");
+    if (testMode()) {
+      const allow = [...testAllow()];
+      if (allow.length) run(`UPDATE mail_outbox SET status='skipped', last_error='test mode: admin only' WHERE status='queued' AND to_email NOT IN (${allow.map(() => '?').join(',')})`, ...allow);
+      else run("UPDATE mail_outbox SET status='skipped', last_error='test mode: admin only' WHERE status='queued'");
+    }
   }
   let busy = false;
   async function flush() {
@@ -216,7 +224,7 @@ function create(db, { dir }) {
   function status(limit) {
     const lim = Math.max(1, Math.min(500, Number(limit) || 50));
     const counts = {}; all('SELECT status, COUNT(*) c FROM mail_outbox GROUP BY status').forEach(r => { counts[r.status] = r.c; });
-    return { mode: mode(), agentSeen: lastAgent, agentToken: !!token(), from: FROM(), baseUrl: BASE(), sendmail: process.env.SKILL_SENDMAIL || 'sendmail', dir, counts,
+    return { mode: mode(), testMode: testMode(), testRecipients: testMode() ? [...testAllow()] : null, agentSeen: lastAgent, agentToken: !!token(), from: FROM(), baseUrl: BASE(), sendmail: process.env.SKILL_SENDMAIL || 'sendmail', dir, counts,
       optOut: all('SELECT e.code, e.name FROM mail_optout o JOIN employee e ON e.id=o.employee_id ORDER BY e.name'),
       recent: all('SELECT id, to_email, subject, status, attempts, last_error, created_at, sent_at FROM mail_outbox ORDER BY id DESC LIMIT ?', lim) };
   }

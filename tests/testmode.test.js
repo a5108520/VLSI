@@ -94,5 +94,29 @@ const ADM = 'admin.1@example.com', ENG = 'eng.a01@example.com';
   r = await call('POST', '/api/change-requests/' + crId + '/approve', ADM, {});
   check('Admin approves own change request in test mode -> 200', r.s === 200, r);
 
+  // 7. Outgoing E-mail and Teams notifications restricted to SKILL_ADMIN_EMAILS only in test mode
+  const ALLOW = ['boot.admin@renesas.com', 'admin.1@example.com'];
+  await call('POST', '/api/admin/mail/scan', ADM, {});
+  r = await call('GET', '/api/admin/mail?limit=500', ADM);
+  check('mail status reports testMode=true and only admin recipients',
+    r.s === 200 && r.j.testMode === true && r.j.recent.every(x => ALLOW.includes(x.to_email)),
+    { tm: r.j && r.j.testMode, nonAdmin: r.j && r.j.recent.filter(x => !ALLOW.includes(x.to_email)).map(x => x.to_email) });
+  r = await call('POST', '/api/admin/mail/test', ADM, { to: ENG });
+  check('mail test to non-admin is blocked in test mode -> 409', r.s === 409, r);
+  r = await call('POST', '/api/admin/mail/test', ADM, { to: ADM });
+  check('mail test to SKILL_ADMIN_EMAILS succeeds -> 200', r.s === 200 && r.j.queued === 1, r);
+
+  await call('POST', '/api/admin/teams/scan', ADM, {});
+  r = await call('GET', '/api/admin/teams', ADM);
+  check('teams status reports testMode=true and queues nothing for non-admins',
+    r.s === 200 && r.j.testMode === true && r.j.recent.every(x => ALLOW.includes(x.to_email)),
+    { tm: r.j && r.j.testMode, nonAdmin: r.j && r.j.recent.filter(x => !ALLOW.includes(x.to_email)).map(x => x.to_email) });
+  r = await call('POST', '/api/admin/teams/test', ADM, { code: 'A01' });
+  check('teams test to non-admin is blocked in test mode -> 409', r.s === 409, r);
+  r = await call('POST', '/api/admin/teams/test', ADM, { code: 'ADM1' });
+  check('teams test to SKILL_ADMIN_EMAILS succeeds -> 200', r.s === 200 && r.j.queued === 1, r);
+  const nxt = await fetch(base + '/api/teams/next', { headers: { Authorization: 'Bearer test-token-123' } });
+  check('teams agent receives only admin card', nxt.status === 200 && nxt.headers.get('x-teams-to') === ADM, { s: nxt.status, to: nxt.headers.get('x-teams-to') });
+
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

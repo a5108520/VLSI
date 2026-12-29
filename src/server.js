@@ -857,5 +857,5 @@ mail.start();
 server.listen(PORT, HOST, () => {
   const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
   console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
-  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can edit/approve all workflow stages and self-assign for testing). Set TEST_MODE=0 for production.');
+  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can edit/approve all workflow stages and self-assign for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
 });

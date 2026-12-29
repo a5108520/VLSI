@@ -29,7 +29,8 @@ endif
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 
 ## Test mode (0 = production; 1 = Admin can edit/submit/approve all workflow stages,
-## including personal goals, self-eval, review, final approval, and assign self as reviewer/approver).
+## including personal goals, self-eval, review, final approval, and assign self as reviewer/approver.
+## Outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only when TEST_MODE = 1.)
 ## Set TEST_MODE = 0 before production use.
 set TEST_MODE = 1
 setenv SKILL_TEST_MODE "$TEST_MODE"

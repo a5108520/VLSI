@@ -54,7 +54,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
 | `SKILL_NOW` *(test)* | current time | Override current ISO date to test overdue / due-soon logic. |
-| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, Admin can self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests. Shows an amber **TEST MODE** badge next to the title. **Set `TEST_MODE = 0` for production.** |
+| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, Admin can self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests. Shows an amber **TEST MODE** badge next to the title. **Outgoing E-mail and Teams notifications are restricted strictly to `SKILL_ADMIN_EMAILS`** (fail-closed if empty). **Set `TEST_MODE = 0` for production.** |
 | `SKILL_TEST_TICK` *(test)* | — | Forces `/api/version` to report a change on every call. |
 | `SKILL_TEAMS_ALLOW_EXAMPLE` *(test)* | — | `1` allows `@example.com` recipients to receive Teams cards. |
 
@@ -380,7 +380,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (841 assertions)** — `migrate 16`, `guest 43`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 20`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (848 assertions)** — `migrate 16`, `guest 43`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 27`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
