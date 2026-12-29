@@ -54,6 +54,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
 | `SKILL_NOW` *(test)* | current time | Override current ISO date to test overdue / due-soon logic. |
+| `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, Admin can self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests. Shows an amber **TEST MODE** badge next to the title. **Set `TEST_MODE = 0` for production.** |
 | `SKILL_TEST_TICK` *(test)* | — | Forces `/api/version` to report a change on every call. |
 | `SKILL_TEAMS_ALLOW_EXAMPLE` *(test)* | — | `1` allows `@example.com` recipients to receive Teams cards. |
 
@@ -199,7 +200,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
   - Receives bell **Sent / updates** entries (`kind: 'watcher'`) for goal submissions, goal confirmations, self-evaluation submissions, send-backs, and approvals without inflating the **To do** action badge.
   - Receives overdue alerts (bell + e-mail) at every stage including **Personal goals** and **Goal review**, and is copied on **Goal confirmation** and **Self-evaluation** e-mails.
 - **Conflict of interest & escalation:** Nobody may review or approve their own record. Admin *alone* has no review/approval rights (Admin combined with another role does). If an engineer's Reviewer and Approver are the same person, approval automatically escalates to the **DeptHead** of that engineer's department. A **backup approver** shares full approval rights with the primary approver.
-- **Deadlines & cycle close:** Each stage has its own deadline (`goal_due` ≤ `self_due` covers both Personal goals and Goal review, plus `review_due` and `final_due`). *Overdue* = the deadline of the engineer's current stage has passed while not approved; *Due soon* = within 7 days. Both appear in tables, the bell, and the optional Teams digest. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only (`cycle_employee`), blocks edits, and cancels pending change requests.
+- **Deadlines & cycle close:** Each stage has its own deadline (`goal_due` ≤ `self_due` covers both Personal goals and Goal review, plus `review_due` and `final_due`). *Overdue* = the deadline of the engineer's current stage has passed while not approved; *Due soon* = within 3 days. Both appear in tables, the bell, e-mail, Teams, and the optional Teams digest. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only (`cycle_employee`), blocks edits, and cancels pending change requests.
 - **Audit trail:** Every state transition (`Submitted goals`, `Confirmed goals`, `Reopened goals`, `Submitted self level`, `Submitted review level`, `Approved final level`, `Sent back`) and change request action is logged in `audit_log` with actor, timestamp, before/after summary, and version.
 
 ### 4.4 Scoring, Fill from Past Year & Level Definitions
@@ -216,7 +217,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 
 | Route | View |
 |---|---|
-| `#home` | Always-visible **Overview scope bar** (single-dept pill / role scope, or multi-dept switcher via `GET /api/home?department=`; single non-`Default` dept consistently resolves `Dept:<name>` targets). Clickable KPI cards, cumulative approval trendline, 12-year Target vs. Final chart, status/skill bars (sub-skills toggle), and **Section card** where **`By skill`** rows click to expand inline per-skill bars with per-section/department target lines (`skillTargets`), `Expand all / Collapse all`, and `↗` drill-down. |
+| `#home` | Always-visible **Overview scope bar** (single-dept pill / role scope, or multi-dept switcher via `GET /api/home?department=`; single non-`Default` dept consistently resolves `Dept:<name>` targets). Clickable KPI cards, full-width horizontal **Workflow pipeline** card (90°-rotated VS Code Source Control graph showing all 6 states, counts, deadlines, send-back loops, post-approval change-request branch, active-stage highlight, and signed-in engineer's `YOU` marker; nodes click through to `#sections/flat` filtered by stage), cumulative approval trendline, 12-year Target vs. Final chart, status/skill bars (sub-skills toggle), and **Section card** where **`By skill`** rows click to expand inline per-skill bars with per-section/department target lines (`skillTargets`), `Expand all / Collapse all`, and `↗` drill-down. |
 | `#sections/section` · `skill` · `flat` | **By section** expands departments → sections → engineers in place; Guests see summary counts and averages only. Engineers tab shows **vs Personal goal** cues (Option A: `▼` below, `✓` met, `▲` above, muted `G#` when unrated), **provisional Self/Reviewer preview** (`3ˢ`/`3ᴿ` dashed cells, ON by default via toolbar toggles; hidden from engineers on own unapproved cycle), and a sortable **`vs Goal` summary column & filter**. |
 | `#heatmap/<section>` · `#sections/engineer` | Engineers list (filtered entry views). |
 | `#engineer/<code>` | Side panel with Self/Reviewer/Final (level definitions on hover), gap, **Personal goal & `vs Goal`** for skills and sub-skills, 5-year trend, **Reviewer / Approver notes & L&D** (including sub-skill L&D), History tab, and **Engineer Profile exports** (**Excel** 2-sheet Profile + History, **CSV**, and standalone **PDF / Print** dossier). `Esc` closes. |
@@ -247,7 +248,7 @@ With two or more departments, sections display as `Department/Section` and table
 | **Level scale** | Edit level 1–5 names, descriptors, evidence, colors, and extra `level_def` rows (all skills, one skill, or one sub-skill). |
 | **Past years** | Enter pre-dashboard years cell by cell (no CSV import of results): set skill `Active from` → **+ Add past year** → **Edit directly (Admin)** in the Engineers list (level `0`/blank clears) → set targets. A person is `Approved` in a past year while at least one level exists. Also edit stored `cycle_employee` records and **Rename a department** (targets follow; refuses duplicate Approvers). |
 | **E-mail** | View mode, token status, agent heartbeat, recent messages, **Scan now**, **Send test mail**, and per-person opt-out. |
-| **Teams** | Manage per-person Power Automate webhook URLs, **Send test**, recent card queue/errors, and per-person opt-out. |
+| **Teams** | Manage per-person Power Automate webhook URLs, **Scan now**, **Send test**, recent card queue/errors, and per-person opt-out. |
 
 **Apply to past years (`applyYears`):** Admin saves on People, Skills, Level scale, and Targets include an **Also apply to past years** selector (none, specific years, or all closed years; reason required; audited as *"Applied to past years"*). Roles, experience, `Active from`, and `level_def` are not copied across years.
 
@@ -258,9 +259,9 @@ With two or more departments, sections display as `Department/Section` and table
 Because no host is allowed to send SMTP mail, Teams is the active notification channel. The server queues Adaptive Cards in `teams_outbox`; `tools/teams_agent.csh` (`csh` + `curl`) polls with the shared Bearer token and posts each card to the recipient's personal Power Automate webhook. Verified live against Power Automate webhooks.
 
 - **What is sent:**
-  1. Immediate card when a **change request is approved or rejected** or **final skill levels are approved**.
+  1. Immediate privacy-safe Adaptive Cards for the **same workflow & change-request events as E-mail**: cycle open, goal confirmation needed (approver watcher copied), review needed (approver watcher copied), approval needed, final levels approved, due in 3 days, overdue, change request waiting for approval, and change request approved/rejected.
   2. Optional **daily working-day digest** (`SKILL_TEAMS_DIGEST=on`, from `SKILL_TEAMS_DIGEST_AT`, default `08:30`; **off by default**).
-  - Cards contain titles, counts, and a dashboard link only—never levels, old/new values, reasons, or comments. The first scan marks pre-existing events as `skipped` to avoid floods.
+  - Cards contain titles, short summaries/counts, and a dashboard link only—never levels, old/new values, reasons, or comments. The first scan marks pre-existing events as `skipped` to avoid floods.
 - **Webhooks & opt-out:** Set per person in **Admin > Teams** (all whitespace is stripped automatically on save). Links are stored in `teams_webhook`, never returned by API, never audited, and excluded from CSV snapshots; fallback file `~/.teams_webhook` (`email=URL`, `chmod 600`) is optional. `teams_optout` is separate from `mail_optout`; deactivating a user automatically opts them out and skips queued cards.
 - **Launcher & proxy handling:**
   - `run_skill_dashboard.csh` starts with `#!/bin/csh -f` to avoid broken interactive `.cshrc` proxy settings.
@@ -273,7 +274,7 @@ Because no host is allowed to send SMTP mail, Teams is the active notification c
 E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site hosts cannot deliver mail via `sendmail`.
 
 - **Modes:** `off`, `dry-run`, `on` (`sendmail`), or `agent` (`tools/mail_agent.csh` or `tools/mail_agent.js` using `~/.skill_mail_token`, checking every 60s; options `-dry`, `-once`).
-- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), change request waiting/decided, levels approved, due in 7 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no send-back mail; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
+- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), change request waiting/decided, levels approved, due in 3 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no send-back mail; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
 
 ## 8. Data Storage, Schema & Maintenance
 
@@ -343,7 +344,7 @@ All UI routes accept `?year=` and `?as=<email>`.
 
 - **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
 - **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
-- **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/hook|test|optout`, plus skills, targets, and level-scale endpoints.
+- **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/scan|hook|test|optout`, plus skills, targets, and level-scale endpoints.
 - **Agents (`Authorization: Bearer <token>`):**
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
   - Teams: `GET /api/teams/next` (headers `X-Teams-Id`, `X-Teams-To`, `X-Teams-Hook`; `204` if empty), `POST /api/teams/result`.
@@ -368,8 +369,8 @@ src/
 public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
                colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
 tools/         teams_agent.csh, mail_agent.csh, mail_agent.js
-tests/         run.js + 10 suites (migrate, guest, workflow, admin, notify,
-               empty, mail, dept, agent, teams)
+tests/         run.js + 11 suites (migrate, guest, workflow, admin, notify,
+               empty, mail, dept, agent, teams, testmode)
 Launchers      run_skill_dashboard.csh, start.sh, start.bat
 ```
 
@@ -379,7 +380,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 10 suites passed (800 assertions)** — `migrate 16`, `guest 38`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 21`, `dept 59`, `agent 25`, `teams 32`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (838 assertions)** — `migrate 16`, `guest 40`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 20`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

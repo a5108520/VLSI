@@ -27,6 +27,7 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     run('UPDATE audit_log SET version=? WHERE id=?', 'v' + id, id);
   }
   const needAdmin = me => { if (!hasRole(me, 'Admin')) throw err(403, 'Admin only'); };
+  const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && hasRole(me, 'Admin');
   const DOMAINS = (process.env.SKILL_EMAIL_DOMAINS || 'renesas.com').split(/[\s,;]+/).filter(Boolean).map(x => x.toLowerCase().replace(/^@/, ''));
   const openYear = () => { const r = one("SELECT MAX(year) y FROM cycle WHERE state='Open'"); return r && r.y != null ? r.y : null; };
   const nextYear = () => {
@@ -35,7 +36,9 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const p = one('SELECT MIN(year) y FROM cycle'); return p && p.y != null ? p.y : new Date().getFullYear();   // empty database: the planned cycle is the next one
   };
   const activeSkills = y => all('SELECT id,code,name FROM skill WHERE active_from<=? AND (retired_from IS NULL OR retired_from>?) ORDER BY sort_order', y, y);
-  const missingAssign = () => all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id OR reviewer_id NOT IN (SELECT id FROM employee WHERE active=1) OR approver_id NOT IN (SELECT id FROM employee WHERE active=1)) ORDER BY code").map(r => r.code);
+  const missingAssign = () => process.env.SKILL_TEST_MODE === '1'
+    ? all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id NOT IN (SELECT id FROM employee WHERE active=1) OR approver_id NOT IN (SELECT id FROM employee WHERE active=1)) ORDER BY code").map(r => r.code)
+    : all("SELECT code FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IS NULL OR approver_id IS NULL OR reviewer_id=id OR approver_id=id OR reviewer_id NOT IN (SELECT id FROM employee WHERE active=1) OR approver_id NOT IN (SELECT id FROM employee WHERE active=1)) ORDER BY code").map(r => r.code);
 
   // ---------- overview ----------
   function overview(me) {
@@ -298,8 +301,12 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     return {
       people,
       allRoles: ALL_ROLES, pastYears: closedYears(), inactive: all('SELECT code,name,email,role,section FROM employee WHERE active=0 ORDER BY name'), placeholderCount: one("SELECT COUNT(*) c FROM employee WHERE active=1 AND lower(email) LIKE '%@example.com'").c, domains: DOMAINS,
-      reviewers: all("SELECT email,name FROM employee WHERE active=1 AND NOT (role='Admin' AND extra_roles='') ORDER BY name").map(r => r.email),
-      approvers: all("SELECT email,name FROM employee WHERE active=1 AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + ") ORDER BY name").map(r => r.email),
+      reviewers: isTestAdmin(me)
+        ? all('SELECT email,name FROM employee WHERE active=1 ORDER BY name').map(r => r.email)
+        : all("SELECT email,name FROM employee WHERE active=1 AND NOT (role='Admin' AND extra_roles='') ORDER BY name").map(r => r.email),
+      approvers: isTestAdmin(me)
+        ? all("SELECT email,name FROM employee WHERE active=1 AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + " OR " + sqlHas('Admin') + ") ORDER BY name").map(r => r.email)
+        : all("SELECT email,name FROM employee WHERE active=1 AND (" + sqlHas('Approver') + " OR " + sqlHas('DeptHead') + ") ORDER BY name").map(r => r.email),
     };
   }
   function teamScope(me) {
@@ -357,15 +364,19 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const next = { name: e.name, email: e.email, code: e.code, role: e.role, extra_roles: e.extra_roles || '', section: e.section, department: e.department || 'Default', reviewer_id: e.reviewer_id, approver_id: e.approver_id, backup_approver_id: e.backup_approver_id, exp_years: e.exp_years };
     if (body.department !== undefined) { const dp = String(body.department || '').trim(); if (!dp || dp.length > 40) throw err(400, 'department is required (max 40 characters)'); next.department = dp; }
     if (sc && next.department !== sc.dept) throw err(403, 'you can only manage people in department ' + sc.dept);
+    const ta = !sc && isTestAdmin(me);
     const find = (email, label, roles) => {
       const v = String(email || '').trim().toLowerCase();
       if (!v) return null;
       const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
       if (!p) throw err(400, label + ' ' + v + ' not found');
-      if (p.id === e.id) throw err(400, 'nobody can be their own ' + label);
-      if ((p.department || 'Default') !== next.department) throw err(400, label + ' must be in department ' + next.department + ' (cross-department review is not allowed)');
-      const pr = rolesOf(p); if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
-      if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
+      if (!ta && p.id === e.id) throw err(400, 'nobody can be their own ' + label);
+      if (!(ta && p.id === me.id) && (p.department || 'Default') !== next.department) throw err(400, label + ' must be in department ' + next.department + ' (cross-department review is not allowed)');
+      const pr = rolesOf(p);
+      if (!(ta && (p.id === me.id || pr.includes('Admin')))) {
+        if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
+        if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
+      }
       return p.id;
     };
     if (body.reviewerEmail !== undefined) next.reviewer_id = find(body.reviewerEmail, 'reviewer');
@@ -520,13 +531,17 @@ function peopleAdd(me, body, opts) {
     if (parsed.roles.includes('Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=?", section, department)) throw err(409, 'section ' + section + ' of department ' + department + ' already has a manager (one per section)');
     let exp = null;
     if (body.expYears !== undefined && body.expYears !== null && body.expYears !== '') { exp = Number(body.expYears); if (!Number.isInteger(exp) || exp < 0 || exp > 60) throw err(400, 'experience must be 0-60 whole years'); }
+    const taAdd = !sc && isTestAdmin(me);
     const findP = (v0, label, roles) => {
       const v = String(v0 || '').trim().toLowerCase(); if (!v) return null;
       const p = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', v);
       if (!p) throw err(400, label + ' ' + v + ' not found (add that person first)');
-      if ((p.department || 'Default') !== department) throw err(400, label + ' must be in department ' + department + ' (cross-department review is not allowed)');
-      const pr = rolesOf(p); if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
-      if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
+      if (!(taAdd && p.id === me.id) && (p.department || 'Default') !== department) throw err(400, label + ' must be in department ' + department + ' (cross-department review is not allowed)');
+      const pr = rolesOf(p);
+      if (!(taAdd && (p.id === me.id || pr.includes('Admin')))) {
+        if (pr.length === 1 && pr[0] === 'Admin') throw err(400, 'Admin has no scoring rights and cannot be ' + label + ' (give the person another role too)');
+        if (roles && !roles.some(r => pr.includes(r))) throw err(400, label + ' must have role ' + roles.join(' or '));
+      }
       return p.id;
     };
     let rev = null, app = null, bak = null; const warn = [];
@@ -1114,6 +1129,7 @@ function peopleAdd(me, body, opts) {
   }
   // Teams: personal webhook links. A link is a secret: it is stored, never returned (only "set" / "not set") and never written to the audit log.
   function teamsGet(me) { needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded'); return teams.adminView(); }
+  function teamsScan(me) { needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded'); return teams.scan(); }
   function teamsPerson(body) { const e = one('SELECT * FROM employee WHERE code=?', String(body.code || '')); if (!e) throw err(404, 'person not found'); return e; }
   function teamsHook(me, body) {
     needAdmin(me); if (!teams) throw err(409, 'teams module is not loaded');
@@ -1186,6 +1202,7 @@ function peopleAdd(me, body, opts) {
       case 'POST /api/admin/mail/test': return mailTest(me, body);
       case 'POST /api/admin/mail/optout': return mailOptout(me, body);
       case 'GET /api/admin/teams': return teamsGet(me);
+      case 'POST /api/admin/teams/scan': return teamsScan(me);
       case 'POST /api/admin/teams/hook': return teamsHook(me, body);
       case 'POST /api/admin/teams/test': return teamsTest(me, body);
       case 'POST /api/admin/teams/optout': return teamsOptout(me, body);

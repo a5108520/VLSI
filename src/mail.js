@@ -21,7 +21,7 @@ function create(db, { dir }) {
   const state = k => { const r = one('SELECT v FROM mail_state WHERE k=?', k); return r ? r.v : null; };
   const setState = (k, v) => run('INSERT OR REPLACE INTO mail_state(k,v) VALUES (?,?)', k, v);
   const link = h => (BASE() ? '\n\nOpen the dashboard: ' + BASE() + '/' + h : '');
-  const DAYS = 7;
+  const DAYS = 3;
 
   function deliverable(email) {
     const e = String(email || '').trim().toLowerCase();
@@ -49,20 +49,32 @@ function create(db, { dir }) {
       const rows = all("SELECT e.*, s.status st, s.goal_done gd, s.updated_at upd FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=? WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code", y);
       for (const e of rows) {
         out.push({ key: 'open:' + y, to: [e.email], subject: 'Skill assessment ' + y + ' is open - please complete your self-evaluation',
+          href: '#form/' + e.code,
+          summary: 'The ' + y + ' skill assessment is open.' + (c.goal_due ? ' Personal goals due ' + c.goal_due + '.' : c.self_due ? ' Self-evaluation due ' + c.self_due + '.' : ''),
           body: 'Hello ' + e.name + ',\n\nThe ' + y + ' skill assessment is open. Please rate each sub-skill and submit your self-evaluation' + (c.self_due ? ' by ' + c.self_due : '') + '.' + link('#form/' + e.code) });
         [em(e.reviewer_id)].concat(approversOf(e)).forEach(x => { if (x) others.add(x); });
       }
       for (const x of others) out.push({ key: 'open:' + y, to: [x], subject: 'Skill assessment ' + y + ' is open',
+        href: '#sections/section',
+        summary: 'The ' + y + ' skill assessment is open. Review due ' + (c.review_due || '-') + ', final approval due ' + (c.final_due || '-') + '.',
         body: 'Hello,\n\nThe ' + y + ' skill assessment is open. Review deadline: ' + (c.review_due || '-') + ', final approval deadline: ' + (c.final_due || '-') + '. You will get a mail whenever an engineer is waiting for you.' + link('#sections/section') });
       for (const e of rows) {
         const link1 = link('#form/' + e.code);
         if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Goal confirmation needed: ' + e.name,
+          href: '#form/' + e.code,
+          summary: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation.',
           body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation (approver copied as watcher).' + link1 });
         if (e.st === 'SelfEvaluated') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Review needed: ' + e.name,
+          href: '#form/' + e.code,
+          summary: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for review.',
           body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review (approver copied as watcher).' + link1 });
         if (e.st === 'Reviewed') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
+          href: '#form/' + e.code,
+          summary: e.name + ' (section ' + e.section + ') is waiting for final approval of the ' + y + ' assessment.',
           body: e.name + ' (section ' + e.section + ') is waiting for final approval of the ' + y + ' levels.' + link1 });
         if (e.st === 'Approved') out.push({ key: 'done:' + y + ':' + e.code + ':' + e.upd, to: [e.email], subject: 'Your ' + y + ' skill levels were approved',
+          href: '#engineer/' + e.code,
+          summary: 'Your ' + y + ' final skill levels were approved. Details are in the dashboard.',
           body: 'Hello ' + e.name + ',\n\nYour ' + y + ' final skill levels were approved. Later edits go through a change request.' + link1 });
         const goal = e.st === 'Draft' && e.gd === 0 && !!c.goal_due;
         const goalRev = e.st === 'Draft' && e.gd === 2 && !!c.goal_due;
@@ -74,8 +86,12 @@ function create(db, { dir }) {
           const to = owners.concat([e.manager_email]).concat(approversOf(e));
           const okey = goalRev ? 'GoalsReview' : e.st;
           if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + okey + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,
+            href: '#form/' + e.code,
+            summary: 'The ' + what + ' for ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.',
             body: 'The ' + what + ' of ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.' + link1 });
           else if (days <= DAYS) out.push({ key: 'soon:' + y + ':' + e.code + ':' + okey + ':' + due, to, subject: 'Due soon: ' + what + ' for ' + e.name + ' (' + due + ')',
+            href: '#form/' + e.code,
+            summary: 'The ' + what + ' for ' + e.name + ' (' + y + ') is due on ' + due + '.',
             body: 'The ' + what + ' of ' + e.name + ' (' + y + ') is due on ' + due + '.' + link1 });
         }
       }
@@ -89,8 +105,12 @@ function create(db, { dir }) {
       const c = list[0], lines = list.map(x => '- ' + x.field + ': ' + (x.old_value == null ? '' : x.old_value) + ' -> ' + (x.new_value == null ? '' : x.new_value)).join('\n');
       const more = list.length > 1 ? ' (' + list.length + ' changes)' : '';
       if (c.decision === 'Pending') out.push({ key: 'cr:' + g, to: c.chosen_approver_id != null ? [em(c.chosen_approver_id)] : approversOf(c), subject: 'Change request waiting for your approval: ' + c.ename + more,
+        href: '#requests',
+        summary: 'A change request for ' + c.ename + more + ' is waiting for your decision. Open the dashboard for details.',
         body: 'A change request for ' + c.ename + ' is waiting for your decision.\n\n' + lines + '\n\nReason: ' + c.reason + link('#requests') });
       else if (c.decision === 'Approved' || c.decision === 'Rejected') out.push({ key: 'cr:' + g, to: [c.remail], subject: 'Change request ' + c.decision.toLowerCase() + ': ' + c.ename + more,
+        href: '#requests',
+        summary: 'Your change request for ' + c.ename + more + ' was ' + c.decision.toLowerCase() + '. Open the dashboard for details.',
         body: 'Your change request for ' + c.ename + ' was ' + c.decision.toLowerCase() + '.\n\n' + lines + (c.decision_comment ? '\n\nComment: ' + c.decision_comment : '') + link('#requests') });
     }
     return out;
@@ -200,6 +220,6 @@ function create(db, { dir }) {
       optOut: all('SELECT e.code, e.name FROM mail_optout o JOIN employee e ON e.id=o.employee_id ORDER BY e.name'),
       recent: all('SELECT id, to_email, subject, status, attempts, last_error, created_at, sent_at FROM mail_outbox ORDER BY id DESC LIMIT ?', lim) };
   }
-  return { mode, scan, flush, schedule, start, test, status, pending, result, token, dir };
+  return { mode, events, scan, flush, schedule, start, test, status, pending, result, token, dir };
 }
 module.exports = create;

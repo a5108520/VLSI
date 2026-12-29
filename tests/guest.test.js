@@ -35,5 +35,12 @@ const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { f
   r = await get('/api/home', 'head.dept@example.com'); check('home has the approved sparkline and +pts vs 7 days', r.s === 200 && Array.isArray(r.j.spark) && r.j.spark.length >= 2 && r.j.spark[r.j.spark.length - 1].n === r.j.kpi.approved && typeof r.j.ptsWeek === 'number' && r.j.ptsWeek > 0, r.j && { spark: r.j.spark, ptsWeek: r.j.ptsWeek });
   r = await get('/api/home', 'head.dept@example.com'); check('home compares with last year: +pts vs same day and a dashed previous-year series', r.s === 200 && r.j.prevYear === 2025 && typeof r.j.ptsYoY === 'number' && r.j.spark.every(x => typeof x.pp === 'number' && typeof x.pct === 'number'), r.j && { prevYear: r.j.prevYear, ptsYoY: r.j.ptsYoY, last: r.j.spark && r.j.spark[r.j.spark.length - 1] });
   r = await get('/api/history/A01', 'head.dept@example.com'); check('history carries L&D plan/actual per skill and year', r.s === 200 && r.j.skills.every(s => Array.isArray(s.ld) && s.ld.length === r.j.years.length) && r.j.skills.some(s => s.ld[s.ld.length - 1] && s.ld[s.ld.length - 1].plan), r.j && r.j.skills && r.j.skills[0]);
+  r = await get('/api/home', 'head.dept@example.com');
+  const wfKeys = ['Draft', 'GoalsReview', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved'];
+  check('home returns cycle, stageMeta (6 states), pendingCR, and null myStage for dept head',
+    r.s === 200 && r.j.cycle && r.j.cycle.state === 'Open' && wfKeys.every(k => r.j.stageMeta && r.j.stageMeta[k] && typeof r.j.stageMeta[k].count === 'number') && typeof r.j.pendingCR === 'number' && r.j.myStage === null,
+    r.j && { cycle: r.j.cycle, stageMeta: r.j.stageMeta, pendingCR: r.j.pendingCR, myStage: r.j.myStage });
+  r = await get('/api/home', 'eng.a01@example.com');
+  check('home returns myStage for signed-in engineer', r.s === 200 && r.j.myStage && r.j.myStage.code === 'A01' && r.j.myStage.status === 'Approved', r.j && r.j.myStage);
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

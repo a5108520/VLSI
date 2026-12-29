@@ -84,5 +84,65 @@ async function res(items, tok) {
   check('a test message can be queued for a person', w.s === 200 && w.j.queued === 1, w);
   const tm = await nx();
   check('the test message is the next card for that person', tm.s === 200 && tm.to === person.email && /Test message/.test(tm.text), tm);
+  if (tm.s === 200) await res([{ id: Number(tm.id), ok: true }]);
+
+  // ---- event parity with E-mail (privacy-safe Adaptive Cards for every workflow & change-request event)
+  const callApi = async (m, p, as, b) => {
+    const u = base + p + (p.includes('?') ? '&' : '?') + 'as=' + encodeURIComponent(as) + '&year=2026';
+    const x = await fetch(u, { method: m, headers: b !== undefined ? { 'Content-Type': 'application/json' } : {}, body: b !== undefined ? JSON.stringify(b) : undefined });
+    const tx = await x.text(); let j = null; try { j = JSON.parse(tx); } catch (e) {} return { s: x.status, j, tx };
+  };
+  const drain = async () => {
+    const out = []; let g = 0, c = await nx();
+    while (c.s === 200 && g++ < 200) { out.push(c); await res([{ id: Number(c.id), ok: true }]); c = await nx(); }
+    return out;
+  };
+  const a18Form = await callApi('GET', '/api/form/A18', 'eng.a18@example.com');
+  const pn = {}; a18Form.j.skills.forEach(k => { pn[k.code] = { subs: Object.fromEntries(k.subs.map(b => [b.id, 3])) }; });
+  r = await callApi('POST', '/api/form/A18/submit', 'eng.a18@example.com', { levels: pn });
+  check('A18 submits self-evaluation for Teams parity test', r.s === 200, r.tx.slice(0, 200));
+  r = await adm('POST', '/api/admin/teams/scan', {});
+  check('Teams scan queues event cards', r.s === 200 && r.j.queued > 0, r.j);
+  let evCards = await drain();
+  check('Review needed card queued for reviewer and approver watcher',
+    evCards.some(c => c.to === 'reviewer.a1@example.com' && /Review needed:/.test(c.text)) &&
+    evCards.some(c => c.to === 'manager.a@example.com' && /Review needed:/.test(c.text)),
+    evCards.map(c => c.to + ':' + JSON.parse(c.text).attachments[0].content.body[1].text));
+
+  r = await callApi('POST', '/api/form/A18/submit', 'reviewer.a1@example.com', { levels: pn });
+  check('reviewer submits review for A18', r.s === 200, r.tx.slice(0, 200));
+  await adm('POST', '/api/admin/teams/scan', {});
+  evCards = await drain();
+  check('Approval needed card queued for approver',
+    evCards.some(c => c.to === 'manager.a@example.com' && /Approval needed:/.test(c.text)),
+    evCards.map(c => c.to + ':' + JSON.parse(c.text).attachments[0].content.body[1].text));
+
+  r = await callApi('POST', '/api/form/A18/submit', 'manager.a@example.com', { levels: pn });
+  check('approver approves A18', r.s === 200 && r.j.status === 'Approved', r.tx.slice(0, 200));
+  await adm('POST', '/api/admin/teams/scan', {});
+  evCards = await drain();
+  check('Approved card queued for engineer',
+    evCards.some(c => c.to === 'eng.a18@example.com' && /skill levels were approved/.test(c.text)),
+    evCards.map(c => c.to + ':' + JSON.parse(c.text).attachments[0].content.body[1].text));
+
+  const ci = (await callApi('GET', '/api/cell-info?code=A01&field=ld_plan%3ASYN', 'eng.a01@example.com')).j;
+  const apr = ci.approvers.find(p => p.id === ci.defaultApproverId);
+  r = await callApi('POST', '/api/change-requests', 'eng.a01@example.com', { code: 'A01', field: 'ld_plan:SYN', newValue: 'teams parity plan', reason: 'SECRET_REASON_XYZ', approverId: ci.defaultApproverId });
+  check('change request created for Teams parity test', r.s === 200 && r.j.id, r.tx.slice(0, 200));
+  const crId = r.j.id;
+  await adm('POST', '/api/admin/teams/scan', {});
+  evCards = await drain();
+  const crWait = evCards.find(c => c.to === apr.email && /Change request waiting for your approval/.test(c.text));
+  check('CR waiting card sent without reason, arrows, or values', !!crWait && !/->|final_level|Reason|SECRET_REASON_XYZ/.test(crWait.text), crWait && crWait.text);
+
+  r = await callApi('POST', '/api/change-requests/' + crId + '/approve', apr.email, { comment: 'SECRET_COMMENT_XYZ' });
+  check('change request approved for Teams parity test', r.s === 200, r.tx.slice(0, 200));
+  await adm('POST', '/api/admin/teams/scan', {});
+  evCards = await drain();
+  const crDone = evCards.find(c => c.to === 'eng.a01@example.com' && /Change request approved/.test(c.text));
+  check('CR approved card sent without comment, arrows, or values', !!crDone && !/->|final_level|Comment|SECRET_COMMENT_XYZ/.test(crDone.text), crDone && crDone.text);
+
+  r = await callApi('GET', '/api/admin/teams', 'eng.a01@example.com');
+  check('engineer cannot trigger Teams scan -> 403', (await callApi('POST', '/api/admin/teams/scan', 'eng.a01@example.com', {})).s === 403, 'expected 403');
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

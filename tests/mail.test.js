@@ -53,5 +53,19 @@ const ADM = 'admin.1@example.com', E1 = 'eng.a01@example.com', OPT = 'reviewer.b
   r = await call('POST', '/api/admin/mail/test', ADM, { to: OPT }); check('test mail to an opted-out person -> 409', r.s === 409, r);
   r = await call('POST', '/api/admin/mail/test', E1, { to: 'someone@renesas.com' }); check('test mail is Admin only', r.s === 403, r);
   r = await call('POST', '/api/admin/mail/optout', ADM, { code: 'REVB1', optOut: false }); check('opt back in', r.s === 200, r);
+  // ---- 3-day due-soon threshold (SKILL_NOW = 2026-12-23T12:00:00)
+  r = await call('POST', '/api/admin/cycles/save', ADM, { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2026-12-28', confirm: true });
+  check('set final_due to 5 days away', r.s === 200, r);
+  await call('POST', '/api/admin/mail/scan', ADM, {});
+  r = await call('GET', '/api/admin/mail?limit=500', ADM);
+  const h5 = await call('GET', '/api/home', 'head.dept@example.com');
+  check('5 days away is NOT due soon (mail and /api/home)', !r.j.recent.some(x => /^Due soon:.*2026-12-28/.test(x.subject)) && h5.j.kpi.dueSoon === 0, { dueSoon: h5.j && h5.j.kpi.dueSoon });
+  r = await call('POST', '/api/admin/cycles/save', ADM, { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2026-12-25', confirm: true });
+  check('set final_due to 2 days away', r.s === 200, r);
+  await call('POST', '/api/admin/mail/scan', ADM, {});
+  r = await call('GET', '/api/admin/mail?limit=500', ADM);
+  const h2 = await call('GET', '/api/home', 'head.dept@example.com');
+  check('2 days away IS due soon (mail and /api/home)', r.j.recent.some(x => /^Due soon:.*2026-12-25/.test(x.subject)) && h2.j.kpi.dueSoon > 0, { dueSoon: h2.j && h2.j.kpi.dueSoon });
+  await call('POST', '/api/admin/cycles/save', ADM, { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2026-12-31', confirm: true });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

@@ -1,9 +1,10 @@
 'use strict';
 // Teams notifications (SKILL_TEAMS=agent). The server never posts: it builds Adaptive Cards and queues them in teams_outbox; tools/teams_agent.csh on a host that can
 // reach Teams fetches them one by one (token protected), posts each to the personal webhook of the person and reports the result.
-// What is sent: a daily digest per person (working days, from SKILL_TEAMS_DIGEST_AT, default 08:30, only when something is open) and one short message when a change request
-// of the person was decided or a record was approved. Cards carry titles, counts and a link only: no levels, no old/new values, no reasons or comments.
-function create(db, { build }) {
+// What is sent: privacy-safe Adaptive Cards for the same workflow and change-request events as E-mail (cycle open, goal confirmation, review, approval, approved, due soon in 3 days,
+// overdue, change request waiting/approved/rejected) plus an optional daily digest per person (working days, from SKILL_TEAMS_DIGEST_AT, default 08:30, when SKILL_TEAMS_DIGEST=on).
+// Cards carry titles, short summaries/counts and a link only: no levels, no old/new values, no reasons or comments.
+function create(db, { build, events }) {
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
   const run = (s, ...p) => db.prepare(s).run(...p);
@@ -38,9 +39,10 @@ function create(db, { build }) {
     const lines = [...g.entries()].map(([title, v]) => '- ' + (v.kind === 'overdue' ? 'Overdue: ' + v.text : title + (v.n > 1 ? ' x' + v.n : '')));
     return card('Hello ' + p.name + ', you have ' + todo.length + ' open item' + (todo.length > 1 ? 's' : '') + ':', lines, '');
   }
-  function immediateCard(it) {
-    const title = it.kind === 'published' ? 'Your final skill levels were approved' : 'Your change request was ' + String(it.status).toLowerCase();
-    return { title, card: card(title, ['Details are in the dashboard.'], it.href || '') };
+  function eventCard(ev) {
+    const title = String(ev.subject || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+    const lines = [ev.summary || 'Details are in the dashboard.'];
+    return { title, card: card(title, lines, ev.href || '') };
   }
   function reachable(p) {
     if (!p.active) return false;
@@ -59,19 +61,35 @@ function create(db, { build }) {
     const t = now(), day = ymd(t), at = String(process.env.SKILL_TEAMS_DIGEST_AT || '08:30').split(':');
     const digestOn = t.getDay() >= 1 && t.getDay() <= 5 && t.getHours() * 60 + t.getMinutes() >= Number(at[0]) * 60 + Number(at[1] || 0);
     const base = state('teams_baseline') == null;   // the first scan marks old events as skipped: nobody gets a flood
+    const active = all('SELECT * FROM employee WHERE active=1 ORDER BY id');
+    const empByEmail = new Map(active.map(p => [String(p.email || '').trim().toLowerCase(), p]));
     let n = 0;
-    for (const p of all('SELECT * FROM employee WHERE active=1 ORDER BY id')) {
-      if (!reachable(p)) continue;
-      let b; try { b = build(p); } catch (e) { continue; }
-      for (const it of b.sent) {
-        if (!(it.kind === 'published' || (it.kind === 'request' && (it.status === 'Approved' || it.status === 'Rejected')))) continue;
-        const im = immediateCard(it);
-        n += queue('imm:' + it.key, p, im.title, im.card, base ? 'skipped' : 'queued');
+    if (typeof events === 'function') {
+      for (const ev of events()) {
+        const ec = eventCard(ev);
+        for (const to of new Set((ev.to || []).filter(Boolean).map(x => String(x).trim().toLowerCase()))) {
+          const p = empByEmail.get(to);
+          if (!p || !reachable(p)) continue;
+          n += queue('ev:' + ev.key, p, ec.title, ec.card, base ? 'skipped' : 'queued');
+        }
       }
-      if (digestOn && digestMode() && b.todo.length) n += queue('digest:' + day, p, 'Daily digest (' + b.todo.length + ')', digestCard(p, b.todo), 'queued');
+    }
+    if (digestOn && digestMode()) {
+      for (const p of active) {
+        if (!reachable(p)) continue;
+        let b; try { b = build(p); } catch (e) { continue; }
+        if (b.todo.length) n += queue('digest:' + day, p, 'Daily digest (' + b.todo.length + ')', digestCard(p, b.todo), 'queued');
+      }
     }
     if (base) setState('teams_baseline', stamp());
     return { mode: 'agent', queued: n, baseline: base };
+  }
+  let tick = null;
+  function schedule(ms) {
+    lastScan = null;
+    if (mode() !== 'agent' || tick) return;
+    tick = setTimeout(() => { tick = null; try { scan(); } catch (e) { console.error('teams scan failed: ' + e.message); } }, ms || 2000);
+    if (tick.unref) tick.unref();
   }
   function next() {
     lastAgent = stamp();
@@ -120,6 +138,6 @@ function create(db, { build }) {
     if (mode() !== 'agent' || !reachable(p)) return 0;
     return queue('test:' + Date.now() + ':' + Math.random(), p, 'Test message', card('Test message', ['If you can read this, Teams messages from the Skill Dashboard work for you.'], ''), 'queued');
   }
-  return { mode, scan, next, result, status, adminView, setHook, setOptOut, queueTest };
+  return { mode, scan, schedule, next, result, status, adminView, setHook, setOptOut, queueTest };
 }
 module.exports = create;

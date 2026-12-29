@@ -89,7 +89,7 @@ async function pageForm(code) {
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
-    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
+    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + (f.testAdmin ? ' <b>[Admin test mode]</b>' : '') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
     (routeParts.length ? '<p class="lead" style="margin-top:-8px">' + routeParts.join(' &middot; ') + '</p>' : '') +
     (f.sentBack ? '<div class="sent">Sent back by ' + esc(f.sentBack.by) + ' (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     (f.goalFeedback ? '<div class="gfb">Goal confirmed by ' + esc(f.goalFeedback.by) + ' (' + esc(f.goalFeedback.ts) + '): ' + esc(f.goalFeedback.comment) + '</div>' : '') +

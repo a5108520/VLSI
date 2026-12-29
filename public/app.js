@@ -11,7 +11,7 @@ const SCOL = { Draft: '#94a3b8', GoalsReview: '#f59e0b', GoalsSet: '#14b8a6', Se
 const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved'];
 const DORDER = ['Draft', 'GoalsReview', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved'];   // display states: Draft = Not started, GoalsReview = goals in review, GoalsSet = goals confirmed
 const QF = { selfDone: e => e.status !== 'Draft', reviewDone: e => ORDER.indexOf(e.status) >= 2, approved: e => e.status === 'Approved', overdue: e => !!e.overdue, dueSoon: e => !!e.dueSoon };
-const QL = { selfDone: 'Self-evaluation submitted', reviewDone: 'Review done', approved: 'Approved (final level set)', overdue: 'Overdue: past the deadline of their current stage', dueSoon: 'Due in the next 7 days' };
+const QL = { selfDone: 'Self-evaluation submitted', reviewDone: 'Review done', approved: 'Approved (final level set)', overdue: 'Overdue: past the deadline of their current stage', dueSoon: 'Due in the next 3 days' };
 const DUEWHAT = { Draft: 'self-evaluation', SelfEvaluated: 'review', Reviewed: 'final approval' };
 const dueNote = e => ((e.overdue || e.dueSoon) && e.due ? '<div class="duen ' + (e.overdue ? 'od' : 'ds') + '">' + (e.overdue ? 'overdue since ' : 'due ') + esc(e.due) + ' (' + (e.dstatus === 'GoalsReview' ? 'goal confirmation' : e.goalStage ? 'personal goals' : (DUEWHAT[e.status] || '')) + ')</div>' : '');
 
@@ -323,7 +323,9 @@ document.addEventListener('click', async e => {
   }
   const g = e.target.closest('[data-go]');
   if (g && !e.target.closest('[data-tog]')) {
-    if (g.dataset.q) S.flt = { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: g.dataset.q }; else S.flt.q = '';
+    if (g.dataset.st) S.flt = { section: 'All', department: g.dataset.dept || 'All', manager: 'All', status: g.dataset.st, goal: 'All', lte: '', expMin: '', q: '' };
+    else if (g.dataset.q) S.flt = { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: g.dataset.q };
+    else S.flt.q = '';
     const same = location.hash === g.dataset.go; location.hash = g.dataset.go; if (same) route();
   }
 });
@@ -377,6 +379,122 @@ function heroTrend(h) {
   const main = py != null ? '<span class="pts ' + (py > 0 ? 'pu' : py < 0 ? 'pd' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
   const wk = pw == null ? '' : '<span class="pts2 ' + (pw > 0 ? 'pu' : pw < 0 ? 'pd' : '') + '">' + fmtP(pw) + ' pts vs 7 days ago</span>';
   return '<div class="herot">' + main + wk + s + '</div>';
+}
+
+function workflowGraph(h) {
+  const k = h.kpi, tot = k.engineers || 0, cy = h.cycle || null, smAll = h.stageMeta || {};
+  const isGuest = M.me.role === 'Guest';
+  const selDept = S.homeDept && S.homeDept !== 'All' ? S.homeDept : '';
+  const cntOf = st => (smAll[st] ? smAll[st].count : (h.statusCounts[st] || 0));
+  const furthestIdx = tot ? DORDER.reduce((acc, st, i) => (cntOf(st) > 0 ? i : acc), -1) : -1;
+  let activeStage = null;
+  if (tot > 0) {
+    if (k.approved === tot) activeStage = 'Approved';
+    else {
+      let best = -1;
+      for (const st of DORDER.slice(0, 5)) {
+        const c = cntOf(st);
+        if (c > best) { best = c; activeStage = st; }
+      }
+    }
+  }
+  const cyState = cy ? cy.state : 'Planned';
+  const cyCls = cyState === 'Open' ? 'open' : cyState === 'Closed' ? 'closed' : 'planned';
+  const summaryTxt = tot === 0
+    ? 'No engineers in cycle'
+    : activeStage === 'Approved'
+      ? 'All ' + tot + ' approved'
+      : 'Current main stage: ' + STAT[activeStage] + ' (' + cntOf(activeStage) + ')';
+  const mySt = h.myStage ? h.myStage.status : null;
+  const crCount = h.pendingCR || 0;
+
+  const xs = DORDER.map((_, i) => (i + 0.5) * 160); // 80, 240, 400, 560, 720, 880
+  const yMain = 64, yBack = 20, yCr = 98;
+  const backLoop = (fromI, toI, color, label) => {
+    const x1 = xs[fromI], x2 = xs[toI], mid = (x1 + x2) / 2;
+    const d = 'M ' + x1 + ' ' + (yMain - 10) + ' C ' + x1 + ' ' + yBack + ', ' + x2 + ' ' + yBack + ', ' + x2 + ' ' + (yMain - 10);
+    const tip = 'Send-back / Reopen loop|' + label + '|Reviewer or Approver can return an assessment to the previous stage with a reason.';
+    return '<g class="wfback" data-tip="' + esc(tip) + '">' +
+      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2" stroke-opacity="0.72" stroke-dasharray="4 3"/>' +
+      '<path d="M ' + (mid + 4) + ' ' + (yBack + 8) + ' L ' + (mid - 3) + ' ' + (yBack + 12) + ' L ' + (mid + 4) + ' ' + (yBack + 16) + '" fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85"/>' +
+      '<circle cx="' + mid + '" cy="' + (yBack + 12) + '" r="10" fill="transparent"/>' +
+      '</g>';
+  };
+  const backLoops =
+    backLoop(1, 0, '#f59e0b', 'Goals in review \u21a9 Not started (send back or reopen)') +
+    backLoop(3, 2, '#38bdf8', 'Self-eval. \u21a9 Goals confirmed (send back)') +
+    backLoop(4, 3, '#7c3aed', 'Reviewed \u21a9 Self-eval. (send back)');
+
+  const rails = DORDER.slice(0, 5).map((_, i) => {
+    const done = i < furthestIdx;
+    const stroke = done ? SCOL[DORDER[i + 1]] : '#cbd5e1';
+    return '<line x1="' + xs[i] + '" y1="' + yMain + '" x2="' + xs[i + 1] + '" y2="' + yMain + '" stroke="' + stroke + '" stroke-width="' + (done ? 4.5 : 3) + '"' + (done ? '' : ' stroke-dasharray="6 5"') + ' stroke-linecap="round"/>';
+  }).join('');
+
+  const crActive = crCount > 0;
+  const crColor = crActive ? '#2f6fdc' : '#94a3b8';
+  const crPath = 'M ' + xs[5] + ' ' + (yMain + 9) + ' C ' + xs[5] + ' ' + yCr + ', ' + (xs[5] - 32) + ' ' + yCr + ', ' + (xs[5] - 118) + ' ' + yCr;
+  const crBranch = '<g class="wfcr' + (isGuest ? '' : ' clk') + '"' + (isGuest ? '' : ' data-go="#requests"') + ' data-tip="' + esc('Change requests|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Post-approval edits go through a Change request branch.') + (isGuest ? '' : '|Click to open Requests')) + '">' +
+    '<path d="' + crPath + '" fill="none" stroke="' + crColor + '" stroke-width="' + (crActive ? 2.5 : 1.8) + '" stroke-opacity="' + (crActive ? 0.95 : 0.6) + '"/>' +
+    '<circle cx="' + (xs[5] - 118) + '" cy="' + yCr + '" r="4.5" fill="' + (crActive ? crColor : '#fff') + '" stroke="' + crColor + '" stroke-width="2"/>' +
+    '<text x="' + (xs[5] - 128) + '" y="' + (yCr + 3.5) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="' + (crActive ? '#1d4ed8' : '#64748b') + '">change-req' + (crCount ? ' (' + crCount + ' pending)' : '') + '</text>' +
+    '</g>';
+
+  const dots = DORDER.map((st, i) => {
+    const c = cntOf(st), active = st === activeStage, isMine = st === mySt;
+    const x = xs[i], col = SCOL[st];
+    const pulse = active ? '<circle class="wfpulse" cx="' + x + '" cy="' + yMain + '" r="15" fill="none" stroke="' + col + '" stroke-width="2.5" stroke-opacity="0.5"/>' : '';
+    const youRing = isMine ? '<circle cx="' + x + '" cy="' + yMain + '" r="13.5" fill="none" stroke="#2f6fdc" stroke-width="2" stroke-dasharray="3 2"/>' : '';
+    const outer = '<circle cx="' + x + '" cy="' + yMain + '" r="9.5" fill="' + (c > 0 ? col : '#fff') + '" stroke="' + col + '" stroke-width="3"/>';
+    const inner = c > 0 ? '<circle cx="' + x + '" cy="' + yMain + '" r="3.2" fill="#fff"/>' : '';
+    return '<g>' + pulse + youRing + outer + inner + '</g>';
+  }).join('');
+
+  const svg = '<svg class="wfsvg" viewBox="0 0 960 114" width="100%" height="114" aria-label="Assessment workflow graph">' +
+    backLoops + rails + crBranch + dots + '</svg>';
+
+  const nodes = DORDER.map(st => {
+    const m = smAll[st] || { count: cntOf(st), overdue: 0, dueSoon: 0, due: null };
+    const pct = tot ? Math.round(100 * m.count / tot) : 0;
+    const active = st === activeStage, isMine = st === mySt;
+    const refs = (active ? '<span class="wfpill ' + (st === 'Approved' ? 'done' : 'head') + '">' + (st === 'Approved' ? 'DONE' : 'CURRENT') + '</span>' : '') +
+      (isMine ? '<span class="wfpill you">YOU</span>' : '');
+    let dueHtml = '<span class="wfdue">-</span>';
+    if (m.overdue > 0) dueHtml = '<span class="wfdue od">' + m.overdue + ' overdue' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
+    else if (m.dueSoon > 0) dueHtml = '<span class="wfdue ds">' + m.dueSoon + ' due &le;3d' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
+    else if (m.due) dueHtml = '<span class="wfdue">due ' + esc(m.due) + '</span>';
+    else if (st === 'Approved') dueHtml = '<span class="wfdue ok">' + (cyState === 'Closed' ? 'Closed' : 'Published') + '</span>';
+    else if ((st === 'GoalsReview' || st === 'GoalsSet') && cy && !cy.goalDue) dueHtml = '<span class="wfdue">no goal due</span>';
+    const tipParts = [STAT[st], STATTIP[st] || '', m.count + ' of ' + tot + ' engineers (' + pct + '%)'];
+    if (m.due) tipParts.push('Deadline: ' + m.due + (m.overdue ? ' (' + m.overdue + ' overdue)' : m.dueSoon ? ' (' + m.dueSoon + ' due within 3 days)' : ''));
+    if (isMine) tipParts.push('Your current stage in this cycle');
+    if (!isGuest) tipParts.push('Click to list engineers in this stage');
+    const cls = 'wfnode' + (active ? ' is-active' : '') + (isMine ? ' is-you' : '') + (m.count === 0 ? ' is-empty' : '') + (isGuest ? '' : ' clk');
+    const attrs = isGuest
+      ? ' data-tip="' + esc(tipParts.join('|')) + '"'
+      : ' data-go="#sections/flat" data-st="' + esc(st) + '"' + (selDept ? ' data-dept="' + esc(selDept) + '"' : '') + ' data-tip="' + esc(tipParts.join('|')) + '"';
+    return '<div class="' + cls + '"' + attrs + '>' +
+      '<div class="wfrefs">' + refs + '</div>' +
+      '<div class="wftitle"><i class="wfd" style="background:' + SCOL[st] + '"></i><span>' + esc(STAT[st]) + '</span></div>' +
+      '<div class="wfcnt"><b>' + m.count + '</b><span>' + pct + '%</span></div>' +
+      dueHtml + '</div>';
+  }).join('');
+
+  return '<div class="card wfcard">' +
+    '<div class="wfhead">' +
+      '<div class="wfhead-l"><h3>Workflow pipeline</h3>' +
+        '<span class="wfpill ' + cyCls + '">Cycle ' + esc(h.year) + ' &middot; ' + esc(cyState) + '</span>' +
+        '<span class="wfpill sum">' + esc(summaryTxt) + '</span>' +
+        (mySt ? '<span class="wfpill you">Your stage: ' + esc(STAT[mySt]) + '</span>' : '') +
+      '</div>' +
+      '<div class="wfmeta">' +
+        '<span><i class="wfsw main"></i>main</span>' +
+        '<span><i class="wfsw back"></i>send-back</span>' +
+        '<span' + (isGuest ? '' : ' class="clk" data-go="#requests" data-tip="Change requests|Click to view post-approval change requests"') + '><i class="wfsw cr"></i>change-req' + (crCount ? ' (' + crCount + ')' : '') + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="wfscroll"><div class="wfinner">' + svg + '<div class="wfnodes">' + nodes + '</div></div></div>' +
+  '</div>';
 }
 
 async function pageHome() {
@@ -468,11 +586,12 @@ async function pageHome() {
     kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted', '', '#sections/flat', 'selfDone', 'Click to list the ' + k.selfDone + ' engineers who submitted') +
     kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed', '', '#sections/flat', 'reviewDone', 'Click to list the ' + k.reviewDone + ' engineers whose review is done') +
     kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok', '#sections/flat', 'approved', 'Click to list the ' + k.approved + ' approved engineers') +
-    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 7 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed') + '</div>' +
+    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 3 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed') + '</div>' +
+    workflowGraph(h) +
     '<div class="hg">' +
     '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers' + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' across ' + k.departments + ' departments' : '') + ', ' + k.sections + ' ' + secWord(k.sections) + ', ' + h.skills.length + ' skills</div></div>' +
     donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
-    heroTrend(h) + '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 7 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div></div>' +
+    heroTrend(h) + '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 3 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div></div>' +
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
@@ -1080,7 +1199,12 @@ async function loadMeta() {
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').innerHTML = 'Welcome, <strong>' + esc(M.me.name) + '</strong>';
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
-  $('#navAdmin').hidden = !(M.me.roles || [M.me.role]).includes('Admin');
+  const isAdm = (M.me.roles || [M.me.role]).includes('Admin');
+  let tb = $('#testBadge');
+  if (M.testMode && isAdm) {
+    if (!tb) { tb = document.createElement('span'); tb.id = 'testBadge'; tb.className = 'testpill'; tb.textContent = 'TEST MODE'; tb.title = 'SKILL_TEST_MODE=1: Admin can edit/submit/approve all workflow stages (including own record) and self-assign as reviewer/approver. Set TEST_MODE=0 in run_skill_dashboard.csh for production.'; const h1 = document.querySelector('.brand h1'); if (h1) h1.appendChild(tb); }
+  } else if (tb) tb.remove();
+  $('#navAdmin').hidden = !isAdm;
   $('#navTargets').hidden = !(M.me.roles || [M.me.role]).some(r => r === 'Approver' || r === 'DeptHead');
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + 'Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;

@@ -609,6 +609,52 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .tgt-tbl input.n { width:96px; text-align:center; }
 .tgt-tbl input.n::placeholder { color:#94a3b8; font-style:italic; font-size:.74rem; }
 .tgt-tbl input.req-in:placeholder-shown { border-color:#f59e0b; background:#fffbeb; }
+.testpill { display:inline-block; margin-left:8px; padding:2px 9px; border-radius:999px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:.66rem; font-weight:800; letter-spacing:.04em; vertical-align:middle; cursor:help; }
+
+/* ---- home page horizontal workflow git graph ---- */
+.wfcard { padding:16px 22px 18px; margin-bottom:14px; }
+.wfhead { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:6px; }
+.wfhead-l { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.wfhead-l h3 { margin:0; font-size:1.02rem; font-weight:700; color:var(--th-ink); }
+.wfmeta { display:flex; align-items:center; gap:14px; font-size:.76rem; color:var(--th-mut); font-weight:600; flex-wrap:wrap; }
+.wfmeta span { display:inline-flex; align-items:center; gap:5px; }
+.wfmeta span.clk { cursor:pointer; color:#1d4ed8; }
+.wfmeta span.clk:hover { text-decoration:underline; }
+.wfsw { display:inline-block; width:16px; height:0; border-top:3px solid #059669; border-radius:2px; }
+.wfsw.back { border-top:2px dashed #f59e0b; }
+.wfsw.cr { border-top:2.5px solid #2f6fdc; }
+.wfpill { display:inline-flex; align-items:center; padding:2px 9px; border-radius:999px; font-size:.66rem; font-weight:800; letter-spacing:.03em; white-space:nowrap; }
+.wfpill.open { background:#d1fae5; color:#047857; }
+.wfpill.closed { background:#e2e8f0; color:#475569; }
+.wfpill.planned { background:#fef3c7; color:#92400e; }
+.wfpill.sum { background:#e8eefc; color:#16256b; }
+.wfpill.head { background:#16256b; color:#fff; }
+.wfpill.done { background:#059669; color:#fff; }
+.wfpill.you { background:#2f6fdc; color:#fff; }
+.wfscroll { overflow-x:auto; padding-bottom:2px; }
+.wfinner { min-width:680px; }
+.wfsvg { display:block; width:100%; height:114px; overflow:visible; }
+.wfback, .wfcr { cursor:help; }
+.wfcr.clk { cursor:pointer; }
+.wfpulse { transform-box:fill-box; transform-origin:center; animation:wfpulse 2.2s ease-in-out infinite; }
+@keyframes wfpulse { 0%, 100% { transform:scale(0.92); opacity:0.65; } 50% { transform:scale(1.18); opacity:0.12; } }
+.wfnodes { display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; margin-top:2px; }
+.wfnode { background:rgba(255,255,255,.62); border:1px solid #e2e8f0; border-radius:14px; padding:8px 10px 9px; text-align:center; transition:transform .12s, box-shadow .12s, border-color .12s; }
+.wfnode.clk { cursor:pointer; }
+.wfnode.clk:hover { transform:translateY(-2px); border-color:#2f6fdc; box-shadow:0 6px 14px rgba(47,111,220,.16); background:#fff; }
+.wfnode.is-active { background:#fff; border-color:#16256b; box-shadow:0 4px 12px rgba(22,37,107,.12); }
+.wfnode.is-you { border-color:#2f6fdc; background:#eff6ff; }
+.wfnode.is-empty { opacity:.62; }
+.wfrefs { display:flex; align-items:center; justify-content:center; gap:4px; min-height:18px; margin-bottom:4px; }
+.wftitle { display:flex; align-items:center; justify-content:center; gap:5px; font-size:.76rem; font-weight:700; color:#1e293b; line-height:1.2; }
+.wfd { width:8px; height:8px; border-radius:50%; flex:none; display:inline-block; }
+.wfcnt { display:flex; align-items:baseline; justify-content:center; gap:5px; margin:4px 0 3px; }
+.wfcnt b { font-size:1.18rem; font-weight:800; color:var(--th-ink); line-height:1; }
+.wfcnt span { font-size:.72rem; font-weight:700; color:var(--th-mut); }
+.wfdue { display:inline-block; font-size:.66rem; font-weight:600; color:#64748b; padding:1px 6px; border-radius:999px; background:#f1f5f9; }
+.wfdue.od { background:#fee2e2; color:#b91c1c; font-weight:700; }
+.wfdue.ds { background:#fef3c7; color:#92400e; font-weight:700; }
+.wfdue.ok { background:#d1fae5; color:#047857; font-weight:700; }
 
 /* ---- landscape print & standalone engineer profile print ---- */
 .print-profile { display:none; }

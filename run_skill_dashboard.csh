@@ -28,6 +28,12 @@ endif
 ## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
 
+## Test mode (0 = production; 1 = Admin can edit/submit/approve all workflow stages,
+## including personal goals, self-eval, review, final approval, and assign self as reviewer/approver).
+## Set TEST_MODE = 0 before production use.
+set TEST_MODE = 1
+setenv SKILL_TEST_MODE "$TEST_MODE"
+
 setenv HOST 0.0.0.0
 
 ## Check the port before starting: if it is taken, say who holds it and stop (instead of failing quietly). PORT = auto picks a free one.

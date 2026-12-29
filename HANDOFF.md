@@ -12,8 +12,9 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Seed data:** `data/skill.db` uses placeholder `@example.com` data (48 engineers across A/B/C, 6 skills / 20 sub-skills, 2023–2025 closed, 2026 open, 2027 planned). Switch to real data via Admin or start empty (`node src/seed.js --empty --force` / `START_EMPTY = 1`).
 
 ## 2. State now
-- **Latest pushed commit before this doc update:** `d564b01` (Exports, reviewer/approver notes, mandatory AVG target, My team scoped management).
-  - Recent commits:
+- **Latest update (this commit):** Admin test mode (`SKILL_TEST_MODE=1` / `TEST_MODE`), MS Teams event parity with E-mail + 3-day due-soon threshold, and Home page horizontal **Workflow pipeline** git graph.
+  - Previous commits:
+    - `c1fc45b` Consolidate README with role/permission matrices and sync HANDOFF.md
     - `d564b01` Upgrade exports and profile print, use reviewer/approver notes, clarify AVG target, add My team scoped management
     - `464ae71` Add goal comparison cues on Engineers tab and default-scale level definitions across UI
     - `4af7fe7` Clarify Overview department scope and add expandable skill targets in Section card
@@ -31,7 +32,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **10 suites (800 assertions, 0 failures)**: `migrate 16`, `guest 38`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 21`, `dept 59`, `agent 25`, `teams 32`. (API-level tests only; front end is not click-tested automatically.)
+- **Tests:** `tests/run.js` passes all **11 suites (838 assertions, 0 failures)**: `migrate 16`, `guest 40`, `workflow 191`, `admin 311`, `notify 40`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 20`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -57,7 +58,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - `src/portcheck.js` — port availability check for `run_skill_dashboard.csh`.
 - `public/` — `index.html`, `style.css`, `app.js` (includes `levelDefs` matrix table), `workflow.js`, `admin.js`, `cell.js`, `modal.js`, `notify.js`, `colfilter.js`, `xlsx.js`.
 - `tools/` — `teams_agent.csh` (verified live), `mail_agent.csh`, `mail_agent.js`.
-- `tests/` — `run.js` + 10 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`).
+- `tests/` — `run.js` + 11 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`, `testmode`).
 - Launchers: `run_skill_dashboard.csh`, `start.sh`, `start.bat`.
 
 ## 5. What the program does, by topic
@@ -70,7 +71,9 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   4. **Self-eval.** (`SelfEvaluated`) — Reviewer enters **Reviewer** levels + notes (**hidden from Engineer until Approved**), clicks **Submit** → Approver (or DeptHead if Reviewer = Approver) or **Send back** (mandatory comment; optional *"Also reopen the personal goals?"*).
   5. **Reviewed** (`Reviewed`) — Approver/DeptHead reviews/adjusts **Final** levels (comment required if `|final - reviewer| >= 2` or overriding a calculated level) and clicks **Final & Approve** in one step → Engineer.
   6. **Approved** (`Approved`) — Official & locked; Self, Reviewer, Final & notes all visible to Engineer. Later edits go through **Change requests**.
-- **Deadlines:** `cycle.goal_due` is **mandatory** (`<= self_due`) and covers both **Personal goals** and **Goal review**; `self_due`, `review_due`, `final_due` cover remaining stages.
+- **Deadlines:** `cycle.goal_due` is **mandatory** (`<= self_due`) and covers both **Personal goals** and **Goal review**; `self_due`, `review_due`, `final_due` cover remaining stages. *Due soon* threshold is **3 days** across server, mail, Teams, and UI (`DUE_SOON_DAYS = 3`, `DAYS = 3`).
+- **Admin test mode (`SKILL_TEST_MODE=1` / `TEST_MODE` in `run_skill_dashboard.csh`):** Allows Admin to self-assign as Reviewer/Approver, edit/submit/approve all workflow stages (including own record), and propose/approve own change requests; displays an amber `TEST MODE` pill next to the title. **Set `TEST_MODE = 0` for production.**
+- **Home page Workflow pipeline:** `/api/home` returns `cycle`, `stageMeta`, `myStage`, and `pendingCR`. `#home` renders a horizontal 90°-rotated VS Code Source Control graph showing all 6 stages, send-back loops, post-approval `change-req` branch, counts, deadlines, active-stage highlight (`CURRENT`/`DONE`), signed-in engineer marker (`YOU`), and click-to-filter navigation to `#sections/flat`.
 - **Stage-gated L&D:** Enforced both in `src/workflow.js` (`writeLevels`, `canEditLdPlan`, `canEditLdActual`) and `public/workflow.js`. `L&D plan` editable in `Personal goals` (locked once submitted; legacy cycles without `goal_due` allow plan in `self`); `L&D actual` editable in `Self-evaluation`. Both locked in `Review` and `Final & Approve`. Text is not forced on every row.
 - **Receiver routing:** `/api/form/<code>` returns `routing: { reviewer, approver, watcher, nextReceiver }`. Every `/submit`, `/confirm-goals`, `/approve`, and `/reject` returns `receiver` and `watcher`; dialogs and banners name the exact receiver.
 - **Approver as Watcher:** Assigned `approver_id` and `backup_approver_id` (or department's `DeptHead` when Reviewer = Approver) have read visibility at every stage (`visible()` in `src/server.js`). Shown as `Watcher (Approver)` / `Watcher (Department Head)` in the form header, dialogs, and banners (deduplicated when already the active receiver). In `src/notify.js`, `isWatcher` posts `kind: 'watcher'` updates to **Sent / updates** (excluding active reviewer; `backup_approver_id` does **not** inflate `todo` badge!). Primary approvers receive overdue alerts at every stage including **Personal goals** and **Goal review**. `src/mail.js` copies `approversOf(e)` on goal confirmation, self-evaluation review, and all due/overdue mails.
@@ -88,7 +91,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Bulk, Targets & Past years:** `Save all changes` (up to 200), `Bulk change...` (people + targets), CSV import (up to 500), manual past-year entry (`+ Add past year`, `Fill missing people / cells`, `Add person`), `Also apply to past years` (`applyYears`), `Rename a department`. **Targets:** `AVG *` is mandatory on *All departments*; individual skill targets are optional and fall back to scope `AVG` (`targetOf` → `3.5`), shown as watermarks in empty boxes (`Admin > Targets` and `#myteam/targets`).
 
 ### Teams, mail, snapshots & launchers
-- **Teams (`SKILL_TEAMS=agent`):** `tools/teams_agent.csh` (`csh` + `curl`) posts Adaptive Cards to personal Power Automate webhooks configured in Admin > Teams (`teams_webhook`, whitespace stripped automatically on save, never returned by API or written to audit/CSV; optional fallback `~/.teams_webhook`). Daily digest OFF by default (`SKILL_TEAMS_DIGEST=on`).
+- **Teams (`SKILL_TEAMS=agent`):** `tools/teams_agent.csh` (`csh` + `curl`) posts privacy-safe Adaptive Cards to personal Power Automate webhooks configured in Admin > Teams (`teams_webhook`, whitespace stripped automatically on save, never returned by API or written to audit/CSV; optional fallback `~/.teams_webhook`). Queues the **same workflow & change-request events as E-mail** (via `mail.events`: cycle open, goal confirmation, review, approval, approved, due in 3 days, overdue, change requests waiting/approved/rejected) without exposing levels, arrows, reasons, or comments, plus optional daily digest (`SKILL_TEAMS_DIGEST=on`, OFF by default). Supports `POST /api/admin/teams/scan` (`Scan now` button).
 - **Proxy handling:** `run_skill_dashboard.csh` uses `#!/bin/csh -f` (avoids broken `.cshrc` proxy env), cleans stale PID, appends `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"` to `no_proxy` / `NO_PROXY` before starting `tools/teams_agent.csh`, and logs to `~/skill_teams_agent.log`. Agent logs `(direct)` / `(proxy=...)` on startup and captures `curl` stderr into `last_error`.
 - **E-mail (`SKILL_MAIL=dry-run`):** Stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because site hosts cannot deliver SMTP via `sendmail`. `mail.js` skips inactive and opted-out users on `flush()` and `pending()`.
 
@@ -114,7 +117,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 4. **Parked security note (outside this repo):** `Redmine-HTML/run_redmine_subticket_summary.csh` holds a plain-text password. Also check for any stray untracked `bao.phan.uj@renesas.com` file if ever seen.
 
 ## 8. Known gaps and caveats
-- Automated tests cover APIs only (`760` assertions across 10 suites), not interactive browser clicks.
+- Automated tests cover APIs only (`838` assertions across 11 suites), not interactive browser clicks.
 - Approving a level edit on an unapproved record stores it, but averages count `Approved` records only.
 - Basket is browser-tab scoped, one engineer at a time; batch approve/reject is all-or-nothing.
 - `head.dept` is seeded as `backup_approver_id` for all A/B/C engineers: receives **Sent / updates** watcher entries without inflating **To do** badge.

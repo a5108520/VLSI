@@ -6,13 +6,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('./db.js');
 const { rolesOf } = require('./roles.js');
+const testMode = () => process.env.SKILL_TEST_MODE === '1';
+const isTestAdmin = me => testMode() && rolesOf(me).includes('Admin');
 
 const db = open();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUB = path.join(__dirname, '..', 'public');
 const nowD = () => (process.env.SKILL_NOW ? new Date(process.env.SKILL_NOW) : new Date());   // live clock (SKILL_NOW pins it for tests)
-const DUE_SOON_DAYS = 7;
+const DUE_SOON_DAYS = 3;
 
 const all = (sql, ...p) => db.prepare(sql).all(...p);
 const one = (sql, ...p) => db.prepare(sql).get(...p);
@@ -24,7 +26,7 @@ const { HttpError } = require('./workflow.js');
 const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'snapshot') });
 const mail = require('./mail.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'mail-dryrun') });
 const notify = require('./notify.js')(db, { HttpError });
-const teams = require('./teams.js')(db, { build: notify.build });
+const teams = require('./teams.js')(db, { build: notify.build, events: mail.events });
 const admin = require('./admin.js')(db, { HttpError, snapshot, mail, teams });
 
 // ---------- identity and visibility ----------
@@ -154,6 +156,7 @@ function meta(me, year) {
     departments: all("SELECT DISTINCT department FROM employee WHERE role='Engineer' AND active=1 ORDER BY department").map(r => r.department),
     managers: me.role === 'Guest' ? [] : all("SELECT DISTINCT manager_email m FROM employee WHERE role='Engineer' ORDER BY m").map(r => r.m),
     now: nowD().toISOString(),
+    testMode: testMode(),
     placeholder: !!one("SELECT 1 x FROM employee WHERE lower(email) LIKE '%@example.com'"),
   };
 }
@@ -247,11 +250,26 @@ function home(year, me, q) {
       skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
+  const cy = cycleOf(year);
+  const sc = statusCounts(rows);
+  const stageMeta = {};
+  for (const st of ['Draft', 'GoalsReview', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved']) {
+    const rs = rows.filter(r => (r.dstatus || r.status) === st);
+    const due = !cy ? null : st === 'Draft' ? (cy.goal_due || cy.self_due || null) : st === 'GoalsReview' ? (cy.goal_due || null) : st === 'GoalsSet' ? (cy.self_due || null) : st === 'SelfEvaluated' ? (cy.review_due || null) : st === 'Reviewed' ? (cy.final_due || null) : null;
+    stageMeta[st] = { count: rs.length, overdue: rs.filter(r => r.overdue).length, dueSoon: rs.filter(r => r.dueSoon).length, due };
+  }
+  const myRow = rows.find(r => r.id === me.id);
+  const myStage = myRow ? { code: myRow.code, status: myRow.dstatus || myRow.status, overdue: myRow.overdue, dueSoon: myRow.dueSoon, due: stageDue(cy, myRow.status, myRow.goal_done !== 1) } : null;
+  const pendingCR = ids.size ? all("SELECT employee_id FROM change_request WHERE decision='Pending'").filter(r => ids.has(r.employee_id)).length : 0;
   return {
     year,
     availableDepartments,
     selectedDepartment: dsel || 'All',
     scope,
+    cycle: cy ? { state: cy.state, goalDue: cy.goal_due || null, selfDue: cy.self_due || null, reviewDue: cy.review_due || null, finalDue: cy.final_due || null } : null,
+    stageMeta,
+    myStage,
+    pendingCR,
     kpi: {
       engineers: rows.length, sections: sections.length, departments: depts.length,
       avgFinal: r1(avgFinal), delta: r1(delta), target: targetOf(year, dsc, 'AVG'),
@@ -261,7 +279,7 @@ function home(year, me, q) {
       overdue: rows.filter(r => r.overdue).length,
       dueSoon: rows.filter(r => r.dueSoon).length,
     },
-    statusCounts: statusCounts(rows), trend, skills, sections, department, departments: depts, ...approvedTrend(rows, year),
+    statusCounts: sc, trend, skills, sections, department, departments: depts, ...approvedTrend(rows, year),
     levelDist: [1, 2, 3, 4, 5].map(l => ({ level: l, engineers: approved.filter(r => Math.round(r.avg) === l).length })),
   };
 }
@@ -369,7 +387,7 @@ function engineerRow(year, r, codes, me) {
   for (const [sid, s] of Object.entries(r.subAss || {})) { if (s.goal_level != null) subGoals[sid] = s.goal_level; }
   let provisional = null;
   if (!r.approved && (r.status === 'SelfEvaluated' || r.status === 'Reviewed')) {
-    const hideRev = !!(me && me.id === r.id && !r.approved);
+    const hideRev = !!(me && me.id === r.id && !r.approved && !isTestAdmin(me));
     const pStage = r.status === 'Reviewed' && !hideRev ? 'reviewer' : 'self';
     const pCol = pStage === 'reviewer' ? 'reviewer_level' : 'self_level';
     const pLevels = {};
@@ -459,7 +477,7 @@ function engineerDetail(code, year, me) {
   const years = all('SELECT year FROM cycle WHERE year<=? ORDER BY year DESC LIMIT 5', year).map(r => r.year).reverse();
   const byYear = {};
   for (const y of years) byYear[y] = finalsOf(y).get(e.id) || {};
-  const ownUnapproved = me.id === e.id && !approved;   // engineers do not see reviewer levels or notes before approval (same rule as the form)
+  const ownUnapproved = me.id === e.id && !approved && !isTestAdmin(me);   // engineers do not see reviewer levels or notes before approval (same rule as the form)
   const rows = skills.map(k => {
     const a = A[k.code] || {};
     const fin = approved ? a.final_level ?? null : null;
@@ -529,7 +547,7 @@ function api(url, res, method = 'GET', body = null) {
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
       if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
-      if (method !== 'GET') { snapshot.schedule(); mail.schedule(); }
+      if (method !== 'GET') { snapshot.schedule(); mail.schedule(); teams.schedule(); }
       return send(res, 200, w);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.code, { error: e.message });
@@ -655,4 +673,5 @@ mail.start();
 server.listen(PORT, HOST, () => {
   const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
   console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
+  if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (Admin can edit/approve all workflow stages and self-assign for testing). Set TEST_MODE=0 for production.');
 });
