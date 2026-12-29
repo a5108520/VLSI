@@ -5,23 +5,25 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
 
-**State:** branch `HDL_BOX`, release code pushed at `469ab62`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
+**State:** branch `HDL_BOX`, release code pushed at `e260a80`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
 
-**Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.35.
+**Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.36.
 
-**Release:** `dist/SoCBuilder-Setup-2026.12.34.exe` (Windows, sha256 `920412ea084eb9201a6bb7860ae2b75bed47925c38e7c399b05b99adb3719f55`), not installed by RICA. The newest Linux build is still `2026.12.31` (none of the work below). `release.py --no-linux` keeps the Linux tar; each build prunes the older Windows Setup.
+**Release:** `dist/SoCBuilder-Setup-2026.12.35.exe` (Windows, sha256 `8088e5099fcfbbb89baa18b8a4053d455d8b87f115c22d44e9b00ec975673926`), not installed by RICA. The newest Linux build is still `2026.12.31` (none of the Spec Studio work since). `release.py --no-linux` keeps the Linux tar; each build prunes the older Windows Setup.
 
-**Done this session (in 2026.12.34)**
+**Done this session (in 2026.12.35)**
+- Spec Studio panel: section list on the left with written marks, open existing spec from a list, Cancel, Esc.
 - Spec: one "Design description" chapter (old `function` / `operation` / `blocks` files are still shown); per module text, block diagram and RTL logic together; `fsm` / `timing` figures (`spec_figures.py`); I/O table with IO Studio columns; leaf blocks show ports, registers and signals.
 - Diagrams: `spec_logic.py`, `spec_wires.py` (dot = joined, hop = crossing, one track per net).
 - `export dossier` and the GUI button use the spec layout (`design_dossier`); virtual / wrapper scopes keep the old one.
 - `socbuilder spec edit IP` (`spec_editor.py`, no design needed); add / remove sections per spec (`sections:` in spec.yaml, text files kept).
 - GUI: Spec Studio on right-click and Properties, preview, Insert FSM / timing, sections; New module RTL box is Monaco (`RtlEditor.tsx`), reserved words refused; reset value shown on the register.
 
-**Tests:** full suite not run. Related Python tests passed except one outdated assertion in `test_spec.py`, corrected and NOT rerun: rerun `test_spec.py` first. Edge: `spec.spec.ts` and `schematic_edit.spec.ts` passed (the new-module test on a second run, after fixing the test). Drawings were not reviewed visually by RICA.
+**Tests:** full suite not run. `test_spec.py` + `test_spec_api.py` 13 passed; Edge `spec.spec.ts` passed on 2026.12.35, `schematic_edit.spec.ts` passed on 2026.12.34. Panel and drawings were not reviewed visually by RICA.
 
 **Waiting on the user**
-- Feedback on 2026.12.34: diagram readability, Spec Studio, the module editor.
+- Feedback on 2026.12.35: diagram readability, Spec Studio panel, the module editor.
+- The user wants everything easy to use and "virualized" (read as visual; to confirm). Proposed first step, not yet agreed: table editing (registers, verification points); later visual text and diagram editing.
 - Linux compile with 2026.12.31: did it finish, database size, memory, time to first screen.
 - Repeated snapshots on unchanged open: need the `compiling:` line from `<project>/logs/socbuilder.log`.
 - Slow flatten validation on the GPU: run `tools/why_full_validation.py` again after a rebuild.
