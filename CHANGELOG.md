@@ -3,6 +3,10 @@
 Releases use versions `YYYY.MM.NN` (year, month, release number) (`socbuilder --version`, the GUI title bar, `GET /api/health`).
 Build a release with `python tools/release.py` (zip + sha256 + wheel in `dist/`).
 
+## 2026.12.35
+
+**Spec Studio panel.** Sections are a list on the left (one click, with a written / not written mark) instead of a drop-down; existing specs open from a list; Cancel drops unsaved text; Esc closes the panel.
+
 ## 2026.12.34
 
 **Spec Studio in the app.** Right-click an instance (or Properties) > Spec Studio; live preview, Insert FSM / timing, add and remove sections. A block without sub-blocks shows its ports, registers and signals instead of an empty chapter; block diagrams keep the real instance names (`u_many`).

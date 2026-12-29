@@ -38,6 +38,21 @@ export function SpecPanel({ onClose, instance, schematic }: {
   const exists = specs.includes(ip);
   const loadSections = () => api.specSections(ip).then((r) => setSections(r.sections)).catch((e) => setLines([String(e)]));
   useEffect(() => { close(); setSections([]); if (exists) loadSections(); }, [ip, exists]);
+  // an existing spec chosen from the list opens its first section
+  const [picked, setPicked] = useState("");
+  useEffect(() => {
+    if (picked && picked === ip && sections.length) { setOpen(sections[0]); setDraft(sections[0].text); setPicked(""); }
+  }, [picked, ip, sections]);
+  const openSpec = (name: string) => {
+    if (name === ip || !discard()) return;
+    close(); setSections([]); setLines([]); setPicked(name); setIp(name);
+  };
+  const cancel = () => { if (discard()) close(); };
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); if (discard()) onClose(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  });
   // links stay inside the preview
   const fetchPreview = async () => setPreview((await api.specPreview(ip)).html.replace("<head>", '<head><base href="about:srcdoc">'));
   const show = () => run(async () => { await fetchPreview(); return []; });
@@ -53,11 +68,14 @@ export function SpecPanel({ onClose, instance, schematic }: {
     if (!open || !window.confirm(`Remove section "${open.title}" from this spec? Its text file is kept.`)) return;
     run(async () => { await api.specRemoveSection(ip, open.id); close(); await loadSections(); return [`Removed ${open.title}`]; });
   };
+  // written: something besides the title, comments, table headers and TODO
+  const written = (text: string) => text.replace(/<!--[\s\S]*?-->/g, "").split("\n")
+    .some((l) => l.trim() && !/^(#|\|)/.test(l.trim()) && l.trim() !== "TODO");
   const valid = /^[A-Za-z0-9_-]+$/.test(ip);
 
   return (
     <div role="dialog" aria-label="Specification" data-testid="spec-panel"
-         style={{ position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", width: preview ? "92vw" : 620, maxHeight: "85vh", overflow: "auto",
+         style={{ position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", width: preview ? "94vw" : 860, maxHeight: "85vh", overflow: "auto",
                   zIndex: 1000, background: "#fff", color: "#0b1324", border: "1px solid #cbd5e1", borderRadius: 10,
                   boxShadow: "0 12px 40px rgba(0,0,0,.35)", padding: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -68,6 +86,12 @@ export function SpecPanel({ onClose, instance, schematic }: {
         <input list="spec-names" placeholder="Spec name, e.g. dma" value={ip} onChange={(e) => { if (discard()) setIp(e.target.value); }} style={{ flex: 1 }} />
         <datalist id="spec-names">{specs.map((s) => <option key={s} value={s} />)}</datalist>
       </div>
+      {specs.length > 0 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8, fontSize: 12 }} data-testid="spec-list">
+          <span>Open existing:</span>
+          {specs.map((n) => <button key={n} aria-pressed={n === ip} style={{ fontWeight: n === ip ? 700 : 400 }} onClick={() => openSpec(n)}>{n}</button>)}
+        </div>
+      )}
       <p style={{ fontSize: 12 }}>A new spec describes: <code>{instance ?? "the top module"}</code></p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button disabled={busy || !valid || exists}
@@ -81,19 +105,29 @@ export function SpecPanel({ onClose, instance, schematic }: {
         <button disabled={busy || !exists}
                 onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export</button>
         <button disabled={busy || !exists} onClick={show} data-testid="spec-preview-button">Preview</button>
-        <button disabled={busy || !exists} onClick={add}>Add section</button>
       </div>
       <p style={{ fontSize: 12, color: "#64748b" }}>
         Export draws the block diagram from the design (a draft: from the lists in spec.yaml). Save your text before exporting.
       </p>
       <div style={{ display: "flex", gap: 12 }}>
+      {exists && (
+        <nav data-testid="spec-sections" aria-label="Sections" style={{ width: 190, flexShrink: 0, maxHeight: "60vh", overflow: "auto", marginTop: 8 }}>
+          {sections.map((x, i) => (
+            <button key={x.id} data-testid={`spec-sec-${x.id}`} aria-current={open?.id === x.id} onClick={() => { if (open?.id !== x.id) edit(x.id); }}
+                    style={{ display: "flex", gap: 6, width: "100%", textAlign: "left", border: 0, borderRadius: 4, padding: "5px 6px",
+                             cursor: "pointer", color: "#0b1324", background: open?.id === x.id ? "#dbe8ff" : "transparent" }}>
+              <span style={{ width: 18, color: "#64748b" }}>{i + 1}</span>
+              <span style={{ flex: 1 }}>{x.title}</span>
+              <span title={x.type === "generated" ? "from the design" : written(x.text) ? "written" : "not written"}
+                    style={{ color: x.type === "generated" || written(x.text) ? "#15803d" : "#cbd5e1" }}>{x.type === "generated" ? "\u2699" : "\u25cf"}</span>
+            </button>
+          ))}
+          <button onClick={add} disabled={busy} style={{ width: "100%", marginTop: 6 }}>+ Add section</button>
+        </nav>
+      )}
       <div style={{ flex: 1, minWidth: 0 }}>
       {exists && (
         <div style={{ marginTop: 8 }}>
-          <select value={open?.id ?? ""} onChange={(e) => edit(e.target.value)} data-testid="spec-section">
-            <option value="">Edit a section...</option>
-            {sections.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
-          </select>
           {open && (
             <>
               <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
@@ -112,6 +146,7 @@ export function SpecPanel({ onClose, instance, schematic }: {
                         if (preview) await fetchPreview();
                         return [`Saved ${open.title}`];
                       })}>Save</button>
+              <button onClick={cancel} style={{ marginLeft: 8 }} title="Drop unsaved changes and close this section">Cancel</button>
               {dirty && <span style={{ fontSize: 12, marginLeft: 8 }}>not saved</span>}
             </>
           )}

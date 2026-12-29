@@ -16,7 +16,7 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await panel.getByPlaceholder("Spec name, e.g. dma").fill("top");
   await panel.getByRole("button", { name: "New", exact: true }).click();
   await expect(panel).toContainText("Created");
-  await panel.getByTestId("spec-section").selectOption("design");
+  await panel.getByTestId("spec-sec-design").click();
   await panel.locator("textarea").fill("Written in the browser.\n");
   await panel.getByRole("button", { name: "Insert FSM" }).click();
   await panel.getByRole("button", { name: "Save" }).click();
@@ -30,11 +30,23 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await expect(view.locator("body")).toContainText("Written in the browser.");
   await expect(view.locator('svg[aria-label="state machine"]')).toBeVisible();
   page.once("dialog", (d) => d.accept("Security"));
-  await panel.getByRole("button", { name: "Add section" }).click();
+  await panel.getByRole("button", { name: "+ Add section" }).click();
   await expect(panel).toContainText("Added Security");
-  await panel.getByTestId("spec-section").selectOption("security");
+  await panel.getByTestId("spec-sec-security").click();
   page.once("dialog", (d) => d.accept());
   await panel.getByRole("button", { name: "Remove section" }).click();
   await expect(panel).toContainText("Removed Security");
+  // cancel drops the typed text; Esc closes the panel; an existing spec opens from the list
+  await panel.getByTestId("spec-sec-design").click();
+  await panel.locator("textarea").fill("thrown away");
+  page.once("dialog", (d) => d.accept());
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await expect(panel.locator("textarea")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await page.getByTestId("menu-file-btn").click();
+  await page.getByText("Spec Studio...").click();
+  await panel.getByTestId("spec-list").getByRole("button", { name: "top" }).click();
+  await expect(panel.locator("textarea")).toBeVisible();
   expect(errors).toEqual([]);
 });
