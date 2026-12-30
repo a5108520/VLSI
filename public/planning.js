@@ -15,6 +15,7 @@
     compare: false,
     candQ: '',
     candOnlyAssigned: false,
+    expPlans: new Set(),
   };
 
   const rolesOfMe = () => (M && M.me ? (M.me.roles || [M.me.role]) : []);
@@ -124,6 +125,53 @@
       return { ...m, totalContrib: r2(m.totalContrib), projectedTotalPct, status };
     });
     return list.sort((a, b) => (b.isGeneralLead ? 1 : 0) - (a.isGeneralLead ? 1 : 0) || b.planPct - a.planPct || b.totalContrib - a.totalContrib || a.name.localeCompare(b.name));
+  }
+
+  function renderConsolidatedTeamTable(plan, ev, engs, opts) {
+    const o = opts || {};
+    const consTeam = buildConsolidatedTeam(plan, ev, engs);
+    const totPlanFte = r2(consTeam.reduce((s, m) => s + m.planPct, 0) / 100);
+    const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
+    const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
+    const openBtn = (!o.isCurrent && o.canOpen && plan.id != null)
+      ? '<button type="button" class="btn pri" data-pload="' + plan.id + '">Edit in Estimator</button>'
+      : '';
+    return '<div class="pl-expbox">' +
+      '<div class="pl-mhead"><h3>Consolidated Assigned Team <span>(' + consTeam.length + ' unique member' + (consTeam.length === 1 ? '' : 's') + ')</span></h3>' +
+        '<div class="pl-tsum">' +
+          '<span>Plan FTE: <b>' + totPlanFte.toFixed(2) + '</b></span>' +
+          '<span>Raw pace: <b>' + totPace.toFixed(2) + ' EM/mo</b></span>' +
+          (overCnt ? '<span class="pl-risk r-red">' + overCnt + ' overbooked</span>' : '<span class="pl-risk r-ok">No overbooking</span>') +
+          openBtn +
+        '</div>' +
+      '</div>' +
+      (consTeam.length
+        ? '<div class="tblw"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Pace Contrib</th><th class="l">Roles</th><th></th></tr></thead><tbody>' +
+          consTeam.map(m => {
+            const bCls = m.projectedTotalPct > 100 ? 'b-red' : m.projectedTotalPct === 100 ? 'b-amb' : 'b-ok';
+            const stCls = m.status === 'Overbooked' ? 'r-red' : m.status === 'Full (100%)' ? 'r-amb' : m.status === 'Lead only (0%)' ? 'r-blu' : 'r-ok';
+            const skillsTxt = m.assignments.length
+              ? m.assignments.map(a => '<span class="pl-chip">' + esc(a.skillCode) + ' <b>' + a.allocPct + '%</b>' + (a.level != null ? ' <small>L' + a.level + '</small>' : '') + '</span>').join('')
+              : '<span class="nv">No skill allocation yet</span>';
+            const roleTags = (m.isGeneralLead ? '<span class="pl-gbadge">General Lead</span> ' : '') +
+              (m.isSkillLead ? '<span class="pl-risk r-ok">Skill Lead</span> ' : '') +
+              (m.isGrowth ? '<span class="pl-risk r-amb">Growth pick</span>' : '');
+            return '<tr>' +
+              '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
+              '<td>' + esc(m.section) + '</td>' +
+              '<td class="l">' + skillsTxt + '</td>' +
+              '<td><b>' + m.planPct + '%</b></td>' +
+              '<td><small>' + m.existingAllocPct + '% used &middot; ' + m.freePct + '% free</small></td>' +
+              '<td><div class="pl-bar" style="height:7px;min-width:74px"><i class="' + bCls + '" style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div><small><span class="pl-risk ' + stCls + '" style="margin-top:3px">' + m.projectedTotalPct + '% &middot; ' + esc(m.status) + '</span></small></td>' +
+              '<td><b>' + m.totalContrib.toFixed(2) + '</b> <small class="nv">EM/mo</small></td>' +
+              '<td class="l">' + (roleTags || '<span class="nv">Member</span>') + '</td>' +
+              '<td>' + (o.editable && m.assignments.length ? '<button type="button" class="btn" data-rm-emp="' + m.employeeId + '">Remove</button>' : '') + '</td>' +
+            '</tr>';
+          }).join('') +
+          '<tr class="tot"><td class="l" colspan="3">Total (' + consTeam.length + ' member' + (consTeam.length === 1 ? '' : 's') + ')</td><td>' + totPlanFte.toFixed(2) + ' FTE</td><td colspan="2"></td><td>' + totPace.toFixed(2) + ' EM/mo</td><td colspan="2"></td></tr>' +
+          '</tbody></table></div>'
+        : '<p class="lead" style="margin:4px 0 0">No members assigned yet. Pick engineers manually or click <b>Auto-suggest balanced team</b> in the Estimator below.</p>') +
+    '</div>';
   }
 
   function exportProjectXlsx(plan, ev, curGl, allProjects, engs) {
@@ -516,18 +564,50 @@
         '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(p.name) + ' [' + esc(p.scenario) + '] (' + esc(p.period) + ')</option>'
       ).join('');
 
-      const savedHtml = '<details class="card pl-saved" open><summary><span>Saved plans (' + d.projects.length + ')</span><small class="nv">Click to collapse / expand</small></summary>' +
-        (d.projects.length
+      const hasDraftRow = !dr.id && (dr.roster.length > 0 || dr.generalLeadId != null);
+      const draftRowHtml = hasDraftRow
+        ? (() => {
+            const isExp = plState.expPlans.has('__draft__');
+            const tot = r2((ev.totalEm || 0) * uFactor);
+            return '<tr class="go sec' + (isExp ? ' exp' : '') + '" data-prow="__draft__" title="Click to expand/collapse consolidated team">' +
+              '<td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(dr.name || '(Unsaved draft)') + '</b></td>' +
+              '<td class="l">' + esc(dr.scenario || 'Baseline') + '</td>' +
+              '<td>' + esc(dr.period) + '</td>' +
+              '<td><span class="pl-risk r-gry">Unsaved</span></td>' +
+              '<td class="l">' + esc(curGl ? curGl.name : 'Unassigned') + '</td>' +
+              '<td>' + tot + ' ' + uLabel + '</td>' +
+              '<td>' + dr.durationMonths + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</td>' +
+              '<td>' + ev.headcount + '</td>' +
+              '<td>' + ev.growthHits + '</td>' +
+              '<td>' + riskBadge(ev.overallRisk) + '</td>' +
+              '<td class="l"><span class="pl-curbadge">Editing</span></td></tr>' +
+              (isExp ? '<tr class="pl-exprow"><td colspan="11">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false }) + '</td></tr>' : '');
+          })()
+        : '';
+
+      const savedHtml = '<details class="card pl-saved" open><summary><span>Saved plans (' + d.projects.length + ')</span><small class="nv">Click a plan row to expand its consolidated team</small></summary>' +
+        ((d.projects.length || hasDraftRow)
           ? '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
+            draftRowHtml +
             d.projects.map(p => {
-              const ef = p.eval, isCur = p.id === dr.id, tot = r2((ef.totalEm || 0) * uFactor);
+              const isCur = p.id === dr.id;
+              const isExp = plState.expPlans.has(p.id);
+              const ef = isCur ? ev : p.eval;
+              const tot = r2((ef.totalEm || 0) * uFactor);
               const canEd = p.canEdit !== false && d.canManage;
-              return '<tr class="go' + (isCur ? ' sec' : '') + '" data-prow="' + p.id + '" title="Click to open this plan"><td class="l"><b>' + esc(p.name) + '</b></td><td class="l">' + esc(p.scenario) + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(p.status) + '</span></td><td class="l">' + esc(p.generalLead ? p.generalLead.name : 'Unassigned') + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
+              const glName = isCur ? (curGl ? curGl.name : 'Unassigned') : (p.generalLead ? p.generalLead.name : 'Unassigned');
+              const dispDur = isCur ? dr.durationMonths : p.durationMonths;
+              const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(isCur ? (dr.name || p.name) : p.name) + '</b></td><td class="l">' + esc(isCur ? (dr.scenario || p.scenario) : p.scenario) + '</td><td>' + esc(isCur ? dr.period : p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(isCur ? dr.status : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + dispDur + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
                 (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
                 (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
                 '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
                 (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '') +
               '</td></tr>';
+              if (!isExp) return rowHtml;
+              const expBody = isCur
+                ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
+                : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
+              return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
             }).join('') + '</tbody></table></div>'
           : '<p class="lead" style="margin:8px 0 0">No saved plans yet. Fill in your project below and click <b>Save plan</b> to store it and compare scenarios side by side.</p>') +
       '</details>';
@@ -585,47 +665,6 @@
             '<button type="button" class="btn pri" id="peAddBtn">Add</button>' +
           '</div>'
         : '';
-
-      const consTeam = buildConsolidatedTeam(dr, ev, d.engineers);
-      const totPlanFte = r2(consTeam.reduce((s, m) => s + m.planPct, 0) / 100);
-      const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
-      const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
-      const teamCardHtml =
-        '<div class="card pl-teamcard">' +
-          '<div class="pl-mhead"><h3>Consolidated Assigned Team <span>(' + consTeam.length + ' unique member' + (consTeam.length === 1 ? '' : 's') + ')</span></h3>' +
-            '<div class="pl-tsum">' +
-              '<span>Plan FTE: <b>' + totPlanFte.toFixed(2) + '</b></span>' +
-              '<span>Raw pace: <b>' + totPace.toFixed(2) + ' EM/mo</b></span>' +
-              (overCnt ? '<span class="pl-risk r-red">' + overCnt + ' overbooked</span>' : '<span class="pl-risk r-ok">No overbooking</span>') +
-            '</div>' +
-          '</div>' +
-          (consTeam.length
-            ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Pace Contrib</th><th class="l">Roles</th><th></th></tr></thead><tbody>' +
-              consTeam.map(m => {
-                const bCls = m.projectedTotalPct > 100 ? 'b-red' : m.projectedTotalPct === 100 ? 'b-amb' : 'b-ok';
-                const stCls = m.status === 'Overbooked' ? 'r-red' : m.status === 'Full (100%)' ? 'r-amb' : m.status === 'Lead only (0%)' ? 'r-blu' : 'r-ok';
-                const skillsTxt = m.assignments.length
-                  ? m.assignments.map(a => '<span class="pl-chip">' + esc(a.skillCode) + ' <b>' + a.allocPct + '%</b>' + (a.level != null ? ' <small>L' + a.level + '</small>' : '') + '</span>').join('')
-                  : '<span class="nv">No skill allocation yet</span>';
-                const roleTags = (m.isGeneralLead ? '<span class="pl-gbadge">General Lead</span> ' : '') +
-                  (m.isSkillLead ? '<span class="pl-risk r-ok">Skill Lead</span> ' : '') +
-                  (m.isGrowth ? '<span class="pl-risk r-amb">Growth pick</span>' : '');
-                return '<tr>' +
-                  '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
-                  '<td>' + esc(m.section) + '</td>' +
-                  '<td class="l">' + skillsTxt + '</td>' +
-                  '<td><b>' + m.planPct + '%</b></td>' +
-                  '<td><small>' + m.existingAllocPct + '% used &middot; ' + m.freePct + '% free</small></td>' +
-                  '<td><div class="pl-bar" style="height:7px;min-width:74px"><i class="' + bCls + '" style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div><small><span class="pl-risk ' + stCls + '" style="margin-top:3px">' + m.projectedTotalPct + '% &middot; ' + esc(m.status) + '</span></small></td>' +
-                  '<td><b>' + m.totalContrib.toFixed(2) + '</b> <small class="nv">EM/mo</small></td>' +
-                  '<td class="l">' + (roleTags || '<span class="nv">Member</span>') + '</td>' +
-                  '<td>' + (editable && m.assignments.length ? '<button type="button" class="btn" data-rm-emp="' + m.employeeId + '">Remove</button>' : '') + '</td>' +
-                '</tr>';
-              }).join('') +
-              '<tr class="tot"><td class="l" colspan="3">Total (' + consTeam.length + ' member' + (consTeam.length === 1 ? '' : 's') + ')</td><td>' + totPlanFte.toFixed(2) + ' FTE</td><td colspan="2"></td><td>' + totPace.toFixed(2) + ' EM/mo</td><td colspan="2"></td></tr>' +
-              '</tbody></table></div>'
-            : '<p class="lead" style="margin:4px 0 0">No members assigned yet. Pick engineers manually or click <b>Auto-suggest balanced team</b> above.</p>') +
-        '</div>';
 
       const covHtml = ev.bySkill.map(s => {
         const pct = s.reqSpeed > 0 ? Math.min(140, Math.round(100 * s.effSpeed / s.reqSpeed)) : 0;
@@ -706,7 +745,6 @@
             (editable ? '<div class="tabs" style="margin-top:14px"><button class="btn pri" id="peSave">Save plan</button>' + (dr.id ? ' <button class="btn" id="peDel">Delete</button>' : '') + '</div>' : '') +
           '</div>' +
         '</div>' +
-        teamCardHtml +
         estHelp;
 
       // Bindings
@@ -718,13 +756,19 @@
       };
       if ($('#peNew')) $('#peNew').onclick = () => { plState.est = blankDraft(d); plState.estId = null; draw(); };
       document.querySelectorAll('[data-pload]').forEach(b => {
-        b.onclick = () => { const p = d.projects.find(x => x.id === Number(b.dataset.pload)); if (p) { plState.est = structuredClone(p); plState.estId = p.id; draw(); } };
+        b.onclick = () => {
+          const p = d.projects.find(x => x.id === Number(b.dataset.pload));
+          if (p) { plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+        };
       });
       document.querySelectorAll('[data-prow]').forEach(tr => {
         tr.onclick = ev => {
           if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select')) return;
-          const p = d.projects.find(x => x.id === Number(tr.dataset.prow));
-          if (p) { plState.est = structuredClone(p); plState.estId = p.id; draw(); }
+          const raw = tr.dataset.prow;
+          const key = raw === '__draft__' ? '__draft__' : Number(raw);
+          if (plState.expPlans.has(key)) plState.expPlans.delete(key);
+          else plState.expPlans.add(key);
+          draw();
         };
       });
       document.querySelectorAll('[data-pclone]').forEach(b => {
@@ -742,7 +786,7 @@
         b.onclick = async () => {
           const p = d.projects.find(x => x.id === Number(b.dataset.pdel)); if (!p) return;
           if (!(await mConfirm('Delete plan', 'Delete "' + p.name + ' (' + p.scenario + ')"?', 'Delete'))) return;
-          try { await post('/api/planning/projects/delete', { id: p.id }); if (plState.estId === p.id) { plState.est = null; plState.estId = null; } note('Plan deleted', true); await pageEstimator(); } catch (e) { note(e.message, false); }
+          try { await post('/api/planning/projects/delete', { id: p.id }); plState.expPlans.delete(p.id); if (plState.estId === p.id) { plState.est = null; plState.estId = null; } note('Plan deleted', true); await pageEstimator(); } catch (e) { note(e.message, false); }
         };
       });
       document.querySelectorAll('[data-unit]').forEach(b => {
@@ -859,6 +903,8 @@
             unit: dr.unit, status: dr.status, notes: dr.notes, generalLeadId: dr.generalLeadId,
             demands: dr.demands, roster: dr.roster,
           });
+          plState.expPlans.delete('__draft__');
+          plState.expPlans.add(r.project.id);
           plState.est = structuredClone(r.project);
           plState.estId = r.project.id;
           note('Saved plan "' + r.project.name + '" (' + r.project.scenario + ')', true);
@@ -879,6 +925,7 @@
         if (!(await mConfirm('Delete plan', 'Delete "' + dr.name + ' (' + dr.scenario + ')"?', 'Delete'))) return;
         try {
           await post('/api/planning/projects/delete', { id: dr.id });
+          plState.expPlans.delete(dr.id);
           plState.est = null; plState.estId = null;
           note('Plan deleted', true);
           await pageEstimator();

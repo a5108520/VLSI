@@ -705,8 +705,13 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-saved { margin-bottom:14px; }
 .pl-saved > summary { cursor:pointer; font-weight:700; font-size:.95rem; color:#0f172a; list-style:none; display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .pl-saved > summary::-webkit-details-marker { display:none; }
-.pl-saved .tblw { margin-top:10px; max-height:260px; }
+.pl-saved .tblw { margin-top:10px; }
 .pl-saved td .btn { padding:3px 9px; font-size:.74rem; margin-right:3px; }
+.pl-chev { display:inline-block; width:14px; color:#64748b; font-size:.78rem; vertical-align:middle; }
+.pl-saved tr.exp > td { background:#eff6ff; border-bottom-color:#bfdbfe; }
+.pl-exprow > td { background:#f8fafc !important; padding:12px 14px !important; white-space:normal !important; border-bottom:2px solid #cbd5e1 !important; }
+.pl-expbox { background:#fff; border:1px solid #dde5f0; border-radius:10px; padding:12px 14px; box-shadow:0 2px 8px rgba(15,23,42,.04); }
+.pl-expbox .tblw { margin-top:8px; box-shadow:none; border:1px solid #e2e8f0; border-radius:8px; }
 .pl-curbadge { display:inline-block; padding:2px 8px; border-radius:999px; background:#dbeafe; color:#1d4ed8; font-size:.7rem; font-weight:800; margin-right:4px; }
 .pl-prevbox { margin-top:12px; padding:10px 14px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:.82rem; line-height:1.45; }
 .pl-barcard { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:10px 14px; margin-bottom:14px; box-shadow:0 3px 14px rgba(15,23,42,.05); }
