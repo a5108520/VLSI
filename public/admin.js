@@ -1,6 +1,6 @@
 'use strict';
 // Admin console UI (Admin role only). Uses globals from app.js and workflow.js: $, esc, S, M, api, post, note, loadMeta, exportBar.
-const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['mail', 'E-mail'], ['teams', 'Teams'], ['past', 'Past years']];
+const AD_TABS = [['overview', 'Overview'], ['skills', 'Skills & sub-skills'], ['cycles', 'Cycles & deadlines'], ['people', 'Roles & assignments'], ['targets', 'Targets'], ['scale', 'Level scale'], ['planning', 'Planning'], ['mail', 'E-mail'], ['teams', 'Teams'], ['past', 'Past years']];
 const adTabs = cur => '<div class="tabs">' + AD_TABS.map(t => '<a class="tab ' + (cur === t[0] ? 'on' : '') + '" href="#admin/' + t[0] + '">' + esc(t[1]) + '</a>').join('') + '<a class="tab" href="#audit">Audit log</a></div>';
 const r2 = v => Math.round(v * 100) / 100;
 // Target scope -> text: Department = everybody, Dept:<name> = one department, <dept>/<section> = a section of another department, plain name = a section of the Default department
@@ -53,7 +53,7 @@ async function pageAdmin(tab) {
   tab = tab || 'overview';
   $('#view').oninput = null; $('#view').onchange = null;
   if (!M || !(M.me.roles || [M.me.role]).includes('Admin')) throw new Error('Admin only');
-  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, mail: adMail, teams: adTeams, past: adPast }[tab];
+  const fn = { overview: adOverview, skills: adSkills, cycles: adCycles, people: adPeople, targets: adTargets, scale: adScale, planning: adPlanning, mail: adMail, teams: adTeams, past: adPast }[tab];
   if (!fn) { location.hash = '#admin/overview'; return; }
   $('#banner').removeAttribute('style');
   await fn();
@@ -654,4 +654,83 @@ async function adPast() {
     try { const r = await post('/api/admin/departments/rename', body); await loadMeta(); await adPast(); note('Renamed: ' + r.people + ' current people, ' + r.pastRows + ' past rows, ' + r.targets + ' targets', true); } catch (e) { note(e.message, false); }
   };
 }
+async function adPlanning() {
+  const d = await api('/api/planning/capacity');
+  const HINTS = {
+    1: 'Ramp-up / training — needs frequent coaching',
+    2: 'Guided — executes with periodic senior review',
+    3: 'Baseline independent engineer (1.00x standard)',
+    4: 'Expert — fast delivery, mentors juniors',
+    5: 'Tech lead / architect — multiplies team output',
+  };
+  const DEFS = [
+    { level: 1, mult: 0.35, mentor_need: 0.25, mentor_cap: 0 },
+    { level: 2, mult: 0.65, mentor_need: 0.15, mentor_cap: 0 },
+    { level: 3, mult: 1.00, mentor_need: 0.00, mentor_cap: 0 },
+    { level: 4, mult: 1.25, mentor_need: 0.00, mentor_cap: 2 },
+    { level: 5, mult: 1.40, mentor_need: 0.00, mentor_cap: 3 },
+  ];
+  const scaleName = lv => { const s = (M && M.scale || []).find(x => x.level === lv); return s ? s.name : 'Level ' + lv; };
+  const rows = d.multipliers.slice().sort((a, b) => a.level - b.level).map(m =>
+    '<tr>' +
+      '<td><span class="ldm-badge l' + m.level + '">L' + m.level + '</span></td>' +
+      '<td class="l"><b>' + esc(scaleName(m.level)) + '</b></td>' +
+      '<td><input type="number" class="n" step="0.05" min="0.05" max="5" data-adm-m="' + m.level + '" value="' + m.mult.toFixed(2) + '"></td>' +
+      '<td><input type="number" class="n" step="0.05" min="0" max="2" data-adm-mn="' + m.level + '" value="' + m.mentor_need.toFixed(2) + '"></td>' +
+      '<td><input type="number" class="n" step="1" min="0" max="20" data-adm-mc="' + m.level + '" value="' + m.mentor_cap + '"></td>' +
+      '<td class="l nv">' + esc(HINTS[m.level] || '') + '</td>' +
+    '</tr>'
+  ).join('');
+  $('#view').innerHTML =
+    '<h2 class="pg">Planning multipliers</h2>' +
+    '<p class="lead">Configure skill productivity multipliers and mentoring parameters used by <b>Resource Planning</b> (Capacity &amp; Risk, Project Estimator, and Supply vs. Demand). Changes take effect immediately and are audited.</p>' +
+    adTabs('planning') +
+    '<div class="card">' +
+      '<h3>Productivity &amp; Mentoring Table <span>(L3 = 1.00x baseline)</span></h3>' +
+      '<div class="tblw" style="margin-top:8px"><table><thead><tr><th>Level</th><th class="l">Name</th><th>Speed multiplier (x)</th><th>Mentor need (EM/mo)</th><th>Mentor cap (juniors)</th><th class="l">Typical role</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div id="adPlPrev" class="pl-prevbox"></div>' +
+      '<div class="tabs" style="margin-top:12px">' +
+        '<button class="btn pri" id="adPlSave">Save multipliers</button>' +
+        '<button class="btn" id="adPlReset">Reset to defaults</button>' +
+        '<a class="btn" href="#planning/capacity">Open Planning &rarr;</a>' +
+      '</div>' +
+    '</div>';
+
+  const readRows = () => [1, 2, 3, 4, 5].map(lv => ({
+    level: lv,
+    mult: Number(document.querySelector('[data-adm-m="' + lv + '"]').value),
+    mentor_need: Number(document.querySelector('[data-adm-mn="' + lv + '"]').value),
+    mentor_cap: Number(document.querySelector('[data-adm-mc="' + lv + '"]').value),
+  }));
+  const renderPrev = () => {
+    const list = readRows();
+    const byLv = Object.fromEntries(list.map(x => [x.level, x]));
+    const raw = (byLv[4].mult || 0) + (byLv[3].mult || 0) + (byLv[2].mult || 0);
+    const over = (1 > (byLv[4].mentor_cap || 0)) ? (byLv[2].mentor_need || 0) : ((byLv[2].mentor_need || 0) * 0.5);
+    const eff = Math.max(0.05, raw - over);
+    const est = 6 / eff;
+    $('#adPlPrev').innerHTML = '<b>Live preview (example: 1&times;L4 + 1&times;L3 + 1&times;L2 at 100% on a 6 EM task):</b> ' +
+      'Raw speed <code>' + raw.toFixed(2) + ' EM/mo</code> &minus; mentor overhead <code>' + over.toFixed(2) + '</code> = net <b>' + eff.toFixed(2) + ' EM/mo</b> &rarr; estimated finish <b>' + est.toFixed(1) + ' months</b>.';
+  };
+  document.querySelectorAll('[data-adm-m],[data-adm-mn],[data-adm-mc]').forEach(el => { el.oninput = renderPrev; });
+  renderPrev();
+
+  $('#adPlReset').onclick = () => {
+    DEFS.forEach(m => {
+      document.querySelector('[data-adm-m="' + m.level + '"]').value = m.mult.toFixed(2);
+      document.querySelector('[data-adm-mn="' + m.level + '"]').value = m.mentor_need.toFixed(2);
+      document.querySelector('[data-adm-mc="' + m.level + '"]').value = String(m.mentor_cap);
+    });
+    renderPrev();
+    note('Loaded default values — click Save multipliers to apply.', true);
+  };
+  $('#adPlSave').onclick = async () => {
+    try {
+      await post('/api/planning/multipliers', { multipliers: readRows() });
+      note('Saved planning multipliers.', true);
+      await adPlanning();
+    } catch (e) { note(e.message, false); }
+  };
+}
+
 window.SDX = Object.assign(window.SDX || {}, { admin: pageAdmin, myteam: pageMyTeam, mytargets: () => pageMyTeam('targets') });
