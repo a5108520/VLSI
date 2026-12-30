@@ -82,9 +82,9 @@
     return '<span class="pl-risk ' + cls + '">' + esc(label || riskLabel(risk)) + '</span>';
   };
   const unappSegHtml = () =>
-    '<span class="pl-seg" title="Skill level data source: Approved only (default) or include non-approved Self/Reviewed ratings">' +
+    '<span class="pl-seg soft" title="Skill level data source: Approved only (default) or include non-approved Self/Reviewed ratings">' +
       '<button type="button" data-unapp="0" class="' + (!plState.includeUnapproved ? 'on' : '') + '">Approved</button>' +
-      '<button type="button" data-unapp="1" class="' + (plState.includeUnapproved ? 'on' : '') + '">+ Unapproved</button>' +
+      '<button type="button" data-unapp="1" class="' + (plState.includeUnapproved ? 'on warn' : '') + '">+ Unapproved</button>' +
     '</span>';
   const bindUnappSeg = reloadFn => {
     document.querySelectorAll('[data-unapp]').forEach(b => {
@@ -450,7 +450,7 @@
       const netVal = (plState.showFree ? freeNetEstEm : netEstEm) * uMult;
       const rdyVal = (plState.showFree ? freeReadyEstEm : readyEstEm) * uMult;
       const subFree = plState.showFree ? ('of ' + r1(totVal)) : (r1(freeVal) + ' free');
-      const freeCls = freeEstEm < estEm * 0.3 ? 'low' : '';
+      const freeCls = c.readiness === 'not_ready' ? 'mut' : (freeEstEm < estEm * 0.3 ? 'low' : '');
       const cls = c.busRisk === 'red' ? 'pl-cell-red' : c.busRisk === 'amber' ? 'pl-cell-amb' : '';
       const totR = Math.max(1, c.l45 + c.l3 + c.l12);
       const pL = Math.round(100 * c.l45 / totR), pR = Math.round(100 * c.l3 / totR), pJ = Math.max(0, 100 - pL - pR);
@@ -489,7 +489,7 @@
           (isTot ? '<b>' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><span class="secpill">' + esc(label) + '</span>') +
           '<span class="pl-bf ' + tsCls + '">' + tsTxt + '</span></div>' +
         '<div class="pl-scsub">' + count + ' HC &middot; <span class="pl-frtxt">' + r1(freeFte) + ' free (' + pct + '%)</span></div>' +
-        '<div class="pl-scem">~' + r1(freeEmScaled) + ' free ' + uQtr + ' &middot; ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' ready &middot; ' + (g.leads || 0) + 'L</div>' +
+        '<div class="pl-scem">~' + r1(freeEmScaled) + ' free ' + uQtr + ' &middot; ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' ready &middot; ' + (g.leads ? (g.leads + 'L') : '<span class="pl-warn-txt">0 leads</span>') + '</div>' +
         '<div class="pl-bar" style="height:5px;margin-top:4px;max-width:140px"><i class="' + bCls + '" style="width:' + Math.min(100, pct) + '%"></i></div></td>';
     };
 
@@ -585,7 +585,7 @@
             '<button type="button" data-cunit="HC" class="' + (capUnit === 'HC' ? 'on' : '') + '">Eff. HC</button>' +
           '</span>' +
           unappSegHtml() +
-          '<span class="pl-seg"><button type="button" data-pfree="0" class="' + (!plState.showFree ? 'on' : '') + '">Total + Free</button><button type="button" data-pfree="1" class="' + (plState.showFree ? 'on' : '') + '">Free only</button></span>' +
+          '<span class="pl-seg soft"><button type="button" data-pfree="0" class="' + (!plState.showFree ? 'on' : '') + '">Total + Free</button><button type="button" data-pfree="1" class="' + (plState.showFree ? 'on' : '') + '">Free only</button></span>' +
           '<button class="btn" id="plCapXlsx">Excel</button>' +
           (d.canEditMult ? '<a class="btn" href="#admin/planning" title="Configure L1-L5 multipliers in Admin console">Multipliers (Admin)</a>' : '') +
         '</div>' +
@@ -593,7 +593,7 @@
       provisionalBannerHtml(d) +
       '<div class="kpis pl-kpis">' +
         '<div class="kpi" data-tip="Total active engineers in the selected scope."><div><span>Engineers</span><b>' + sum.engineers + '</b><small>active in scope</small></div><div class="kic">&#128101;</div></div>' +
-        '<div class="kpi ok" data-tip="' + esc(freeKpiTip) + '"><div><span>Free resource</span><b>' + r1(sum.freeFte) + ' <small style="font-size:.95rem;color:#64748b">/ ' + sum.engineers + '</small></b><small>' + sum.freePctAvg + '% free &middot; <b>~' + r1(freeEmTot) + ' est. ' + uQtr + '</b></small><div class="pl-kbar"><i style="width:' + freeBarPct + '%"></i></div></div><div class="kic">&#9989;</div></div>' +
+        '<div class="kpi ok" data-tip="' + esc(freeKpiTip) + '"><div><span>Free resource</span><b class="pl-knum">' + r1(sum.freeFte) + '<span class="pl-kden"> / ' + sum.engineers + '</span></b><small>' + sum.freePctAvg + '% free &middot; <span class="pl-ksub">~' + r1(freeEmTot) + ' ' + uQtr + '</span></small><div class="pl-kbar"><i style="width:' + freeBarPct + '%"></i></div></div><div class="kic">&#9989;</div></div>' +
         '<div class="kpi" data-tip="Average productivity multiplier across all rated engineer-skill cells.|' + esc(multTxt) + '"><div><span>Avg multiplier</span><b>' + (sum.avgMultiplier != null ? sum.avgMultiplier.toFixed(2) + 'x' : '-') + '</b><small>L3 = 1.00x baseline</small></div><div class="kic">&#9889;</div></div>' +
         '<div class="kpi ' + (sum.criticalSkills ? 'bad' : 'ok') + '" data-tip="Skills with 0 engineers rated L3 or higher.|Watch = skills with only 1 engineer at L3+."><div><span>Critical skills</span><b>' + sum.criticalSkills + '</b><small>0 engineers L3+ (' + sum.warnSkills + ' watch)</small></div><div class="kic">&#9888;</div></div>' +
         '<div class="kpi ok" data-tip="Count of engineers who hold L4 or L5 in at least one skill."><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
