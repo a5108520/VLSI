@@ -76,7 +76,7 @@
 
   function plTabs(cur) {
     const tabs = canSeeCap()
-      ? [['capacity', 'Capacity & Risk'], ['estimator', 'Project Estimator'], ['roadmap', 'Roadmap'], ['allocations', 'Allocations']]
+      ? [['capacity', 'Capacity & Risk'], ['estimator', 'Project Estimator'], ['allocations', 'Allocations']]
       : [['allocations', 'My Allocation']];
     return '<div class="tabs">' + tabs.map(t =>
       '<a class="tab' + (t[0] === cur ? ' on' : '') + '" href="#planning/' + t[0] + '">' + esc(t[1]) + '</a>'
@@ -930,7 +930,6 @@
           '<button type="button" data-sview="table" class="' + (savedView === 'table' ? 'on' : '') + '">Table</button>' +
           '<button type="button" data-sview="roadmap" class="' + (savedView === 'roadmap' ? 'on' : '') + '">Roadmap</button>' +
         '</span>' +
-        '<a class="pl-rmlink" href="#planning/roadmap" title="Open full Roadmap & Resource Load view">Full Roadmap &#8599;</a>' +
       '</span>';
 
       let savedBodyHtml = '';
@@ -939,19 +938,63 @@
         savedBodyHtml = '<p class="lead" style="margin:8px 0 0">No saved plans yet. Fill in your project below and click <b>Save plan</b> to store it and compare scenarios side by side.</p>';
       } else if (savedView === 'roadmap') {
         const liveList = d.projects.map(p => p.id === dr.id
-          ? { ...p, ...dr, id: p.id, name: dr.name || p.name, scenario: dr.scenario || p.scenario, eval: ev, generalLead: curGl || null }
+          ? { ...p, ...dr, id: p.id, name: dr.name || p.name, subproject: dr.subproject != null ? dr.subproject : (p.subproject || ''), scenario: dr.scenario || p.scenario, eval: ev, generalLead: curGl || null }
           : p);
-        if (hasDraftRow) liveList.unshift({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', scenario: dr.scenario || 'Baseline', status: 'Draft', eval: ev, generalLead: curGl || null, isDraft: true });
-        const startP = plState.rmStart || liveList.map(p => p.period).filter(Boolean).sort()[0] || d.period;
-        estRm = computeRoadmapData(liveList, d.engineers, startP, plState.rmQuarters || 6);
+        if (hasDraftRow) liveList.unshift({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', subproject: dr.subproject || '', scenario: dr.scenario || 'Baseline', status: 'Draft', eval: ev, generalLead: curGl || null, isDraft: true });
+        const rmList = liveList.filter(p => {
+          if (p.isDraft || p.id === dr.id) return true;
+          if (plState.rmStatus === 'active' && p.status !== 'Active') return false;
+          if (plState.rmStatus === 'active_draft' && p.status === 'Archived') return false;
+          return true;
+        });
+        const startP = plState.rmStart || rmList.map(p => p.period).filter(Boolean).sort()[0] || d.period;
+        estRm = computeRoadmapData(rmList, d.engineers, startP, plState.rmQuarters || 6);
+        const rmConf = estRm.summary.conflictEngQtrs;
+        const engLoadTableHtml = estRm.engRows.length
+          ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px;margin-top:8px"><table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Engineer</th>' +
+              estRm.quarters.map(q => '<th class="pl-rmqth">' + esc(q) + '</th>').join('') +
+            '</tr></thead><tbody>' +
+            estRm.engRows.map(er => {
+              const e = er.employee;
+              return '<tr><td class="l pl-rmproj"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ' &middot; ' + esc(e.section) + ')</small>' +
+                (er.isConflict ? ' <span class="pl-bf red">Overbooked</span>' : '') +
+                '<div class="pl-rmpsub"><small class="nv">Peak load: ' + er.peakPct + '%</small></div></td>' +
+                er.cells.map(c => {
+                  if (!c.totalPct) return '<td class="pl-rmcell nv">-</td>';
+                  const pCls = c.totalPct > 100 ? 'r-red' : c.totalPct >= 80 ? 'r-amb' : 'r-ok';
+                  const chips = c.items.map(it => '<div class="pl-rmpchip" title="' + esc(it.name + ' (' + it.scenario + '): ' + it.pct + '%') + '"><span>' + esc(it.name) + '</span><b>' + it.pct + '%</b></div>').join('');
+                  return '<td class="pl-rmcell' + (c.totalPct > 100 ? ' over' : '') + '"><span class="pl-risk ' + pCls + '">' + c.totalPct + '%</span>' + chips + '</td>';
+                }).join('') + '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<p class="nv" style="margin:6px 0 0">No engineers assigned to projects in this filter yet.</p>';
         savedBodyHtml = '<div style="margin-top:10px">' +
           '<div class="pl-rmmini">' +
-            '<span class="pl-qctl">' +
-              '<button type="button" class="btn pl-qbtn" data-rmpan="-1" title="Shift timeline earlier">&#9664;</button>' +
-              '<span class="pl-rmwin">' + esc(estRm.quarters[0]) + ' &ndash; ' + esc(estRm.quarters[estRm.quarters.length - 1]) + '</span>' +
-              '<button type="button" class="btn pl-qbtn" data-rmpan="1" title="Shift timeline later">&#9654;</button>' +
-            '</span>' +
-            '<span class="nv">Click any project row to expand its consolidated team.</span>' +
+            '<div class="pl-bgrp">' +
+              '<span class="pl-qctl">' +
+                '<button type="button" class="btn pl-qbtn" data-rmpan="-1" title="Shift timeline earlier">&#9664;</button>' +
+                '<span class="pl-rmwin">' + esc(estRm.quarters[0]) + ' &ndash; ' + esc(estRm.quarters[estRm.quarters.length - 1]) + '</span>' +
+                '<button type="button" class="btn pl-qbtn" data-rmpan="1" title="Shift timeline later">&#9654;</button>' +
+                '<button type="button" class="btn pl-qbtn" id="rmFit" title="Jump to earliest project">Fit</button>' +
+              '</span>' +
+              '<span class="pl-seg soft">' +
+                [4, 6, 8].map(n => '<button type="button" data-rmspan="' + n + '" class="' + (estRm.quarters.length === n ? 'on' : '') + '">' + n + 'Q</button>').join('') +
+              '</span>' +
+              '<select id="rmSt" class="pl-rmst">' +
+                '<option value="active_draft"' + (plState.rmStatus === 'active_draft' ? ' selected' : '') + '>Active + Draft</option>' +
+                '<option value="active"' + (plState.rmStatus === 'active' ? ' selected' : '') + '>Active only</option>' +
+                '<option value="all"' + (plState.rmStatus === 'all' ? ' selected' : '') + '>All (incl. Archived)</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="pl-bgrp">' +
+              '<span class="pl-rmstat">' + estRm.summary.count + ' plan' + (estRm.summary.count === 1 ? '' : 's') + '</span>' +
+              '<span class="pl-rmstat">Peak <b>' + estRm.summary.peakFte.toFixed(1) + '</b> / ' + d.engineers.length + ' FTE</span>' +
+              (rmConf > 0
+                ? '<span class="pl-risk r-red">' + rmConf + ' conflict' + (rmConf === 1 ? '' : 's') + ' (&gt;100%)</span>'
+                : '<span class="pl-risk r-ok">0 conflicts</span>') +
+              '<button type="button" class="btn pl-qbtn" id="rmXlsx">Roadmap Excel</button>' +
+              '<button type="button" class="btn pl-qbtn" id="rmPrint">Roadmap PDF</button>' +
+            '</div>' +
           '</div>' +
           renderRoadmapGantt(estRm, d.engineers, {
             expSet: plState.expPlans,
@@ -960,8 +1003,15 @@
             unitFactor: uFactor,
             unitLabel: uLabel,
             totalHc: d.engineers.length,
+            canAddSub: d.canManage,
           }) +
           roadmapLegendHtml() +
+          '<details class="pl-resload"' + (rmConf > 0 ? ' open' : '') + '>' +
+            '<summary><span>Resource Load by Engineer <small class="nv">(' + estRm.engRows.length + ' assigned &middot; summed across overlapping plans)</small></span>' +
+              (rmConf > 0 ? '<span class="pl-risk r-red">' + estRm.summary.conflictEngCount + ' overbooked</span>' : '<span class="pl-risk r-ok">No overbooking</span>') +
+            '</summary>' +
+            engLoadTableHtml +
+          '</details>' +
         '</div>';
       } else {
         const allForHier = [];
@@ -1386,7 +1436,6 @@
           draw();
         };
       });
-      document.querySelectorAll('.pl-rmlink').forEach(a => { a.onclick = ev2 => ev2.stopPropagation(); });
       document.querySelectorAll('[data-rmpan]').forEach(b => {
         b.onclick = () => {
           const base = estRm ? estRm.quarters[0] : (plState.rmStart || d.period);
@@ -1394,6 +1443,13 @@
           draw();
         };
       });
+      if ($('#rmFit')) $('#rmFit').onclick = () => { plState.rmStart = ''; draw(); };
+      document.querySelectorAll('[data-rmspan]').forEach(b => {
+        b.onclick = () => { plState.rmQuarters = Number(b.dataset.rmspan); draw(); };
+      });
+      if ($('#rmSt')) $('#rmSt').onchange = e => { plState.rmStatus = e.target.value; draw(); };
+      if ($('#rmXlsx') && estRm) $('#rmXlsx').onclick = () => exportRoadmapXlsx(estRm, d);
+      if ($('#rmPrint') && estRm) $('#rmPrint').onclick = () => printRoadmapBrief(estRm, d);
       document.querySelectorAll('[data-rm-row]').forEach(tr => {
         tr.onclick = ev2 => {
           if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
@@ -1784,171 +1840,6 @@
     window.print();
   }
 
-  async function pageRoadmap() {
-    const qs = new URLSearchParams();
-    if (plState.period) qs.set('period', plState.period);
-    if (plState.includeUnapproved) qs.set('unapproved', '1');
-    const d = await api('/api/planning/projects' + (qs.toString() ? '?' + qs.toString() : ''));
-    plState.period = d.period;
-    const departments = [...new Set(d.projects.map(p => p.department).filter(Boolean).concat(d.departments || []))].sort();
-    const sections = [...new Set(d.engineers.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
-
-    const filtered = d.projects.filter(p => {
-      if (plState.rmStatus === 'active' && p.status !== 'Active') return false;
-      if (plState.rmStatus === 'active_draft' && p.status === 'Archived') return false;
-      if (plState.dept !== 'All' && p.department !== 'All' && p.department !== plState.dept) return false;
-      if (plState.section !== 'All' && p.section !== 'All') {
-        const ps = p.department === 'Default' ? p.section : p.department + '/' + p.section;
-        if (ps !== plState.section && p.section !== plState.section) return false;
-      }
-      return true;
-    });
-
-    if (!plState.rmStart) {
-      plState.rmStart = filtered.map(p => p.period).filter(Boolean).sort()[0] || d.period;
-    }
-    const rm = computeRoadmapData(filtered, d.engineers, plState.rmStart, plState.rmQuarters || 6);
-    const totalHc = d.engineers.filter(e => {
-      if (plState.dept !== 'All' && e.department !== plState.dept) return false;
-      const es = e.department === 'Default' ? e.section : e.department + '/' + e.section;
-      if (plState.section !== 'All' && es !== plState.section && e.section !== plState.section) return false;
-      return true;
-    }).length || d.engineers.length;
-
-    const engLoadHtml = rm.engRows.length
-      ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px"><table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Engineer</th>' +
-          rm.quarters.map(q => '<th class="pl-rmqth">' + esc(q) + '</th>').join('') +
-        '</tr></thead><tbody>' +
-        rm.engRows.map(er => {
-          const e = er.employee;
-          return '<tr><td class="l pl-rmproj"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ' &middot; ' + esc(e.section) + ')</small>' +
-            (er.isConflict ? ' <span class="pl-bf red">Overbooked</span>' : '') +
-            '<div class="pl-rmpsub"><small class="nv">Peak load: ' + er.peakPct + '%</small></div></td>' +
-            er.cells.map(c => {
-              if (!c.totalPct) return '<td class="pl-rmcell nv">-</td>';
-              const pCls = c.totalPct > 100 ? 'r-red' : c.totalPct >= 80 ? 'r-amb' : 'r-ok';
-              const chips = c.items.map(it => '<div class="pl-rmpchip" title="' + esc(it.name + ' (' + it.scenario + '): ' + it.pct + '%') + '"><span>' + esc(it.name) + '</span><b>' + it.pct + '%</b></div>').join('');
-              return '<td class="pl-rmcell' + (c.totalPct > 100 ? ' over' : '') + '"><span class="pl-risk ' + pCls + '">' + c.totalPct + '%</span>' + chips + '</td>';
-            }).join('') + '</tr>';
-        }).join('') +
-        '</tbody></table></div>'
-      : '<p class="lead" style="margin:6px 0 0">No engineers assigned to projects in this filter yet.</p>';
-
-    $('#view').innerHTML =
-      '<h2 class="pg">Resource planning &mdash; Project Roadmap</h2>' +
-      '<p class="lead">Visualize saved project timelines, estimated schedule slips, quarterly FTE load, and engineer overbooking across concurrent plans.</p>' +
-      plTabs('roadmap') +
-      '<div class="pl-barcard">' +
-        '<div class="pl-bgrp">' +
-          '<span class="pl-qctl">' +
-            '<button type="button" class="btn pl-qbtn" data-rmpan="-1" title="Previous quarter">&#9664;</button>' +
-            '<span class="pl-rmwin">' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + '</span>' +
-            '<button type="button" class="btn pl-qbtn" data-rmpan="1" title="Next quarter">&#9654;</button>' +
-            '<button type="button" class="btn pl-qbtn" id="rmFit" title="Jump to earliest project">Fit</button>' +
-          '</span>' +
-          '<span class="pl-seg">' +
-            [4, 6, 8].map(n => '<button type="button" data-rmspan="' + n + '" class="' + (rm.quarters.length === n ? 'on' : '') + '">' + n + 'Q</button>').join('') +
-          '</span>' +
-          '<label>Status <select id="rmSt">' +
-            '<option value="active_draft"' + (plState.rmStatus === 'active_draft' ? ' selected' : '') + '>Active + Draft</option>' +
-            '<option value="active"' + (plState.rmStatus === 'active' ? ' selected' : '') + '>Active only</option>' +
-            '<option value="all"' + (plState.rmStatus === 'all' ? ' selected' : '') + '>All (incl. Archived)</option>' +
-          '</select></label>' +
-          (departments.length > 1 ? '<label>Dept <select id="rmDep"><option>All</option>' + departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
-          '<label>Section <select id="rmSec"><option>All</option>' + sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
-        '</div>' +
-        '<div class="pl-bgrp">' +
-          unappSegHtml() +
-          '<button type="button" class="btn" id="rmXlsx">Excel</button>' +
-          '<button type="button" class="btn" id="rmPrint">PDF / Print</button>' +
-        '</div>' +
-      '</div>' +
-      provisionalBannerHtml(d) +
-      '<div class="kpis pl-kpis rm4">' +
-        '<div class="kpi"><div><span>Projects on timeline</span><b>' + rm.summary.count + '</b><small>' + rm.summary.activeCount + ' active &middot; ' + rm.summary.draftCount + ' draft</small></div><div class="kic">&#128197;</div></div>' +
-        '<div class="kpi"><div><span>Total effort</span><b>' + rm.summary.totalEm + '</b><small>EM across shown plans</small></div><div class="kic">&#9889;</div></div>' +
-        '<div class="kpi"><div><span>Peak quarterly load</span><b class="pl-knum">' + rm.summary.peakFte.toFixed(1) + '<span class="pl-kden"> / ' + totalHc + '</span></b><small>FTE in busiest quarter</small></div><div class="kic">&#128101;</div></div>' +
-        '<div class="kpi ' + (rm.summary.conflictEngQtrs ? 'bad' : 'ok') + '"><div><span>Resource conflicts</span><b>' + rm.summary.conflictEngQtrs + '</b><small>' + (rm.summary.conflictEngCount ? (rm.summary.conflictEngCount + ' engineer(s) &gt;100%') : 'no overbooking') + '</small></div><div class="kic">' + (rm.summary.conflictEngQtrs ? '&#9888;' : '&#9989;') + '</div></div>' +
-      '</div>' +
-      '<div class="card pl-mcard">' +
-        '<div class="pl-mhead"><h3>Project Timeline &mdash; ' + esc(rm.quarters[0]) + ' to ' + esc(rm.quarters[rm.quarters.length - 1]) + ' <span>Click any project row to expand its Consolidated Assigned Team</span></h3>' +
-        roadmapLegendHtml() + '</div>' +
-        renderRoadmapGantt(rm, d.engineers, { expSet: plState.rmExp, totalHc, unitFactor: 1, unitLabel: 'EM', canAddSub: d.canManage }) +
-      '</div>' +
-      '<div class="card pl-mcard">' +
-        '<div class="pl-mhead"><h3>Resource Load by Engineer <span>(' + rm.engRows.length + ' assigned engineer' + (rm.engRows.length === 1 ? '' : 's') + ' &middot; summed across overlapping plans)</span></h3></div>' +
-        engLoadHtml +
-      '</div>';
-
-    bindUnappSeg(() => pageRoadmap());
-    document.querySelectorAll('[data-rmpan]').forEach(b => {
-      b.onclick = () => { plState.rmStart = shiftQ(rm.quarters[0], Number(b.dataset.rmpan)); pageRoadmap(); };
-    });
-    if ($('#rmFit')) $('#rmFit').onclick = () => { plState.rmStart = ''; pageRoadmap(); };
-    document.querySelectorAll('[data-rmspan]').forEach(b => {
-      b.onclick = () => { plState.rmQuarters = Number(b.dataset.rmspan); pageRoadmap(); };
-    });
-    if ($('#rmSt')) $('#rmSt').onchange = e => { plState.rmStatus = e.target.value; pageRoadmap(); };
-    if ($('#rmDep')) $('#rmDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageRoadmap(); };
-    if ($('#rmSec')) $('#rmSec').onchange = e => { plState.section = e.target.value; pageRoadmap(); };
-    document.querySelectorAll('[data-rm-row]').forEach(tr => {
-      tr.onclick = ev2 => {
-        if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
-        const id = Number(tr.dataset.rmRow);
-        if (plState.rmExp.has(id)) plState.rmExp.delete(id);
-        else plState.rmExp.add(id);
-        pageRoadmap();
-      };
-    });
-    document.querySelectorAll('[data-rm-jump]').forEach(b => {
-      b.onclick = ev2 => { ev2.stopPropagation(); plState.rmStart = b.dataset.rmJump; pageRoadmap(); };
-    });
-    document.querySelectorAll('[data-rm-open]').forEach(b => {
-      b.onclick = ev2 => {
-        ev2.stopPropagation();
-        const p = d.projects.find(x => x.id === Number(b.dataset.rmOpen));
-        if (p) {
-          plState.est = structuredClone(p);
-          plState.estId = p.id;
-          plState.expPlans.add(p.id);
-          location.hash = '#planning/estimator';
-        }
-      };
-    });
-    document.querySelectorAll('[data-rm-grp]').forEach(tr => {
-      tr.onclick = ev2 => {
-        if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
-        const k = tr.dataset.rmGrp;
-        if (plState.rmCollapsedGrp.has(k)) plState.rmCollapsedGrp.delete(k);
-        else plState.rmCollapsedGrp.add(k);
-        pageRoadmap();
-      };
-    });
-    document.querySelectorAll('[data-add-sub]').forEach(b => {
-      b.onclick = ev2 => {
-        ev2.stopPropagation();
-        plState.est = { ...blankDraft(d), name: b.dataset.addSub, subproject: '' };
-        plState.estId = null;
-        location.hash = '#planning/estimator';
-        setTimeout(() => { const subInp = $('#peSub'); if (subInp) subInp.focus(); }, 180);
-      };
-    });
-    document.querySelectorAll('[data-pload]').forEach(b => {
-      b.onclick = ev2 => {
-        ev2.stopPropagation();
-        const p = d.projects.find(x => x.id === Number(b.dataset.pload));
-        if (p) {
-          plState.est = structuredClone(p);
-          plState.estId = p.id;
-          plState.expPlans.add(p.id);
-          location.hash = '#planning/estimator';
-        }
-      };
-    });
-    if ($('#rmXlsx')) $('#rmXlsx').onclick = () => exportRoadmapXlsx(rm, d);
-    if ($('#rmPrint')) $('#rmPrint').onclick = () => printRoadmapBrief(rm, d);
-  }
-
   // ---------- TAB 3: ALLOCATIONS & SELF-UPDATE WORKFLOW ----------
   function editAllocModal(title, initialItems, opts) {
     let items = (initialItems && initialItems.length ? initialItems.map(x => ({ project: x.project, pct: x.pct })) : [{ project: '', pct: 50 }]);
@@ -2246,7 +2137,7 @@
   async function pagePlanning(tab) {
     const t = canSeeCap() ? (tab || 'capacity') : 'allocations';
     if (t === 'estimator') return pageEstimator();
-    if (t === 'roadmap') return pageRoadmap();
+    if (t === 'roadmap') { plState.savedView = 'roadmap'; return pageEstimator(); }
     if (t === 'allocations') return pageAllocations();
     return pageCapacity();
   }

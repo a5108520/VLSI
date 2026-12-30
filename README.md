@@ -234,7 +234,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
 | `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
-| `#planning/capacity` · `estimator` · `roadmap` · `allocations` | **Resource Planning & Estimation**: Capacity & Risk (quarterly Est. EM/EW, readiness, expandable per-engineer rows, Talent Finder), Project Estimator (EM/EW, General Lead, Saved plans `Table`/`Roadmap` toggle & inline Consolidated Team), Project Roadmap (multi-quarter Gantt timeline, slip overruns, concurrent engineer load & conflict flags), and quarterly Allocations + self-update approvals (see [Section 6](#6-resource-planning--estimation)). |
+| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: Capacity & Risk (quarterly Est. EM/EW, readiness, expandable per-engineer rows, Talent Finder), Project Estimator (EM/EW, General Lead, Saved plans `Table`/`Roadmap` timeline & parent rollups, inline Consolidated Team, concurrent engineer load & conflict flags), and quarterly Allocations + self-update approvals (see [Section 6](#6-resource-planning--estimation)). |
 | `#admin/...` | Admin console (see [Section 7](#7-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
@@ -307,24 +307,16 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
   - **General Lead:** Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free `%` (persisted on `plan_project.general_lead_id`).
   - **Growth picks:** L1–L2 engineers assigned to a skill where their Personal Goal is higher than their current level.
 - **Saved plans (`Table` | `Roadmap` toggle), Project → Sub-project mapping & inline Consolidated Assigned Team:**
-  - Each plan has a **Project** (`name`, e.g. `RCAR-X5H`) and an optional **Sub-project / task** (`subproject`, e.g. `SYNTHESIS`, `RTL`, `UPF`). Legacy names like `RCAR-X5H SYNTHESIS` get a 1-click **Split → Project + Sub-project** chip in the Estimator and auto-group cleanly under their parent project in both **Saved plans** and **Roadmap**.
-  - Always-visible **Saved plans** card above the 3-panel Estimator (`+ Sub`, `Open`, `Clone`, `Excel`, `Delete`) with a quick **`Table` | `Roadmap`** toggle and **`Full Roadmap ↗`** link.
-  - Clicking any saved plan row toggles an **inline expandable row** showing its **Consolidated Assigned Team** (`Plan FTE`, `Raw pace`, overbooking badge, unique member list, Skills & Alloc %, Existing / Free %, Projected bar, Pace Contrib, Roles).
+  - Each plan has a **Project** (`name`, e.g. `RCAR-X5H`) and an optional **Sub-project / task** (`subproject`, e.g. `SYNTHESIS`, `RTL`, `UPF`). Legacy names like `RCAR-X5H SYNTHESIS` get a 1-click **Split → Project + Sub-project** chip in the Estimator and auto-group cleanly under their parent project in both **Table** and **Roadmap** views.
+  - Always-visible **Saved plans** card above the 3-panel Estimator (`+ Sub`, `Open`, `Clone`, `Excel`, `Delete`) with a **`Table` | `Roadmap`** toggle (`#planning/roadmap` opens this view directly).
+  - **Roadmap view:** Multi-quarter Gantt timeline with pan (`◀` / `▶` / **`Fit`**), span (`4Q` / `6Q` / `8Q`), status filter (`Active + Draft`, `Active only`, `All`), collapsible indigo **parent project rollup bars** (total EM, unique HC, worst risk, `+ Sub`), risk-colored child bars with striped slip overrun segments (`+Xm` past target), dashed **`Today`** marker, footer **Quarterly Load** (`FTE / HC` + conflicts), collapsible **Resource Load by Engineer** matrix (auto-opened on `>100%` conflicts), and **Roadmap Excel / PDF** exports.
+  - Clicking any saved plan row (Table or Roadmap) toggles an **inline expandable row** showing its **Consolidated Assigned Team** (`Plan FTE`, `Raw pace`, overbooking badge, unique member list, Skills & Alloc %, Existing / Free %, Projected bar, Pace Contrib, Roles).
   - For the currently edited plan (or an **Unsaved** draft row at the top), the table and timeline update live with `Remove` buttons; for other saved plans, it shows a read-only preview with **`Edit in Estimator`**.
 - **Team picker:** Full uncapped candidate list with search (name/code/section), **`Assigned only`** toggle, **`+ Add person manually...`** bar (cross-section), **1-click checkboxes/rows** (adds at `50%`, or `25%` if only `25%` free; click again to remove), and **`Auto-suggest balanced team`**.
-- **Exports:** Styled multi-sheet **Excel** (`Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, and `All Scenarios` when > 1 plan exists) and standalone **PDF / Print Project Brief**.
-- **`Approved` / `+ Unapproved` toggle:** Available in **Capacity & Risk**, **Project Estimator**, **Roadmap**, and **Allocations** (updates **Supply vs. Demand**); defaults to **Approved only**.
+- **Exports:** Styled multi-sheet **Excel** (`Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, and `All Scenarios` when > 1 plan exists) and standalone **PDF / Print Project Brief**, plus **Roadmap Excel / PDF**.
+- **`Approved` / `+ Unapproved` toggle:** Available in **Capacity & Risk**, **Project Estimator** (incl. Roadmap), and **Allocations** (updates **Supply vs. Demand**); defaults to **Approved only**.
 
-### 6.4 Project Roadmap (`#planning/roadmap`)
-
-Multi-quarter timeline across all saved plans showing schedules, estimated slip overruns, concurrent FTE load, and engineer overbooking conflicts.
-
-- **Controls:** Quarter pan (`◀` / `▶` / **`Fit`**), window span (`4Q` / `6Q` / `8Q`), status filter (`Active + Draft`, `Active only`, `All`), Department/Section filters, **`Approved` / `+ Unapproved`** toggle, **Excel**, and **PDF / Print**.
-- **Timeline bars & parent rollups:** Related sub-projects group beneath a collapsible indigo **parent project rollup bar** (total effort EM, unique HC, overall span & worst risk, **`+ Sub`** button). Child bars are risk-colored (`Healthy` / `Watch` / `Critical`, dashed border for `Draft`) with striped slip overrun segments (`+Xm` past target), dashed **`Today`** marker, clickable off-window jump pills, inline expandable **Consolidated Assigned Team** rows, and **`Open`** button to edit in Project Estimator.
-- **Resource load & conflict detection:** Footer **Quarterly Load** row sums concurrent `FTE` across overlapping plans; the **Resource Load by Engineer** table below lists each engineer's combined `%` per quarter and flags **`>100%` overbooking conflicts** in red.
-- **Exports:** 2-sheet styled **Excel** (`Project Roadmap` + `Resource Load`) and standalone **PDF / Print** roadmap brief.
-
-### 6.5 Allocations & Self-Update Workflow (`#planning/allocations`)
+### 6.4 Allocations & Self-Update Workflow (`#planning/allocations`)
 
 Lightweight quarterly `%` tracking (no timesheets). Unallocated engineers default to `100%` free across Resource Planning.
 

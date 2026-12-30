@@ -746,12 +746,13 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-tbl.compact .pl-mix { height:4px; margin:5px 0 0; }
 .pl-tbl.compact .pl-scsub, .pl-tbl.compact .pl-bar { display:none; }
 /* ---- roadmap & timeline ---- */
-.pl-kpis.rm4 { grid-template-columns:repeat(4, minmax(0, 1fr)); }
-@media (max-width:1020px) { .pl-kpis.rm4 { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
 .pl-shead-r { display:inline-flex; align-items:center; gap:10px; }
-.pl-rmlink { font-size:.76rem; font-weight:700; color:#1d4ed8; text-decoration:none; white-space:nowrap; }
-.pl-rmlink:hover { text-decoration:underline; }
 .pl-rmmini { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; font-size:.76rem; }
+.pl-rmst { padding:4px 9px; border:1px solid #cbd5e1; border-radius:999px; background:#fff; font:inherit; font-size:.75rem; font-weight:600; color:#1e293b; }
+.pl-rmstat { font-size:.74rem; color:#475569; font-weight:600; white-space:nowrap; }
+.pl-resload { margin-top:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px; }
+.pl-resload > summary { cursor:pointer; font-weight:700; font-size:.82rem; color:#0f172a; list-style:none; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.pl-resload > summary::-webkit-details-marker { display:none; }
 .pl-rmwin { font-size:.78rem; font-weight:800; color:#0f172a; padding:0 8px; white-space:nowrap; }
 .pl-rmleg { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:.72rem; font-weight:600; color:#475569; margin-top:8px; }
 .pl-mhead .pl-rmleg { margin-top:0; }
