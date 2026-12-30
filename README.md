@@ -54,7 +54,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `SKILL_TEAMS_DIGEST_AT` | `08:30` | Local time for the daily Teams digest when enabled. |
 | `SKILL_TEAMS_SCAN_EVERY` | `50` | Seconds between server scans for new Teams cards while the agent polls. |
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
-| `GIT_BACKUP` *(csh)* | `1` | `1` auto-starts `tools/git_backup_agent.csh` (auto-disabled when `TEST_MODE = 1`) to push **sanitized `skill.db` + `snapshot/` CSVs** to sibling branch `Skill_Dashboard_Data` (worktree & logs stay inside `$DATA_DIR`, never `$HOME`). |
+| `GIT_BACKUP` *(csh)* | `1` | `1` auto-starts `tools/git_backup_agent.csh` (auto-disabled when `TEST_MODE = 1`) to push **sanitized `skill.db` + `snapshot/` CSVs** to sibling branch `Skill_Dashboard_Data` (worktree & logs stay inside `$DATA_DIR`, never `$HOME`). See Section 9.3 for one-time GitHub credential setup. |
 | `GIT_BACKUP_BRANCH` (`SKILL_GIT_BACKUP_BRANCH`) | `Skill_Dashboard_Data` | Target branch for automated Git data backups. |
 | `GIT_BACKUP_HOURS` (`SKILL_GIT_BACKUP_HOURS`) | `24` | Backup interval in hours (`24` = daily, `168` = weekly). Skips committing when data has not changed. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
@@ -419,6 +419,16 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 
 - **Change `DATA_DIR`:** Stop the server, copy `skill.db`, update `DATA_DIR` (or `SKILL_DATA_DIR`), restart.
 - **Automated Git data backup (`GIT_BACKUP = 1`):** `tools/git_backup_agent.csh` runs `tools/git_backup.js --once` every `GIT_BACKUP_HOURS` (default `24`h = daily; `168` = weekly) and pushes a **sanitized `skill.db`** (`teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state`, `user_session`, `user_auth` deleted + `VACUUM`ed) plus complete `snapshot/` CSVs to sibling branch **`Skill_Dashboard_Data`** (using `<DATA_DIR>/.git_backup_wt` and `<DATA_DIR>/logs/git_backup.log` — zero `$HOME` disk usage). Auto-disabled in `TEST_MODE = 1`; skips committing when no data changed. **Restore:** stop the server, copy `skill.db` from any commit on `Skill_Dashboard_Data` to `<DATA_DIR>/skill.db`, restart, re-paste personal Teams webhook URLs in **Admin > Teams**, and have users re-set their password on next sign-in.
+- **GitHub authentication for unattended backups (one-time Linux setup):** The background backup runs non-interactively (`GIT_TERMINAL_PROMPT=0`, `< /dev/null`) and logs auth errors to `<DATA_DIR>/logs/git_backup.log` instead of prompting on the server terminal. Configure credentials once on the Linux host (or set `set GIT_BACKUP = 0` in `run_skill_dashboard.csh` to disable automated backups):
+  - **Option A — HTTPS + Fine-grained PAT (recommended behind corporate firewalls):** GitHub requires a **Personal Access Token (PAT)** instead of your account password over HTTPS (`GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens` → select this repo → **Contents: Read and write**). Store it once (`~/.git-credentials` is only ~100 bytes):
+    ```csh
+    git config --global credential.helper store
+    cd <path-to-Skill_Dashboard>
+    git fetch origin          # Username: your GitHub username; Password: PAT (input does not echo)
+    chmod 600 ~/.git-credentials
+    ```
+    Verify with `csh tools/git_backup_agent.csh -once` (or `-dry` to check without committing/pushing).
+  - **Option B — SSH key (no token expiry, if SSH port 22 is open):** Run `ssh-keygen -t ed25519`, add `~/.ssh/id_ed25519.pub` under `GitHub → Settings → SSH and GPG keys`, then run `git remote set-url origin git@github.com:<owner>/<repo>.git`.
 - **Anti-wipe guard:** Both `node src/seed.js` and `node src/seed.js --empty` refuse to overwrite a database that already holds data unless `--force` is passed (and write a `.bak-<timestamp>` copy first).
 - **Backup / restore (manual):** Copy `skill.db` when no `skill.db-journal` is present (`cp skill.db skill_backup_<date>.db`). Restore with the server stopped.
 - **Quick inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
