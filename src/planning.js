@@ -70,6 +70,13 @@ function create(db, { HttpError, audit, nowD }) {
     return s ? n + ' / ' + s : n;
   };
   const normKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  function spannedPeriods(startPeriod, durationMonths) {
+    if (!isPeriod(startPeriod)) return [];
+    const qCnt = Math.max(1, Math.min(20, Math.ceil(Math.max(1, Number(durationMonths) || 3) / 3)));
+    const out = [];
+    for (let i = 0; i < qCnt; i++) out.push(shiftPeriod(startPeriod, i));
+    return out;
+  }
 
   // Compute each engineer's % committed in OTHER overlapping saved plans (deduping sibling scenarios & synced Allocations).
   function computeOtherPlanLoads(opts) {
@@ -585,7 +592,7 @@ function create(db, { HttpError, audit, nowD }) {
         const st = teamStatsOf(g.list, bySkill);
         return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, freeFte: freeFteOf(g.list), ...st, skills: bySkill };
       });
-    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status<>'Archived'", period).filter(sc.canViewProj);
+    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status IN ('Draft','Active')", period).filter(sc.canViewProj);
     const demandBySkill = {};
     let plannedDemandEm = 0;
     for (const pr of projRows) {
@@ -779,7 +786,7 @@ function create(db, { HttpError, audit, nowD }) {
     const dur = Number(body.durationMonths);
     if (!Number.isFinite(dur) || dur < 0.25 || dur > 60) throw err(400, 'duration must be 0.25 to 60 months');
     const unit = body.unit === 'EW' ? 'EW' : 'EM';
-    const status = ['Draft', 'Active', 'Archived'].includes(body.status) ? body.status : 'Draft';
+    const status = ['Draft', 'Active', 'Closed', 'Archived'].includes(body.status) ? body.status : 'Draft';
     const notes = String(body.notes || '').trim().slice(0, 1000);
     let department = String(body.department || '').trim() || (sc.dept || 'All');
     let section = String(body.section || '').trim() || (sc.section || 'All');
@@ -1031,6 +1038,76 @@ function create(db, { HttpError, audit, nowD }) {
     return { ok: true, period, projectName: projName, updated, overbooked, skipped };
   }
 
+  function projectsSetStatus(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const status = String(body.status || '').trim();
+    if (!['Draft', 'Active', 'Closed', 'Archived'].includes(status)) throw err(400, 'status must be Draft, Active, Closed, or Archived');
+    const isSingle = !Array.isArray(body.ids);
+    const rawIds = isSingle ? [Number(body.id)] : body.ids.map(Number);
+    const ids = [...new Set(rawIds.filter(n => Number.isInteger(n) && n > 0))];
+    if (!ids.length) throw err(400, 'project id(s) required');
+    if (ids.length > 50) throw err(400, 'too many projects (max 50)');
+    const flushAllocations = !!body.flushAllocations && (status === 'Closed' || status === 'Archived');
+
+    const targets = [], skipped = [];
+    for (const id of ids) {
+      const ex = one('SELECT * FROM plan_project WHERE id=?', id);
+      if (!ex) {
+        if (isSingle) throw err(404, 'project not found');
+        skipped.push({ id, reason: 'not found' });
+        continue;
+      }
+      if (!sc.canEditProj(ex)) {
+        if (isSingle) throw err(403, 'you cannot update this project');
+        skipped.push({ id, name: projFullLabel(ex.name, ex.subproject), reason: 'out of your scope' });
+        continue;
+      }
+      targets.push(ex);
+    }
+
+    let updated = 0, flushedRows = 0;
+    const flushedEmpIds = new Set();
+    const ts = stamp();
+    tx(() => {
+      for (const ex of targets) {
+        run('UPDATE plan_project SET status=?, updated_at=? WHERE id=?', status, ts, ex.id);
+        updated++;
+        let flushedForProj = 0;
+        if (flushAllocations) {
+          const projName = projFullLabel(ex.name, ex.subproject).slice(0, 60);
+          const targetKey = normKey(projName);
+          const rawNameKey = !String(ex.subproject || '').trim() ? normKey(ex.name) : null;
+          const periods = spannedPeriods(ex.period, ex.duration_months);
+          if (periods.length) {
+            const marks = periods.map(() => '?').join(',');
+            const rows = all(`SELECT a.employee_id, a.period, a.project_name, e.department, e.section
+              FROM plan_allocation a JOIN employee e ON e.id=a.employee_id
+              WHERE a.period IN (${marks}) AND e.active=1`, ...periods);
+            for (const r of rows) {
+              if (!sc.canManageEmp(r)) continue;
+              const rk = normKey(r.project_name);
+              if (rk === targetKey || (rawNameKey && rk === rawNameKey)) {
+                run('DELETE FROM plan_allocation WHERE employee_id=? AND period=? AND project_name=?', r.employee_id, r.period, r.project_name);
+                flushedForProj++;
+                flushedRows++;
+                flushedEmpIds.add(Number(r.employee_id));
+              }
+            }
+          }
+        }
+        audit(
+          me.email,
+          status === 'Closed' ? 'Closed project plan' : 'Updated project status',
+          projFullLabel(ex.name, ex.subproject) + ' (' + ex.scenario + ')',
+          ex.status,
+          status + (flushedForProj ? ' (flushed ' + flushedForProj + ' allocation row(s))' : '')
+        );
+      }
+    });
+    return { ok: true, status, updated, flushedRows, flushedEngineers: flushedEmpIds.size, skipped };
+  }
+
   // ---------- allocations & self-update approval flow ----------
   function cleanAllocItems(items) {
     if (!Array.isArray(items)) throw err(400, 'items list required');
@@ -1129,7 +1206,7 @@ function create(db, { HttpError, audit, nowD }) {
     // Supply vs. Demand for the selected period (in standard EM capacity per quarter = 3 months)
     const multMap = multMapOf(getMultipliers());
     const skills = activeSkills(year);
-    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status<>'Archived'", period).filter(sc.canViewProj);
+    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status IN ('Draft','Active')", period).filter(sc.canViewProj);
     const demandBySkill = {};
     for (const pr of projRows) {
       for (const d of all('SELECT skill_code, effort_em FROM plan_demand WHERE project_id=?', pr.id)) {
@@ -1353,6 +1430,7 @@ function create(db, { HttpError, audit, nowD }) {
       case 'POST /api/planning/projects/delete': return projectsDelete(me, body);
       case 'POST /api/planning/projects/suggest': return projectsSuggest(me, body, year);
       case 'POST /api/planning/projects/apply-allocations': return projectsApplyAllocations(me, body);
+      case 'POST /api/planning/projects/status': return projectsSetStatus(me, body);
       case 'GET /api/planning/allocations': return allocationsGet(me, q, year);
       case 'POST /api/planning/allocations/save': return allocationsSave(me, body);
       case 'POST /api/planning/allocations/copy-prev': return allocationsCopyPrev(me, body);

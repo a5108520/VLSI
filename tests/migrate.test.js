@@ -43,6 +43,14 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('migration 18: plan_project has general_lead_id and schema >= 18', !!parse(r) && parse(r).c === true && parse(r).v >= 18, r);
   r = js(a, OPEN + "process.stdout.write(JSON.stringify({c:d.prepare('PRAGMA table_info(plan_project)').all().some(c=>c.name==='subproject'),v:m.SCHEMA_VERSION}))");
   check('migration 19: plan_project has subproject and schema >= 19', !!parse(r) && parse(r).c === true && parse(r).v >= 19, r);
+  {
+    const v19 = path.join(tmp, 'v19.db');
+    const setupV19 = `const {DatabaseSync}=require('node:sqlite');const m=require('./src/db.js');const d=m.open();d.exec("PRAGMA foreign_keys=OFF; DROP TABLE plan_project; CREATE TABLE plan_project(id INTEGER PRIMARY KEY,name TEXT NOT NULL,subproject TEXT NOT NULL DEFAULT '',scenario TEXT NOT NULL DEFAULT 'Baseline',department TEXT NOT NULL DEFAULT 'All',section TEXT NOT NULL DEFAULT 'All',period TEXT NOT NULL,duration_months REAL NOT NULL DEFAULT 6,unit TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),status TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Archived')),notes TEXT NOT NULL DEFAULT '',general_lead_id INTEGER REFERENCES employee(id),created_by TEXT NOT NULL,updated_at TEXT NOT NULL); INSERT INTO employee(code,name,email,section,role) VALUES ('E9','Test Eng','e9@x.com','A','Engineer'); INSERT INTO plan_project(id,name,subproject,period,status,created_by,updated_at) VALUES (1,'X5H','SYN','2026-Q4','Active','a@x.com','2026-01-01'); INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) VALUES (1,'RTL',4,3); INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) VALUES (1,1,'RTL',50); DELETE FROM schema_version WHERE version>=20; PRAGMA foreign_keys=ON;");`;
+    const r0 = js(v19, setupV19);
+    const r1 = js(v19, OPEN + "d.prepare(\"UPDATE plan_project SET status='Closed' WHERE id=1\").run();console.log(JSON.stringify({v:d.prepare('SELECT MAX(version) v FROM schema_version').get().v,st:d.prepare('SELECT status FROM plan_project WHERE id=1').get().status,dm:d.prepare('SELECT COUNT(*) c FROM plan_demand').get().c,rs:d.prepare('SELECT COUNT(*) c FROM plan_roster').get().c}))");
+    const j1 = parse(r1);
+    check('migration 20: upgrades v19 plan_project to allow Closed while preserving demand & roster', r0.s === 0 && !!j1 && j1.v >= 20 && j1.st === 'Closed' && j1.dm === 1 && j1.rs === 1, { r0, r1 });
+  }
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);

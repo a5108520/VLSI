@@ -887,6 +887,11 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .pl-tag.amb { background:#fef3c7; color:#92400e; }
 .pl-risk { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.68rem; font-weight:800; white-space:nowrap; }
 .pl-oplan { color:#b45309; font-weight:600; }
+.pl-stsel { padding:2px 6px; border-radius:999px; font-size:.69rem; font-weight:700; border:1px solid #cbd5e1; cursor:pointer; }
+.pl-stsel.st-active { background:#d1fae5; color:#065f46; border-color:#6ee7b7; }
+.pl-stsel.st-draft { background:#fef3c7; color:#92400e; border-color:#fcd34d; }
+.pl-stsel.st-closed { background:#dbeafe; color:#1e40af; border-color:#93c5fd; }
+.pl-stsel.st-archived { background:#f1f5f9; color:#475569; border-color:#cbd5e1; }
 .pl-risk.r-ok { background:#d1fae5; color:#047857; }
 .pl-risk.r-amb { background:#fef3c7; color:#92400e; }
 .pl-risk.r-red { background:#fee2e2; color:#b91c1c; }

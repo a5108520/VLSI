@@ -297,6 +297,44 @@ const post = (p, as, body) => req('POST', p, as, body);
     });
     check('already-synced plan is not double-counted in otherLoadedCount', sgAfterSync.s === 200 && sgAfterSync.j.otherLoadedCount === 0, { loaded: sgAfterSync.j.otherLoadedCount });
 
+    // 8c. Project status lifecycle: Close + flush allocations (keeps history & unrelated allocations), Reopen, batch Close
+    const pOther = await post('/api/planning/allocations/save', 'head.dept@example.com', {
+      code: leadA.code, period: '2027-Q2', items: [{ project: 'X5H-OB / SYN', pct: 100 }, { project: 'Unrelated-Keep', pct: 25 }],
+    });
+    check('seeded unrelated allocation alongside X5H-OB / SYN', pOther.s === 200 && pOther.j.allocPct === 125, pOther);
+
+    const denyClose = await post('/api/planning/projects/status', 'manager.b@example.com', { id: pSubAId, status: 'Closed', flushAllocations: true });
+    check('out-of-scope manager cannot close project -> 403', denyClose.s === 403, denyClose);
+
+    const clRes = await post('/api/planning/projects/status', 'head.dept@example.com', { id: pSubAId, status: 'Closed', flushAllocations: true });
+    check('closing project flushes matching allocation row and returns flushed counts',
+      clRes.s === 200 && clRes.j.status === 'Closed' && clRes.j.updated === 1 && clRes.j.flushedRows === 1 && clRes.j.flushedEngineers === 1, clRes);
+
+    const alFlushed = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2027-Q2');
+    const aRowFl = alFlushed.j.engineers.find(x => x.code === leadA.code);
+    check('flush removes only closed project allocation and preserves unrelated project',
+      !!aRowFl && aRowFl.allocPct === 25 && aRowFl.allocations.some(x => x.project === 'Unrelated-Keep'), aRowFl && { allocPct: aRowFl.allocPct, allocs: aRowFl.allocations });
+
+    const prListCl = await get('/api/planning/projects', 'head.dept@example.com', 'period=2027-Q2');
+    const clProj = prListCl.j.projects.find(x => x.id === pSubAId);
+    check('closed project preserves historical roster and effort',
+      !!clProj && clProj.status === 'Closed' && clProj.roster.length === 1 && clProj.roster[0].employeeId === leadA.id, clProj && { status: clProj.status, ros: clProj.roster.length });
+
+    const reRes = await post('/api/planning/projects/status', 'head.dept@example.com', { id: pSubAId, status: 'Active' });
+    const sgReopen = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'UPF', period: '2027-Q2', durationMonths: 3,
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    check('reopening project restores cross-plan load immediately', reRes.s === 200 && sgReopen.j.otherLoadedCount >= 1, { reRes: reRes.j, loaded: sgReopen.j.otherLoadedCount });
+
+    const pSubB = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'UPF', scenario: 'Baseline', period: '2027-Q2', durationMonths: 3, status: 'Draft',
+      demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }], roster: [],
+    });
+    const batchCl = await post('/api/planning/projects/status', 'head.dept@example.com', { ids: [pSubAId, pSubB.j.project.id], status: 'Closed', flushAllocations: false });
+    check('batch close closes multiple sub-projects together', batchCl.s === 200 && batchCl.j.updated === 2, batchCl);
+
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pSubB.j.project.id });
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pSubAId });
     await post('/api/planning/allocations/save', 'head.dept@example.com', { code: leadA.code, period: '2027-Q2', items: [] });
   }

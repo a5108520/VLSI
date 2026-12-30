@@ -21,6 +21,7 @@
     candOnlyAssigned: false,
     expPlans: new Set(),
     savedView: 'table',
+    savedFilter: 'active_draft',
     otherPlansMode: 'active_draft',
     rmStatus: 'active_draft',
     rmQuarters: 6,
@@ -1003,7 +1004,14 @@
           })()
         : '';
 
+      const closedCnt = d.projects.filter(p => p.status === 'Closed' || p.status === 'Archived').length;
       const savedToggleHtml = '<span class="pl-shead-r">' +
+        (savedView === 'table'
+          ? '<span class="pl-seg soft" title="Filter saved plans in table view">' +
+              '<button type="button" data-sflt="active_draft" class="' + (plState.savedFilter === 'active_draft' ? 'on' : '') + '">Active + Draft</button>' +
+              '<button type="button" data-sflt="all" class="' + (plState.savedFilter === 'all' ? 'on' : '') + '">All' + (closedCnt ? ' (+' + closedCnt + ')' : '') + '</button>' +
+            '</span>'
+          : '') +
         '<span class="pl-seg soft">' +
           '<button type="button" data-sview="table" class="' + (savedView === 'table' ? 'on' : '') + '">Table</button>' +
           '<button type="button" data-sview="roadmap" class="' + (savedView === 'roadmap' ? 'on' : '') + '">Roadmap</button>' +
@@ -1022,7 +1030,7 @@
         const rmList = liveList.filter(p => {
           if (p.isDraft || p.id === dr.id) return true;
           if (plState.rmStatus === 'active' && p.status !== 'Active') return false;
-          if (plState.rmStatus === 'active_draft' && p.status === 'Archived') return false;
+          if (plState.rmStatus === 'active_draft' && p.status !== 'Active' && p.status !== 'Draft') return false;
           return true;
         });
         const startP = plState.rmStart || rmList.map(p => p.period).filter(Boolean).sort()[0] || d.period;
@@ -1061,7 +1069,7 @@
               '<select id="rmSt" class="pl-rmst">' +
                 '<option value="active_draft"' + (plState.rmStatus === 'active_draft' ? ' selected' : '') + '>Active + Draft</option>' +
                 '<option value="active"' + (plState.rmStatus === 'active' ? ' selected' : '') + '>Active only</option>' +
-                '<option value="all"' + (plState.rmStatus === 'all' ? ' selected' : '') + '>All (incl. Archived)</option>' +
+                '<option value="all"' + (plState.rmStatus === 'all' ? ' selected' : '') + '>All (incl. Closed/Archived)</option>' +
               '</select>' +
             '</div>' +
             '<div class="pl-bgrp">' +
@@ -1095,7 +1103,12 @@
       } else {
         const allForHier = [];
         if (hasDraftRow) allForHier.push({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', subproject: dr.subproject || '', status: 'Unsaved', eval: ev, generalLead: curGl || null, isDraft: true });
-        d.projects.forEach(p => {
+        const visProjects = d.projects.filter(p => {
+          if (p.id === dr.id) return true;
+          if (plState.savedFilter === 'active_draft' && (p.status === 'Closed' || p.status === 'Archived')) return false;
+          return true;
+        });
+        visProjects.forEach(p => {
           const isCur = p.id === dr.id;
           allForHier.push(isCur
             ? { ...p, ...dr, id: p.id, name: dr.name || p.name, subproject: dr.subproject != null ? dr.subproject : (p.subproject || ''), eval: ev, generalLead: curGl || null }
@@ -1110,6 +1123,7 @@
           grpMap.get(gk).items.push({ p, h });
         });
         const rnk = x => (x === 'red' ? 2 : x === 'amber' ? 1 : 0);
+        const stBadgeCls = s => (s === 'Active' ? 'r-ok' : s === 'Closed' ? 'r-blu' : s === 'Archived' ? 'r-gry' : 'r-amb');
         const renderItemRow = (p, h, indented) => {
           const isDraft = !!p.isDraft;
           const isCur = isDraft || p.id === dr.id;
@@ -1121,15 +1135,23 @@
           const dispName = indented
             ? '<span class="pl-subind">&#8627;</span><b>' + esc(h.subLabel || '(Main)') + '</b>'
             : '<b>' + esc(p.name || '(Unsaved draft)') + '</b>';
-          const stCls = isDraft ? 'r-gry' : (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb');
+          const stCls = isDraft ? 'r-gry' : stBadgeCls(p.status);
+          const stCell = canEd
+            ? '<select class="pl-stsel st-' + esc(String(p.status || 'Draft').toLowerCase()) + '" data-pstat="' + p.id + '" data-prev="' + esc(p.status) + '" title="Change project status (Closed/Archived flush resources &amp; keep history)">' +
+                ['Draft', 'Active', 'Closed', 'Archived'].map(s => '<option value="' + s + '"' + (s === p.status ? ' selected' : '') + '>' + s + '</option>').join('') +
+              '</select>'
+            : '<span class="pl-risk ' + stCls + '">' + esc(isDraft ? 'Unsaved' : p.status) + '</span>';
+          const isOpenSt = p.status === 'Active' || p.status === 'Draft';
           const acts = isDraft
             ? '<span class="pl-curbadge">Editing</span>'
             : (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
               (d.canManage && !indented ? '<button class="btn" data-add-sub="' + esc(h.parentName) + '" title="Add sub-project under ' + esc(h.parentName) + '">+ Sub</button>' : '') +
+              (canEd && isOpenSt ? '<button class="btn" data-pclose="' + p.id + '" title="Close project and optionally flush its synced Allocations">Close</button>' : '') +
+              (canEd && !isOpenSt ? '<button class="btn" data-preopen="' + p.id + '" title="Reopen project to Active">Reopen</button>' : '') +
               (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
               '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
               (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '');
-          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + stCls + '">' + esc(isDraft ? 'Unsaved' : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
+          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(p.period) + '</td><td>' + stCell + '</td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
           if (!isExp) return rowHtml;
           const expBody = isCur
             ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: !isDraft && d.canManage && p.canEdit !== false })
@@ -1151,11 +1173,12 @@
             let worst = 'ok';
             g.items.forEach(x => { const rk = (x.p.eval && x.p.eval.overallRisk) || 'ok'; if (rnk(rk) > rnk(worst)) worst = rk; });
             const collapsed = plState.rmCollapsedGrp.has(g.key);
+            const openIds = g.items.filter(x => !x.p.isDraft && x.p.canEdit !== false && (x.p.status === 'Active' || x.p.status === 'Draft')).map(x => x.p.id);
             tRows.push('<tr class="pl-pgrp" data-rm-grp="' + esc(g.key) + '">' +
               '<td class="l" colspan="2"><span class="pl-chev">' + (collapsed ? '&#9656;' : '&#9662;') + '</span><b>' + esc(g.parentName) + '</b> <span class="pl-subcnt">' + g.items.length + ' sub-project' + (g.items.length === 1 ? '' : 's') + '</span></td>' +
               '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td>' +
               '<td><b>' + totEm + ' ' + uLabel + '</b></td><td class="nv">-</td><td><b>' + empSet.size + '</b></td><td>' + totGr + '</td><td>' + riskBadge(worst) + '</td>' +
-              '<td class="l">' + (d.canManage ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(g.parentName) + '">+ Sub-project</button>' : '') + '</td></tr>');
+              '<td class="l">' + (d.canManage ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(g.parentName) + '">+ Sub-project</button>' + (openIds.length ? ' <button type="button" class="btn pl-addsub" data-pclose-grp="' + openIds.join(',') + '" data-pclose-name="' + esc(g.parentName) + '" title="Close all open sub-projects under ' + esc(g.parentName) + '">Close all</button>' : '') : '') + '</td></tr>');
             if (!collapsed) g.items.forEach(x => tRows.push(renderItemRow(x.p, x.h, true)));
           }
         }
@@ -1268,6 +1291,7 @@
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
             '<div><b>Cross-plan overbooking</b><span>Team Picker, Auto-suggest, and Consolidated Team subtract overlapping saved plans (toggle <i>Active + Draft</i> / <i>Active only</i> / <i>Ignore other plans</i>). Sibling scenarios of the same project/sub-project and plans already synced to <b>Allocations</b> are never double-counted.</span></div>' +
             '<div><b>Sync to Allocations</b><span>On any saved plan&rsquo;s expanded team, click <b>Sync to Allocations</b> to push its member % directly into the Allocations tab (updates Capacity &amp; Risk free capacity too).</span></div>' +
+            '<div><b>Project statuses &amp; resource flush</b><span><b>Closed</b> = completed project kept for history; <b>Archived</b> = cancelled/superseded scenario. Both immediately flush load from overbooking, Auto-suggest, Planned demand, and default views &mdash; and optionally remove synced rows from the <b>Allocations</b> tab.</span></div>' +
           '</div>' +
         '</details>';
 
@@ -1307,7 +1331,7 @@
               glChips +
               '<label>Quarter' + quarterControl('pePer', dr.period, d.periods) + '</label>' +
               '<label>Target duration (months)<input id="peDur" type="number" step="0.5" min="0.25" max="60" value="' + dr.durationMonths + '"' + (editable ? '' : ' disabled') + '></label>' +
-              '<label>Status<select id="peSt"' + (editable ? '' : ' disabled') + '>' + ['Draft', 'Active', 'Archived'].map(s => '<option' + (s === dr.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></label>' +
+              '<label>Status<select id="peSt"' + (editable ? '' : ' disabled') + '>' + ['Draft', 'Active', 'Closed', 'Archived'].map(s => '<option' + (s === dr.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></label>' +
             '</div>' +
             '<table class="pl-dtbl"><thead><tr><th>Skill</th><th>Effort (' + uLabel + ')</th><th>Min lead</th>' + (editable ? '<th></th>' : '') + '</tr></thead><tbody>' + demRows + '</tbody></table>' +
             (editable ? '<div class="tabs" style="margin-top:8px"><button class="btn" id="peAddSk">+ Add skill</button></div>' : '') +
@@ -1375,6 +1399,73 @@
           const p = d.projects.find(x => x.id === Number(b.dataset.pdel)); if (!p) return;
           if (!(await mConfirm('Delete plan', 'Delete "' + p.name + ' (' + p.scenario + ')"?', 'Delete'))) return;
           try { await post('/api/planning/projects/delete', { id: p.id }); plState.expPlans.delete(p.id); if (plState.estId === p.id) { plState.est = null; plState.estId = null; } note('Plan deleted', true); await pageEstimator(); } catch (e) { note(e.message, false); }
+        };
+      });
+      const promptProjectStatusChange = async (ids, label, targetStatus) => {
+        let flushAllocations = false;
+        if (targetStatus === 'Closed' || targetStatus === 'Archived') {
+          const verb = targetStatus === 'Closed' ? 'Close' : 'Archive';
+          const rv = await mDialog({
+            title: verb + ' ' + label,
+            text: 'Sets status to ' + targetStatus + '. Historical team and effort stay intact.\nLoad is immediately removed from overbooking, Auto-suggest, Planned demand, and default views.',
+            ok: verb + (ids.length > 1 ? ' (' + ids.length + ')' : ''),
+            fields: [{
+              id: 'flush',
+              label: 'Flush matching rows from the Allocations tab?',
+              type: 'select',
+              options: [
+                { v: 'yes', l: 'Yes — flush synced rows from Allocations tab (recommended)' },
+                { v: 'no', l: 'No — keep existing Allocations tab rows' },
+              ],
+            }],
+          });
+          if (!rv) { draw(); return; }
+          flushAllocations = rv.flush === 'yes';
+        }
+        try {
+          const res = await post('/api/planning/projects/status', { ids, status: targetStatus, flushAllocations });
+          if (dr.id != null && ids.includes(Number(dr.id))) dr.status = targetStatus;
+          const parts = ['Updated ' + res.updated + ' plan(s) to ' + res.status];
+          if (res.flushedRows > 0) parts.push('flushed ' + res.flushedRows + ' allocation row(s) across ' + res.flushedEngineers + ' engineer(s)');
+          if (res.skipped && res.skipped.length) parts.push(res.skipped.length + ' skipped');
+          note(parts.join(' · '), true);
+          await pageEstimator();
+        } catch (err) {
+          note(err.message, false);
+          draw();
+        }
+      };
+      document.querySelectorAll('[data-sflt]').forEach(b => {
+        b.onclick = ev2 => { ev2.preventDefault(); ev2.stopPropagation(); plState.savedFilter = b.dataset.sflt; draw(); };
+      });
+      document.querySelectorAll('[data-pstat]').forEach(sel => {
+        sel.onclick = ev2 => ev2.stopPropagation();
+        sel.onchange = ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(sel.dataset.pstat)); if (!p) return;
+          promptProjectStatusChange([p.id], '"' + projLabel(p) + ' (' + p.scenario + ')"', sel.value);
+        };
+      });
+      document.querySelectorAll('[data-pclose]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(b.dataset.pclose)); if (!p) return;
+          promptProjectStatusChange([p.id], '"' + projLabel(p) + ' (' + p.scenario + ')"', 'Closed');
+        };
+      });
+      document.querySelectorAll('[data-preopen]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(b.dataset.preopen)); if (!p) return;
+          promptProjectStatusChange([p.id], '"' + projLabel(p) + ' (' + p.scenario + ')"', 'Active');
+        };
+      });
+      document.querySelectorAll('[data-pclose-grp]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.stopPropagation();
+          const ids = String(b.dataset.pcloseGrp || '').split(',').map(Number).filter(Boolean);
+          if (!ids.length) return;
+          promptProjectStatusChange(ids, ids.length + ' open sub-project(s) of "' + (b.dataset.pcloseName || '') + '"', 'Closed');
         };
       });
       document.querySelectorAll('[data-unit]').forEach(b => {
@@ -1794,7 +1885,7 @@
       const isExp = expSet.has(p.id);
       const isDraft = p.status === 'Draft' || p.isDraft;
       const rCls = ef.overallRisk === 'red' ? 'red' : ef.overallRisk === 'amber' ? 'amb' : 'ok';
-      const stCls = p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb';
+      const stCls = p.status === 'Active' ? 'r-ok' : p.status === 'Closed' ? 'r-blu' : p.status === 'Archived' ? 'r-gry' : 'r-amb';
       const effDisp = r2((ef.totalEm || 0) * uFactor);
       const barTxt = effDisp + ' ' + uLabel + ' · ' + row.planFte.toFixed(1) + ' FTE · ' + (row.estDur != null ? ('est ' + r1(row.estDur) + 'm / ' + r1(row.targetDur) + 'm') : 'unstaffed');
       const slipTxt = row.hasSlip ? ('+' + r1(row.estDur - row.targetDur) + 'm') : '';

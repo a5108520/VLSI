@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS plan_project (
   period          TEXT NOT NULL,
   duration_months REAL NOT NULL DEFAULT 6,
   unit            TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),
-  status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Archived')),
+  status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Closed','Archived')),
   notes           TEXT NOT NULL DEFAULT '',
   general_lead_id INTEGER REFERENCES employee(id),
   created_by      TEXT NOT NULL,
@@ -413,6 +413,31 @@ const MIGRATIONS = [
   { v: 19, name: 'plan_project.subproject (parent project / sub-project mapping)', up: db => {
     if (!hasCol(db, 'plan_project', 'subproject')) db.exec("ALTER TABLE plan_project ADD COLUMN subproject TEXT NOT NULL DEFAULT ''");
   } },
+  { v: 20, rebuild: true, name: 'plan_project.status allow Closed (project history + resource flush)', up: db => {
+    const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='plan_project'").get();
+    const sql = (row && row.sql) || '';
+    if (!sql || sql.includes("'Closed'")) return;
+    db.exec(`CREATE TABLE plan_project_new (
+      id              INTEGER PRIMARY KEY,
+      name            TEXT NOT NULL,
+      subproject      TEXT NOT NULL DEFAULT '',
+      scenario        TEXT NOT NULL DEFAULT 'Baseline',
+      department      TEXT NOT NULL DEFAULT 'All',
+      section         TEXT NOT NULL DEFAULT 'All',
+      period          TEXT NOT NULL,
+      duration_months REAL NOT NULL DEFAULT 6,
+      unit            TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),
+      status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Closed','Archived')),
+      notes           TEXT NOT NULL DEFAULT '',
+      general_lead_id INTEGER REFERENCES employee(id),
+      created_by      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    )`);
+    db.exec(`INSERT INTO plan_project_new(id,name,subproject,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at)
+      SELECT id,name,subproject,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at FROM plan_project`);
+    db.exec('DROP TABLE plan_project');
+    db.exec('ALTER TABLE plan_project_new RENAME TO plan_project');
+  } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
 function migrate(db) {
@@ -420,14 +445,20 @@ function migrate(db) {
   const cur = () => { const r = db.prepare('SELECT MAX(version) v FROM schema_version').get(); return r && r.v != null ? r.v : 0; };
   if (cur() > SCHEMA_VERSION) throw new Error('database schema v' + cur() + ' is newer than this program (v' + SCHEMA_VERSION + '): update the program; do not run old code on this database');
   if (cur() === SCHEMA_VERSION) return;
-  db.exec('BEGIN IMMEDIATE');
+  const have = cur();
+  const needsRebuild = MIGRATIONS.some(m => m.v > have && m.rebuild);
+  if (needsRebuild) db.exec('PRAGMA foreign_keys = OFF;');
   try {
-    const have = cur();
-    for (const m of MIGRATIONS) {
-      if (m.v > have) { m.up(db); db.prepare('INSERT INTO schema_version(version,name,applied_at) VALUES (?,?,?)').run(m.v, m.name, new Date().toISOString()); }
-    }
-    db.exec('COMMIT');
-  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const m of MIGRATIONS) {
+        if (m.v > have) { m.up(db); db.prepare('INSERT INTO schema_version(version,name,applied_at) VALUES (?,?,?)').run(m.v, m.name, new Date().toISOString()); }
+      }
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ } throw e; }
+  } finally {
+    if (needsRebuild) db.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 function open() {

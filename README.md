@@ -309,6 +309,7 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
 - **Saved plans (`Table` | `Roadmap` toggle), Project → Sub-project mapping & inline Consolidated Assigned Team:**
   - Each plan has a **Project** (`name`, e.g. `RCAR-X5H`) and an optional **Sub-project / task** (`subproject`, e.g. `SYNTHESIS`, `RTL`, `UPF`). Legacy names like `RCAR-X5H SYNTHESIS` get a 1-click **Split → Project + Sub-project** chip in the Estimator and auto-group cleanly under their parent project in both **Table** and **Roadmap** views.
   - **Cross-project overbooking detection & Sync to Allocations:** The Estimator toolbar lets you count overlapping saved plans (`Active + Draft`, `Active only`, or `Ignore other plans`) across **Team Picker**, **`Auto-suggest balanced team`**, **General Lead suggestions**, and **Consolidated Assigned Team** (de-duplicating sibling scenarios of the same project/sub-project and plans already synced to **Allocations**). Click **`Sync to Allocations`** inside any saved plan's expanded team to push its roster directly into the quarterly **Allocations** tab (and Capacity & Risk free capacity).
+  - **Project lifecycle & resource flush (`Draft` / `Active` / `Closed` / `Archived`):** **`Closed`** = completed project kept for history; **`Archived`** = cancelled/superseded scenario. Change status inline in **Saved plans**, click **`Close`** / **`Reopen`**, or click **`Close all`** on a parent project rollup row. Closing or archiving immediately zeroes cross-plan load, Auto-suggest reservations, and Planned demand, and optionally flushes matching rows from the **Allocations** tab while preserving `plan_roster` history (`Active + Draft` / `All` toggle filters closed projects).
   - Always-visible **Saved plans** card above the 3-panel Estimator (`+ Sub`, `Open`, `Clone`, `Excel`, `Delete`) with a **`Table` | `Roadmap`** toggle (`#planning/roadmap` opens this view directly).
   - **Roadmap view:** Multi-quarter Gantt timeline with pan (`◀` / `▶` / **`Fit`**), span (`4Q` / `6Q` / `8Q`), status filter (`Active + Draft`, `Active only`, `All`), collapsible indigo **parent project rollup bars** (total EM, unique HC, worst risk, `+ Sub`), risk-colored child bars with striped slip overrun segments (`+Xm` past target), dashed **`Today`** marker, footer **Quarterly Load** (`FTE / HC` + conflicts), collapsible **Resource Load by Engineer** matrix (auto-opened on `>100%` conflicts), and **Roadmap Excel / PDF** exports.
   - Clicking any saved plan row (Table or Roadmap) toggles an **inline expandable row** showing its **Consolidated Assigned Team** (`Plan FTE`, `Raw pace`, overbooking badge, unique member list, Skills & Alloc %, Existing / Free %, Projected bar, Pace Contrib, Roles).
@@ -405,7 +406,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 | `plan_multiplier` / `plan_project` / `plan_demand` / `plan_roster` / `plan_allocation` / `plan_alloc_request` | Resource planning multipliers, saved project/scenario plans, skill demands, team assignments, quarterly `%` allocations, and self-update approval requests (kept in Git backups) |
 | `schema_version` | Applied numbered migrations |
 
-**Schema version: v19.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
+**Schema version: v20.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
 
 - `v1–v12`: Baseline tables, `skill.retired_from`, `cycle_employee`, per-cycle snapshots, `change_request.chosen_approver_id` / `batch_id`, `employee.extra_roles`, `level_def.subskill_id`, manager data fixes, `department` columns, `cycle_employee.extra_roles`.
 - `v13`: Goal step columns (`cycle.goal_due`, `assessment_status.goal_done`, `sub_assessment.goal_level`).
@@ -415,6 +416,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 - `v17`: Auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
 - `v18`: Added `plan_project.general_lead_id` for proposing/saving the overall project **General Lead**.
 - `v19`: Added `plan_project.subproject` for mapping **Project → Sub-project** hierarchies (e.g., `RCAR-X5H` → `SYNTHESIS`).
+- `v20`: Added **`Closed`** status to `plan_project.status` (`Draft` / `Active` / `Closed` / `Archived`) for keeping completed project history while flushing resources.
 
 ### 9.3 Operations & maintenance
 
