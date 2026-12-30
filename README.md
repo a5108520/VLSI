@@ -232,6 +232,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
 | `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
+| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: skill-weighted effective capacity & bus-factor radar (Talent Finder, Admin-editable L1–L5 multipliers), interactive **Project Estimator** (toggleable **EM / EW**, auto-suggest balanced team with L2 growth picks, mentor overhead penalty, saved scenario comparison, 3-sheet Excel export), and lightweight quarterly **Allocations** (`0/25/50/75/100%`, copy prev quarter, CSV import, **Supply vs. Demand** chart, plus manager-requested engineer self-update → approval flow with bell notifications). |
 | `#admin/...` | Admin console (see [Section 6](#6-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
@@ -316,6 +317,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 | `mail_outbox` / `mail_state` / `mail_optout` | E-mail queue, state keys, and opt-out list |
 | `teams_outbox` / `teams_webhook` / `teams_optout` | Teams Adaptive Card queue, secret webhook URLs, and opt-out list |
 | `user_auth` / `user_session` | Salted `scrypt` password hashes, `must_change`, lockout counters; SHA-256 hashed 7-day `HttpOnly` session tokens (stripped from Git backups) |
+| `plan_multiplier` / `plan_project` / `plan_demand` / `plan_roster` / `plan_allocation` / `plan_alloc_request` | Resource planning multipliers, saved project/scenario plans, skill demands, team assignments, quarterly `%` allocations, and self-update approval requests (kept in Git backups) |
 | `schema_version` | Applied numbered migrations |
 
 **Schema version: v17.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
@@ -356,6 +358,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 - **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
 - **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
+- **Planning (`GET` / `POST`):** `/api/planning/capacity`, `multipliers`, `projects`, `projects/save|clone|delete|suggest`, `allocations`, `allocations/save|copy-prev|import|request-update|submit-self|decide`.
 - **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain|reset-password`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/scan|hook|test|optout`, plus skills, targets, and level-scale endpoints.
 - **Agents (`Authorization: Bearer <token>`):**
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
@@ -369,6 +372,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 src/
   db.js        SQLite schema, v1-v17 migrations, DB path, cloneSanitizedDb()
   auth.js      Password (scrypt) + HttpOnly session cookie auth & lockout
+  planning.js  Resource capacity, project estimator (EM/EW), allocations & approvals
   seed.js      Placeholder data loader and --empty initializer
   server.js    HTTP server, read API, dept/section grouping, /api/version
   workflow.js  5-state workflow, change requests, audit log
@@ -382,8 +386,8 @@ src/
 public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
                colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
 tools/         teams_agent.csh, mail_agent.csh, mail_agent.js, git_backup.js, git_backup_agent.csh
-tests/         run.js + 12 suites (migrate, guest, workflow, admin, notify,
-               empty, mail, dept, agent, teams, testmode, auth)
+tests/         run.js + 13 suites (migrate, guest, workflow, admin, notify,
+               empty, mail, dept, agent, teams, testmode, auth, planning)
 Launchers      run_skill_dashboard.csh, start.sh, start.bat
 ```
 
@@ -393,7 +397,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 12 suites passed (943 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (982 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 39`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

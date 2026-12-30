@@ -1244,8 +1244,14 @@ async function loadMeta() {
   if (M.testMode && isAdm) {
     if (!tb) { tb = document.createElement('span'); tb.id = 'testBadge'; tb.className = 'testpill'; tb.textContent = M.testSandbox ? 'TEST MODE \u00b7 SANDBOX' : 'TEST MODE'; tb.title = 'SKILL_TEST_MODE=1: ' + (M.testSandbox ? 'Running on isolated test_sandbox/skill.db copy — real production data is NOT modified. ' : '') + 'Zero-setup testing: all workflow/CR bell To-do items and outgoing E-mail/Teams notifications are automatically redirected to SKILL_ADMIN_EMAILS only (no reassignment needed; other users receive nothing). (Admin can edit/approve all workflow stages in all modes.) Set TEST_MODE=0 in run_skill_dashboard.csh for production.'; const h1 = document.querySelector('.brand h1'); if (h1) h1.appendChild(tb); }
   } else if (tb) tb.remove();
+  const roles = M.me.roles || [M.me.role];
   $('#navAdmin').hidden = !isAdm;
-  $('#navTargets').hidden = !(M.me.roles || [M.me.role]).some(r => r === 'Approver' || r === 'DeptHead');
+  $('#navTargets').hidden = !roles.some(r => r === 'Approver' || r === 'DeptHead');
+  const navPl = $('#navPlanning');
+  if (navPl) {
+    navPl.hidden = M.me.role === 'Guest';
+    navPl.setAttribute('href', roles.some(r => ['Admin', 'DeptHead', 'Approver', 'Reviewer'].includes(r)) ? '#planning/capacity' : '#planning/allocations');
+  }
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
   const authNote = S.authMode === 'email' ? 'Sign-in is by email only (no password) until SSO is connected. ' : '';
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + authNote + 'Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;

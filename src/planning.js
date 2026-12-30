@@ -1,0 +1,1004 @@
+'use strict';
+// Resource Planning & Estimation module (zero npm dependencies).
+// Covers Capacity & Risk, Project Estimator (EM/EW, scenarios, mentor overhead, growth picks),
+// and lightweight quarterly Allocations + Manager-requested self-update approval flow.
+
+const { hasRole } = require('./roles.js');
+
+const DEFAULT_MULT = [
+  { level: 1, mult: 0.35, mentor_need: 0.25, mentor_cap: 0 },
+  { level: 2, mult: 0.65, mentor_need: 0.15, mentor_cap: 0 },
+  { level: 3, mult: 1.00, mentor_need: 0.00, mentor_cap: 0 },
+  { level: 4, mult: 1.25, mentor_need: 0.00, mentor_cap: 2 },
+  { level: 5, mult: 1.40, mentor_need: 0.00, mentor_cap: 3 },
+];
+const EW_PER_EM = 4;
+const r2 = v => (v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100);
+const r1 = v => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
+
+function create(db, { HttpError, audit, nowD }) {
+  const err = (c, m) => new HttpError(c, m);
+  const all = (s, ...p) => db.prepare(s).all(...p);
+  const one = (s, ...p) => db.prepare(s).get(...p);
+  const run = (s, ...p) => db.prepare(s).run(...p);
+  const stamp = () => {
+    const t = nowD();
+    return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
+  };
+  const tx = fn => {
+    db.exec('BEGIN');
+    try { const out = fn(); db.exec('COMMIT'); return out; }
+    catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+  };
+
+  function ensureMultipliers() {
+    const c = one('SELECT COUNT(*) c FROM plan_multiplier').c;
+    if (c < 5) {
+      const st = db.prepare('INSERT OR IGNORE INTO plan_multiplier(level,mult,mentor_need,mentor_cap) VALUES (?,?,?,?)');
+      for (const m of DEFAULT_MULT) st.run(m.level, m.mult, m.mentor_need, m.mentor_cap);
+    }
+  }
+  function getMultipliers() {
+    ensureMultipliers();
+    return all('SELECT level, mult, mentor_need, mentor_cap FROM plan_multiplier ORDER BY level');
+  }
+  function multMapOf(list) {
+    const m = {};
+    for (const x of list) m[x.level] = x;
+    return m;
+  }
+
+  // ---------- period helpers ----------
+  const isPeriod = s => typeof s === 'string' && /^\d{4}-Q[1-4]$/.test(s);
+  function defaultPeriod() {
+    const d = nowD();
+    return d.getFullYear() + '-Q' + (Math.floor(d.getMonth() / 3) + 1);
+  }
+  function shiftPeriod(p, delta) {
+    const y = Number(p.slice(0, 4)), q = Number(p.slice(6));
+    const idx = y * 4 + (q - 1) + delta;
+    return Math.floor(idx / 4) + '-Q' + ((idx % 4 + 4) % 4 + 1);
+  }
+  const prevPeriod = p => shiftPeriod(p, -1);
+  function periodList(center) {
+    const base = isPeriod(center) ? center : defaultPeriod();
+    const out = [];
+    for (let i = -1; i <= 4; i++) out.push(shiftPeriod(base, i));
+    return out;
+  }
+  const parsePeriod = q => {
+    const p = String((q && q.get('period')) || '').trim();
+    return isPeriod(p) ? p : defaultPeriod();
+  };
+
+  // ---------- permissions & scope ----------
+  const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && hasRole(me, 'Admin');
+  function scopeOf(me) {
+    if (!me || me.role === 'Guest') throw err(403, 'sign in to access resource planning');
+    const isAdmin = hasRole(me, 'Admin');
+    const isHead = hasRole(me, 'DeptHead');
+    const isMgr = hasRole(me, 'Approver') && !!me.section && me.section !== 'All';
+    const isRev = hasRole(me, 'Reviewer');
+    const myDept = me.department || 'Default';
+    const mySec = me.section || 'All';
+    if (isAdmin) {
+      return {
+        role: 'Admin', isManager: true, canReadAll: true, canManageAll: true, canEditMult: true,
+        canReadCap: true, dept: null, section: null,
+        canViewEmp: () => true,
+        canManageEmp: () => true,
+        canViewProj: () => true,
+        canEditProj: () => true,
+      };
+    }
+    if (isHead) {
+      return {
+        role: 'DeptHead', isManager: true, canReadAll: true, canManageAll: false, canEditMult: false,
+        canReadCap: true, dept: myDept, section: null,
+        canViewEmp: () => true,
+        canManageEmp: e => (e.department || 'Default') === myDept,
+        canViewProj: () => true,
+        canEditProj: pr => pr.department === myDept,
+      };
+    }
+    if (isMgr) {
+      return {
+        role: 'Approver', isManager: true, canReadAll: false, canManageAll: false, canEditMult: false,
+        canReadCap: true, dept: myDept, section: mySec,
+        canViewEmp: e => (e.department || 'Default') === myDept,
+        canManageEmp: e => (e.department || 'Default') === myDept && e.section === mySec,
+        canViewProj: pr => pr.department === 'All' || pr.department === myDept,
+        canEditProj: pr => pr.department === myDept && pr.section === mySec,
+      };
+    }
+    if (isRev) {
+      return {
+        role: 'Reviewer', isManager: false, canReadAll: false, canManageAll: false, canEditMult: false,
+        canReadCap: true, dept: myDept, section: mySec,
+        canViewEmp: e => e.reviewer_id === me.id || ((e.department || 'Default') === myDept && e.section === mySec),
+        canManageEmp: () => false,
+        canViewProj: pr => pr.department === 'All' || pr.department === myDept,
+        canEditProj: () => false,
+      };
+    }
+    return {
+      role: 'Engineer', isManager: false, canReadAll: false, canManageAll: false, canEditMult: false,
+      canReadCap: false, dept: myDept, section: mySec,
+      canViewEmp: e => e.id === me.id,
+      canManageEmp: () => false,
+      canViewProj: () => false,
+      canEditProj: () => false,
+    };
+  }
+  const needCap = sc => { if (!sc.canReadCap) throw err(403, 'managers and reviewers only'); };
+  const needMgr = sc => { if (!sc.isManager) throw err(403, 'only section managers, department heads, and Admin can edit planning data'); };
+
+  // ---------- effective skill & allocation loader ----------
+  function activeSkills(year) {
+    return all(`SELECT k.id, k.code, COALESCE(cs.name, k.name) name, COALESCE(cs.weight, k.weight) weight
+      FROM skill k LEFT JOIN cycle_skill cs ON cs.skill_id=k.id AND cs.year=?
+      WHERE k.active_from<=? AND (k.retired_from IS NULL OR k.retired_from>?)
+      ORDER BY k.sort_order`, year, year, year);
+  }
+  function activeSubskills(year) {
+    return all(`SELECT b.id, b.skill_id, k.code skill, COALESCE(cb.name, b.name) name
+      FROM subskill b JOIN skill k ON k.id=b.skill_id
+      LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=?
+      WHERE b.active_from<=? AND b.retired=0 ORDER BY k.sort_order, b.id`, year, year);
+  }
+
+  function loadEngineers(year, period) {
+    const emps = all("SELECT id, code, name, email, department, section, exp_years, reviewer_id, approver_id FROM employee WHERE role='Engineer' AND active=1 ORDER BY department, section, code");
+    // Latest approved year <= year per employee
+    const appYears = new Map();
+    for (const r of all("SELECT employee_id id, year FROM assessment_status WHERE status='Approved' AND year<=? ORDER BY year ASC", year)) {
+      appYears.set(r.id, r.year); // last (highest) wins
+    }
+    // Skill finals from each engineer's latest approved year
+    const skillFinals = new Map();
+    const skillByYear = new Map();
+    for (const r of all(`SELECT a.employee_id id, a.year, k.code, a.final_level lv
+      FROM assessment a JOIN skill k ON k.id=a.skill_id
+      JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+      WHERE s.status='Approved' AND a.year<=? AND a.final_level IS NOT NULL`, year)) {
+      if (appYears.get(r.id) !== r.year) continue;
+      let o = skillFinals.get(r.id); if (!o) { o = {}; skillFinals.set(r.id, o); }
+      o[r.code] = r.lv;
+      skillByYear.set(r.id, r.year);
+    }
+    // Sub-skill finals from each engineer's latest approved year
+    const subFinals = new Map();
+    for (const r of all(`SELECT a.employee_id id, a.year, a.subskill_id sid, a.final_level lv
+      FROM sub_assessment a
+      JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
+      WHERE s.status='Approved' AND a.year<=? AND a.final_level IS NOT NULL`, year)) {
+      if (appYears.get(r.id) !== r.year) continue;
+      let o = subFinals.get(r.id); if (!o) { o = {}; subFinals.set(r.id, o); }
+      o[r.sid] = r.lv;
+    }
+    // Personal goals for current year (target_level on assessment)
+    const goals = new Map();
+    for (const r of all('SELECT a.employee_id id, k.code, a.target_level g FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=? AND a.target_level IS NOT NULL', year)) {
+      let o = goals.get(r.id); if (!o) { o = {}; goals.set(r.id, o); }
+      o[r.code] = r.g;
+    }
+    // Allocations for selected period
+    const allocs = new Map();
+    for (const r of all('SELECT employee_id id, project_name project, pct FROM plan_allocation WHERE period=? ORDER BY pct DESC, project_name', period)) {
+      let a = allocs.get(r.id); if (!a) { a = []; allocs.set(r.id, a); }
+      a.push({ project: r.project, pct: r.pct });
+    }
+    return emps.map(e => {
+      const al = allocs.get(e.id) || [];
+      const allocPct = al.reduce((s, x) => s + x.pct, 0);
+      return {
+        id: e.id,
+        code: e.code,
+        name: e.name,
+        email: e.email,
+        department: e.department || 'Default',
+        section: e.section,
+        exp: e.exp_years,
+        reviewer_id: e.reviewer_id,
+        approver_id: e.approver_id,
+        skillYear: skillByYear.get(e.id) || null,
+        skills: skillFinals.get(e.id) || {},
+        subSkills: subFinals.get(e.id) || {},
+        goals: goals.get(e.id) || {},
+        allocations: al,
+        allocPct,
+        freePct: Math.max(0, 100 - allocPct),
+      };
+    });
+  }
+
+  // ---------- feasibility calculation ----------
+  function evaluateProject(demands, roster, engById, multMap, durationMonths) {
+    const dur = Math.max(0.25, Number(durationMonths) || 6);
+    const bySkill = [];
+    const empSet = new Set();
+    let totalEm = 0, growthHits = 0, maxEst = 0, anyUnstaffed = false, bottleneckSkill = null, worstRisk = 'ok';
+    const rankRisk = r => (r === 'red' ? 2 : r === 'amber' ? 1 : 0);
+
+    for (const d of demands) {
+      const code = d.skillCode;
+      const effortEm = Math.max(0, Number(d.effortEm) || 0);
+      const minLead = Number(d.minLeadLevel) || 3;
+      totalEm += effortEm;
+      const assigned = [];
+      let rawSpeed = 0, juniors = 0, mentorCap = 0, mentorNeed = 0, hasLead = false, skillGrowth = 0;
+
+      for (const r of roster) {
+        if (r.skillCode !== code) continue;
+        const e = engById.get(Number(r.employeeId));
+        if (!e) continue;
+        const pct = Number(r.allocPct) || 0;
+        if (pct <= 0) continue;
+        empSet.add(e.id);
+        const lv = e.skills[code] != null ? Number(e.skills[code]) : null;
+        const mInfo = lv != null ? (multMap[lv] || { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 }) : { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 };
+        const share = pct / 100;
+        const contrib = mInfo.mult * share;
+        rawSpeed += contrib;
+        if (lv != null && lv >= minLead) hasLead = true;
+        if (lv == null || lv <= 2) {
+          juniors++;
+          mentorNeed += mInfo.mentor_need * share;
+        } else if (lv >= 4) {
+          mentorCap += mInfo.mentor_cap;
+        }
+        const goal = e.goals[code] != null ? Number(e.goals[code]) : null;
+        const isGrowth = lv != null && lv <= 2 && goal != null && goal > lv;
+        if (isGrowth) { skillGrowth++; growthHits++; }
+        assigned.push({ employeeId: e.id, code: e.code, name: e.name, allocPct: pct, level: lv, mult: mInfo.mult, contrib: r2(contrib), isGrowth, goal });
+      }
+
+      let mentorOverhead = 0;
+      if (juniors > mentorCap) mentorOverhead = mentorNeed;
+      else if (juniors > 0) mentorOverhead = mentorNeed * 0.5;
+      const effSpeed = Math.max(0, rawSpeed - mentorOverhead);
+      const reqSpeed = effortEm / dur;
+      const estMonths = effSpeed > 0.01 ? effortEm / effSpeed : null;
+      let risk = 'ok';
+      if (effortEm > 0) {
+        if (effSpeed <= 0.01 || !hasLead || (estMonths != null && estMonths > dur * 1.15)) risk = 'red';
+        else if ((estMonths != null && estMonths > dur) || juniors > mentorCap) risk = 'amber';
+      }
+      if (effortEm > 0 && estMonths == null) anyUnstaffed = true;
+      if (estMonths != null && estMonths > maxEst) { maxEst = estMonths; bottleneckSkill = code; }
+      if (rankRisk(risk) > rankRisk(worstRisk)) worstRisk = risk;
+      const flags = [];
+      if (effortEm > 0 && assigned.length === 0) flags.push('Unstaffed');
+      else if (effortEm > 0 && !hasLead) flags.push('No L' + minLead + '+ lead');
+      if (juniors > mentorCap) flags.push('Mentor shortage (' + juniors + ' jr / ' + mentorCap + ' cap)');
+      if (estMonths != null && estMonths > dur) flags.push('Over target (+' + r1(estMonths - dur) + 'm)');
+      bySkill.push({
+        skillCode: code,
+        effortEm: r2(effortEm),
+        minLeadLevel: minLead,
+        reqSpeed: r2(reqSpeed),
+        rawSpeed: r2(rawSpeed),
+        mentorOverhead: r2(mentorOverhead),
+        effSpeed: r2(effSpeed),
+        estMonths: r2(estMonths),
+        hasLead,
+        juniors,
+        mentorCap,
+        growthCount: skillGrowth,
+        risk,
+        flags,
+        assigned,
+      });
+    }
+
+    return {
+      totalEm: r2(totalEm),
+      durationMonths: r2(dur),
+      estMonths: anyUnstaffed ? null : (maxEst > 0 ? r2(maxEst) : (demands.length ? 0 : null)),
+      bottleneckSkill: anyUnstaffed ? (bySkill.find(x => x.effortEm > 0 && x.estMonths == null) || {}).skillCode || null : bottleneckSkill,
+      overallRisk: worstRisk,
+      headcount: empSet.size,
+      growthHits,
+      bySkill,
+    };
+  }
+
+  // ---------- endpoints ----------
+  function capacityGet(me, q, year) {
+    const sc = scopeOf(me);
+    needCap(sc);
+    const period = parsePeriod(q);
+    const deptF = String(q.get('department') || 'All').trim();
+    const secF = String(q.get('section') || 'All').trim();
+    const mults = getMultipliers();
+    const multMap = multMapOf(mults);
+    const skills = activeSkills(year);
+    const subs = activeSubskills(year);
+    const allEngs = loadEngineers(year, period).filter(sc.canViewEmp);
+    const departments = [...new Set(allEngs.map(e => e.department))].sort();
+    const sections = [...new Set(allEngs.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
+    const engs = allEngs.filter(e => {
+      if (deptF !== 'All' && e.department !== deptF) return false;
+      const sk = e.department === 'Default' ? e.section : e.department + '/' + e.section;
+      if (secF !== 'All' && sk !== secF && e.section !== secF) return false;
+      return true;
+    });
+
+    // Group matrix by scope key (department/section)
+    const groups = new Map();
+    for (const e of engs) {
+      const key = e.department === 'Default' ? e.section : e.department + '/' + e.section;
+      if (!groups.has(key)) groups.set(key, { scope: key, department: e.department, section: e.section, list: [] });
+      groups.get(key).list.push(e);
+    }
+    const calcCell = (list, code) => {
+      let hc = 0, effHc = 0, freeEffHc = 0, l45 = 0, l3 = 0, l12 = 0, unrated = 0;
+      for (const e of list) {
+        const lv = e.skills[code];
+        if (lv == null) { unrated++; continue; }
+        hc++;
+        const m = (multMap[lv] || { mult: 0.35 }).mult;
+        effHc += m;
+        freeEffHc += m * (e.freePct / 100);
+        if (lv >= 4) l45++;
+        else if (lv === 3) l3++;
+        else l12++;
+      }
+      const ready = l45 + l3;
+      const busRisk = ready === 0 ? 'red' : ready === 1 ? 'amber' : 'ok';
+      return { hc, unrated, effHc: r2(effHc), freeEffHc: r2(freeEffHc), l45, l3, l12, busRisk };
+    };
+    const matrix = [...groups.values()]
+      .sort((a, b) => a.scope.localeCompare(b.scope))
+      .map(g => {
+        const bySkill = {};
+        for (const k of skills) bySkill[k.code] = calcCell(g.list, k.code);
+        return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, skills: bySkill };
+      });
+    const totalSkills = {};
+    let criticalSkills = 0, warnSkills = 0;
+    for (const k of skills) {
+      const c = calcCell(engs, k.code);
+      totalSkills[k.code] = c;
+      if (c.busRisk === 'red') criticalSkills++;
+      else if (c.busRisk === 'amber') warnSkills++;
+    }
+    let multSum = 0, multCnt = 0;
+    for (const e of engs) {
+      for (const k of skills) {
+        const lv = e.skills[k.code];
+        if (lv != null) { multSum += (multMap[lv] || { mult: 0.35 }).mult; multCnt++; }
+      }
+    }
+    const readyLeads = engs.filter(e => Object.values(e.skills).some(v => v >= 4)).length;
+    const subRisk = subs.map(b => {
+      let l45 = 0, l3 = 0, l12 = 0;
+      for (const e of engs) {
+        const lv = e.subSkills[b.id];
+        if (lv == null) continue;
+        if (lv >= 4) l45++; else if (lv === 3) l3++; else l12++;
+      }
+      const ready = l45 + l3;
+      return { id: b.id, skill: b.skill, name: b.name, l45, l3, l12, ready, risk: ready === 0 ? 'red' : ready === 1 ? 'amber' : 'ok' };
+    }).filter(x => x.risk !== 'ok').sort((a, b) => a.ready - b.ready || a.skill.localeCompare(b.skill));
+
+    return {
+      year,
+      period,
+      periods: periodList(period),
+      multipliers: mults,
+      ewPerEm: EW_PER_EM,
+      skills,
+      departments,
+      sections,
+      summary: {
+        engineers: engs.length,
+        avgMultiplier: multCnt ? r2(multSum / multCnt) : null,
+        criticalSkills,
+        warnSkills,
+        readyLeads,
+      },
+      matrix,
+      total: { scope: 'Total', count: engs.length, skills: totalSkills },
+      subRisk: subRisk.slice(0, 40),
+      engineers: engs.map(e => ({
+        id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
+        exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
+      })),
+      canManage: sc.isManager,
+      canEditMult: sc.canEditMult,
+      isManager: sc.isManager,
+      myDept: sc.dept,
+      mySection: sc.section,
+    };
+  }
+
+  function multipliersSave(me, body) {
+    const sc = scopeOf(me);
+    if (!sc.canEditMult) throw err(403, 'Admin only');
+    const items = Array.isArray(body.multipliers) ? body.multipliers : null;
+    if (!items || items.length !== 5) throw err(400, 'provide all 5 levels (1-5)');
+    const seen = new Set();
+    for (const m of items) {
+      const lv = Number(m.level), mult = Number(m.mult), mn = Number(m.mentor_need), mc = Number(m.mentor_cap);
+      if (!Number.isInteger(lv) || lv < 1 || lv > 5 || seen.has(lv)) throw err(400, 'levels must be 1..5');
+      seen.add(lv);
+      if (!Number.isFinite(mult) || mult < 0.05 || mult > 5) throw err(400, 'multiplier must be between 0.05 and 5');
+      if (!Number.isFinite(mn) || mn < 0 || mn > 2) throw err(400, 'mentor_need must be between 0 and 2');
+      if (!Number.isInteger(mc) || mc < 0 || mc > 20) throw err(400, 'mentor_cap must be 0..20');
+    }
+    return tx(() => {
+      const st = db.prepare('INSERT INTO plan_multiplier(level,mult,mentor_need,mentor_cap) VALUES (?,?,?,?) ON CONFLICT(level) DO UPDATE SET mult=excluded.mult, mentor_need=excluded.mentor_need, mentor_cap=excluded.mentor_cap');
+      for (const m of items) st.run(Number(m.level), r2(Number(m.mult)), r2(Number(m.mentor_need)), Number(m.mentor_cap));
+      audit(me.email, 'Updated planning multipliers', 'plan_multiplier', '-', items.map(m => 'L' + m.level + '=' + r2(Number(m.mult))).join(', '));
+      return { ok: true, multipliers: getMultipliers() };
+    });
+  }
+
+  function hydrateProject(p, multMap, year, engCache) {
+    const demands = all('SELECT skill_code skillCode, effort_em effortEm, min_lead_level minLeadLevel FROM plan_demand WHERE project_id=? ORDER BY skill_code', p.id);
+    const roster = all(`SELECT r.employee_id employeeId, r.skill_code skillCode, r.alloc_pct allocPct, e.code, e.name
+      FROM plan_roster r JOIN employee e ON e.id=r.employee_id WHERE r.project_id=? ORDER BY r.skill_code, e.code`, p.id);
+    let engById = engCache.get(p.period);
+    if (!engById) {
+      engById = new Map(loadEngineers(year, p.period).map(e => [e.id, e]));
+      engCache.set(p.period, engById);
+    }
+    const evalRes = evaluateProject(demands, roster, engById, multMap, p.duration_months);
+    return {
+      id: p.id, name: p.name, scenario: p.scenario, department: p.department, section: p.section,
+      period: p.period, durationMonths: p.duration_months, unit: p.unit, status: p.status, notes: p.notes,
+      createdBy: p.created_by, updatedAt: p.updated_at,
+      demands, roster, eval: evalRes,
+    };
+  }
+
+  function projectsGet(me, q, year) {
+    const sc = scopeOf(me);
+    needCap(sc);
+    const mults = getMultipliers();
+    const multMap = multMapOf(mults);
+    const engCache = new Map();
+    const rows = all('SELECT * FROM plan_project ORDER BY updated_at DESC, id DESC').filter(sc.canViewProj);
+    const projects = rows.map(p => ({ ...hydrateProject(p, multMap, year, engCache), canEdit: sc.canEditProj(p) }));
+    const period = parsePeriod(q);
+    const engs = loadEngineers(year, period).filter(sc.canViewEmp).map(e => ({
+      id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
+      exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
+    }));
+    return {
+      year,
+      period,
+      periods: periodList(period),
+      ewPerEm: EW_PER_EM,
+      multipliers: mults,
+      skills: activeSkills(year),
+      departments: [...new Set(engs.map(e => e.department))].sort(),
+      projects,
+      engineers: engs,
+      canManage: sc.isManager,
+      myDept: sc.dept,
+      mySection: sc.section,
+    };
+  }
+
+  function projectsSave(me, body, year) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const name = String(body.name || '').trim();
+    if (!name || name.length > 80) throw err(400, 'project name is required (max 80 chars)');
+    const scenario = String(body.scenario || 'Baseline').trim().slice(0, 40) || 'Baseline';
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const dur = Number(body.durationMonths);
+    if (!Number.isFinite(dur) || dur < 0.25 || dur > 60) throw err(400, 'duration must be 0.25 to 60 months');
+    const unit = body.unit === 'EW' ? 'EW' : 'EM';
+    const status = ['Draft', 'Active', 'Archived'].includes(body.status) ? body.status : 'Draft';
+    const notes = String(body.notes || '').trim().slice(0, 1000);
+    let department = String(body.department || '').trim() || (sc.dept || 'All');
+    let section = String(body.section || '').trim() || (sc.section || 'All');
+    if (sc.role === 'DeptHead') department = sc.dept;
+    if (sc.role === 'Approver') { department = sc.dept; section = sc.section; }
+
+    const demands = Array.isArray(body.demands) ? body.demands : [];
+    const seenSk = new Set();
+    const cleanDem = [];
+    for (const d of demands) {
+      const code = String(d.skillCode || '').trim().toUpperCase();
+      const em = Number(d.effortEm);
+      const ml = Number(d.minLeadLevel) || 3;
+      if (!code || seenSk.has(code)) continue;
+      if (!Number.isFinite(em) || em <= 0 || em > 1000) throw err(400, 'effort for ' + code + ' must be > 0');
+      if (!Number.isInteger(ml) || ml < 1 || ml > 5) throw err(400, 'min lead level must be 1..5');
+      seenSk.add(code);
+      cleanDem.push({ skillCode: code, effortEm: r2(em), minLeadLevel: ml });
+    }
+    const roster = Array.isArray(body.roster) ? body.roster : [];
+    const cleanRos = [];
+    const seenRos = new Set();
+    for (const r of roster) {
+      const eid = Number(r.employeeId), code = String(r.skillCode || '').trim().toUpperCase(), pct = Math.round(Number(r.allocPct));
+      if (!Number.isInteger(eid) || !code || !seenSk.has(code)) continue;
+      if (!Number.isInteger(pct) || pct < 5 || pct > 100) throw err(400, 'allocation % must be 5..100');
+      const key = eid + '|' + code;
+      if (seenRos.has(key)) continue;
+      seenRos.add(key);
+      cleanRos.push({ employeeId: eid, skillCode: code, allocPct: pct });
+    }
+
+    const existingId = body.id != null ? Number(body.id) : null;
+    if (existingId) {
+      const ex = one('SELECT * FROM plan_project WHERE id=?', existingId);
+      if (!ex) throw err(404, 'project not found');
+      if (!sc.canEditProj(ex)) throw err(403, 'you cannot edit this project');
+    }
+    if (!sc.canEditProj({ department, section })) throw err(403, 'project scope is outside your permission');
+
+    const ts = stamp();
+    const id = tx(() => {
+      let pid = existingId;
+      if (pid) {
+        run('UPDATE plan_project SET name=?, scenario=?, department=?, section=?, period=?, duration_months=?, unit=?, status=?, notes=?, updated_at=? WHERE id=?',
+          name, scenario, department, section, period, r2(dur), unit, status, notes, ts, pid);
+        run('DELETE FROM plan_demand WHERE project_id=?', pid);
+        run('DELETE FROM plan_roster WHERE project_id=?', pid);
+      } else {
+        pid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+          name, scenario, department, section, period, r2(dur), unit, status, notes, me.email, ts).lastInsertRowid);
+      }
+      const stD = db.prepare('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) VALUES (?,?,?,?)');
+      for (const d of cleanDem) stD.run(pid, d.skillCode, d.effortEm, d.minLeadLevel);
+      const stR = db.prepare('INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) VALUES (?,?,?,?)');
+      for (const r of cleanRos) stR.run(pid, r.employeeId, r.skillCode, r.allocPct);
+      audit(me.email, existingId ? 'Updated project plan' : 'Created project plan', name + ' (' + scenario + ')', '-', period + ', ' + cleanDem.length + ' skill(s), ' + cleanRos.length + ' assignment(s)');
+      return pid;
+    });
+    const multMap = multMapOf(getMultipliers());
+    const proj = hydrateProject(one('SELECT * FROM plan_project WHERE id=?', id), multMap, year, new Map());
+    return { ok: true, project: { ...proj, canEdit: true } };
+  }
+
+  function projectsClone(me, body, year) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const ex = one('SELECT * FROM plan_project WHERE id=?', Number(body.id));
+    if (!ex) throw err(404, 'project not found');
+    if (!sc.canViewProj(ex)) throw err(403, 'not permitted');
+    const scenario = String(body.scenario || (ex.scenario + ' copy')).trim().slice(0, 40) || 'Scenario 2';
+    const department = sc.role === 'Admin' ? ex.department : sc.dept;
+    const section = sc.role === 'Approver' ? sc.section : ex.section;
+    const ts = stamp();
+    const pid = tx(() => {
+      const nid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        ex.name, scenario, department, section, ex.period, ex.duration_months, ex.unit, 'Draft', ex.notes, me.email, ts).lastInsertRowid);
+      run('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) SELECT ?, skill_code, effort_em, min_lead_level FROM plan_demand WHERE project_id=?', nid, ex.id);
+      run('INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) SELECT ?, employee_id, skill_code, alloc_pct FROM plan_roster WHERE project_id=?', nid, ex.id);
+      audit(me.email, 'Cloned project plan', ex.name + ' (' + scenario + ')', ex.scenario, scenario);
+      return nid;
+    });
+    const multMap = multMapOf(getMultipliers());
+    return { ok: true, project: { ...hydrateProject(one('SELECT * FROM plan_project WHERE id=?', pid), multMap, year, new Map()), canEdit: true } };
+  }
+
+  function projectsDelete(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const ex = one('SELECT * FROM plan_project WHERE id=?', Number(body.id));
+    if (!ex) throw err(404, 'project not found');
+    if (!sc.canEditProj(ex)) throw err(403, 'you cannot delete this project');
+    tx(() => {
+      run('DELETE FROM plan_project WHERE id=?', ex.id);
+      audit(me.email, 'Deleted project plan', ex.name + ' (' + ex.scenario + ')', ex.period, 'deleted');
+    });
+    return { ok: true };
+  }
+
+  function projectsSuggest(me, body, year) {
+    const sc = scopeOf(me);
+    needCap(sc);
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const dur = Math.max(0.25, Number(body.durationMonths) || 6);
+    const deptF = String(body.department || 'All').trim();
+    const secF = String(body.section || 'All').trim();
+    const includeGrowth = body.includeGrowth !== false;
+    const demands = (Array.isArray(body.demands) ? body.demands : []).map(d => ({
+      skillCode: String(d.skillCode || '').trim().toUpperCase(),
+      effortEm: Math.max(0, Number(d.effortEm) || 0),
+      minLeadLevel: Number(d.minLeadLevel) || 3,
+    })).filter(d => d.skillCode && d.effortEm > 0);
+
+    const multMap = multMapOf(getMultipliers());
+    const pool = loadEngineers(year, period).filter(sc.canViewEmp).filter(e => {
+      if (deptF !== 'All' && e.department !== deptF) return false;
+      if (secF !== 'All' && e.section !== secF && (e.department + '/' + e.section) !== secF) return false;
+      return true;
+    });
+    const engById = new Map(pool.map(e => [e.id, e]));
+    const rem = new Map(pool.map(e => [e.id, e.freePct > 0 ? e.freePct : 100])); // if everyone is 0% free, fall back to nominal pool so suggestion still illustrates
+    const hasFree = pool.some(e => e.freePct > 0);
+    if (hasFree) for (const e of pool) rem.set(e.id, e.freePct);
+
+    const roster = [];
+    const pickPct = avail => (avail >= 100 ? 100 : avail >= 75 ? 75 : avail >= 50 ? 50 : avail >= 25 ? 25 : 0);
+    for (const d of demands) {
+      const needSpeed = d.effortEm / dur;
+      let curSpeed = 0, hasLead = false;
+      const used = new Set();
+      const addEmp = (e, maxPct) => {
+        const avail = rem.get(e.id) || 0;
+        const pct = pickPct(Math.min(avail, maxPct));
+        if (pct < 25 || used.has(e.id)) return false;
+        const lv = e.skills[d.skillCode] || 1;
+        const mult = (multMap[lv] || { mult: 0.35 }).mult;
+        roster.push({ employeeId: e.id, code: e.code, name: e.name, skillCode: d.skillCode, allocPct: pct });
+        rem.set(e.id, avail - pct);
+        used.add(e.id);
+        curSpeed += mult * (pct / 100);
+        if (lv >= d.minLeadLevel) hasLead = true;
+        return true;
+      };
+      // 1) Lead first
+      const leads = pool.filter(e => (e.skills[d.skillCode] || 0) >= d.minLeadLevel && (rem.get(e.id) || 0) >= 25)
+        .sort((a, b) => (b.skills[d.skillCode] || 0) - (a.skills[d.skillCode] || 0) || (rem.get(b.id) || 0) - (rem.get(a.id) || 0));
+      if (leads.length) addEmp(leads[0], needSpeed < 0.75 ? 50 : 100);
+
+      // 2) Optional growth pick (L2 with higher personal goal) if a lead exists
+      if (includeGrowth && hasLead && curSpeed < needSpeed) {
+        const growth = pool.filter(e => !used.has(e.id) && e.skills[d.skillCode] === 2 && (e.goals[d.skillCode] || 0) >= 3 && (rem.get(e.id) || 0) >= 25)
+          .sort((a, b) => (rem.get(b.id) || 0) - (rem.get(a.id) || 0));
+        if (growth.length) addEmp(growth[0], 50);
+      }
+
+      // 3) Remaining executors (L3+ highest level & availability)
+      const execs = pool.filter(e => !used.has(e.id) && (e.skills[d.skillCode] || 0) >= 3 && (rem.get(e.id) || 0) >= 25)
+        .sort((a, b) => (b.skills[d.skillCode] || 0) - (a.skills[d.skillCode] || 0) || (rem.get(b.id) || 0) - (rem.get(a.id) || 0));
+      for (const e of execs) {
+        if (curSpeed >= needSpeed) break;
+        const lv = e.skills[d.skillCode] || 3;
+        const m = (multMap[lv] || { mult: 1 }).mult;
+        const gap = Math.max(0.25, needSpeed - curSpeed);
+        const wantPct = Math.min(100, Math.ceil((gap / m) * 4) * 25);
+        addEmp(e, wantPct);
+      }
+      // 4) Fallback to L2 if still short
+      if (curSpeed < needSpeed) {
+        const l2s = pool.filter(e => !used.has(e.id) && (e.skills[d.skillCode] || 0) >= 1 && (rem.get(e.id) || 0) >= 25)
+          .sort((a, b) => (b.skills[d.skillCode] || 0) - (a.skills[d.skillCode] || 0));
+        for (const e of l2s) {
+          if (curSpeed >= needSpeed) break;
+          addEmp(e, 100);
+        }
+      }
+    }
+    return {
+      ok: true,
+      roster,
+      eval: evaluateProject(demands, roster, engById, multMap, dur),
+    };
+  }
+
+  // ---------- allocations & self-update approval flow ----------
+  function cleanAllocItems(items) {
+    if (!Array.isArray(items)) throw err(400, 'items list required');
+    if (items.length > 10) throw err(400, 'maximum 10 project rows per engineer');
+    const byName = new Map();
+    for (const it of items) {
+      const proj = String((it && (it.project || it.project_name)) || '').trim().slice(0, 60);
+      const pct = Math.round(Number(it && it.pct));
+      if (!proj) continue;
+      if (!Number.isInteger(pct) || pct < 0 || pct > 100) throw err(400, 'percentage must be 0..100 for ' + proj);
+      if (pct === 0) continue;
+      byName.set(proj, Math.min(100, (byName.get(proj) || 0) + pct));
+    }
+    const out = [...byName.entries()].map(([project, pct]) => ({ project, pct }));
+    const total = out.reduce((s, x) => s + x.pct, 0);
+    if (total > 150) throw err(400, 'total allocation cannot exceed 150%');
+    return out;
+  }
+
+  function replaceAllocations(empId, period, items, actorEmail) {
+    const ts = stamp();
+    run('DELETE FROM plan_allocation WHERE employee_id=? AND period=?', empId, period);
+    const st = db.prepare('INSERT INTO plan_allocation(employee_id,period,project_name,pct,updated_by,updated_at) VALUES (?,?,?,?,?,?)');
+    for (const it of items) st.run(empId, period, it.project, it.pct, actorEmail, ts);
+  }
+
+  function allocationsGet(me, q, year) {
+    const sc = scopeOf(me);
+    const period = parsePeriod(q);
+    const deptF = String(q.get('department') || 'All').trim();
+    const secF = String(q.get('section') || 'All').trim();
+    const allEngs = loadEngineers(year, period);
+    const reqRows = new Map(all('SELECT * FROM plan_alloc_request WHERE period=?', period).map(r => [r.employee_id, r]));
+    const parseSub = r => {
+      if (!r || !r.submitted_json) return null;
+      try { return JSON.parse(r.submitted_json); } catch (_) { return null; }
+    };
+    const fmtReq = r => r ? {
+      status: r.status, requestedBy: r.requested_by, requestedAt: r.requested_at,
+      submittedItems: parseSub(r), submittedAt: r.submitted_at, note: r.note || '',
+      decidedBy: r.decided_by || '', decidedAt: r.decided_at || '', decisionComment: r.decision_comment || '',
+    } : null;
+
+    if (!sc.isManager) {
+      const own = allEngs.find(e => e.id === me.id);
+      return {
+        year, period, periods: periodList(period), canManage: false, selfOnly: true,
+        engineers: own ? [{
+          id: own.id, code: own.code, name: own.name, email: own.email,
+          department: own.department, section: own.section, allocations: own.allocations,
+          allocPct: own.allocPct, freePct: own.freePct, request: fmtReq(reqRows.get(own.id)),
+        }] : [],
+        pendingApprovals: [],
+        supplyDemand: [],
+        departments: own ? [own.department] : [],
+        sections: own ? [own.section] : [],
+      };
+    }
+
+    const visibleEngs = allEngs.filter(sc.canViewEmp);
+    const departments = [...new Set(visibleEngs.map(e => e.department))].sort();
+    const sections = [...new Set(visibleEngs.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
+    const filtered = visibleEngs.filter(e => {
+      if (deptF !== 'All' && e.department !== deptF) return false;
+      const sk = e.department === 'Default' ? e.section : e.department + '/' + e.section;
+      if (secF !== 'All' && sk !== secF && e.section !== secF) return false;
+      return true;
+    });
+
+    const engineers = filtered.map(e => ({
+      id: e.id, code: e.code, name: e.name, email: e.email,
+      department: e.department, section: e.section, allocations: e.allocations,
+      allocPct: e.allocPct, freePct: e.freePct,
+      canEdit: sc.canManageEmp(e),
+      request: fmtReq(reqRows.get(e.id)),
+    }));
+
+    const pendingApprovals = allEngs
+      .filter(e => sc.canManageEmp(e) && (sc.role === 'Admin' || e.id !== me.id))
+      .map(e => ({ e, r: reqRows.get(e.id) }))
+      .filter(x => x.r && x.r.status === 'Submitted')
+      .map(x => ({
+        code: x.e.code, name: x.e.name, department: x.e.department, section: x.e.section,
+        period, submittedItems: parseSub(x.r) || [], note: x.r.note || '',
+        submittedAt: x.r.submitted_at, current: x.e.allocations,
+      }));
+
+    // Supply vs. Demand for the selected period (in standard EM capacity per quarter = 3 months)
+    const multMap = multMapOf(getMultipliers());
+    const skills = activeSkills(year);
+    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status<>'Archived'", period).filter(sc.canViewProj);
+    const demandBySkill = {};
+    for (const pr of projRows) {
+      for (const d of all('SELECT skill_code, effort_em FROM plan_demand WHERE project_id=?', pr.id)) {
+        const qShare = Math.min(1, 3 / Math.max(0.25, pr.duration_months));
+        demandBySkill[d.skill_code] = (demandBySkill[d.skill_code] || 0) + d.effort_em * qShare;
+      }
+    }
+    const supplyDemand = skills.map(k => {
+      let supplyEm = 0, freeEm = 0;
+      for (const e of filtered) {
+        const lv = e.skills[k.code];
+        if (lv == null) continue;
+        const m = (multMap[lv] || { mult: 0.35 }).mult;
+        supplyEm += m * 3; // 3 months per quarter
+        freeEm += m * 3 * (e.freePct / 100);
+      }
+      const demandEm = demandBySkill[k.code] || 0;
+      return {
+        skill: k.code, name: k.name,
+        supplyEm: r2(supplyEm), freeEm: r2(freeEm), demandEm: r2(demandEm),
+        utilPct: supplyEm > 0 ? Math.round((demandEm / supplyEm) * 100) : 0,
+      };
+    });
+
+    return {
+      year, period, prevPeriod: prevPeriod(period), periods: periodList(period),
+      canManage: true, selfOnly: false,
+      departments, sections, engineers, pendingApprovals, supplyDemand,
+    };
+  }
+
+  function allocationsSave(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const e = one("SELECT * FROM employee WHERE code=? AND active=1", String(body.code || ''));
+    if (!e) throw err(404, 'engineer not found');
+    if (!sc.canManageEmp(e)) throw err(403, 'you can only manage allocations in your scope');
+    const items = cleanAllocItems(body.items);
+    tx(() => {
+      replaceAllocations(e.id, period, items, me.email);
+      audit(me.email, 'Updated allocation', e.name + ' (' + period + ')', '-', items.map(x => x.project + ' ' + x.pct + '%').join(', ') || 'cleared');
+    });
+    return { ok: true, period, items, allocPct: items.reduce((s, x) => s + x.pct, 0) };
+  }
+
+  function allocationsCopyPrev(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const from = isPeriod(body.fromPeriod) ? body.fromPeriod : prevPeriod(period);
+    const overwrite = body.overwrite === true;
+    const engs = all("SELECT * FROM employee WHERE role='Engineer' AND active=1").filter(sc.canManageEmp);
+    let copied = 0;
+    tx(() => {
+      const ts = stamp();
+      const st = db.prepare('INSERT OR REPLACE INTO plan_allocation(employee_id,period,project_name,pct,updated_by,updated_at) VALUES (?,?,?,?,?,?)');
+      for (const e of engs) {
+        const src = all('SELECT project_name, pct FROM plan_allocation WHERE employee_id=? AND period=?', e.id, from);
+        if (!src.length) continue;
+        const hasDst = one('SELECT COUNT(*) c FROM plan_allocation WHERE employee_id=? AND period=?', e.id, period).c > 0;
+        if (hasDst && !overwrite) continue;
+        if (overwrite) run('DELETE FROM plan_allocation WHERE employee_id=? AND period=?', e.id, period);
+        for (const r of src) st.run(e.id, period, r.project_name, r.pct, me.email, ts);
+        copied++;
+      }
+      audit(me.email, 'Copied allocations', period, from, copied + ' engineer(s) copied');
+    });
+    return { ok: true, fromPeriod: from, period, copied };
+  }
+
+  function parseCsv(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    const first = text.split(/\r?\n/, 1)[0] || '';
+    const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === sep) { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; rows.push(row); row = []; }
+      else cur += c;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    return rows.filter(r => r.some(x => String(x).trim() !== ''));
+  }
+
+  function allocationsImport(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const rows = parseCsv(body.csv);
+    if (rows.length < 2) throw err(400, 'CSV needs header (email, project, period, pct) and at least one row');
+    if (rows.length > 501) throw err(400, 'too many rows (max 500)');
+    const norm = s => String(s || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+    const head = rows[0].map(h => {
+      const n = norm(h);
+      if (n === 'email' || n === 'mail') return 'email';
+      if (n === 'project' || n === 'projectname' || n === 'task') return 'project';
+      if (n === 'period' || n === 'quarter') return 'period';
+      if (n === 'pct' || n === 'percent' || n === 'allocation' || n === 'alloc') return 'pct';
+      return null;
+    });
+    if (!head.includes('email') || !head.includes('project') || !head.includes('pct')) {
+      throw err(400, 'header must contain email, project, pct (optional: period)');
+    }
+    const defPer = isPeriod(body.period) ? body.period : defaultPeriod();
+    const emps = new Map(all('SELECT * FROM employee WHERE active=1').map(e => [e.email.toLowerCase(), e]));
+    const grouped = new Map();
+    const errors = [];
+    rows.slice(1).forEach((cells, i) => {
+      const o = {}; head.forEach((k, j) => { if (k) o[k] = String(cells[j] == null ? '' : cells[j]).trim(); });
+      const line = i + 2;
+      const e = emps.get((o.email || '').toLowerCase());
+      if (!e) { errors.push('line ' + line + ': email not found (' + o.email + ')'); return; }
+      if (!sc.canManageEmp(e)) { errors.push('line ' + line + ': ' + e.email + ' is outside your scope'); return; }
+      const per = o.period ? o.period.toUpperCase() : defPer;
+      if (!isPeriod(per)) { errors.push('line ' + line + ': invalid period (' + per + ', use YYYY-Q1..Q4)'); return; }
+      const pct = Math.round(Number(o.pct));
+      if (!o.project || !Number.isInteger(pct) || pct < 0 || pct > 100) { errors.push('line ' + line + ': invalid project/pct'); return; }
+      const k = e.id + '|' + per;
+      if (!grouped.has(k)) grouped.set(k, { emp: e, period: per, items: [] });
+      grouped.get(k).items.push({ project: o.project, pct });
+    });
+    if (body.apply !== true || errors.length) {
+      return { ok: true, applied: false, groups: grouped.size, rows: rows.length - 1, errors: errors.slice(0, 15) };
+    }
+    tx(() => {
+      for (const g of grouped.values()) {
+        const cleaned = cleanAllocItems(g.items);
+        replaceAllocations(g.emp.id, g.period, cleaned, me.email);
+      }
+      audit(me.email, 'Imported allocations CSV', defPer, '-', grouped.size + ' engineer-period group(s)');
+    });
+    return { ok: true, applied: true, groups: grouped.size, rows: rows.length - 1, errors: [] };
+  }
+
+  function allocationsRequestUpdate(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const note = String(body.note || '').trim().slice(0, 400);
+    let targets = all("SELECT * FROM employee WHERE role='Engineer' AND active=1").filter(sc.canManageEmp);
+    if (body.all !== true) {
+      const codes = new Set((Array.isArray(body.codes) ? body.codes : []).map(String));
+      targets = targets.filter(e => codes.has(e.code));
+    }
+    if (!targets.length) throw err(400, 'no engineers selected in your scope');
+    const ts = stamp();
+    tx(() => {
+      const st = db.prepare(`INSERT INTO plan_alloc_request(employee_id,period,status,requested_by,requested_at,submitted_json,submitted_at,note,decided_by,decided_at,decision_comment)
+        VALUES (?,?,'Requested',?,?,NULL,NULL,?,NULL,NULL,NULL)
+        ON CONFLICT(employee_id,period) DO UPDATE SET status='Requested', requested_by=excluded.requested_by, requested_at=excluded.requested_at, note=excluded.note, decided_by=NULL, decided_at=NULL, decision_comment=NULL`);
+      for (const e of targets) st.run(e.id, period, me.email, ts, note);
+      audit(me.email, 'Requested allocation update', period, '-', targets.length + ' engineer(s)' + (note ? ' (' + note + ')' : ''));
+    });
+    return { ok: true, period, requested: targets.length };
+  }
+
+  function allocationsSubmitSelf(me, body) {
+    if (!me || me.role === 'Guest' || me.id < 0) throw err(403, 'sign in as an engineer to submit');
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const req = one('SELECT * FROM plan_alloc_request WHERE employee_id=? AND period=?', me.id, period);
+    if (!req || (req.status !== 'Requested' && req.status !== 'Rejected')) {
+      throw err(409, 'your manager has not requested an allocation update for ' + period);
+    }
+    const items = cleanAllocItems(body.items);
+    const note = String(body.note || '').trim().slice(0, 400);
+    const ts = stamp();
+    tx(() => {
+      run("UPDATE plan_alloc_request SET status='Submitted', submitted_json=?, submitted_at=?, note=? WHERE employee_id=? AND period=?",
+        JSON.stringify(items), ts, note, me.id, period);
+      audit(me.email, 'Submitted allocation update', me.name + ' (' + period + ')', req.status, items.map(x => x.project + ' ' + x.pct + '%').join(', ') || '0%');
+    });
+    return { ok: true, period, status: 'Submitted', items };
+  }
+
+  function allocationsDecide(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const period = isPeriod(body.period) ? body.period : defaultPeriod();
+    const e = one("SELECT * FROM employee WHERE code=? AND active=1", String(body.code || ''));
+    if (!e) throw err(404, 'engineer not found');
+    if (!sc.canManageEmp(e)) throw err(403, 'you can only decide requests in your scope');
+    if (e.id === me.id && sc.role !== 'Admin' && !isTestAdmin(me)) throw err(403, 'you cannot approve your own allocation update');
+    const req = one('SELECT * FROM plan_alloc_request WHERE employee_id=? AND period=?', e.id, period);
+    if (!req || req.status !== 'Submitted') throw err(409, 'no submitted allocation update waiting for approval');
+    const decision = body.decision;
+    if (decision !== 'Approved' && decision !== 'Rejected') throw err(400, 'decision must be Approved or Rejected');
+    const comment = String(body.comment || '').trim().slice(0, 400);
+    if (decision === 'Rejected' && !comment) throw err(400, 'a comment is required when returning an allocation update');
+    const ts = stamp();
+    return tx(() => {
+      if (decision === 'Approved') {
+        const rawItems = Array.isArray(body.items) ? body.items : (req.submitted_json ? JSON.parse(req.submitted_json) : []);
+        const items = cleanAllocItems(rawItems);
+        replaceAllocations(e.id, period, items, me.email);
+        run("UPDATE plan_alloc_request SET status='Approved', decided_by=?, decided_at=?, decision_comment=? WHERE employee_id=? AND period=?",
+          me.email, ts, comment, e.id, period);
+        audit(me.email, 'Approved allocation update', e.name + ' (' + period + ')', 'Submitted', items.map(x => x.project + ' ' + x.pct + '%').join(', ') || '0%');
+        return { ok: true, decision, items };
+      }
+      run("UPDATE plan_alloc_request SET status='Rejected', decided_by=?, decided_at=?, decision_comment=? WHERE employee_id=? AND period=?",
+        me.email, ts, comment, e.id, period);
+      audit(me.email, 'Returned allocation update', e.name + ' (' + period + ')', 'Submitted', 'Rejected: ' + comment);
+      return { ok: true, decision };
+    });
+  }
+
+  function handle(method, p, q, body, me, year) {
+    if (!p.startsWith('/api/planning/')) return undefined;
+    body = body && typeof body === 'object' ? body : {};
+    switch (method + ' ' + p) {
+      case 'GET /api/planning/capacity': return capacityGet(me, q, year);
+      case 'POST /api/planning/multipliers': return multipliersSave(me, body);
+      case 'GET /api/planning/projects': return projectsGet(me, q, year);
+      case 'POST /api/planning/projects/save': return projectsSave(me, body, year);
+      case 'POST /api/planning/projects/clone': return projectsClone(me, body, year);
+      case 'POST /api/planning/projects/delete': return projectsDelete(me, body);
+      case 'POST /api/planning/projects/suggest': return projectsSuggest(me, body, year);
+      case 'GET /api/planning/allocations': return allocationsGet(me, q, year);
+      case 'POST /api/planning/allocations/save': return allocationsSave(me, body);
+      case 'POST /api/planning/allocations/copy-prev': return allocationsCopyPrev(me, body);
+      case 'POST /api/planning/allocations/import': return allocationsImport(me, body);
+      case 'POST /api/planning/allocations/request-update': return allocationsRequestUpdate(me, body);
+      case 'POST /api/planning/allocations/submit-self': return allocationsSubmitSelf(me, body);
+      case 'POST /api/planning/allocations/decide': return allocationsDecide(me, body);
+      default: return undefined;
+    }
+  }
+
+  return { handle };
+}
+
+module.exports = create;

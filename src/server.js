@@ -39,6 +39,7 @@ function auditLog(actor, action, object, before, after) {
   prep('UPDATE audit_log SET version=? WHERE id=?').run('v' + id, id);
 }
 const auth = require('./auth.js')(db, { HttpError, resolveEmail, nowD, audit: auditLog });
+const planning = require('./planning.js')(db, { HttpError, audit: auditLog, nowD });
 const admin = require('./admin.js')(db, { HttpError, snapshot, mail, teams, auth });
 
 // ---------- identity and visibility ----------
@@ -741,10 +742,11 @@ function api(url, res, method = 'GET', body = null, req = null) {
       throw e;
     }
   }
-  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets|my-team)/.test(p)) {
+  if (method !== 'GET' || /^\/api\/(form|change-requests|cell-info|audit|admin|notifications|my-targets|my-team|planning)/.test(p)) {
     try {
       let w = workflow.handle(method, p, q, body, me, year);
       if (w === undefined) w = admin.handle(method, p, q, body, me, year);
+      if (w === undefined) w = planning.handle(method, p, q, body, me, year);
       if (w === undefined) w = notify.handle(method, p, q, body, me, year);
       if (w === undefined) return send(res, 404, { error: 'not found' });
       if (method !== 'GET') { bumpVer(); snapshot.schedule(); mail.schedule(); teams.schedule(); }

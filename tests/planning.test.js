@@ -1,0 +1,212 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const base = process.argv[2];
+let pass = 0, fail = 0;
+const check = (n, c, x) => { if (c) { pass++; console.log('PASS', n); } else { fail++; console.log('FAIL', n, JSON.stringify(x)); } };
+
+async function req(method, p, as, body, qs) {
+  const sep = p.includes('?') ? '&' : '?';
+  const url = base + p + sep + 'year=2026' + (as ? '&as=' + encodeURIComponent(as) : '') + (qs ? '&' + qs : '');
+  const r = await fetch(url, {
+    method,
+    headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
+    body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
+  });
+  let j = null;
+  try { j = await r.json(); } catch (_) {}
+  return { s: r.status, j };
+}
+const get = (p, as, qs) => req('GET', p, as, null, qs);
+const post = (p, as, body) => req('POST', p, as, body);
+
+(async () => {
+  // 1. Guest & role gating
+  let r = await get('/api/planning/capacity');
+  check('guest blocked from capacity -> 403', r.s === 403, r);
+  r = await get('/api/planning/projects');
+  check('guest blocked from projects -> 403', r.s === 403, r);
+  r = await get('/api/planning/allocations');
+  check('guest blocked from allocations -> 403', r.s === 403, r);
+
+  r = await get('/api/planning/capacity', 'eng.a01@example.com');
+  check('engineer blocked from capacity -> 403', r.s === 403, r);
+  r = await get('/api/planning/projects', 'eng.a01@example.com');
+  check('engineer blocked from projects -> 403', r.s === 403, r);
+
+  // 2. Capacity & Risk
+  r = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4');
+  check('dept head gets capacity matrix for all 48 engineers',
+    r.s === 200 && r.j.summary.engineers === 48 && r.j.matrix.length === 3 && r.j.multipliers.length === 5 && r.j.ewPerEm === 4,
+    r.j && { sum: r.j.summary, matrixLen: r.j.matrix && r.j.matrix.length });
+  const a01Cap = r.j.engineers.find(e => e.code === 'A01');
+  check('engineer skillYear populated (approved or fallback)', a01Cap && a01Cap.skillYear >= 2023, a01Cap);
+  const origEff = r.j.total.skills.RTL.effHc;
+  check('effective HC computed > 0 for RTL', typeof origEff === 'number' && origEff > 0, origEff);
+
+  r = await get('/api/planning/capacity', 'manager.a@example.com', 'period=2026-Q4');
+  check('section manager A sees department capacity matrix', r.s === 200 && r.j.matrix.length >= 1 && r.j.canEditMult === false, r.s);
+
+  // 3. Multipliers (Admin only)
+  r = await post('/api/planning/multipliers', 'head.dept@example.com', { multipliers: [{ level: 1, mult: 0.5, mentor_need: 0.2, mentor_cap: 0 }, { level: 2, mult: 0.7, mentor_need: 0.1, mentor_cap: 0 }, { level: 3, mult: 1, mentor_need: 0, mentor_cap: 0 }, { level: 4, mult: 1.5, mentor_need: 0, mentor_cap: 2 }, { level: 5, mult: 1.6, mentor_need: 0, mentor_cap: 3 }] });
+  check('non-admin cannot update multipliers -> 403', r.s === 403, r);
+
+  const customMults = [
+    { level: 1, mult: 0.5, mentor_need: 0.2, mentor_cap: 0 },
+    { level: 2, mult: 0.8, mentor_need: 0.1, mentor_cap: 0 },
+    { level: 3, mult: 1.0, mentor_need: 0, mentor_cap: 0 },
+    { level: 4, mult: 1.5, mentor_need: 0, mentor_cap: 2 },
+    { level: 5, mult: 1.8, mentor_need: 0, mentor_cap: 3 },
+  ];
+  r = await post('/api/planning/multipliers', 'admin.1@example.com', { multipliers: customMults });
+  check('admin updates multipliers', r.s === 200 && r.j.ok === true && r.j.multipliers[4].mult === 1.8, r);
+
+  r = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4');
+  check('effective HC increases after raising multipliers', r.j.total.skills.RTL.effHc > origEff, { origEff, now: r.j.total.skills.RTL.effHc });
+
+  // Reset multipliers back to defaults
+  await post('/api/planning/multipliers', 'admin.1@example.com', {
+    multipliers: [
+      { level: 1, mult: 0.35, mentor_need: 0.25, mentor_cap: 0 },
+      { level: 2, mult: 0.65, mentor_need: 0.15, mentor_cap: 0 },
+      { level: 3, mult: 1.0, mentor_need: 0, mentor_cap: 0 },
+      { level: 4, mult: 1.25, mentor_need: 0, mentor_cap: 2 },
+      { level: 5, mult: 1.4, mentor_need: 0, mentor_cap: 3 },
+    ],
+  });
+
+  // 4. Project Estimator: suggest, save, clone, delete, EM/EW unit, mentor overhead
+  const demands = [
+    { skillCode: 'RTL', effortEm: 10, minLeadLevel: 4 },
+    { skillCode: 'SYN', effortEm: 6, minLeadLevel: 3 },
+  ];
+  r = await post('/api/planning/projects/suggest', 'head.dept@example.com', { demands, durationMonths: 6, period: '2026-Q4', includeGrowth: true });
+  check('auto-suggest returns roster and eval', r.s === 200 && r.j.roster.length > 0 && r.j.eval.totalEm === 16, r.j && { len: r.j.roster.length, ev: r.j.eval && r.j.eval.totalEm });
+
+  const suggestedRoster = r.j.roster;
+  r = await post('/api/planning/projects/save', 'head.dept@example.com', {
+    name: 'RCAR-X5H FE', scenario: 'Plan A', period: '2026-Q4', durationMonths: 6, unit: 'EW', status: 'Active',
+    notes: 'Test plan', demands, roster: suggestedRoster,
+  });
+  check('dept head saves project with EW unit', r.s === 200 && r.j.project.id > 0 && r.j.project.unit === 'EW' && r.j.project.status === 'Active', r);
+  const pid = r.j.project.id;
+
+  r = await post('/api/planning/projects/save', 'head.dept@example.com', {
+    name: 'Bad', period: '2026-Q4', durationMonths: 6, demands: [{ skillCode: 'RTL', effortEm: 0, minLeadLevel: 3 }], roster: [],
+  });
+  check('project rejects effort <= 0 -> 400', r.s === 400, r);
+
+  r = await post('/api/planning/projects/clone', 'head.dept@example.com', { id: pid, scenario: 'Plan B' });
+  check('clone scenario creates second project', r.s === 200 && r.j.project.id !== pid && r.j.project.scenario === 'Plan B', r);
+  const pid2 = r.j.project.id;
+
+  r = await get('/api/planning/projects', 'head.dept@example.com', 'period=2026-Q4');
+  check('projects list includes both scenarios', r.s === 200 && r.j.projects.length === 2, r.j && r.j.projects.length);
+
+  r = await post('/api/planning/projects/delete', 'manager.b@example.com', { id: pid2 });
+  check('section B manager cannot delete Default/All dept project -> 403', r.s === 403, r);
+
+  r = await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pid2 });
+  check('dept head deletes cloned scenario', r.s === 200, r);
+
+  // Mentor overhead check: assign juniors without a lead -> mentorOverhead > 0 & risk === 'red' (no lead)
+  const capRes = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4');
+  const juniors = capRes.j.engineers.filter(e => (e.skills.RTL || 0) <= 2 && e.skills.RTL != null).slice(0, 2);
+  if (juniors.length) {
+    r = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'Junior Test', scenario: 'No Lead', period: '2026-Q4', durationMonths: 3, unit: 'EM',
+      demands: [{ skillCode: 'RTL', effortEm: 6, minLeadLevel: 4 }],
+      roster: juniors.map(e => ({ employeeId: e.id, skillCode: 'RTL', allocPct: 50 })),
+    });
+    const sk = r.j.project.eval.bySkill[0];
+    check('unmentored juniors incur mentor overhead and red risk', r.s === 200 && sk.mentorOverhead > 0 && sk.risk === 'red' && !sk.hasLead, sk);
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: r.j.project.id });
+  }
+
+  // 5. Allocations: direct save, copy-prev, CSV import, supply vs demand
+  r = await post('/api/planning/allocations/save', 'manager.a@example.com', {
+    code: 'A01', period: '2026-Q3', items: [{ project: 'Legacy-Proj', pct: 75 }, { project: 'Support', pct: 25 }],
+  });
+  check('section A manager saves A01 Q3 allocation', r.s === 200 && r.j.allocPct === 100, r);
+
+  r = await post('/api/planning/allocations/save', 'manager.a@example.com', {
+    code: 'B01', period: '2026-Q3', items: [{ project: 'Hack', pct: 50 }],
+  });
+  check('section A manager cannot edit section B allocation -> 403', r.s === 403, r);
+
+  r = await post('/api/planning/allocations/copy-prev', 'manager.a@example.com', { fromPeriod: '2026-Q3', period: '2026-Q4', overwrite: false });
+  check('copy-prev copies A01 into 2026-Q4', r.s === 200 && r.j.copied >= 1, r);
+
+  const csv = 'email,project,period,pct\neng.a02@example.com,RCAR-X5H,2026-Q4,75\neng.a02@example.com,Tools,2026-Q4,25\n';
+  r = await post('/api/planning/allocations/import', 'manager.a@example.com', { csv, period: '2026-Q4', apply: false });
+  check('CSV import preview succeeds', r.s === 200 && r.j.applied === false && r.j.groups === 1 && r.j.errors.length === 0, r);
+
+  r = await post('/api/planning/allocations/import', 'manager.a@example.com', { csv, period: '2026-Q4', apply: true });
+  check('CSV import applies cleanly', r.s === 200 && r.j.applied === true && r.j.groups === 1, r);
+
+  r = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2026-Q4');
+  check('allocations returns supplyDemand with active RTL/SYN demand > 0',
+    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100,
+    r.j && r.j.supplyDemand.find(s => s.skill === 'RTL'));
+
+  // 6. Request self-update -> Engineer submit -> Reject -> Resubmit -> Approve flow + Bell notifications
+  r = await post('/api/planning/allocations/submit-self', 'eng.a03@example.com', { period: '2026-Q4', items: [{ project: 'Sneak', pct: 50 }] });
+  check('engineer cannot self-submit without manager request -> 409', r.s === 409, r);
+
+  r = await post('/api/planning/allocations/request-update', 'manager.a@example.com', { period: '2026-Q4', codes: ['A03'], note: 'Please update for Q4' });
+  check('manager A requests update from A03', r.s === 200 && r.j.requested === 1, r);
+
+  r = await get('/api/notifications', 'eng.a03@example.com');
+  check('A03 bell shows allocation update To do', r.s === 200 && r.j.todo.some(t => t.kind === 'planning' && /Allocation update requested/.test(t.title)), r.j && r.j.todo);
+
+  r = await get('/api/planning/allocations', 'eng.a03@example.com', 'period=2026-Q4');
+  check('A03 sees selfOnly view with Requested status', r.s === 200 && r.j.selfOnly === true && r.j.engineers[0].request.status === 'Requested', r);
+
+  r = await post('/api/planning/allocations/submit-self', 'eng.a03@example.com', { period: '2026-Q4', items: [{ project: 'RCAR-X5H', pct: 75 }], note: 'Main task' });
+  check('A03 submits allocation update', r.s === 200 && r.j.status === 'Submitted', r);
+
+  r = await get('/api/notifications', 'manager.a@example.com');
+  check('manager A bell shows Submitted approval To do', r.s === 200 && r.j.todo.some(t => t.kind === 'planning' && /Approve allocation update/.test(t.title)), r.j && r.j.todo);
+
+  r = await post('/api/planning/allocations/decide', 'manager.a@example.com', { code: 'A03', period: '2026-Q4', decision: 'Rejected', comment: '' });
+  check('reject requires comment -> 400', r.s === 400, r);
+
+  r = await post('/api/planning/allocations/decide', 'manager.a@example.com', { code: 'A03', period: '2026-Q4', decision: 'Rejected', comment: 'Include support %' });
+  check('manager A returns A03 allocation update', r.s === 200 && r.j.decision === 'Rejected', r);
+
+  r = await post('/api/planning/allocations/submit-self', 'eng.a03@example.com', { period: '2026-Q4', items: [{ project: 'RCAR-X5H', pct: 75 }, { project: 'Support', pct: 25 }] });
+  check('A03 resubmits after rejection', r.s === 200 && r.j.status === 'Submitted', r);
+
+  r = await post('/api/planning/allocations/decide', 'manager.a@example.com', { code: 'A03', period: '2026-Q4', decision: 'Approved', items: [{ project: 'RCAR-X5H', pct: 50 }, { project: 'Support', pct: 25 }], comment: 'Adjusted' });
+  check('manager A approves with override', r.s === 200 && r.j.decision === 'Approved', r);
+
+  r = await get('/api/planning/allocations', 'eng.a03@example.com', 'period=2026-Q4');
+  check('A03 allocation updated to 75% and status Approved', r.j.engineers[0].allocPct === 75 && r.j.engineers[0].request.status === 'Approved', r.j.engineers[0]);
+
+  r = await get('/api/notifications', 'manager.a@example.com');
+  check('manager A bell clears approval To do after decision', !r.j.todo.some(t => t.kind === 'planning' && /A03|Approve allocation update/.test(t.title + t.text)), r.j.todo);
+
+  // 7. Sanitized Git backup preserves planning tables
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-plan-san-'));
+  try {
+    const srcDb = path.join(tmp, 'src.db'), dstDb = path.join(tmp, 'dst.db');
+    process.env.SKILL_DB = srcDb;
+    const dbMod = require('../src/db.js');
+    const d = dbMod.open();
+    d.prepare("INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,created_by,updated_at) VALUES ('Keep','Base','All','All','2026-Q4',6,'EM','Active','','admin','2026-12-30')").run();
+    d.close();
+    dbMod.cloneSanitizedDb(srcDb, dstDb);
+    const ck = new DatabaseSync(dstDb, { readOnly: true });
+    const nProj = ck.prepare('SELECT COUNT(*) c FROM plan_project').get().c;
+    ck.close();
+    check('cloneSanitizedDb preserves planning data', nProj === 1, { nProj });
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  console.log('RESULT pass=' + pass + ' fail=' + fail);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.log('CRASH', e); process.exit(1); });

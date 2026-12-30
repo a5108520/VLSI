@@ -268,6 +268,64 @@ CREATE TABLE IF NOT EXISTS user_session (
   last_seen    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS plan_multiplier (
+  level       INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 5),
+  mult        REAL NOT NULL,
+  mentor_need REAL NOT NULL DEFAULT 0,
+  mentor_cap  INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plan_project (
+  id              INTEGER PRIMARY KEY,
+  name            TEXT NOT NULL,
+  scenario        TEXT NOT NULL DEFAULT 'Baseline',
+  department      TEXT NOT NULL DEFAULT 'All',
+  section         TEXT NOT NULL DEFAULT 'All',
+  period          TEXT NOT NULL,
+  duration_months REAL NOT NULL DEFAULT 6,
+  unit            TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),
+  status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Archived')),
+  notes           TEXT NOT NULL DEFAULT '',
+  created_by      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_demand (
+  project_id     INTEGER NOT NULL REFERENCES plan_project(id) ON DELETE CASCADE,
+  skill_code     TEXT NOT NULL,
+  effort_em      REAL NOT NULL,
+  min_lead_level INTEGER NOT NULL DEFAULT 3 CHECK (min_lead_level BETWEEN 1 AND 5),
+  PRIMARY KEY (project_id, skill_code)
+);
+CREATE TABLE IF NOT EXISTS plan_roster (
+  project_id  INTEGER NOT NULL REFERENCES plan_project(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employee(id) ON DELETE CASCADE,
+  skill_code  TEXT NOT NULL,
+  alloc_pct   INTEGER NOT NULL CHECK (alloc_pct BETWEEN 5 AND 100),
+  PRIMARY KEY (project_id, employee_id, skill_code)
+);
+CREATE TABLE IF NOT EXISTS plan_allocation (
+  employee_id  INTEGER NOT NULL REFERENCES employee(id) ON DELETE CASCADE,
+  period       TEXT NOT NULL,
+  project_name TEXT NOT NULL,
+  pct          INTEGER NOT NULL CHECK (pct BETWEEN 0 AND 100),
+  updated_by   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (employee_id, period, project_name)
+);
+CREATE TABLE IF NOT EXISTS plan_alloc_request (
+  employee_id      INTEGER NOT NULL REFERENCES employee(id) ON DELETE CASCADE,
+  period           TEXT NOT NULL,
+  status           TEXT NOT NULL CHECK (status IN ('Requested','Submitted','Approved','Rejected')),
+  requested_by     TEXT NOT NULL,
+  requested_at     TEXT NOT NULL,
+  submitted_json   TEXT,
+  submitted_at     TEXT,
+  note             TEXT,
+  decided_by       TEXT,
+  decided_at       TEXT,
+  decision_comment TEXT,
+  PRIMARY KEY (employee_id, period)
+);
+
 CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
@@ -279,6 +337,8 @@ CREATE INDEX IF NOT EXISTS ix_emp_active_role ON employee(active, role);
 CREATE INDEX IF NOT EXISTS ix_emp_email_lo ON employee(lower(email));
 CREATE INDEX IF NOT EXISTS ix_session_email ON user_session(email);
 CREATE INDEX IF NOT EXISTS ix_session_exp   ON user_session(expires_at);
+CREATE INDEX IF NOT EXISTS ix_plan_alloc_per ON plan_allocation(period, employee_id);
+CREATE INDEX IF NOT EXISTS ix_plan_req_st    ON plan_alloc_request(status, period);
 `;
 
 const hasCol = (db, t, c) => db.prepare('PRAGMA table_info(' + t + ')').all().some(x => x.name === c);

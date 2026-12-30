@@ -34,10 +34,67 @@ function create(db, { HttpError }) {
     return f.replace('final_level:', '');
   }
 
+  function appendPlanningNotifs(me, todo, sent) {
+    try {
+      const isAdm = hasRole(me, 'Admin') || isTestAdmin(me);
+      const isHead = hasRole(me, 'DeptHead');
+      const isMgr = hasRole(me, 'Approver') && !!me.section && me.section !== 'All';
+      const myDept = me.department || 'Default';
+      const mySec = me.section || 'All';
+      const rows = all(`SELECT r.*, e.name ename, e.department, e.section FROM plan_alloc_request r JOIN employee e ON e.id=r.employee_id WHERE e.active=1 ORDER BY r.period DESC, r.requested_at DESC`);
+      for (const r of rows) {
+        if (r.employee_id === me.id) {
+          if (r.status === 'Requested' || r.status === 'Rejected') {
+            todo.push({
+              key: 'palloc:req:' + r.period + ':' + r.status + ':' + (r.decided_at || r.requested_at),
+              kind: 'planning',
+              crit: r.status === 'Rejected',
+              title: r.status === 'Rejected' ? 'Allocation update returned (' + r.period + ')' : 'Allocation update requested (' + r.period + ')',
+              text: r.status === 'Rejected'
+                ? 'Returned by manager: "' + (r.decision_comment || '') + '". Update and resubmit.'
+                : 'Your manager requested your ' + r.period + ' project allocation update.' + (r.note ? ' Note: ' + r.note : ''),
+              ts: r.decided_at || r.requested_at || '',
+              href: '#planning/allocations',
+            });
+          } else if (r.status === 'Submitted' || r.status === 'Approved') {
+            sent.push({
+              key: 'palloc:st:' + r.period + ':' + r.status + ':' + (r.decided_at || r.submitted_at || ''),
+              kind: 'planning',
+              title: r.status === 'Approved' ? 'Allocation approved (' + r.period + ')' : 'Allocation submitted (' + r.period + ')',
+              text: r.status === 'Approved'
+                ? 'Your ' + r.period + ' allocation update was approved.' + (r.decision_comment ? ' Comment: ' + r.decision_comment : '')
+                : 'Waiting for manager approval.',
+              ts: r.decided_at || r.submitted_at || '',
+              href: '#planning/allocations',
+            });
+          }
+        }
+        const canDecide = r.status === 'Submitted' && (isAdm || (r.employee_id !== me.id && ((isHead && (r.department || 'Default') === myDept) || (isMgr && (r.department || 'Default') === myDept && r.section === mySec))));
+        if (canDecide) {
+          todo.push({
+            key: 'palloc:sub:' + r.employee_id + ':' + r.period + ':' + (r.submitted_at || ''),
+            kind: 'planning',
+            title: 'Approve allocation update (' + r.ename + ')',
+            text: r.period + ': ' + r.ename + ' submitted an allocation update for your review.',
+            ts: r.submitted_at || '',
+            href: '#planning/allocations',
+          });
+        }
+      }
+    } catch (_) { /* table not created in legacy unit tests */ }
+  }
+
   function build(me) {
     const cy = one("SELECT * FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1");
     const todo = [], sent = [];
-    if (!cy) return { year: null, badge: 0, unread: 0, todo, sent };
+    if (!cy) {
+      appendPlanningNotifs(me, todo, sent);
+      const read0 = new Set(all('SELECT nkey FROM notif_read WHERE employee_id=?', me.id).map(r => r.nkey));
+      sent.forEach(i => { i.unread = !read0.has(i.key); });
+      todo.sort((a, b) => (b.crit ? 1 : 0) - (a.crit ? 1 : 0) || String(b.ts).localeCompare(String(a.ts)));
+      sent.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+      return { year: null, badge: todo.length, unread: sent.filter(i => i.unread).length, todo: todo.slice(0, 50), sent: sent.slice(0, 50) };
+    }
     const y = cy.year, t = now();
     const emps = all(`SELECT e.*, s.status, s.goal_done, s.updated_at FROM employee e JOIN assessment_status s ON s.employee_id=e.id AND s.year=?
       WHERE e.role='Engineer' AND e.active=1 ORDER BY e.code`, y);
@@ -158,6 +215,7 @@ function create(db, { HttpError }) {
           text: 'Your edit: ' + what + (d === 'Pending' ? ' - with approver' : c.decision_comment ? ' - Comment: ' + c.decision_comment : ''), ts: c.decided_at || c.created_at, href: '#requests' });
       }
     }
+    appendPlanningNotifs(me, todo, sent);
     const read = new Set(all('SELECT nkey FROM notif_read WHERE employee_id=?', me.id).map(r => r.nkey));
     sent.forEach(i => { i.unread = !read.has(i.key); });
     todo.sort((a, b) => (b.crit ? 1 : 0) - (a.crit ? 1 : 0) || String(b.ts).localeCompare(String(a.ts)));

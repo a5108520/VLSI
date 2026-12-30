@@ -33,7 +33,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **12 suites (943 assertions, 0 failures)**: `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`. (API-level tests only; front end is not click-tested automatically.)
+- **Tests:** `tests/run.js` passes all **13 suites (982 assertions, 0 failures)**: `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 39`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -48,6 +48,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 ## 4. Source map
 - `src/db.js` — schema (incl. `user_auth`, `user_session`), `v1`–`v17` migrations, DB path (`journal_mode=DELETE`), `cloneSanitizedDb()` (strips webhooks, outboxes, `mail_state`, `user_session`, `user_auth`).
 - `src/auth.js` — zero-dependency `scrypt` + `HttpOnly; SameSite=Lax` session cookie auth, first-time setup, 5-try/15-min lockout, password change, Admin reset/unlock.
+- `src/planning.js` — resource planning & estimation (`Capacity & Risk`, `Project Estimator` with EM/EW toggle, mentor overhead, growth picks & scenarios, quarterly `Allocations` + manager-requested self-update approval flow).
 - `src/seed.js` — placeholder data loader and `--empty` initializer.
 - `src/server.js` — HTTP server, read API, `visible()`, dept/section grouping, `/api/version`.
 - `src/workflow.js` — 6-state workflow, goal confirmation gate, stage-gated L&D, receiver/watcher routing, change requests (single + batch), `/api/cell-info`, audit log.
@@ -60,7 +61,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - `src/portcheck.js` — port availability check for `run_skill_dashboard.csh`.
 - `public/` — `index.html`, `style.css`, `app.js` (includes `levelDefs` matrix table), `workflow.js`, `admin.js`, `cell.js`, `modal.js`, `notify.js`, `colfilter.js`, `xlsx.js`.
 - `tools/` — `teams_agent.csh` (verified live), `mail_agent.csh`, `mail_agent.js`, `git_backup.js`, `git_backup_agent.csh`.
-- `tests/` — `run.js` + 12 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`, `testmode`, `auth`).
+- `tests/` — `run.js` + 13 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`, `testmode`, `auth`, `planning`).
 - Launchers: `run_skill_dashboard.csh`, `start.sh`, `start.bat`.
 
 ## 5. What the program does, by topic
@@ -123,7 +124,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 4. **Parked security note (outside this repo):** `Redmine-HTML/run_redmine_subticket_summary.csh` holds a plain-text password. Also check for any stray untracked `bao.phan.uj@renesas.com` file if ever seen.
 
 ## 8. Known gaps and caveats
-- Automated tests cover APIs only (`943` assertions across 12 suites), not interactive browser clicks.
+- Automated tests cover APIs only (`982` assertions across 13 suites), not interactive browser clicks.
 - Approving a level edit on an unapproved record stores it, but averages count `Approved` records only.
 - Basket is browser-tab scoped, one engineer at a time; batch approve/reject is all-or-nothing.
 - `head.dept` is seeded as `backup_approver_id` for all A/B/C engineers: receives **Sent / updates** watcher entries without inflating **To do** badge.
