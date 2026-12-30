@@ -11,6 +11,28 @@ Requirements, status and design: `docs/SPEC_STUDIO_REQUIREMENTS.md` (the only li
 **Latest (2026-12-29, after release 2026.12.35; in source only, not in any installer):** Spec Studio draft tables, bus interfaces, RTL blocks and suggestions, section editor, Help > Spec Studio; spec section and export create/skip in the app; Connectivity tab editing (split bit ranges, bulk connect across levels, pin suggestions). Commits `8dd5e1c` .. `06a79de`. Related unit tests 209 passed and Edge `conn_edit.spec.ts` passed; full suite not run. Not tested: applying a split or a picked pin suggestion.
 Note: editor tools truncated `README.md` on this share; edit by script and check `git diff --numstat`.
 
+### Next session: remaining tasks (2026-12-29)
+The request list with status is `docs/SPEC_STUDIO_REQUIREMENTS.md`; numbers below refer to it. Code is pushed at `338afc6` or later on `origin/HDL_BOX`.
+
+**Waiting on the user:** try on a real AXI module (RTL interface detection, split, bulk connect across levels); readability of the bulk connect row, block diagrams and the spec editor. Toolbar editor vs Word-like editor was not answered.
+
+**Verify first (built, not tested):** apply a split and a picked pin suggestion; block colour and the subsection placement picker in a browser; export Create / Skip and value suggestions have no browser test; interfaces on an AXI (not only APB) RTL block; full unit suite not run since this work.
+
+**To build, suggested order** (RICA's proposal, not confirmed by the user):
+1. Import from design: copy an instance's ports, sub-blocks and connections into a draft (28).
+2. Connectivity: filter Net suggestions to valid drivers; suggestions in the schematic Connect dialog and Change set form (38); same editing in Port map (33).
+3. IP catalog blocks, with the IP's own spec kept beside `ip.yaml` (6, 31); map a scratch block to RTL / IP later (7); IO Studio data for blocks (8).
+4. Suggest registers from RTL, editable (30).
+5. Timing editor picking top / sub-block signals (19); FSM editor (20).
+6. Diagram colour legend (18); more protocols and custom signal prefixes (13); SoC page with address map.
+7. Proposed, not agreed: numbered / nested lists, block quotes and `.md` import in the section text.
+
+**Rules from the user:** `spec_studio_prompt/` is reference only; keep the folder and export design; generated RTL goes to `out/`; every control has hover text, and each feature is in Help and `README.md`; keep the requirements file current.
+
+**Practical:** run from source with `PYTHONPATH` = repo and `python -m socrtl.apps.cli.main app project.yaml --rebuild` on a local copy of `showcase_soc` (`u_proto` has AXI3 / AXI4 / AXI4-Lite / AHB / APB pairs). Commands over 2 minutes time out: use `Start-Process` with full paths and `--rootdir` (the background shell cannot start in the UNC folder). Edge tests: copy `gui` to `%TEMP%\socbuilder-gui-build`, database `%TEMP%\e2e_rica\1.db`, move `p1\spec` aside before `spec.spec.ts`, use fresh `E2E_PORT*` values. Never commit `.appdata/`, `.rica/` or the mockup files.
+
+Release: nothing since `2026.12.35` is in an installer; the next is `2026.12.36` (not requested yet).
+
 **State:** branch `HDL_BOX`, release code pushed at `e260a80`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
 
 **Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.36.
