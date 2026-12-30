@@ -569,3 +569,14 @@ def test_a_new_wire_without_a_driver_is_an_expected_finding_not_a_failure(tmp_pa
     v = validate_plan(p, m, load_project(root / "project.yaml"))
     assert v.passed, (v.semantic_failures, v.unexpected_changes, v.new_errors)
     assert any("CONN003" in x and "top.fresh" in x for x in v.delta["findings_added"])  # still reported
+
+
+def test_reconnect_an_input_to_a_concatenation_of_bit_ranges(conn_design):
+    root, m = conn_design
+    p = plan(root, m, Reconnect(source="{bus[15:12], w4}", destination="top.u1.d"))
+    assert p.status == "PLANNED", reasons(p)
+    assert ".d({bus[15:12], w4})" in result(root, p, "top.sv")
+    assert p.expectations[0]["parts"] == ["top.bus", "top.w4"]
+    assert plan(root, m, Reconnect(source="{4=bus[15:12], 4=w4}", destination="top.u1.d")).status == "PLANNED"
+    for bad in ("{6=bus[15:12], 2=w4}", "{bus[15:8], w4}", "{bus[15:12], nothing}", "{4'h0, {w4}}"):
+        assert plan(root, m, Reconnect(source=bad, destination="top.u1.d")).status != "PLANNED", bad

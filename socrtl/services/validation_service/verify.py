@@ -171,6 +171,10 @@ def _connected(exp, a, b) -> list[str]:
                 out.append(f"source bits start at {hit[0].source_lsb}, expected {lo}")
             if exp["width"] and not any((e.width or 0) >= min(exp["width"], 1) for e in hit):
                 out.append(f"edge width {hit[0].width} does not cover the connection")
+    elif exp.get("parts"):   # concatenation: every named signal reaches the port
+        missing = [w for w in exp["parts"] if not any(other.path == w for _, other in edges)]
+        if missing:
+            out.append(f"{dest} is not driven from {', '.join(missing)}")
     elif exp.get("constant"):
         if not any(e.kind.value == "CONSTANT_DRIVE" for e, _ in edges):
             out.append(f"{dest} is not driven by the constant {exp['constant']}")

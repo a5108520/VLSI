@@ -797,6 +797,12 @@ VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `G
 
 Open an instance's **Connectivity** tab. Type a new source in **Net** (for an output: the net or parent port it drives), or use the scissors to disconnect. Only that `.port(...)` changes; the old net and its other readers stay. **By name** and **By interface** (`m_axi_*` to `s_axi_*`, also `ahb` / `apb`) propose wires for unconnected pins. The peer and port boxes take wildcards or `re:...`, and **Disconnect matching** marks every matching port. Everything is previewed, validated and shown as an RTL diff before it is applied.
 
+**Split** divides a multi-bit input into bit ranges with their own sources (SystemVerilog; written as one concatenation, each part checked for width). On the command line the same is `--source "{8=cfg_hi, 8=status[7:0]}"`.
+
+In a **Net** or split-range field, type an instance name or path to list all its pins with direction, width and net; picking a pin wires to it.
+
+**Bulk connect** (the pink buttons under the filter): name the other instance (empty = siblings; a name, path or pattern may be at any level of the hierarchy), optionally which ports (a pattern matching either end, e.g. `s_axi_*` or `m_axi_*`; **Disconnect matching** uses this instance's ports only), then **By name** or **By interface**. Tick **Replace existing** to move pins that are already connected. Across levels the tool adds ports on the way (SystemVerilog, into input pins; the driving output needs a plain net, and a module with several instances on the route is refused).
+
 ## Export and selected-block filelists
 
 `socbuilder filelist --select soc_top.u_gpu` prints the filelist of one block: the closure is derived from the

@@ -46,7 +46,10 @@ Keep this file current: add every new request, and change a status only after it
 | 32 | RTL interfaces listed in the Interfaces table; proposals with tick boxes; `block.` suggestions | Done, not reviewed visually |
 | 33 | Connectivity / Port map: reconnect, modify or add connections; type an instance name to list its ports; propose by name or protocol interface (reuse bulk search / edit) | Done in the Connectivity table: reconnect / disconnect (inputs and outputs), proposals by name and interface; not in Port map; no bit-slice editing |
 | 34 | Wildcard / regexp in connection editing | Done: peer instances, port pattern, disconnect matching |
-| 35 | Edit partial bits: split a row into bit ranges with their own sources | Not started: the edit engine takes one source per port |
+| 35 | Edit partial bits: split a row into bit ranges with their own sources | Done for SystemVerilog inputs (Split in the Connectivity table) |
+| 36 | Hover explanation on every control, plus help and README, for each feature | Ongoing rule |
+| 37 | Bulk connect panel standing out, below the filter; replace existing; new master at any level | Done, cross-level not tested |
+| 38 | Suggestions in every connectivity feature (pins of a typed instance, etc.) | Partly: Connectivity Net / split fields; schematic Connect dialog and Change set form not checked |
 
 ## Proposed order (not yet agreed)
 1. Real editor (14 to 17): toolbar and live preview over the same `sections/*.md` files, so export and version control stay as they are.

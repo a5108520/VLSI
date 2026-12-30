@@ -358,6 +358,7 @@ class _Src:
     endpoint: Endpoint | None
     constant: bool
     bits: tuple[int, int] | None = None  # (lo_offset, width)
+    parts: tuple[str, ...] = ()          # concatenation: the endpoint paths it names
 
 
 def _parse_bits(bits: str | None) -> tuple[int, int] | None:
@@ -377,6 +378,8 @@ def _resolve_source(ctx: PlanContext, source: str, bits: str | None, parent: Ins
                     same_scope: bool = True) -> _Src:
     src = source.strip()
     vh = ctx.is_vhdl(ctx.def_by_id[parent.definition_id])
+    if src.startswith("{") and src.endswith("}") and not bits:
+        return _concat_source(ctx, src, parent, same_scope)
     if vh and (_CONST.match(src) or vhdl_ops.VHDL_CONST.match(src)):
         # written as VHDL by bind_one, once the port's width / type is known
         return _Src(text=src, width=None, endpoint=None, constant=True)
@@ -415,6 +418,32 @@ def _resolve_source(ctx: PlanContext, source: str, bits: str | None, parent: Ins
     else:
         text = f"{ep.name}[{hi}:{lo}]" if hi != lo else f"{ep.name}[{hi}]"
     return _Src(text=text, width=hi - lo + 1, endpoint=ep, constant=False, bits=(lo - (ep.lsb or 0), hi - lo + 1))
+
+
+def _concat_source(ctx: PlanContext, src: str, parent: Instance, same_scope: bool) -> _Src:
+    """``{hi_part, ..., lo_part}``: each part is a signal or port of the parent (optionally [msb:lsb]) or a sized
+    constant. The port then has one source per bit range; only input ports, SystemVerilog."""
+    ctx.check("concat-language", f"{parent.path} is SystemVerilog",
+              not ctx.is_vhdl(ctx.def_by_id[parent.definition_id]), "a concatenation is not supported for VHDL")
+    inner = src[1:-1]
+    ctx.check("concat-flat", "no nested braces", "{" not in inner and "}" not in inner,
+              "nested concatenations and replications are not supported")
+    texts, total, paths = [], 0, []
+    for part in (x.strip() for x in inner.split(",")):
+        want = re.fullmatch(r"(\d+)\s*=\s*(.+)", part)   # "8=status[7:0]": the part must be that wide
+        part = want[2] if want else part
+        m = re.fullmatch(r"(.+?)\s*\[(\d+(?::\d+)?)\]", part)
+        one = _resolve_source(ctx, m[1], m[2], parent, same_scope) if m else _resolve_source(ctx, part, None, parent, same_scope)
+        ctx.check("concat-width", f"the width of '{part}' is known", one.width is not None,
+                  f"give a sized constant instead of '{part}', e.g. 8'h00")
+        if want:
+            ctx.check("concat-part-width", f"'{part}' is {want[1]} bit(s)", one.width == int(want[1]),
+                      f"'{part}' is {one.width} bit(s) but its bit range is {want[1]}")
+        texts.append(one.text)
+        total += one.width or 0
+        if one.endpoint is not None:
+            paths.append(one.endpoint.path)
+    return _Src(text="{" + ", ".join(texts) + "}", width=total, endpoint=None, constant=False, parts=tuple(paths))
 
 
 def _dest(ctx: PlanContext, path: str) -> tuple[Endpoint, Instance, Instance]:
@@ -544,6 +573,9 @@ def bind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, src: _Src, mode: 
             ctx.check("inout-source", "an inout port connects to a net or inout port",
                       src.endpoint.kind == EndpointKind.NET or src.endpoint.direction == PortDirection.INOUT,
                       "inout ports must connect to nets")
+    elif src.parts or src.text.startswith("{"):
+        ctx.check("concat-to-input", "a concatenation can only drive an input port", d == PortDirection.INPUT,
+                  f"port '{port}' is {d.value if d else '?'}; split sources are supported for inputs only")
     else:
         ctx.check("constant-to-input", "a constant can only drive an input port", d == PortDirection.INPUT,
                   f"port '{port}' is {d.value if d else '?'}; constants may only connect to inputs")
@@ -581,7 +613,7 @@ def bind_one(ctx: PlanContext, dest: Endpoint, inst: Instance, src: _Src, mode: 
     ctx.expectations.append({
         "kind": "connected", "instance": inst.path, "port": port, "destination": dest.path,
         "source": src.endpoint.path if src.endpoint else None, "constant": src.text if src.constant else None,
-        "text": src.text, "source_bits": list(src.bits) if src.bits else None,
+        "parts": list(src.parts), "text": src.text, "source_bits": list(src.bits) if src.bits else None,
         "width": src.width if src.width is not None else dest.width, "direction": d.value if d else None})
     ctx.notes.append(f"{'connect' if mode == 'connect' else 'reconnect'} {inst.path}.{port} <= {src.text}")
 

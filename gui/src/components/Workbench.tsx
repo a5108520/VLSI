@@ -380,7 +380,6 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const isTruncated = !!(data.truncated || data.rows_truncated || truncPorts.length > 0);
   return (
     <div className="ic" data-testid="inst-connectivity">
-      {ce.bar}
       <datalist id="ce-instances">{ce.instances.map((p) => <option key={p} value={p} />)}</datalist>
       <input aria-label="Other instance" list="ce-instances" placeholder="open another instance: name or path, then Enter" value={jump} style={{ minWidth: 340 }}
              onChange={(e) => setJump(e.target.value)} onKeyDown={(e) => {
@@ -454,6 +453,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
         ])}>Export CSV</button>
         <button onClick={() => onOpenSource(path)}>Open RTL</button>
       </div>
+      {ce.bar}
       {peerChips.length > 0 && (
         <div className="ic-peers" data-testid="ic-peers">
           <button className={`ic-chip${peerFilter === null ? " on" : ""}`} data-testid="ic-peer-all" onClick={() => setPeerFilter(null)}>
@@ -526,7 +526,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
                   <td className="row-act">
                     <button title="Trace drivers" onClick={() => onTrace(`${path}.${r.target_port}`, "drivers", true, mode === "resolved")}>◀</button>
                     <button title="Trace loads" onClick={() => onTrace(`${path}.${r.target_port}`, "loads", true, mode === "resolved")}>▶</button>
-                    {ce.disconnect(r.target_port)}
+                    {ce.split(r.target_port)}{ce.disconnect(r.target_port)}
                     {canOpenPeer && <button title={`Open connectivity table for ${r.peer_instance}`} onClick={() => onOpenConnectivity(r.peer_instance)}>⇄</button>}
                   </td>
                 </tr>

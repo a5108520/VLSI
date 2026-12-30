@@ -8,6 +8,12 @@ Click an instance: **Properties** has a **Specification** section to create or o
 
 Open an instance's **Connectivity** tab. Type a new source in **Net** (for an output: the net or parent port it drives), or click the scissors to disconnect. A reconnect replaces only that `.port(...)`; the old net and its other readers stay. **By name** and **By interface** propose wires for unconnected pins, with tick boxes. Then **Review**, **Preview & validate**, check the RTL diff and apply. Nothing is written before that.
 
+**Split** (on a multi-bit input) divides the port into bit ranges, each with its own source: a signal of the parent, a slice such as `status[7:0]`, or a sized constant such as `8'h00`. Each source must be exactly as wide as its range; the tool writes one concatenation. SystemVerilog inputs only.
+
+In a **Net** or split-range field, type an instance name or path to list all its pins with direction, width and net; picking a pin wires to it.
+
+**Bulk connect** (the pink buttons under the filter): name the other instance (empty = siblings; a name, path or pattern may be at any level of the hierarchy), optionally which ports (a pattern matching either end, e.g. `s_axi_*` or `m_axi_*`; **Disconnect matching** uses this instance's ports only), then **By name** or **By interface**. Tick **Replace existing** to move pins that are already connected. Across levels the tool adds ports on the way (SystemVerilog, into input pins; the driving output needs a plain net, and a module with several instances on the route is refused).
+
 ## Start a spec
 
 | Button | What it does |
