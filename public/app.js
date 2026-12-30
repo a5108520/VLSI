@@ -446,7 +446,7 @@ function workflowGraph(h) {
   const crActive = crCount > 0;
   const crColor = crActive ? '#2f6fdc' : '#94a3b8';
   const crPath = 'M ' + xs[5] + ' ' + (yMain + 9) + ' C ' + xs[5] + ' ' + yCr + ', ' + (xs[5] - 32) + ' ' + yCr + ', ' + (xs[5] - 118) + ' ' + yCr;
-  const crBranch = '<g class="wfcr' + (isGuest ? '' : ' clk') + '"' + (isGuest ? '' : ' data-go="#requests"') + ' data-tip="' + esc('Change requests|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Post-approval edits go through a Change request branch.') + (isGuest ? '' : '|Click to open Requests')) + '">' +
+  const crBranch = '<g class="wfcr' + (isGuest ? '' : ' clk') + '"' + (isGuest ? '' : ' data-go="#requests"') + ' data-tip="' + esc('Change requests (post-approval)|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Approved records are locked — post-approval edits go through a Change request branch.') + '|Click a cell on Engineers -> Propose changes (batched with reason & evidence) -> Approver decides on Requests (audited).' + (isGuest ? '' : '|Click to open Requests')) + '">' +
     '<path d="' + crPath + '" fill="none" stroke="' + crColor + '" stroke-width="' + (crActive ? 2.5 : 1.8) + '" stroke-opacity="' + (crActive ? 0.95 : 0.6) + '"/>' +
     '<circle cx="' + (xs[5] - 118) + '" cy="' + yCr + '" r="4.5" fill="' + (crActive ? crColor : '#fff') + '" stroke="' + crColor + '" stroke-width="2"/>' +
     '<text x="' + (xs[5] - 128) + '" y="' + (yCr + 3.5) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="' + (crActive ? '#1d4ed8' : '#64748b') + '">change-req' + (crCount ? ' (' + crCount + ' pending)' : '') + '</text>' +
@@ -506,6 +506,13 @@ function workflowGraph(h) {
       '</div>' +
     '</div>' +
     '<div class="wfscroll"><div class="wfinner">' + svg + '<div class="wfnodes">' + nodes + '</div></div></div>' +
+    '<div class="wffoot">' +
+      '<div class="wffoot-t">' +
+        '<span class="wfpill cr">change-req</span>' +
+        '<span><b>After Approved (locked):</b> Official levels, experience, and L&amp;D cannot be edited in the form. Click any cell on <b>Engineers</b> &rarr; <b>Propose changes</b> (reason &amp; evidence) &rarr; <b>Approver</b> approves or rejects on <b>Requests</b> (audited; rejected batches can be revised &amp; resent).</span>' +
+      '</div>' +
+      (isGuest ? '' : '<a class="wffoot-btn" href="#requests">' + (crCount ? crCount + ' pending &rarr;' : 'Open Requests &rarr;') + '</a>') +
+    '</div>' +
   '</div>';
 }
 

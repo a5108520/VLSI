@@ -66,7 +66,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 
 ### URL query options
 
-`?as=<email>` or `?as=guest` · `?exp=RTL,AI` (expand skill columns) · `?hsubs=1` (sub-skills on home bars) · `?hview=status|level` · `?cf=Header~v1|v2;Header2~v` (preset column filters) · `?pollms=<ms>` (refresh interval, default `5000`) · `?bell=open`.
+`?as=<email>` *(legacy/test `SKILL_AUTH=email` only)* or `?as=guest` · `?exp=RTL,AI` (expand skill columns) · `?hsubs=1` (sub-skills on home bars) · `?hview=status|level` · `?cf=Header~v1|v2;Header2~v` (preset column filters) · `?pollms=<ms>` (refresh interval, default `5000`) · `?bell=open`.
 
 ## 3. Roles, Permissions & Visibility
 
@@ -110,6 +110,7 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | **Move Section** | No *(locked to own section)* | Yes *(within own department)* | Yes *(any section)* |
 | **Move / Rename Department** | No | No | Yes |
 | **CSV import / Bulk change / Past years** | No | No | Yes |
+| **Reset / Unlock password** | No | No | Yes (**Reset PW** in Admin > Roles & assignments) |
 
 ### 3.4 Key Permission Rules
 
@@ -249,7 +250,7 @@ With two or more departments, sections display as `Department/Section` and table
 | **Overview** | High-level cycle and setup summary. |
 | **Skills & sub-skills** | Weights must total 100%, sub-skill shares 100% per skill. Supports `Active from`, retiring (preserves history), and renaming skill codes (2–8 chars `[A-Z0-9_]`, `AVG` reserved; updates targets and pending requests). |
 | **Cycles & deadlines** | Plan, open (prefills experience +1 and copies targets; `goal_due` mandatory), and close cycles; **+ Add past year**, **Fill missing people / cells**, and **Add person** for historical years. |
-| **Roles & assignments** | Edit name, email, code, roles, department, section, experience, reviewer, approver, backup (**same department only — no cross-dept review**). Role/dept/section/assignment edits require a reason. Includes **Save all changes** (up to 200 rows, transactional), **Bulk change...** (`POST /api/admin/people/bulk-change`), **Import CSV** (preview first, up to 500 rows, comma/semicolon), and single/bulk/domain deactivation (`Deactivate placeholder people`), which auto opts users out of E-mail and Teams. Scoped management for `Approver` / `DeptHead` lives in `#myteam/roles`. |
+| **Roles & assignments** | Edit name, email, code, roles, department, section, experience, reviewer, approver, backup (**same department only — no cross-dept review**). Role/dept/section/assignment edits require a reason. Includes **Save all changes** (up to 200 rows, transactional), **Bulk change...** (`POST /api/admin/people/bulk-change`), **Import CSV** (preview first, up to 500 rows, comma/semicolon), password status badges (`Locked`, `Temp PW`, `No PW`) with **Reset PW** (issue temporary password or clear for re-setup, plus unlock), and single/bulk/domain deactivation (`Deactivate placeholder people`), which auto opts users out of E-mail and Teams and revokes active sessions. Scoped management for `Approver` / `DeptHead` lives in `#myteam/roles`. |
 | **Targets** | **`AVG *` (mandatory on *All departments*)** sets the overall target (1–5; default `3.5`). **Individual skill targets are optional** — blank cells inherit from the parent row or fall back to **`AVG`**, shown as grey watermarks inside empty boxes. Lookup precedence: exact section (`A` in `Default`, `Dept/A` elsewhere) → `Dept:<name>` → `Department` → scope `AVG` → `3.5`. Includes **Bulk change...** (`POST /api/admin/targets/bulk`). Open/planned edits are also exposed in `#myteam/targets`. |
 | **Level scale** | Edit level 1–5 names, descriptors, evidence, colors, and extra `level_def` rows (all skills, one skill, or one sub-skill). |
 | **Past years** | Enter pre-dashboard years cell by cell (no CSV import of results): set skill `Active from` → **+ Add past year** → **Edit directly (Admin)** in the Engineers list (level `0`/blank clears) → set targets. A person is `Approved` in a past year while at least one level exists. Also edit stored `cycle_employee` records and **Rename a department** (targets follow; refuses duplicate Approvers). |
@@ -314,6 +315,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 | `audit_log` / `notif_read` | Action history (`ts`, `actor`, `action`, `object`, `before`, `after`, `version`) and notification read marks |
 | `mail_outbox` / `mail_state` / `mail_optout` | E-mail queue, state keys, and opt-out list |
 | `teams_outbox` / `teams_webhook` / `teams_optout` | Teams Adaptive Card queue, secret webhook URLs, and opt-out list |
+| `user_auth` / `user_session` | Salted `scrypt` password hashes, `must_change`, lockout counters; SHA-256 hashed 7-day `HttpOnly` session tokens (stripped from Git backups) |
 | `schema_version` | Applied numbered migrations |
 
 **Schema version: v17.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
@@ -328,7 +330,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 ### 8.3 Operations & maintenance
 
 - **Change `DATA_DIR`:** Stop the server, copy `skill.db`, update `DATA_DIR` (or `SKILL_DATA_DIR`), restart.
-- **Automated Git data backup (`GIT_BACKUP = 1`):** `tools/git_backup_agent.csh` runs `tools/git_backup.js --once` every `GIT_BACKUP_HOURS` (default `24`h = daily; `168` = weekly) and pushes a **sanitized `skill.db`** (`teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state` deleted + `VACUUM`ed) plus complete `snapshot/` CSVs to sibling branch **`Skill_Dashboard_Data`** (using `<DATA_DIR>/.git_backup_wt` and `<DATA_DIR>/logs/git_backup.log` — zero `$HOME` disk usage). Auto-disabled in `TEST_MODE = 1`; skips committing when no data changed. **Restore:** stop the server, copy `skill.db` from any commit on `Skill_Dashboard_Data` to `<DATA_DIR>/skill.db`, restart, and re-paste personal Teams webhook URLs in **Admin > Teams**.
+- **Automated Git data backup (`GIT_BACKUP = 1`):** `tools/git_backup_agent.csh` runs `tools/git_backup.js --once` every `GIT_BACKUP_HOURS` (default `24`h = daily; `168` = weekly) and pushes a **sanitized `skill.db`** (`teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state`, `user_session`, `user_auth` deleted + `VACUUM`ed) plus complete `snapshot/` CSVs to sibling branch **`Skill_Dashboard_Data`** (using `<DATA_DIR>/.git_backup_wt` and `<DATA_DIR>/logs/git_backup.log` — zero `$HOME` disk usage). Auto-disabled in `TEST_MODE = 1`; skips committing when no data changed. **Restore:** stop the server, copy `skill.db` from any commit on `Skill_Dashboard_Data` to `<DATA_DIR>/skill.db`, restart, re-paste personal Teams webhook URLs in **Admin > Teams**, and have users re-set their password on next sign-in.
 - **Anti-wipe guard:** Both `node src/seed.js` and `node src/seed.js --empty` refuse to overwrite a database that already holds data unless `--force` is passed (and write a `.bak-<timestamp>` copy first).
 - **Backup / restore (manual):** Copy `skill.db` when no `skill.db-journal` is present (`cp skill.db skill_backup_<date>.db`). Restore with the server stopped.
 - **Quick inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
@@ -354,7 +356,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 - **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
 - **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
-- **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/scan|hook|test|optout`, plus skills, targets, and level-scale endpoints.
+- **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain|reset-password`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/scan|hook|test|optout`, plus skills, targets, and level-scale endpoints.
 - **Agents (`Authorization: Bearer <token>`):**
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
   - Teams: `GET /api/teams/next` (headers `X-Teams-Id`, `X-Teams-To`, `X-Teams-Hook`; `204` if empty), `POST /api/teams/result`.
