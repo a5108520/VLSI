@@ -710,6 +710,7 @@ function api(url, res, method = 'GET', body = null, req = null) {
       const meForAuth = p === '/api/auth/change-password' ? getMe(url, req) : null;
       const out = auth.handle(method, p, body, req, meForAuth);
       if (out === undefined) return send(res, 404, { error: 'not found' });
+      if (p === '/api/auth/change-password' || p === '/api/auth/setup') bumpVer();
       const hdrs = out.setCookie ? { 'Set-Cookie': out.setCookie } : null;
       return send(res, 200, out.body, 'application/json', req, hdrs);
     } catch (e) {
@@ -759,7 +760,7 @@ function api(url, res, method = 'GET', body = null, req = null) {
   }
   if (p === '/api/meta') {
     const ver = dataVersion();
-    const ck = ver + '|meta|' + year + '|' + meKey;
+    const ck = ver + '|meta|' + year + '|' + meKey + ':' + (me.mustChange ? 1 : 0);
     const hit = cacheGet(ck, ver);
     const base = hit ? hit.obj : cacheSet(ck, ver, meta(me, year)).obj;
     return send(res, 200, { ...base, now: nowD().toISOString() }, 'application/json', req);

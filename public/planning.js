@@ -20,6 +20,11 @@
     candQ: '',
     candOnlyAssigned: false,
     expPlans: new Set(),
+    savedView: 'table',
+    rmStatus: 'active_draft',
+    rmQuarters: 6,
+    rmStart: '',
+    rmExp: new Set(),
   };
 
   const rolesOfMe = () => (M && M.me ? (M.me.roles || [M.me.role]) : []);
@@ -70,7 +75,7 @@
 
   function plTabs(cur) {
     const tabs = canSeeCap()
-      ? [['capacity', 'Capacity & Risk'], ['estimator', 'Project Estimator'], ['allocations', 'Allocations']]
+      ? [['capacity', 'Capacity & Risk'], ['estimator', 'Project Estimator'], ['roadmap', 'Roadmap'], ['allocations', 'Allocations']]
       : [['allocations', 'My Allocation']];
     return '<div class="tabs">' + tabs.map(t =>
       '<a class="tab' + (t[0] === cur ? ' on' : '') + '" href="#planning/' + t[0] + '">' + esc(t[1]) + '</a>'
@@ -816,6 +821,7 @@
       ).join('');
 
       const hasDraftRow = !dr.id && (dr.roster.length > 0 || dr.generalLeadId != null);
+      const savedView = plState.savedView === 'roadmap' ? 'roadmap' : 'table';
       const draftRowHtml = hasDraftRow
         ? (() => {
             const isExp = plState.expPlans.has('__draft__');
@@ -836,32 +842,70 @@
           })()
         : '';
 
-      const savedHtml = '<details class="card pl-saved" open><summary><span>Saved plans (' + d.projects.length + ')</span><small class="nv">Click a plan row to expand its consolidated team</small></summary>' +
-        ((d.projects.length || hasDraftRow)
-          ? '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
-            draftRowHtml +
-            d.projects.map(p => {
-              const isCur = p.id === dr.id;
-              const isExp = plState.expPlans.has(p.id);
-              const ef = isCur ? ev : p.eval;
-              const tot = r2((ef.totalEm || 0) * uFactor);
-              const canEd = p.canEdit !== false && d.canManage;
-              const glName = isCur ? (curGl ? curGl.name : 'Unassigned') : (p.generalLead ? p.generalLead.name : 'Unassigned');
-              const dispDur = isCur ? dr.durationMonths : p.durationMonths;
-              const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(isCur ? (dr.name || p.name) : p.name) + '</b></td><td class="l">' + esc(isCur ? (dr.scenario || p.scenario) : p.scenario) + '</td><td>' + esc(isCur ? dr.period : p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(isCur ? dr.status : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + dispDur + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
-                (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
-                (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
-                '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
-                (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '') +
-              '</td></tr>';
-              if (!isExp) return rowHtml;
-              const expBody = isCur
-                ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
-                : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
-              return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
-            }).join('') + '</tbody></table></div>'
-          : '<p class="lead" style="margin:8px 0 0">No saved plans yet. Fill in your project below and click <b>Save plan</b> to store it and compare scenarios side by side.</p>') +
-      '</details>';
+      const savedToggleHtml = '<span class="pl-shead-r">' +
+        '<span class="pl-seg soft">' +
+          '<button type="button" data-sview="table" class="' + (savedView === 'table' ? 'on' : '') + '">Table</button>' +
+          '<button type="button" data-sview="roadmap" class="' + (savedView === 'roadmap' ? 'on' : '') + '">Roadmap</button>' +
+        '</span>' +
+        '<a class="pl-rmlink" href="#planning/roadmap" title="Open full Roadmap & Resource Load view">Full Roadmap &#8599;</a>' +
+      '</span>';
+
+      let savedBodyHtml = '';
+      let estRm = null;
+      if (!(d.projects.length || hasDraftRow)) {
+        savedBodyHtml = '<p class="lead" style="margin:8px 0 0">No saved plans yet. Fill in your project below and click <b>Save plan</b> to store it and compare scenarios side by side.</p>';
+      } else if (savedView === 'roadmap') {
+        const liveList = d.projects.map(p => p.id === dr.id
+          ? { ...p, ...dr, id: p.id, name: dr.name || p.name, scenario: dr.scenario || p.scenario, eval: ev, generalLead: curGl || null }
+          : p);
+        if (hasDraftRow) liveList.unshift({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', scenario: dr.scenario || 'Baseline', status: 'Draft', eval: ev, generalLead: curGl || null, isDraft: true });
+        const startP = plState.rmStart || liveList.map(p => p.period).filter(Boolean).sort()[0] || d.period;
+        estRm = computeRoadmapData(liveList, d.engineers, startP, plState.rmQuarters || 6);
+        savedBodyHtml = '<div style="margin-top:10px">' +
+          '<div class="pl-rmmini">' +
+            '<span class="pl-qctl">' +
+              '<button type="button" class="btn pl-qbtn" data-rmpan="-1" title="Shift timeline earlier">&#9664;</button>' +
+              '<span class="pl-rmwin">' + esc(estRm.quarters[0]) + ' &ndash; ' + esc(estRm.quarters[estRm.quarters.length - 1]) + '</span>' +
+              '<button type="button" class="btn pl-qbtn" data-rmpan="1" title="Shift timeline later">&#9654;</button>' +
+            '</span>' +
+            '<span class="nv">Click any project row to expand its consolidated team.</span>' +
+          '</div>' +
+          renderRoadmapGantt(estRm, d.engineers, {
+            expSet: plState.expPlans,
+            curId: dr.id != null ? dr.id : (hasDraftRow ? '__draft__' : null),
+            curEditable: editable,
+            unitFactor: uFactor,
+            unitLabel: uLabel,
+            totalHc: d.engineers.length,
+          }) +
+          roadmapLegendHtml() +
+        '</div>';
+      } else {
+        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
+          draftRowHtml +
+          d.projects.map(p => {
+            const isCur = p.id === dr.id;
+            const isExp = plState.expPlans.has(p.id);
+            const ef = isCur ? ev : p.eval;
+            const tot = r2((ef.totalEm || 0) * uFactor);
+            const canEd = p.canEdit !== false && d.canManage;
+            const glName = isCur ? (curGl ? curGl.name : 'Unassigned') : (p.generalLead ? p.generalLead.name : 'Unassigned');
+            const dispDur = isCur ? dr.durationMonths : p.durationMonths;
+            const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(isCur ? (dr.name || p.name) : p.name) + '</b></td><td class="l">' + esc(isCur ? (dr.scenario || p.scenario) : p.scenario) + '</td><td>' + esc(isCur ? dr.period : p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(isCur ? dr.status : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + dispDur + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
+              (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
+              (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
+              '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
+              (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '') +
+            '</td></tr>';
+            if (!isExp) return rowHtml;
+            const expBody = isCur
+              ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
+              : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
+            return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+
+      const savedHtml = '<details class="card pl-saved" open><summary><span>Saved plans (' + d.projects.length + ')</span>' + savedToggleHtml + '</summary>' + savedBodyHtml + '</details>';
 
       const demRows = dr.demands.map((dm, idx) =>
         '<tr><td><select data-dm-sk="' + idx + '"' + (editable ? '' : ' disabled') + '>' +
@@ -1188,8 +1232,457 @@
       };
       $('#pePrint').onclick = () => printProjectBrief(dr, ev, curGl, d.engineers);
       $('#peXlsx').onclick = () => exportProjectXlsx(dr, ev, curGl, d.projects, d.engineers);
+      document.querySelectorAll('[data-sview]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.preventDefault();
+          ev2.stopPropagation();
+          plState.savedView = b.dataset.sview;
+          draw();
+        };
+      });
+      document.querySelectorAll('.pl-rmlink').forEach(a => { a.onclick = ev2 => ev2.stopPropagation(); });
+      document.querySelectorAll('[data-rmpan]').forEach(b => {
+        b.onclick = () => {
+          const base = estRm ? estRm.quarters[0] : (plState.rmStart || d.period);
+          plState.rmStart = shiftQ(base, Number(b.dataset.rmpan));
+          draw();
+        };
+      });
+      document.querySelectorAll('[data-rm-row]').forEach(tr => {
+        tr.onclick = ev2 => {
+          if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
+          const raw = tr.dataset.rmRow;
+          const key = raw === '__draft__' ? '__draft__' : Number(raw);
+          if (plState.expPlans.has(key)) plState.expPlans.delete(key);
+          else plState.expPlans.add(key);
+          draw();
+        };
+      });
+      document.querySelectorAll('[data-rm-jump]').forEach(b => {
+        b.onclick = ev2 => { ev2.stopPropagation(); plState.rmStart = b.dataset.rmJump; draw(); };
+      });
+      document.querySelectorAll('[data-rm-open]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(b.dataset.rmOpen));
+          if (p) { plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+        };
+      });
     };
     draw();
+  }
+
+  // ---------- TAB 3: PROJECT ROADMAP & RESOURCE TIMELINE ----------
+  const periodToM = p => {
+    const m = /^(\d{4})-Q([1-4])$/.exec(p || '');
+    const d = new Date();
+    const y = m ? Number(m[1]) : d.getFullYear();
+    const q = m ? Number(m[2]) : (Math.floor(d.getMonth() / 3) + 1);
+    return y * 12 + (q - 1) * 3;
+  };
+  const planFteOf = p => r2(((p && p.roster) || []).reduce((s, r) => s + (Number(r.allocPct) || 0), 0) / 100);
+
+  function computeRoadmapData(projects, engs, startPeriod, qCount) {
+    const count = Math.max(2, Number(qCount) || 6);
+    const quarters = [];
+    for (let i = 0; i < count; i++) quarters.push(shiftQ(startPeriod, i));
+    const winStartM = periodToM(quarters[0]);
+    const winSpanM = count * 3;
+    const winEndM = winStartM + winSpanM;
+    const now = new Date();
+    const todayM = now.getFullYear() * 12 + now.getMonth() + (now.getDate() - 1) / 30;
+    const todayPct = todayM >= winStartM && todayM <= winEndM ? r2(((todayM - winStartM) / winSpanM) * 100) : null;
+
+    const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
+    const rows = (projects || []).slice().sort((a, b) => periodToM(a.period) - periodToM(b.period) || (a.name || '').localeCompare(b.name || '')).map(p => {
+      const startM = periodToM(p.period);
+      const targetDur = Math.max(0.25, Number(p.durationMonths) || 3);
+      const estDur = p.eval && p.eval.estMonths != null ? Number(p.eval.estMonths) : null;
+      const targetEndM = startM + targetDur;
+      const estEndM = estDur != null ? startM + estDur : targetEndM;
+      const spanEndM = Math.max(targetEndM, estEndM);
+      const outDir = spanEndM <= winStartM ? 'before' : startM >= winEndM ? 'after' : null;
+      const cT0 = Math.max(winStartM, startM), cT1 = Math.min(winEndM, targetEndM);
+      const tLeftPct = cT1 > cT0 ? r2(((cT0 - winStartM) / winSpanM) * 100) : 0;
+      const tWidthPct = cT1 > cT0 ? r2(((cT1 - cT0) / winSpanM) * 100) : 0;
+      const hasSlip = estDur != null && estDur > targetDur + 0.05;
+      const cS0 = Math.max(winStartM, targetEndM), cS1 = Math.min(winEndM, estEndM);
+      const sLeftPct = hasSlip && cS1 > cS0 ? r2(((cS0 - winStartM) / winSpanM) * 100) : 0;
+      const sWidthPct = hasSlip && cS1 > cS0 ? r2(((cS1 - cS0) / winSpanM) * 100) : 0;
+      const clippedLeft = startM < winStartM;
+      const clippedRight = spanEndM > winEndM;
+      return {
+        project: p, startM, targetDur, estDur, targetEndM, estEndM, spanEndM,
+        outDir, tLeftPct, tWidthPct, hasSlip, sLeftPct, sWidthPct, clippedLeft, clippedRight,
+        planFte: planFteOf(p),
+      };
+    });
+
+    const engLoad = new Map();
+    const qFte = new Array(count).fill(0);
+    const qActive = new Array(count).fill(0);
+    const qConflicts = new Array(count).fill(0);
+
+    for (let qi = 0; qi < count; qi++) {
+      const qs = winStartM + qi * 3, qe = qs + 3;
+      for (const row of rows) {
+        if (!(row.startM < qe && row.spanEndM > qs)) continue;
+        qActive[qi]++;
+        const byEmp = new Map();
+        for (const r of (row.project.roster || [])) {
+          const eid = Number(r.employeeId);
+          byEmp.set(eid, (byEmp.get(eid) || 0) + (Number(r.allocPct) || 0));
+        }
+        for (const [eid, pct] of byEmp.entries()) {
+          if (pct <= 0) continue;
+          if (!engLoad.has(eid)) engLoad.set(eid, Array.from({ length: count }, () => ({ totalPct: 0, items: [] })));
+          const cell = engLoad.get(eid)[qi];
+          cell.totalPct += pct;
+          cell.items.push({ projId: row.project.id, name: row.project.name || '(Draft)', scenario: row.project.scenario || '', pct });
+          qFte[qi] += pct / 100;
+        }
+      }
+    }
+
+    let conflictEngQtrs = 0, conflictEngCount = 0;
+    const engRows = [];
+    for (const [eid, cells] of engLoad.entries()) {
+      const e = engMap.get(eid) || { id: eid, code: '', name: '#' + eid, section: '' };
+      let peakPct = 0, isConflict = false;
+      for (let qi = 0; qi < count; qi++) {
+        const tot = cells[qi].totalPct;
+        if (tot > peakPct) peakPct = tot;
+        if (tot > 100) { qConflicts[qi]++; conflictEngQtrs++; isConflict = true; }
+      }
+      if (isConflict) conflictEngCount++;
+      engRows.push({ employee: e, cells, peakPct, isConflict });
+    }
+    engRows.sort((a, b) => (b.isConflict ? 1 : 0) - (a.isConflict ? 1 : 0) || b.peakPct - a.peakPct || (a.employee.name || '').localeCompare(b.employee.name || ''));
+
+    const totalEm = r2(rows.reduce((s, r) => s + ((r.project.eval && r.project.eval.totalEm) || 0), 0));
+    const qFteR = qFte.map(v => r2(v));
+    const peakFte = r2(Math.max(0, ...qFteR));
+    return {
+      quarters, winStartM, winEndM, winSpanM, todayPct,
+      rows, engRows,
+      qFte: qFteR, qActive, qConflicts,
+      summary: {
+        count: rows.length,
+        activeCount: rows.filter(r => r.project.status === 'Active').length,
+        draftCount: rows.filter(r => r.project.status === 'Draft' || r.project.isDraft).length,
+        totalEm, peakFte, conflictEngQtrs, conflictEngCount,
+      },
+    };
+  }
+
+  function roadmapLegendHtml() {
+    return '<div class="pl-rmleg">' +
+      '<span><i class="lg-ok"></i>Healthy</span>' +
+      '<span><i class="lg-amb"></i>Watch</span>' +
+      '<span><i class="lg-red"></i>Critical</span>' +
+      '<span><i class="lg-dft"></i>Draft plan</span>' +
+      '<span><i class="lg-slp"></i>Est. slip overrun</span>' +
+      '<span><i class="lg-tdy"></i>Today</span>' +
+    '</div>';
+  }
+
+  function renderRoadmapGantt(rm, allEngs, opts) {
+    const o = opts || {};
+    const expSet = o.expSet || new Set();
+    const uFactor = o.unitFactor || 1;
+    const uLabel = o.unitLabel || 'EM';
+    const qCnt = rm.quarters.length;
+    const totalHc = o.totalHc || Math.max(1, (allEngs || []).length);
+
+    const gridHead = rm.quarters.map(q =>
+      '<th class="pl-rmqth">' + esc(q) + '<small>M1 &middot; M2 &middot; M3</small></th>'
+    ).join('');
+
+    const bodyRows = rm.rows.map(row => {
+      const p = row.project;
+      const ef = p.eval || { totalEm: 0, headcount: 0, overallRisk: 'ok' };
+      const isCur = o.curId != null && p.id === o.curId;
+      const isExp = expSet.has(p.id);
+      const isDraft = p.status === 'Draft' || p.isDraft;
+      const rCls = ef.overallRisk === 'red' ? 'red' : ef.overallRisk === 'amber' ? 'amb' : 'ok';
+      const stCls = p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb';
+      const effDisp = r2((ef.totalEm || 0) * uFactor);
+      const barTxt = effDisp + ' ' + uLabel + ' · ' + row.planFte.toFixed(1) + ' FTE · ' + (row.estDur != null ? ('est ' + r1(row.estDur) + 'm / ' + r1(row.targetDur) + 'm') : 'unstaffed');
+      const slipTxt = row.hasSlip ? ('+' + r1(row.estDur - row.targetDur) + 'm') : '';
+      const tip = (p.name || 'Draft') + ' [' + (p.scenario || 'Baseline') + ']' +
+        '|Status: ' + (p.isDraft ? 'Unsaved draft' : p.status) + ' · Risk: ' + riskLabel(ef.overallRisk) +
+        '|Start: ' + p.period + ' · Target: ' + r1(row.targetDur) + 'm · Est. finish: ' + (row.estDur != null ? r1(row.estDur) + 'm' : 'Unstaffed') +
+        '|Effort: ' + effDisp + ' ' + uLabel + ' · Plan FTE: ' + row.planFte.toFixed(2) + ' · HC: ' + (ef.headcount || 0) +
+        '|General Lead: ' + (p.generalLead ? p.generalLead.name : 'Unassigned') +
+        (ef.bottleneckSkill ? '|Bottleneck: ' + ef.bottleneckSkill : '') +
+        '|Click row to expand Consolidated Assigned Team';
+
+      let trackInner = '';
+      if (rm.todayPct != null) trackInner += '<i class="pl-rmtoday" style="left:' + rm.todayPct + '%"></i>';
+      if (row.outDir) {
+        trackInner += '<button type="button" class="pl-rmjump ' + row.outDir + '" data-rm-jump="' + esc(p.period) + '">' +
+          (row.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(p.period) + (row.outDir === 'after' ? ' &rarr;' : '') + '</button>';
+      } else {
+        if (row.tWidthPct > 0) {
+          trackInner += '<div class="pl-rmbar ' + rCls + (isDraft ? ' draft' : '') + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') +
+            '" style="left:' + row.tLeftPct + '%;width:' + Math.max(2, row.tWidthPct) + '%" data-tip="' + esc(tip) + '"><span>' + esc(barTxt) + '</span></div>';
+        }
+        if (row.hasSlip && row.sWidthPct > 0) {
+          trackInner += '<div class="pl-rmslip" style="left:' + row.sLeftPct + '%;width:' + Math.max(1.5, row.sWidthPct) + '%" data-tip="' + esc('Estimated overrun: ' + slipTxt + ' past ' + r1(row.targetDur) + 'm target' + (ef.bottleneckSkill ? ' (bottleneck: ' + ef.bottleneckSkill + ')' : '')) + '">' +
+            (row.sWidthPct >= 5 ? ('<span>' + esc(slipTxt) + '</span>') : '') + '</div>';
+        }
+      }
+
+      const openBtn = !p.isDraft && p.id != null
+        ? '<button type="button" class="btn pl-rmopen" data-rm-open="' + p.id + '" title="Edit in Project Estimator">' + (isCur ? 'Editing' : 'Open') + '</button>'
+        : '<span class="pl-curbadge">Draft</span>';
+
+      const mainTr = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-rm-row="' + p.id + '" title="Click to expand consolidated team">' +
+        '<td class="l pl-rmproj">' +
+          '<div class="pl-rmptop"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(p.name || '(Unsaved draft)') + '</b>' + openBtn + '</div>' +
+          '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span>' +
+            ' <small class="nv">' + esc(p.generalLead ? p.generalLead.name : 'No lead') + ' &middot; ' + (ef.headcount || 0) + ' HC &middot; ' + row.planFte.toFixed(1) + ' FTE</small></div>' +
+        '</td>' +
+        '<td class="pl-rmtrack" colspan="' + qCnt + '" style="--qcnt:' + qCnt + '">' + trackInner + '</td>' +
+      '</tr>';
+
+      if (!isExp) return mainTr;
+      const teamHtml = renderConsolidatedTeamTable(p, ef, allEngs, {
+        editable: isCur && !!o.curEditable,
+        isCurrent: isCur,
+        canOpen: !isCur && !p.isDraft,
+      });
+      return mainTr + '<tr class="pl-exprow"><td colspan="' + (qCnt + 1) + '">' + teamHtml + '</td></tr>';
+    }).join('');
+
+    const loadFoot = '<tr class="tot"><td class="l pl-rmproj"><b>Quarterly Load</b><div class="pl-rmpsub"><small class="nv">Overlapping plans (FTE vs ' + totalHc + ' HC)</small></div></td>' +
+      rm.quarters.map((q, qi) => {
+        const fte = rm.qFte[qi], pct = Math.min(100, Math.round((100 * fte) / Math.max(1, totalHc)));
+        const conf = rm.qConflicts[qi], act = rm.qActive[qi];
+        const bCls = conf > 0 ? 'b-red' : pct >= 80 ? 'b-amb' : 'b-ok';
+        return '<td class="pl-rmload"><b>' + fte.toFixed(1) + '</b> <small class="nv">/ ' + totalHc + ' FTE</small>' +
+          '<div class="pl-bar" style="height:5px;margin:4px 0"><i class="' + bCls + '" style="width:' + pct + '%"></i></div>' +
+          '<div class="pl-rmlsub"><span>' + act + ' plan' + (act === 1 ? '' : 's') + '</span>' +
+            (conf > 0 ? '<span class="pl-bf red">' + conf + ' conflict' + (conf === 1 ? '' : 's') + '</span>' : '<span class="pl-bf ok">OK</span>') +
+          '</div></td>';
+      }).join('') +
+    '</tr>';
+
+    return '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px">' +
+      '<table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Project / Scenario</th>' + gridHead + '</tr></thead>' +
+      '<tbody>' + (bodyRows || '<tr><td colspan="' + (qCnt + 1) + '" class="nv" style="padding:18px;text-align:center">No matching saved plans.</td></tr>') + loadFoot + '</tbody></table></div>';
+  }
+
+  function exportRoadmapXlsx(rm, d) {
+    const rRows = [['Project', 'Scenario', 'Status', 'Start Quarter', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
+    rm.rows.forEach(row => {
+      const p = row.project, ef = p.eval || {};
+      const qMarks = rm.quarters.map(q => {
+        const qs = periodToM(q), qe = qs + 3;
+        if (row.startM < qe && row.targetEndM > qs) return 'Target';
+        if (row.hasSlip && row.targetEndM < qe && row.estEndM > qs) return 'Slip';
+        return '';
+      });
+      rRows.push([
+        p.name, p.scenario, p.status, p.period, row.targetDur,
+        row.estDur != null ? r1(row.estDur) : 'Unstaffed',
+        row.hasSlip ? r1(row.estDur - row.targetDur) : 0,
+        ef.totalEm || 0, row.planFte, ef.headcount || 0,
+        p.generalLead ? p.generalLead.name : 'Unassigned', riskLabel(ef.overallRisk), ef.bottleneckSkill || '',
+      ].concat(qMarks));
+    });
+    const lRows = [['Code', 'Name', 'Section', 'Peak %', 'Conflict?'].concat(rm.quarters.map(q => q + ' %'))];
+    rm.engRows.forEach(er => lRows.push([
+      er.employee.code, er.employee.name, er.employee.section, er.peakPct, er.isConflict ? 'Yes' : 'No',
+    ].concat(er.cells.map(c => c.totalPct))));
+    const sub = 'Window: ' + rm.quarters[0] + ' to ' + rm.quarters[rm.quarters.length - 1] + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
+    dlBlob(XL.blobSheets([
+      { name: 'Project Roadmap', title: 'Project Roadmap & Timeline', subtitle: sub, rows: rRows },
+      { name: 'Resource Load', title: 'Concurrent Engineer Load Across Plans (%)', subtitle: sub, rows: lRows },
+    ]), 'roadmap_' + rm.quarters[0] + '_' + rm.quarters[rm.quarters.length - 1] + '.xlsx');
+  }
+
+  function printRoadmapBrief(rm, d) {
+    const old = document.getElementById('printProfile'); if (old) old.remove();
+    const el = document.createElement('div');
+    el.id = 'printProfile';
+    el.className = 'print-profile';
+    const rRows = rm.rows.map(row => {
+      const p = row.project, ef = p.eval || {};
+      const qCells = rm.quarters.map(q => {
+        const qs = periodToM(q), qe = qs + 3;
+        if (row.startM < qe && row.targetEndM > qs) return '<td style="background:#dbeafe;font-weight:700">Plan</td>';
+        if (row.hasSlip && row.targetEndM < qe && row.estEndM > qs) return '<td style="background:#fee2e2;color:#b91c1c;font-weight:700">Slip</td>';
+        return '<td></td>';
+      }).join('');
+      return '<tr><td class="l"><b>' + esc(p.name) + '</b> (' + esc(p.scenario) + ')</td><td>' + esc(p.status) + '</td><td>' + esc(p.period) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
+    }).join('');
+    const lRows = rm.engRows.map(er =>
+      '<tr><td>' + esc(er.employee.code) + '</td><td class="l"><b>' + esc(er.employee.name) + '</b></td><td>' + esc(er.employee.section) + '</td><td>' + er.peakPct + '%</td>' +
+      er.cells.map(c => '<td' + (c.totalPct > 100 ? ' style="background:#fee2e2;color:#b91c1c;font-weight:700"' : '') + '>' + (c.totalPct ? c.totalPct + '%' : '-') + '</td>').join('') + '</tr>'
+    ).join('');
+    el.innerHTML =
+      '<div class="pp-head"><div class="pp-title"><h1>Project Roadmap &amp; Resource Load (' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + ')</h1></div>' +
+      '<div class="pp-meta"><div><b>Projects</b>' + rm.summary.count + ' (' + rm.summary.activeCount + ' active)</div><div><b>Total Effort</b>' + rm.summary.totalEm + ' EM</div><div><b>Peak Load</b>' + rm.summary.peakFte.toFixed(1) + ' FTE</div><div><b>Conflicts (&gt;100%)</b>' + rm.summary.conflictEngQtrs + ' eng-qtrs</div></div></div>' +
+      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (6 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Resource Load by Engineer (%)</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th>Peak</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (lRows || '<tr><td colspan="' + (4 + rm.quarters.length) + '">No assigned engineers</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-foot">Data: ' + esc(dataSrcLabel()) + ' &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
+    document.body.appendChild(el);
+    document.body.classList.add('printing-profile');
+    const cleanup = () => {
+      document.body.classList.remove('printing-profile');
+      const p = document.getElementById('printProfile'); if (p) p.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  }
+
+  async function pageRoadmap() {
+    const qs = new URLSearchParams();
+    if (plState.period) qs.set('period', plState.period);
+    if (plState.includeUnapproved) qs.set('unapproved', '1');
+    const d = await api('/api/planning/projects' + (qs.toString() ? '?' + qs.toString() : ''));
+    plState.period = d.period;
+    const departments = [...new Set(d.projects.map(p => p.department).filter(Boolean).concat(d.departments || []))].sort();
+    const sections = [...new Set(d.engineers.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
+
+    const filtered = d.projects.filter(p => {
+      if (plState.rmStatus === 'active' && p.status !== 'Active') return false;
+      if (plState.rmStatus === 'active_draft' && p.status === 'Archived') return false;
+      if (plState.dept !== 'All' && p.department !== 'All' && p.department !== plState.dept) return false;
+      if (plState.section !== 'All' && p.section !== 'All') {
+        const ps = p.department === 'Default' ? p.section : p.department + '/' + p.section;
+        if (ps !== plState.section && p.section !== plState.section) return false;
+      }
+      return true;
+    });
+
+    if (!plState.rmStart) {
+      plState.rmStart = filtered.map(p => p.period).filter(Boolean).sort()[0] || d.period;
+    }
+    const rm = computeRoadmapData(filtered, d.engineers, plState.rmStart, plState.rmQuarters || 6);
+    const totalHc = d.engineers.filter(e => {
+      if (plState.dept !== 'All' && e.department !== plState.dept) return false;
+      const es = e.department === 'Default' ? e.section : e.department + '/' + e.section;
+      if (plState.section !== 'All' && es !== plState.section && e.section !== plState.section) return false;
+      return true;
+    }).length || d.engineers.length;
+
+    const engLoadHtml = rm.engRows.length
+      ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px"><table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Engineer</th>' +
+          rm.quarters.map(q => '<th class="pl-rmqth">' + esc(q) + '</th>').join('') +
+        '</tr></thead><tbody>' +
+        rm.engRows.map(er => {
+          const e = er.employee;
+          return '<tr><td class="l pl-rmproj"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ' &middot; ' + esc(e.section) + ')</small>' +
+            (er.isConflict ? ' <span class="pl-bf red">Overbooked</span>' : '') +
+            '<div class="pl-rmpsub"><small class="nv">Peak load: ' + er.peakPct + '%</small></div></td>' +
+            er.cells.map(c => {
+              if (!c.totalPct) return '<td class="pl-rmcell nv">-</td>';
+              const pCls = c.totalPct > 100 ? 'r-red' : c.totalPct >= 80 ? 'r-amb' : 'r-ok';
+              const chips = c.items.map(it => '<div class="pl-rmpchip" title="' + esc(it.name + ' (' + it.scenario + '): ' + it.pct + '%') + '"><span>' + esc(it.name) + '</span><b>' + it.pct + '%</b></div>').join('');
+              return '<td class="pl-rmcell' + (c.totalPct > 100 ? ' over' : '') + '"><span class="pl-risk ' + pCls + '">' + c.totalPct + '%</span>' + chips + '</td>';
+            }).join('') + '</tr>';
+        }).join('') +
+        '</tbody></table></div>'
+      : '<p class="lead" style="margin:6px 0 0">No engineers assigned to projects in this filter yet.</p>';
+
+    $('#view').innerHTML =
+      '<h2 class="pg">Resource planning &mdash; Project Roadmap</h2>' +
+      '<p class="lead">Visualize saved project timelines, estimated schedule slips, quarterly FTE load, and engineer overbooking across concurrent plans.</p>' +
+      plTabs('roadmap') +
+      '<div class="pl-barcard">' +
+        '<div class="pl-bgrp">' +
+          '<span class="pl-qctl">' +
+            '<button type="button" class="btn pl-qbtn" data-rmpan="-1" title="Previous quarter">&#9664;</button>' +
+            '<span class="pl-rmwin">' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + '</span>' +
+            '<button type="button" class="btn pl-qbtn" data-rmpan="1" title="Next quarter">&#9654;</button>' +
+            '<button type="button" class="btn pl-qbtn" id="rmFit" title="Jump to earliest project">Fit</button>' +
+          '</span>' +
+          '<span class="pl-seg">' +
+            [4, 6, 8].map(n => '<button type="button" data-rmspan="' + n + '" class="' + (rm.quarters.length === n ? 'on' : '') + '">' + n + 'Q</button>').join('') +
+          '</span>' +
+          '<label>Status <select id="rmSt">' +
+            '<option value="active_draft"' + (plState.rmStatus === 'active_draft' ? ' selected' : '') + '>Active + Draft</option>' +
+            '<option value="active"' + (plState.rmStatus === 'active' ? ' selected' : '') + '>Active only</option>' +
+            '<option value="all"' + (plState.rmStatus === 'all' ? ' selected' : '') + '>All (incl. Archived)</option>' +
+          '</select></label>' +
+          (departments.length > 1 ? '<label>Dept <select id="rmDep"><option>All</option>' + departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
+          '<label>Section <select id="rmSec"><option>All</option>' + sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
+        '</div>' +
+        '<div class="pl-bgrp">' +
+          unappSegHtml() +
+          '<button type="button" class="btn" id="rmXlsx">Excel</button>' +
+          '<button type="button" class="btn" id="rmPrint">PDF / Print</button>' +
+        '</div>' +
+      '</div>' +
+      provisionalBannerHtml(d) +
+      '<div class="kpis pl-kpis rm4">' +
+        '<div class="kpi"><div><span>Projects on timeline</span><b>' + rm.summary.count + '</b><small>' + rm.summary.activeCount + ' active &middot; ' + rm.summary.draftCount + ' draft</small></div><div class="kic">&#128197;</div></div>' +
+        '<div class="kpi"><div><span>Total effort</span><b>' + rm.summary.totalEm + '</b><small>EM across shown plans</small></div><div class="kic">&#9889;</div></div>' +
+        '<div class="kpi"><div><span>Peak quarterly load</span><b class="pl-knum">' + rm.summary.peakFte.toFixed(1) + '<span class="pl-kden"> / ' + totalHc + '</span></b><small>FTE in busiest quarter</small></div><div class="kic">&#128101;</div></div>' +
+        '<div class="kpi ' + (rm.summary.conflictEngQtrs ? 'bad' : 'ok') + '"><div><span>Resource conflicts</span><b>' + rm.summary.conflictEngQtrs + '</b><small>' + (rm.summary.conflictEngCount ? (rm.summary.conflictEngCount + ' engineer(s) &gt;100%') : 'no overbooking') + '</small></div><div class="kic">' + (rm.summary.conflictEngQtrs ? '&#9888;' : '&#9989;') + '</div></div>' +
+      '</div>' +
+      '<div class="card pl-mcard">' +
+        '<div class="pl-mhead"><h3>Project Timeline &mdash; ' + esc(rm.quarters[0]) + ' to ' + esc(rm.quarters[rm.quarters.length - 1]) + ' <span>Click any project row to expand its Consolidated Assigned Team</span></h3>' +
+        roadmapLegendHtml() + '</div>' +
+        renderRoadmapGantt(rm, d.engineers, { expSet: plState.rmExp, totalHc, unitFactor: 1, unitLabel: 'EM' }) +
+      '</div>' +
+      '<div class="card pl-mcard">' +
+        '<div class="pl-mhead"><h3>Resource Load by Engineer <span>(' + rm.engRows.length + ' assigned engineer' + (rm.engRows.length === 1 ? '' : 's') + ' &middot; summed across overlapping plans)</span></h3></div>' +
+        engLoadHtml +
+      '</div>';
+
+    bindUnappSeg(() => pageRoadmap());
+    document.querySelectorAll('[data-rmpan]').forEach(b => {
+      b.onclick = () => { plState.rmStart = shiftQ(rm.quarters[0], Number(b.dataset.rmpan)); pageRoadmap(); };
+    });
+    if ($('#rmFit')) $('#rmFit').onclick = () => { plState.rmStart = ''; pageRoadmap(); };
+    document.querySelectorAll('[data-rmspan]').forEach(b => {
+      b.onclick = () => { plState.rmQuarters = Number(b.dataset.rmspan); pageRoadmap(); };
+    });
+    if ($('#rmSt')) $('#rmSt').onchange = e => { plState.rmStatus = e.target.value; pageRoadmap(); };
+    if ($('#rmDep')) $('#rmDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageRoadmap(); };
+    if ($('#rmSec')) $('#rmSec').onchange = e => { plState.section = e.target.value; pageRoadmap(); };
+    document.querySelectorAll('[data-rm-row]').forEach(tr => {
+      tr.onclick = ev2 => {
+        if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
+        const id = Number(tr.dataset.rmRow);
+        if (plState.rmExp.has(id)) plState.rmExp.delete(id);
+        else plState.rmExp.add(id);
+        pageRoadmap();
+      };
+    });
+    document.querySelectorAll('[data-rm-jump]').forEach(b => {
+      b.onclick = ev2 => { ev2.stopPropagation(); plState.rmStart = b.dataset.rmJump; pageRoadmap(); };
+    });
+    document.querySelectorAll('[data-rm-open]').forEach(b => {
+      b.onclick = ev2 => {
+        ev2.stopPropagation();
+        const p = d.projects.find(x => x.id === Number(b.dataset.rmOpen));
+        if (p) {
+          plState.est = structuredClone(p);
+          plState.estId = p.id;
+          plState.expPlans.add(p.id);
+          location.hash = '#planning/estimator';
+        }
+      };
+    });
+    document.querySelectorAll('[data-pload]').forEach(b => {
+      b.onclick = ev2 => {
+        ev2.stopPropagation();
+        const p = d.projects.find(x => x.id === Number(b.dataset.pload));
+        if (p) {
+          plState.est = structuredClone(p);
+          plState.estId = p.id;
+          plState.expPlans.add(p.id);
+          location.hash = '#planning/estimator';
+        }
+      };
+    });
+    if ($('#rmXlsx')) $('#rmXlsx').onclick = () => exportRoadmapXlsx(rm, d);
+    if ($('#rmPrint')) $('#rmPrint').onclick = () => printRoadmapBrief(rm, d);
   }
 
   // ---------- TAB 3: ALLOCATIONS & SELF-UPDATE WORKFLOW ----------
@@ -1489,6 +1982,7 @@
   async function pagePlanning(tab) {
     const t = canSeeCap() ? (tab || 'capacity') : 'allocations';
     if (t === 'estimator') return pageEstimator();
+    if (t === 'roadmap') return pageRoadmap();
     if (t === 'allocations') return pageAllocations();
     return pageCapacity();
   }

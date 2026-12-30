@@ -745,6 +745,64 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-tbl.compact td.pl-c { padding:7px 9px; }
 .pl-tbl.compact .pl-mix { height:4px; margin:5px 0 0; }
 .pl-tbl.compact .pl-scsub, .pl-tbl.compact .pl-bar { display:none; }
+/* ---- roadmap & timeline ---- */
+.pl-kpis.rm4 { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+@media (max-width:1020px) { .pl-kpis.rm4 { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+.pl-shead-r { display:inline-flex; align-items:center; gap:10px; }
+.pl-rmlink { font-size:.76rem; font-weight:700; color:#1d4ed8; text-decoration:none; white-space:nowrap; }
+.pl-rmlink:hover { text-decoration:underline; }
+.pl-rmmini { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; font-size:.76rem; }
+.pl-rmwin { font-size:.78rem; font-weight:800; color:#0f172a; padding:0 8px; white-space:nowrap; }
+.pl-rmleg { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:.72rem; font-weight:600; color:#475569; margin-top:8px; }
+.pl-mhead .pl-rmleg { margin-top:0; }
+.pl-rmleg span { display:inline-flex; align-items:center; gap:5px; }
+.pl-rmleg i { display:inline-block; width:12px; height:9px; border-radius:3px; }
+.pl-rmleg i.lg-ok { background:#10b981; }
+.pl-rmleg i.lg-amb { background:#f59e0b; }
+.pl-rmleg i.lg-red { background:#e11d48; }
+.pl-rmleg i.lg-dft { background:#e2e8f0; border:1.5px dashed #64748b; }
+.pl-rmleg i.lg-slp { background:repeating-linear-gradient(45deg, #fecdd3, #fecdd3 3px, #fff1f2 3px, #fff1f2 6px); border:1px dashed #e11d48; }
+.pl-rmleg i.lg-tdy { width:2px; height:12px; border-left:2px dashed #2563eb; border-radius:0; }
+table.pl-rmtbl { width:100%; border-collapse:separate; border-spacing:0; font-size:.78rem; font-variant-numeric:tabular-nums; }
+table.pl-rmtbl thead th { background:#16256b; color:#fff; padding:9px 8px; font-size:.74rem; border-right:1px solid rgba(255,255,255,.12); white-space:nowrap; }
+table.pl-rmtbl thead th:last-child { border-right:0; }
+table.pl-rmtbl th.pl-rmproj, table.pl-rmtbl td.pl-rmproj { position:sticky; left:0; z-index:2; min-width:240px; max-width:290px; border-right:2px solid #cbd5e1; text-align:left; }
+table.pl-rmtbl thead th.pl-rmproj { z-index:3; }
+table.pl-rmtbl tbody td.pl-rmproj { background:#fff; padding:8px 10px; vertical-align:middle; }
+table.pl-rmtbl tbody tr.exp > td.pl-rmproj { background:#eff6ff; }
+table.pl-rmtbl tbody tr.sec > td.pl-rmproj { background:#f0f7ff; }
+table.pl-rmtbl tbody tr.tot > td { background:#f1f5f9; border-top:2px solid #cbd5e1; }
+table.pl-rmtbl tbody tr.tot > td.pl-rmproj { background:#f1f5f9; }
+table.pl-rmtbl th.pl-rmqth { min-width:116px; text-align:center; }
+table.pl-rmtbl th.pl-rmqth small { display:block; font-size:.6rem; font-weight:500; color:#cbd5e1; margin-top:2px; }
+.pl-rmptop { display:flex; align-items:center; gap:5px; }
+.pl-rmptop b { font-size:.82rem; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pl-rmopen { margin-left:auto; padding:2px 8px; font-size:.68rem; flex:none; }
+.pl-rmpsub { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:3px; padding-left:18px; }
+td.pl-rmtrack { position:relative; height:48px; padding:0 !important; vertical-align:middle; border-bottom:1px solid #eef2f7; background:repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / var(--qcnt) - 1px), #e2e8f0 calc(100% / var(--qcnt) - 1px), #e2e8f0 calc(100% / var(--qcnt))); }
+.pl-rmtoday { position:absolute; top:0; bottom:0; width:0; border-left:2px dashed #2563eb; z-index:2; pointer-events:none; }
+.pl-rmbar { position:absolute; top:11px; height:26px; border-radius:6px; display:flex; align-items:center; padding:0 8px; font-size:.68rem; font-weight:700; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; z-index:3; box-shadow:0 1px 3px rgba(15,23,42,.15); box-sizing:border-box; }
+.pl-rmbar span { overflow:hidden; text-overflow:ellipsis; }
+.pl-rmbar.ok { background:linear-gradient(90deg, #059669, #10b981); }
+.pl-rmbar.amb { background:linear-gradient(90deg, #d97706, #f59e0b); }
+.pl-rmbar.red { background:linear-gradient(90deg, #be123c, #e11d48); }
+.pl-rmbar.draft { opacity:.82; border:1.5px dashed rgba(15,23,42,.45); }
+.pl-rmbar.cl { border-top-left-radius:0; border-bottom-left-radius:0; }
+.pl-rmbar.cr { border-top-right-radius:0; border-bottom-right-radius:0; }
+.pl-rmslip { position:absolute; top:11px; height:26px; border-radius:0 6px 6px 0; background:repeating-linear-gradient(45deg, #fecdd3, #fecdd3 5px, #fff1f2 5px, #fff1f2 10px); border:1.5px dashed #e11d48; border-left:0; color:#9f1239; font-size:.66rem; font-weight:800; display:flex; align-items:center; justify-content:center; z-index:3; box-sizing:border-box; overflow:hidden; }
+.pl-rmjump { position:absolute; top:11px; height:26px; padding:0 10px; border-radius:999px; border:1px solid #cbd5e1; background:#fff; color:#1d4ed8; font:inherit; font-size:.68rem; font-weight:700; cursor:pointer; z-index:3; }
+.pl-rmjump.before { left:8px; }
+.pl-rmjump.after { right:8px; }
+.pl-rmjump:hover { background:#eff6ff; border-color:#2563eb; }
+td.pl-rmload { padding:8px 9px; text-align:left; border-right:1px solid #e2e8f0; vertical-align:middle; }
+td.pl-rmload b { font-size:.88rem; color:#0f172a; }
+.pl-rmlsub { display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:.64rem; color:#64748b; }
+td.pl-rmcell { padding:7px 8px; vertical-align:top; text-align:left; border-right:1px solid #eef2f7; border-bottom:1px solid #eef2f7; }
+td.pl-rmcell.nv { text-align:center; vertical-align:middle; color:#94a3b8; }
+td.pl-rmcell.over { background:#fff1f2; }
+.pl-rmpchip { display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:.65rem; color:#334155; margin-top:3px; padding:1px 5px; border-radius:4px; background:#f8fafc; border:1px solid #e2e8f0; }
+.pl-rmpchip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:96px; }
+.pl-rmpchip b { color:#0f172a; flex:none; }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
 .pl-kbar i { display:block; height:100%; background:#059669; border-radius:999px; }
 .pl-mcard { margin-bottom:14px; }
