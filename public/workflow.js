@@ -48,9 +48,13 @@ async function pageForm(code) {
     (canLdActual
       ? '<td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
       : '<td class="wrap">' + esc(k.ldActual || '-') + '</td>');
+  const canAdminGoal = !!f.adminEdit && f.cycleState !== 'Planned' && !goalMode;
+  const adgBtn = (field, lbl, val) => canAdminGoal
+    ? ' <button type="button" class="btn adg-btn" data-adg-f="' + esc(field) + '" data-adg-l="' + esc(lbl) + '" data-adg-v="' + (val == null ? '' : val) + '" title="Edit personal goal directly (Admin)">&#9998;</button>'
+    : '';
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
-    const tg = (goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : cell(k.target);
+    const tg = (goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : (!has && canAdminGoal ? '<td class="c">' + (k.target == null ? '-' : k.target) + adgBtn('goal_level:' + k.code, k.name, k.target) + '</td>' : cell(k.target));
     const lc = col => {
       if (!f.canEdit || key[0] !== col) return cell(k[col]);
       if (has) return col === 'final' ? '<td>' + sel('data-ov="' + esc(k.code) + '" title="Leave on calculated unless you override it with a comment"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
@@ -66,7 +70,8 @@ async function pageForm(code) {
         (canLdActual
           ? '<td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
           : '<td class="wrap">' + esc(b.ldActual || '-') + '</td>');
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : cell(b.goal)) + rq('final_sub:' + b.id, b.final) + '</tr>';
+      const gCell = goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : (canAdminGoal ? '<td class="c">' + (b.goal == null ? '-' : b.goal) + adgBtn('goal_sub:' + b.id, k.code + ' / ' + b.name, b.goal) + '</td>' : cell(b.goal));
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + gCell + rq('final_sub:' + b.id, b.final) + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -196,6 +201,35 @@ async function pageForm(code) {
     const ev = rv.ev || '';
     try { await post('/api/change-requests', { code: e.code, field, newValue: Number(nv), reason, evidence: ev }); note('Change request sent to the approver', true); }
     catch (err) { note(err.message, false); }
+  }));
+  document.querySelectorAll('[data-adg-f]').forEach(el => el.addEventListener('click', async () => {
+    const field = el.dataset.adgF, lbl = el.dataset.adgL, oldV = el.dataset.adgV;
+    const sm = /^goal_sub:(\d+)$/.exec(field), km = /^goal_level:([A-Za-z0-9_]+)$/.exec(field);
+    let skCode = km ? km[1] : null, subName = null;
+    if (sm) {
+      const skObj = f.skills.find(k => k.subs.some(b => String(b.id) === sm[1]));
+      if (skObj) { skCode = skObj.code; const b = skObj.subs.find(x => String(x.id) === sm[1]); subName = b ? b.name : null; }
+    }
+    const defs = skCode && M && M.levelDefs ? M.levelDefs.filter(d => !d.skill || (d.skill === skCode && (d.subId == null || (sm && String(d.subId) === sm[1])))) : [];
+    const dd = { kind: 'level', skill: skCode, subName, defs, scale: M ? M.scale : [] };
+    const opts = typeof levelOptions === 'function' ? levelOptions(dd, true) : [{ v: '', l: 'Select...' }].concat([5, 4, 3, 2, 1].map(n => ({ v: String(n), l: String(n) }))).concat([{ v: '0', l: '(clear this goal)' }]);
+    const html = typeof cellDefsBlock === 'function' ? cellDefsBlock(dd, oldV) : '';
+    const rv = await mDialog({
+      title: 'Edit personal goal (Admin)',
+      text: e.name + ' / ' + lbl + ' - ' + f.year + '\nCurrent personal goal: ' + (oldV || '-') + '\nSaved at once, without reopening the workflow, and written to the audit log.',
+      ok: 'Save goal',
+      fields: [
+        { id: 'nv', label: 'New personal goal', type: 'select', required: true, options: opts },
+        { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' },
+      ],
+      html,
+      onOpen: typeof bindDefHighlight === 'function' ? bindDefHighlight : undefined,
+      submit: x => post('/api/admin/direct-edit', { code: e.code, year: f.year, field, newValue: x.nv, reason: x.reason }),
+    });
+    if (!rv) return;
+    sessionStorage.setItem('sd_direct_reason', rv.reason);
+    await pageForm(code);
+    note('Saved personal goal: ' + lbl, true);
   }));
 }
 

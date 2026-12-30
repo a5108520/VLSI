@@ -1133,7 +1133,7 @@ function peopleAdd(me, body, opts) {
     if (!String(body.reason || '').trim()) throw err(400, 'a reason is required');
     const seen = new Set();
     for (const c of body.cells) {
-      if (!/^final_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'bulk edit works on level cells only');
+      if (!/^(final|goal)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'bulk edit works on level or goal cells only');
       const k = c.code + '|' + c.field; if (seen.has(k)) throw err(400, 'the same cell is selected twice');
       seen.add(k);
     }

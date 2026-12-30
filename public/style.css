@@ -820,6 +820,7 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .pl-rmpbar.cr { border-top-right-radius:0; border-bottom-right-radius:0; }
 .pl-subcnt { display:inline-block; padding:1px 7px; border-radius:999px; background:#e0e7ff; color:#3730a3; font-size:.64rem; font-weight:800; white-space:nowrap; }
 .pl-addsub { padding:2px 7px; font-size:.68rem; margin-left:4px; }
+.adg-btn { padding:1px 6px; font-size:.72rem; margin-left:5px; vertical-align:middle; }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
 .pl-kbar i { display:block; height:100%; background:#059669; border-radius:999px; }
 .pl-mcard { margin-bottom:14px; }

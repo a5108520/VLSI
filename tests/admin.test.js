@@ -527,6 +527,9 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('the same cell twice -> 400', r.s === 400, r);
   r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: bkCells.concat([{ code: 'A01', field: 'final_level:RTL' }]), newValue: 4, reason: 'bulk test' });
   check('two cells set, the calculated skill is skipped and reported', r.s === 200 && r.j.changed + r.j.unchanged === 2 && r.j.skipped.length === 1, r.j);
+  const gCells = bkCells.map(c => ({ code: c.code, field: c.field.replace(/^final_sub:/, 'goal_sub:') }));
+  r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: gCells, newValue: 5, reason: 'bulk goal test' });
+  check('bulk edit supports goal_sub cells directly', r.s === 200 && r.j.changed + r.j.unchanged === 2 && r.j.skipped.length === 0, r.j);
   r = await A('GET', '/api/cell-info?code=A02&field=' + encodeURIComponent(bkCells[1].field));
   check('the value is stored', r.s === 200 && r.j.value === 4, r.j && r.j.value);
   for (let i = 0; i < bkCells.length; i++) { r = await A('POST', '/api/admin/direct-edit', { code: bkCells[i].code, year: 2026, field: bkCells[i].field, newValue: bkOld[i] == null ? '' : bkOld[i], reason: 'restore' }); check('bulk test cell ' + i + ' restored', r.s === 200, r); }

@@ -91,13 +91,13 @@ function cellPanel(d) {
       )) +
       (d.pending ? '<div class="cpend">Pending approval, awaiting ' + esc(d.pending.awaiting || 'an approver') + '. Proposed: ' + esc(d.pending.newValue) + ' (by ' + esc(d.pending.requester) + '). Reason: ' + esc(d.pending.reason) + '</div>' : '') +
       (!d.directEdit && !d.canPropose && d.why && !d.pending ? '<div class="cwhy">' + esc(d.why) + '</div>' : '') +
-      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (d.directEdit && d.canPropose ? '<button type="button" class="btn" data-c="propose">Propose changes</button><button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : d.directEdit ? '<button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : !d.canPropose && d.formEdit ?'<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
+      '<div class="mb"><button type="button" class="btn" data-c="close">Close</button>' + (d.directEdit && d.kind === 'level' && !d.hasSubs ? '<button type="button" class="btn" data-c="direct_goal">Edit goal (Admin)</button>' : '') + (d.directEdit && d.canPropose ? '<button type="button" class="btn" data-c="propose">Propose changes</button><button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : d.directEdit ? '<button type="button" class="btn pri" data-c="direct">Edit directly (Admin)</button>' : !d.canPropose && d.formEdit ?'<button type="button" class="btn pri" data-c="form">Edit in the assessment form</button>' : '<button type="button" class="btn pri" data-c="propose"' + (d.canPropose ? '' : ' disabled') + '>Propose changes</button>') + '</div></div>';
     document.body.appendChild(ov);
     function close(v) { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); }
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(null); } }
     document.addEventListener('keydown', onKey, true);
     ov.addEventListener('mousedown', e => { if (e.target === ov) close(null); });
-    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' || b.dataset.c === 'form' || b.dataset.c === 'direct' ? b.dataset.c : null); });
+    ov.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-c]'); if (b && !b.disabled) close(b.dataset.c === 'propose' || b.dataset.c === 'form' || b.dataset.c === 'direct' || b.dataset.c === 'direct_goal' ? b.dataset.c : null); });
     const pb = ov.querySelector('[data-c=propose]'); (pb && !pb.disabled ? pb : ov.querySelector('[data-c=close]')).focus();
   });
 }
@@ -181,6 +181,27 @@ async function directEditCell(d) {
   note('Saved: ' + d.label + ' (' + S.year + ')', true);
   reroute();
 }
+// Admin only: edit an engineer's Personal goal directly (without reopening/sending back the workflow)
+async function directEditGoalCell(d) {
+  const goalField = String(d.field || '').replace(/^final_sub:/, 'goal_sub:').replace(/^final_level:/, 'goal_level:');
+  const cur = d.goal == null || d.goal === '' ? '(empty)' : String(d.goal);
+  const v = await mDialog({
+    title: 'Edit personal goal (Admin)',
+    text: d.label + ' - ' + S.year + '\nCurrent personal goal: ' + cur + '\nSaved at once, without reopening the workflow, and written to the audit log.',
+    ok: 'Save goal',
+    fields: [
+      { id: 'nv', label: 'New personal goal', type: 'select', required: true, options: levelOptions(d, true) },
+      { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' },
+    ],
+    html: cellDefsBlock(d, d.goal),
+    onOpen: bindDefHighlight,
+    submit: x => post('/api/admin/direct-edit', { code: d.code, year: S.year, field: goalField, newValue: x.nv, reason: x.reason }),
+  });
+  if (!v) return;
+  sessionStorage.setItem('sd_direct_reason', v.reason);
+  note('Saved personal goal: ' + d.label + ' (' + S.year + ')', true);
+  reroute();
+}
 // A rejected request comes back into the basket (old value as the proposal) and the submit dialog opens with the old reason and evidence
 async function reviseRequest(id) {
   let list;
@@ -208,7 +229,7 @@ async function openCell(code, field, label) {
   let d;
   try { d = await api('/api/cell-info?code=' + encodeURIComponent(code) + '&field=' + encodeURIComponent(field)); }
   catch (e) { note(e.message || String(e), false); return; }
-  const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code); else if (act === 'direct') await directEditCell(d);
+  const act = await cellPanel(d); if (act === 'propose') await proposeCell(d); else if (act === 'form') location.hash = '#form/' + encodeURIComponent(d.code); else if (act === 'direct') await directEditCell(d); else if (act === 'direct_goal') await directEditGoalCell(d);
 }
 
 // ---- bulk selection: Ctrl-click toggles a cell, Shift-click selects the whole visible column; Admin saves at once, everyone else fills the basket (one engineer, one approval)
@@ -233,17 +254,21 @@ function selDraw() {
   let el = document.getElementById('selbar');
   if (!SEL.size) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'selbar'; el.className = 'basket selbar'; document.body.appendChild(el); }
-  el.innerHTML = '<b>' + SEL.size + ' cell' + (SEL.size > 1 ? 's' : '') + ' selected</b> <span class="nv">Ctrl-click adds or removes a cell, Shift-click selects the whole column</span><button class="btn pri" data-sel="set">' + (selAdmin() ? 'Set level for all' : 'Propose level for all') + '</button><button class="btn" data-sel="clear">Clear selection</button>';
+  el.innerHTML = '<b>' + SEL.size + ' cell' + (SEL.size > 1 ? 's' : '') + ' selected</b> <span class="nv">Ctrl-click adds or removes a cell, Shift-click selects the whole column</span><button class="btn pri" data-sel="set">' + (selAdmin() ? 'Set level for all' : 'Propose level for all') + '</button>' + (selAdmin() ? '<button class="btn" data-sel="set_goal">Set goal for all</button>' : '') + '<button class="btn" data-sel="clear">Clear selection</button>';
 }
-async function selApply() {
+async function selApply(mode) {
+  const isGoal = mode === 'goal';
   const items = [...SEL.values()], admin = selAdmin();
-  const lvl = { id: 'nv', label: 'Level', type: 'select', required: true, options: levelOptions({ scale: typeof M !== 'undefined' && M ? M.scale : [], defs: [] }, admin) };
+  const lvl = { id: 'nv', label: isGoal ? 'Personal goal level' : 'Level', type: 'select', required: true, options: levelOptions({ scale: typeof M !== 'undefined' && M ? M.scale : [], defs: [] }, admin) };
   if (admin) {
     let res = null;
+    const mapped = items.map(i => ({ code: i.code, field: isGoal ? String(i.field || '').replace(/^final_sub:/, 'goal_sub:').replace(/^final_level:/, 'goal_level:') : i.field }));
     const v = await mDialog({
-      title: 'Set level for ' + items.length + ' cells', text: 'Year ' + S.year + '. Saved at once, without approval; every cell gets its own audit line. Cells that cannot be edited (a skill calculated from sub-skills) are skipped.', ok: 'Save',
+      title: (isGoal ? 'Set personal goal for ' : 'Set level for ') + items.length + ' cells',
+      text: 'Year ' + S.year + '. Saved at once, without approval' + (isGoal ? ' or reopening the workflow' : '') + '; every cell gets its own audit line. Cells that cannot be edited (a skill calculated from sub-skills) are skipped.',
+      ok: 'Save',
       fields: [lvl, { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' }],
-      submit: async x => { res = await post('/api/admin/direct-edit-bulk', { year: S.year, cells: items.map(i => ({ code: i.code, field: i.field })), newValue: x.nv, reason: x.reason }); },
+      submit: async x => { res = await post('/api/admin/direct-edit-bulk', { year: S.year, cells: mapped, newValue: x.nv, reason: x.reason }); },
     });
     if (!v) return;
     sessionStorage.setItem('sd_direct_reason', v.reason);
@@ -271,7 +296,7 @@ async function selApply() {
 }
 document.addEventListener('click', e => {
   const t = e.target.closest && e.target.closest('[data-sel]'); if (!t) return;
-  if (t.dataset.sel === 'clear') { SEL.clear(); selDraw(); } else selApply();
+  if (t.dataset.sel === 'clear') { SEL.clear(); selDraw(); } else if (t.dataset.sel === 'set_goal') selApply('goal'); else selApply('level');
 });
 window.addEventListener('hashchange', () => { SEL.clear(); selDraw(); });
 setTimeout(() => { const v = document.getElementById('view'); if (v) new MutationObserver(() => { if (SEL.size) selDraw(); }).observe(v, { childList: true, subtree: true }); }, 600);
