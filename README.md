@@ -275,7 +275,7 @@ Built on top of approved skill levels (falling back to each engineer's latest ap
 
 Shows skill-weighted capacity, free resource, bus-factor risks, and readiness per **section × skill** and per **skill × engineer**.
 
-- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **Excel** export, and link to **Multipliers (Admin)**.
+- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Approved` / `+ Unapproved`** data-source toggle *(default: **Approved**; `+ Unapproved` overlays non-approved current-year `Draft Final → Reviewed → Self` ratings with amber `Draft`/`Reviewed`/`Self` badges & provisional banner while keeping engineers' own unapproved Reviewer/Final ratings masked)*, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **Excel** export, and link to **Multipliers (Admin)**.
 - **Formulas (per skill cell):**
   - `Eff. HC = Σ(multiplier)` (monthly pace in `EM/mo`); `Free eff. HC = Σ(multiplier × free %)` (unallocated engineers count as `100%` free).
   - `Est. EM = Eff. HC × 3` (quarterly 3-month capacity; `Est. EW = Est. EM × 4`).
@@ -311,6 +311,7 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
   - For the currently edited plan (or an **Unsaved** draft row at the top), the table updates live with `Remove` buttons; for other saved plans, it shows a read-only preview with **`Edit in Estimator`**.
 - **Team picker:** Full uncapped candidate list with search (name/code/section), **`Assigned only`** toggle, **`+ Add person manually...`** bar (cross-section), **1-click checkboxes/rows** (adds at `50%`, or `25%` if only `25%` free; click again to remove), and **`Auto-suggest balanced team`**.
 - **Exports:** Styled multi-sheet **Excel** (`Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, and `All Scenarios` when > 1 plan exists) and standalone **PDF / Print Project Brief**.
+- **`Approved` / `+ Unapproved` toggle:** Available in **Capacity & Risk**, **Project Estimator** (refreshes Saved plans, Team picker, auto-suggest, Excel, and PDF Brief), and **Allocations** (updates **Supply vs. Demand**); defaults to **Approved only**.
 
 ### 6.4 Allocations & Self-Update Workflow (`#planning/allocations`)
 
@@ -478,7 +479,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (987 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 43`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (990 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 46`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

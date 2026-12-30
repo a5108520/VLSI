@@ -234,7 +234,26 @@ const post = (p, as, body) => req('POST', p, as, body);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   }
 
-  // 8. Styled XLSX writer produces valid ZIP and strips messy values
+  // 8. Non-approved data toggle (default Approved only; ?unapproved=1 includes provisional Self/Reviewed ratings)
+  const capDef = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4');
+  const capUnapp = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4&unapproved=1');
+  const prUnapp = await get('/api/planning/projects', 'head.dept@example.com', 'period=2026-Q4&unapproved=1');
+  const alUnapp = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2026-Q4&unapproved=1');
+  check('default capacity excludes unapproved and reports includeUnapproved=false',
+    capDef.s === 200 && capDef.j.includeUnapproved === false && capDef.j.provisionalCount === 0 &&
+    capDef.j.engineers.every(e => e.skillSource === 'approved' || e.skillSource === 'none'),
+    { inc: capDef.j.includeUnapproved, cnt: capDef.j.provisionalCount });
+  check('capacity/projects/allocations accept ?unapproved=1 and report includeUnapproved=true',
+    capUnapp.s === 200 && capUnapp.j.includeUnapproved === true &&
+    prUnapp.s === 200 && prUnapp.j.includeUnapproved === true &&
+    alUnapp.s === 200 && alUnapp.j.includeUnapproved === true,
+    { cap: capUnapp.j.includeUnapproved, prov: capUnapp.j.provisionalCount, pr: prUnapp.j.includeUnapproved, al: alUnapp.j.includeUnapproved });
+  check('seeded open-year provisional engineers appear when ?unapproved=1',
+    capUnapp.j.provisionalCount > 0 &&
+    capUnapp.j.engineers.some(e => ['self', 'reviewed', 'final'].includes(e.skillSource)),
+    { prov: capUnapp.j.provisionalCount, sources: [...new Set(capUnapp.j.engineers.map(e => e.skillSource))] });
+
+  // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([
     { name: 'Summary', title: 'Test Plan', subtitle: 'Sub', rows: [['Project', 'Status', 'Val'], ['Alpha', 'Healthy', 12], ['Bad', 'Critical', NaN], ['U', undefined, '▲ 3']], },

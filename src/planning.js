@@ -78,6 +78,8 @@ function create(db, { HttpError, audit, nowD }) {
     const p = String((q && q.get('period')) || '').trim();
     return isPeriod(p) ? p : defaultPeriod();
   };
+  const parseUnapproved = q => !!(q && (q.get('unapproved') === '1' || q.get('unapproved') === 'true'));
+  const isProvSrc = s => s === 'final' || s === 'reviewed' || s === 'self';
 
   // ---------- permissions & scope ----------
   const isTestAdmin = me => process.env.SKILL_TEST_MODE === '1' && hasRole(me, 'Admin');
@@ -155,7 +157,11 @@ function create(db, { HttpError, audit, nowD }) {
       WHERE b.active_from<=? AND b.retired=0 ORDER BY k.sort_order, b.id`, year, year);
   }
 
-  function loadEngineers(year, period) {
+  function loadEngineers(year, period, opts) {
+    const o = opts || {};
+    const includeUnapproved = !!o.includeUnapproved;
+    const viewerId = o.viewerId != null ? Number(o.viewerId) : null;
+    const viewerIsAdmin = !!o.viewerIsAdmin;
     const emps = all("SELECT id, code, name, email, department, section, exp_years, reviewer_id, approver_id FROM employee WHERE role='Engineer' AND active=1 ORDER BY department, section, code");
     // Latest approved year <= year per employee
     const appYears = new Map();
@@ -165,14 +171,16 @@ function create(db, { HttpError, audit, nowD }) {
     // Skill finals from each engineer's latest approved year
     const skillFinals = new Map();
     const skillByYear = new Map();
+    const skillSource = new Map();
     for (const r of all(`SELECT a.employee_id id, a.year, k.code, a.final_level lv
       FROM assessment a JOIN skill k ON k.id=a.skill_id
       JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
       WHERE s.status='Approved' AND a.year<=? AND a.final_level IS NOT NULL`, year)) {
       if (appYears.get(r.id) !== r.year) continue;
-      let o = skillFinals.get(r.id); if (!o) { o = {}; skillFinals.set(r.id, o); }
-      o[r.code] = r.lv;
+      let obj = skillFinals.get(r.id); if (!obj) { obj = {}; skillFinals.set(r.id, obj); }
+      obj[r.code] = r.lv;
       skillByYear.set(r.id, r.year);
+      skillSource.set(r.id, 'approved');
     }
     // Sub-skill finals from each engineer's latest approved year
     const subFinals = new Map();
@@ -181,14 +189,51 @@ function create(db, { HttpError, audit, nowD }) {
       JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year
       WHERE s.status='Approved' AND a.year<=? AND a.final_level IS NOT NULL`, year)) {
       if (appYears.get(r.id) !== r.year) continue;
-      let o = subFinals.get(r.id); if (!o) { o = {}; subFinals.set(r.id, o); }
-      o[r.sid] = r.lv;
+      let obj = subFinals.get(r.id); if (!obj) { obj = {}; subFinals.set(r.id, obj); }
+      obj[r.sid] = r.lv;
+    }
+    // Optional: overlay non-approved current-year ratings (final -> reviewer -> self)
+    if (includeUnapproved) {
+      const curStatus = new Map(all('SELECT employee_id id, status FROM assessment_status WHERE year=?', year).map(r => [r.id, r.status]));
+      const srcRank = { none: 0, approved: 0, self: 1, reviewed: 2, final: 3 };
+      const bump = (id, stg) => {
+        const cur = skillSource.get(id) || 'none';
+        if ((srcRank[stg] || 0) > (srcRank[cur] || 0)) skillSource.set(id, stg);
+      };
+      for (const r of all(`SELECT a.employee_id id, k.code, a.self_level s, a.reviewer_level r, a.final_level f
+        FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=?`, year)) {
+        if (curStatus.get(r.id) === 'Approved') continue;
+        const mask = viewerId != null && r.id === viewerId && !viewerIsAdmin;
+        const fv = mask ? null : r.f, rv = mask ? null : r.r, sv = r.s;
+        let lv = null, stg = null;
+        if (fv != null) { lv = fv; stg = 'final'; }
+        else if (rv != null) { lv = rv; stg = 'reviewed'; }
+        else if (sv != null) { lv = sv; stg = 'self'; }
+        if (lv == null) continue;
+        let obj = skillFinals.get(r.id); if (!obj) { obj = {}; skillFinals.set(r.id, obj); }
+        obj[r.code] = lv;
+        skillByYear.set(r.id, year);
+        bump(r.id, stg);
+      }
+      for (const r of all('SELECT employee_id id, subskill_id sid, self_level s, reviewer_level r, final_level f FROM sub_assessment WHERE year=?', year)) {
+        if (curStatus.get(r.id) === 'Approved') continue;
+        const mask = viewerId != null && r.id === viewerId && !viewerIsAdmin;
+        const fv = mask ? null : r.f, rv = mask ? null : r.r, sv = r.s;
+        let lv = null, stg = null;
+        if (fv != null) { lv = fv; stg = 'final'; }
+        else if (rv != null) { lv = rv; stg = 'reviewed'; }
+        else if (sv != null) { lv = sv; stg = 'self'; }
+        if (lv == null) continue;
+        let obj = subFinals.get(r.id); if (!obj) { obj = {}; subFinals.set(r.id, obj); }
+        obj[r.sid] = lv;
+        bump(r.id, stg);
+      }
     }
     // Personal goals for current year (target_level on assessment)
     const goals = new Map();
     for (const r of all('SELECT a.employee_id id, k.code, a.target_level g FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.year=? AND a.target_level IS NOT NULL', year)) {
-      let o = goals.get(r.id); if (!o) { o = {}; goals.set(r.id, o); }
-      o[r.code] = r.g;
+      let obj = goals.get(r.id); if (!obj) { obj = {}; goals.set(r.id, obj); }
+      obj[r.code] = r.g;
     }
     // Allocations for selected period
     const allocs = new Map();
@@ -210,6 +255,7 @@ function create(db, { HttpError, audit, nowD }) {
         reviewer_id: e.reviewer_id,
         approver_id: e.approver_id,
         skillYear: skillByYear.get(e.id) || null,
+        skillSource: skillSource.get(e.id) || 'none',
         skills: skillFinals.get(e.id) || {},
         subSkills: subFinals.get(e.id) || {},
         goals: goals.get(e.id) || {},
@@ -354,13 +400,14 @@ function create(db, { HttpError, audit, nowD }) {
     const sc = scopeOf(me);
     needCap(sc);
     const period = parsePeriod(q);
+    const includeUnapproved = parseUnapproved(q);
     const deptF = String(q.get('department') || 'All').trim();
     const secF = String(q.get('section') || 'All').trim();
     const mults = getMultipliers();
     const multMap = multMapOf(mults);
     const skills = activeSkills(year);
     const subs = activeSubskills(year);
-    const allEngs = loadEngineers(year, period).filter(sc.canViewEmp);
+    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' }).filter(sc.canViewEmp);
     const departments = [...new Set(allEngs.map(e => e.department))].sort();
     const sections = [...new Set(allEngs.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
     const engs = allEngs.filter(e => {
@@ -519,6 +566,8 @@ function create(db, { HttpError, audit, nowD }) {
     return {
       year,
       period,
+      includeUnapproved,
+      provisionalCount: engs.filter(e => isProvSrc(e.skillSource)).length,
       periods: periodList(period),
       multipliers: mults,
       ewPerEm: EW_PER_EM,
@@ -562,7 +611,7 @@ function create(db, { HttpError, audit, nowD }) {
         const readiness = hasLead ? 'lead' : hasReady ? 'ready' : (mCnt > 0 ? 'junior' : 'unrated');
         return {
           id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
-          exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals,
+          exp: e.exp, skillYear: e.skillYear, skillSource: e.skillSource, skills: e.skills, goals: e.goals,
           allocPct: e.allocPct, freePct: e.freePct,
           avgMult,
           estEmQtr: r2(avgMult * 3),
@@ -601,13 +650,13 @@ function create(db, { HttpError, audit, nowD }) {
     });
   }
 
-  function hydrateProject(p, multMap, year, engCache) {
+  function hydrateProject(p, multMap, year, engCache, loadOpts) {
     const demands = all('SELECT skill_code skillCode, effort_em effortEm, min_lead_level minLeadLevel FROM plan_demand WHERE project_id=? ORDER BY skill_code', p.id);
     const roster = all(`SELECT r.employee_id employeeId, r.skill_code skillCode, r.alloc_pct allocPct, e.code, e.name
       FROM plan_roster r JOIN employee e ON e.id=r.employee_id WHERE r.project_id=? ORDER BY r.skill_code, e.code`, p.id);
     let engById = engCache.get(p.period);
     if (!engById) {
-      engById = new Map(loadEngineers(year, p.period).map(e => [e.id, e]));
+      engById = new Map(loadEngineers(year, p.period, loadOpts).map(e => [e.id, e]));
       engCache.set(p.period, engById);
     }
     const evalRes = evaluateProject(demands, roster, engById, multMap, p.duration_months);
@@ -625,19 +674,23 @@ function create(db, { HttpError, audit, nowD }) {
   function projectsGet(me, q, year) {
     const sc = scopeOf(me);
     needCap(sc);
+    const includeUnapproved = parseUnapproved(q);
+    const loadOpts = { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' };
     const mults = getMultipliers();
     const multMap = multMapOf(mults);
     const engCache = new Map();
     const rows = all('SELECT * FROM plan_project ORDER BY updated_at DESC, id DESC').filter(sc.canViewProj);
-    const projects = rows.map(p => ({ ...hydrateProject(p, multMap, year, engCache), canEdit: sc.canEditProj(p) }));
+    const projects = rows.map(p => ({ ...hydrateProject(p, multMap, year, engCache, loadOpts), canEdit: sc.canEditProj(p) }));
     const period = parsePeriod(q);
-    const engs = loadEngineers(year, period).filter(sc.canViewEmp).map(e => ({
+    const engs = loadEngineers(year, period, loadOpts).filter(sc.canViewEmp).map(e => ({
       id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
-      exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
+      exp: e.exp, skillYear: e.skillYear, skillSource: e.skillSource, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
     }));
     return {
       year,
       period,
+      includeUnapproved,
+      provisionalCount: engs.filter(e => isProvSrc(e.skillSource)).length,
       periods: periodList(period),
       ewPerEm: EW_PER_EM,
       multipliers: mults,
@@ -728,7 +781,8 @@ function create(db, { HttpError, audit, nowD }) {
       return pid;
     });
     const multMap = multMapOf(getMultipliers());
-    const proj = hydrateProject(one('SELECT * FROM plan_project WHERE id=?', id), multMap, year, new Map());
+    const loadOpts = { includeUnapproved: !!body.includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' };
+    const proj = hydrateProject(one('SELECT * FROM plan_project WHERE id=?', id), multMap, year, new Map(), loadOpts);
     return { ok: true, project: { ...proj, canEdit: true } };
   }
 
@@ -751,7 +805,8 @@ function create(db, { HttpError, audit, nowD }) {
       return nid;
     });
     const multMap = multMapOf(getMultipliers());
-    return { ok: true, project: { ...hydrateProject(one('SELECT * FROM plan_project WHERE id=?', pid), multMap, year, new Map()), canEdit: true } };
+    const loadOpts = { includeUnapproved: !!body.includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' };
+    return { ok: true, project: { ...hydrateProject(one('SELECT * FROM plan_project WHERE id=?', pid), multMap, year, new Map(), loadOpts), canEdit: true } };
   }
 
   function projectsDelete(me, body) {
@@ -782,7 +837,8 @@ function create(db, { HttpError, audit, nowD }) {
     })).filter(d => d.skillCode && d.effortEm > 0);
 
     const multMap = multMapOf(getMultipliers());
-    const pool = loadEngineers(year, period).filter(sc.canViewEmp).filter(e => {
+    const loadOpts = { includeUnapproved: !!body.includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' };
+    const pool = loadEngineers(year, period, loadOpts).filter(sc.canViewEmp).filter(e => {
       if (deptF !== 'All' && e.department !== deptF) return false;
       if (secF !== 'All' && e.section !== secF && (e.department + '/' + e.section) !== secF) return false;
       return true;
@@ -883,9 +939,10 @@ function create(db, { HttpError, audit, nowD }) {
   function allocationsGet(me, q, year) {
     const sc = scopeOf(me);
     const period = parsePeriod(q);
+    const includeUnapproved = sc.isManager && parseUnapproved(q);
     const deptF = String(q.get('department') || 'All').trim();
     const secF = String(q.get('section') || 'All').trim();
-    const allEngs = loadEngineers(year, period);
+    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' });
     const reqRows = new Map(all('SELECT * FROM plan_alloc_request WHERE period=?', period).map(r => [r.employee_id, r]));
     const parseSub = r => {
       if (!r || !r.submitted_json) return null;
@@ -976,6 +1033,8 @@ function create(db, { HttpError, audit, nowD }) {
 
     return {
       year, period, prevPeriod: prevPeriod(period), periods: periodList(period),
+      includeUnapproved,
+      provisionalCount: filtered.filter(e => isProvSrc(e.skillSource)).length,
       canManage: true, selfOnly: false, knownProjects,
       departments, sections, engineers, pendingApprovals, supplyDemand,
     };

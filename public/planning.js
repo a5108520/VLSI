@@ -10,6 +10,7 @@
     dept: 'All',
     section: 'All',
     showFree: false,
+    includeUnapproved: false,
     capUnit: 'EM',
     capExp: new Set(),
     est: null,
@@ -80,6 +81,34 @@
     const cls = risk === 'red' ? 'r-red' : risk === 'amber' ? 'r-amb' : 'r-ok';
     return '<span class="pl-risk ' + cls + '">' + esc(label || riskLabel(risk)) + '</span>';
   };
+  const unappSegHtml = () =>
+    '<span class="pl-seg" title="Skill level data source: Approved only (default) or include non-approved Self/Reviewed ratings">' +
+      '<button type="button" data-unapp="0" class="' + (!plState.includeUnapproved ? 'on' : '') + '">Approved</button>' +
+      '<button type="button" data-unapp="1" class="' + (plState.includeUnapproved ? 'on' : '') + '">+ Unapproved</button>' +
+    '</span>';
+  const bindUnappSeg = reloadFn => {
+    document.querySelectorAll('[data-unapp]').forEach(b => {
+      b.onclick = () => {
+        const next = b.dataset.unapp === '1';
+        if (next === plState.includeUnapproved) return;
+        plState.includeUnapproved = next;
+        reloadFn();
+      };
+    });
+  };
+  const srcBadge = src => {
+    if (src === 'reviewed') return '<span class="pl-risk r-amb" title="Uses non-approved Reviewed rating">Reviewed</span>';
+    if (src === 'self') return '<span class="pl-risk r-amb" title="Uses non-approved Self-evaluated rating">Self</span>';
+    if (src === 'final') return '<span class="pl-risk r-amb" title="Uses non-approved draft Final rating">Draft</span>';
+    return '';
+  };
+  const provisionalBannerHtml = d => {
+    if (!plState.includeUnapproved) return '';
+    const cnt = d.provisionalCount || 0;
+    return '<div class="pl-provbar">&#9888; <b>Provisional mode:</b> Including non-approved ' + esc(d.year) + ' ratings (Draft Final &rarr; Reviewed &rarr; Self) where not yet Approved &mdash; ' +
+      (cnt ? ('<b>' + cnt + '</b> engineer(s) using non-approved data.') : 'all engineers in scope already use approved ratings.') + '</div>';
+  };
+  const dataSrcLabel = () => (plState.includeUnapproved ? 'Approved + Unapproved (provisional)' : 'Approved only');
 
   function buildConsolidatedTeam(plan, ev, engs) {
     const byId = new Map();
@@ -227,7 +256,7 @@
       m.planPct, m.existingAllocPct, m.freePct, m.projectedTotalPct, m.totalContrib,
       m.status === 'Overbooked' ? 'Critical' : m.status === 'Full (100%)' ? 'Watch' : m.status === 'Lead only (0%)' ? 'Lead only' : 'Healthy',
     ]));
-    const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Exported ' + new Date().toLocaleString();
+    const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
     const sheets = [
       { name: 'Summary', title: 'Project Resource Plan — ' + (plan.name || 'Draft'), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
       { name: 'Team Summary', title: 'Consolidated Assigned Team', subtitle: sub + '  |  ' + cons.length + ' unique member(s)', rows: teamSumRows },
@@ -275,7 +304,7 @@
       '<div class="pp-sec"><h2>Consolidated Team Summary</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Contrib</th><th>Status</th></tr></thead><tbody>' + (consRows || '<tr><td colspan="9">No engineers assigned</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-sec"><h2>Assigned Team Roster (by Skill)</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Code</th><th class="l">Name</th><th>Level</th><th>Alloc %</th><th>Contrib (EM/mo)</th><th>Growth Pick</th></tr></thead><tbody>' + (rosRows.join('') || '<tr><td colspan="7">No engineers assigned</td></tr>') + '</tbody></table></div>' +
       (plan.notes ? '<div class="pp-sec"><h2>Notes</h2><p style="font-size:10.5px;margin:0;white-space:pre-wrap">' + esc(plan.notes) + '</p></div>' : '') +
-      '<div class="pp-foot">Required pace = Effort / Target months &middot; Raw pace = sum(mult &times; alloc%) &middot; Net pace = Raw &minus; Mentor OH &middot; Est. finish = Effort / Net pace &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
+      '<div class="pp-foot">Data: ' + esc(dataSrcLabel()) + ' &middot; Required pace = Effort / Target months &middot; Raw pace = sum(mult &times; alloc%) &middot; Net pace = Raw &minus; Mentor OH &middot; Est. finish = Effort / Net pace &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);
     document.body.classList.add('printing-profile');
     const cleanup = () => {
@@ -384,6 +413,7 @@
     if (plState.period) qs.set('period', plState.period);
     if (plState.dept !== 'All') qs.set('department', plState.dept);
     if (plState.section !== 'All') qs.set('section', plState.section);
+    if (plState.includeUnapproved) qs.set('unapproved', '1');
     const d = await api('/api/planning/capacity?' + qs.toString());
     plState.period = d.period;
     const sum = d.summary;
@@ -481,7 +511,7 @@
         const eTotScaled = (e.estEmQtr != null ? e.estEmQtr : 0) * uMult;
         const eTip = e.name + ' (' + e.code + ')|Avg mult: ' + (e.avgMult != null ? e.avgMult.toFixed(2) + 'x' : '-') + '|Est. ' + uQtr + ' (avg mult): ~' + r1(eTotScaled) + ' total / ~' + r1(eFreeScaled) + ' free|Free: ' + e.freePct + '% (' + e.allocPct + '% allocated)';
         const nameCell = '<td class="l pl-esc" data-tip="' + esc(eTip) + '">' +
-          '<div class="pl-sctop"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span></div>' +
+          '<div class="pl-sctop"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span> ' + srcBadge(e.skillSource) + '</div>' +
           '<div class="pl-scsub">' + e.freePct + '% free &middot; ~' + r1(eFreeScaled) + ' free ' + uQtr + '</div></td>';
         const skCells = d.skills.map(k => {
           const lv = e.skills[k.code];
@@ -554,11 +584,13 @@
             '<button type="button" data-cunit="EW" class="' + (capUnit === 'EW' ? 'on' : '') + '">Est. EW</button>' +
             '<button type="button" data-cunit="HC" class="' + (capUnit === 'HC' ? 'on' : '') + '">Eff. HC</button>' +
           '</span>' +
+          unappSegHtml() +
           '<span class="pl-seg"><button type="button" data-pfree="0" class="' + (!plState.showFree ? 'on' : '') + '">Total + Free</button><button type="button" data-pfree="1" class="' + (plState.showFree ? 'on' : '') + '">Free only</button></span>' +
           '<button class="btn" id="plCapXlsx">Excel</button>' +
           (d.canEditMult ? '<a class="btn" href="#admin/planning" title="Configure L1-L5 multipliers in Admin console">Multipliers (Admin)</a>' : '') +
         '</div>' +
       '</div>' +
+      provisionalBannerHtml(d) +
       '<div class="kpis pl-kpis">' +
         '<div class="kpi" data-tip="Total active engineers in the selected scope."><div><span>Engineers</span><b>' + sum.engineers + '</b><small>active in scope</small></div><div class="kic">&#128101;</div></div>' +
         '<div class="kpi ok" data-tip="' + esc(freeKpiTip) + '"><div><span>Free resource</span><b>' + r1(sum.freeFte) + ' <small style="font-size:.95rem;color:#64748b">/ ' + sum.engineers + '</small></b><small>' + sum.freePctAvg + '% free &middot; <b>~' + r1(freeEmTot) + ' est. ' + uQtr + '</b></small><div class="pl-kbar"><i style="width:' + freeBarPct + '%"></i></div></div><div class="kic">&#9989;</div></div>' +
@@ -590,6 +622,7 @@
     document.querySelectorAll('[data-cunit]').forEach(b => {
       b.onclick = () => { plState.capUnit = b.dataset.cunit; pageCapacity(); };
     });
+    bindUnappSeg(() => pageCapacity());
     document.querySelectorAll('[data-pfree]').forEach(b => {
       b.onclick = () => { plState.showFree = b.dataset.pfree === '1'; pageCapacity(); };
     });
@@ -624,8 +657,8 @@
         return [lv == null ? '' : lv, se ? se.estEm : '', se ? se.freeEstEm : ''];
       }))));
       dlBlob(XL.blobSheets([
-        { name: 'Capacity Matrix', title: 'Skill Capacity, Est. EM & Readiness (' + d.period + ')', subtitle: 'Exported ' + new Date().toLocaleString() + '  |  ' + d.summary.engineers + ' engineers  |  ' + r1(d.summary.freeFte) + ' free FTE  |  ~' + r1(d.summary.freeEstEmQtr || 0) + ' free EM/qtr', rows: mRows },
-        { name: 'Engineers', title: 'Engineers Skill, Est. EM & Availability (' + d.period + ')', subtitle: 'L1-L5 approved levels and per-skill quarterly Est. EM (latest approved year shown in Skill Year)', rows: eRows },
+        { name: 'Capacity Matrix', title: 'Skill Capacity, Est. EM & Readiness (' + d.period + ')', subtitle: 'Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString() + '  |  ' + d.summary.engineers + ' engineers  |  ' + r1(d.summary.freeFte) + ' free FTE  |  ~' + r1(d.summary.freeEstEmQtr || 0) + ' free EM/qtr', rows: mRows },
+        { name: 'Engineers', title: 'Engineers Skill, Est. EM & Availability (' + d.period + ')', subtitle: 'Data: ' + dataSrcLabel() + '  |  L1-L5 levels and per-skill quarterly Est. EM (Skill Year shown per engineer)', rows: eRows },
       ]), 'capacity_' + d.period + '.xlsx');
     };
 
@@ -654,7 +687,7 @@
           const eFree = eTot * ((e.freePct || 0) / 100);
           const mentorTxt = !mi ? '-' : lv >= 4 ? ('Cap ' + mi.mentor_cap + ' jr') : lv <= 2 ? ('-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl) : '-';
           const tag = lv >= 4 ? '<span class="pl-risk r-ok">Lead</span>' : lv === 3 ? '<span class="pl-risk r-blu">Ready</span>' : (lv <= 2 && g > lv ? '<span class="pl-risk r-amb">Growth &rarr; L' + g + '</span>' : (lv != null && lv <= 2 ? '<span class="pl-risk r-red">Junior</span>' : ''));
-          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small></td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
+          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small> ' + srcBadge(e.skillSource) + '</td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
         }).join('');
         mDialog({
           title: 'Talent Finder — ' + sk + ' (' + sc + ')',
@@ -680,7 +713,10 @@
   }
 
   async function pageEstimator() {
-    const d = await api('/api/planning/projects' + (plState.period ? '?period=' + encodeURIComponent(plState.period) : ''));
+    const qs = new URLSearchParams();
+    if (plState.period) qs.set('period', plState.period);
+    if (plState.includeUnapproved) qs.set('unapproved', '1');
+    const d = await api('/api/planning/projects' + (qs.toString() ? '?' + qs.toString() : ''));
     plState.period = d.period;
     if (!plState.est) {
       if (plState.estId && d.projects.some(p => p.id === plState.estId)) {
@@ -804,7 +840,7 @@
               : '<span class="pl-risk r-gry">' + (lv != null ? 'L' + lv : '-') + '</span>');
             const busy = e.freePct < cur ? ' <small class="bad">busy (' + e.freePct + '% free)</small>' : ' <small class="nv">' + e.freePct + '% free</small>';
             return '<div class="pl-cand' + (cur ? ' on' : '') + (editable ? ' clk' : '') + '"' + (editable ? ' data-cand-e="' + e.id + '" data-cand-s="' + esc(sk) + '" data-cand-free="' + e.freePct + '" title="Click to add/remove (or pick exact % on the right)"' : '') + '>' +
-              '<span class="pl-cand-l"><input type="checkbox" class="pl-cand-ck"' + (cur ? ' checked' : '') + (editable ? '' : ' disabled') + ' data-cand-ck="1"><span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + busy + '</span></span>' +
+              '<span class="pl-cand-l"><input type="checkbox" class="pl-cand-ck"' + (cur ? ' checked' : '') + (editable ? '' : ' disabled') + ' data-cand-ck="1"><span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + ' ' + srcBadge(e.skillSource) + busy + '</span></span>' +
               '<select data-ros-e="' + e.id + '" data-ros-s="' + esc(sk) + '"' + (editable ? '' : ' disabled') + '>' +
                 [0, 25, 50, 75, 100].map(p => '<option value="' + p + '"' + (p === cur ? ' selected' : '') + '>' + (p ? p + '%' : '-') + '</option>').join('') +
               '</select></div>';
@@ -862,9 +898,11 @@
           '<div class="pl-bgrp"><label>Editing <select id="peSel"><option value="">(new draft)</option>' + projOpts + '</select></label>' +
           (d.canManage ? '<button class="btn" id="peNew">+ New</button>' : '') +
           (dr.id && d.canManage ? '<button class="btn" id="peClone">Clone scenario</button>' : '') +
-          '<span class="pl-seg"><button type="button" class="' + (!isEW ? 'on' : '') + '" data-unit="EM">EM</button><button type="button" class="' + (isEW ? 'on' : '') + '" data-unit="EW">EW</button></span></div>' +
+          '<span class="pl-seg"><button type="button" class="' + (!isEW ? 'on' : '') + '" data-unit="EM">EM</button><button type="button" class="' + (isEW ? 'on' : '') + '" data-unit="EW">EW</button></span>' +
+          unappSegHtml() + '</div>' +
           '<div class="pl-bgrp"><button class="btn" id="peXlsx">Excel</button><button class="btn" id="pePrint">PDF / Print</button></div>' +
         '</div>' +
+        provisionalBannerHtml(d) +
         savedHtml +
         '<div class="pl-grid">' +
           '<div class="card pl-panel"><h3>1. Project &amp; demand (' + uLabel + ')</h3>' +
@@ -932,7 +970,7 @@
           const p = d.projects.find(x => x.id === Number(b.dataset.pclone)); if (!p) return;
           const rv = await mDialog({ title: 'Clone scenario', text: 'Create an alternative staffing scenario for "' + p.name + '".', ok: 'Clone', fields: [{ id: 'sc', label: 'New scenario name', value: p.scenario + ' B', required: true }] });
           if (!rv) return;
-          try { const r = await post('/api/planning/projects/clone', { id: p.id, scenario: rv.sc }); plState.est = structuredClone(r.project); plState.estId = r.project.id; note('Cloned "' + rv.sc + '"', true); await pageEstimator(); } catch (e) { note(e.message, false); }
+          try { const r = await post('/api/planning/projects/clone', { id: p.id, scenario: rv.sc, includeUnapproved: plState.includeUnapproved }); plState.est = structuredClone(r.project); plState.estId = r.project.id; note('Cloned "' + rv.sc + '"', true); await pageEstimator(); } catch (e) { note(e.message, false); }
         };
       });
       document.querySelectorAll('[data-pxlsx]').forEach(b => {
@@ -948,6 +986,7 @@
       document.querySelectorAll('[data-unit]').forEach(b => {
         b.onclick = () => { dr.unit = b.dataset.unit; draw(); };
       });
+      bindUnappSeg(() => { plState.est = null; pageEstimator(); });
       if ($('#peName')) $('#peName').oninput = e => { dr.name = e.target.value; };
       if ($('#peScen')) $('#peScen').oninput = e => { dr.scenario = e.target.value; };
       if ($('#peGL')) $('#peGL').onchange = e => { dr.generalLeadId = e.target.value ? Number(e.target.value) : null; draw(); };
@@ -1044,6 +1083,7 @@
           const r = await post('/api/planning/projects/suggest', {
             demands: dr.demands, durationMonths: dr.durationMonths,
             department: dr.department, section: dr.section, period: dr.period, includeGrowth: true,
+            includeUnapproved: plState.includeUnapproved,
           });
           dr.roster = r.roster;
           if (!dr.generalLeadId && r.generalLeadId) dr.generalLeadId = r.generalLeadId;
@@ -1057,7 +1097,7 @@
             id: dr.id, name: dr.name, scenario: dr.scenario, department: dr.department,
             section: dr.section, period: dr.period, durationMonths: dr.durationMonths,
             unit: dr.unit, status: dr.status, notes: dr.notes, generalLeadId: dr.generalLeadId,
-            demands: dr.demands, roster: dr.roster,
+            demands: dr.demands, roster: dr.roster, includeUnapproved: plState.includeUnapproved,
           });
           plState.expPlans.delete('__draft__');
           plState.expPlans.add(r.project.id);
@@ -1071,7 +1111,7 @@
         const rv = await mDialog({ title: 'Clone scenario', text: 'Create an alternative staffing scenario for "' + dr.name + '".', ok: 'Clone', fields: [{ id: 'sc', label: 'New scenario name', value: dr.scenario + ' B', required: true }] });
         if (!rv) return;
         try {
-          const r = await post('/api/planning/projects/clone', { id: dr.id, scenario: rv.sc });
+          const r = await post('/api/planning/projects/clone', { id: dr.id, scenario: rv.sc, includeUnapproved: plState.includeUnapproved });
           plState.est = structuredClone(r.project); plState.estId = r.project.id;
           note('Cloned scenario "' + rv.sc + '"', true);
           await pageEstimator();
@@ -1182,6 +1222,7 @@
     if (plState.period) qs.set('period', plState.period);
     if (plState.dept !== 'All') qs.set('department', plState.dept);
     if (plState.section !== 'All') qs.set('section', plState.section);
+    if (plState.includeUnapproved) qs.set('unapproved', '1');
     const d = await api('/api/planning/allocations?' + qs.toString());
     plState.period = d.period;
 
@@ -1280,12 +1321,14 @@
         '<div class="pl-bgrp"><label>Quarter ' + quarterControl('alPer', d.period, d.periods) + '</label>' +
         (d.departments.length > 1 ? '<label>Department <select id="alDep"><option>All</option>' + d.departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
         '<label>Section <select id="alSec"><option>All</option>' + d.sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label></div>' +
-        '<div class="pl-bgrp"><button class="btn" id="alPrevForm">Preview engineer form</button>' +
+        '<div class="pl-bgrp">' + unappSegHtml() +
+        '<button class="btn" id="alPrevForm">Preview engineer form</button>' +
         '<button class="btn" id="alXlsx">Excel</button>' +
         '<button class="btn" id="alCopy">Copy from ' + esc(d.prevPeriod) + '</button>' +
         '<button class="btn" id="alImp">Import CSV...</button><input type="file" id="alImpFile" accept=".csv,text/csv" hidden>' +
         '<button class="btn pri" id="alReqAll">Request team update</button></div>' +
       '</div>' +
+      provisionalBannerHtml(d) +
       pendHtml +
       '<div class="tblw"><table><thead><tr><th class="l">Engineer</th><th>Scope</th><th class="l">Projects (%)</th><th>Total</th><th>Update status</th><th></th></tr></thead><tbody>' +
       (rowsHtml || '<tr><td colspan="6" class="nv">No engineers in scope</td></tr>') +
@@ -1296,6 +1339,7 @@
     bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
     if ($('#alDep')) $('#alDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageAllocations(); };
     $('#alSec').onchange = e => { plState.section = e.target.value; pageAllocations(); };
+    bindUnappSeg(() => pageAllocations());
     $('#alXlsx').onclick = () => {
       const aRows = [['Code', 'Name', 'Email', 'Department', 'Section', 'Project', 'Allocation %', 'Engineer Total %', 'Free %', 'Update Status']];
       d.engineers.forEach(e => {

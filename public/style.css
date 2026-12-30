@@ -721,6 +721,7 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-seg { display:inline-flex; background:#f1f5f9; border:1px solid #e2e8f0; border-radius:999px; padding:2px; gap:2px; }
 .pl-seg button { border:0; background:transparent; color:#475569; font:inherit; font-size:.76rem; font-weight:700; padding:4px 12px; border-radius:999px; cursor:pointer; }
 .pl-seg button.on { background:#0f172a; color:#fff; box-shadow:0 1px 4px rgba(15,23,42,.2); }
+.pl-provbar { margin:0 0 12px; padding:8px 14px; border-radius:10px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; font-size:.8rem; font-weight:600; }
 .pl-kpis { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:12px; margin-bottom:14px; }
 @media (max-width:1180px) { .pl-kpis { grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); } }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
