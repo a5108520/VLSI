@@ -12,6 +12,7 @@
     showFree: false,
     includeUnapproved: false,
     capUnit: 'EM',
+    capCompact: false,
     capExp: new Set(),
     est: null,
     estId: null,
@@ -465,6 +466,12 @@
         '|Eff. HC (EM/mo): ' + r1(c.effHc) + ' total / ' + r1(c.freeEffHc) + ' free' +
         '|Leads (L4-5): ' + c.l45 + ' | Ready (L3): ' + c.l3 + ' | Junior (L1-2): ' + c.l12 +
         demLine + '|Click to open Talent Finder';
+      if (plState.capCompact) {
+        return '<td class="pl-c ' + cls + '" data-tf-scope="' + esc(scope) + '" data-tf-skill="' + esc(skCode) + '" data-tip="' + esc(tip) + '">' +
+          '<div class="pl-ctop"><span><b>' + r1(mainVal) + '</b> <small>' + uLbl + '</small></span><span class="pl-bf ' + rCls + '">' + rTxt + '</span></div>' +
+          mixBar +
+        '</td>';
+      }
       return '<td class="pl-c ' + cls + '" data-tf-scope="' + esc(scope) + '" data-tf-skill="' + esc(skCode) + '" data-tip="' + esc(tip) + '">' +
         '<div class="pl-ctop"><span><b>' + r1(mainVal) + '</b> <small>' + uLbl + '</small></span><span class="pl-free-pill ' + freeCls + '">' + subFree + '</span></div>' +
         '<div class="pl-cmid">Net ' + r1(netVal) + ' &middot; <span class="' + (rdyZero ? 'bad' : '') + '">L3+ ' + r1(rdyVal) + '</span></div>' +
@@ -528,6 +535,9 @@
           else { lvCls = 'red'; lvTxt = 'L' + lv + ' Jr'; }
           const mLine = lv >= 4 ? ('|Can mentor ' + mi.mentor_cap + ' junior(s)') : lv <= 2 ? ('|Needs mentor (-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl + '/qtr)') : '';
           const tip = e.name + ' · ' + k.code + '|Level: L' + lv + ' (' + se.mult.toFixed(2) + 'x mult)|Est. ' + uQtr + ': ' + r1(se.estEm * uMult) + ' total / ' + r1(se.freeEstEm * uMult) + ' free' + mLine + (gl != null ? '|Personal goal: L' + gl : '') + '|Free: ' + e.freePct + '%';
+          if (plState.capCompact) {
+            return '<td class="pl-ec" data-tip="' + esc(tip) + '"><div class="pl-ectop"><span><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small></span><span class="pl-bf ' + lvCls + '" style="margin-left:auto">' + lvTxt + '</span></div></td>';
+          }
           return '<td class="pl-ec" data-tip="' + esc(tip) + '">' +
             '<div class="pl-ectop"><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small> <span class="pl-ecsub">' + subV + '</span></div>' +
             '<div class="pl-ecbot"><span class="pl-bf ' + lvCls + '">' + lvTxt + '</span></div></td>';
@@ -543,6 +553,26 @@
       (plState.capExp.has(g.scope) ? engRowsHtml(g) : '')
     ).join('') + '<tr class="tot">' + scopeRow(d.total, true) +
       d.skills.map(k => cellHtml(d.total.skills[k.code], 'All', k.code, true)).join('') + '</tr>';
+
+    const bottleneckItems = d.skills.map(k => {
+      const c = d.total.skills[k.code];
+      if (!c) return null;
+      const rdyVal = (plState.showFree ? (c.freeReadyEstEm || 0) : (c.readyEstEm || 0)) * uMult;
+      if (c.readiness === 'not_ready') return { code: k.code, rank: 0, cls: 'red', reason: '0 ready', rdyVal };
+      if (c.readiness === 'watch') return { code: k.code, rank: 1, cls: 'amb', reason: '1 ready', rdyVal };
+      if (c.readiness === 'busy') return { code: k.code, rank: 2, cls: 'amb', reason: 'Busy', rdyVal };
+      if (c.l45 === 0) return { code: k.code, rank: 3, cls: 'amb', reason: 'No L4+ lead \u00b7 ' + c.l3 + 'R', rdyVal };
+      return null;
+    }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.rdyVal - b.rdyVal);
+    const riskStripHtml = bottleneckItems.length
+      ? '<div class="pl-rstrip"><span class="pl-rlbl">&#9888; Skill bottlenecks (' + bottleneckItems.length + ')</span>' +
+          bottleneckItems.map(it =>
+            '<button type="button" class="pl-rchip ' + it.cls + '" data-tf-scope="All" data-tf-skill="' + esc(it.code) + '" title="Click to open Talent Finder for ' + esc(it.code) + '">' +
+              '<b>' + esc(it.code) + '</b> <span>' + esc(it.reason) + '</span> <small>L3+ ' + r1(it.rdyVal) + ' ' + uLbl + '</small>' +
+            '</button>'
+          ).join('') +
+        '</div>'
+      : '<div class="pl-rstrip ok">&#10004; <b>All skills covered</b> &mdash; every skill has &ge;2 L3+ engineers and &ge;1 L4+ lead.</div>';
 
     const subBySk = new Map();
     d.subRisk.forEach(s => { if (!subBySk.has(s.skill)) subBySk.set(s.skill, []); subBySk.get(s.skill).push(s); });
@@ -598,13 +628,15 @@
         '<div class="kpi ' + (sum.criticalSkills ? 'bad' : 'ok') + '" data-tip="Skills with 0 engineers rated L3 or higher.|Watch = skills with only 1 engineer at L3+."><div><span>Critical skills</span><b>' + sum.criticalSkills + '</b><small>0 engineers L3+ (' + sum.warnSkills + ' watch)</small></div><div class="kic">&#9888;</div></div>' +
         '<div class="kpi ok" data-tip="Count of engineers who hold L4 or L5 in at least one skill."><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
       '</div>' +
+      riskStripHtml +
       '<div class="card pl-mcard">' +
         '<div class="pl-mhead"><h3>Skill Capacity Matrix &mdash; ' + esc(d.period) + ' <span>' + (capUnit === 'HC' ? 'Monthly Eff. HC (EM/mo)' : 'Quarterly Est. ' + uLbl + ' (3 mo)') + ' &middot; Click section to expand engineers, or cell/skill for Talent Finder</span></h3>' +
         '<div class="pl-bgrp">' +
+          '<span class="pl-seg soft"><button type="button" data-ccomp="0" class="' + (!plState.capCompact ? 'on' : '') + '">Detailed</button><button type="button" data-ccomp="1" class="' + (plState.capCompact ? 'on' : '') + '">Compact</button></span>' +
           '<button type="button" class="btn" id="plCapExpAll" style="padding:4px 10px;font-size:.74rem">' + (allCapExp ? 'Collapse engineers' : 'Expand engineers') + '</button>' +
           '<div class="pl-mleg"><span><i class="m-l"></i>L4–5 Leads</span><span><i class="m-r"></i>L3 Ready</span><span><i class="m-j"></i>L1–2 Junior</span></div>' +
         '</div></div>' +
-        '<div class="tblw" style="box-shadow:none;border-radius:10px;border:1px solid #e2e8f0"><table class="pl-tbl"><thead><tr><th class="l">Scope</th>' +
+        '<div class="tblw" style="box-shadow:none;border-radius:10px;border:1px solid #e2e8f0"><table class="pl-tbl' + (plState.capCompact ? ' compact' : '') + '"><thead><tr><th class="l">Scope</th>' +
           d.skills.map(k => {
             const tc = d.total.skills[k.code];
             const hv = tc ? ((plState.showFree ? tc.freeEstEm : tc.estEm) * uMult) : 0;
@@ -625,6 +657,9 @@
     bindUnappSeg(() => pageCapacity());
     document.querySelectorAll('[data-pfree]').forEach(b => {
       b.onclick = () => { plState.showFree = b.dataset.pfree === '1'; pageCapacity(); };
+    });
+    document.querySelectorAll('[data-ccomp]').forEach(b => {
+      b.onclick = () => { plState.capCompact = b.dataset.ccomp === '1'; pageCapacity(); };
     });
     document.querySelectorAll('[data-cap-exp]').forEach(td => {
       td.onclick = () => {
@@ -673,6 +708,7 @@
               '<span>Net: <b>' + r1((cell.netEstEm || 0) * uMult) + '</b></span>' +
               '<span>Ready (L3+): <b>' + r1((cell.readyEstEm || 0) * uMult) + '</b></span>' +
               '<span><b>' + cell.l45 + 'L</b> &middot; <b>' + cell.l3 + 'R</b> &middot; <b>' + cell.l12 + 'J</b></span>' +
+              (d.canManage ? '<button type="button" class="btn pri" id="tfPlanSkill" style="margin-left:auto;padding:4px 11px;font-size:.75rem">Plan this skill &rarr;</button>' : '') +
             '</div>'
           : '';
         const list = d.engineers.filter(e => {
@@ -694,6 +730,29 @@
           text: 'Period ' + d.period + ' · sorted by approved skill level, then free capacity.',
           html: sumStrip + '<div class="tblw" style="max-height:50vh"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th>Level</th><th>Mult</th><th>Goal</th><th>Free</th><th>Est. ' + uLbl + ' (free / tot)</th><th>Mentor</th><th>Role fit</th></tr></thead><tbody>' + (rows || '<tr><td colspan="9" class="nv">No engineers</td></tr>') + '</tbody></table></div>',
           ok: 'Close',
+          onOpen: ov => {
+            const pb = ov.querySelector('#tfPlanSkill');
+            if (!pb) return;
+            pb.onclick = () => {
+              const rowObj = sc !== 'All' ? d.matrix.find(m => m.scope === sc) : null;
+              let dept = rowObj ? rowObj.department : 'All';
+              let sec = rowObj ? rowObj.section : 'All';
+              if (d.myDept) dept = d.myDept;
+              if (d.mySection) sec = d.mySection;
+              plState.est = {
+                id: null, name: '', scenario: 'Baseline',
+                department: dept, section: sec, period: d.period,
+                durationMonths: 3, unit: capUnit === 'EW' ? 'EW' : 'EM', status: 'Draft',
+                notes: '', generalLeadId: null, generalLead: null,
+                demands: [{ skillCode: sk, effortEm: 3, minLeadLevel: cell && cell.l45 > 0 ? 4 : 3 }],
+                roster: [], canEdit: d.canManage,
+              };
+              plState.estId = null;
+              ov.remove();
+              location.hash = '#planning/estimator';
+              note('Started draft for ' + sk + ' in Project Estimator', true);
+            };
+          },
         });
       };
     });

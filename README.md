@@ -275,7 +275,8 @@ Built on top of approved skill levels (falling back to each engineer's latest ap
 
 Shows skill-weighted capacity, free resource, bus-factor risks, and readiness per **section × skill** and per **skill × engineer**.
 
-- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Approved` / `+ Unapproved`** data-source toggle *(default: **Approved**; `+ Unapproved` overlays non-approved current-year `Draft Final → Reviewed → Self` ratings with amber `Draft`/`Reviewed`/`Self` badges & provisional banner while keeping engineers' own unapproved Reviewer/Final ratings masked)*, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **Excel** export, and link to **Multipliers (Admin)**.
+- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Approved` / `+ Unapproved`** data-source toggle *(default: **Approved**; `+ Unapproved` overlays non-approved current-year `Draft Final → Reviewed → Self` ratings with amber `Draft`/`Reviewed`/`Self` badges & provisional banner while keeping engineers' own unapproved Reviewer/Final ratings masked)*, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **`Detailed` / `Compact`** matrix density toggle, **Excel** export, and link to **Multipliers (Admin)**.
+- **Skill bottleneck summary strip:** Ranked clickable chips above the matrix highlighting `0 ready`, `1 ready`, `Busy`, and `No L4+ lead` skills before scanning the full grid.
 - **Formulas (per skill cell):**
   - `Eff. HC = Σ(multiplier)` (monthly pace in `EM/mo`); `Free eff. HC = Σ(multiplier × free %)` (unallocated engineers count as `100%` free).
   - `Est. EM = Eff. HC × 3` (quarterly 3-month capacity; `Est. EW = Est. EM × 4`).
