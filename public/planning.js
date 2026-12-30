@@ -95,7 +95,19 @@
       ['Bottleneck Skill', ev.bottleneckSkill || ''],
       ['Notes', plan.notes || ''],
     ];
-    const covRows = [['Skill', 'Effort (' + uLabel + ')', 'Min Lead', 'Required Speed (EM/mo)', 'Raw Speed (EM/mo)', 'Mentor Overhead', 'Effective Speed (EM/mo)', 'Est. Months', 'Lead Covered', 'Risk', 'Notes / Flags']];
+    const kvIdx = Array.from({ length: sumRows.length }, (_, i) => i);
+    const defStart = sumRows.length + 1;
+    const defs = [
+      ['Effort (EM / EW)', 'Baseline work for 1 standard L3 engineer full-time (1 EM = 4 EW).'],
+      ['Required Pace (EM/mo)', 'Monthly output needed to meet Target Duration = Effort / Target months.'],
+      ['Raw Pace (EM/mo)', 'Combined output of assigned engineers before mentoring = sum(multiplier x alloc%).'],
+      ['Mentor Overhead (EM/mo)', 'Senior time spent guiding L1-L2 juniors (full cost if juniors > L4-5 cap; half otherwise).'],
+      ['Net Pace (EM/mo)', 'Real delivery speed = Raw Pace - Mentor Overhead.'],
+      ['Est. Finish (months)', 'Effort / Net Pace per skill. Project finish = slowest (bottleneck) skill.'],
+    ];
+    sumRows.push([], ['Metric Definitions', 'Plain-English Formula / Meaning']);
+    defs.forEach((d, i) => { sumRows.push(d); kvIdx.push(defStart + 1 + i); });
+    const covRows = [['Skill', 'Effort (' + uLabel + ')', 'Min Lead', 'Required Pace (EM/mo)', 'Raw Pace (EM/mo)', 'Mentor Overhead (EM/mo)', 'Net Pace (EM/mo)', 'Est. Finish (months)', 'Lead Covered', 'Risk', 'Notes / Flags']];
     ev.bySkill.forEach(s => covRows.push([
       s.skillCode, r2(s.effortEm * uFactor), 'L' + s.minLeadLevel + '+',
       s.reqSpeed, s.rawSpeed, s.mentorOverhead, s.effSpeed,
@@ -109,7 +121,7 @@
     ])));
     const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Exported ' + new Date().toLocaleString();
     const sheets = [
-      { name: 'Summary', title: 'Project Resource Plan — ' + (plan.name || 'Draft'), subtitle: sub, rows: sumRows, kvRows: Array.from({ length: sumRows.length }, (_, i) => i), autoFilter: false },
+      { name: 'Summary', title: 'Project Resource Plan — ' + (plan.name || 'Draft'), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
       { name: 'Skill Coverage', title: 'Skill Coverage & Bottleneck Analysis', subtitle: sub, rows: covRows },
       { name: 'Assigned Team', title: 'Assigned Team Roster', subtitle: sub, rows: rosRows },
     ];
@@ -146,10 +158,10 @@
         '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Quarter</b>' + esc(plan.period) + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
         '<div><b>Total Effort</b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</div><div><b>Target / Est. Finish</b>' + r1(ev.durationMonths) + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</div><div><b>Headcount</b>' + ev.headcount + ' engineers</div><div><b>Growth Picks</b>' + ev.growthHits + '</div>' +
       '</div></div>' +
-      '<div class="pp-sec"><h2>Skill Coverage &amp; Risk Breakdown</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Effort</th><th>Min Lead</th><th>Speed (Eff/Req)</th><th>Mentor OH</th><th>Est. Finish</th><th>Lead?</th><th>Risk</th><th class="l">Notes / Flags</th></tr></thead><tbody>' + (covRows || '<tr><td colspan="9">No skills added</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Skill Coverage &amp; Risk Breakdown</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Effort</th><th>Min Lead</th><th>Net Pace (Net/Req EM/mo)</th><th>Mentor OH</th><th>Est. Finish</th><th>Lead?</th><th>Risk</th><th class="l">Notes / Flags</th></tr></thead><tbody>' + (covRows || '<tr><td colspan="9">No skills added</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-sec"><h2>Assigned Team Roster</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Code</th><th class="l">Name</th><th>Level</th><th>Alloc %</th><th>Contrib (EM/mo)</th><th>Growth Pick</th></tr></thead><tbody>' + (rosRows.join('') || '<tr><td colspan="7">No engineers assigned</td></tr>') + '</tbody></table></div>' +
       (plan.notes ? '<div class="pp-sec"><h2>Notes</h2><p style="font-size:10.5px;margin:0;white-space:pre-wrap">' + esc(plan.notes) + '</p></div>' : '') +
-      '<div class="pp-foot">Skill Assessment &amp; Resource Planning Dashboard &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
+      '<div class="pp-foot">Required pace = Effort / Target months &middot; Raw pace = sum(mult &times; alloc%) &middot; Net pace = Raw &minus; Mentor OH &middot; Est. finish = Effort / Net pace &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);
     document.body.classList.add('printing-profile');
     const cleanup = () => {
@@ -493,21 +505,34 @@
       const covHtml = ev.bySkill.map(s => {
         const pct = s.reqSpeed > 0 ? Math.min(140, Math.round(100 * s.effSpeed / s.reqSpeed)) : 0;
         const barCls = s.risk === 'red' ? 'b-red' : s.risk === 'amber' ? 'b-amb' : 'b-ok';
-        const tip = s.skillCode + ' calculation|Required speed = ' + r2(s.effortEm) + ' EM / ' + r1(ev.durationMonths) + 'm = ' + r2(s.reqSpeed) + ' EM/mo|Raw team speed = ' + r2(s.rawSpeed) + ' EM/mo|Mentor overhead = -' + r2(s.mentorOverhead) + ' (' + s.juniors + ' jr vs ' + s.mentorCap + ' L4+ cap)|Effective speed = ' + r2(s.effSpeed) + ' EM/mo|Est. finish = ' + (s.estMonths != null ? r1(s.estMonths) + ' months' : 'Unstaffed');
+        const tip = s.skillCode + ' step-by-step math' +
+          '|1. Work needed: ' + r2(s.effortEm) + ' EM in ' + r1(ev.durationMonths) + 'm -> need ' + r2(s.reqSpeed) + ' EM/mo' +
+          '|2. Team raw pace: ' + r2(s.rawSpeed) + ' EM/mo (sum of multiplier x alloc %)' +
+          '|3. Mentor overhead: -' + r2(s.mentorOverhead) + ' EM/mo (' + s.juniors + ' jr vs ' + s.mentorCap + ' L4+ cap)' +
+          '|4. Net pace: ' + r2(s.effSpeed) + ' EM/mo (raw minus mentor cost)' +
+          '|5. Est. finish: ' + (s.estMonths != null ? r2(s.effortEm) + ' / ' + r2(s.effSpeed) + ' = ' + r1(s.estMonths) + ' months' : 'Unstaffed');
+        const paceLine = 'Net pace: <b>' + r2(s.effSpeed) + '</b> / ' + r2(s.reqSpeed) + ' EM/mo needed' +
+          (s.mentorOverhead ? ' (raw ' + r2(s.rawSpeed) + ' &minus; mentor ' + r2(s.mentorOverhead) + ')' : '');
         return '<div class="pl-cov" data-tip="' + esc(tip) + '">' +
           '<div class="pl-cov-h"><b>' + esc(s.skillCode) + '</b><span>' + r2(s.effortEm * uFactor) + ' ' + uLabel + ' &middot; est. <b>' + (s.estMonths != null ? r1(s.estMonths) + 'm' : 'Unstaffed') + '</b> / ' + r1(ev.durationMonths) + 'm</span>' + riskBadge(s.risk) + '</div>' +
           '<div class="pl-bar"><i class="' + barCls + '" style="width:' + Math.min(100, pct) + '%"></i></div>' +
-          '<small class="nv">Speed ' + r2(s.effSpeed) + ' / ' + r2(s.reqSpeed) + ' EM/mo' + (s.mentorOverhead ? ' (mentor overhead -' + r2(s.mentorOverhead) + ')' : '') + (s.growthCount ? ' &middot; ' + s.growthCount + ' growth pick(s)' : '') + (s.flags.length ? ' &middot; <b>' + esc(s.flags.join(', ')) + '</b>' : '') + '</small>' +
+          '<small class="nv">' + paceLine + (s.growthCount ? ' &middot; ' + s.growthCount + ' growth pick(s)' : '') + (s.flags.length ? ' &middot; <b>' + esc(s.flags.join(', ')) + '</b>' : '') + '</small>' +
         '</div>';
       }).join('');
 
       const estHelp =
-        '<details class="pl-help" style="margin-top:14px"><summary>How Estimator formulas &amp; General Lead ranking work</summary><div class="pl-hgrid">' +
-          '<div><b>Effort &amp; Speed</b><p><code>1 EM = ' + EW_PER_EM + ' EW</code> at L3 baseline (<code>1.00x</code>). <code>Required speed = Effort (EM) / Target months</code>. Team speed is the sum of <code>multiplier &times; alloc %</code>.</p></div>' +
-          '<div><b>Mentor overhead</b><p>Juniors (L1&ndash;L2) need senior review. If L1&ndash;L2 count exceeds L4&ndash;L5 mentor capacity (L4=2, L5=3), the full mentoring penalty is subtracted; otherwise half applies.</p></div>' +
-          '<div><b>Est. Finish &amp; Risk</b><p>Bottleneck skill drives finish date: <code>max(Effort / Effective speed)</code>. <b>Critical</b> = unstaffed, no L<sub>min</sub>+ lead, or &gt;15% late. <b>Watch</b> = slightly late or mentor shortage.</p></div>' +
-          '<div><b>General Lead score</b><p>Ranks overall project owners by effort-weighted skill level, breadth of L3+ skills, L4/L5 count, years of experience, and free % in the target quarter.</p></div>' +
-        '</div></details>';
+        '<details class="pl-help" style="margin-top:14px" open><summary>Metric glossary &amp; how numbers are calculated</summary>' +
+          '<div class="pl-gloss">' +
+            '<div><b>Effort (EM / EW)</b><span>Total work for 1 standard L3 engineer working full-time (<code>1 EM = ' + EW_PER_EM + ' EW</code>).</span></div>' +
+            '<div><b>Required pace (EM/mo)</b><span>Monthly output needed to finish on time: <code>Effort &divide; Target months</code>.</span></div>' +
+            '<div><b>Raw pace (EM/mo)</b><span>Team&rsquo;s combined monthly output <i>before</i> mentoring: <code>&Sigma;(multiplier &times; alloc %)</code>.</span></div>' +
+            '<div><b>Mentor overhead (&minus;EM/mo)</b><span>Senior time spent coaching L1&ndash;L2 juniors. Full cost applies if juniors exceed L4/L5 mentor capacity (L4=2, L5=3); half applies otherwise.</span></div>' +
+            '<div><b>Net pace (EM/mo)</b><span>Actual delivery speed: <code>Raw pace &minus; Mentor overhead</code>. Compare this against Required pace.</span></div>' +
+            '<div><b>Est. finish (months)</b><span>Expected time to finish that skill: <code>Effort &divide; Net pace</code>. The overall project finishes when its <b>slowest (bottleneck) skill</b> finishes.</span></div>' +
+            '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
+            '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
+          '</div>' +
+        '</details>';
 
       $('#view').innerHTML =
         '<h2 class="pg">Resource planning &mdash; Project Estimator</h2>' +
@@ -543,10 +568,10 @@
           '</div>' +
           '<div class="card pl-panel"><h3>3. Feasibility &amp; risk</h3>' +
             '<div class="pl-sum">' +
-              '<div data-tip="Sum of baseline L3 effort across all demanded skills."><span>Total effort</span><b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</b></div>' +
-              '<div data-tip="Longest estimated duration among all demanded skills (the critical path)."><span>Est. finish</span><b>' + (ev.estMonths != null ? r1(ev.estMonths) + ' m' : 'Unstaffed') + '</b></div>' +
-              '<div data-tip="Unique engineers assigned across all skills in this plan."><span>Headcount</span><b>' + ev.headcount + '</b></div>' +
-              '<div data-tip="L1/L2 engineers assigned to a skill where their Personal Goal is higher than their current level."><span>Growth picks</span><b>' + ev.growthHits + '</b></div>' +
+              '<div data-tip="Sum of baseline L3 effort across all demanded skills."><span>Total effort</span><b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</b><small>L3-equivalent work</small></div>' +
+              '<div data-tip="Longest estimated duration among all demanded skills (the slowest skill / bottleneck sets the finish date)."><span>Est. finish</span><b>' + (ev.estMonths != null ? r1(ev.estMonths) + ' m' : 'Unstaffed') + '</b><small>vs ' + r1(ev.durationMonths) + 'm target (slowest skill)</small></div>' +
+              '<div data-tip="Unique engineers assigned across all skills in this plan."><span>Headcount</span><b>' + ev.headcount + '</b><small>unique engineers</small></div>' +
+              '<div data-tip="L1/L2 engineers assigned to a skill where their Personal Goal is higher than their current level."><span>Growth picks</span><b>' + ev.growthHits + '</b><small>L1&ndash;L2 upskilling</small></div>' +
             '</div>' +
             '<div class="pl-glsum">General Lead: ' + (curGl ? '<b>' + esc(curGl.name) + '</b>' : '<span class="pl-risk r-amb">Unassigned</span>') + '</div>' +
             '<div style="margin:6px 0 12px">Overall: ' + riskBadge(ev.overallRisk) + (ev.bottleneckSkill ? ' <small class="nv">Bottleneck: <b>' + esc(ev.bottleneckSkill) + '</b></small>' : '') + '</div>' +
