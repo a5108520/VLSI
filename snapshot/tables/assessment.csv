@@ -188,20 +188,20 @@
 187,32,2025,5,,,2,,,,,,,2
 188,32,2025,6,,,3,,,,,,,2
 189,32,2025,7,,,1,,,,,,,9
-190,30,2026,1,,,,,,,,,,1
-191,30,2026,2,,,,,,,,,,1
+190,30,2026,1,,,3,,,,3,,,2
+191,30,2026,2,,,3,,,,3,,,2
 192,30,2026,3,,,,,,,,,,1
-193,30,2026,4,,,,,,,,,,1
-194,30,2026,5,,,,,,,,,,1
-195,30,2026,6,,,,,,,,,,1
-196,30,2026,7,,,1,,,,,,,2
+193,30,2026,4,,,2,,,,2,,,2
+194,30,2026,5,,,1,,,,1,,,2
+195,30,2026,6,,,3,,,,3,,,2
+196,30,2026,7,,,1,,,,,,,3
 197,1,2026,1,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
-198,1,2026,2,,,3,,,,4,,,3
-199,1,2026,3,,,2,,,,2,,,3
-200,1,2026,4,,,3,,,,3,,,3
-201,1,2026,5,,,3,,,,3,,,3
-202,1,2026,6,,,3,,,,3,,,3
-203,1,2026,7,,,1,,,,1,,,10
+198,1,2026,2,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+199,1,2026,3,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+200,1,2026,4,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+201,1,2026,5,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+202,1,2026,6,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+203,1,2026,7,,,1,,,,1,,,11
 204,1,2025,1,,,3,,,,,,,2
 205,1,2025,2,,,3,,,,,,,2
 206,1,2025,3,,,2,,,,,,,2
@@ -230,59 +230,217 @@
 229,5,2025,5,,,,,,,,,,1
 230,5,2025,6,,,,,,,,,,1
 231,5,2025,7,,,1,,,,,,,9
-232,6,2026,1,,,4,,,,,,,2
-233,6,2026,2,,,,,,,,,,1
-234,6,2026,3,,,,,,,,,,1
-235,6,2026,4,,,,,,,,,,1
-236,6,2026,5,,,,,,,,,,1
-237,6,2026,6,,,,,,,,,,1
+232,6,2026,1,,,4,,,,4,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
+233,6,2026,2,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+234,6,2026,3,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+235,6,2026,4,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+236,6,2026,5,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+237,6,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
 238,6,2026,7,,,,,,,,,,1
-239,26,2026,1,,,,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
-240,26,2026,2,,,,,,,4,,,2
-241,26,2026,3,,,,,,,2,,,2
-242,26,2026,4,,,,,,,4,,,2
-243,26,2026,5,,,,,,,4,,,2
-244,26,2026,6,,,,,,,4,,,2
+239,26,2026,1,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+240,26,2026,2,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+241,26,2026,3,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+242,26,2026,4,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+243,26,2026,5,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+244,26,2026,6,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
 245,26,2026,7,,,,,,,1,,,9
-246,14,2026,1,,,,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
-247,14,2026,2,,,,,,,2,,,2
-248,14,2026,3,,,,,,,2,,,2
-249,14,2026,4,,,,,,,2,,,2
-250,14,2026,5,,,,,,,2,,,2
-251,14,2026,6,,,,,,,2,,,2
+246,14,2026,1,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,4
+247,14,2026,2,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
+248,14,2026,3,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
+249,14,2026,4,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
+250,14,2026,5,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
+251,14,2026,6,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,3
 252,14,2026,7,,,,,,,1,,,9
-253,27,2026,1,,,,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
-254,27,2026,2,,,,,,,4,,,2
-255,27,2026,3,,,,,,,2,,,2
-256,27,2026,4,,,,,,,4,,,2
-257,27,2026,5,,,,,,,4,,,2
-258,27,2026,6,,,,,,,4,,,2
+253,27,2026,1,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+254,27,2026,2,,,4,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+255,27,2026,3,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+256,27,2026,4,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+257,27,2026,5,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+258,27,2026,6,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
 259,27,2026,7,,,,,,,1,,,9
-260,9,2026,1,,,,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
-261,9,2026,2,,,,,,,3,,,2
-262,9,2026,3,,,,,,,2,,,2
-263,9,2026,4,,,,,,,2,,,2
-264,9,2026,5,,,,,,,3,,,2
-265,9,2026,6,,,,,,,3,,,2
+260,9,2026,1,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,4
+261,9,2026,2,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
+262,9,2026,3,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
+263,9,2026,4,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
+264,9,2026,5,,,2,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
+265,9,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",,3
 266,9,2026,7,,,,,,,1,,,9
-267,24,2026,1,,,,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
-268,24,2026,2,,,,,,,4,,,2
-269,24,2026,3,,,,,,,3,,,2
-270,24,2026,4,,,,,,,4,,,2
-271,24,2026,5,,,,,,,4,,,2
-272,24,2026,6,,,,,,,4,,,2
+267,24,2026,1,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,4
+268,24,2026,2,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
+269,24,2026,3,,,2,,,,3,"On job training (X5Hv2, SHURA, AI_acc)",,3
+270,24,2026,4,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
+271,24,2026,5,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
+272,24,2026,6,,,3,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
 273,24,2026,7,,,,,,,1,,,9
-274,25,2026,1,,,,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
-275,25,2026,2,,,,,,,4,,,2
-276,25,2026,3,,,,,,,2,,,2
-277,25,2026,4,,,,,,,3,,,2
-278,25,2026,5,,,,,,,2,,,2
-279,25,2026,6,,,,,,,3,,,2
+274,25,2026,1,,,2,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,4
+275,25,2026,2,,,2,,,,4,"On job training (X5Hv2, SHURA, AI_acc)",,3
+276,25,2026,3,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc)",,3
+277,25,2026,4,,,2,,,,3,"On job training (X5Hv2, SHURA, AI_acc)",,3
+278,25,2026,5,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc)",,3
+279,25,2026,6,,,2,,,,3,"On job training (X5Hv2, SHURA, AI_acc)",,3
 280,25,2026,7,,,,,,,1,,,9
-281,28,2026,1,,,,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
-282,28,2026,2,,,,,,,3,,,2
-283,28,2026,3,,,,,,,2,,,2
-284,28,2026,4,,,,,,,3,,,2
-285,28,2026,5,,,,,,,3,,,2
-286,28,2026,6,,,,,,,3,,,2
+281,28,2026,1,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,4
+282,28,2026,2,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+283,28,2026,3,,,2,,,,2,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+284,28,2026,4,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+285,28,2026,5,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
+286,28,2026,6,,,3,,,,3,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",,3
 287,28,2026,7,,,,,,,1,,,9
+288,8,2026,1,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+289,8,2026,2,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+290,8,2026,3,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+291,8,2026,4,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+292,8,2026,5,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+293,8,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+294,8,2026,7,,,,,,,,,,1
+295,15,2026,1,,,4,,,,4,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+296,15,2026,2,,,3,,,,3,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+297,15,2026,3,,,3,,,,3,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+298,15,2026,4,,,3,,,,3,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+299,15,2026,5,,,3,,,,3,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+300,15,2026,6,,,3,,,,3,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",,2
+301,15,2026,7,,,,,,,,,,1
+302,7,2026,1,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+303,7,2026,2,,,4,,,,4,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+304,7,2026,3,,,1,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,3
+305,7,2026,4,,,2,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,3
+306,7,2026,5,,,1,,,,1,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+307,7,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+308,7,2026,7,,,,,,,,,,1
+309,16,2026,1,,,3,,,,3,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+310,16,2026,2,,,3,,,,3,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+311,16,2026,3,,,1,,,,1,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+312,16,2026,4,,,3,,,,3,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+313,16,2026,5,,,2,,,,2,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+314,16,2026,6,,,3,,,,3,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",,2
+315,16,2026,7,,,,,,,,,,1
+316,11,2026,1,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+317,11,2026,2,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+318,11,2026,3,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+319,11,2026,4,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+320,11,2026,5,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+321,11,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+322,11,2026,7,,,,,,,,,,1
+323,13,2026,1,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+324,13,2026,2,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+325,13,2026,3,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+326,13,2026,4,,,2,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+327,13,2026,5,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+328,13,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",,2
+329,13,2026,7,,,,,,,,,,1
+330,12,2026,1,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+331,12,2026,2,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+332,12,2026,3,,,,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+333,12,2026,4,,,1,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+334,12,2026,5,,,2,,,,2,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+335,12,2026,6,,,3,,,,3,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",,2
+336,12,2026,7,,,,,,,,,,1
+337,21,2026,1,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+338,21,2026,2,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+339,21,2026,3,,,2,,,,2,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+340,21,2026,4,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+341,21,2026,5,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+342,21,2026,6,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training",3
+343,21,2026,7,,,,,,,,,,1
+344,20,2026,1,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+345,20,2026,2,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+346,20,2026,3,,,2,,,,2,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+347,20,2026,4,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+348,20,2026,5,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+349,20,2026,6,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training,3
+350,20,2026,7,,,,,,,,,,1
+351,17,2026,1,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+352,17,2026,2,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+353,17,2026,3,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+354,17,2026,4,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+355,17,2026,5,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+356,17,2026,6,,,3,,,,3,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI",2
+357,17,2026,7,,,,,,,,,,1
+358,22,2026,1,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design",2
+359,22,2026,2,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design",2
+360,22,2026,3,,,2,,,,2,"SHURA,X5L msys design","SHURA,X5L msys design",2
+361,22,2026,4,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design",2
+362,22,2026,5,,,2,,,,2,"SHURA,X5L msys design","SHURA,X5L msys design",2
+363,22,2026,6,,,3,,,,3,"SHURA,X5L msys design","SHURA,X5L msys design",2
+364,22,2026,7,,,,,,,,,,1
+365,18,2026,1,,,4,,,,4,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+366,18,2026,2,,,3,,,,3,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+367,18,2026,3,,,3,,,,3,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+368,18,2026,4,,,3,,,,3,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+369,18,2026,5,,,3,,,,3,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+370,18,2026,6,,,3,,,,3,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training",2
+371,18,2026,7,,,,,,,,,,1
+372,31,2026,1,,,2,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+373,31,2026,2,,,2,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+374,31,2026,3,,,1,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+375,31,2026,4,,,2,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+376,31,2026,5,,,2,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+377,31,2026,6,,,2,,,,2,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts",2
+378,31,2026,7,,,,,,,,,,1
+379,32,2026,1,,,2,,,,2,PFC design: X5L,Don't have actual work related to UPF,2
+380,32,2026,2,,,2,,,,3,PFC design: X5L,Don't have actual work related to UPF,2
+381,32,2026,3,,,1,,,,2,PFC design: X5L,Don't have actual work related to UPF,2
+382,32,2026,4,,,2,,,,2,PFC design: X5L,Don't have actual work related to UPF,2
+383,32,2026,5,,,2,,,,3,PFC design: X5L,Don't have actual work related to UPF,2
+384,32,2026,6,,,3,,,,3,PFC design: X5L,Don't have actual work related to UPF,2
+385,32,2026,7,,,,,,,,,,1
+386,23,2026,1,,,4,,,,4,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+387,23,2026,2,,,3,,,,3,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+388,23,2026,3,,,2,,,,2,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+389,23,2026,4,,,3,,,,3,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+390,23,2026,5,,,3,,,,3,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+391,23,2026,6,,,3,,,,3,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL",2
+392,23,2026,7,,,,,,,,,,1
+393,19,2026,1,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+394,19,2026,2,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+395,19,2026,3,,,2,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+396,19,2026,4,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+397,19,2026,5,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+398,19,2026,6,,,3,,,,3,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training",2
+399,19,2026,7,,,,,,,,,,1
+400,29,2026,1,,,3,,,,3,"On job training (SHURA, X5L, V4H+)",,2
+401,29,2026,2,,,3,,,,3,"On job training (SHURA, X5L, V4H+)",,2
+402,29,2026,3,,,2,,,,2,"On job training (SHURA, X5L, V4H+)",,2
+403,29,2026,4,,,3,,,,3,"On job training (SHURA, X5L, V4H+)",,2
+404,29,2026,5,,,4,,,,4,"On job training (SHURA, X5L, V4H+)",,2
+405,29,2026,6,,,4,,,,4,"On job training (SHURA, X5L, V4H+)",,2
+406,29,2026,7,,,,,,,,,,1
+407,3,2026,1,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+408,3,2026,2,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+409,3,2026,3,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+410,3,2026,4,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+411,3,2026,5,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+412,3,2026,6,,,,,,,3,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+413,3,2026,7,,,,,,,,,,1
+414,4,2026,1,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+415,4,2026,2,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+416,4,2026,3,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+417,4,2026,4,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+418,4,2026,5,,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+419,4,2026,6,,,,,,,3,Post-Silicon Validation AI Acc (MDP) / X5Hv1,,2
+420,4,2026,7,,,,,,,,,,1
+421,10,2026,1,,,3,,,,3,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+422,10,2026,2,,,3,,,,3,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+423,10,2026,3,,,2,,,,2,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+424,10,2026,4,,,2,,,,2,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+425,10,2026,5,,,3,,,,3,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+426,10,2026,6,,,4,,,,4,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",,2
+427,10,2026,7,,,,,,,,,,1

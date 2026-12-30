@@ -1,5 +1,5 @@
 {
-  "written_at": "2026-12-30T07:36:18.262Z",
+  "written_at": "2026-12-30T09:29:34.267Z",
   "schema_version": 20,
   "rows": {
     "level_scale": 5,
@@ -9,18 +9,18 @@
     "employee": 32,
     "cycle": 3,
     "assessment_status": 62,
-    "assessment": 287,
-    "sub_assessment": 328,
+    "assessment": 427,
+    "sub_assessment": 488,
     "target": 0,
     "change_request": 0,
-    "audit_log": 867,
+    "audit_log": 900,
     "cycle_employee": 32,
     "cycle_skill": 7,
     "cycle_subskill": 8,
     "cycle_level": 10,
     "people": 32,
-    "assessments": 287,
-    "sub_assessments": 328,
+    "assessments": 427,
+    "sub_assessments": 488,
     "change_requests": 0
   }
 }

@@ -217,72 +217,230 @@
 2025,HVSR14,THU_VO_PX,Thu Vo,Approved,SCRIPT,,,3,,,,,
 2025,HVSR14,THU_VO_PX,Thu Vo,Approved,AI_ML,,,1,,,,,
 2026,HVSR11,AN_LE_PX,An Le,Draft,DESIGN,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
-2026,HVSR11,AN_LE_PX,An Le,Draft,CDC_RDC,,,3,4,,,,
-2026,HVSR11,AN_LE_PX,An Le,Draft,UPF,,,2,2,,,,
-2026,HVSR11,AN_LE_PX,An Le,Draft,LINT,,,3,3,,,,
-2026,HVSR11,AN_LE_PX,An Le,Draft,SYN,,,3,3,,,,
-2026,HVSR11,AN_LE_PX,An Le,Draft,SCRIPT,,,3,3,,,,
+2026,HVSR11,AN_LE_PX,An Le,Draft,CDC_RDC,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,AN_LE_PX,An Le,Draft,UPF,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,AN_LE_PX,An Le,Draft,LINT,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,AN_LE_PX,An Le,Draft,SYN,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,AN_LE_PX,An Le,Draft,SCRIPT,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
 2026,HVSR11,AN_LE_PX,An Le,Draft,AI_ML,,,1,1,,,,
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,DESIGN,,,,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,CDC_RDC,,,,4,,,,
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,UPF,,,,2,,,,
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,LINT,,,,4,,,,
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,SYN,,,,4,,,,
-2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,SCRIPT,,,,4,,,,
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,DESIGN,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,CDC_RDC,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,UPF,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,LINT,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,SYN,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,SCRIPT,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
 2026,HVSR11,BAO_PHAN_UJ,Bao Phan,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,DESIGN,,,,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,CDC_RDC,,,,2,,,,
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,UPF,,,,2,,,,
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,LINT,,,,2,,,,
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,SYN,,,,2,,,,
-2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,SCRIPT,,,,2,,,,
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,DESIGN,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,CDC_RDC,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,UPF,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,LINT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,SYN,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,SCRIPT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
 2026,HVSR11,NGA_TRAN_XF,Nga Tran,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,DESIGN,,,,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,CDC_RDC,,,,4,,,,
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,UPF,,,,2,,,,
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,LINT,,,,4,,,,
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,SYN,,,,4,,,,
-2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,SCRIPT,,,,4,,,,
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,DESIGN,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,CDC_RDC,,,4,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,UPF,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,LINT,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,SYN,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,SCRIPT,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
 2026,HVSR11,NHAT_NGUYEN_,Nhat Nguyen,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,DESIGN,,,,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,CDC_RDC,,,,3,,,,
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,UPF,,,,2,,,,
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,LINT,,,,2,,,,
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,SYN,,,,3,,,,
-2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,SCRIPT,,,,3,,,,
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,UPF,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,LINT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,SYN,,,2,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
+2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion. FHL of RT X5Hv2.",
 2026,HVSR11,THANH_NGO_XM,Thanh Ngo,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,DESIGN,,,,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,CDC_RDC,,,,4,,,,
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,UPF,,,,3,,,,
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,LINT,,,,4,,,,
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,SYN,,,,4,,,,
-2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,SCRIPT,,,,4,,,,
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,DESIGN,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,CDC_RDC,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,UPF,,,2,3,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,LINT,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,SYN,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,SCRIPT,,,3,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
 2026,HVSR11,THAO_NGUYEN_,Thao Nguyen,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,DESIGN,,,,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,CDC_RDC,,,,4,,,,
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,UPF,,,,2,,,,
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,LINT,,,,3,,,,
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,SYN,,,,2,,,,
-2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,SCRIPT,,,,3,,,,
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,DESIGN,,,2,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,CDC_RDC,,,2,4,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,UPF,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,LINT,,,2,3,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,SYN,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc)",
+2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,SCRIPT,,,2,3,,,"On job training (X5Hv2, SHURA, AI_acc)",
 2026,HVSR11,TRUNG_MAC_JX,Trung Mac,Draft,AI_ML,,,,1,,,,
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,DESIGN,,,,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,CDC_RDC,,,,3,,,,
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,UPF,,,,2,,,,
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,LINT,,,,3,,,,
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,SYN,,,,3,,,,
-2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,SCRIPT,,,,3,,,,
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,DESIGN,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,CDC_RDC,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,UPF,,,2,2,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,LINT,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,SYN,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
+2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,SCRIPT,,,3,3,,,"On job training (X5Hv2, SHURA, AI_acc). Technical transfer inside group.",
 2026,HVSR11,VIET_TRAN_PX,Viet Tran,Draft,AI_ML,,,,1,,,,
-2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,DESIGN,,,,,,,,
-2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,CDC_RDC,,,,,,,,
+2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,DESIGN,,,3,3,,,,
+2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,CDC_RDC,,,3,3,,,,
 2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,UPF,,,,,,,,
-2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,LINT,,,,,,,,
-2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,SYN,,,,,,,,
-2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,SCRIPT,,,,,,,,
+2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,LINT,,,2,2,,,,
+2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,SYN,,,1,1,,,,
+2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,SCRIPT,,,3,3,,,,
 2026,HVSR12,CUONG_LE_RB,Cuong Le,Draft,AI_ML,,,1,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,DESIGN,,,4,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,CDC_RDC,,,,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,UPF,,,,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,LINT,,,,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,SYN,,,,,,,,
-2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,SCRIPT,,,,,,,,
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,CDC_RDC,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,UPF,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,LINT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,SYN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,DUY_TRINH_XE,Duy Trinh,Draft,AI_ML,,,,,,,,
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,DESIGN,,,4,4,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,CDC_RDC,,,3,3,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,UPF,,,3,3,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,LINT,,,3,3,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,SYN,,,3,3,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,SCRIPT,,,3,3,,,"""OJT (X5H V2, X5L),
+FL of USB and design MP-PHY, PCIe4
+Study AI tool and apply for project""",
+2026,HVSR12,HAI_NGUYEN_X,Hai Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,CDC_RDC,,,4,4,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,UPF,,,1,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,LINT,,,2,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,SYN,,,1,1,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,HAI_VU_UW,Hai Vu,Draft,AI_ML,,,,,,,,
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,DESIGN,,,3,3,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,CDC_RDC,,,3,3,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,UPF,,,1,1,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,LINT,,,3,3,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,SYN,,,2,2,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,SCRIPT,,,3,3,,,"""OJT (X5H V2 (June.31), SHURA (Aug.31))
+Weekly technical sharing inside group. (Dec.31)""",
+2026,HVSR12,HOANG_TRUONG,Hoang Truong,Draft,AI_ML,,,,,,,,
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,UPF,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,LINT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,SYN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,LOI_PHAN_XW,Loi Phan,Draft,AI_ML,,,,,,,,
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,UPF,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,LINT,,,2,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,SYN,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR12,SON_PHAM_XR,Son Pham,Draft,AI_ML,,,,,,,,
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,DESIGN,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,UPF,,,,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,LINT,,,1,,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,SYN,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck",
+2026,HVSR12,THIEN_LE_RB,Thien Le,Draft,AI_ML,,,,,,,,
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,DESIGN,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,CDC_RDC,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,UPF,,,2,2,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,LINT,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,SYN,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,SCRIPT,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design, MS-copilot training"
+2026,HVSR13,HOANG_DO_JG,Hoang Do,Draft,AI_ML,,,,,,,,
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,DESIGN,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,CDC_RDC,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,UPF,,,2,2,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,LINT,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,SYN,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,SCRIPT,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)",TT with JP for FBA/FBJ. MS-copilot training
+2026,HVSR13,LONG_NGUYEN_,Long Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,DESIGN,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,CDC_RDC,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,UPF,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,LINT,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,SYN,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,SCRIPT,,,3,3,,,"OJT (X5Hv2, SHURA, AI ACC), Linked In Training","MS-Copilot training, Self-investigate for Claude Code, Linkedin learning for Agentic AI"
+2026,HVSR13,THAI_TRAN_EB,Thai Tran,Draft,AI_ML,,,,,,,,
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,DESIGN,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,CDC_RDC,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,UPF,,,2,2,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,LINT,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,SYN,,,2,2,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,SCRIPT,,,3,3,,,"SHURA,X5L msys design","SHURA,X5L msys design"
+2026,HVSR13,THANH_NGUYEN,Thanh Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,DESIGN,,,4,4,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,CDC_RDC,,,3,3,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,UPF,,,3,3,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,LINT,,,3,3,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,SYN,,,3,3,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,SCRIPT,,,3,3,,,More focus on specification decision for power spec (X5L),"More focus on specification decision for power spec (X5L), MS-Copilot training"
+2026,HVSR13,THIEU_NGUYEN,Thieu Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,DESIGN,,,2,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,CDC_RDC,,,2,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,UPF,,,1,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,LINT,,,2,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,SYN,,,2,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,SCRIPT,,,2,2,,,"X5L, SHURA ckm","Don't have actual work related to UPF, SHURA MSYS some parts"
+2026,HVSR13,TRI_PHAN_RB,Tri Phan,Draft,AI_ML,,,,,,,,
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,DESIGN,,,2,2,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,CDC_RDC,,,2,3,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,UPF,,,1,2,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,LINT,,,2,2,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,SYN,,,2,3,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,SCRIPT,,,3,3,,,PFC design: X5L,Don't have actual work related to UPF
+2026,HVSR13,TRUNG_VU_RA,Trung Vu,Draft,AI_ML,,,,,,,,
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,DESIGN,,,4,4,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,CDC_RDC,,,3,3,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,UPF,,,2,2,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,LINT,,,3,3,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,SYN,,,3,3,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,SCRIPT,,,3,3,,,"PAD/PFC specification decision (SHURA,X5L)","PAD/PFC specification decision (SHURA,X5L) and act as FL"
+2026,HVSR13,TUAN_TRAN_WR,Tuan Tran,Draft,AI_ML,,,,,,,,
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,DESIGN,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,CDC_RDC,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,UPF,,,2,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,LINT,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,SYN,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,SCRIPT,,,3,3,,,"New IP (X5L: fba,fbj, atom-sib)","Don't have actual work related to UPF, TT with JP for FBA/FBJ. MS-copilot training"
+2026,HVSR13,VU_HO_XZ,Vu Ho,Draft,AI_ML,,,,,,,,
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,DESIGN,,,4,4,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,UPF,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,LINT,,,2,2,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,SYN,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
+2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,SCRIPT,,,3,3,,,"SHURA RiDE IP, X5Hv2 / V4HP STAcheck, ISO insertion.",
 2026,HVSR14,AN_NGUYEN_VZ,An Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,DESIGN,,,3,3,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,CDC_RDC,,,3,3,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,UPF,,,2,2,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,LINT,,,3,3,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,SYN,,,4,4,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,SCRIPT,,,4,4,,,"On job training (SHURA, X5L, V4H+)",
+2026,HVSR14,BAO_PHAN_UH,Bao Chi Phan,Draft,AI_ML,,,,,,,,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,DESIGN,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,CDC_RDC,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,UPF,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,LINT,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,SYN,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,SCRIPT,,,,3,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,PHE_NGUYEN_A,Phe Nguyen,Draft,AI_ML,,,,,,,,
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,DESIGN,,,3,3,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,CDC_RDC,,,3,3,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,UPF,,,2,2,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,LINT,,,2,2,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,SYN,,,3,3,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,SCRIPT,,,4,4,,,"SHURA RiDE IP Auto Env / dashboard, X5Hv2 synthesis / V4HP ISO insertion.",
+2026,HVSR14,PHONG_NGO_ZC,Phong Ngo,Draft,AI_ML,,,,,,,,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,DESIGN,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,CDC_RDC,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,UPF,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,LINT,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,SYN,,,,,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,SCRIPT,,,,3,,,Post-Silicon Validation AI Acc (MDP) / X5Hv1,
+2026,HVSR14,THU_VO_PX,Thu Vo,Draft,AI_ML,,,,,,,,
