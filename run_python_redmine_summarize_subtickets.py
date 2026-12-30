@@ -117,9 +117,13 @@ def parse_arguments():
                            help='--3ds_sum, column "Ticket" of the 3DS sheet (one Redmine ticket per specification row): yes (default) = the changes of that specification found in a run '
                                 'are added to the journal of its ticket (one note per run); dry = only write the previews output/3DS_ticket_<ticket>.textile.txt (nothing in Redmine)')
     argparser.add_argument('--3ds_reopen', dest='ds3_reopen', type=str, default='yes',
-                           help='yes (default) = a 3DS requirement / comment whose CONTENT changed in this run: every open or closed ticket of it gets a journal note listing the content '
-                                'changes, a closed one is also set to Feedback; ended tickets (aborted / stopped / suspended ...) are not touched (made with the Redmine account '
-                                'of this script; title / revision / maturity / move changes post nothing); no = never change a ticket')
+                           help='yes (default) = a 3DS requirement whose CONTENT changed in this run: every open or closed ticket of it gets a journal note listing the content '
+                                'changes; a FUNCTIONAL content change also reopens a closed ticket using --3ds_reopen_status, while minor/editorial (English/punctuation) and '
+                                'formatting-only changes add a note without changing ticket status; ended tickets (aborted / stopped / suspended ...) are not touched (made with '
+                                'the Redmine account of this script; title / revision / maturity / move changes post nothing); no = never change a ticket')
+    argparser.add_argument('--3ds_reopen_status', dest='ds3_reopen_status', type=str, default='Feedback,In progress,Assigned,New',
+                           help='--3ds_reopen: comma-separated priority list of Redmine open statuses to reopen a closed ticket to on a functional 3DS content change '
+                                '(default: "Feedback,In progress,Assigned,New"). Uses the first status allowed by the ticket\'s tracker workflow')
     argparser.add_argument('--3ds_verify', dest='ds3_verify', type=str, default='yes',
                            help='certificate check of the 3DS server: yes (default; the CA list of Python, or the file named by REQUESTS_CA_BUNDLE), the PATH of a PEM file with the Renesas CA '
                                 '(recommended on Linux), no = no check (for a first test only: the password is sent over that connection)')
@@ -7512,21 +7516,6 @@ def jira_add_hier_row(sheet, it, i, det, names, today, site):
     overdue = (not i['closed']) and bool(i['due']) and i['due'] < today
     sheet_unique.setdefault(sheet, {})[i['key']] = (i['closed'], overdue)
     sheet_rows.setdefault(sheet, {})[i['key']] = row
-    note_ticket_name(sheet, i['key'])                # Name sub-group of the Configuration row
-    for hier_key in hiers:
-        sect = bug_hier_dict.setdefault(sheet, {})
-        if hier_key not in sect:
-            sect[hier_key] = {'Total': 0, 'Open': 0, 'Close': 0, 'OverDueDate': 0, 'html': '', 'html_open': '', 'html_close': '', 'html_overduedate': ''}
-        if (sheet, hier_key, i['key']) in bug_hier_seen:
-            continue
-        bug_hier_seen.add((sheet, hier_key, i['key']))
-        hd = sect[hier_key]
-        hd['Total'] += 1
-        hd['html'] += marker
-        if i['closed']:
-            hd['Close'] += 1
-            hd['html_close'] += marker
-        else:
             hd['Open'] += 1
             hd['html_open'] += marker
             if overdue:
@@ -7713,6 +7702,33 @@ def _ds3_plain(h):
     t = re.sub(r'<br\s*/?>|</p>|</div>|</li>|</tr>', ' ', t, flags=re.I)
     return re.sub(r'\s+', ' ', _hm.unescape(re.sub(r'<[^>]+>', ' ', t))).strip()
 
+def _ds3_text_sig(h):
+    """Normalized plain text plus image signatures (src + alt) of HTML content, ignoring HTML tags/style/whitespace."""
+    import hashlib
+    import html as _hm
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    pt = _ds3_plain(h)
+    drop_q = {'ticket', 'jsessionid', 'eno_csrf_token', 'csrf', 'csrf_token', 't', '_', 'lt', 'ts', 'timestamp'}
+    imgs = []
+    for tag in re.findall(r'<img\b[^>]*>', str(h or ''), flags=re.I):
+        ms = re.search(r'''\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', tag, flags=re.I)
+        src = _hm.unescape((ms.group(1) or ms.group(2) or ms.group(3) or '').strip()) if ms else ''
+        if src.lower().startswith('data:'):
+            norm_src = 'data:' + hashlib.md5(src.encode('utf-8')).hexdigest()[:12]
+        elif src:
+            sp = urlsplit(src)
+            if sp.query:
+                q = [(k, v) for k, v in parse_qsl(sp.query, keep_blank_values=True) if k.lower() not in drop_q]
+                norm_src = urlunsplit((sp.scheme, sp.netloc, sp.path, urlencode(q), sp.fragment))
+            else:
+                norm_src = src
+        else:
+            norm_src = ''
+        ma = re.search(r'''\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', tag, flags=re.I)
+        alt = re.sub(r'\s+', ' ', _hm.unescape((ma.group(1) or ma.group(2) or ma.group(3) or '').strip())).lower() if ma else ''
+        imgs.append(f'{norm_src}|{alt}' if alt else norm_src)
+    return (pt + '\n__IMG__:' + '|'.join(imgs)) if imgs else pt
+
 def _ds3_meta(*dicts):
     """Facts about WHO / WHEN that the 3DS answer holds. The key names are not known in advance: every key that looks like modified / owner / originator / creator / author /
     revision / state and has a short value is kept (--3ds_dump yes prints the keys of the first answers, so the names can be checked)."""
@@ -7762,12 +7778,132 @@ def _ds3_when(meta):
             return v[:19]
     return ''
 
-def _ds3_textdiff(a, b):
-    """One line about the change of a content: how many words came / went, and the first change (the comparison uses the first 3000 characters)."""
+_DS3_FUNC_WORDS = frozenset({
+    'shall', 'must', 'should', 'may', 'might', 'can', 'could', 'will', 'would', 'need', 'needs',
+    'required', 'optional', 'mandatory', 'recommended', 'prohibited', 'forbidden', 'allowed', 'permitted',
+    'not', 'no', 'non', 'none', 'never', 'neither', 'nor', 'without', 'except', 'unless', 'excluding', 'exclude',
+    'disable', 'disabled', 'enable', 'enabled', 'true', 'false', 'yes', 'on', 'off',
+    'high', 'low', 'active', 'inactive', 'assert', 'asserted', 'deassert', 'deasserted',
+    'set', 'clear', 'cleared', 'reset', 'valid', 'invalid', 'zero', 'one',
+    'and', 'or', 'xor', 'nand', 'if', 'else', 'when', 'while', 'until',
+    'only', 'all', 'any', 'every', 'each', 'both', 'either', 'some', 'same', 'different',
+    'equal', 'equals', 'less', 'more', 'greater', 'smaller', 'larger', 'higher', 'lower',
+    'least', 'most', 'min', 'max', 'minimum', 'maximum', 'above', 'below', 'under', 'over',
+    'between', 'within', 'outside', 'exceed', 'exceeds', 'up', 'down',
+    'before', 'after', 'during', 'first', 'last', 'next', 'previous', 'prior',
+    'simultaneously', 'concurrently', 'sequentially',
+    'read', 'write', 'input', 'output', 'master', 'slave', 'source', 'destination', 'host', 'device',
+})
+
+_DS3_EDITORIAL_WORDS = frozenset({
+    'a', 'an', 'the', 'this', 'that', 'these', 'those', 'such', 'its', 'their',
+    'is', 'are', 'was', 'were', 'be', 'been', 'being', 'has', 'have', 'had', 'do', 'does', 'did',
+    'of', 'in', 'for', 'with', 'by', 'as', 'about', 'regarding', 'concerning', 'via', 'namely',
+    'which', 'who', 'whom', 'whose', 'there', 'here', 'it', 'they', 'them',
+    'also', 'just', 'please', 'respectively', 'following', 'shown', 'described', 'mentioned', 'listed',
+})
+
+_DS3_PROSE_LEAD = '"\'\u201c\u201d\u2018\u2019`'
+_DS3_PROSE_TRAIL = '.,;:?"\'\u201c\u201d\u2018\u2019`'
+_DS3_PROT_CHARS = set('=<>!&|^~+*/%[]{}()\\@#$_\'"-')
+
+def _ds3_strip_prose_punct(tok):
+    """Strip harmless leading/trailing prose punctuation while keeping operators, brackets, and '!'."""
+    return tok.lstrip(_DS3_PROSE_LEAD).rstrip(_DS3_PROSE_TRAIL)
+
+def _ds3_is_protected(tok):
+    """True when a token looks numeric, technical, symbolic, CamelCase/ALL_CAPS, or a requirement/logic keyword."""
+    s = _ds3_strip_prose_punct(tok)
+    if not s:
+        return False
+    if any(c.isdigit() for c in s):
+        return True
+    if any(c in _DS3_PROT_CHARS for c in s):
+        return True
+    if len(s) >= 2 and s.isupper():
+        return True
+    if any(c.isupper() for c in s[1:]):
+        return True
+    if s.lower() in _DS3_FUNC_WORDS:
+        return True
+    return False
+
+def _ds3_minor_word_pair(a, b):
+    """True for identical words, editorial word swaps, simple inflections, or minor spelling fixes."""
     import difflib
+    if a == b:
+        return True
+    if a in _DS3_EDITORIAL_WORDS and b in _DS3_EDITORIAL_WORDS:
+        return True
+    for x, y in ((a, b), (b, a)):
+        if y in (x + 's', x + 'es', x + 'd', x + 'ed', x + 'ing'):
+            return True
+        if x.endswith('y') and y in (x[:-1] + 'ies', x[:-1] + 'ied'):
+            return True
+        if x.endswith('e') and y == x[:-1] + 'ing':
+            return True
+    if re.fullmatch(r'[a-z]+', a) and re.fullmatch(r'[a-z]+', b):
+        if len(a) >= 5 and len(b) >= 5 and a[0] == b[0] and abs(len(a) - len(b)) <= 2:
+            if difflib.SequenceMatcher(None, a, b).ratio() >= 0.82:
+                return True
+    return False
+
+def _ds3_classify_content(old_tx, new_tx, same_sig=False):
+    """Classify a 3DS content change as 'formatting', 'editorial' (minor English/punctuation), or 'functional' (conservative default)."""
+    import difflib
+    if same_sig:
+        return 'formatting'
+    wa, wb = old_tx.split(), new_tx.split()
+    if wa == wb:
+        return 'functional'
+    sa = [_ds3_strip_prose_punct(w) for w in wa]
+    sb = [_ds3_strip_prose_punct(w) for w in wb]
+    na = [x.lower() for x in sa]
+    nb = [x.lower() for x in sb]
+    changed_words = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, na, nb, autojunk=False).get_opcodes():
+        if tag == 'equal':
+            for x, y in zip(sa[i1:i2], sb[j1:j2]):
+                if x != y and (_ds3_is_protected(x) or _ds3_is_protected(y)):
+                    return 'functional'
+            continue
+        del_s, ins_s = sa[i1:i2], sb[j1:j2]
+        del_n, ins_n = na[i1:i2], nb[j1:j2]
+        changed_words += max(len(del_n), len(ins_n))
+        if any(_ds3_is_protected(t) for t in del_s) or any(_ds3_is_protected(t) for t in ins_s):
+            return 'functional'
+        da = [t for t in del_n if t]
+        db = [t for t in ins_n if t]
+        if tag in ('delete', 'insert'):
+            toks = da if tag == 'delete' else db
+            if not all(t in _DS3_EDITORIAL_WORDS for t in toks):
+                return 'functional'
+        elif tag == 'replace':
+            if all(t in _DS3_EDITORIAL_WORDS for t in da) and all(t in _DS3_EDITORIAL_WORDS for t in db):
+                continue
+            if ''.join(da) == ''.join(db) and all(re.fullmatch(r'[a-z]+', t) for t in da + db):
+                continue
+            ra = [t for t in da if t not in _DS3_EDITORIAL_WORDS]
+            rb = [t for t in db if t not in _DS3_EDITORIAL_WORDS]
+            if not ra and not rb:
+                continue
+            if ''.join(ra) == ''.join(rb) and all(re.fullmatch(r'[a-z]+', t) for t in ra + rb):
+                continue
+            if len(ra) == len(rb) and all(_ds3_minor_word_pair(x, y) for x, y in zip(ra, rb)):
+                continue
+            return 'functional'
+    if changed_words > 25 or (changed_words > 6 and changed_words > 0.35 * max(len(wa), len(wb), 1)):
+        return 'functional'
+    return 'editorial'
+
+def _ds3_textdiff(a, b, ctype='functional'):
+    """One line about the change of a content: how many words came / went, and the first change (the comparison uses the first 12000 characters)."""
+    import difflib
+    if ctype == 'formatting':
+        return 'content formatting changed (no text/image change)'
     wa, wb = a.split(), b.split()
     if wa == wb:
-        return 'content changed (formatting, a picture, or text after the first 3000 characters)'
+        return 'content changed (a picture or text after the first 12000 characters)'
     add = rem = 0
     exc = ''
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes():
@@ -7777,7 +7913,8 @@ def _ds3_textdiff(a, b):
         add += j2 - j1
         if not exc:
             exc = '"' + ' '.join(wa[i1:i2])[:90] + '" -> "' + ' '.join(wb[j1:j2])[:90] + '"'
-    return f'content changed (+{add} / -{rem} words): {exc}'
+    pfx = 'minor/editorial content change' if ctype == 'editorial' else 'content changed'
+    return f'{pfx} (+{add} / -{rem} words): {exc}'
 
 def _ds3_diff(old, new, spec, oid, today):
     """The changes between two snapshots of one specification: Added / Removed / Updated (title, name, type or content) / Moved (another chapter).
@@ -7819,8 +7956,17 @@ def _ds3_diff(old, new, spec, oid, today):
             what.append('name: "%s" -> "%s"' % (o.get('n', ''), r.get('n', '')))
         if o.get('t') != r.get('t'):
             what.append('type: %s -> %s' % (o.get('t', ''), r.get('t', '')))
+        ctype = ''
         if o.get('h') != r.get('h'):
-            what.append(_ds3_textdiff(o.get('tx', ''), r.get('tx', '')))
+            old_tx, new_tx = o.get('tx', ''), r.get('tx', '')
+            same_sig = ('th' in o and 'th' in r and o.get('th') == r.get('th'))
+            if 'th' not in o and len(old_tx) == 3000 and new_tx.startswith(old_tx):
+                # Migration edge case: old snapshot truncated at 3000 chars, first 3000 chars identical
+                ctype = 'functional'
+                what.append('content changed (formatting, a picture, or text after the first 3000 characters)')
+            else:
+                ctype = _ds3_classify_content(old_tx, new_tx, same_sig=same_sig)
+                what.append(_ds3_textdiff(old_tx, new_tx, ctype=ctype))
         for fk, label in (('rev', 'revision'), ('mat', 'maturity')):      # only when the old snapshot knew it (older snapshots have no revision / maturity)
             if fk in o and (o.get(fk) or r.get(fk)) and o.get(fk) != r.get(fk):
                 what.append('%s: %s -> %s' % (label, o.get(fk) or '-', r.get(fk) or '-'))
@@ -7830,7 +7976,8 @@ def _ds3_diff(old, new, spec, oid, today):
         if what:
             out.append(ent('Moved' if (moved and len(what) == 1) else 'Updated', cid, r, '; '.join(what)))
             if o.get('h') != r.get('h'):
-                out[-1]['cc'] = True                           # the CONTENT of the item changed (only such a change reopens its closed tickets)
+                out[-1]['cc'] = True                           # the CONTENT of the item changed
+                out[-1]['ct'] = ctype                          # 'functional' | 'editorial' | 'formatting' (only 'functional' reopens closed tickets)
             if back[cid] != cid:
                 out[-1]['prev'] = back[cid]                    # the id this item had before: its older changes belong to the same row of the change page
     for cid, o in old.items():
@@ -7909,11 +8056,17 @@ def _ds3_stat_html(i):
     od = ' &middot; overdue (%s)' % html_escape(i.get('due', '')) if i.get('overdue') else ''
     return '<span class="sb sb-%s%s" title="%s">%s%s</span>' % (i.get('state', 'open'), ' sb-od' if od else '', html_escape(i.get('state', '')), html_escape(i.get('status', '') or '?'), od)
 
+def _ds3_reopen_bullet(e):
+    return f"* {e['d']} {e['k']}: {e.get('what', '')} ({e.get('name', '')} {e.get('title', '')}, {e.get('spec', '')})"
+
+def _ds3_reopen_sig(e):
+    return f"{e.get('what', '')} ({e.get('name', '')} {e.get('title', '')}, {e.get('spec', '')})"
+
 def _ds3_reopen(new_entries):
-    """--3ds_reopen yes (default): a requirement / comment whose CONTENT changed in THIS run -> EVERY open or closed ticket of the item gets a journal note listing
-    the content changes; a closed ticket is also set to Feedback in the same update; an ended ticket (aborted, stopped, suspended ...) is not touched (made with the
-    Redmine account of this script; a change already put in a ticket is never posted again). Only a content change counts: a change of
-    title / name / type / revision / maturity / place, an added or removed item never reopens a ticket. Chapters have no ticket. The changes are then marked as "in the ticket"."""
+    """--3ds_reopen yes (default): a requirement whose CONTENT changed in THIS run -> EVERY open or closed ticket of the item gets a journal note listing
+    the content changes; a closed ticket is also reopened using --3ds_reopen_status ONLY when there is a functional change (verified against Redmine
+    so the note never claims a status change that the workflow dropped). Minor/editorial and formatting-only changes add a note without changing status.
+    Ended tickets (aborted, stopped, suspended ...) are not touched. Duplicates are blocked by ds3_tickets.json keys AND existing Redmine journals."""
     if not new_entries or str(args.ds3_reopen).strip().lower() in ('no', 'n', 'false', '0'):
         return
     links = _ds3_tk_links()
@@ -7933,63 +8086,183 @@ def _ds3_reopen(new_entries):
         print(f'--> WARNING: 3DS: the Redmine statuses could not be read ({e}): no ticket is changed')
         return
     closed = {s.get('id') for s in sts if s.get('is_closed')}
-    fb = next((s.get('id') for s in sts if str(s.get('name', '')).strip().lower() == 'feedback'), None)
-    if fb is None:
-        print('--> WARNING: 3DS: Redmine has no status "Feedback": the closed tickets stay closed (open tickets still get the note)')
-    done = {}                                                     # ticket -> the change keys already in it (a note of the dashboard / of a person): never posted twice
+    by_name = {str(s.get('name', '')).strip().lower(): (s.get('id'), str(s.get('name', '')).strip()) for s in sts if s.get('id') is not None}
+    raw_cands = [x.strip() for x in str(getattr(args, 'ds3_reopen_status', 'Feedback,In progress,Assigned,New') or '').split(',') if x.strip()]
+    reopen_cands = []
+    seen_cid = set()
+    for nm in raw_cands:
+        hit = by_name.get(nm.lower())
+        if hit and hit[0] not in seen_cid and _ds3_state(hit[1], hit[0], closed) == 'open':
+            reopen_cands.append(hit)
+            seen_cid.add(hit[0])
+    if not reopen_cands:
+        print('--> WARNING: 3DS: no open status matched --3ds_reopen_status: closed tickets will stay closed (notes are still added)')
+    done = {}                                                     # ticket -> the change keys already in it (never posted twice)
     for x in links:
         if x.get('tid') and x.get('src') != 'none':
             done.setdefault(str(x['tid']), set()).update(x.get('noted') or [])
     noted = {}
-    stat = {}                                                     # ticket -> its status now
+    tinfo = {}                                                    # ticket -> full issue dict (status, tracker, allowed_statuses, journals)
     for tks, es in by_item.values():
         for t in tks:
             tid = str(t['tid'])
-            if tid not in stat:
+            if tid not in tinfo:
                 try:
-                    r = requests.get(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60)
-                    stat[tid] = (r.json().get('issue', {}).get('status') or {}) if r.status_code == 200 else None
+                    r = requests.get(f'{base}/issues/{tid}.json?include=allowed_statuses,journals', auth=auth, verify=False, timeout=60)
+                    tinfo[tid] = (r.json().get('issue') or {}) if r.status_code == 200 else None
                     if r.status_code != 200:
                         print(f'--> WARNING: 3DS: ticket #{tid} cannot be read (HTTP {r.status_code})')
                 except Exception as e:
-                    stat[tid] = None
+                    tinfo[tid] = None
                     print(f'--> WARNING: 3DS: ticket #{tid}: {e}')
-    per_tid = {}                                                  # ticket -> the content changes of its item(s) not in it yet; open AND closed tickets, never ended ones
+    per_tid = {}                                                  # ticket -> the content changes not in it yet; open AND closed tickets, never ended ones
     for tks, es in by_item.values():
         for t in tks:
-            tid, s = str(t['tid']), stat.get(str(t['tid']))
-            if s is None or _ds3_state(s.get('name'), s.get('id'), closed) == 'ended':      # ended (aborted, stopped, suspended ...) / unreadable: not touched, no note
+            tid = str(t['tid'])
+            iss = tinfo.get(tid)
+            s = (iss.get('status') or {}) if isinstance(iss, dict) else None
+            if not s or _ds3_state(s.get('name'), s.get('id'), closed) == 'ended':      # ended (aborted, stopped, suspended ...) / unreadable: not touched, no note
                 continue
+            existing_notes = '\n'.join(str(j.get('notes') or '') for j in (iss.get('journals') or []))
             lst = per_tid.setdefault(tid, [])
             for x in es:
-                if x not in lst and _ds3_ckey(x) not in done.get(tid, ()):      # a ticket shared by two items gets each change once
+                if x not in lst and _ds3_ckey(x) not in done.get(tid, ()) and _ds3_post_key(x['oid'], x) not in done.get(tid, ()) and _ds3_reopen_bullet(x) not in existing_notes:
                     lst.append(x)
+
+    def _read_status(tid):
+        try:
+            rr = requests.get(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60)
+            if rr.status_code == 200:
+                return (rr.json().get('issue') or {}).get('status') or {}
+        except Exception:
+            pass
+        return {}
+
+    wf_cache = {}                                                 # (tracker_id, old_status_id) -> (cand_id, cand_name) or None
     for tid, es in per_tid.items():
         if not es:
             continue
-        st = stat[tid]
-        reopen = _ds3_state(st.get('name'), st.get('id'), closed) == 'closed'
-        if reopen and fb is None:
-            continue
+        iss = tinfo[tid]
+        st = iss.get('status') or {}
+        old_sid, old_name = st.get('id'), st.get('name', 'Closed')
+        tr_id = (iss.get('tracker') or {}).get('id')
+        is_closed = (_ds3_state(old_name, old_sid, closed) == 'closed')
+        func_es = [e for e in es if e.get('ct', 'functional') == 'functional']
+        want_reopen = is_closed and bool(func_es)
+        bullets = [_ds3_reopen_bullet(e) for e in es]
+
+        def _make_note(header):
+            return '\n'.join([header, ''] + bullets)
+
+        def _mark(items):
+            ks = []
+            for e in items:
+                ks.append(_ds3_ckey(e))
+                ks.append(_ds3_post_key(e['oid'], e))
+            noted.setdefault(tid, []).extend(ks)
+
+        def _put(body):
+            return requests.put(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60, json={'issue': body})
+
         try:
-            if reopen:
-                lines = [f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {st.get("name", "closed")} to Feedback.*', '']
+            if not want_reopen:
+                if is_closed:
+                    hdr = f'*Minor/editorial content change of the 3DS requirement of this ticket (non-functional — status stayed {old_name}):*'
+                elif not func_es:
+                    hdr = '*Minor/editorial content change of the 3DS requirement of this ticket (non-functional — the status is not changed):*'
+                else:
+                    hdr = '*The content of the 3DS requirement of this ticket changed (the status is not changed):*'
+                p = _put({'notes': _make_note(hdr)})
+                if p.status_code in (200, 204):
+                    print(f'### 3DS: ticket #{tid} ({old_name}): note added ({len(es)} content change(s), status unchanged) ###')
+                    _mark(es)
+                else:
+                    print(f'--> WARNING: 3DS: ticket #{tid} did not take the note (HTTP {p.status_code}: {p.text[:200]})')
+                continue
+
+            allowed = iss.get('allowed_statuses')
+            if isinstance(allowed, list):                         # Path 1: Redmine returned allowed_statuses for this ticket
+                allowed_ids = {s.get('id') for s in allowed if isinstance(s, dict) and s.get('id') is not None}
+                pick = next((c for c in reopen_cands if c[0] in allowed_ids), None)
+                if pick:
+                    cid, cname = pick
+                    hdr = f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {old_name} to {cname}.*'
+                    p = _put({'notes': _make_note(hdr), 'status_id': cid})
+                    if p.status_code in (200, 204):
+                        actual = _read_status(tid)
+                        if actual.get('id') == cid:
+                            print(f'### 3DS: ticket #{tid} was {old_name}, set to {cname} with a note ({len(es)} content change(s)) ###')
+                        else:
+                            print(f'--> WARNING: 3DS: ticket #{tid} accepted PUT (HTTP {p.status_code}) for {old_name} -> {cname} but status stayed {actual.get("name", "?")}')
+                        _mark(es)
+                    else:
+                        print(f'--> WARNING: 3DS: ticket #{tid} could not be set to {cname} (HTTP {p.status_code}: {p.text[:200]})')
+                else:
+                    allow_names = ', '.join(str(s.get('name', '')) for s in allowed if isinstance(s, dict) and s.get('name')) or 'none'
+                    print(f'--> WARNING: 3DS: ticket #{tid} ({old_name}) workflow allows [{allow_names}]; none matches --3ds_reopen_status — posting note only')
+                    hdr = f'*The content of the 3DS requirement of this ticket changed after the ticket was closed (status stayed {old_name} because the tracker workflow did not allow reopening — please reopen and review):*'
+                    p = _put({'notes': _make_note(hdr)})
+                    if p.status_code in (200, 204):
+                        _mark(es)
+                    else:
+                        print(f'--> WARNING: 3DS: ticket #{tid} did not take the note (HTTP {p.status_code}: {p.text[:200]})')
+                continue
+
+            # Path 2: older Redmine without allowed_statuses — use workflow cache or probe without notes (no stray journal entries)
+            wf_key = (tr_id, old_sid)
+            if wf_key in wf_cache and wf_cache[wf_key] is not None:
+                cid, cname = wf_cache[wf_key]
+                hdr = f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {old_name} to {cname}.*'
+                p = _put({'notes': _make_note(hdr), 'status_id': cid})
+                if p.status_code in (200, 204):
+                    _mark(es)
+                    actual = _read_status(tid)
+                    if actual.get('id') == cid:
+                        print(f'### 3DS: ticket #{tid} was {old_name}, set to {cname} with a note ({len(es)} content change(s)) ###')
+                        continue
+                    print(f'--> WARNING: 3DS: ticket #{tid} cached reopen {old_name} -> {cname} did not apply (status stayed {actual.get("name", "?")}); trying other candidates')
+                    picked = None
+                    for c2_id, c2_name in reopen_cands:
+                        if c2_id == cid:
+                            continue
+                        pp = _put({'status_id': c2_id})
+                        if pp.status_code in (200, 204) and _read_status(tid).get('id') == c2_id:
+                            picked = (c2_id, c2_name)
+                            break
+                    wf_cache[wf_key] = picked
+                    if picked:
+                        print(f'### 3DS: ticket #{tid} was {old_name}, set to {picked[1]} (note already posted) ###')
+                    else:
+                        print(f'--> WARNING: 3DS: ticket #{tid} stayed {actual.get("name", old_name)} (no candidate status allowed by workflow)')
+                else:
+                    print(f'--> WARNING: 3DS: ticket #{tid} could not be set to {cname} (HTTP {p.status_code}: {p.text[:200]})')
+                continue
+
+            picked = None
+            if wf_key not in wf_cache:
+                for cid, cname in reopen_cands:
+                    pp = _put({'status_id': cid})
+                    if pp.status_code in (200, 204) and _read_status(tid).get('id') == cid:
+                        picked = (cid, cname)
+                        break
+                wf_cache[wf_key] = picked
+            if picked:
+                cid, cname = picked
+                hdr = f'*The content of the 3DS requirement of this ticket changed after the ticket was closed: the dashboard set the status from {old_name} to {cname}.*'
+                p = _put({'notes': _make_note(hdr)})
+                if p.status_code in (200, 204):
+                    print(f'### 3DS: ticket #{tid} was {old_name}, set to {cname} with a note ({len(es)} content change(s)) ###')
+                    _mark(es)
+                else:
+                    print(f'--> WARNING: 3DS: ticket #{tid} was set to {cname} but did not take the note (HTTP {p.status_code}: {p.text[:200]})')
             else:
-                lines = ['*The content of the 3DS requirement of this ticket changed (the status is not changed):*', '']
-            for e in es:
-                lines.append(f"* {e['d']} {e['k']}: {e.get('what', '')} ({e.get('name', '')} {e.get('title', '')}, {e.get('spec', '')})")
-            # ONE update per ticket: the note (one journal entry: who, why, which change) and, for a closed ticket, the new status in the same entry
-            body = {'notes': '\n'.join(lines)}
-            if reopen:
-                body['status_id'] = fb
-            p = requests.put(f'{base}/issues/{tid}.json', auth=auth, verify=False, timeout=60, json={'issue': body})
-            if p.status_code in (200, 204):
-                print(f'### 3DS: ticket #{tid} ' + (f'was {st.get("name")}, set to Feedback with a note' if reopen else f'({st.get("name")}): note added') +
-                      f' ({len(es)} content changes of its 3DS item) ###')
-                noted.setdefault(tid, []).extend(_ds3_ckey(e) for e in es)
-            else:
-                print(f'--> WARNING: 3DS: ticket #{tid} ' + ('could not be set to Feedback' if reopen else 'did not take the note') +
-                      f' (HTTP {p.status_code}: {p.text[:200]})' + (f'; the workflow of the tracker may not allow it for {username}' if reopen else ''))
+                print(f'--> WARNING: 3DS: ticket #{tid} ({old_name}) could not be reopened to any of {[c[1] for c in reopen_cands]} — posting note only')
+                hdr = f'*The content of the 3DS requirement of this ticket changed after the ticket was closed (status stayed {old_name} because the tracker workflow did not allow reopening — please reopen and review):*'
+                p = _put({'notes': _make_note(hdr)})
+                if p.status_code in (200, 204):
+                    _mark(es)
+                else:
+                    print(f'--> WARNING: 3DS: ticket #{tid} did not take the note (HTTP {p.status_code}: {p.text[:200]})')
         except Exception as e:
             print(f'--> WARNING: 3DS: ticket #{tid}: {e}')
     if noted:                                                     # mark the changes as "in the ticket" (the file is shared with the dashboard server: read again just before writing)
@@ -8177,7 +8450,7 @@ def ds3_write_changes_page(entries, specs, stats):
                       'spec': sp[0], 'type': e0.get('type', ''), 'ik': ik, 'sec': e0.get('sec', ''), 'fn': sp[1] if e0['k'] != 'Removed' else '',
                       'rev': cur.get('rev', e0.get('rev', '')), 'mat': cur.get('mat', e0.get('mat', '')),
                       'ch': [{'d': x['d'], 'k': x['k'], 'what': x.get('what', ''), 'who': x.get('who', ''), 'when': x.get('when', ''), 'rev': x.get('rev', ''), 'mat': x.get('mat', ''),
-                              'key': _ds3_ckey(x)} for x in es]})
+                              'ct': x.get('ct', ''), 'key': _ds3_ckey(x)} for x in es]})
     seen_ids = {(it['oid'], i) for it in ITEMS for i in it['ids']}
     for oid_, (head_, fn_) in specs.items():      # every other item of the specification (no change recorded) = UNCHANGED: the whole picture of the 3DS target
         for iid, cur in (((snap.get(oid_) or {}).get('items')) or {}).items():
@@ -8200,8 +8473,11 @@ def ds3_write_changes_page(entries, specs, stats):
             tcell = ' '.join('<a class="tk" href="%s/issues/%s" target="_blank">#%s</a>' % (html_escape(base_redmine_url, quote=True), html_escape(str(t['tid'])), html_escape(str(t['tid']))) for t in tl)
             ecell = html_escape(', '.join(_ds3_ecr_of(t) or '?' for t in tl))
             scell = ' '.join(_ds3_stat_html(st_of.get(str(t['tid']))) for t in tl)
+        _ct = e0.get('ct', '')
+        _ct_b = ('<span class="bd bd-minor" title="Non-functional English/punctuation change (note added without reopening closed tickets)">Editorial</span>' if _ct == 'editorial' else
+                 '<span class="bd bd-minor" title="HTML/formatting change only (note added without reopening closed tickets)">Formatting</span>' if _ct == 'formatting' else '')
         cells = [html_escape(e0['d']), html_escape(it['spec']), html_escape(it['type'] or '-'), html_escape(it['sec'] or '-'), html_escape(it['name'] or '-'), html_escape(it['title'] or '-'),
-                 html_escape(it['rev'] or '-'), html_escape(it['mat'] or '-'), ('<span class="bd bd-%s">%s</span>' % (kcls[e0['k']], e0['k']) if e0['k'] else '<span class="bd bd-same">UNCHANGED</span>'), html_escape(e0['what'] or '-'),
+                 html_escape(it['rev'] or '-'), html_escape(it['mat'] or '-'), ('<span class="bd bd-%s">%s</span>' % (kcls[e0['k']], e0['k']) if e0['k'] else '<span class="bd bd-same">UNCHANGED</span>'), _ct_b + html_escape(e0['what'] or '-'),
                  '<span title="%s">%d</span>' % (html_escape(', '.join('%d %s' % (v, k) for k, v in kinds_of.items())), len(it['ch'])), html_escape(e0['who'] or '-'), tcell, ecell, scell, link]
         body += '<tr data-ik="%d">' % n + ''.join('<td>%s</td>' % c for c in cells) + '</tr>'
     weeks, by_spec = {}, {}
@@ -8346,7 +8622,7 @@ a[title*="amCharts"],a[href*="amcharts.com"]{display:none!important}
 .t td{padding:8px 10px;border-bottom:1px solid var(--s200);color:var(--s700);vertical-align:top}
 .t a{color:var(--primary);text-decoration:none;font-weight:600}.t a:hover{text-decoration:underline}
 .bd{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.74rem;font-weight:700;white-space:nowrap}
-.bd-ok{background:#dcfce7;color:#166534;border:1px solid #86efac}.bd-warn{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}.bd-bad{background:#ffe4e6;color:#9f1239;border:1px solid #fda4af}.bd-plain{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1}.bd-same{background:#ecfdf5;color:#047857;border:1px solid #6ee7b7}
+.bd-ok{background:#dcfce7;color:#166534;border:1px solid #86efac}.bd-warn{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}.bd-bad{background:#ffe4e6;color:#9f1239;border:1px solid #fda4af}.bd-plain{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1}.bd-same{background:#ecfdf5;color:#047857;border:1px solid #6ee7b7}.bd-minor{background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;margin-right:5px}
 .dataTables_wrapper{font-size:.82rem;color:var(--s700)}
 .dataTables_wrapper .dataTables_filter input,.dataTables_wrapper .dataTables_length select{border:1.5px solid var(--s200);border-radius:8px;padding:5px 9px;background:#fff}
 .dt-buttons{margin-bottom:8px}.dt-button{border:1px solid var(--s200) !important;background:#fff !important;border-radius:8px !important;padding:4px 12px !important;font-weight:600 !important;color:var(--s700) !important}
@@ -8627,7 +8903,8 @@ var KC={Added:'ok',Updated:'warn',Moved:'plain',Removed:'bad'};
 function tkHist(it,tks){      /* the change history of the item (like the history tables of the BOM page), newest first; with tickets: which ticket has the change */
   return '<h4>Change history ('+it.ch.length+')</h4><div class="tkhist"><table class="t"><thead><tr><th>Date</th><th>Change</th><th>What changed</th><th>Rev</th><th>Maturity</th><th>Who</th>'+(tks.length?'<th>In ticket</th>':'')+'</tr></thead><tbody>'+
     it.ch.map(function(c){var inT=tks.filter(function(l){return tkIn(c,l)});
-      return '<tr><td>'+esc(c.d)+'</td><td><span class="bd bd-'+(KC[c.k]||'plain')+'">'+esc(c.k)+'</span></td><td>'+esc(c.what||'-')+'</td><td>'+esc(c.rev||'-')+'</td><td>'+esc(c.mat||'-')+'</td><td>'+esc(c.who||'-')+(c.when?'<div class="meta">'+esc(c.when)+'</div>':'')+'</td>'+
+      var ctB=c.ct==='editorial'?'<span class="bd bd-minor" title="Non-functional English/punctuation change (note added without reopening closed tickets)">Editorial</span>':c.ct==='formatting'?'<span class="bd bd-minor" title="HTML/formatting change only (note added without reopening closed tickets)">Formatting</span>':'';
+      return '<tr><td>'+esc(c.d)+'</td><td><span class="bd bd-'+(KC[c.k]||'plain')+'">'+esc(c.k)+'</span></td><td>'+ctB+esc(c.what||'-')+'</td><td>'+esc(c.rev||'-')+'</td><td>'+esc(c.mat||'-')+'</td><td>'+esc(c.who||'-')+(c.when?'<div class="meta">'+esc(c.when)+'</div>':'')+'</td>'+
       (tks.length?'<td>'+(inT.length?inT.map(function(l){return '<span class="tkn">&#10003; #'+esc(l.tid)+'</span>'}).join(' '):'<span class="tkdot" title="in no ticket yet"></span>')+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'}
 function tkCard(it,l,pend){      /* one ticket of the item: ECR#, status, add the pending changes as a note, unlink, the ticket itself */
   var via=tkHasId(l,tkIds(it))?'':' &middot; reused: same '+(tkNorm(l.name)&&tkNorm(l.name)===tkNorm(it.name)?'name':'title')+' as item '+esc(l.name||l.id),t=esc(l.tid);
@@ -8860,7 +9137,7 @@ if(window.am5&&am5.ready)am5.ready(initCharts);else window.addEventListener('loa
             ' &mdash; what was added, removed, updated or moved in the requirement specifications, found by comparing each run with the previous one (the date is the day the change was found; '
             'Revision / Maturity / Who come from the 3DS answer when it gives them). ONE row per 3DS item of the specifications (its last change; UNCHANGED = no change recorded since the first run); click a row for its full change history and its Redmine tickets '
             '(one ticket per ECR#: create / link one more, add the changes as a note). An item whose id changed but whose name or title stayed keeps its history and tickets; '
-            'an orange dot = a change that is in no ticket yet. Only a requirement needs a ticket (comments and chapters: n/a). A change of the CONTENT of a requirement adds a note to its open and closed tickets and sets the closed ones to Feedback (at the run of the script; ended tickets are not touched). '
+            'an orange dot = a change that is in no ticket yet. Only a requirement needs a ticket (comments and chapters: n/a). A FUNCTIONAL content change of a requirement adds a note to its open and closed tickets and reopens closed ones (to Feedback or the first allowed status in --3ds_reopen_status; ended tickets are not touched). Minor/editorial (English/punctuation) and formatting-only changes add a note without changing status. '
             'Status: blue = open (red = open and past its due date: overdue), green = closed, grey = ended (Aborted / Stopped / Suspended: never overdue, never reopened); '
             'the Edit button of a ticket opens the same edit panel as the other pages.</div><div id="fc" class="meta" style="margin-top:8px"></div>' + cards + '</div>'
             # charts in the layout of the overview of the main page (Summary.html: theme.css .ov-*): navy hero + rounded cards, changes and tickets side by side
@@ -9121,9 +9398,11 @@ def process_3ds_sheets():
                 failed.add(cid)
                 continue
             content = str(m.get('ContentData', '') or '')
+            plain = _ds3_plain(content)
+            sig = _ds3_text_sig(content)
             meta = _ds3_meta(it, m)
             recs[cid] = {'t': str(it.get('Type', '')), 'k': kind, 'n': str(m.get('name', '')), 'ti': str(m.get('title', '')), 'h': hashlib.md5(content.encode('utf-8')).hexdigest()[:12],
-                         'tx': _ds3_plain(content)[:3000], 'p': parent, 'sec': sec, 'who': _ds3_who(meta), 'mod': _ds3_when(meta),
+                         'th': hashlib.md5(sig.encode('utf-8')).hexdigest()[:12], 'tx': plain[:12000], 'p': parent, 'sec': sec, 'who': _ds3_who(meta), 'mod': _ds3_when(meta),
                          'rev': _ds3_rev(meta), 'mat': _ds3_mat(meta)}
         # change tracking: this run against the snapshot of the last run (the first run only makes the baseline)
         today_s = date.today().isoformat()
