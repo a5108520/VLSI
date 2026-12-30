@@ -253,6 +253,54 @@ const post = (p, as, body) => req('POST', p, as, body);
     capUnapp.j.engineers.some(e => ['self', 'reviewed', 'final'].includes(e.skillSource)),
     { prov: capUnapp.j.provisionalCount, sources: [...new Set(capUnapp.j.engineers.map(e => e.skillSource))] });
 
+  // 8b. Cross-project overbooking detection in Auto-suggest & Sync to Allocations (isolated in 2027-Q2)
+  const capQ2 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2027-Q2');
+  const leadA = capQ2.j.engineers.find(e => (e.skills.RTL || 0) >= 3);
+  if (leadA) {
+    const pSubA = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'SYN', scenario: 'Baseline', period: '2027-Q2', durationMonths: 3, status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: leadA.id, skillCode: 'RTL', allocPct: 100 }],
+    });
+    check('saved Sub-project A (100% on leadA in 2027-Q2)', pSubA.s === 200, pSubA);
+    const pSubAId = pSubA.j.project.id;
+
+    const sgOther = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'UPF', period: '2027-Q2', durationMonths: 3,
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    const pickedAInOther = sgOther.j.roster.some(x => Number(x.employeeId) === leadA.id);
+    check('suggest for overlapping sub-project avoids already-booked engineer', sgOther.s === 200 && !pickedAInOther && sgOther.j.otherLoadedCount >= 1, { pickedAInOther, loaded: sgOther.j.otherLoadedCount });
+
+    const sgSib = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'SYN', period: '2027-Q2', durationMonths: 3,
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    check('suggest for sibling scenario does not count itself as other plan load', sgSib.s === 200 && sgSib.j.otherLoadedCount === 0, { loaded: sgSib.j.otherLoadedCount });
+
+    const sgNone = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'UPF', period: '2027-Q2', durationMonths: 3,
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }], otherPlansMode: 'none',
+    });
+    check('suggest with otherPlansMode=none ignores other saved plans', sgNone.s === 200 && sgNone.j.otherLoadedCount === 0, { loaded: sgNone.j.otherLoadedCount });
+
+    const syncRes = await post('/api/planning/projects/apply-allocations', 'head.dept@example.com', { id: pSubAId });
+    check('apply-allocations pushes roster to plan_allocation for 2027-Q2', syncRes.s === 200 && syncRes.j.updated === 1 && syncRes.j.projectName === 'X5H-OB / SYN', syncRes);
+
+    const alAfter = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2027-Q2');
+    const aRow = alAfter.j.engineers.find(x => x.code === leadA.code);
+    check('synced engineer shows 100% allocated in Allocations tab', !!aRow && aRow.allocPct === 100, aRow && { allocPct: aRow.allocPct, allocs: aRow.allocations });
+
+    const sgAfterSync = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'X5H-OB', subproject: 'UPF', period: '2027-Q2', durationMonths: 3,
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    check('already-synced plan is not double-counted in otherLoadedCount', sgAfterSync.s === 200 && sgAfterSync.j.otherLoadedCount === 0, { loaded: sgAfterSync.j.otherLoadedCount });
+
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pSubAId });
+    await post('/api/planning/allocations/save', 'head.dept@example.com', { code: leadA.code, period: '2027-Q2', items: [] });
+  }
+
   // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([

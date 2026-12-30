@@ -60,6 +60,70 @@ function create(db, { HttpError, audit, nowD }) {
     return Math.floor(idx / 4) + '-Q' + ((idx % 4 + 4) % 4 + 1);
   }
   const prevPeriod = p => shiftPeriod(p, -1);
+  const periodToMonth = p => {
+    if (!isPeriod(p)) return null;
+    return Number(p.slice(0, 4)) * 12 + (Number(p.slice(6)) - 1) * 3;
+  };
+  const projFullLabel = (name, sub) => {
+    const n = String(name || '').trim();
+    const s = String(sub || '').trim();
+    return s ? n + ' / ' + s : n;
+  };
+  const normKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  // Compute each engineer's % committed in OTHER overlapping saved plans (deduping sibling scenarios & synced Allocations).
+  function computeOtherPlanLoads(opts) {
+    const out = new Map();
+    const mode = opts && opts.mode ? opts.mode : 'active_draft';
+    if (mode === 'none') return out;
+    const tStart = periodToMonth(opts.period);
+    if (tStart == null) return out;
+    const tEnd = tStart + Math.max(1, Number(opts.durationMonths) || 3);
+    const exId = opts.excludeProjectId != null ? Number(opts.excludeProjectId) : null;
+    const exNameN = normKey(opts.excludeName);
+    const exPair = exNameN ? exNameN + '|' + normKey(opts.excludeSubproject) : null;
+    const sql = mode === 'active'
+      ? "SELECT id, name, subproject, scenario, status, period, duration_months FROM plan_project WHERE status='Active' ORDER BY updated_at DESC, id DESC"
+      : "SELECT id, name, subproject, scenario, status, period, duration_months FROM plan_project WHERE status IN ('Active','Draft') ORDER BY CASE status WHEN 'Active' THEN 0 ELSE 1 END, updated_at DESC, id DESC";
+    const rows = all(sql);
+    const seenPairs = new Set();
+    const chosen = [];
+    for (const p of rows) {
+      if (exId != null && Number(p.id) === exId) continue;
+      const pair = normKey(p.name) + '|' + normKey(p.subproject);
+      if (exPair && pair === exPair) continue;
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
+      const pStart = periodToMonth(p.period);
+      if (pStart == null) continue;
+      const pEnd = pStart + Math.max(1, Number(p.duration_months) || 3);
+      if (!(pStart < tEnd && tStart < pEnd)) continue;
+      chosen.push(p);
+    }
+    if (!chosen.length) return out;
+    const byId = new Map(chosen.map(p => [Number(p.id), p]));
+    const marks = chosen.map(() => '?').join(',');
+    const ros = all(`SELECT project_id, employee_id, SUM(alloc_pct) pct FROM plan_roster WHERE project_id IN (${marks}) GROUP BY project_id, employee_id`, ...chosen.map(p => p.id));
+    const engById = opts.engById || new Map();
+    for (const r of ros) {
+      const pct = Number(r.pct) || 0;
+      if (pct <= 0) continue;
+      const p = byId.get(Number(r.project_id));
+      if (!p) continue;
+      const lbl = projFullLabel(p.name, p.subproject);
+      const e = engById.get(Number(r.employee_id));
+      if (e && Array.isArray(e.allocations) && e.allocations.length) {
+        const allocNames = new Set(e.allocations.map(a => normKey(a.project)));
+        if (allocNames.has(normKey(lbl)) || (!String(p.subproject || '').trim() && allocNames.has(normKey(p.name)))) continue;
+      }
+      let cur = out.get(Number(r.employee_id));
+      if (!cur) { cur = { otherPlanPct: 0, items: [] }; out.set(Number(r.employee_id), cur); }
+      cur.otherPlanPct += pct;
+      cur.items.push({ id: p.id, label: lbl, scenario: p.scenario, status: p.status, period: p.period, pct });
+    }
+    return out;
+  }
+
   function periodList(center) {
     const def = defaultPeriod();
     const set = new Set();
@@ -684,7 +748,7 @@ function create(db, { HttpError, audit, nowD }) {
     const period = parsePeriod(q);
     const engs = loadEngineers(year, period, loadOpts).filter(sc.canViewEmp).map(e => ({
       id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
-      exp: e.exp, skillYear: e.skillYear, skillSource: e.skillSource, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
+      exp: e.exp, skillYear: e.skillYear, skillSource: e.skillSource, skills: e.skills, goals: e.goals, allocations: e.allocations, allocPct: e.allocPct, freePct: e.freePct,
     }));
     return {
       year,
@@ -847,10 +911,20 @@ function create(db, { HttpError, audit, nowD }) {
       if (secF !== 'All' && e.section !== secF && (e.department + '/' + e.section) !== secF) return false;
       return true;
     });
+    const otherPlansMode = ['active_draft', 'active', 'none'].includes(body.otherPlansMode) ? body.otherPlansMode : 'active_draft';
     const engById = new Map(pool.map(e => [e.id, e]));
-    const rem = new Map(pool.map(e => [e.id, e.freePct > 0 ? e.freePct : 100])); // if everyone is 0% free, fall back to nominal pool so suggestion still illustrates
-    const hasFree = pool.some(e => e.freePct > 0);
-    if (hasFree) for (const e of pool) rem.set(e.id, e.freePct);
+    const otherLoads = computeOtherPlanLoads({
+      period,
+      durationMonths: dur,
+      excludeProjectId: body.excludeProjectId != null ? Number(body.excludeProjectId) : null,
+      excludeName: body.name || '',
+      excludeSubproject: body.subproject || '',
+      mode: otherPlansMode,
+      engById,
+    });
+    const effFreeOf = e => Math.max(0, e.freePct - ((otherLoads.get(e.id) || {}).otherPlanPct || 0));
+    const hasFree = pool.some(e => effFreeOf(e) > 0);
+    const rem = new Map(pool.map(e => [e.id, hasFree ? effFreeOf(e) : 100])); // if everyone is 0% free, fall back to nominal pool so suggestion still illustrates
 
     const roster = [];
     const pickPct = avail => (avail >= 100 ? 100 : avail >= 75 ? 75 : avail >= 50 ? 50 : avail >= 25 ? 25 : 0);
@@ -904,14 +978,57 @@ function create(db, { HttpError, audit, nowD }) {
         }
       }
     }
-    const generalLeadSuggestions = recommendGeneralLeads(demands, pool);
+    const effPool = pool.map(e => ({ ...e, freePct: effFreeOf(e) }));
+    const generalLeadSuggestions = recommendGeneralLeads(demands, effPool);
     return {
       ok: true,
       roster,
+      otherPlansMode,
+      otherLoadedCount: [...otherLoads.values()].filter(x => x.otherPlanPct > 0).length,
       generalLeadSuggestions,
       generalLeadId: generalLeadSuggestions.length ? generalLeadSuggestions[0].employeeId : null,
       eval: evaluateProject(demands, roster, engById, multMap, dur),
     };
+  }
+
+  function projectsApplyAllocations(me, body) {
+    const sc = scopeOf(me);
+    needMgr(sc);
+    const id = Number(body.id);
+    const ex = one('SELECT * FROM plan_project WHERE id=?', id);
+    if (!ex) throw err(404, 'project not found');
+    if (!sc.canEditProj(ex)) throw err(403, 'you cannot sync this project plan');
+    const ros = all('SELECT employee_id, SUM(alloc_pct) pct FROM plan_roster WHERE project_id=? GROUP BY employee_id', ex.id);
+    if (!ros.length) throw err(400, 'no engineers assigned to sync');
+    const projName = projFullLabel(ex.name, ex.subproject).slice(0, 60);
+    const targetKey = normKey(projName);
+    const period = ex.period;
+    const overbooked = [], skipped = [];
+    let updated = 0;
+    tx(() => {
+      for (const r of ros) {
+        const pct = Math.min(100, Math.round(Number(r.pct) || 0));
+        if (pct <= 0) continue;
+        const e = one("SELECT * FROM employee WHERE id=? AND role='Engineer' AND active=1", Number(r.employee_id));
+        if (!e || !sc.canManageEmp(e)) {
+          skipped.push({ code: e ? e.code : String(r.employee_id), name: e ? e.name : ('#' + r.employee_id), reason: 'out of your scope' });
+          continue;
+        }
+        const curRows = all('SELECT project_name project, pct FROM plan_allocation WHERE employee_id=? AND period=?', e.id, period);
+        const merged = curRows.filter(x => normKey(x.project) !== targetKey).map(x => ({ project: x.project, pct: x.pct }));
+        merged.push({ project: projName, pct });
+        const newTotal = merged.reduce((s, x) => s + x.pct, 0);
+        if (newTotal > 150) {
+          skipped.push({ code: e.code, name: e.name, reason: 'total ' + newTotal + '% exceeds 150% limit' });
+          continue;
+        }
+        replaceAllocations(e.id, period, merged, me.email);
+        updated++;
+        if (newTotal > 100) overbooked.push({ code: e.code, name: e.name, totalPct: newTotal });
+      }
+      audit(me.email, 'Synced plan to allocations', projName + ' (' + period + ')', '-', updated + ' updated' + (overbooked.length ? ', ' + overbooked.length + ' overbooked' : '') + (skipped.length ? ', ' + skipped.length + ' skipped' : ''));
+    });
+    return { ok: true, period, projectName: projName, updated, overbooked, skipped };
   }
 
   // ---------- allocations & self-update approval flow ----------
@@ -1235,6 +1352,7 @@ function create(db, { HttpError, audit, nowD }) {
       case 'POST /api/planning/projects/clone': return projectsClone(me, body, year);
       case 'POST /api/planning/projects/delete': return projectsDelete(me, body);
       case 'POST /api/planning/projects/suggest': return projectsSuggest(me, body, year);
+      case 'POST /api/planning/projects/apply-allocations': return projectsApplyAllocations(me, body);
       case 'GET /api/planning/allocations': return allocationsGet(me, q, year);
       case 'POST /api/planning/allocations/save': return allocationsSave(me, body);
       case 'POST /api/planning/allocations/copy-prev': return allocationsCopyPrev(me, body);

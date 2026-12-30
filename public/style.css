@@ -886,6 +886,7 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .pl-tag.red { background:#fee2e2; color:#991b1b; }
 .pl-tag.amb { background:#fef3c7; color:#92400e; }
 .pl-risk { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.68rem; font-weight:800; white-space:nowrap; }
+.pl-oplan { color:#b45309; font-weight:600; }
 .pl-risk.r-ok { background:#d1fae5; color:#047857; }
 .pl-risk.r-amb { background:#fef3c7; color:#92400e; }
 .pl-risk.r-red { background:#fee2e2; color:#b91c1c; }

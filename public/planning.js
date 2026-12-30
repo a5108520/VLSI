@@ -21,6 +21,7 @@
     candOnlyAssigned: false,
     expPlans: new Set(),
     savedView: 'table',
+    otherPlansMode: 'active_draft',
     rmStatus: 'active_draft',
     rmQuarters: 6,
     rmStart: '',
@@ -198,13 +199,69 @@
   };
   const dataSrcLabel = () => (plState.includeUnapproved ? 'Approved + Unapproved (provisional)' : 'Approved only');
 
-  function buildConsolidatedTeam(plan, ev, engs) {
+  const normKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  function computeCrossPlanLoads(allProjects, targetPlan, engs, mode) {
+    const out = new Map();
+    const m = mode || 'active_draft';
+    if (m === 'none' || !targetPlan) return out;
+    const tStart = periodToM(targetPlan.period);
+    if (!Number.isFinite(tStart)) return out;
+    const tEnd = tStart + Math.max(1, Number(targetPlan.durationMonths) || 3);
+    const exId = targetPlan.id != null && targetPlan.id !== '__draft__' ? Number(targetPlan.id) : null;
+    const exNameN = normKey(targetPlan.name);
+    const exPair = exNameN ? exNameN + '|' + normKey(targetPlan.subproject) : null;
+    const sorted = (allProjects || []).slice().filter(p => {
+      if (!p || p.isDraft) return false;
+      if (m === 'active' && p.status !== 'Active') return false;
+      if (m === 'active_draft' && p.status !== 'Active' && p.status !== 'Draft') return false;
+      return true;
+    }).sort((a, b) => {
+      const ra = a.status === 'Active' ? 0 : 1, rb = b.status === 'Active' ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || (Number(b.id) || 0) - (Number(a.id) || 0);
+    });
+    const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
+    const seenPairs = new Set();
+    for (const p of sorted) {
+      if (exId != null && Number(p.id) === exId) continue;
+      const pair = normKey(p.name) + '|' + normKey(p.subproject);
+      if (exPair && pair === exPair) continue;
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
+      const pStart = periodToM(p.period);
+      if (!Number.isFinite(pStart)) continue;
+      const pEnd = pStart + Math.max(1, Number(p.durationMonths) || 3);
+      if (!(pStart < tEnd && tStart < pEnd)) continue;
+      const lbl = projLabel(p);
+      const lblN = normKey(lbl), nmN = normKey(p.name);
+      const byEmp = new Map();
+      for (const r of (p.roster || [])) {
+        const eid = Number(r.employeeId), pct = Number(r.allocPct) || 0;
+        if (pct > 0) byEmp.set(eid, (byEmp.get(eid) || 0) + pct);
+      }
+      for (const [eid, pct] of byEmp.entries()) {
+        const e = engMap.get(eid);
+        if (e && Array.isArray(e.allocations) && e.allocations.length) {
+          const allocNames = new Set(e.allocations.map(a => normKey(a.project)));
+          if (allocNames.has(lblN) || (!String(p.subproject || '').trim() && allocNames.has(nmN))) continue;
+        }
+        let cur = out.get(eid);
+        if (!cur) { cur = { otherPlanPct: 0, items: [] }; out.set(eid, cur); }
+        cur.otherPlanPct += pct;
+        cur.items.push({ id: p.id, label: lbl, scenario: p.scenario || 'Baseline', status: p.status, period: p.period, pct });
+      }
+    }
+    return out;
+  }
+
+  function buildConsolidatedTeam(plan, ev, engs, otherLoads) {
     const byId = new Map();
     const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
     const ensure = (id, fallback) => {
       const nid = Number(id);
       if (!byId.has(nid)) {
         const e = engMap.get(nid) || fallback || {};
+        const ol = otherLoads && otherLoads.get(nid);
         byId.set(nid, {
           employeeId: nid,
           code: e.code || '',
@@ -215,6 +272,8 @@
           assignments: [],
           planPct: 0,
           existingAllocPct: e.allocPct != null ? Number(e.allocPct) : 0,
+          otherPlanPct: ol ? ol.otherPlanPct : 0,
+          otherPlans: ol ? ol.items : [],
           freePct: e.freePct != null ? Number(e.freePct) : 100,
           totalContrib: 0,
           isSkillLead: false,
@@ -236,22 +295,27 @@
       });
     });
     const list = [...byId.values()].map(m => {
-      const projectedTotalPct = m.existingAllocPct + m.planPct;
+      const committedPct = m.existingAllocPct + m.otherPlanPct;
+      const effFreePct = Math.max(0, 100 - committedPct);
+      const projectedTotalPct = committedPct + m.planPct;
       let status = 'OK';
       if (m.planPct > 100 || projectedTotalPct > 100) status = 'Overbooked';
       else if (m.isGeneralLead && m.planPct === 0) status = 'Lead only (0%)';
       else if (projectedTotalPct === 100) status = 'Full (100%)';
-      return { ...m, totalContrib: r2(m.totalContrib), projectedTotalPct, status };
+      return { ...m, totalContrib: r2(m.totalContrib), committedPct, effFreePct, projectedTotalPct, status };
     });
     return list.sort((a, b) => (b.isGeneralLead ? 1 : 0) - (a.isGeneralLead ? 1 : 0) || b.planPct - a.planPct || b.totalContrib - a.totalContrib || a.name.localeCompare(b.name));
   }
 
   function renderConsolidatedTeamTable(plan, ev, engs, opts) {
     const o = opts || {};
-    const consTeam = buildConsolidatedTeam(plan, ev, engs);
+    const consTeam = buildConsolidatedTeam(plan, ev, engs, o.otherLoads);
     const totPlanFte = r2(consTeam.reduce((s, m) => s + m.planPct, 0) / 100);
     const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
     const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
+    const syncBtn = (!plan.isDraft && o.canSync && plan.id != null && consTeam.some(m => m.planPct > 0))
+      ? '<button type="button" class="btn" data-psync="' + plan.id + '" title="Push this plan&#39;s team percentages into the Allocations tab for ' + esc(plan.period) + '">Sync to Allocations</button>'
+      : '';
     const openBtn = (!o.isCurrent && o.canOpen && plan.id != null)
       ? '<button type="button" class="btn pri" data-pload="' + plan.id + '">Edit in Estimator</button>'
       : '';
@@ -261,11 +325,11 @@
           '<span>Plan FTE: <b>' + totPlanFte.toFixed(2) + '</b></span>' +
           '<span>Raw pace: <b>' + totPace.toFixed(2) + ' EM/mo</b></span>' +
           (overCnt ? '<span class="pl-risk r-red">' + overCnt + ' overbooked</span>' : '<span class="pl-risk r-ok">No overbooking</span>') +
-          openBtn +
+          syncBtn + openBtn +
         '</div>' +
       '</div>' +
       (consTeam.length
-        ? '<div class="tblw"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Pace Contrib</th><th class="l">Roles</th><th></th></tr></thead><tbody>' +
+        ? '<div class="tblw"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Committed / Free</th><th>Projected</th><th>Pace Contrib</th><th class="l">Roles</th><th></th></tr></thead><tbody>' +
           consTeam.map(m => {
             const bCls = m.projectedTotalPct > 100 ? 'b-red' : m.projectedTotalPct === 100 ? 'b-amb' : 'b-ok';
             const stCls = m.status === 'Overbooked' ? 'r-red' : m.status === 'Full (100%)' ? 'r-amb' : m.status === 'Lead only (0%)' ? 'r-blu' : 'r-ok';
@@ -275,12 +339,18 @@
             const roleTags = (m.isGeneralLead ? '<span class="pl-gbadge">General Lead</span> ' : '') +
               (m.isSkillLead ? '<span class="pl-risk r-ok">Skill Lead</span> ' : '') +
               (m.isGrowth ? '<span class="pl-risk r-amb">Growth pick</span>' : '');
+            const opTip = m.otherPlans.length
+              ? m.name + ' — overlapping saved plans|' + m.otherPlans.map(x => x.label + ' (' + x.status + ', ' + x.period + '): ' + x.pct + '%').join('|')
+              : '';
+            const commHtml = '<small>' + m.existingAllocPct + '% alloc' +
+              (m.otherPlanPct > 0 ? ' &middot; <b class="pl-oplan" data-tip="' + esc(opTip) + '">+' + m.otherPlanPct + '% other</b>' : '') +
+              ' &middot; ' + m.effFreePct + '% free</small>';
             return '<tr>' +
               '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
               '<td>' + esc(m.section) + '</td>' +
               '<td class="l">' + skillsTxt + '</td>' +
               '<td><b>' + m.planPct + '%</b></td>' +
-              '<td><small>' + m.existingAllocPct + '% used &middot; ' + m.freePct + '% free</small></td>' +
+              '<td>' + commHtml + '</td>' +
               '<td><div class="pl-bar" style="height:7px;min-width:74px"><i class="' + bCls + '" style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div><small><span class="pl-risk ' + stCls + '" style="margin-top:3px">' + m.projectedTotalPct + '% &middot; ' + esc(m.status) + '</span></small></td>' +
               '<td><b>' + m.totalContrib.toFixed(2) + '</b> <small class="nv">EM/mo</small></td>' +
               '<td class="l">' + (roleTags || '<span class="nv">Member</span>') + '</td>' +
@@ -337,12 +407,13 @@
       s.skillCode, a.code, a.name, a.level != null ? a.level : '',
       a.allocPct, a.contrib, a.isGrowth ? 'Yes' : 'No', a.goal != null ? a.goal : '',
     ])));
-    const cons = buildConsolidatedTeam(plan, ev, engs);
-    const teamSumRows = [['Code', 'Name', 'Section', 'General Lead', 'Assigned Skills', 'Plan %', 'Existing Alloc %', 'Free %', 'Projected Total %', 'Pace Contrib (EM/mo)', 'Status']];
+    const otherLoads = computeCrossPlanLoads(allProjects, plan, engs, plState.otherPlansMode);
+    const cons = buildConsolidatedTeam(plan, ev, engs, otherLoads);
+    const teamSumRows = [['Code', 'Name', 'Section', 'General Lead', 'Assigned Skills', 'Plan %', 'Existing Alloc %', 'Other Plans %', 'Free %', 'Projected Total %', 'Pace Contrib (EM/mo)', 'Status']];
     cons.forEach(m => teamSumRows.push([
       m.code, m.name, m.section, m.isGeneralLead ? 'Yes' : 'No',
       m.assignments.map(a => a.skillCode + ' ' + a.allocPct + '%' + (a.level != null ? ' (L' + a.level + ')' : '')).join(', ') || '-',
-      m.planPct, m.existingAllocPct, m.freePct, m.projectedTotalPct, m.totalContrib,
+      m.planPct, m.existingAllocPct, m.otherPlanPct, m.effFreePct, m.projectedTotalPct, m.totalContrib,
       m.status === 'Overbooked' ? 'Critical' : m.status === 'Full (100%)' ? 'Watch' : m.status === 'Lead only (0%)' ? 'Lead only' : 'Healthy',
     ]));
     const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
@@ -364,7 +435,7 @@
     dlBlob(XL.blobSheets(sheets), fname);
   }
 
-  function printProjectBrief(plan, ev, curGl, engs) {
+  function printProjectBrief(plan, ev, curGl, engs, allProjects) {
     const isEW = plan.unit === 'EW';
     const uFactor = isEW ? EW_PER_EM : 1;
     const uLabel = isEW ? 'EW' : 'EM';
@@ -375,9 +446,10 @@
     const covRows = ev.bySkill.map(s =>
       '<tr><td class="l"><b>' + esc(s.skillCode) + '</b></td><td>' + r2(s.effortEm * uFactor) + ' ' + uLabel + '</td><td>L' + s.minLeadLevel + '+</td><td>' + r2(s.effSpeed) + ' / ' + r2(s.reqSpeed) + '</td><td>' + (s.mentorOverhead ? '-' + r2(s.mentorOverhead) : '-') + '</td><td>' + (s.estMonths != null ? r1(s.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + (s.hasLead ? 'Yes' : 'No') + '</td><td>' + riskLabel(s.risk) + '</td><td class="l">' + esc(s.flags.join('; ') || '-') + '</td></tr>'
     ).join('');
-    const cons = buildConsolidatedTeam(plan, ev, engs);
+    const otherLoads = computeCrossPlanLoads(allProjects || [], plan, engs, plState.otherPlansMode);
+    const cons = buildConsolidatedTeam(plan, ev, engs, otherLoads);
     const consRows = cons.map(m =>
-      '<tr><td>' + esc(m.code) + '</td><td class="l"><b>' + esc(m.name) + '</b>' + (m.isGeneralLead ? ' (General Lead)' : '') + '</td><td>' + esc(m.section) + '</td><td class="l">' + esc(m.assignments.map(a => a.skillCode + ' ' + a.allocPct + '%' + (a.level != null ? ' (L' + a.level + ')' : '')).join(', ') || '-') + '</td><td>' + m.planPct + '%</td><td>' + m.existingAllocPct + '% / ' + m.freePct + '%</td><td>' + m.projectedTotalPct + '%</td><td>' + r2(m.totalContrib) + '</td><td>' + esc(m.status) + '</td></tr>'
+      '<tr><td>' + esc(m.code) + '</td><td class="l"><b>' + esc(m.name) + '</b>' + (m.isGeneralLead ? ' (General Lead)' : '') + '</td><td>' + esc(m.section) + '</td><td class="l">' + esc(m.assignments.map(a => a.skillCode + ' ' + a.allocPct + '%' + (a.level != null ? ' (L' + a.level + ')' : '')).join(', ') || '-') + '</td><td>' + m.planPct + '%</td><td>' + m.existingAllocPct + '% alloc' + (m.otherPlanPct ? ' +' + m.otherPlanPct + '% other' : '') + ' / ' + m.effFreePct + '% free</td><td>' + m.projectedTotalPct + '%</td><td>' + r2(m.totalContrib) + '</td><td>' + esc(m.status) + '</td></tr>'
     ).join('');
     const rosRows = [];
     ev.bySkill.forEach(s => s.assigned.forEach(a => {
@@ -883,15 +955,21 @@
       const ev = evalLocal(dr, d.engineers, d.multipliers);
       const editable = dr.id ? (dr.canEdit !== false && d.canManage) : d.canManage;
 
+      const curOtherLoads = computeCrossPlanLoads(d.projects, dr, d.engineers, plState.otherPlansMode);
+      const drPlanByEmp = new Map();
+      dr.roster.forEach(r => { const eid = Number(r.employeeId); drPlanByEmp.set(eid, (drPlanByEmp.get(eid) || 0) + (Number(r.allocPct) || 0)); });
       const scopePool = d.engineers.filter(e => {
         if (dr.department && dr.department !== 'All' && e.department !== dr.department) return false;
         if (dr.section && dr.section !== 'All' && e.section !== dr.section) return false;
         return true;
       });
-      const glRecs = recommendGeneralLeadsLocal(dr.demands, scopePool);
+      const glRecs = recommendGeneralLeadsLocal(dr.demands, scopePool.map(e => ({ ...e, freePct: Math.max(0, e.freePct - ((curOtherLoads.get(e.id) || {}).otherPlanPct || 0)) })));
       const curGl = dr.generalLeadId != null ? d.engineers.find(e => e.id === Number(dr.generalLeadId)) || dr.generalLead : null;
       const glOpts = scopePool.slice().sort((a, b) => a.name.localeCompare(b.name))
-        .map(e => '<option value="' + e.id + '"' + (Number(dr.generalLeadId) === e.id ? ' selected' : '') + '>' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + e.freePct + '% free)</option>').join('');
+        .map(e => {
+          const ef = Math.max(0, e.freePct - ((curOtherLoads.get(e.id) || {}).otherPlanPct || 0));
+          return '<option value="' + e.id + '"' + (Number(dr.generalLeadId) === e.id ? ' selected' : '') + '>' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + ef + '% free)</option>';
+        }).join('');
       const glChips = glRecs.length
         ? '<div class="pl-glbox"><span class="nv">Suggested general leads:</span>' + glRecs.map(g =>
             '<button type="button" class="pl-glchip' + (Number(dr.generalLeadId) === g.employeeId ? ' on' : '') + '" data-glpick="' + g.employeeId + '"' + (editable ? '' : ' disabled') + ' data-tip="' + esc(g.name + ' (score ' + g.score + ')|' + g.reason + '|Click to set as General Lead') + '">' +
@@ -921,7 +999,7 @@
               '<td>' + ev.growthHits + '</td>' +
               '<td>' + riskBadge(ev.overallRisk) + '</td>' +
               '<td class="l"><span class="pl-curbadge">Editing</span></td></tr>' +
-              (isExp ? '<tr class="pl-exprow"><td colspan="11">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false }) + '</td></tr>' : '');
+              (isExp ? '<tr class="pl-exprow"><td colspan="11">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: false }) + '</td></tr>' : '');
           })()
         : '';
 
@@ -1003,6 +1081,7 @@
             unitFactor: uFactor,
             unitLabel: uLabel,
             totalHc: d.engineers.length,
+          rmProjects: rmList,
             canAddSub: d.canManage,
           }) +
           roadmapLegendHtml() +
@@ -1053,8 +1132,8 @@
           const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + stCls + '">' + esc(isDraft ? 'Unsaved' : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
           if (!isExp) return rowHtml;
           const expBody = isCur
-            ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
-            : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
+            ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: !isDraft && d.canManage && p.canEdit !== false })
+            : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true, otherLoads: computeCrossPlanLoads(d.projects, p, d.engineers, plState.otherPlansMode), canSync: !isDraft && d.canManage && p.canEdit !== false });
           return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
         };
         const tRows = [];
@@ -1120,8 +1199,22 @@
               : lv === 3 ? '<span class="pl-risk r-blu">L3 Ready</span>'
               : (lv != null && lv <= 2 && g > lv ? '<span class="pl-risk r-amb">L' + lv + '&rarr;L' + g + ' Growth</span>'
               : '<span class="pl-risk r-gry">' + (lv != null ? 'L' + lv : '-') + '</span>');
-            const busy = e.freePct < cur ? ' <small class="bad">busy (' + e.freePct + '% free)</small>' : ' <small class="nv">' + e.freePct + '% free</small>';
-            return '<div class="pl-cand' + (cur ? ' on' : '') + (editable ? ' clk' : '') + '"' + (editable ? ' data-cand-e="' + e.id + '" data-cand-s="' + esc(sk) + '" data-cand-free="' + e.freePct + '" title="Click to add/remove (or pick exact % on the right)"' : '') + '>' +
+            const ol = curOtherLoads.get(e.id);
+            const otherPct = ol ? ol.otherPlanPct : 0;
+            const effFree = Math.max(0, e.freePct - otherPct);
+            const projTot = (e.allocPct || 0) + otherPct + (drPlanByEmp.get(e.id) || 0);
+            const opTip = otherPct > 0
+              ? e.name + ' — overlapping saved plans|' + ol.items.map(x => x.label + ' (' + x.status + ', ' + x.period + '): ' + x.pct + '%').join('|') + '|Total incl. current plan: ' + projTot + '%'
+              : '';
+            const firstLbl = ol && ol.items[0] ? ol.items[0].label : '';
+            const busy = projTot > 100
+              ? ' <small class="bad"' + (opTip ? ' data-tip="' + esc(opTip) + '"' : '') + '>Overbooked (' + projTot + '% total)</small>'
+              : otherPct > 0
+                ? ' <small class="' + (effFree < 25 ? 'bad' : 'pl-oplan') + '"' + (opTip ? ' data-tip="' + esc(opTip) + '"' : '') + '>' + effFree + '% free (' + otherPct + '% in ' + esc(firstLbl) + (ol.items.length > 1 ? ' +' + (ol.items.length - 1) : '') + ')</small>'
+                : effFree < cur
+                  ? ' <small class="bad">busy (' + effFree + '% free)</small>'
+                  : ' <small class="nv">' + effFree + '% free</small>';
+            return '<div class="pl-cand' + (cur ? ' on' : '') + (editable ? ' clk' : '') + '"' + (editable ? ' data-cand-e="' + e.id + '" data-cand-s="' + esc(sk) + '" data-cand-free="' + effFree + '" title="Click to add/remove (or pick exact % on the right)"' : '') + '>' +
               '<span class="pl-cand-l"><input type="checkbox" class="pl-cand-ck"' + (cur ? ' checked' : '') + (editable ? '' : ' disabled') + ' data-cand-ck="1"><span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + ' ' + srcBadge(e.skillSource) + busy + '</span></span>' +
               '<select data-ros-e="' + e.id + '" data-ros-s="' + esc(sk) + '"' + (editable ? '' : ' disabled') + '>' +
                 [0, 25, 50, 75, 100].map(p => '<option value="' + p + '"' + (p === cur ? ' selected' : '') + '>' + (p ? p + '%' : '-') + '</option>').join('') +
@@ -1132,7 +1225,11 @@
       const manualAddHtml = editable && activeSkills.length
         ? '<div class="pl-cflt pl-madd">' +
             '<select id="peAddEmp" title="Pick any visible engineer"><option value="">+ Add person manually...</option>' +
-              d.engineers.slice().sort((a, b) => a.name.localeCompare(b.name)).map(e => '<option value="' + e.id + '">' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + e.freePct + '% free)</option>').join('') +
+              d.engineers.slice().sort((a, b) => a.name.localeCompare(b.name)).map(e => {
+                const ol = curOtherLoads.get(e.id), op = ol ? ol.otherPlanPct : 0, ef = Math.max(0, e.freePct - op);
+                const note = op > 0 ? (ef === 0 ? ' · overbooked' : ' · ' + op + '% other plans') : '';
+                return '<option value="' + e.id + '">' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + ef + '% free' + note + ')</option>';
+              }).join('') +
             '</select>' +
             '<select id="peAddSkSel">' + activeSkills.map(sk => '<option>' + esc(sk) + '</option>').join('') + '</select>' +
             '<select id="peAddPct"><option value="25">25%</option><option value="50" selected>50%</option><option value="75">75%</option><option value="100">100%</option></select>' +
@@ -1169,6 +1266,8 @@
             '<div><b>Est. finish (months)</b><span>Expected time to finish that skill: <code>Effort &divide; Net pace</code>. The overall project finishes when its <b>slowest (bottleneck) skill</b> finishes.</span></div>' +
             '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
+            '<div><b>Cross-plan overbooking</b><span>Team Picker, Auto-suggest, and Consolidated Team subtract overlapping saved plans (toggle <i>Active + Draft</i> / <i>Active only</i> / <i>Ignore other plans</i>). Sibling scenarios of the same project/sub-project and plans already synced to <b>Allocations</b> are never double-counted.</span></div>' +
+            '<div><b>Sync to Allocations</b><span>On any saved plan&rsquo;s expanded team, click <b>Sync to Allocations</b> to push its member % directly into the Allocations tab (updates Capacity &amp; Risk free capacity too).</span></div>' +
           '</div>' +
         '</details>';
 
@@ -1186,6 +1285,11 @@
           (d.canManage ? '<button class="btn" id="peNew">+ New</button>' : '') +
           (dr.id && d.canManage ? '<button class="btn" id="peClone">Clone scenario</button>' : '') +
           '<span class="pl-seg"><button type="button" class="' + (!isEW ? 'on' : '') + '" data-unit="EM">EM</button><button type="button" class="' + (isEW ? 'on' : '') + '" data-unit="EW">EW</button></span>' +
+          '<span class="pl-seg soft" title="Count overlapping saved plans when computing free % and overbooking">' +
+            '<button type="button" data-opm="active_draft" class="' + (plState.otherPlansMode === 'active_draft' ? 'on' : '') + '">Active + Draft</button>' +
+            '<button type="button" data-opm="active" class="' + (plState.otherPlansMode === 'active' ? 'on' : '') + '">Active only</button>' +
+            '<button type="button" data-opm="none" class="' + (plState.otherPlansMode === 'none' ? 'on' : '') + '">Ignore other plans</button>' +
+          '</span>' +
           unappSegHtml() + '</div>' +
           '<div class="pl-bgrp"><button class="btn" id="peXlsx">Excel</button><button class="btn" id="pePrint">PDF / Print</button></div>' +
         '</div>' +
@@ -1275,6 +1379,24 @@
       });
       document.querySelectorAll('[data-unit]').forEach(b => {
         b.onclick = () => { dr.unit = b.dataset.unit; draw(); };
+      });
+      document.querySelectorAll('[data-opm]').forEach(b => {
+        b.onclick = () => { plState.otherPlansMode = b.dataset.opm; draw(); };
+      });
+      document.querySelectorAll('[data-psync]').forEach(b => {
+        b.onclick = async ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(b.dataset.psync)); if (!p) return;
+          if (!(await mConfirm('Sync to Allocations', 'Push "' + projLabel(p) + '" roster into the Allocations tab for ' + p.period + '?\n\nExisting rows for the same project name are updated; other projects on each engineer are preserved (up to 150% max).', 'Sync'))) return;
+          try {
+            const res = await post('/api/planning/projects/apply-allocations', { id: p.id });
+            const parts = ['Synced ' + res.updated + ' engineer(s) to Allocations (' + res.period + ')'];
+            if (res.overbooked && res.overbooked.length) parts.push(res.overbooked.length + ' overbooked (>100%): ' + res.overbooked.slice(0, 3).map(x => x.name + ' ' + x.totalPct + '%').join(', '));
+            if (res.skipped && res.skipped.length) parts.push(res.skipped.length + ' skipped');
+            note(parts.join(' · '), true);
+            await pageEstimator();
+          } catch (err) { note(err.message, false); }
+        };
       });
       bindUnappSeg(() => { plState.est = null; pageEstimator(); });
       if ($('#peName')) $('#peName').oninput = e => { dr.name = e.target.value; };
@@ -1383,6 +1505,8 @@
             demands: dr.demands, durationMonths: dr.durationMonths,
             department: dr.department, section: dr.section, period: dr.period, includeGrowth: true,
             includeUnapproved: plState.includeUnapproved,
+            excludeProjectId: dr.id, name: dr.name || '', subproject: dr.subproject || '',
+            otherPlansMode: plState.otherPlansMode,
           });
           dr.roster = r.roster;
           if (!dr.generalLeadId && r.generalLeadId) dr.generalLeadId = r.generalLeadId;
@@ -1426,7 +1550,7 @@
           await pageEstimator();
         } catch (e) { note(e.message, false); }
       };
-      $('#pePrint').onclick = () => printProjectBrief(dr, ev, curGl, d.engineers);
+      $('#pePrint').onclick = () => printProjectBrief(dr, ev, curGl, d.engineers, d.projects);
       $('#peXlsx').onclick = () => exportProjectXlsx(dr, ev, curGl, d.projects, d.engineers);
       document.querySelectorAll('[data-sview]').forEach(b => {
         b.onclick = ev2 => {
@@ -1722,6 +1846,8 @@
         editable: isCur && !!o.curEditable,
         isCurrent: isCur,
         canOpen: !isCur && !p.isDraft,
+        otherLoads: computeCrossPlanLoads(o.rmProjects || [], p, allEngs, plState.otherPlansMode),
+        canSync: !p.isDraft && p.canEdit !== false && !!o.canAddSub,
       });
       return mainTr + '<tr class="pl-exprow"><td colspan="' + (qCnt + 1) + '">' + teamHtml + '</td></tr>';
     };
