@@ -75,11 +75,11 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | Role | Pages / tabs accessible | Visible people & scope | Unapproved ratings & notes | Emails, managers & audit log |
 |---|---|---|---|---|
 | **Guest** | `#home`, `#sections/section`, `#sections/skill` | Aggregate section/department counts & averages only | Hidden (`Approved` averages only) | No emails, managers, engineer details, or audit log |
-| **Engineer** | `#home`, `#sections/*`, `#engineer/<self>`, `#form/<self>`, `#requests` | **Own record and history** only | **Cannot see Reviewer/Final levels or Reviewer/Approver notes** on own unapproved cycle *(enforced in form, Engineers tab provisional preview, detail drawer, cell details & exports)* | Own info only; no audit log |
-| **Reviewer** | `#home`, `#sections/*`, `#engineer/*`, `#form/*`, `#requests` | **Assigned engineers** (`reviewer_id = me`) | Sees Self + Reviewer levels & notes | Sees assigned engineers' emails/managers; no audit log |
-| **Approver** *(section manager)* | Same as above + **`#myteam`** (`Targets` & `Roles & assignments`) | **Own section & department** + engineers where assigned as `approver_id` or `backup_approver_id` (read-only watcher at every stage) | Sees Self + Reviewer + Final levels & notes | Sees emails/managers in scope; no audit log |
-| **DeptHead** | Same as above + **`#myteam`** + **`#audit`** | **All departments** (read-only outside own department) | Sees Self + Reviewer + Final levels & notes | Sees all emails/managers + **Audit log** |
-| **Admin** | Everything + **`#audit`** + **`#admin/*`** | **All departments & people** | Sees everything | Sees all emails/managers + **Audit log** *(Admin alone has no scoring/approval rights)* |
+| **Engineer** | `#home`, `#sections/*`, `#engineer/<self>`, `#form/<self>`, `#requests`, `#planning/allocations` *(My Allocation)* | **Own record and history** only | **Cannot see Reviewer/Final levels or Reviewer/Approver notes** on own unapproved cycle *(enforced in form, Engineers tab provisional preview, detail drawer, cell details & exports)* | Own info only; no audit log |
+| **Reviewer** | `#home`, `#sections/*`, `#engineer/*`, `#form/*`, `#requests`, `#planning/*` | **Assigned engineers** (`reviewer_id = me`) | Sees Self + Reviewer levels & notes | Sees assigned engineers' emails/managers; no audit log |
+| **Approver** *(section manager)* | Same as above + **`#myteam`** (`Targets` & `Roles & assignments`) + `#planning/*` | **Own section & department** + engineers where assigned as `approver_id` or `backup_approver_id` (read-only watcher at every stage) | Sees Self + Reviewer + Final levels & notes | Sees emails/managers in scope; no audit log |
+| **DeptHead** | Same as above + **`#myteam`** + **`#audit`** + `#planning/*` | **All departments** (read-only outside own department) | Sees Self + Reviewer + Final levels & notes | Sees all emails/managers + **Audit log** |
+| **Admin** | Everything + **`#audit`** + **`#planning/*`** + **`#admin/*`** | **All departments & people** | Sees everything | Sees all emails/managers + **Audit log** *(Admin alone has no scoring/approval rights)* |
 
 ### 3.2 What Each Role Can Edit & Approve
 
@@ -97,6 +97,8 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | Approve / Reject **Change request** | — | — | Assigned / backup *(never requester)* | Own dept when `reviewer = approver` | **Yes** |
 | **Edit directly (Admin)** *(no approval; reason required)* | — | — | — | — | **Open & closed years (incl. goals)** |
 | Set **Targets** (`#myteam/targets` / `#admin/targets`) | — | — | Own section (open/planned) | Own department (open/planned) | All scopes + closed years + bulk + copy |
+| Manage **Resource plans & allocations** (`#planning/*`) | Submit requested self-update | Read-only | Own section | Own department | All scopes |
+| Configure **Planning multipliers** (`#admin/planning`) | — | — | — | — | **Yes (L1–L5 mult & mentoring)** |
 
 ### 3.3 Team & People Management (`#myteam/roles` vs `#admin/people`)
 
@@ -232,14 +234,14 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
 | `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
-| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: direct **Free resource (FTE & effective HC)** + bus-factor radar (Talent Finder, quarter stepper & `+ Quarter`, Admin-editable L1–L5 multipliers, collapsible formula explanations), interactive **Project Estimator** (**General Lead** recommendation & selector, toggleable **EM / EW**, auto-suggest balanced team with L2 growth picks, mentor overhead penalty, saved scenario comparison, 3-sheet Excel export), and lightweight quarterly **Allocations** (`0/25/50/75/100%`, project autocomplete, **Preview engineer form**, copy prev quarter, **CSV format/template modal**, **Supply vs. Demand** chart, plus manager-requested engineer self-update → approval flow with bell notifications). |
+| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: **Capacity & Risk** (quarterly **`Est. EM` / `Est. EW` / `Eff. HC (EM/mo)`** toggle, `Total + Free` / `Free only`, per-cell **Net EM (mentor-adjusted)**, **Ready (L3+) EM**, L/R/J mix bar & readiness pills `Ready` / `L3 only` / `1 ready` / `Busy` / `0 ready`, non-double-counted team Est. EM/qtr & readiness pill `Ready` / `Watch` / `Busy` / `Gap`, **expandable per-engineer rows** with per-skill Est. EM/EW/HC & readiness + `Expand engineers` toggle, clickable skill headers & cells opening **Talent Finder** with summary strip, `Mult`, `Est. EM`, and `Mentor`, quarter stepper / `+ Quarter`, planned demand EM tooltips, and multi-sheet Excel export `Capacity Matrix` + `Engineers` with per-skill Est. EM); **Project Estimator** (always-visible **Saved plans** table with **inline expandable rows** showing the **Consolidated Assigned Team** — Plan FTE, Raw pace, Existing/Free %, Projected bar, overbooking check, Roles, live `Remove` / `Edit in Estimator`, plus an expandable unsaved draft row — **Team picker** with search, `Assigned only`, `+ Add person manually...`, and **1-click checkboxes/rows**, plain-English pace metrics `Required pace`, `Raw pace`, `Mentor overhead`, `Net pace`, `Est. finish`, 5-step hover math tooltips, **Metric glossary**, **General Lead** suggestion & selector, toggleable **EM / EW**, styled multi-sheet Excel `Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, `All Scenarios`, and standalone **PDF / Print Project Brief**); and lightweight quarterly **Allocations** (`0/25/50/75/100%`, project autocomplete, **Preview engineer form**, copy prev quarter, **CSV import format/template modal**, **Supply vs. Demand** chart, styled Excel export, plus manager-requested engineer self-update → approval flow with bell notifications). |
 | `#admin/...` | Admin console (see [Section 6](#6-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
 
 ### Tables, exports, inline editing & live updates
 
-- **Tables & exports:** Excel-style column filters (search, tick values, Select all; group/total rows stay visible; strips goal markers cleanly), sortable columns, expandable skill → sub-skill headers, **Copy / CSV / Excel** (`public/xlsx.js`, zero-dependency multi-sheet `.xlsx`), and **landscape Print / Save as PDF**. On the **Engineers tab**, `Excel` exports **all filtered engineers** (even when sections/sub-skills are collapsed) into a **3-sheet workbook** (`Summary`, `Sub-skills`, `L&D`) with clean numeric cells; `CSV` and `Copy` export the `Summary` sheet. Ctrl-click selects individual level cells; Shift-click selects the visible column (`Set level for all`, max 200 cells, non-calculated cells only).
+- **Tables & exports:** Excel-style column filters (search, tick values, Select all; group/total rows stay visible; strips goal markers cleanly), sortable columns, expandable skill → sub-skill headers, **Copy / CSV / Excel** (`public/xlsx.js`, zero-dependency styled OOXML multi-sheet `.xlsx` with navy title banners, subtitles, borders, zebra striping, semantic status coloring, `autoFilter`, frozen headers, and auto-fit widths), and **landscape Print / Save as PDF**. On the **Engineers tab**, `Excel` exports **all filtered engineers** (even when sections/sub-skills are collapsed) into a **3-sheet workbook** (`Summary`, `Sub-skills`, `L&D`) with clean numeric cells; `CSV` and `Copy` export the `Summary` sheet. Ctrl-click selects individual level cells; Shift-click selects the visible column (`Set level for all`, max 200 cells, non-calculated cells only).
 - **Proposals & basket:** Any cell (final level, Exp, L&D plan/actual, including empty `-` cells) in an open cycle can be edited through approval. Click a cell → **Propose changes** → adds to the bottom basket (one engineer per batch) → **Review and submit for approval** with one Reason, Evidence, and chosen Approver (defaults to assigned approver). Approvers decide per line or **Approve all / Reject all** per batch (reject requires a comment). Rejected requests can be revised and resent. Admin sees **Edit directly (Admin)** (immediate save, reason required, audited). Note: an approved edit to a level on an unapproved record is stored, but averages count only `Approved` records.
 - **Bell & live refresh:** Notification bell separates **To do** (drives badge count; own-department only for DeptHead when reviewer = approver) from **Sent / updates**. Clients poll `/api/version` every 5 seconds; read-only views refresh in place, while forms and Admin screens display an update notice instead of overwriting edits.
 - **Sign-in (Email + Password, `SKILL_AUTH=password`):** Uses per-user salted `scrypt` password hashes and random 256-bit `HttpOnly; SameSite=Lax` session cookies stored in SQLite (`user_session`, `user_auth`; `Secure` added automatically over `https://`). First-time users (and bootstrap Admins) set their own password (min 8 chars) on initial sign-in; users can change passwords via **Password** in the header (revokes other browsers). Failed logins lock the account for 15 minutes after 5 attempts. Admin can issue a temporary password (forces change on next sign-in) or clear a password in **Admin > Roles & assignments** (**Reset PW**). `?as=<email>` spoofing is rejected (`401`). `cloneSanitizedDb()` strips `user_session` and `user_auth` before pushing backups to `Skill_Dashboard_Data`. Guest read-only mode remains available via **continue as guest**. *(Set `SKILL_AUTH=email` only for legacy/automated tests.)*
@@ -372,7 +374,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 ```text
 src/
-  db.js        SQLite schema, v1-v17 migrations, DB path, cloneSanitizedDb()
+  db.js        SQLite schema, v1-v18 migrations, DB path, cloneSanitizedDb()
   auth.js      Password (scrypt) + HttpOnly session cookie auth & lockout
   planning.js  Resource capacity, project estimator (EM/EW), allocations & approvals
   seed.js      Placeholder data loader and --empty initializer
@@ -385,8 +387,8 @@ src/
   mail.js      E-mail outbox, sender, and mail agent endpoints
   teams.js     Teams Adaptive Cards, outbox, webhooks, and Teams agent endpoints
   portcheck.js Port availability helper for run_skill_dashboard.csh
-public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
-               colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
+public/        index.html, style.css, app.js, workflow.js, admin.js, planning.js, notify.js,
+               colfilter.js, modal.js, cell.js, xlsx.js (styled multi-sheet .xlsx writer)
 tools/         teams_agent.csh, mail_agent.csh, mail_agent.js, git_backup.js, git_backup_agent.csh
 tests/         run.js + 13 suites (migrate, guest, workflow, admin, notify,
                empty, mail, dept, agent, teams, testmode, auth, planning)
@@ -399,7 +401,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (984 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 40`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (987 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 43`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
