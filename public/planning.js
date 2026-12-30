@@ -11,6 +11,7 @@
     section: 'All',
     showFree: false,
     capUnit: 'EM',
+    capExp: new Set(),
     est: null,
     estId: null,
     compare: false,
@@ -450,17 +451,66 @@
       const [tsCls, tsTxt] = teamStMap[g.teamStatus] || ['amb', 'Watch'];
       const freeEmScaled = (g.freeEstEmQtr != null ? g.freeEstEmQtr : 0) * uMult;
       const totEmScaled = (g.estEmQtr != null ? g.estEmQtr : 0) * uMult;
-      const scTip = label + '|Team quarterly capacity (non-double-counted, avg skill mult per engineer): ~' + r1(totEmScaled) + ' total / ~' + r1(freeEmScaled) + ' free ' + uQtr + '|Skills with 2+ L3+: ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' | Leads (any L4+): ' + (g.leads || 0);
-      return '<td class="l" data-tip="' + esc(scTip) + '">' +
-        '<div class="pl-sctop">' + (isTot ? '<b>' + esc(label) + '</b>' : '<span class="secpill">' + esc(label) + '</span>') + '<span class="pl-bf ' + tsCls + '">' + tsTxt + '</span></div>' +
+      const isExp = !isTot && plState.capExp.has(label);
+      const scTip = label + '|Team quarterly capacity (non-double-counted, avg skill mult per engineer): ~' + r1(totEmScaled) + ' total / ~' + r1(freeEmScaled) + ' free ' + uQtr + '|Skills with 2+ L3+: ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' | Leads (any L4+): ' + (g.leads || 0) + (isTot ? '' : '|Click to expand/collapse engineers');
+      const expAttr = isTot ? '' : (' data-cap-exp="' + esc(label) + '"');
+      return '<td class="l' + (isTot ? '' : ' pl-scexp') + '"' + expAttr + ' data-tip="' + esc(scTip) + '">' +
+        '<div class="pl-sctop">' +
+          (isTot ? '<b>' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><span class="secpill">' + esc(label) + '</span>') +
+          '<span class="pl-bf ' + tsCls + '">' + tsTxt + '</span></div>' +
         '<div class="pl-scsub">' + count + ' HC &middot; <span class="pl-frtxt">' + r1(freeFte) + ' free (' + pct + '%)</span></div>' +
         '<div class="pl-scem">~' + r1(freeEmScaled) + ' free ' + uQtr + ' &middot; ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' ready &middot; ' + (g.leads || 0) + 'L</div>' +
         '<div class="pl-bar" style="height:5px;margin-top:4px;max-width:140px"><i class="' + bCls + '" style="width:' + Math.min(100, pct) + '%"></i></div></td>';
     };
 
+    const multInfoByLv = Object.fromEntries(d.multipliers.map(m => [m.level, m]));
+    const engRdyMap = {
+      lead: ['ok', 'Lead'],
+      ready: ['blu', 'Ready'],
+      junior: ['amb', 'Junior'],
+      unrated: ['gry', 'Unrated'],
+    };
+    const engRdyRank = { lead: 3, ready: 2, junior: 1, unrated: 0 };
+    const engRowsHtml = g => {
+      const list = d.engineers
+        .filter(e => (e.department === 'Default' ? e.section : e.department + '/' + e.section) === g.scope)
+        .sort((a, b) => (b.freeEstEmQtr || 0) - (a.freeEstEmQtr || 0) || (engRdyRank[b.readiness] || 0) - (engRdyRank[a.readiness] || 0) || a.name.localeCompare(b.name));
+      return list.map(e => {
+        const [erCls, erTxt] = engRdyMap[e.readiness] || ['gry', 'Unrated'];
+        const eFreeScaled = (e.freeEstEmQtr != null ? e.freeEstEmQtr : 0) * uMult;
+        const eTotScaled = (e.estEmQtr != null ? e.estEmQtr : 0) * uMult;
+        const eTip = e.name + ' (' + e.code + ')|Avg mult: ' + (e.avgMult != null ? e.avgMult.toFixed(2) + 'x' : '-') + '|Est. ' + uQtr + ' (avg mult): ~' + r1(eTotScaled) + ' total / ~' + r1(eFreeScaled) + ' free|Free: ' + e.freePct + '% (' + e.allocPct + '% allocated)';
+        const nameCell = '<td class="l pl-esc" data-tip="' + esc(eTip) + '">' +
+          '<div class="pl-sctop"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span></div>' +
+          '<div class="pl-scsub">' + e.freePct + '% free &middot; ~' + r1(eFreeScaled) + ' free ' + uQtr + '</div></td>';
+        const skCells = d.skills.map(k => {
+          const lv = e.skills[k.code];
+          if (lv == null) return '<td class="pl-ec nv">-</td>';
+          const mi = multInfoByLv[lv] || { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 };
+          const se = (e.skillEm && e.skillEm[k.code]) || { mult: mi.mult, estEm: r2(mi.mult * 3), freeEstEm: r2(mi.mult * 3 * ((e.freePct || 0) / 100)) };
+          const mainV = (plState.showFree ? se.freeEstEm : se.estEm) * uMult;
+          const subV = plState.showFree ? ('of ' + r1(se.estEm * uMult)) : (r1(se.freeEstEm * uMult) + ' free');
+          const gl = e.goals && e.goals[k.code];
+          let lvCls = 'gry', lvTxt = 'L' + lv;
+          if (lv >= 4) { lvCls = 'ok'; lvTxt = 'L' + lv + ' Lead'; }
+          else if (lv === 3) { lvCls = 'blu'; lvTxt = 'L3 Ready'; }
+          else if (gl != null && gl > lv) { lvCls = 'amb'; lvTxt = 'L' + lv + '\u2192L' + gl; }
+          else { lvCls = 'red'; lvTxt = 'L' + lv + ' Jr'; }
+          const mLine = lv >= 4 ? ('|Can mentor ' + mi.mentor_cap + ' junior(s)') : lv <= 2 ? ('|Needs mentor (-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl + '/qtr)') : '';
+          const tip = e.name + ' · ' + k.code + '|Level: L' + lv + ' (' + se.mult.toFixed(2) + 'x mult)|Est. ' + uQtr + ': ' + r1(se.estEm * uMult) + ' total / ' + r1(se.freeEstEm * uMult) + ' free' + mLine + (gl != null ? '|Personal goal: L' + gl : '') + '|Free: ' + e.freePct + '%';
+          return '<td class="pl-ec" data-tip="' + esc(tip) + '">' +
+            '<div class="pl-ectop"><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small> <span class="pl-ecsub">' + subV + '</span></div>' +
+            '<div class="pl-ecbot"><span class="pl-bf ' + lvCls + '">' + lvTxt + '</span></div></td>';
+        }).join('');
+        return '<tr class="pl-engrow">' + nameCell + skCells + '</tr>';
+      }).join('');
+    };
+
+    const allCapExp = d.matrix.length > 0 && d.matrix.every(g => plState.capExp.has(g.scope));
     const rowsHtml = d.matrix.map(g =>
       '<tr>' + scopeRow(g, false) +
-      d.skills.map(k => cellHtml(g.skills[k.code], g.scope, k.code, false)).join('') + '</tr>'
+      d.skills.map(k => cellHtml(g.skills[k.code], g.scope, k.code, false)).join('') + '</tr>' +
+      (plState.capExp.has(g.scope) ? engRowsHtml(g) : '')
     ).join('') + '<tr class="tot">' + scopeRow(d.total, true) +
       d.skills.map(k => cellHtml(d.total.skills[k.code], 'All', k.code, true)).join('') + '</tr>';
 
@@ -517,10 +567,17 @@
         '<div class="kpi ok" data-tip="Count of engineers who hold L4 or L5 in at least one skill."><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
       '</div>' +
       '<div class="card pl-mcard">' +
-        '<div class="pl-mhead"><h3>Skill Capacity Matrix &mdash; ' + esc(d.period) + ' <span>' + (capUnit === 'HC' ? 'Monthly Eff. HC (EM/mo)' : 'Quarterly Est. ' + uLbl + ' (3 mo)') + ' &middot; Click any cell for Talent Finder</span></h3>' +
-        '<div class="pl-mleg"><span><i class="m-l"></i>L4–5 Leads</span><span><i class="m-r"></i>L3 Ready</span><span><i class="m-j"></i>L1–2 Junior</span></div></div>' +
+        '<div class="pl-mhead"><h3>Skill Capacity Matrix &mdash; ' + esc(d.period) + ' <span>' + (capUnit === 'HC' ? 'Monthly Eff. HC (EM/mo)' : 'Quarterly Est. ' + uLbl + ' (3 mo)') + ' &middot; Click section to expand engineers, or cell/skill for Talent Finder</span></h3>' +
+        '<div class="pl-bgrp">' +
+          '<button type="button" class="btn" id="plCapExpAll" style="padding:4px 10px;font-size:.74rem">' + (allCapExp ? 'Collapse engineers' : 'Expand engineers') + '</button>' +
+          '<div class="pl-mleg"><span><i class="m-l"></i>L4–5 Leads</span><span><i class="m-r"></i>L3 Ready</span><span><i class="m-j"></i>L1–2 Junior</span></div>' +
+        '</div></div>' +
         '<div class="tblw" style="box-shadow:none;border-radius:10px;border:1px solid #e2e8f0"><table class="pl-tbl"><thead><tr><th class="l">Scope</th>' +
-          d.skills.map(k => '<th title="' + esc(k.name) + '">' + esc(k.code) + '</th>').join('') +
+          d.skills.map(k => {
+            const tc = d.total.skills[k.code];
+            const hv = tc ? ((plState.showFree ? tc.freeEstEm : tc.estEm) * uMult) : 0;
+            return '<th class="pl-skth" data-tf-scope="All" data-tf-skill="' + esc(k.code) + '" title="' + esc(k.name) + ' — click to open Talent Finder (all engineers)">' + esc(k.code) + '<small>' + r1(hv) + ' ' + uLbl + (plState.showFree ? ' free' : '') + '</small></th>';
+          }).join('') +
         '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       '</div>' +
       subHtml +
@@ -536,6 +593,19 @@
     document.querySelectorAll('[data-pfree]').forEach(b => {
       b.onclick = () => { plState.showFree = b.dataset.pfree === '1'; pageCapacity(); };
     });
+    document.querySelectorAll('[data-cap-exp]').forEach(td => {
+      td.onclick = () => {
+        const sc = td.dataset.capExp;
+        if (plState.capExp.has(sc)) plState.capExp.delete(sc);
+        else plState.capExp.add(sc);
+        pageCapacity();
+      };
+    });
+    if ($('#plCapExpAll')) $('#plCapExpAll').onclick = () => {
+      if (allCapExp) plState.capExp.clear();
+      else d.matrix.forEach(g => plState.capExp.add(g.scope));
+      pageCapacity();
+    };
     $('#plCapXlsx').onclick = () => {
       const mRows = [['Scope', 'Headcount', 'Free FTE', 'Est EM/qtr', 'Free Est EM/qtr', 'Ready Skills', 'Leads', 'Team Status'].concat(d.skills.flatMap(k => [k.code + ' Eff HC', k.code + ' Free Eff HC', k.code + ' Est EM', k.code + ' Free Est EM', k.code + ' Net Est EM', k.code + ' Ready (L3+) EM', k.code + ' L4-5', k.code + ' L3', k.code + ' L1-2', k.code + ' Readiness', k.code + ' Risk']))];
       const pushRow = g => mRows.push([g.scope, g.count, r2(g.freeFte), r2(g.estEmQtr || 0), r2(g.freeEstEmQtr || 0), g.readySkills || 0, g.leads || 0, (teamStMap[g.teamStatus] || ['', ''])[1]].concat(d.skills.flatMap(k => {
@@ -543,18 +613,35 @@
         return [c.effHc, c.freeEffHc, c.estEm != null ? c.estEm : r2(c.effHc * 3), c.freeEstEm != null ? c.freeEstEm : r2(c.freeEffHc * 3), c.netEstEm != null ? c.netEstEm : r2(c.effHc * 3), c.readyEstEm != null ? c.readyEstEm : 0, c.l45, c.l3, c.l12, (rdyLabelMap[c.readiness] || ['', ''])[1], riskLabel(c.busRisk)];
       })));
       d.matrix.forEach(pushRow); pushRow(d.total);
-      const eRows = [['Code', 'Name', 'Department', 'Section', 'Exp (yrs)', 'Skill Year', 'Allocated %', 'Free %'].concat(d.skills.map(k => k.code))];
-      d.engineers.forEach(e => eRows.push([e.code, e.name, e.department, e.section, e.exp == null ? '' : e.exp, e.skillYear || '', e.allocPct, e.freePct].concat(d.skills.map(k => e.skills[k.code] == null ? '' : e.skills[k.code]))));
+      const eRows = [['Code', 'Name', 'Department', 'Section', 'Exp (yrs)', 'Skill Year', 'Readiness', 'Avg Mult', 'Est EM/qtr', 'Free Est EM/qtr', 'Allocated %', 'Free %'].concat(d.skills.flatMap(k => [k.code + ' Lv', k.code + ' Est EM', k.code + ' Free Est EM']))];
+      d.engineers.forEach(e => eRows.push([
+        e.code, e.name, e.department, e.section, e.exp == null ? '' : e.exp, e.skillYear || '',
+        (engRdyMap[e.readiness] || ['', ''])[1], e.avgMult != null ? e.avgMult : '', e.estEmQtr != null ? e.estEmQtr : '', e.freeEstEmQtr != null ? e.freeEstEmQtr : '',
+        e.allocPct, e.freePct,
+      ].concat(d.skills.flatMap(k => {
+        const lv = e.skills[k.code];
+        const se = e.skillEm && e.skillEm[k.code];
+        return [lv == null ? '' : lv, se ? se.estEm : '', se ? se.freeEstEm : ''];
+      }))));
       dlBlob(XL.blobSheets([
         { name: 'Capacity Matrix', title: 'Skill Capacity, Est. EM & Readiness (' + d.period + ')', subtitle: 'Exported ' + new Date().toLocaleString() + '  |  ' + d.summary.engineers + ' engineers  |  ' + r1(d.summary.freeFte) + ' free FTE  |  ~' + r1(d.summary.freeEstEmQtr || 0) + ' free EM/qtr', rows: mRows },
-        { name: 'Engineers', title: 'Engineers Skill & Availability (' + d.period + ')', subtitle: 'L1-L5 approved levels (latest approved year shown in Skill Year)', rows: eRows },
+        { name: 'Engineers', title: 'Engineers Skill, Est. EM & Availability (' + d.period + ')', subtitle: 'L1-L5 approved levels and per-skill quarterly Est. EM (latest approved year shown in Skill Year)', rows: eRows },
       ]), 'capacity_' + d.period + '.xlsx');
     };
 
-    const multByLv = Object.fromEntries(d.multipliers.map(m => [m.level, m.mult]));
     document.querySelectorAll('[data-tf-skill]').forEach(td => {
       td.onclick = () => {
         const sc = td.dataset.tfScope, sk = td.dataset.tfSkill;
+        const cell = sc === 'All' ? d.total.skills[sk] : ((d.matrix.find(m => m.scope === sc) || { skills: {} }).skills[sk]);
+        const sumStrip = cell
+          ? '<div class="pl-tsum" style="margin-bottom:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">' +
+              '<span>Est. ' + uLbl + ': <b>' + r1((cell.estEm || 0) * uMult) + '</b></span>' +
+              '<span>Free: <b>' + r1((cell.freeEstEm || 0) * uMult) + '</b></span>' +
+              '<span>Net: <b>' + r1((cell.netEstEm || 0) * uMult) + '</b></span>' +
+              '<span>Ready (L3+): <b>' + r1((cell.readyEstEm || 0) * uMult) + '</b></span>' +
+              '<span><b>' + cell.l45 + 'L</b> &middot; <b>' + cell.l3 + 'R</b> &middot; <b>' + cell.l12 + 'J</b></span>' +
+            '</div>'
+          : '';
         const list = d.engineers.filter(e => {
           const eSc = e.department === 'Default' ? e.section : e.department + '/' + e.section;
           return sc === 'All' || eSc === sc;
@@ -562,16 +649,17 @@
         const rows = list.map(e => {
           const lv = e.skills[sk];
           const g = e.goals && e.goals[sk];
-          const m = lv != null ? (multByLv[lv] != null ? multByLv[lv] : 0.35) : 0;
-          const eTot = m * 3 * uMult;
+          const mi = lv != null ? (multInfoByLv[lv] || { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 }) : null;
+          const eTot = mi ? (mi.mult * 3 * uMult) : 0;
           const eFree = eTot * ((e.freePct || 0) / 100);
-          const tag = lv >= 4 ? '<span class="pl-risk r-ok">Lead</span>' : lv === 3 ? '<span class="pl-risk r-blu">Ready</span>' : (lv <= 2 && g > lv ? '<span class="pl-risk r-amb">Growth &rarr; L' + g + '</span>' : '');
-          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small></td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + tag + '</td></tr>';
+          const mentorTxt = !mi ? '-' : lv >= 4 ? ('Cap ' + mi.mentor_cap + ' jr') : lv <= 2 ? ('-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl) : '-';
+          const tag = lv >= 4 ? '<span class="pl-risk r-ok">Lead</span>' : lv === 3 ? '<span class="pl-risk r-blu">Ready</span>' : (lv <= 2 && g > lv ? '<span class="pl-risk r-amb">Growth &rarr; L' + g + '</span>' : (lv != null && lv <= 2 ? '<span class="pl-risk r-red">Junior</span>' : ''));
+          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small></td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
         }).join('');
         mDialog({
           title: 'Talent Finder — ' + sk + ' (' + sc + ')',
           text: 'Period ' + d.period + ' · sorted by approved skill level, then free capacity.',
-          html: '<div class="tblw" style="max-height:50vh"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th>Level</th><th>Goal</th><th>Free</th><th>Est. ' + uLbl + ' (free / tot)</th><th>Role fit</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="nv">No engineers</td></tr>') + '</tbody></table></div>',
+          html: sumStrip + '<div class="tblw" style="max-height:50vh"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th>Level</th><th>Mult</th><th>Goal</th><th>Free</th><th>Est. ' + uLbl + ' (free / tot)</th><th>Mentor</th><th>Role fit</th></tr></thead><tbody>' + (rows || '<tr><td colspan="9" class="nv">No engineers</td></tr>') + '</tbody></table></div>',
           ok: 'Close',
         });
       };

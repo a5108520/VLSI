@@ -46,6 +46,16 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('dynamic future quarter accepted and included in periods', rFut.s === 200 && rFut.j.period === '2029-Q2' && rFut.j.periods.includes('2029-Q2'), rFut.j && { p: rFut.j.period, len: rFut.j.periods.length });
   const a01Cap = r.j.engineers.find(e => e.code === 'A01');
   check('engineer skillYear populated (approved or fallback)', a01Cap && a01Cap.skillYear >= 2023, a01Cap);
+  check('engineer includes avgMult, estEmQtr, freeEstEmQtr, readiness, and per-skill skillEm',
+    a01Cap &&
+    typeof a01Cap.avgMult === 'number' && a01Cap.avgMult > 0 &&
+    typeof a01Cap.estEmQtr === 'number' && a01Cap.estEmQtr > 0 &&
+    typeof a01Cap.freeEstEmQtr === 'number' && a01Cap.freeEstEmQtr <= a01Cap.estEmQtr &&
+    ['lead', 'ready', 'junior', 'unrated'].includes(a01Cap.readiness) &&
+    a01Cap.skillEm && a01Cap.skillEm.RTL &&
+    a01Cap.skillEm.RTL.estEm === Math.round(a01Cap.skillEm.RTL.mult * 3 * 100) / 100 &&
+    a01Cap.skillEm.RTL.freeEstEm <= a01Cap.skillEm.RTL.estEm,
+    a01Cap && { avgMult: a01Cap.avgMult, estEmQtr: a01Cap.estEmQtr, readiness: a01Cap.readiness, rtl: a01Cap.skillEm && a01Cap.skillEm.RTL });
   const origEff = r.j.total.skills.RTL.effHc;
   check('effective HC computed > 0 for RTL', typeof origEff === 'number' && origEff > 0, origEff);
   const rtlCell = r.j.total.skills.RTL;

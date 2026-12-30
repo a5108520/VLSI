@@ -540,10 +540,37 @@ function create(db, { HttpError, audit, nowD }) {
       matrix,
       total: { scope: 'Total', count: engs.length, freeFte: totalFreeFte, ...totalStats, skills: totalSkills },
       subRisk: subRisk.slice(0, 40),
-      engineers: engs.map(e => ({
-        id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
-        exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals, allocPct: e.allocPct, freePct: e.freePct,
-      })),
+      engineers: engs.map(e => {
+        const freeShare = (e.freePct || 0) / 100;
+        const skillEm = {};
+        let mSum = 0, mCnt = 0, hasLead = false, hasReady = false;
+        for (const k of skills) {
+          const lv = e.skills[k.code];
+          if (lv == null) continue;
+          const m = (multMap[lv] || { mult: 0.35 }).mult;
+          skillEm[k.code] = {
+            mult: m,
+            estEm: r2(m * 3),
+            freeEstEm: r2(m * 3 * freeShare),
+          };
+          mSum += m;
+          mCnt++;
+          if (lv >= 4) hasLead = true;
+          else if (lv >= 3) hasReady = true;
+        }
+        const avgMult = mCnt ? r2(mSum / mCnt) : 0.35;
+        const readiness = hasLead ? 'lead' : hasReady ? 'ready' : (mCnt > 0 ? 'junior' : 'unrated');
+        return {
+          id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
+          exp: e.exp, skillYear: e.skillYear, skills: e.skills, goals: e.goals,
+          allocPct: e.allocPct, freePct: e.freePct,
+          avgMult,
+          estEmQtr: r2(avgMult * 3),
+          freeEstEmQtr: r2(avgMult * freeShare * 3),
+          readiness,
+          skillEm,
+        };
+      }),
       canManage: sc.isManager,
       canEditMult: sc.canEditMult,
       isManager: sc.isManager,
