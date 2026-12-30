@@ -838,6 +838,7 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .gedit-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; margin:0 0 10px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:.82rem; }
 .gedit-bar .sp { flex:1; }
 .gedit-reason { flex:1; min-width:180px; max-width:340px; padding:5px 9px; border:1px solid #93c5fd; border-radius:7px; font-size:.8rem; background:#fff; }
+.gedit-chk { display:inline-flex; align-items:center; gap:5px; font-size:.76rem; font-weight:600; color:#1e3a8a; cursor:pointer; }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
 .pl-kbar i { display:block; height:100%; background:#059669; border-radius:999px; }
 .pl-mcard { margin-bottom:14px; }

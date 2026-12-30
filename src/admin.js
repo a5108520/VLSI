@@ -1156,7 +1156,7 @@ function peopleAdd(me, body, opts) {
     if (!String(body.reason || '').trim()) throw err(400, 'a reason is required');
     const seen = new Set();
     for (const c of body.cells) {
-      if (!/^(final|goal)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'bulk edit works on level or goal cells only');
+      if (!/^(final|goal|self|reviewer)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'bulk edit works on level or goal cells only');
       const k = c.code + '|' + c.field; if (seen.has(k)) throw err(400, 'the same cell is selected twice');
       seen.add(k);
     }
@@ -1180,22 +1180,36 @@ function peopleAdd(me, body, opts) {
     if (cy.state === 'Planned') throw err(409, 'a planned year has no records yet; open it first');
     const reason = String(body.reason || '').trim();
     if (!reason) throw err(400, 'a reason is required');
+    const approveEdited = !!body.approveEdited && cy.state === 'Open';
     const seen = new Set();
     for (const c of body.edits) {
-      if (!c || !/^(final|goal)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'batch edit works on level or goal cells only');
+      if (!c || !/^(final|goal|self|reviewer)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'batch edit works on level or goal cells only');
       const raw = c.newValue;
       if (!(raw === null || raw === undefined || String(raw).trim() === '' || (Number.isInteger(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 5))) throw err(400, 'level must be 1-5 (0 or blank clears it)');
       const k = c.code + '|' + c.field; if (seen.has(k)) throw err(400, 'the same cell is selected twice');
       seen.add(k);
     }
     return tx(() => {
-      let changed = 0, unchanged = 0; const skipped = [];
+      let changed = 0, unchanged = 0, approved = 0; const skipped = [];
+      const finCodes = new Set();
       for (const c of body.edits) {
-        try { const r = directEdit(me, { code: c.code, year: body.year, field: c.field, newValue: c.newValue, reason }); if (r.changed) changed++; else unchanged++; }
-        catch (e) { if (e && (e.code === 404 || e.code === 409)) skipped.push({ code: c.code, field: c.field, message: e.message }); else throw e; }
+        try {
+          const r = directEdit(me, { code: c.code, year: body.year, field: c.field, newValue: c.newValue, reason });
+          if (r.changed) changed++; else unchanged++;
+          if (/^final_/.test(String(c.field || ''))) finCodes.add(c.code);
+        } catch (e) { if (e && (e.code === 404 || e.code === 409)) skipped.push({ code: c.code, field: c.field, message: e.message }); else throw e; }
       }
-      audit(me.email, 'Batch edit', body.edits.length + ' cells ' + body.year, '-', changed + ' changed, ' + unchanged + ' unchanged, ' + skipped.length + ' skipped (' + reason.slice(0, 200) + ')');
-      return { ok: true, changed, unchanged, skipped };
+      if (approveEdited && finCodes.size) {
+        const y = Number(body.year), ts = stamp();
+        for (const code of finCodes) {
+          const e = one("SELECT id FROM employee WHERE code=? AND role='Engineer'", code);
+          if (!e) continue;
+          const res = run("UPDATE assessment_status SET status='Approved', goal_done=1, updated_at=? WHERE employee_id=? AND year=? AND status<>'Approved'", ts, e.id, y);
+          if (res && res.changes > 0) approved++;
+        }
+      }
+      audit(me.email, 'Batch edit', body.edits.length + ' cells ' + body.year, '-', changed + ' changed, ' + unchanged + ' unchanged' + (approved ? ', ' + approved + ' approved' : '') + ', ' + skipped.length + ' skipped (' + reason.slice(0, 200) + ')');
+      return { ok: true, changed, unchanged, approved, skipped };
     });
   }
   // Admin: edit an engineer's entire assessment form (Personal goal, Self, Reviewer, Final, Notes, L&D, Status) in one atomic transaction.

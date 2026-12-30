@@ -541,10 +541,27 @@ function engineerRow(year, r, codes, me, cy) {
       subLd[sid] = { plan: s.ld_plan || '', actual: s.ld_actual || '' };
     }
   }
+  let adminLevels;
+  if (isAdmin(me)) {
+    const self = {}, selfSub = {}, reviewer = {}, reviewerSub = {}, final = {}, finalSub = {};
+    for (const c of codes) {
+      const a = r.ass[c]; if (!a) continue;
+      if (a.self_level != null) self[c] = a.self_level;
+      if (a.reviewer_level != null) reviewer[c] = a.reviewer_level;
+      if (a.final_level != null) final[c] = a.final_level;
+    }
+    for (const [sid, s] of Object.entries(r.subAss || {})) {
+      if (s.self_level != null) selfSub[sid] = s.self_level;
+      if (s.reviewer_level != null) reviewerSub[sid] = s.reviewer_level;
+      if (s.final_level != null) finalSub[sid] = s.final_level;
+    }
+    adminLevels = { self, selfSub, reviewer, reviewerSub, final, finalSub };
+  }
   return {
     code: r.code, name: r.name, email: r.email, section: r.section, department: r.department || 'Default', manager: r.manager_email, exp: r.exp_years,
     status: r.status, dstatus: r.dstatus, goalStage: r.goal_done === 0 && r.status === 'Draft' && !!(cy && cy.goal_due), avg: r1(r.avg), levels: r.finals, subLevels: r.subFinals, goals, subGoals, provisional, ldBySkill, subLd, gap: r.gap, overdue: r.overdue, dueSoon: r.dueSoon, due: (r.overdue || r.dueSoon) ? stageDue(cy, r.status, r.goal_done !== 1) : null,
     ldPlan: ld.a ? ld.a.ld_plan : null, ldActual: ld.a ? ld.a.ld_actual : null, ldSkill: ld.c,
+    ...(adminLevels ? { adminLevels } : {}),
   };
 }
 function engineers(year, me, q) {

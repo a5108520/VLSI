@@ -766,5 +766,27 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
     dSkF.ldPlan === 'Skill plan full' && dSkF.ldActual === 'Skill actual full' &&
     dSubF.ldPlan === 'Sub plan full' && dSubF.ldActual === 'Sub actual full',
     { status: detFull.engineer.status, dSubF, notes: [dSkF.reviewerNote, dSkF.finalNote], ld: [dSkF.ldPlan, dSkF.ldActual] });
+
+  // Unified inline Admin edit: adminLevels visibility + mixed batch + approveEdited
+  const hmAdm = (await call('GET', '/api/heatmap', BOOT, undefined, 2027)).j.sections.flatMap(s => s.engineers).find(x => x.code === 'NEW_ENG');
+  const hmEng = (await call('GET', '/api/heatmap', 'new.eng@renesas.com', undefined, 2027)).j.sections.flatMap(s => s.engineers).find(x => x.code === 'NEW_ENG');
+  check('heatmap exposes adminLevels only to Admin', !!hmAdm && !!hmAdm.adminLevels && hmAdm.adminLevels.selfSub[fSub.id] === 2 && !!hmEng && !hmEng.adminLevels, { hasAdm: !!(hmAdm && hmAdm.adminLevels), hasEng: !!(hmEng && hmEng.adminLevels) });
+  await call('POST', '/api/admin/direct-edit-form', BOOT, { code: 'NEW_ENG', year: 2027, dstatus: 'Draft', reason: 'reset draft', skills: {} }, 2027);
+  r = await call('POST', '/api/admin/direct-edit-batch', BOOT, {
+    year: 2027,
+    reason: 'mixed inline admin edit',
+    approveEdited: true,
+    edits: [
+      { code: 'NEW_ENG', field: 'goal_sub:' + fSub.id, newValue: 4 },
+      { code: 'NEW_ENG', field: 'self_sub:' + fSub.id, newValue: 3 },
+      { code: 'NEW_ENG', field: 'reviewer_sub:' + fSub.id, newValue: 4 },
+      { code: 'NEW_ENG', field: 'final_sub:' + fSub.id, newValue: 5 },
+    ],
+  }, 2027);
+  const detMix = (await call('GET', '/api/engineer/NEW_ENG', BOOT, undefined, 2027)).j;
+  const subMix = detMix.skills.find(k => k.code === fSk.code).subs.find(b => b.id === fSub.id);
+  check('direct-edit-batch accepts mixed goal/self/reviewer/final edits and approveEdited approves',
+    r.s === 200 && r.j.approved === 1 && detMix.engineer.status === 'Approved' && subMix.goal === 4 && subMix.self === 3 && subMix.reviewer === 4 && subMix.final === 5,
+    { res: r.j, status: detMix.engineer.status, subMix });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });
