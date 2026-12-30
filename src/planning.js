@@ -131,6 +131,72 @@ function create(db, { HttpError, audit, nowD }) {
     return out;
   }
 
+  function parsePlanMode(q, fallback) {
+    const def = fallback || 'active_draft';
+    const v = String((q && q.get('planMode')) || '').trim();
+    return ['active_draft', 'active', 'none'].includes(v) ? v : def;
+  }
+
+  // Project overlapping saved plans into a quarter as read-only "plan" allocations (never stored in plan_allocation).
+  // Deduplicates sibling scenarios (Active > Draft, latest updated) and skips any project already present as human Actual.
+  function computePeriodPlanAllocations(period, mode, actualAllocByEmp) {
+    const out = new Map();
+    if (!mode || mode === 'none') return out;
+    const qStart = periodToMonth(period);
+    if (qStart == null) return out;
+    const qEnd = qStart + 3;
+    const sql = mode === 'active'
+      ? "SELECT id, name, subproject, scenario, status, period, duration_months, created_by FROM plan_project WHERE status='Active' ORDER BY updated_at DESC, id DESC"
+      : "SELECT id, name, subproject, scenario, status, period, duration_months, created_by FROM plan_project WHERE status IN ('Active','Draft') ORDER BY CASE status WHEN 'Active' THEN 0 ELSE 1 END, updated_at DESC, id DESC";
+    const rows = all(sql);
+    const seenPairs = new Set();
+    const chosen = [];
+    for (const p of rows) {
+      const pair = normKey(p.name) + '|' + normKey(p.subproject);
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
+      const pStart = periodToMonth(p.period);
+      if (pStart == null) continue;
+      const pEnd = pStart + Math.max(1, Number(p.duration_months) || 3);
+      if (!(pStart < qEnd && qStart < pEnd)) continue;
+      chosen.push(p);
+    }
+    if (!chosen.length) return out;
+    const byId = new Map(chosen.map(p => [Number(p.id), p]));
+    const marks = chosen.map(() => '?').join(',');
+    const ros = all(`SELECT project_id, employee_id, SUM(alloc_pct) pct FROM plan_roster WHERE project_id IN (${marks}) GROUP BY project_id, employee_id`, ...chosen.map(p => p.id));
+    for (const r of ros) {
+      const pct = Number(r.pct) || 0;
+      if (pct <= 0) continue;
+      const p = byId.get(Number(r.project_id));
+      if (!p) continue;
+      const eid = Number(r.employee_id);
+      const lbl = projFullLabel(p.name, p.subproject);
+      const actualList = actualAllocByEmp && actualAllocByEmp.get(eid);
+      if (actualList && actualList.length) {
+        const allocNames = new Set(actualList.map(a => normKey(a.project)));
+        if (allocNames.has(normKey(lbl)) || (!String(p.subproject || '').trim() && allocNames.has(normKey(p.name)))) continue;
+      }
+      let arr = out.get(eid);
+      if (!arr) { arr = []; out.set(eid, arr); }
+      arr.push({
+        project: lbl,
+        pct: Math.min(100, Math.round(pct)),
+        source: 'plan',
+        projectId: p.id,
+        scenario: p.scenario || 'Baseline',
+        status: p.status,
+        startPeriod: p.period,
+        durationMonths: p.duration_months,
+        createdBy: p.created_by || '',
+      });
+    }
+    for (const arr of out.values()) {
+      arr.sort((a, b) => b.pct - a.pct || a.project.localeCompare(b.project));
+    }
+    return out;
+  }
+
   function periodList(center) {
     const def = defaultPeriod();
     const set = new Set();
@@ -143,6 +209,11 @@ function create(db, { HttpError, audit, nowD }) {
     for (const tbl of ['plan_project', 'plan_allocation', 'plan_alloc_request']) {
       try { for (const r of all('SELECT DISTINCT period FROM ' + tbl)) if (isPeriod(r.period)) set.add(r.period); } catch (_) {}
     }
+    try {
+      for (const r of all("SELECT period, duration_months FROM plan_project WHERE status IN ('Active','Draft')")) {
+        for (const sp of spannedPeriods(r.period, r.duration_months)) set.add(sp);
+      }
+    } catch (_) {}
     return [...set].sort();
   }
   const parsePeriod = q => {
@@ -231,6 +302,7 @@ function create(db, { HttpError, audit, nowD }) {
   function loadEngineers(year, period, opts) {
     const o = opts || {};
     const includeUnapproved = !!o.includeUnapproved;
+    const planMode = o.planMode || 'none';
     const viewerId = o.viewerId != null ? Number(o.viewerId) : null;
     const viewerIsAdmin = !!o.viewerIsAdmin;
     const emps = all("SELECT id, code, name, email, department, section, exp_years, reviewer_id, approver_id FROM employee WHERE role='Engineer' AND active=1 ORDER BY department, section, code");
@@ -306,15 +378,19 @@ function create(db, { HttpError, audit, nowD }) {
       let obj = goals.get(r.id); if (!obj) { obj = {}; goals.set(r.id, obj); }
       obj[r.code] = r.g;
     }
-    // Allocations for selected period
+    // Allocations for selected period (Actual = human-filled plan_allocation; Plan = live projected saved plans)
     const allocs = new Map();
-    for (const r of all('SELECT employee_id id, project_name project, pct FROM plan_allocation WHERE period=? ORDER BY pct DESC, project_name', period)) {
+    for (const r of all('SELECT employee_id id, project_name project, pct, updated_by, updated_at FROM plan_allocation WHERE period=? ORDER BY pct DESC, project_name', period)) {
       let a = allocs.get(r.id); if (!a) { a = []; allocs.set(r.id, a); }
-      a.push({ project: r.project, pct: r.pct });
+      a.push({ project: r.project, pct: r.pct, source: 'actual', updatedBy: r.updated_by || '', updatedAt: r.updated_at || '' });
     }
+    const planAllocs = computePeriodPlanAllocations(period, planMode, allocs);
     return emps.map(e => {
       const al = allocs.get(e.id) || [];
-      const allocPct = al.reduce((s, x) => s + x.pct, 0);
+      const pl = planAllocs.get(e.id) || [];
+      const actualAllocPct = al.reduce((s, x) => s + x.pct, 0);
+      const planAllocPct = pl.reduce((s, x) => s + x.pct, 0);
+      const allocPct = actualAllocPct + planAllocPct;
       return {
         id: e.id,
         code: e.code,
@@ -331,8 +407,12 @@ function create(db, { HttpError, audit, nowD }) {
         subSkills: subFinals.get(e.id) || {},
         goals: goals.get(e.id) || {},
         allocations: al,
+        planAllocations: pl,
+        actualAllocPct,
+        planAllocPct,
         allocPct,
         freePct: Math.max(0, 100 - allocPct),
+        actualFreePct: Math.max(0, 100 - actualAllocPct),
       };
     });
   }
@@ -472,13 +552,14 @@ function create(db, { HttpError, audit, nowD }) {
     needCap(sc);
     const period = parsePeriod(q);
     const includeUnapproved = parseUnapproved(q);
+    const planMode = parsePlanMode(q, 'active_draft');
     const deptF = String(q.get('department') || 'All').trim();
     const secF = String(q.get('section') || 'All').trim();
     const mults = getMultipliers();
     const multMap = multMapOf(mults);
     const skills = activeSkills(year);
     const subs = activeSubskills(year);
-    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' }).filter(sc.canViewEmp);
+    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin', planMode }).filter(sc.canViewEmp);
     const departments = [...new Set(allEngs.map(e => e.department))].sort();
     const sections = [...new Set(allEngs.map(e => e.department === 'Default' ? e.section : e.department + '/' + e.section))].sort();
     const engs = allEngs.filter(e => {
@@ -605,6 +686,10 @@ function create(db, { HttpError, audit, nowD }) {
     }
     const totalFreeFte = freeFteOf(engs);
     const totalFreePctAvg = engs.length ? Math.round((100 * totalFreeFte) / engs.length) : 0;
+    const actualFreeFte = r2(engs.reduce((s, e) => s + (e.actualFreePct || 0) / 100, 0));
+    const actualBookedFte = r2(engs.reduce((s, e) => s + (e.actualAllocPct || 0) / 100, 0));
+    const planBookedFte = r2(engs.reduce((s, e) => s + (e.planAllocPct || 0) / 100, 0));
+    const planBookedCount = engs.filter(e => (e.planAllocPct || 0) > 0).length;
     const totalSkills = {};
     let criticalSkills = 0, warnSkills = 0;
     for (const k of skills) {
@@ -638,6 +723,7 @@ function create(db, { HttpError, audit, nowD }) {
       year,
       period,
       includeUnapproved,
+      planMode,
       provisionalCount: engs.filter(e => isProvSrc(e.skillSource)).length,
       periods: periodList(period),
       multipliers: mults,
@@ -649,6 +735,10 @@ function create(db, { HttpError, audit, nowD }) {
         engineers: engs.length,
         freeFte: totalFreeFte,
         freePctAvg: totalFreePctAvg,
+        actualFreeFte,
+        actualBookedFte,
+        planBookedFte,
+        planBookedCount,
         estEmQtr: totalStats.estEmQtr,
         freeEstEmQtr: totalStats.freeEstEmQtr,
         plannedDemandEm: r2(plannedDemandEm),
@@ -683,6 +773,8 @@ function create(db, { HttpError, audit, nowD }) {
         return {
           id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
           exp: e.exp, skillYear: e.skillYear, skillSource: e.skillSource, skills: e.skills, goals: e.goals,
+          allocations: e.allocations, planAllocations: e.planAllocations,
+          actualAllocPct: e.actualAllocPct, planAllocPct: e.planAllocPct, actualFreePct: e.actualFreePct,
           allocPct: e.allocPct, freePct: e.freePct,
           avgMult,
           estEmQtr: r2(avgMult * 3),
@@ -1138,9 +1230,12 @@ function create(db, { HttpError, audit, nowD }) {
     const sc = scopeOf(me);
     const period = parsePeriod(q);
     const includeUnapproved = sc.isManager && parseUnapproved(q);
+    const planMode = sc.isManager
+      ? parsePlanMode(q, 'active_draft')
+      : (parsePlanMode(q, 'active') === 'none' ? 'none' : 'active');
     const deptF = String(q.get('department') || 'All').trim();
     const secF = String(q.get('section') || 'All').trim();
-    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin' });
+    const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin', planMode });
     const reqRows = new Map(all('SELECT * FROM plan_alloc_request WHERE period=?', period).map(r => [r.employee_id, r]));
     const parseSub = r => {
       if (!r || !r.submitted_json) return null;
@@ -1161,11 +1256,13 @@ function create(db, { HttpError, audit, nowD }) {
     if (!sc.isManager) {
       const own = allEngs.find(e => e.id === me.id);
       return {
-        year, period, periods: periodList(period), canManage: false, selfOnly: true,
+        year, period, periods: periodList(period), planMode, canManage: false, selfOnly: true,
         knownProjects,
         engineers: own ? [{
           id: own.id, code: own.code, name: own.name, email: own.email,
-          department: own.department, section: own.section, allocations: own.allocations,
+          department: own.department, section: own.section,
+          allocations: own.allocations, planAllocations: own.planAllocations,
+          actualAllocPct: own.actualAllocPct, planAllocPct: own.planAllocPct, actualFreePct: own.actualFreePct,
           allocPct: own.allocPct, freePct: own.freePct, request: fmtReq(reqRows.get(own.id)),
         }] : [],
         pendingApprovals: [],
@@ -1187,7 +1284,9 @@ function create(db, { HttpError, audit, nowD }) {
 
     const engineers = filtered.map(e => ({
       id: e.id, code: e.code, name: e.name, email: e.email,
-      department: e.department, section: e.section, allocations: e.allocations,
+      department: e.department, section: e.section,
+      allocations: e.allocations, planAllocations: e.planAllocations,
+      actualAllocPct: e.actualAllocPct, planAllocPct: e.planAllocPct, actualFreePct: e.actualFreePct,
       allocPct: e.allocPct, freePct: e.freePct,
       canEdit: sc.canManageEmp(e),
       request: fmtReq(reqRows.get(e.id)),
@@ -1233,7 +1332,7 @@ function create(db, { HttpError, audit, nowD }) {
 
     return {
       year, period, prevPeriod: prevPeriod(period), periods: periodList(period),
-      includeUnapproved,
+      includeUnapproved, planMode,
       provisionalCount: filtered.filter(e => isProvSrc(e.skillSource)).length,
       canManage: true, selfOnly: false, knownProjects,
       departments, sections, engineers, pendingApprovals, supplyDemand,

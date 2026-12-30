@@ -23,6 +23,7 @@
     savedView: 'table',
     savedFilter: 'active_draft',
     otherPlansMode: 'active_draft',
+    planMode: 'active_draft',
     rmStatus: 'active_draft',
     rmQuarters: 6,
     rmStart: '',
@@ -200,6 +201,70 @@
   };
   const dataSrcLabel = () => (plState.includeUnapproved ? 'Approved + Unapproved (provisional)' : 'Approved only');
 
+  const planModeSegHtml = () =>
+    '<span class="pl-seg soft" title="Include saved Project Estimator plans alongside human-filled Actual allocations">' +
+      '<button type="button" data-pmode="active_draft" class="' + (plState.planMode === 'active_draft' ? 'on' : '') + '">Actual + Plan</button>' +
+      '<button type="button" data-pmode="active" class="' + (plState.planMode === 'active' ? 'on' : '') + '">Actual + Active</button>' +
+      '<button type="button" data-pmode="none" class="' + (plState.planMode === 'none' ? 'on' : '') + '">Actual only</button>' +
+    '</span>';
+  const bindPlanModeSeg = reloadFn => {
+    document.querySelectorAll('[data-pmode]').forEach(b => {
+      b.onclick = () => {
+        const next = b.dataset.pmode;
+        if (next === plState.planMode) return;
+        plState.planMode = next;
+        reloadFn();
+      };
+    });
+  };
+  const actualChipHtml = a => {
+    const meta = [a.updatedBy ? ('Updated by ' + a.updatedBy) : '', a.updatedAt || ''].filter(Boolean).join(' · ');
+    const tip = 'Actual (human-filled)|' + a.project + ': ' + a.pct + '%' + (meta ? '|' + meta : '');
+    return '<span class="pl-chip is-actual" data-tip="' + esc(tip) + '"><span class="pl-src src-act">Actual</span>' + esc(a.project) + ' <b>' + a.pct + '%</b></span>';
+  };
+  const planChipHtml = (p, clickable) => {
+    const isDraft = p.status === 'Draft';
+    const srcLbl = isDraft ? 'Plan · Draft' : 'Plan · Active';
+    const srcCls = isDraft ? 'src-draft' : 'src-plan';
+    const tip = 'Saved Plan (auto-synced)|' + p.project + ': ' + p.pct + '%' +
+      '|Scenario: ' + (p.scenario || 'Baseline') + ' · Status: ' + (p.status || 'Active') +
+      '|Window: ' + (p.startPeriod || '') + ' (' + (p.durationMonths || 3) + ' mo)' +
+      (p.createdBy ? '|Planner: ' + p.createdBy : '') +
+      (clickable && p.projectId != null ? '|Click to open in Project Estimator' : '');
+    const attr = clickable && p.projectId != null ? ' data-open-plan="' + p.projectId + '"' : '';
+    return '<span class="pl-chip is-plan' + (isDraft ? ' is-draft' : '') + (clickable && p.projectId != null ? ' clk' : '') + '"' + attr + ' data-tip="' + esc(tip) + '"><span class="pl-src ' + srcCls + '">' + srcLbl + '</span>' + esc(p.project) + ' <b>' + p.pct + '%</b></span>';
+  };
+  const allocLegendHtml = () =>
+    '<div class="pl-srcleg">' +
+      '<span><span class="pl-src src-act">Actual</span> Human-filled allocation (editable)</span>' +
+      '<span><span class="pl-src src-plan">Plan · Active</span> Auto-synced Active plan</span>' +
+      '<span><span class="pl-src src-draft">Plan · Draft</span> Auto-synced Draft plan</span>' +
+      '<span class="nv">Human Actual overrides Saved Plan for the same project (no double-counting).</span>' +
+    '</div>';
+  const stackedAllocBarHtml = (actualPct, planPct) => {
+    const a = Math.max(0, Number(actualPct) || 0);
+    const p = Math.max(0, Number(planPct) || 0);
+    const tot = a + p;
+    const isOver = tot > 100;
+    const aW = Math.min(100, a);
+    const pW = Math.min(Math.max(0, 100 - aW), p);
+    return '<div class="pl-bar stacked">' +
+      (aW > 0 ? '<i class="b-act" style="width:' + aW + '%"></i>' : '') +
+      (pW > 0 ? '<i class="' + (isOver ? 'b-plan-over' : 'b-plan') + '" style="width:' + pW + '%"></i>' : '') +
+    '</div>';
+  };
+  const allocBreakdownText = (actualPct, planPct, freePct) => {
+    const a = Math.max(0, Number(actualPct) || 0);
+    const p = Math.max(0, Number(planPct) || 0);
+    const tot = a + p;
+    const fr = freePct != null ? freePct : Math.max(0, 100 - tot);
+    const parts = [];
+    if (a > 0) parts.push(a + '% actual');
+    if (p > 0) parts.push(p + '% plan');
+    const detail = parts.length > 1 ? (parts.join(' + ') + ' &middot; ') : (p > 0 ? (p + '% plan &middot; ') : '');
+    return '<small><b>' + tot + '%</b>' + (tot > 100 ? ' <span class="bad">over</span>' : ' (' + detail + fr + '% free)') + '</small>';
+  };
+
   const normKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   function computeCrossPlanLoads(allProjects, targetPlan, engs, mode) {
     const out = new Map();
@@ -315,7 +380,7 @@
     const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
     const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
     const syncBtn = (!plan.isDraft && o.canSync && plan.id != null && consTeam.some(m => m.planPct > 0))
-      ? '<button type="button" class="btn" data-psync="' + plan.id + '" title="Push this plan&#39;s team percentages into the Allocations tab for ' + esc(plan.period) + '">Sync to Allocations</button>'
+      ? '<button type="button" class="btn" data-psync="' + plan.id + '" title="Commit this plan&#39;s team percentages as Actual (human-confirmed) allocations for ' + esc(plan.period) + '">Sync to Allocations</button>'
       : '';
     const openBtn = (!o.isCurrent && o.canOpen && plan.id != null)
       ? '<button type="button" class="btn pri" data-pload="' + plan.id + '">Edit in Estimator</button>'
@@ -343,8 +408,8 @@
             const opTip = m.otherPlans.length
               ? m.name + ' — overlapping saved plans|' + m.otherPlans.map(x => x.label + ' (' + x.status + ', ' + x.period + '): ' + x.pct + '%').join('|')
               : '';
-            const commHtml = '<small>' + m.existingAllocPct + '% alloc' +
-              (m.otherPlanPct > 0 ? ' &middot; <b class="pl-oplan" data-tip="' + esc(opTip) + '">+' + m.otherPlanPct + '% other</b>' : '') +
+            const commHtml = '<small>' + m.existingAllocPct + '% actual' +
+              (m.otherPlanPct > 0 ? ' &middot; <b class="pl-oplan" data-tip="' + esc(opTip) + '">+' + m.otherPlanPct + '% other plans</b>' : '') +
               ' &middot; ' + m.effFreePct + '% free</small>';
             return '<tr>' +
               '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
@@ -576,6 +641,7 @@
     if (plState.dept !== 'All') qs.set('department', plState.dept);
     if (plState.section !== 'All') qs.set('section', plState.section);
     if (plState.includeUnapproved) qs.set('unapproved', '1');
+    qs.set('planMode', plState.planMode);
     const d = await api('/api/planning/capacity?' + qs.toString());
     plState.period = d.period;
     const sum = d.summary;
@@ -677,10 +743,16 @@
         const [erCls, erTxt] = engRdyMap[e.readiness] || ['gry', 'Unrated'];
         const eFreeScaled = (e.freeEstEmQtr != null ? e.freeEstEmQtr : 0) * uMult;
         const eTotScaled = (e.estEmQtr != null ? e.estEmQtr : 0) * uMult;
-        const eTip = e.name + ' (' + e.code + ')|Avg mult: ' + (e.avgMult != null ? e.avgMult.toFixed(2) + 'x' : '-') + '|Est. ' + uQtr + ' (avg mult): ~' + r1(eTotScaled) + ' total / ~' + r1(eFreeScaled) + ' free|Free: ' + e.freePct + '% (' + e.allocPct + '% allocated)';
+        const actItems = (e.allocations || []).map(a => '[Actual] ' + a.project + ' ' + a.pct + '%');
+        const plItems = (e.planAllocations || []).map(p => '[Plan · ' + p.status + '] ' + p.project + ' ' + p.pct + '%');
+        const loadLines = actItems.concat(plItems);
+        const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
+        const ePlPct = e.planAllocPct || 0;
+        const eTip = e.name + ' (' + e.code + ')|Avg mult: ' + (e.avgMult != null ? e.avgMult.toFixed(2) + 'x' : '-') + '|Est. ' + uQtr + ' (avg mult): ~' + r1(eTotScaled) + ' total / ~' + r1(eFreeScaled) + ' free|Free: ' + e.freePct + '% (' + eActPct + '% actual' + (ePlPct > 0 ? ' + ' + ePlPct + '% plan' : '') + ')' + (loadLines.length ? '|' + loadLines.join('|') : '');
+        const subBreakdown = ePlPct > 0 ? (' &middot; <span class="pl-oplan">' + eActPct + '% act + ' + ePlPct + '% plan</span>') : '';
         const nameCell = '<td class="l pl-esc" data-tip="' + esc(eTip) + '">' +
           '<div class="pl-sctop"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span> ' + srcBadge(e.skillSource) + '</div>' +
-          '<div class="pl-scsub">' + e.freePct + '% free &middot; ~' + r1(eFreeScaled) + ' free ' + uQtr + '</div></td>';
+          '<div class="pl-scsub">' + e.freePct + '% free' + subBreakdown + ' &middot; ~' + r1(eFreeScaled) + ' free ' + uQtr + '</div></td>';
         const skCells = d.skills.map(k => {
           const lv = e.skills[k.code];
           if (lv == null) return '<td class="pl-ec nv">-</td>';
@@ -753,14 +825,14 @@
         '<div><b>Ready (L3+) EM</b><p>Counts <b>only L3&ndash;L5</b> engineers&rsquo; quarterly EM so junior-only teams do not look falsely ready to lead delivery.</p></div>' +
         '<div><b>Team Est. EM (Scope column)</b><p>Uses each engineer&rsquo;s <i>average</i> multiplier across rated skills (&times;3 months) so the section total does <b>not</b> double-count engineers across multiple skills.</p></div>' +
         '<div><b>Team &amp; Skill Readiness</b><p><b>Ready</b> = L4+ lead &amp; 2+ L3+ ready (team: &ge;50% skills ready &amp; &ge;1 lead). <b>L3 only</b> = 2+ L3s, no L4+ lead. <b>1 ready / Watch</b> = bus-factor risk. <b>Busy</b> = no free ready capacity. <b>0 ready / Gap</b> = critical shortage.</p></div>' +
-        '<div><b>Free resource &amp; Planned Demand</b><p><code>Free FTE = &Sigma;(free % / 100)</code> for ' + esc(d.period) + ' from <b>Allocations</b>. Hover the <b>Total</b> row to see planned demand EM from non-archived plans.</p></div>' +
+        '<div><b>Free resource &amp; Planned Demand</b><p><code>Free FTE = &Sigma;(free % / 100)</code> for ' + esc(d.period) + '. Automatically combines human-filled <b>Actual</b> allocations with overlapping <b>Saved Plans</b> based on the <i>Actual + Plan</i> / <i>Actual + Active</i> / <i>Actual only</i> toggle. Hover the <b>Total</b> row to see planned demand EM from non-archived plans.</p></div>' +
       '</div></details>';
 
     const freeBarPct = Math.min(100, Math.max(0, sum.freePctAvg || 0));
     const freeEmTot = (sum.freeEstEmQtr != null ? sum.freeEstEmQtr : 0) * uMult;
     const totEmTot = (sum.estEmQtr != null ? sum.estEmQtr : 0) * uMult;
     const demandNote = sum.plannedDemandEm > 0 ? ('|Planned demand (' + d.period + '): ' + r1(sum.plannedDemandEm * uMult) + ' ' + uQtr) : '';
-    const freeKpiTip = 'Sum of (free % / 100) across all engineers in ' + d.period + '.|Unallocated engineers count as 100% free.|Team Est. capacity (avg mult, no double-count): ~' + r1(totEmTot) + ' total / ~' + r1(freeEmTot) + ' free ' + uQtr + demandNote;
+    const freeKpiTip = 'Sum of (free % / 100) across all engineers in ' + d.period + '.|Actual booked: ' + r1(sum.actualBookedFte || 0) + ' FTE | Saved plans (auto-synced): ' + r1(sum.planBookedFte || 0) + ' FTE (' + (sum.planBookedCount || 0) + ' eng)|Free: ' + r1(sum.freeFte) + ' FTE (Actual-only free: ' + r1(sum.actualFreeFte != null ? sum.actualFreeFte : sum.freeFte) + ' FTE)|Team Est. capacity (avg mult, no double-count): ~' + r1(totEmTot) + ' total / ~' + r1(freeEmTot) + ' free ' + uQtr + demandNote;
     $('#view').innerHTML =
       '<h2 class="pg">Resource planning &mdash; Capacity &amp; Risk</h2>' +
       '<p class="lead">Skill-weighted quarterly capacity (<b>' + uQtr + '</b>), free resource, and team readiness for <b>' + esc(d.period) + '</b>.</p>' +
@@ -776,6 +848,7 @@
             '<button type="button" data-cunit="HC" class="' + (capUnit === 'HC' ? 'on' : '') + '">Eff. HC</button>' +
           '</span>' +
           unappSegHtml() +
+          planModeSegHtml() +
           '<span class="pl-seg soft"><button type="button" data-pfree="0" class="' + (!plState.showFree ? 'on' : '') + '">Total + Free</button><button type="button" data-pfree="1" class="' + (plState.showFree ? 'on' : '') + '">Free only</button></span>' +
           '<button class="btn" id="plCapXlsx">Excel</button>' +
           (d.canEditMult ? '<a class="btn" href="#admin/planning" title="Configure L1-L5 multipliers in Admin console">Multipliers (Admin)</a>' : '') +
@@ -816,6 +889,7 @@
       b.onclick = () => { plState.capUnit = b.dataset.cunit; pageCapacity(); };
     });
     bindUnappSeg(() => pageCapacity());
+    bindPlanModeSeg(() => pageCapacity());
     document.querySelectorAll('[data-pfree]').forEach(b => {
       b.onclick = () => { plState.showFree = b.dataset.pfree === '1'; pageCapacity(); };
     });
@@ -842,11 +916,11 @@
         return [c.effHc, c.freeEffHc, c.estEm != null ? c.estEm : r2(c.effHc * 3), c.freeEstEm != null ? c.freeEstEm : r2(c.freeEffHc * 3), c.netEstEm != null ? c.netEstEm : r2(c.effHc * 3), c.readyEstEm != null ? c.readyEstEm : 0, c.l45, c.l3, c.l12, (rdyLabelMap[c.readiness] || ['', ''])[1], riskLabel(c.busRisk)];
       })));
       d.matrix.forEach(pushRow); pushRow(d.total);
-      const eRows = [['Code', 'Name', 'Department', 'Section', 'Exp (yrs)', 'Skill Year', 'Readiness', 'Avg Mult', 'Est EM/qtr', 'Free Est EM/qtr', 'Allocated %', 'Free %'].concat(d.skills.flatMap(k => [k.code + ' Lv', k.code + ' Est EM', k.code + ' Free Est EM']))];
+      const eRows = [['Code', 'Name', 'Department', 'Section', 'Exp (yrs)', 'Skill Year', 'Readiness', 'Avg Mult', 'Est EM/qtr', 'Free Est EM/qtr', 'Actual Alloc %', 'Saved Plan %', 'Allocated %', 'Free %'].concat(d.skills.flatMap(k => [k.code + ' Lv', k.code + ' Est EM', k.code + ' Free Est EM']))];
       d.engineers.forEach(e => eRows.push([
         e.code, e.name, e.department, e.section, e.exp == null ? '' : e.exp, e.skillYear || '',
         (engRdyMap[e.readiness] || ['', ''])[1], e.avgMult != null ? e.avgMult : '', e.estEmQtr != null ? e.estEmQtr : '', e.freeEstEmQtr != null ? e.freeEstEmQtr : '',
-        e.allocPct, e.freePct,
+        e.actualAllocPct != null ? e.actualAllocPct : e.allocPct, e.planAllocPct || 0, e.allocPct, e.freePct,
       ].concat(d.skills.flatMap(k => {
         const lv = e.skills[k.code];
         const se = e.skillEm && e.skillEm[k.code];
@@ -884,7 +958,10 @@
           const eFree = eTot * ((e.freePct || 0) / 100);
           const mentorTxt = !mi ? '-' : lv >= 4 ? ('Cap ' + mi.mentor_cap + ' jr') : lv <= 2 ? ('-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl) : '-';
           const tag = lv >= 4 ? '<span class="pl-risk r-ok">Lead</span>' : lv === 3 ? '<span class="pl-risk r-blu">Ready</span>' : (lv <= 2 && g > lv ? '<span class="pl-risk r-amb">Growth &rarr; L' + g + '</span>' : (lv != null && lv <= 2 ? '<span class="pl-risk r-red">Junior</span>' : ''));
-          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small> ' + srcBadge(e.skillSource) + '</td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
+          const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
+          const ePlPct = e.planAllocPct || 0;
+          const freeSub = ePlPct > 0 ? ('<br><small class="nv">' + (eActPct > 0 ? eActPct + '% act + ' : '') + ePlPct + '% plan</small>') : '';
+          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small> ' + srcBadge(e.skillSource) + '</td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%' + freeSub + '</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
         }).join('');
         mDialog({
           title: 'Talent Finder — ' + sk + ' (' + sc + ')',
@@ -1290,7 +1367,7 @@
             '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
             '<div><b>Cross-plan overbooking</b><span>Team Picker, Auto-suggest, and Consolidated Team subtract overlapping saved plans (toggle <i>Active + Draft</i> / <i>Active only</i> / <i>Ignore other plans</i>). Sibling scenarios of the same project/sub-project and plans already synced to <b>Allocations</b> are never double-counted.</span></div>' +
-            '<div><b>Sync to Allocations</b><span>On any saved plan&rsquo;s expanded team, click <b>Sync to Allocations</b> to push its member % directly into the Allocations tab (updates Capacity &amp; Risk free capacity too).</span></div>' +
+            '<div><b>Sync to Allocations</b><span>Saved plans auto-sync into <b>Capacity &amp; Risk</b> and <b>Allocations</b> with a dashed <b>Plan</b> label. On any saved plan&rsquo;s expanded team, click <b>Sync to Allocations</b> to commit its member % as human-confirmed <b>Actual</b> allocations.</span></div>' +
             '<div><b>Project statuses &amp; resource flush</b><span><b>Closed</b> = completed project kept for history; <b>Archived</b> = cancelled/superseded scenario. Both immediately flush load from overbooking, Auto-suggest, Planned demand, and default views &mdash; and optionally remove synced rows from the <b>Allocations</b> tab.</span></div>' +
           '</div>' +
         '</details>';
@@ -2147,6 +2224,7 @@
     if (plState.dept !== 'All') qs.set('department', plState.dept);
     if (plState.section !== 'All') qs.set('section', plState.section);
     if (plState.includeUnapproved) qs.set('unapproved', '1');
+    qs.set('planMode', plState.planMode);
     const d = await api('/api/planning/allocations?' + qs.toString());
     plState.period = d.period;
 
@@ -2155,9 +2233,21 @@
       const own = d.engineers[0];
       const req = own ? own.request : null;
       const canSub = req && (req.status === 'Requested' || req.status === 'Rejected');
-      const curHtml = own && own.allocations.length
-        ? own.allocations.map(a => '<span class="pl-chip">' + esc(a.project) + ' <b>' + a.pct + '%</b></span>').join(' ')
+      const ownPlans = (own && own.planAllocations) || [];
+      const curChips = []
+        .concat(((own && own.allocations) || []).map(actualChipHtml))
+        .concat(ownPlans.map(p => planChipHtml(p, false)));
+      const curHtml = curChips.length
+        ? curChips.join(' ')
         : '<span class="nv">No allocation recorded yet for ' + esc(d.period) + '.</span>';
+      const ownActPct = own ? (own.actualAllocPct != null ? own.actualAllocPct : own.allocPct) : 0;
+      const ownPlPct = own ? (own.planAllocPct || 0) : 0;
+      const ownHead = ownPlPct > 0
+        ? ('Current projects (' + (own ? own.allocPct : 0) + '% occupied: ' + ownActPct + '% actual + ' + ownPlPct + '% planned &middot; ' + (own ? own.freePct : 100) + '% free)')
+        : ('Current projects (' + (own ? own.allocPct : 0) + '% allocated &middot; ' + (own ? own.freePct : 100) + '% free)');
+      const ownLeg = ownPlans.length
+        ? '<div class="pl-srcleg" style="margin-top:6px"><span><span class="pl-src src-act">Actual</span> Confirmed allocation</span><span><span class="pl-src src-plan">Plan · Active</span> Auto-synced Active project plan</span></div>'
+        : '';
       let reqHtml = '';
       if (canSub) {
         const bCls = req.status === 'Rejected' ? 'sent' : 'gfb';
@@ -2175,7 +2265,7 @@
         '<h2 class="pg">My Allocation &mdash; ' + esc(d.period) + '</h2>' +
         plTabs('allocations') +
         '<div class="flt"><label>Quarter ' + quarterControl('alPer', d.period, d.periods) + '</label></div>' +
-        '<div class="card"><h3>Current projects (' + (own ? own.allocPct : 0) + '% allocated &middot; ' + (own ? own.freePct : 100) + '% free)</h3><p>' + curHtml + '</p>' + reqHtml + '</div>';
+        '<div class="card"><h3>' + ownHead + '</h3><p>' + curHtml + '</p>' + ownLeg + reqHtml + '</div>';
       $('#alPer').onchange = e => { plState.period = e.target.value; pageAllocations(); };
       bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
       if ($('#alSelfBtn')) $('#alSelfBtn').onclick = () => {
@@ -2206,13 +2296,16 @@
       : '';
 
     const rowsHtml = d.engineers.map(e => {
-      const chips = e.allocations.map(a => '<span class="pl-chip">' + esc(a.project) + ' <b>' + a.pct + '%</b></span>').join(' ') || '<span class="nv">Free (0%)</span>';
-      const bCls = e.allocPct > 100 ? 'b-red' : e.allocPct >= 75 ? 'b-ok' : 'b-blu';
+      const actChips = (e.allocations || []).map(actualChipHtml);
+      const plChips = (e.planAllocations || []).map(p => planChipHtml(p, true));
+      const chips = actChips.concat(plChips).join(' ') || '<span class="nv">Free (0%)</span>';
+      const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
+      const ePlPct = e.planAllocPct || 0;
       const reqSt = e.request ? '<span class="pl-risk ' + (e.request.status === 'Submitted' ? 'r-blu' : e.request.status === 'Rejected' ? 'r-red' : e.request.status === 'Requested' ? 'r-amb' : 'r-ok') + '">' + esc(e.request.status) + '</span>' : '';
       return '<tr><td class="l"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small></td>' +
         '<td>' + esc(e.department === 'Default' ? e.section : e.department + '/' + e.section) + '</td>' +
         '<td class="l">' + chips + '</td>' +
-        '<td><div class="pl-bar"><i class="' + bCls + '" style="width:' + Math.min(100, e.allocPct) + '%"></i></div><small><b>' + e.allocPct + '%</b>' + (e.allocPct > 100 ? ' <span class="bad">over</span>' : ' (' + e.freePct + '% free)') + '</small></td>' +
+        '<td>' + stackedAllocBarHtml(eActPct, ePlPct) + allocBreakdownText(eActPct, ePlPct, e.freePct) + '</td>' +
         '<td>' + reqSt + '</td>' +
         '<td>' + (e.canEdit ? '<button class="btn" data-aled="' + esc(e.code) + '">Edit</button> <button class="btn" data-alrq="' + esc(e.code) + '">Request update</button>' : '') + '</td></tr>';
     }).join('');
@@ -2246,6 +2339,7 @@
         (d.departments.length > 1 ? '<label>Department <select id="alDep"><option>All</option>' + d.departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
         '<label>Section <select id="alSec"><option>All</option>' + d.sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label></div>' +
         '<div class="pl-bgrp">' + unappSegHtml() +
+        planModeSegHtml() +
         '<button class="btn" id="alPrevForm">Preview engineer form</button>' +
         '<button class="btn" id="alXlsx">Excel</button>' +
         '<button class="btn" id="alCopy">Copy from ' + esc(d.prevPeriod) + '</button>' +
@@ -2254,6 +2348,7 @@
       '</div>' +
       provisionalBannerHtml(d) +
       pendHtml +
+      allocLegendHtml() +
       '<div class="tblw"><table><thead><tr><th class="l">Engineer</th><th>Scope</th><th class="l">Projects (%)</th><th>Total</th><th>Update status</th><th></th></tr></thead><tbody>' +
       (rowsHtml || '<tr><td colspan="6" class="nv">No engineers in scope</td></tr>') +
       '</tbody></table></div>' +
@@ -2264,12 +2359,28 @@
     if ($('#alDep')) $('#alDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageAllocations(); };
     $('#alSec').onchange = e => { plState.section = e.target.value; pageAllocations(); };
     bindUnappSeg(() => pageAllocations());
+    bindPlanModeSeg(() => pageAllocations());
+    document.querySelectorAll('[data-open-plan]').forEach(el => {
+      el.onclick = () => {
+        plState.est = null;
+        plState.estId = Number(el.dataset.openPlan);
+        location.hash = '#planning/estimator';
+      };
+    });
     $('#alXlsx').onclick = () => {
-      const aRows = [['Code', 'Name', 'Email', 'Department', 'Section', 'Project', 'Allocation %', 'Engineer Total %', 'Free %', 'Update Status']];
+      const aRows = [['Code', 'Name', 'Email', 'Department', 'Section', 'Source', 'Project', 'Allocation %', 'Actual %', 'Saved Plan %', 'Total %', 'Free %', 'Update Status']];
       d.engineers.forEach(e => {
         const st = e.request ? e.request.status : '';
-        if (!e.allocations.length) aRows.push([e.code, e.name, e.email || '', e.department, e.section, '', 0, 0, 100, st]);
-        else e.allocations.forEach(a => aRows.push([e.code, e.name, e.email || '', e.department, e.section, a.project, a.pct, e.allocPct, e.freePct, st]));
+        const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
+        const ePlPct = e.planAllocPct || 0;
+        const acts = e.allocations || [];
+        const pls = e.planAllocations || [];
+        if (!acts.length && !pls.length) {
+          aRows.push([e.code, e.name, e.email || '', e.department, e.section, '', '', 0, 0, 0, 0, 100, st]);
+        } else {
+          acts.forEach(a => aRows.push([e.code, e.name, e.email || '', e.department, e.section, 'Actual', a.project, a.pct, eActPct, ePlPct, e.allocPct, e.freePct, st]));
+          pls.forEach(p => aRows.push([e.code, e.name, e.email || '', e.department, e.section, 'Saved Plan (' + p.status + ')', p.project, p.pct, eActPct, ePlPct, e.allocPct, e.freePct, st]));
+        }
       });
       const sdRows = [['Skill', 'Name', 'Effective Supply (EM)', 'Free Supply (EM)', 'Demand (EM)', 'Utilization %', 'Status']];
       d.supplyDemand.forEach(s => sdRows.push([s.skill, s.name, s.supplyEm, s.freeEm, s.demandEm, s.utilPct, s.demandEm > s.supplyEm ? 'Over capacity' : s.utilPct >= 80 ? 'Watch' : 'Healthy']));
@@ -2319,10 +2430,17 @@
       b.onclick = () => {
         const eng = d.engineers.find(x => x.code === b.dataset.aled);
         if (!eng) return;
-        editAllocModal('Edit allocation — ' + eng.name + ' (' + d.period + ')', eng.allocations, {
-          knownProjects: d.knownProjects, ok: 'Save allocation',
+        const pls = eng.planAllocations || [];
+        const planBanner = pls.length
+          ? '<div class="pl-planinfo"><b>Auto-synced saved plans (read-only):</b> ' +
+              pls.map(p => '<span class="pl-chip is-plan' + (p.status === 'Draft' ? ' is-draft' : '') + '"><span class="pl-src ' + (p.status === 'Draft' ? 'src-draft' : 'src-plan') + '">' + (p.status === 'Draft' ? 'Plan · Draft' : 'Plan · Active') + '</span>' + esc(p.project) + ' <b>' + p.pct + '%</b></span>').join(' ') +
+              '<div style="margin-top:4px"><small>Adding the same project name below as <b>Actual</b> replaces its Saved Plan estimate (no double-counting).</small></div></div>'
+          : '';
+        editAllocModal('Edit Actual allocation — ' + eng.name + ' (' + d.period + ')', eng.allocations, {
+          knownProjects: d.knownProjects, ok: 'Save Actual allocation',
+          previewBanner: planBanner,
           onSubmit: items => post('/api/planning/allocations/save', { code: eng.code, period: d.period, items }),
-        }).then(v => { if (v) { note('Updated allocation for ' + eng.name, true); pageAllocations(); } });
+        }).then(v => { if (v) { note('Updated Actual allocation for ' + eng.name, true); pageAllocations(); } });
       };
     });
     document.querySelectorAll('[data-papp]').forEach(b => {

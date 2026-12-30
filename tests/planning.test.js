@@ -175,9 +175,10 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('CSV import applies cleanly', r.s === 200 && r.j.applied === true && r.j.groups === 1, r);
 
   r = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2026-Q4');
+  const a02Al = r.j.engineers.find(e => e.code === 'A02');
   check('allocations returns supplyDemand and knownProjects (incl. parent / subproject)',
-    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100 && Array.isArray(r.j.knownProjects) && r.j.knownProjects.includes('RCAR-X5H') && r.j.knownProjects.includes('RCAR-X5H / SYNTHESIS'),
-    r.j && { rtl: r.j.supplyDemand.find(s => s.skill === 'RTL'), kp: r.j.knownProjects });
+    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && a02Al && a02Al.actualAllocPct === 100 && a02Al.allocPct === a02Al.actualAllocPct + a02Al.planAllocPct && Array.isArray(r.j.knownProjects) && r.j.knownProjects.includes('RCAR-X5H') && r.j.knownProjects.includes('RCAR-X5H / SYNTHESIS'),
+    r.j && { rtl: r.j.supplyDemand.find(s => s.skill === 'RTL'), kp: r.j.knownProjects, a02: a02Al && { actual: a02Al.actualAllocPct, plan: a02Al.planAllocPct, total: a02Al.allocPct } });
 
   // 6. Request self-update -> Engineer submit -> Reject -> Resubmit -> Approve flow + Bell notifications
   r = await post('/api/planning/allocations/submit-self', 'eng.a03@example.com', { period: '2026-Q4', items: [{ project: 'Sneak', pct: 50 }] });
@@ -211,7 +212,8 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('manager A approves with override', r.s === 200 && r.j.decision === 'Approved', r);
 
   r = await get('/api/planning/allocations', 'eng.a03@example.com', 'period=2026-Q4');
-  check('A03 allocation updated to 75% and status Approved', r.j.engineers[0].allocPct === 75 && r.j.engineers[0].request.status === 'Approved', r.j.engineers[0]);
+  const a03Al = r.j.engineers[0];
+  check('A03 allocation updated to 75% actual and status Approved', a03Al.actualAllocPct === 75 && a03Al.allocPct === a03Al.actualAllocPct + a03Al.planAllocPct && a03Al.request.status === 'Approved', a03Al);
 
   r = await get('/api/notifications', 'manager.a@example.com');
   check('manager A bell clears approval To do after decision', !r.j.todo.some(t => t.kind === 'planning' && /A03|Approve allocation update/.test(t.title + t.text)), r.j.todo);
@@ -337,6 +339,114 @@ const post = (p, as, body) => req('POST', p, as, body);
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pSubB.j.project.id });
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pSubAId });
     await post('/api/planning/allocations/save', 'head.dept@example.com', { code: leadA.code, period: '2027-Q2', items: [] });
+  }
+
+  // 8d. Auto-sync saved plans into Capacity & Risk and Allocations (Actual vs Plan distinction, isolated in 2028-Q1/Q2)
+  const cap28 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q1');
+  const engX = cap28.j.engineers.find(e => e.code === 'A01') || cap28.j.engineers[0];
+  if (engX) {
+    const asActive = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'AutoSync-Proj', subproject: 'RTL', scenario: 'Baseline', period: '2028-Q1', durationMonths: 6, status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engX.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    check('saved 6-month Active plan starting 2028-Q1 (no manual apply-allocations)', asActive.s === 200, asActive);
+    const asActiveId = asActive.j.project.id;
+
+    // 2) Capacity & Risk in both 2028-Q1 and 2028-Q2 auto-reflect the saved plan
+    const cQ1 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q1');
+    const cQ2 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q2');
+    const eCQ1 = cQ1.j.engineers.find(e => e.code === engX.code);
+    const eCQ2 = cQ2.j.engineers.find(e => e.code === engX.code);
+    check('capacity auto-syncs Active plan across spanned quarters (Q1 & Q2)',
+      cQ1.j.planMode === 'active_draft' && cQ1.j.summary.planBookedFte >= 0.5 && cQ1.j.summary.planBookedCount >= 1 &&
+      eCQ1 && eCQ1.planAllocPct === 50 && eCQ1.actualAllocPct === 0 && eCQ1.allocPct === 50 && eCQ1.freePct === 50 &&
+      eCQ1.planAllocations.length === 1 && eCQ1.planAllocations[0].source === 'plan' &&
+      eCQ2 && eCQ2.planAllocPct === 50 && eCQ2.actualAllocPct === 0 && eCQ2.allocPct === 50 && eCQ2.freePct === 50,
+      { sum: cQ1.j.summary, q1: eCQ1 && { act: eCQ1.actualAllocPct, pl: eCQ1.planAllocPct, tot: eCQ1.allocPct, free: eCQ1.freePct }, q2: eCQ2 && { act: eCQ2.actualAllocPct, pl: eCQ2.planAllocPct, tot: eCQ2.allocPct, free: eCQ2.freePct } });
+
+    // 3) Allocations in both 2028-Q1 and 2028-Q2 auto-reflect the saved plan with source='plan'
+    const aQ1 = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1');
+    const aQ2 = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q2');
+    const eAQ1 = aQ1.j.engineers.find(e => e.code === engX.code);
+    const eAQ2 = aQ2.j.engineers.find(e => e.code === engX.code);
+    check('allocations auto-syncs Active plan across spanned quarters with source=plan',
+      aQ1.j.planMode === 'active_draft' &&
+      eAQ1 && eAQ1.planAllocations.length === 1 && eAQ1.planAllocations[0].source === 'plan' && eAQ1.planAllocations[0].status === 'Active' && eAQ1.planAllocations[0].pct === 50 &&
+      eAQ1.actualAllocPct === 0 && eAQ1.allocPct === 50 && eAQ1.freePct === 50 &&
+      eAQ2 && eAQ2.planAllocations.length === 1 && eAQ2.planAllocations[0].pct === 50 && eAQ2.freePct === 50,
+      { q1: eAQ1 && { act: eAQ1.allocations, pl: eAQ1.planAllocations, tot: eAQ1.allocPct }, q2: eAQ2 && { pl: eAQ2.planAllocations } });
+
+    // 4) Human Actual allocation alongside Saved Plan keeps distinct sources
+    await post('/api/planning/allocations/save', 'head.dept@example.com', {
+      code: engX.code, period: '2028-Q1', items: [{ project: 'Support', pct: 25 }],
+    });
+    const aMix = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1');
+    const eMix = aMix.j.engineers.find(e => e.code === engX.code);
+    check('actual and plan allocations remain distinct and sum correctly',
+      eMix && eMix.allocations.length === 1 && eMix.allocations[0].source === 'actual' && eMix.allocations[0].project === 'Support' &&
+      eMix.planAllocations.length === 1 && eMix.planAllocations[0].source === 'plan' && eMix.planAllocations[0].project === 'AutoSync-Proj / RTL' &&
+      eMix.actualAllocPct === 25 && eMix.planAllocPct === 50 && eMix.allocPct === 75 && eMix.freePct === 25,
+      eMix && { act: eMix.allocations, pl: eMix.planAllocations, aP: eMix.actualAllocPct, pP: eMix.planAllocPct, tot: eMix.allocPct, free: eMix.freePct });
+
+    // 5) ?planMode=none disables auto-sync in both Capacity & Risk and Allocations
+    const cNone = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q1&planMode=none');
+    const aNone = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1&planMode=none');
+    const eCNone = cNone.j.engineers.find(e => e.code === engX.code);
+    const eANone = aNone.j.engineers.find(e => e.code === engX.code);
+    check('planMode=none returns Actual only in both capacity and allocations',
+      eCNone && eCNone.planAllocPct === 0 && eCNone.planAllocations.length === 0 && eCNone.allocPct === 25 && eCNone.freePct === 75 &&
+      eANone && eANone.planAllocPct === 0 && eANone.planAllocations.length === 0 && eANone.allocPct === 25 && eANone.freePct === 75,
+      { c: eCNone && { pl: eCNone.planAllocPct, tot: eCNone.allocPct }, a: eANone && { pl: eANone.planAllocPct, tot: eANone.allocPct } });
+
+    // 6) Draft plan visible to managers in active_draft, hidden in active, and never leaked to engineer self-view
+    const asDraft = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'AutoSync-Draft', scenario: 'Draft Scen', period: '2028-Q1', durationMonths: 3, status: 'Draft',
+      demands: [{ skillCode: 'RTL', effortEm: 1, minLeadLevel: 3 }],
+      roster: [{ employeeId: engX.id, skillCode: 'RTL', allocPct: 25 }],
+    });
+    const asDraftId = asDraft.j.project.id;
+    const aMgrAD = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1&planMode=active_draft');
+    const aMgrAct = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1&planMode=active');
+    const engXEmail = aMgrAD.j.engineers.find(e => e.code === engX.code).email;
+    const aEngSelf = await get('/api/planning/allocations', engXEmail, 'period=2028-Q1&planMode=active_draft');
+    const eAD = aMgrAD.j.engineers.find(e => e.code === engX.code);
+    const eAct = aMgrAct.j.engineers.find(e => e.code === engX.code);
+    const eSelf = aEngSelf.j.engineers[0];
+    check('draft plan respects planMode and is hidden from engineer self-view',
+      eAD && eAD.planAllocPct === 75 && eAD.allocPct === 100 &&
+      eAct && eAct.planAllocPct === 50 && eAct.allocPct === 75 &&
+      eSelf && aEngSelf.j.selfOnly === true && aEngSelf.j.planMode === 'active' && eSelf.planAllocPct === 50 &&
+      eSelf.planAllocations.every(p => p.status === 'Active'),
+      { ad: eAD && eAD.planAllocPct, act: eAct && eAct.planAllocPct, self: eSelf && { mode: aEngSelf.j.planMode, pl: eSelf.planAllocPct, items: eSelf.planAllocations } });
+
+    // 7) Human Actual override removes matching Saved Plan (zero double-counting)
+    await post('/api/planning/allocations/save', 'head.dept@example.com', {
+      code: engX.code, period: '2028-Q1', items: [{ project: 'AutoSync-Proj / RTL', pct: 60 }, { project: 'Support', pct: 25 }],
+    });
+    const aOvr = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1&planMode=active_draft');
+    const eOvr = aOvr.j.engineers.find(e => e.code === engX.code);
+    check('human Actual overrides matching Saved Plan with zero double-counting',
+      eOvr && eOvr.actualAllocPct === 85 && eOvr.planAllocPct === 25 && eOvr.allocPct === 110 &&
+      eOvr.planAllocations.every(p => p.project !== 'AutoSync-Proj / RTL'),
+      eOvr && { act: eOvr.actualAllocPct, pl: eOvr.planAllocPct, tot: eOvr.allocPct, plItems: eOvr.planAllocations });
+
+    // 8) Project Estimator keeps loadEngineers Actual-only (no double-count with computeOtherPlanLoads)
+    const pr28 = await get('/api/planning/projects', 'head.dept@example.com', 'period=2028-Q1');
+    const ePr28 = pr28.j.engineers.find(e => e.code === engX.code);
+    check('projects endpoint keeps engineer.allocPct Actual-only',
+      ePr28 && ePr28.allocPct === 85, ePr28 && { allocPct: ePr28.allocPct });
+
+    // 9) Cleanup restores 0% plan load in both quarters
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: asDraftId });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: asActiveId });
+    await post('/api/planning/allocations/save', 'head.dept@example.com', { code: engX.code, period: '2028-Q1', items: [] });
+    const cCleanQ1 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q1');
+    const cCleanQ2 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q2');
+    check('deleting saved plans immediately clears auto-synced load in Q1 and Q2',
+      cCleanQ1.j.engineers.find(e => e.code === engX.code).planAllocPct === 0 &&
+      cCleanQ2.j.engineers.find(e => e.code === engX.code).planAllocPct === 0,
+      { q1: cCleanQ1.j.engineers.find(e => e.code === engX.code).planAllocPct, q2: cCleanQ2.j.engineers.find(e => e.code === engX.code).planAllocPct });
   }
 
   // 9. Styled XLSX writer produces valid ZIP and strips messy values

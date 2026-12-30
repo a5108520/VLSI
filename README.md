@@ -274,10 +274,10 @@ Built on top of approved skill levels (falling back to each engineer's latest ap
 
 Shows skill-weighted capacity, free resource, bus-factor risks, and readiness per **section × skill** and per **skill × engineer**.
 
-- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Approved` / `+ Unapproved`** data-source toggle *(default: **Approved**; `+ Unapproved` overlays non-approved current-year `Draft Final → Reviewed → Self` ratings with amber `Draft`/`Reviewed`/`Self` badges & provisional banner while keeping engineers' own unapproved Reviewer/Final ratings masked)*, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **`Detailed` / `Compact`** matrix density toggle, **Excel** export, and link to **Multipliers (Admin)**.
+- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Approved` / `+ Unapproved`** data-source toggle *(default: **Approved**; `+ Unapproved` overlays non-approved current-year `Draft Final → Reviewed → Self` ratings with amber `Draft`/`Reviewed`/`Self` badges & provisional banner while keeping engineers' own unapproved Reviewer/Final ratings masked)*, **`Actual + Plan` / `Actual + Active` / `Actual only`** occupancy-source toggle *(`?planMode=active_draft|active|none`, default: **Actual + Plan**)*, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **`Detailed` / `Compact`** matrix density toggle, **Excel** export, and link to **Multipliers (Admin)**.
 - **Skill bottleneck summary strip:** Ranked clickable chips above the matrix highlighting `0 ready`, `1 ready`, `Busy`, and `No L4+ lead` skills before scanning the full grid.
 - **Formulas (per skill cell):**
-  - `Eff. HC = Σ(multiplier)` (monthly pace in `EM/mo`); `Free eff. HC = Σ(multiplier × free %)` (unallocated engineers count as `100%` free).
+  - `Eff. HC = Σ(multiplier)` (monthly pace in `EM/mo`); `Free eff. HC = Σ(multiplier × free %)` (unallocated engineers count as `100%` free). `free %` automatically combines human-filled **Actual** allocations (`plan_allocation`) with overlapping **Saved Plans** (`plan_project` + `plan_roster`) across all spanned quarters — deduplicating sibling scenarios and human Actual overrides (hover the **Free resource** KPI for the **Actual** vs. **Saved Plan** FTE breakdown).
   - `Est. EM = Eff. HC × 3` (quarterly 3-month capacity; `Est. EW = Est. EM × 4`).
   - `Mentor overhead`: if juniors (`L1–L2`) exceed L4–L5 `mentor_cap`, subtract full `mentor_need`; otherwise subtract half (`× 0.5`).
   - `Net EM = max(0, Est. EM − Mentor overhead EM)`.
@@ -289,9 +289,9 @@ Shows skill-weighted capacity, free resource, bus-factor risks, and readiness pe
   - *Team / section row:* **Ready** (≥50% skills ready, ≥1 lead, free capacity > 0) · **Watch** · **Busy** · **Gap**.
   - *Sub-skill bus-factor watch:* Lists active sub-skills with fewer than 2 engineers at L3+, grouped by skill.
 - **Per-engineer drill-down & Talent Finder:**
-  - Click any section cell (▸ / ▾) or **`Expand engineers`** to expand inline engineer rows showing readiness (`Lead` / `Ready` / `Junior` / `Unrated`), free `%`, `~free EM/qtr`, and each skill's **Est. EM/EW/HC** + level/growth pill (`L4 Lead`, `L3 Ready`, `L2→L3`, `L1 Jr`) with mentor & goal hover tooltips.
-  - Click any matrix cell or skill column header (`<th>`) to open **Talent Finder** (summary strip with `Est.`, `Free`, `Net`, `Ready (L3+)`, `L·R·J`, plus per-engineer `Level`, `Mult`, `Goal`, `Free`, `Est. (free / tot)`, `Mentor`, and `Role fit`).
-- **Excel export:** 2-sheet styled workbook (`Capacity Matrix` with team & per-skill Est./Net/Ready EM & readiness, plus `Engineers` with `Readiness`, `Avg Mult`, `Est EM/qtr`, `Free Est EM/qtr`, and per-skill `Lv / Est EM / Free Est EM`).
+  - Click any section cell (▸ / ▾) or **`Expand engineers`** to expand inline engineer rows showing readiness (`Lead` / `Ready` / `Junior` / `Unrated`), free `%` (with **Actual** vs. **Plan** breakdown and prefixed tooltip lines when occupied by saved plans), `~free EM/qtr`, and each skill's **Est. EM/EW/HC** + level/growth pill (`L4 Lead`, `L3 Ready`, `L2→L3`, `L1 Jr`) with mentor & goal hover tooltips.
+  - Click any matrix cell or skill column header (`<th>`) to open **Talent Finder** (summary strip with `Est.`, `Free`, `Net`, `Ready (L3+)`, `L·R·J`, plus per-engineer `Level`, `Mult`, `Goal`, `Free` with `Actual` / `Plan` sub-line when applicable, `Est. (free / tot)`, `Mentor`, and `Role fit`).
+- **Excel export:** 2-sheet styled workbook (`Capacity Matrix` with team & per-skill Est./Net/Ready EM & readiness, plus `Engineers` with `Readiness`, `Avg Mult`, `Est EM/qtr`, `Free Est EM/qtr`, `Actual Alloc %`, `Saved Plan %`, `Allocated %`, `Free %`, and per-skill `Lv / Est EM / Free Est EM`).
 
 ### 6.3 Project Estimator (`#planning/estimator`)
 
@@ -307,7 +307,7 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
   - **Growth picks:** L1–L2 engineers assigned to a skill where their Personal Goal is higher than their current level.
 - **Saved plans (`Table` | `Roadmap` toggle), Project → Sub-project mapping & inline Consolidated Assigned Team:**
   - Each plan has a **Project** (`name`, e.g. `RCAR-X5H`) and an optional **Sub-project / task** (`subproject`, e.g. `SYNTHESIS`, `RTL`, `UPF`). Legacy names like `RCAR-X5H SYNTHESIS` get a 1-click **Split → Project + Sub-project** chip in the Estimator and auto-group cleanly under their parent project in both **Table** and **Roadmap** views.
-  - **Cross-project overbooking detection & Sync to Allocations:** The Estimator toolbar lets you count overlapping saved plans (`Active + Draft`, `Active only`, or `Ignore other plans`) across **Team Picker**, **`Auto-suggest balanced team`**, **General Lead suggestions**, and **Consolidated Assigned Team** (de-duplicating sibling scenarios of the same project/sub-project and plans already synced to **Allocations**). Click **`Sync to Allocations`** inside any saved plan's expanded team to push its roster directly into the quarterly **Allocations** tab (and Capacity & Risk free capacity).
+  - **Cross-project overbooking detection & Sync to Allocations:** The Estimator toolbar lets you count overlapping saved plans (`Active + Draft`, `Active only`, or `Ignore other plans`) across **Team Picker**, **`Auto-suggest balanced team`**, **General Lead suggestions**, and **Consolidated Assigned Team** (de-duplicating sibling scenarios of the same project/sub-project and plans already synced to **Allocations**). Saved plans also **auto-sync live** (across all spanned quarters) into **Capacity & Risk** and **Allocations** with a dashed **Plan** label (`Plan · Active` / `Plan · Draft`). Click **`Sync to Allocations`** inside any saved plan's expanded team to explicitly commit its roster as human-confirmed **Actual** allocations (replacing the **Plan** label with **Actual** without double-counting).
   - **Project lifecycle & resource flush (`Draft` / `Active` / `Closed` / `Archived`):** **`Closed`** = completed project kept for history; **`Archived`** = cancelled/superseded scenario. Change status inline in **Saved plans**, click **`Close`** / **`Reopen`**, or click **`Close all`** on a parent project rollup row. Closing or archiving immediately zeroes cross-plan load, Auto-suggest reservations, and Planned demand, and optionally flushes matching rows from the **Allocations** tab while preserving `plan_roster` history (`Active + Draft` / `All` toggle filters closed projects).
   - Always-visible **Saved plans** card above the 3-panel Estimator (`+ Sub`, `Open`, `Clone`, `Excel`, `Delete`) with a **`Table` | `Roadmap`** toggle (`#planning/roadmap` opens this view directly).
   - **Roadmap view:** Multi-quarter Gantt timeline with pan (`◀` / `▶` / **`Fit`**), span (`4Q` / `6Q` / `8Q`), status filter (`Active + Draft`, `Active only`, `All`), collapsible indigo **parent project rollup bars** (total EM, unique HC, worst risk, `+ Sub`), risk-colored child bars with striped slip overrun segments (`+Xm` past target), dashed **`Today`** marker, footer **Quarterly Load** (`FTE / HC` + conflicts), collapsible **Resource Load by Engineer** matrix (auto-opened on `>100%` conflicts), and **Roadmap Excel / PDF** exports.
@@ -321,12 +321,16 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
 
 Lightweight quarterly `%` tracking (no timesheets). Unallocated engineers default to `100%` free across Resource Planning.
 
+- **Auto-synced Saved Plans vs. Actual allocations:**
+  - Toolbar **`Actual + Plan` / `Actual + Active` / `Actual only`** toggle *(`?planMode=active_draft|active|none`, default: **Actual + Plan**)* controls whether overlapping saved Project Estimator plans appear alongside human-filled **Actual** allocations (`plan_allocation`).
+  - **Distinct labels & stacked occupancy bar:** Solid blue **`Actual`** pills (human-filled, editable) vs. dashed purple **`Plan · Active`** and dashed amber **`Plan · Draft`** pills (auto-synced live across all quarters a plan spans; clicking a **Plan** chip jumps directly to that plan in **Project Estimator**). The `Total` column renders a stacked progress bar (solid blue **Actual** + striped purple/red **Plan**) with the `Actual` vs. `Plan` percentage breakdown.
+  - **Deduplication & edit safety:** Sibling scenarios count once (`Active` > `Draft`, latest updated). Entering a human **Actual** row for the same project replaces its Saved Plan estimate with zero double-counting. The **Edit** modal edits **Actual** rows only and displays auto-synced saved plans in a read-only banner. Engineer **My Allocation** self-view displays **Actual** + **`Plan · Active`** only (confidential **`Draft`** plans are never exposed to non-manager engineers).
 - **Direct editing:** Managers pick quick presets (`0%`, `25%`, `50%`, `75%`, `100%`) per project with autocomplete from known projects (totals up to `150%` allowed; `> 100%` flags overbooked).
 - **Bulk tools:** **Copy from previous quarter** (fills only engineers without entries in the target quarter), **Preview engineer form** (read-only preview of what engineers see), and **Import CSV...** modal with format rules & template download.
 - **CSV import format:** Header `email,project,pct[,period]` (comma or semicolon separated, max 500 rows, `pct` `0–100`, total ≤ `150%` per person, `period` defaults to active quarter; replaces that engineer's entries for that quarter; previewed before apply; scoped to managed engineers only).
 - **Supply vs. Demand chart:** Per skill, compares `Effective Supply (EM/qtr) = Σ(multiplier) × 3` against pro-rated **Active + Draft** plan demand (`effortEm × min(1, 3 / targetMonths)`) with utilization `%` highlighting.
 - **Self-update approval flow:** Managers click **Request update** (per person or whole team) → engineer receives a bell `To do` request → fills projects, `%` presets, and optional note → submits → manager reviews in **Pending self-update approvals** (**Approve**, **Edit & Approve**, or **Return** with comment shown in the engineer's bell).
-- **Excel export:** 2-sheet styled workbook (`Allocations <period>` + `Supply vs Demand`).
+- **Excel export:** 2-sheet styled workbook (`Allocations <period>` with `Source` (`Actual` vs. `Saved Plan (Active)` / `Saved Plan (Draft)`), `Actual %`, `Saved Plan %`, `Total %`, and `Free %` columns, + `Supply vs Demand`).
 
 ## 7. Admin Console, Targets & Past Years
 
@@ -468,7 +472,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 - **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
 - **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
-- **Planning (`GET` / `POST`):** `/api/planning/capacity`, `multipliers`, `projects`, `projects/save|clone|delete|suggest`, `allocations`, `allocations/save|copy-prev|import|request-update|submit-self|decide`.
+- **Planning (`GET` / `POST`):** `/api/planning/capacity` *(`?planMode=active_draft|active|none`)*, `multipliers`, `projects`, `projects/save|clone|delete|suggest|apply-allocations|status`, `allocations` *(`?planMode=active_draft|active|none`)*, `allocations/save|copy-prev|import|request-update|submit-self|decide`.
 - **Admin:** `/api/admin/people` (`GET`), `people/save|save-bulk|bulk-change|add|active|import|deactivate-domain|reset-password`, `cycles/save|plan|open|close|addpast|syncpast|addperson`, `direct-edit`, `direct-edit-bulk`, `past-people` (`GET`, `save`), `departments/rename`, `targets/bulk`, `level-defs/save`, `snapshot`, `mail` (`GET`), `mail/scan|test|optout`, `teams` (`GET`), `teams/scan|hook|test|optout`, plus skills, targets, and level-scale endpoints.
 - **Agents (`Authorization: Bearer <token>`):**
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
@@ -480,7 +484,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 ```text
 src/
-  db.js        SQLite schema, v1-v19 migrations, DB path, cloneSanitizedDb()
+  db.js        SQLite schema, v1-v20 migrations, DB path, cloneSanitizedDb()
   auth.js      Password (scrypt) + HttpOnly session cookie auth & lockout
   planning.js  Resource capacity, project estimator (EM/EW), allocations & approvals
   seed.js      Placeholder data loader and --empty initializer
@@ -507,7 +511,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (991 assertions)** — `migrate 26`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 46`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (1033 assertions)** — `migrate 27`, `guest 43`, `workflow 206`, `admin 325`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 69`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
