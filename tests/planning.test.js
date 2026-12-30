@@ -114,11 +114,11 @@ const post = (p, as, body) => req('POST', p, as, body);
   const suggestedRoster = r.j.roster;
   const topGlId = r.j.generalLeadId;
   r = await post('/api/planning/projects/save', 'head.dept@example.com', {
-    name: 'RCAR-X5H FE', scenario: 'Plan A', period: '2026-Q4', durationMonths: 6, unit: 'EW', status: 'Active',
+    name: 'RCAR-X5H', subproject: 'SYNTHESIS', scenario: 'Plan A', period: '2026-Q4', durationMonths: 6, unit: 'EW', status: 'Active',
     notes: 'Test plan', generalLeadId: topGlId, demands, roster: suggestedRoster,
   });
-  check('dept head saves project with EW unit and generalLead',
-    r.s === 200 && r.j.project.id > 0 && r.j.project.unit === 'EW' && r.j.project.status === 'Active' && r.j.project.generalLeadId === topGlId && !!r.j.project.generalLead, r);
+  check('dept head saves project with subproject, EW unit, and generalLead',
+    r.s === 200 && r.j.project.id > 0 && r.j.project.name === 'RCAR-X5H' && r.j.project.subproject === 'SYNTHESIS' && r.j.project.unit === 'EW' && r.j.project.status === 'Active' && r.j.project.generalLeadId === topGlId && !!r.j.project.generalLead, r);
   const pid = r.j.project.id;
 
   r = await post('/api/planning/projects/save', 'head.dept@example.com', {
@@ -127,7 +127,7 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('project rejects effort <= 0 -> 400', r.s === 400, r);
 
   r = await post('/api/planning/projects/clone', 'head.dept@example.com', { id: pid, scenario: 'Plan B' });
-  check('clone scenario creates second project and keeps generalLead', r.s === 200 && r.j.project.id !== pid && r.j.project.scenario === 'Plan B' && r.j.project.generalLeadId === topGlId, r);
+  check('clone scenario creates second project and keeps generalLead and subproject', r.s === 200 && r.j.project.id !== pid && r.j.project.scenario === 'Plan B' && r.j.project.subproject === 'SYNTHESIS' && r.j.project.generalLeadId === topGlId, r);
   const pid2 = r.j.project.id;
 
   r = await get('/api/planning/projects', 'head.dept@example.com', 'period=2026-Q4');
@@ -175,8 +175,8 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('CSV import applies cleanly', r.s === 200 && r.j.applied === true && r.j.groups === 1, r);
 
   r = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2026-Q4');
-  check('allocations returns supplyDemand and knownProjects',
-    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100 && Array.isArray(r.j.knownProjects) && r.j.knownProjects.includes('RCAR-X5H'),
+  check('allocations returns supplyDemand and knownProjects (incl. parent / subproject)',
+    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100 && Array.isArray(r.j.knownProjects) && r.j.knownProjects.includes('RCAR-X5H') && r.j.knownProjects.includes('RCAR-X5H / SYNTHESIS'),
     r.j && { rtl: r.j.supplyDemand.find(s => s.skill === 'RTL'), kp: r.j.knownProjects });
 
   // 6. Request self-update -> Engineer submit -> Reject -> Resubmit -> Approve flow + Bell notifications

@@ -803,6 +803,22 @@ td.pl-rmcell.over { background:#fff1f2; }
 .pl-rmpchip { display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:.65rem; color:#334155; margin-top:3px; padding:1px 5px; border-radius:4px; background:#f8fafc; border:1px solid #e2e8f0; }
 .pl-rmpchip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:96px; }
 .pl-rmpchip b { color:#0f172a; flex:none; }
+/* ---- project / sub-project hierarchy ---- */
+.pl-splitbtn { margin-top:4px; padding:4px 9px; border-radius:8px; border:1px dashed #2563eb; background:#eff6ff; color:#1d4ed8; font:inherit; font-size:.71rem; font-weight:700; text-align:left; cursor:pointer; }
+.pl-splitbtn:hover { background:#dbeafe; border-style:solid; }
+tr.pl-pgrp > td { background:#eef2ff !important; border-top:1px solid #c7d2fe; border-bottom:1px solid #c7d2fe; font-weight:600; color:#1e293b; }
+tr.pl-pgrp:hover > td { background:#e0e7ff !important; }
+.pl-subind { display:inline-block; margin-left:14px; color:#64748b; font-weight:700; margin-right:3px; }
+tr.pl-rmgrp > td { background:#eef2ff !important; border-top:1.5px solid #c7d2fe; border-bottom:1px solid #c7d2fe; cursor:pointer; }
+tr.pl-rmgrp > td.pl-rmproj { background:#eef2ff !important; }
+tr.pl-rmgrp:hover > td.pl-rmproj { background:#e0e7ff !important; }
+tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc; }
+.pl-rmpbar { position:absolute; top:14px; height:20px; border-radius:5px; background:linear-gradient(90deg, #1e3a8a, #3730a3); color:#fff; font-size:.66rem; font-weight:700; display:flex; align-items:center; padding:0 8px; overflow:hidden; white-space:nowrap; z-index:3; box-shadow:0 1px 3px rgba(30,58,138,.25); box-sizing:border-box; }
+.pl-rmpbar span { overflow:hidden; text-overflow:ellipsis; }
+.pl-rmpbar.cl { border-top-left-radius:0; border-bottom-left-radius:0; }
+.pl-rmpbar.cr { border-top-right-radius:0; border-bottom-right-radius:0; }
+.pl-subcnt { display:inline-block; padding:1px 7px; border-radius:999px; background:#e0e7ff; color:#3730a3; font-size:.64rem; font-weight:800; white-space:nowrap; }
+.pl-addsub { padding:2px 7px; font-size:.68rem; margin-left:4px; }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
 .pl-kbar i { display:block; height:100%; background:#059669; border-radius:999px; }
 .pl-mcard { margin-bottom:14px; }

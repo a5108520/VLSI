@@ -662,7 +662,7 @@ function create(db, { HttpError, audit, nowD }) {
     const evalRes = evaluateProject(demands, roster, engById, multMap, p.duration_months);
     const gl = p.general_lead_id != null ? one('SELECT id, code, name FROM employee WHERE id=?', p.general_lead_id) : null;
     return {
-      id: p.id, name: p.name, scenario: p.scenario, department: p.department, section: p.section,
+      id: p.id, name: p.name, subproject: p.subproject || '', scenario: p.scenario, department: p.department, section: p.section,
       period: p.period, durationMonths: p.duration_months, unit: p.unit, status: p.status, notes: p.notes,
       generalLeadId: gl ? gl.id : null,
       generalLead: gl ? { id: gl.id, code: gl.code, name: gl.name } : null,
@@ -709,6 +709,7 @@ function create(db, { HttpError, audit, nowD }) {
     needMgr(sc);
     const name = String(body.name || '').trim();
     if (!name || name.length > 80) throw err(400, 'project name is required (max 80 chars)');
+    const subproject = String(body.subproject || '').trim().slice(0, 80);
     const scenario = String(body.scenario || 'Baseline').trim().slice(0, 40) || 'Baseline';
     const period = isPeriod(body.period) ? body.period : defaultPeriod();
     const dur = Number(body.durationMonths);
@@ -765,19 +766,20 @@ function create(db, { HttpError, audit, nowD }) {
     const id = tx(() => {
       let pid = existingId;
       if (pid) {
-        run('UPDATE plan_project SET name=?, scenario=?, department=?, section=?, period=?, duration_months=?, unit=?, status=?, notes=?, general_lead_id=?, updated_at=? WHERE id=?',
-          name, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, ts, pid);
+        run('UPDATE plan_project SET name=?, subproject=?, scenario=?, department=?, section=?, period=?, duration_months=?, unit=?, status=?, notes=?, general_lead_id=?, updated_at=? WHERE id=?',
+          name, subproject, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, ts, pid);
         run('DELETE FROM plan_demand WHERE project_id=?', pid);
         run('DELETE FROM plan_roster WHERE project_id=?', pid);
       } else {
-        pid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-          name, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, me.email, ts).lastInsertRowid);
+        pid = Number(run('INSERT INTO plan_project(name,subproject,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          name, subproject, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, me.email, ts).lastInsertRowid);
       }
       const stD = db.prepare('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) VALUES (?,?,?,?)');
       for (const d of cleanDem) stD.run(pid, d.skillCode, d.effortEm, d.minLeadLevel);
       const stR = db.prepare('INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) VALUES (?,?,?,?)');
       for (const r of cleanRos) stR.run(pid, r.employeeId, r.skillCode, r.allocPct);
-      audit(me.email, existingId ? 'Updated project plan' : 'Created project plan', name + ' (' + scenario + ')', '-', period + ', ' + cleanDem.length + ' skill(s), ' + cleanRos.length + ' assignment(s)');
+      const pLbl = name + (subproject ? ' / ' + subproject : '');
+      audit(me.email, existingId ? 'Updated project plan' : 'Created project plan', pLbl + ' (' + scenario + ')', '-', period + ', ' + cleanDem.length + ' skill(s), ' + cleanRos.length + ' assignment(s)');
       return pid;
     });
     const multMap = multMapOf(getMultipliers());
@@ -797,11 +799,13 @@ function create(db, { HttpError, audit, nowD }) {
     const section = sc.role === 'Approver' ? sc.section : ex.section;
     const ts = stamp();
     const pid = tx(() => {
-      const nid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-        ex.name, scenario, department, section, ex.period, ex.duration_months, ex.unit, 'Draft', ex.notes, ex.general_lead_id, me.email, ts).lastInsertRowid);
+      const sub = ex.subproject || '';
+      const nid = Number(run('INSERT INTO plan_project(name,subproject,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ex.name, sub, scenario, department, section, ex.period, ex.duration_months, ex.unit, 'Draft', ex.notes, ex.general_lead_id, me.email, ts).lastInsertRowid);
       run('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) SELECT ?, skill_code, effort_em, min_lead_level FROM plan_demand WHERE project_id=?', nid, ex.id);
       run('INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) SELECT ?, employee_id, skill_code, alloc_pct FROM plan_roster WHERE project_id=?', nid, ex.id);
-      audit(me.email, 'Cloned project plan', ex.name + ' (' + scenario + ')', ex.scenario, scenario);
+      const pLbl = ex.name + (sub ? ' / ' + sub : '');
+      audit(me.email, 'Cloned project plan', pLbl + ' (' + scenario + ')', ex.scenario, scenario);
       return nid;
     });
     const multMap = multMapOf(getMultipliers());
@@ -955,7 +959,9 @@ function create(db, { HttpError, audit, nowD }) {
     } : null;
 
     const knownProjects = [...new Set(
-      all("SELECT DISTINCT name n FROM plan_project WHERE name<>'' UNION SELECT DISTINCT project_name n FROM plan_allocation WHERE project_name<>''").map(r => r.n)
+      all(`SELECT DISTINCT name n FROM plan_project WHERE name<>''
+        UNION SELECT DISTINCT (name || ' / ' || subproject) n FROM plan_project WHERE name<>'' AND subproject<>''
+        UNION SELECT DISTINCT project_name n FROM plan_allocation WHERE project_name<>''`).map(r => r.n)
     )].sort((a, b) => a.localeCompare(b));
 
     if (!sc.isManager) {

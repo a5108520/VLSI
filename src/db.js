@@ -277,6 +277,7 @@ CREATE TABLE IF NOT EXISTS plan_multiplier (
 CREATE TABLE IF NOT EXISTS plan_project (
   id              INTEGER PRIMARY KEY,
   name            TEXT NOT NULL,
+  subproject      TEXT NOT NULL DEFAULT '',
   scenario        TEXT NOT NULL DEFAULT 'Baseline',
   department      TEXT NOT NULL DEFAULT 'All',
   section         TEXT NOT NULL DEFAULT 'All',
@@ -408,6 +409,9 @@ const MIGRATIONS = [
   } },
   { v: 18, name: 'plan_project.general_lead_id (proposed overall project lead)', up: db => {
     if (!hasCol(db, 'plan_project', 'general_lead_id')) db.exec('ALTER TABLE plan_project ADD COLUMN general_lead_id INTEGER REFERENCES employee(id)');
+  } },
+  { v: 19, name: 'plan_project.subproject (parent project / sub-project mapping)', up: db => {
+    if (!hasCol(db, 'plan_project', 'subproject')) db.exec("ALTER TABLE plan_project ADD COLUMN subproject TEXT NOT NULL DEFAULT ''");
   } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

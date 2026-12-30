@@ -306,8 +306,9 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
   - `Est. finish (months) = Effort ÷ Net pace` per skill; the project's overall finish is set by its **slowest (bottleneck) skill**.
   - **General Lead:** Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free `%` (persisted on `plan_project.general_lead_id`).
   - **Growth picks:** L1–L2 engineers assigned to a skill where their Personal Goal is higher than their current level.
-- **Saved plans (`Table` | `Roadmap` toggle) & inline Consolidated Assigned Team:**
-  - Always-visible **Saved plans** card above the 3-panel Estimator (`Open`, `Clone`, `Excel`, `Delete`) with a quick **`Table` | `Roadmap`** toggle and **`Full Roadmap ↗`** link.
+- **Saved plans (`Table` | `Roadmap` toggle), Project → Sub-project mapping & inline Consolidated Assigned Team:**
+  - Each plan has a **Project** (`name`, e.g. `RCAR-X5H`) and an optional **Sub-project / task** (`subproject`, e.g. `SYNTHESIS`, `RTL`, `UPF`). Legacy names like `RCAR-X5H SYNTHESIS` get a 1-click **Split → Project + Sub-project** chip in the Estimator and auto-group cleanly under their parent project in both **Saved plans** and **Roadmap**.
+  - Always-visible **Saved plans** card above the 3-panel Estimator (`+ Sub`, `Open`, `Clone`, `Excel`, `Delete`) with a quick **`Table` | `Roadmap`** toggle and **`Full Roadmap ↗`** link.
   - Clicking any saved plan row toggles an **inline expandable row** showing its **Consolidated Assigned Team** (`Plan FTE`, `Raw pace`, overbooking badge, unique member list, Skills & Alloc %, Existing / Free %, Projected bar, Pace Contrib, Roles).
   - For the currently edited plan (or an **Unsaved** draft row at the top), the table and timeline update live with `Remove` buttons; for other saved plans, it shows a read-only preview with **`Edit in Estimator`**.
 - **Team picker:** Full uncapped candidate list with search (name/code/section), **`Assigned only`** toggle, **`+ Add person manually...`** bar (cross-section), **1-click checkboxes/rows** (adds at `50%`, or `25%` if only `25%` free; click again to remove), and **`Auto-suggest balanced team`**.
@@ -319,7 +320,7 @@ Models project staffing, lead coverage, mentoring overhead, growth picks, and de
 Multi-quarter timeline across all saved plans showing schedules, estimated slip overruns, concurrent FTE load, and engineer overbooking conflicts.
 
 - **Controls:** Quarter pan (`◀` / `▶` / **`Fit`**), window span (`4Q` / `6Q` / `8Q`), status filter (`Active + Draft`, `Active only`, `All`), Department/Section filters, **`Approved` / `+ Unapproved`** toggle, **Excel**, and **PDF / Print**.
-- **Timeline bars:** Solid risk-colored target bar (`Healthy` / `Watch` / `Critical`, dashed border for `Draft`), striped overrun segment showing estimated slip (`+Xm` past target), dashed **`Today`** marker, clickable off-window jump pills, inline expandable **Consolidated Assigned Team** rows, and **`Open`** button to edit in Project Estimator.
+- **Timeline bars & parent rollups:** Related sub-projects group beneath a collapsible indigo **parent project rollup bar** (total effort EM, unique HC, overall span & worst risk, **`+ Sub`** button). Child bars are risk-colored (`Healthy` / `Watch` / `Critical`, dashed border for `Draft`) with striped slip overrun segments (`+Xm` past target), dashed **`Today`** marker, clickable off-window jump pills, inline expandable **Consolidated Assigned Team** rows, and **`Open`** button to edit in Project Estimator.
 - **Resource load & conflict detection:** Footer **Quarterly Load** row sums concurrent `FTE` across overlapping plans; the **Resource Load by Engineer** table below lists each engineer's combined `%` per quarter and flags **`>100%` overbooking conflicts** in red.
 - **Exports:** 2-sheet styled **Excel** (`Project Roadmap` + `Resource Load`) and standalone **PDF / Print** roadmap brief.
 
@@ -411,7 +412,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 | `plan_multiplier` / `plan_project` / `plan_demand` / `plan_roster` / `plan_allocation` / `plan_alloc_request` | Resource planning multipliers, saved project/scenario plans, skill demands, team assignments, quarterly `%` allocations, and self-update approval requests (kept in Git backups) |
 | `schema_version` | Applied numbered migrations |
 
-**Schema version: v18.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
+**Schema version: v19.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
 
 - `v1–v12`: Baseline tables, `skill.retired_from`, `cycle_employee`, per-cycle snapshots, `change_request.chosen_approver_id` / `batch_id`, `employee.extra_roles`, `level_def.subskill_id`, manager data fixes, `department` columns, `cycle_employee.extra_roles`.
 - `v13`: Goal step columns (`cycle.goal_due`, `assessment_status.goal_done`, `sub_assessment.goal_level`).
@@ -420,6 +421,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 - `v16`: Added per-sub-skill `ld_plan` and `ld_actual` columns on `sub_assessment`.
 - `v17`: Auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
 - `v18`: Added `plan_project.general_lead_id` for proposing/saving the overall project **General Lead**.
+- `v19`: Added `plan_project.subproject` for mapping **Project → Sub-project** hierarchies (e.g., `RCAR-X5H` → `SYNTHESIS`).
 
 ### 9.3 Operations & maintenance
 
@@ -462,7 +464,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
 ```text
 src/
-  db.js        SQLite schema, v1-v18 migrations, DB path, cloneSanitizedDb()
+  db.js        SQLite schema, v1-v19 migrations, DB path, cloneSanitizedDb()
   auth.js      Password (scrypt) + HttpOnly session cookie auth & lockout
   planning.js  Resource capacity, project estimator (EM/EW), allocations & approvals
   seed.js      Placeholder data loader and --empty initializer
@@ -489,7 +491,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (990 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 46`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (991 assertions)** — `migrate 26`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 46`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 

@@ -25,6 +25,7 @@
     rmQuarters: 6,
     rmStart: '',
     rmExp: new Set(),
+    rmCollapsedGrp: new Set(),
   };
 
   const rolesOfMe = () => (M && M.me ? (M.me.roles || [M.me.role]) : []);
@@ -87,6 +88,87 @@
     const cls = risk === 'red' ? 'r-red' : risk === 'amber' ? 'r-amb' : 'r-ok';
     return '<span class="pl-risk ' + cls + '">' + esc(label || riskLabel(risk)) + '</span>';
   };
+  const projLabel = p => {
+    if (!p) return '(Unsaved draft)';
+    const n = String(p.name || '').trim();
+    const s = String(p.subproject || '').trim();
+    return s ? ((n || '(Untitled)') + ' / ' + s) : (n || '(Unsaved draft)');
+  };
+  function detectSplitCandidate(name, subproject) {
+    if (String(subproject || '').trim()) return null;
+    const raw = String(name || '').trim();
+    if (!raw || raw === '(Unsaved draft)') return null;
+    const m1 = /^(.+?)\s*[/:]\s*(.+)$/.exec(raw);
+    if (m1 && m1[1].trim() && m1[2].trim()) return { parent: m1[1].trim(), sub: m1[2].trim() };
+    const m2 = /^([A-Za-z0-9_]*[-0-9][A-Za-z0-9_-]*)\s+(.+)$/.exec(raw);
+    if (m2 && m2[1].trim() && m2[2].trim()) return { parent: m2[1].trim(), sub: m2[2].trim() };
+    return null;
+  }
+  function resolveHierarchy(projects) {
+    const list = Array.isArray(projects) ? projects : [];
+    const explicitParents = new Map();
+    const bareParents = [];
+    const candCounts = new Map();
+    for (const p of list) {
+      const n = String((p && p.name) || '').trim();
+      const s = String((p && p.subproject) || '').trim();
+      if (!n || n === '(Unsaved draft)') continue;
+      if (s) {
+        if (!explicitParents.has(n.toLowerCase())) explicitParents.set(n.toLowerCase(), n);
+      } else {
+        if (!explicitParents.has(n.toLowerCase())) bareParents.push(n);
+        const c = detectSplitCandidate(n, '');
+        if (c) {
+          const k = c.parent.toLowerCase();
+          candCounts.set(k, (candCounts.get(k) || 0) + 1);
+        }
+      }
+    }
+    const bareSorted = [...new Set(bareParents)].sort((a, b) => b.length - a.length);
+    const out = new Map();
+    for (const p of list) {
+      const n = String((p && p.name) || '').trim();
+      const s = String((p && p.subproject) || '').trim();
+      if (s) {
+        out.set(p.id, { parentName: n || '(Unsaved draft)', subLabel: s, inferred: false });
+        continue;
+      }
+      if (!n || n === '(Unsaved draft)') {
+        out.set(p.id, { parentName: n || '(Unsaved draft)', subLabel: '', inferred: false });
+        continue;
+      }
+      const m1 = /^(.+?)\s*[/:]\s*(.+)$/.exec(n);
+      if (m1 && m1[1].trim() && m1[2].trim()) {
+        out.set(p.id, { parentName: m1[1].trim(), subLabel: m1[2].trim(), inferred: true });
+        continue;
+      }
+      const nLow = n.toLowerCase();
+      let matched = null;
+      for (const bp of bareSorted) {
+        const bpLow = bp.toLowerCase();
+        if (bpLow === nLow) continue;
+        if (nLow.startsWith(bpLow)) {
+          const rest = n.slice(bp.length);
+          const rm = /^[\s\-/:_]+(.+)$/.exec(rest);
+          if (rm && rm[1].trim()) {
+            matched = { parentName: explicitParents.get(bpLow) || bp, subLabel: rm[1].trim(), inferred: true };
+            break;
+          }
+        }
+      }
+      if (matched) { out.set(p.id, matched); continue; }
+      const c = detectSplitCandidate(n, '');
+      if (c) {
+        const ck = c.parent.toLowerCase();
+        if (explicitParents.has(ck) || (candCounts.get(ck) || 0) >= 2) {
+          out.set(p.id, { parentName: explicitParents.get(ck) || c.parent, subLabel: c.sub, inferred: true });
+          continue;
+        }
+      }
+      out.set(p.id, { parentName: n, subLabel: '', inferred: false });
+    }
+    return out;
+  }
   const unappSegHtml = () =>
     '<span class="pl-seg soft" title="Skill level data source: Approved only (default) or include non-approved Self/Reviewed ratings">' +
       '<button type="button" data-unapp="0" class="' + (!plState.includeUnapproved ? 'on' : '') + '">Approved</button>' +
@@ -217,6 +299,7 @@
     const uLabel = isEW ? 'EW' : 'EM';
     const sumRows = [
       ['Project Name', plan.name || 'Draft'],
+      ['Sub-project', plan.subproject || ''],
       ['Scenario', plan.scenario || 'Baseline'],
       ['Quarter', plan.period || ''],
       ['Status', plan.status || 'Draft'],
@@ -264,20 +347,20 @@
     ]));
     const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
     const sheets = [
-      { name: 'Summary', title: 'Project Resource Plan — ' + (plan.name || 'Draft'), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
+      { name: 'Summary', title: 'Project Resource Plan — ' + projLabel(plan), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
       { name: 'Team Summary', title: 'Consolidated Assigned Team', subtitle: sub + '  |  ' + cons.length + ' unique member(s)', rows: teamSumRows },
       { name: 'Skill Coverage', title: 'Skill Coverage & Bottleneck Analysis', subtitle: sub, rows: covRows },
       { name: 'Assigned Team', title: 'Assigned Team Roster (by Skill)', subtitle: sub, rows: rosRows },
     ];
     if (Array.isArray(allProjects) && allProjects.length > 1) {
-      const scRows = [['Project', 'Scenario', 'Quarter', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
+      const scRows = [['Project', 'Sub-project', 'Scenario', 'Quarter', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
       allProjects.forEach(p => {
         const ef = p.eval;
-        scRows.push([p.name, p.scenario, p.period, p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
+        scRows.push([p.name, p.subproject || '', p.scenario, p.period, p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
       });
       sheets.push({ name: 'All Scenarios', title: 'Saved Plans & Scenario Comparison', subtitle: 'Units: ' + uLabel + '  |  ' + allProjects.length + ' saved plan(s)', rows: scRows });
     }
-    const fname = 'plan_' + (plan.name || 'draft').replace(/[^a-zA-Z0-9_-]+/g, '_') + '_' + plan.period + '.xlsx';
+    const fname = 'plan_' + projLabel(plan).replace(/[^a-zA-Z0-9_-]+/g, '_') + '_' + plan.period + '.xlsx';
     dlBlob(XL.blobSheets(sheets), fname);
   }
 
@@ -301,7 +384,7 @@
       rosRows.push('<tr><td class="l">' + esc(s.skillCode) + '</td><td>' + esc(a.code) + '</td><td class="l">' + esc(a.name) + '</td><td>' + (a.level != null ? 'L' + a.level : '-') + '</td><td>' + a.allocPct + '%</td><td>' + r2(a.contrib) + '</td><td>' + (a.isGrowth ? 'Yes (Goal L' + a.goal + ')' : '-') + '</td></tr>');
     }));
     el.innerHTML =
-      '<div class="pp-head"><div class="pp-title"><h1>Project Resource Brief &mdash; ' + esc(plan.name || 'Draft') + '</h1><span class="badge" style="background:' + (ev.overallRisk === 'red' ? '#dc2626' : ev.overallRisk === 'amber' ? '#d97706' : '#059669') + '">' + riskLabel(ev.overallRisk) + '</span></div>' +
+      '<div class="pp-head"><div class="pp-title"><h1>Project Resource Brief &mdash; ' + esc(projLabel(plan)) + '</h1><span class="badge" style="background:' + (ev.overallRisk === 'red' ? '#dc2626' : ev.overallRisk === 'amber' ? '#d97706' : '#059669') + '">' + riskLabel(ev.overallRisk) + '</span></div>' +
       '<div class="pp-meta">' +
         '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Quarter</b>' + esc(plan.period) + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
         '<div><b>Total Effort</b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</div><div><b>Target / Est. Finish</b>' + r1(ev.durationMonths) + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</div><div><b>Headcount</b>' + ev.headcount + ' engineers</div><div><b>Growth Picks</b>' + ev.growthHits + '</div>' +
@@ -745,7 +828,7 @@
               if (d.myDept) dept = d.myDept;
               if (d.mySection) sec = d.mySection;
               plState.est = {
-                id: null, name: '', scenario: 'Baseline',
+                id: null, name: '', subproject: '', scenario: 'Baseline',
                 department: dept, section: sec, period: d.period,
                 durationMonths: 3, unit: capUnit === 'EW' ? 'EW' : 'EM', status: 'Draft',
                 notes: '', generalLeadId: null, generalLead: null,
@@ -767,7 +850,7 @@
   function blankDraft(d) {
     const firstSkill = d.skills && d.skills[0] ? d.skills[0].code : '';
     return {
-      id: null, name: '', scenario: 'Baseline',
+      id: null, name: '', subproject: '', scenario: 'Baseline',
       department: d.myDept || 'All', section: d.mySection || 'All',
       period: plState.period || d.period, durationMonths: 6, unit: 'EM', status: 'Draft',
       notes: '', generalLeadId: null, generalLead: null,
@@ -817,7 +900,7 @@
         : '';
 
       const projOpts = d.projects.map(p =>
-        '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(p.name) + ' [' + esc(p.scenario) + '] (' + esc(p.period) + ')</option>'
+        '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(projLabel(p)) + ' [' + esc(p.scenario) + '] (' + esc(p.period) + ')</option>'
       ).join('');
 
       const hasDraftRow = !dr.id && (dr.roster.length > 0 || dr.generalLeadId != null);
@@ -881,28 +964,74 @@
           roadmapLegendHtml() +
         '</div>';
       } else {
-        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
-          draftRowHtml +
-          d.projects.map(p => {
-            const isCur = p.id === dr.id;
-            const isExp = plState.expPlans.has(p.id);
-            const ef = isCur ? ev : p.eval;
-            const tot = r2((ef.totalEm || 0) * uFactor);
-            const canEd = p.canEdit !== false && d.canManage;
-            const glName = isCur ? (curGl ? curGl.name : 'Unassigned') : (p.generalLead ? p.generalLead.name : 'Unassigned');
-            const dispDur = isCur ? dr.durationMonths : p.durationMonths;
-            const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(isCur ? (dr.name || p.name) : p.name) + '</b></td><td class="l">' + esc(isCur ? (dr.scenario || p.scenario) : p.scenario) + '</td><td>' + esc(isCur ? dr.period : p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(isCur ? dr.status : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + dispDur + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
-              (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
+        const allForHier = [];
+        if (hasDraftRow) allForHier.push({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', subproject: dr.subproject || '', status: 'Unsaved', eval: ev, generalLead: curGl || null, isDraft: true });
+        d.projects.forEach(p => {
+          const isCur = p.id === dr.id;
+          allForHier.push(isCur
+            ? { ...p, ...dr, id: p.id, name: dr.name || p.name, subproject: dr.subproject != null ? dr.subproject : (p.subproject || ''), eval: ev, generalLead: curGl || null }
+            : p);
+        });
+        const hier = resolveHierarchy(allForHier);
+        const grpMap = new Map();
+        allForHier.forEach(p => {
+          const h = hier.get(p.id) || { parentName: p.name || '(Unsaved draft)', subLabel: p.subproject || '', inferred: false };
+          const gk = h.parentName.toLowerCase();
+          if (!grpMap.has(gk)) grpMap.set(gk, { key: gk, parentName: h.parentName, items: [] });
+          grpMap.get(gk).items.push({ p, h });
+        });
+        const rnk = x => (x === 'red' ? 2 : x === 'amber' ? 1 : 0);
+        const renderItemRow = (p, h, indented) => {
+          const isDraft = !!p.isDraft;
+          const isCur = isDraft || p.id === dr.id;
+          const isExp = plState.expPlans.has(p.id);
+          const ef = p.eval || { totalEm: 0, headcount: 0, growthHits: 0, overallRisk: 'ok', estMonths: null };
+          const tot = r2((ef.totalEm || 0) * uFactor);
+          const canEd = !isDraft && p.canEdit !== false && d.canManage;
+          const glName = p.generalLead ? p.generalLead.name : 'Unassigned';
+          const dispName = indented
+            ? '<span class="pl-subind">&#8627;</span><b>' + esc(h.subLabel || '(Main)') + '</b>'
+            : '<b>' + esc(p.name || '(Unsaved draft)') + '</b>';
+          const stCls = isDraft ? 'r-gry' : (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb');
+          const acts = isDraft
+            ? '<span class="pl-curbadge">Editing</span>'
+            : (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
+              (d.canManage && !indented ? '<button class="btn" data-add-sub="' + esc(h.parentName) + '" title="Add sub-project under ' + esc(h.parentName) + '">+ Sub</button>' : '') +
               (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
               '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
-              (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '') +
-            '</td></tr>';
-            if (!isExp) return rowHtml;
-            const expBody = isCur
-              ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
-              : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
-            return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
-          }).join('') + '</tbody></table></div>';
+              (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '');
+          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + stCls + '">' + esc(isDraft ? 'Unsaved' : p.status) + '</span></td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
+          if (!isExp) return rowHtml;
+          const expBody = isCur
+            ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false })
+            : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true });
+          return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
+        };
+        const tRows = [];
+        for (const g of grpMap.values()) {
+          const isMulti = g.items.length > 1 || g.items.some(x => x.h.subLabel);
+          if (!isMulti) {
+            tRows.push(renderItemRow(g.items[0].p, g.items[0].h, false));
+          } else {
+            const totEm = r2(g.items.reduce((s, x) => s + ((x.p.eval && x.p.eval.totalEm) || 0), 0) * uFactor);
+            const totGr = g.items.reduce((s, x) => s + ((x.p.eval && x.p.eval.growthHits) || 0), 0);
+            const empSet = new Set();
+            g.items.forEach(x => (x.p.roster || []).forEach(r => empSet.add(Number(r.employeeId))));
+            const pers = g.items.map(x => x.p.period).filter(Boolean).sort();
+            const spanTxt = pers.length > 1 && pers[0] !== pers[pers.length - 1] ? (pers[0] + ' \u2013 ' + pers[pers.length - 1]) : (pers[0] || '');
+            let worst = 'ok';
+            g.items.forEach(x => { const rk = (x.p.eval && x.p.eval.overallRisk) || 'ok'; if (rnk(rk) > rnk(worst)) worst = rk; });
+            const collapsed = plState.rmCollapsedGrp.has(g.key);
+            tRows.push('<tr class="pl-pgrp" data-rm-grp="' + esc(g.key) + '">' +
+              '<td class="l" colspan="2"><span class="pl-chev">' + (collapsed ? '&#9656;' : '&#9662;') + '</span><b>' + esc(g.parentName) + '</b> <span class="pl-subcnt">' + g.items.length + ' sub-project' + (g.items.length === 1 ? '' : 's') + '</span></td>' +
+              '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td>' +
+              '<td><b>' + totEm + ' ' + uLabel + '</b></td><td class="nv">-</td><td><b>' + empSet.size + '</b></td><td>' + totGr + '</td><td>' + riskBadge(worst) + '</td>' +
+              '<td class="l">' + (d.canManage ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(g.parentName) + '">+ Sub-project</button>' : '') + '</td></tr>');
+            if (!collapsed) g.items.forEach(x => tRows.push(renderItemRow(x.p, x.h, true)));
+          }
+        }
+        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project / Sub-project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
+          tRows.join('') + '</tbody></table></div>';
       }
 
       const savedHtml = '<details class="card pl-saved" open><summary><span>Saved plans (' + d.projects.length + ')</span>' + savedToggleHtml + '</summary>' + savedBodyHtml + '</details>';
@@ -993,6 +1122,11 @@
           '</div>' +
         '</details>';
 
+      const parentNames = [...new Set(d.projects.map(p => String(p.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      const splitCand = editable ? detectSplitCandidate(dr.name, dr.subproject) : null;
+      const splitHtml = splitCand
+        ? '<button type="button" class="pl-splitbtn" id="peSplitBtn">Split &rarr; Project &ldquo;' + esc(splitCand.parent) + '&rdquo; + Sub-project &ldquo;' + esc(splitCand.sub) + '&rdquo;</button>'
+        : '';
       $('#view').innerHTML =
         '<h2 class="pg">Resource planning &mdash; Project Estimator</h2>' +
         '<p class="lead">Estimate skill-adjusted duration, propose a <b>General Lead</b>, pair L2 growth picks with seniors, and compare scenarios.</p>' +
@@ -1007,10 +1141,13 @@
         '</div>' +
         provisionalBannerHtml(d) +
         savedHtml +
+        '<datalist id="peProjList">' + parentNames.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
         '<div class="pl-grid">' +
           '<div class="card pl-panel"><h3>1. Project &amp; demand (' + uLabel + ')</h3>' +
             '<div class="pl-form">' +
-              '<label>Project name<input id="peName" type="text" maxlength="80" placeholder="e.g. RCAR-X5H FE Tape-out" value="' + esc(dr.name) + '"' + (editable ? '' : ' disabled') + '></label>' +
+              '<label>Project<input id="peName" list="peProjList" type="text" maxlength="80" placeholder="e.g. RCAR-X5H" value="' + esc(dr.name) + '"' + (editable ? '' : ' disabled') + '></label>' +
+              '<label>Sub-project / task (optional)<input id="peSub" type="text" maxlength="80" placeholder="e.g. SYNTHESIS, RTL, UPF (blank = top-level)" value="' + esc(dr.subproject || '') + '"' + (editable ? '' : ' disabled') + '></label>' +
+              splitHtml +
               '<label>Scenario<input id="peScen" type="text" maxlength="40" value="' + esc(dr.scenario) + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>General Lead (project owner)<select id="peGL"' + (editable ? '' : ' disabled') + '><option value="">(unassigned)</option>' + glOpts + '</select></label>' +
               glChips +
@@ -1091,6 +1228,15 @@
       });
       bindUnappSeg(() => { plState.est = null; pageEstimator(); });
       if ($('#peName')) $('#peName').oninput = e => { dr.name = e.target.value; };
+      if ($('#peSub')) $('#peSub').oninput = e => { dr.subproject = e.target.value; };
+      if ($('#peSplitBtn')) $('#peSplitBtn').onclick = () => {
+        const c = detectSplitCandidate(dr.name, dr.subproject);
+        if (!c) return;
+        dr.name = c.parent;
+        dr.subproject = c.sub;
+        draw();
+        note('Split into Project "' + c.parent + '" + Sub-project "' + c.sub + '" (click Save plan to keep)', true);
+      };
       if ($('#peScen')) $('#peScen').oninput = e => { dr.scenario = e.target.value; };
       if ($('#peGL')) $('#peGL').onchange = e => { dr.generalLeadId = e.target.value ? Number(e.target.value) : null; draw(); };
       document.querySelectorAll('[data-glpick]').forEach(b => {
@@ -1197,7 +1343,7 @@
       if ($('#peSave')) $('#peSave').onclick = async () => {
         try {
           const r = await post('/api/planning/projects/save', {
-            id: dr.id, name: dr.name, scenario: dr.scenario, department: dr.department,
+            id: dr.id, name: dr.name, subproject: dr.subproject || '', scenario: dr.scenario, department: dr.department,
             section: dr.section, period: dr.period, durationMonths: dr.durationMonths,
             unit: dr.unit, status: dr.status, notes: dr.notes, generalLeadId: dr.generalLeadId,
             demands: dr.demands, roster: dr.roster, includeUnapproved: plState.includeUnapproved,
@@ -1268,6 +1414,24 @@
           if (p) { plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
         };
       });
+      document.querySelectorAll('[data-rm-grp]').forEach(tr => {
+        tr.onclick = ev2 => {
+          if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
+          const k = tr.dataset.rmGrp;
+          if (plState.rmCollapsedGrp.has(k)) plState.rmCollapsedGrp.delete(k);
+          else plState.rmCollapsedGrp.add(k);
+          draw();
+        };
+      });
+      document.querySelectorAll('[data-add-sub]').forEach(b => {
+        b.onclick = ev2 => {
+          ev2.stopPropagation();
+          plState.est = { ...blankDraft(d), name: b.dataset.addSub, subproject: '' };
+          plState.estId = null;
+          draw();
+          const subInp = $('#peSub'); if (subInp) subInp.focus();
+        };
+      });
     };
     draw();
   }
@@ -1294,6 +1458,7 @@
     const todayPct = todayM >= winStartM && todayM <= winEndM ? r2(((todayM - winStartM) / winSpanM) * 100) : null;
 
     const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
+    const hier = resolveHierarchy(projects || []);
     const rows = (projects || []).slice().sort((a, b) => periodToM(a.period) - periodToM(b.period) || (a.name || '').localeCompare(b.name || '')).map(p => {
       const startM = periodToM(p.period);
       const targetDur = Math.max(0.25, Number(p.durationMonths) || 3);
@@ -1311,12 +1476,56 @@
       const sWidthPct = hasSlip && cS1 > cS0 ? r2(((cS1 - cS0) / winSpanM) * 100) : 0;
       const clippedLeft = startM < winStartM;
       const clippedRight = spanEndM > winEndM;
+      const h = hier.get(p.id) || { parentName: p.name || '(Unsaved draft)', subLabel: p.subproject || '', inferred: false };
       return {
-        project: p, startM, targetDur, estDur, targetEndM, estEndM, spanEndM,
+        project: p, parentName: h.parentName, subLabel: h.subLabel, inferred: h.inferred,
+        startM, targetDur, estDur, targetEndM, estEndM, spanEndM,
         outDir, tLeftPct, tWidthPct, hasSlip, sLeftPct, sWidthPct, clippedLeft, clippedRight,
         planFte: planFteOf(p),
       };
     });
+
+    const gMap = new Map();
+    for (const row of rows) {
+      const gk = row.parentName.toLowerCase();
+      if (!gMap.has(gk)) gMap.set(gk, { key: gk, parentName: row.parentName, children: [] });
+      gMap.get(gk).children.push(row);
+    }
+    const rnk = x => (x === 'red' ? 2 : x === 'amber' ? 1 : 0);
+    const groups = [...gMap.values()].map(g => {
+      const ch = g.children;
+      const isMulti = ch.length > 1 || ch.some(c => c.subLabel);
+      const startM = Math.min(...ch.map(c => c.startM));
+      const targetEndM = Math.max(...ch.map(c => c.targetEndM));
+      const estEndM = Math.max(...ch.map(c => c.estEndM));
+      const spanEndM = Math.max(targetEndM, estEndM);
+      const outDir = spanEndM <= winStartM ? 'before' : startM >= winEndM ? 'after' : null;
+      const cT0 = Math.max(winStartM, startM), cT1 = Math.min(winEndM, targetEndM);
+      const tLeftPct = cT1 > cT0 ? r2(((cT0 - winStartM) / winSpanM) * 100) : 0;
+      const tWidthPct = cT1 > cT0 ? r2(((cT1 - cT0) / winSpanM) * 100) : 0;
+      const hasSlip = estEndM > targetEndM + 0.05;
+      const cS0 = Math.max(winStartM, targetEndM), cS1 = Math.min(winEndM, estEndM);
+      const sLeftPct = hasSlip && cS1 > cS0 ? r2(((cS0 - winStartM) / winSpanM) * 100) : 0;
+      const sWidthPct = hasSlip && cS1 > cS0 ? r2(((cS1 - cS0) / winSpanM) * 100) : 0;
+      const empSet = new Set();
+      let worstRisk = 'ok';
+      for (const c of ch) {
+        (c.project.roster || []).forEach(r => empSet.add(Number(r.employeeId)));
+        const rk = (c.project.eval && c.project.eval.overallRisk) || 'ok';
+        if (rnk(rk) > rnk(worstRisk)) worstRisk = rk;
+      }
+      const startPeriod = ch.slice().sort((a, b) => a.startM - b.startM)[0].project.period;
+      return {
+        key: g.key, parentName: g.parentName, children: ch, isMulti,
+        startM, targetEndM, estEndM, spanEndM, hasSlip, outDir,
+        tLeftPct, tWidthPct, sLeftPct, sWidthPct,
+        clippedLeft: startM < winStartM, clippedRight: spanEndM > winEndM,
+        totalEm: r2(ch.reduce((s, c) => s + ((c.project.eval && c.project.eval.totalEm) || 0), 0)),
+        uniqueHc: empSet.size,
+        totalFte: r2(ch.reduce((s, c) => s + c.planFte, 0)),
+        worstRisk, startPeriod,
+      };
+    }).sort((a, b) => a.startM - b.startM || a.parentName.localeCompare(b.parentName));
 
     const engLoad = new Map();
     const qFte = new Array(count).fill(0);
@@ -1338,7 +1547,7 @@
           if (!engLoad.has(eid)) engLoad.set(eid, Array.from({ length: count }, () => ({ totalPct: 0, items: [] })));
           const cell = engLoad.get(eid)[qi];
           cell.totalPct += pct;
-          cell.items.push({ projId: row.project.id, name: row.project.name || '(Draft)', scenario: row.project.scenario || '', pct });
+          cell.items.push({ projId: row.project.id, name: projLabel(row.project), scenario: row.project.scenario || '', pct });
           qFte[qi] += pct / 100;
         }
       }
@@ -1364,7 +1573,7 @@
     const peakFte = r2(Math.max(0, ...qFteR));
     return {
       quarters, winStartM, winEndM, winSpanM, todayPct,
-      rows, engRows,
+      rows, groups, engRows,
       qFte: qFteR, qActive, qConflicts,
       summary: {
         count: rows.length,
@@ -1398,7 +1607,7 @@
       '<th class="pl-rmqth">' + esc(q) + '<small>M1 &middot; M2 &middot; M3</small></th>'
     ).join('');
 
-    const bodyRows = rm.rows.map(row => {
+    const renderChildRow = (row, indented) => {
       const p = row.project;
       const ef = p.eval || { totalEm: 0, headcount: 0, overallRisk: 'ok' };
       const isCur = o.curId != null && p.id === o.curId;
@@ -1409,7 +1618,7 @@
       const effDisp = r2((ef.totalEm || 0) * uFactor);
       const barTxt = effDisp + ' ' + uLabel + ' · ' + row.planFte.toFixed(1) + ' FTE · ' + (row.estDur != null ? ('est ' + r1(row.estDur) + 'm / ' + r1(row.targetDur) + 'm') : 'unstaffed');
       const slipTxt = row.hasSlip ? ('+' + r1(row.estDur - row.targetDur) + 'm') : '';
-      const tip = (p.name || 'Draft') + ' [' + (p.scenario || 'Baseline') + ']' +
+      const tip = projLabel(p) + ' [' + (p.scenario || 'Baseline') + ']' +
         '|Status: ' + (p.isDraft ? 'Unsaved draft' : p.status) + ' · Risk: ' + riskLabel(ef.overallRisk) +
         '|Start: ' + p.period + ' · Target: ' + r1(row.targetDur) + 'm · Est. finish: ' + (row.estDur != null ? r1(row.estDur) + 'm' : 'Unstaffed') +
         '|Effort: ' + effDisp + ' ' + uLabel + ' · Plan FTE: ' + row.planFte.toFixed(2) + ' · HC: ' + (ef.headcount || 0) +
@@ -1436,10 +1645,16 @@
       const openBtn = !p.isDraft && p.id != null
         ? '<button type="button" class="btn pl-rmopen" data-rm-open="' + p.id + '" title="Edit in Project Estimator">' + (isCur ? 'Editing' : 'Open') + '</button>'
         : '<span class="pl-curbadge">Draft</span>';
+      const addSubBtn = (!indented && !p.isDraft && o.canAddSub !== false)
+        ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(row.parentName) + '" title="Add sub-project under ' + esc(row.parentName) + '">+ Sub</button>'
+        : '';
+      const dispTitle = indented
+        ? ('<span class="pl-subind">&#8627;</span><b>' + esc(row.subLabel || '(Main)') + '</b>')
+        : ('<b>' + esc(p.name || '(Unsaved draft)') + '</b>');
 
-      const mainTr = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-rm-row="' + p.id + '" title="Click to expand consolidated team">' +
+      const mainTr = '<tr class="go' + (indented ? ' pl-rmchild' : '') + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-rm-row="' + p.id + '" title="Click to expand consolidated team">' +
         '<td class="l pl-rmproj">' +
-          '<div class="pl-rmptop"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(p.name || '(Unsaved draft)') + '</b>' + openBtn + '</div>' +
+          '<div class="pl-rmptop"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispTitle + openBtn + addSubBtn + '</div>' +
           '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span>' +
             ' <small class="nv">' + esc(p.generalLead ? p.generalLead.name : 'No lead') + ' &middot; ' + (ef.headcount || 0) + ' HC &middot; ' + row.planFte.toFixed(1) + ' FTE</small></div>' +
         '</td>' +
@@ -1453,6 +1668,37 @@
         canOpen: !isCur && !p.isDraft,
       });
       return mainTr + '<tr class="pl-exprow"><td colspan="' + (qCnt + 1) + '">' + teamHtml + '</td></tr>';
+    };
+
+    const bodyRows = (rm.groups || []).map(g => {
+      if (!g.isMulti) return renderChildRow(g.children[0], false);
+      const collapsed = plState.rmCollapsedGrp.has(g.key);
+      const gEff = r2(g.totalEm * uFactor);
+      const gTip = g.parentName + ' (' + g.children.length + ' sub-projects)|Total effort: ' + gEff + ' ' + uLabel + ' · Unique HC: ' + g.uniqueHc + ' · Sum FTE: ' + g.totalFte.toFixed(1) + '|Worst risk: ' + riskLabel(g.worstRisk) + '|Click to expand/collapse sub-projects';
+      let gTrack = '';
+      if (rm.todayPct != null) gTrack += '<i class="pl-rmtoday" style="left:' + rm.todayPct + '%"></i>';
+      if (g.outDir) {
+        gTrack += '<button type="button" class="pl-rmjump ' + g.outDir + '" data-rm-jump="' + esc(g.startPeriod) + '">' +
+          (g.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(g.startPeriod) + (g.outDir === 'after' ? ' &rarr;' : '') + '</button>';
+      } else {
+        if (g.tWidthPct > 0) {
+          gTrack += '<div class="pl-rmpbar' + (g.clippedLeft ? ' cl' : '') + (g.clippedRight && !g.hasSlip ? ' cr' : '') +
+            '" style="left:' + g.tLeftPct + '%;width:' + Math.max(2, g.tWidthPct) + '%" data-tip="' + esc(gTip) + '"><span>' +
+            esc(g.parentName + ' · ' + gEff + ' ' + uLabel + ' · ' + g.uniqueHc + ' HC') + '</span></div>';
+        }
+        if (g.hasSlip && g.sWidthPct > 0) {
+          gTrack += '<div class="pl-rmslip" style="left:' + g.sLeftPct + '%;width:' + Math.max(1.5, g.sWidthPct) + '%;top:14px;height:20px" data-tip="' + esc('Sub-project estimated slip extends past target') + '"></div>';
+        }
+      }
+      const pRow = '<tr class="pl-rmgrp" data-rm-grp="' + esc(g.key) + '" title="Click to expand/collapse sub-projects">' +
+        '<td class="l pl-rmproj">' +
+          '<div class="pl-rmptop"><span class="pl-chev">' + (collapsed ? '&#9656;' : '&#9662;') + '</span><b>' + esc(g.parentName) + '</b> ' +
+          '<span class="pl-subcnt">' + g.children.length + ' sub</span>' +
+          (o.canAddSub !== false ? '<button type="button" class="btn pl-addsub pl-rmopen" data-add-sub="' + esc(g.parentName) + '" title="Add sub-project under ' + esc(g.parentName) + '">+ Sub</button>' : '') + '</div>' +
+          '<div class="pl-rmpsub">' + riskBadge(g.worstRisk) + ' <small class="nv">' + gEff + ' ' + uLabel + ' &middot; ' + g.uniqueHc + ' HC &middot; ' + g.totalFte.toFixed(1) + ' FTE</small></div>' +
+        '</td>' +
+        '<td class="pl-rmtrack" colspan="' + qCnt + '" style="--qcnt:' + qCnt + '">' + gTrack + '</td></tr>';
+      return pRow + (collapsed ? '' : g.children.map(ch => renderChildRow(ch, true)).join(''));
     }).join('');
 
     const loadFoot = '<tr class="tot"><td class="l pl-rmproj"><b>Quarterly Load</b><div class="pl-rmpsub"><small class="nv">Overlapping plans (FTE vs ' + totalHc + ' HC)</small></div></td>' +
@@ -1474,7 +1720,7 @@
   }
 
   function exportRoadmapXlsx(rm, d) {
-    const rRows = [['Project', 'Scenario', 'Status', 'Start Quarter', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
+    const rRows = [['Project', 'Sub-project', 'Scenario', 'Status', 'Start Quarter', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
     rm.rows.forEach(row => {
       const p = row.project, ef = p.eval || {};
       const qMarks = rm.quarters.map(q => {
@@ -1484,7 +1730,7 @@
         return '';
       });
       rRows.push([
-        p.name, p.scenario, p.status, p.period, row.targetDur,
+        row.parentName || p.name, row.subLabel || p.subproject || '', p.scenario, p.status, p.period, row.targetDur,
         row.estDur != null ? r1(row.estDur) : 'Unstaffed',
         row.hasSlip ? r1(row.estDur - row.targetDur) : 0,
         ef.totalEm || 0, row.planFte, ef.headcount || 0,
@@ -1515,7 +1761,7 @@
         if (row.hasSlip && row.targetEndM < qe && row.estEndM > qs) return '<td style="background:#fee2e2;color:#b91c1c;font-weight:700">Slip</td>';
         return '<td></td>';
       }).join('');
-      return '<tr><td class="l"><b>' + esc(p.name) + '</b> (' + esc(p.scenario) + ')</td><td>' + esc(p.status) + '</td><td>' + esc(p.period) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
+      return '<tr><td class="l"><b>' + esc(row.parentName || p.name) + '</b></td><td class="l">' + esc(row.subLabel || p.subproject || '-') + '</td><td>' + esc(p.status) + '</td><td>' + esc(p.period) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
     }).join('');
     const lRows = rm.engRows.map(er =>
       '<tr><td>' + esc(er.employee.code) + '</td><td class="l"><b>' + esc(er.employee.name) + '</b></td><td>' + esc(er.employee.section) + '</td><td>' + er.peakPct + '%</td>' +
@@ -1524,7 +1770,7 @@
     el.innerHTML =
       '<div class="pp-head"><div class="pp-title"><h1>Project Roadmap &amp; Resource Load (' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + ')</h1></div>' +
       '<div class="pp-meta"><div><b>Projects</b>' + rm.summary.count + ' (' + rm.summary.activeCount + ' active)</div><div><b>Total Effort</b>' + rm.summary.totalEm + ' EM</div><div><b>Peak Load</b>' + rm.summary.peakFte.toFixed(1) + ' FTE</div><div><b>Conflicts (&gt;100%)</b>' + rm.summary.conflictEngQtrs + ' eng-qtrs</div></div></div>' +
-      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (6 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th class="l">Sub-project</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (7 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-sec"><h2>Resource Load by Engineer (%)</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th>Peak</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (lRows || '<tr><td colspan="' + (4 + rm.quarters.length) + '">No assigned engineers</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-foot">Data: ' + esc(dataSrcLabel()) + ' &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);
@@ -1627,7 +1873,7 @@
       '<div class="card pl-mcard">' +
         '<div class="pl-mhead"><h3>Project Timeline &mdash; ' + esc(rm.quarters[0]) + ' to ' + esc(rm.quarters[rm.quarters.length - 1]) + ' <span>Click any project row to expand its Consolidated Assigned Team</span></h3>' +
         roadmapLegendHtml() + '</div>' +
-        renderRoadmapGantt(rm, d.engineers, { expSet: plState.rmExp, totalHc, unitFactor: 1, unitLabel: 'EM' }) +
+        renderRoadmapGantt(rm, d.engineers, { expSet: plState.rmExp, totalHc, unitFactor: 1, unitLabel: 'EM', canAddSub: d.canManage }) +
       '</div>' +
       '<div class="card pl-mcard">' +
         '<div class="pl-mhead"><h3>Resource Load by Engineer <span>(' + rm.engRows.length + ' assigned engineer' + (rm.engRows.length === 1 ? '' : 's') + ' &middot; summed across overlapping plans)</span></h3></div>' +
@@ -1667,6 +1913,24 @@
           plState.expPlans.add(p.id);
           location.hash = '#planning/estimator';
         }
+      };
+    });
+    document.querySelectorAll('[data-rm-grp]').forEach(tr => {
+      tr.onclick = ev2 => {
+        if (ev2.target && ev2.target.closest && ev2.target.closest('button, a, input, select')) return;
+        const k = tr.dataset.rmGrp;
+        if (plState.rmCollapsedGrp.has(k)) plState.rmCollapsedGrp.delete(k);
+        else plState.rmCollapsedGrp.add(k);
+        pageRoadmap();
+      };
+    });
+    document.querySelectorAll('[data-add-sub]').forEach(b => {
+      b.onclick = ev2 => {
+        ev2.stopPropagation();
+        plState.est = { ...blankDraft(d), name: b.dataset.addSub, subproject: '' };
+        plState.estId = null;
+        location.hash = '#planning/estimator';
+        setTimeout(() => { const subInp = $('#peSub'); if (subInp) subInp.focus(); }, 180);
       };
     });
     document.querySelectorAll('[data-pload]').forEach(b => {

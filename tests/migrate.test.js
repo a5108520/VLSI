@@ -41,6 +41,8 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
   check('migration 13: goal_due, goal_done (default 1) and goal_level exist', !!parse(r) && parse(r).c === true && parse(r).g === true && !!parse(r).s && parse(r).s.dflt_value === '1', r);
   r = js(a, OPEN + "process.stdout.write(JSON.stringify({c:d.prepare('PRAGMA table_info(plan_project)').all().some(c=>c.name==='general_lead_id'),v:m.SCHEMA_VERSION}))");
   check('migration 18: plan_project has general_lead_id and schema >= 18', !!parse(r) && parse(r).c === true && parse(r).v >= 18, r);
+  r = js(a, OPEN + "process.stdout.write(JSON.stringify({c:d.prepare('PRAGMA table_info(plan_project)').all().some(c=>c.name==='subproject'),v:m.SCHEMA_VERSION}))");
+  check('migration 19: plan_project has subproject and schema >= 19', !!parse(r) && parse(r).c === true && parse(r).v >= 19, r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);
