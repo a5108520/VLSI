@@ -206,8 +206,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 - **Receiver & Approver-as-Watcher visibility:** Every submit, goal confirmation, approve, and send-back dialog and banner names the exact receiver (Reviewer, Engineer, Approver + backup, or escalated DeptHead). The **Approver** (plus backup approver, or **DeptHead** when Reviewer = Approver) is automatically attached as a **Watcher** on every step:
   - Has read access at every stage (including cross-section/cross-department assignments).
   - Shown as `Watcher (Approver)` in the form routing bar and in submit/confirm/send-back dialogs & banners (deduplicated when the Approver is already the active receiver).
-  - Receives bell **Sent / updates** entries (`kind: 'watcher'`) for goal submissions, goal confirmations, self-evaluation submissions, send-backs, and approvals without inflating the **To do** action badge.
-  - Receives overdue alerts (bell + e-mail) at every stage including **Personal goals** and **Goal review**, and is copied on **Goal confirmation** and **Self-evaluation** e-mails.
+  - Receives **in-app bell `Sent / updates`** entries (`kind: 'watcher'`) silently without inflating the **To do** action badge. **MS Teams & E-mail are action-only** — Approvers / DeptHeads are **not** copied as watchers on intermediate steps (`Goal submitted`, `Self-eval submitted`, `Send-back (Goal/Self/Review)`, or non-final `Due soon`/`Overdue`).
 - **Conflict of interest & escalation:** Nobody may review or approve their own record. Admin *alone* has no review/approval rights (Admin combined with another role does). If an engineer's Reviewer and Approver are the same person, approval automatically escalates to the **DeptHead** of that engineer's department. A **backup approver** shares full approval rights with the primary approver.
 - **Deadlines & cycle close:** Each stage has its own deadline (`goal_due` ≤ `self_due` covers both Personal goals and Goal review, plus `review_due` and `final_due`). *Overdue* = the deadline of the engineer's current stage has passed while not approved; *Due soon* = within 3 days. Both appear in tables, the bell, e-mail, Teams, and the optional Teams digest. Closing a cycle (Admin > Cycles > **Close**, confirmed by typing the year) freezes every record as read-only (`cycle_employee`), blocks edits, and cancels pending change requests.
 - **Audit trail:** Every state transition (`Submitted goals`, `Confirmed goals`, `Reopened goals`, `Submitted self level`, `Submitted review level`, `Approved final level`, `Sent back`) and change request action is logged in `audit_log` with actor, timestamp, before/after summary, and version.
@@ -353,7 +352,19 @@ Lightweight quarterly `%` tracking (no timesheets). Unallocated engineers defaul
 Because no host is allowed to send SMTP mail, Teams is the active notification channel. The server queues Adaptive Cards in `teams_outbox`; `tools/teams_agent.csh` (`csh` + `curl`) polls with the shared Bearer token and posts each card to the recipient's personal Power Automate webhook. Verified live against Power Automate webhooks.
 
 - **What is sent:**
-  1. Immediate privacy-safe Adaptive Cards for the **same workflow & change-request events as E-mail**: cycle open, goal confirmation needed (approver watcher copied), review needed (approver watcher copied), approval needed, **sent back for revision (personal goals, self-evaluation, or review — includes actor name & feedback comment)**, final levels approved, due in 3 days, overdue, change request waiting for approval, and change request approved/rejected.
+  1. Immediate privacy-safe Adaptive Cards for the **same action-only workflow & change-request events as E-mail** *(no Approver / DeptHead watcher spam on intermediate steps; full watcher history stays silent in the dashboard Bell **Updates** tab)*:
+     | Event | Sent to (Teams & E-mail) |
+     |---|---|
+     | **Cycle opened** | Engineers + their Reviewers & Approvers *(once per cycle)* |
+     | **Goal confirmation needed** (`GoalsReview`) | **Reviewer only** |
+     | **Review needed** (`SelfEvaluated`) | **Reviewer only** |
+     | **Sent back** (Goal / Self / Review) | **Active owner only** (Engineer for Goal/Self; Reviewer for Review) — includes actor name & feedback comment |
+     | **Approval needed** (`Reviewed`) | **Approver** *(or DeptHead when Reviewer = Approver)* |
+     | **Final levels approved** | **Engineer only** |
+     | **Due soon (≤ 3 days)** | **Current stage owner only** *(DeptHead gets it only when Final Approval is due soon)* |
+     | **Overdue (past due)** | **Current stage owner + direct section manager** *(no extra Approver/DeptHead watcher CC)* |
+     | **Change request waiting** | **Chosen approver** *(or engineer's Approver / DeptHead)* |
+     | **Change request approved / rejected** | **Requester only** |
   2. Optional **daily working-day digest** (`SKILL_TEAMS_DIGEST=on`, from `SKILL_TEAMS_DIGEST_AT`, default `08:30`; **off by default**).
   - Cards contain titles, short summaries/counts, and a dashboard link only—never levels, old/new values, reasons, or comments. The first scan marks pre-existing events as `skipped` to avoid floods.
 - **Webhooks & opt-out:** Set per person in **Admin > Teams** (all whitespace is stripped automatically on save). Links are stored in `teams_webhook`, never returned by API, never audited, and excluded from CSV snapshots; fallback file `~/.teams_webhook` (`email=URL`, `chmod 600`) is optional. `teams_optout` is separate from `mail_optout`; deactivating a user automatically opts them out and skips queued cards.
@@ -368,7 +379,7 @@ Because no host is allowed to send SMTP mail, Teams is the active notification c
 E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site hosts cannot deliver mail via `sendmail`.
 
 - **Modes:** `off`, `dry-run`, `on` (`sendmail`), or `agent` (`tools/mail_agent.csh` or `tools/mail_agent.js` using `~/.skill_mail_token`, checking every 60s; options `-dry`, `-once`).
-- **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), **sent back for revision (personal goals, self-evaluation, or review — includes actor name & feedback comment)**, change request waiting/decided, levels approved, due in 3 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
+- **Events & safety:** Same **action-only** recipient rules as Teams (table above — no Approver/DeptHead watcher CCs on intermediate steps; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
 
 ## 9. Data Storage, Schema & Maintenance
 

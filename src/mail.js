@@ -79,26 +79,26 @@ function create(db, { dir }) {
         const sbGoal = isSb && e.st === 'Draft' && e.gd === 0 && !!c.goal_due && (sb.after.startsWith('Goal: ') || sb.after.startsWith('Draft: '));
         const sbSelf = isSb && e.st === 'Draft' && e.gd === 1 && sb.after.startsWith('Draft: ');
         const sbRev = isSb && e.st === 'SelfEvaluated' && sb.after.startsWith('SelfEvaluated: ');
-        if (sbGoal) out.push({ key: 'sb:' + y + ':' + e.code + ':Goal:' + sb.id, to: [e.email].concat(approversOf(e)), subject: 'Sent back (Personal goals): ' + e.name,
+        if (sbGoal) out.push({ key: 'sb:' + y + ':' + e.code + ':Goal:' + sb.id, to: [e.email], subject: 'Sent back (Personal goals): ' + e.name,
           href: '#form/' + e.code,
           summary: sbActor + ' sent back ' + e.name + "'s personal goals — Feedback: " + clip(sbComment),
           body: sbActor + ' sent back ' + e.name + "'s " + y + ' personal goals for revision.\n\nFeedback: ' + sbComment + link1 });
-        if (sbSelf) out.push({ key: 'sb:' + y + ':' + e.code + ':Self:' + sb.id, to: [e.email].concat(approversOf(e)), subject: 'Sent back (Self-evaluation): ' + e.name,
+        if (sbSelf) out.push({ key: 'sb:' + y + ':' + e.code + ':Self:' + sb.id, to: [e.email], subject: 'Sent back (Self-evaluation): ' + e.name,
           href: '#form/' + e.code,
           summary: sbActor + ' sent back ' + e.name + "'s self-evaluation — Feedback: " + clip(sbComment),
           body: sbActor + ' sent back ' + e.name + "'s " + y + ' self-evaluation for revision.\n\nFeedback: ' + sbComment + link1 });
-        if (sbRev) out.push({ key: 'sb:' + y + ':' + e.code + ':Review:' + sb.id, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Sent back (Review): ' + e.name,
+        if (sbRev) out.push({ key: 'sb:' + y + ':' + e.code + ':Review:' + sb.id, to: [em(e.reviewer_id)], subject: 'Sent back (Review): ' + e.name,
           href: '#form/' + e.code,
           summary: sbActor + ' sent back ' + e.name + "'s review — Feedback: " + clip(sbComment),
           body: sbActor + ' sent back ' + e.name + "'s " + y + ' review for revision.\n\nFeedback: ' + sbComment + link1 });
-        if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Goal confirmation needed: ' + e.name,
+        if (e.st === 'Draft' && e.gd === 2 && c.goal_due) out.push({ key: 'stage:' + y + ':' + e.code + ':GoalsReview:' + e.upd, to: [em(e.reviewer_id)], subject: 'Goal confirmation needed: ' + e.name,
           href: '#form/' + e.code,
           summary: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation.',
-          body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation (approver copied as watcher).' + link1 });
-        if (e.st === 'SelfEvaluated' && !sbRev) out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)].concat(approversOf(e)), subject: 'Review needed: ' + e.name,
+          body: e.name + ' (section ' + e.section + ') submitted ' + y + ' personal goals and L&D plan for reviewer confirmation.' + link1 });
+        if (e.st === 'SelfEvaluated' && !sbRev) out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: [em(e.reviewer_id)], subject: 'Review needed: ' + e.name,
           href: '#form/' + e.code,
           summary: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for review.',
-          body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review (approver copied as watcher).' + link1 });
+          body: e.name + ' (section ' + e.section + ') submitted the ' + y + ' self-evaluation and is waiting for your review.' + link1 });
         if (e.st === 'Reviewed') out.push({ key: 'stage:' + y + ':' + e.code + ':' + e.st + ':' + e.upd, to: approversOf(e), subject: 'Approval needed: ' + e.name,
           href: '#form/' + e.code,
           summary: e.name + ' (section ' + e.section + ') is waiting for final approval of the ' + y + ' assessment.',
@@ -114,13 +114,12 @@ function create(db, { dir }) {
           const dt = new Date(due + 'T23:59:59'), days = (dt - t) / 86400000;
           const what = goal ? 'personal goals' : goalRev ? 'personal goal confirmation' : e.st === 'Draft' ? 'self-evaluation' : e.st === 'SelfEvaluated' ? 'review' : 'final approval';
           const owners = goalRev || e.st === 'SelfEvaluated' ? [em(e.reviewer_id)] : e.st === 'Draft' ? [e.email] : approversOf(e);
-          const to = owners.concat([e.manager_email]).concat(approversOf(e));
           const okey = goalRev ? 'GoalsReview' : e.st;
-          if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + okey + ':' + due, to, subject: 'Overdue: ' + what + ' for ' + e.name,
+          if (dt < t) out.push({ key: 'over:' + y + ':' + e.code + ':' + okey + ':' + due, to: owners.concat([e.manager_email]), subject: 'Overdue: ' + what + ' for ' + e.name,
             href: '#form/' + e.code,
             summary: 'The ' + what + ' for ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.',
             body: 'The ' + what + ' of ' + e.name + ' (' + y + ') was due on ' + due + ' and is still open.' + link1 });
-          else if (days <= DAYS) out.push({ key: 'soon:' + y + ':' + e.code + ':' + okey + ':' + due, to, subject: 'Due soon: ' + what + ' for ' + e.name + ' (' + due + ')',
+          else if (days <= DAYS) out.push({ key: 'soon:' + y + ':' + e.code + ':' + okey + ':' + due, to: owners, subject: 'Due soon: ' + what + ' for ' + e.name + ' (' + due + ')',
             href: '#form/' + e.code,
             summary: 'The ' + what + ' for ' + e.name + ' (' + y + ') is due on ' + due + '.',
             body: 'The ' + what + ' of ' + e.name + ' (' + y + ') is due on ' + due + '.' + link1 });

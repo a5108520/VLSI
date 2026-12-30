@@ -104,9 +104,10 @@ async function res(items, tok) {
   r = await adm('POST', '/api/admin/teams/scan', {});
   check('Teams scan queues event cards', r.s === 200 && r.j.queued > 0, r.j);
   let evCards = await drain();
-  check('Review needed card queued for reviewer and approver watcher',
+  check('Review needed card queued for reviewer only (no approver/DeptHead watcher spam)',
     evCards.some(c => c.to === 'reviewer.a1@example.com' && /Review needed:/.test(c.text)) &&
-    evCards.some(c => c.to === 'manager.a@example.com' && /Review needed:/.test(c.text)),
+    !evCards.some(c => c.to === 'manager.a@example.com' && /Review needed:/.test(c.text)) &&
+    !evCards.some(c => c.to === 'head.dept@example.com' && /Review needed:/.test(c.text)),
     evCards.map(c => c.to + ':' + JSON.parse(c.text).attachments[0].content.body[1].text));
 
   r = await callApi('POST', '/api/form/A18/submit', 'reviewer.a1@example.com', { levels: pn });
