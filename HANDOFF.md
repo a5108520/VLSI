@@ -8,7 +8,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Working folder (Windows share):** `\\172.29.153.104\rcid5\RCID5\user\baophan\99_Scripts\09_Others\Skill_Dashboard`
 - **Git:** `https://github.com/a5108520/VLSI.git`, branch `Skill_Dashboard` (other branches exist: do not touch them).
 - **Linux run (`csh`):** `./run_skill_dashboard.csh` (`#!/bin/csh -f`), data in `/design03/rcarsoc_common_vf/VMS/RCARX5Hv2/FE/Synthesis_Dashboard/REPORTS/SKILL_DASHBOARD/skill.db`, port `8766`. Verified live on `mlsl006.eda.renesas.com:8766` (including Teams webhook delivery via `tools/teams_agent.csh`).
-- **Bootstrap Admin:** `bao.phan.uj@renesas.com` (`SKILL_ADMIN_EMAILS` in `run_skill_dashboard.csh`). Sign-in is email-only (NOT authentication; trusted intranet only until SSO).
+- **Bootstrap Admin:** `bao.phan.uj@renesas.com` (`SKILL_ADMIN_EMAILS` in `run_skill_dashboard.csh`). Sign-in uses built-in **Email + Password (`scrypt`) with 7-day `HttpOnly` session cookies** (`SKILL_AUTH=password` default; `SKILL_AUTH=email` kept for existing API test suites only).
 - **Seed data:** `data/skill.db` uses placeholder `@example.com` data (48 engineers across A/B/C, 6 skills / 20 sub-skills, 2023–2025 closed, 2026 open, 2027 planned). Switch to real data via Admin or start empty (`node src/seed.js --empty --force` / `START_EMPTY = 1`).
 
 ## 2. State now
@@ -33,7 +33,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **11 suites (890 assertions, 0 failures)**: `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`. (API-level tests only; front end is not click-tested automatically.)
+- **Tests:** `tests/run.js` passes all **12 suites (943 assertions, 0 failures)**: `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -46,7 +46,8 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **URL test hooks:** `?as=<email>` or `?as=guest`, `?sx=A`, `?exp=RTL,AI`, `?dx=RTL`, `?cf=Header~v1|v2`, `?hview=status|level`, `?pollms=500`, `?bell=open`, `?mdemo=1`. `SKILL_TEST_TICK=1` forces `/api/version` to tick on every call.
 
 ## 4. Source map
-- `src/db.js` — schema, `v1`–`v17` migrations, DB path (`journal_mode=DELETE`).
+- `src/db.js` — schema (incl. `user_auth`, `user_session`), `v1`–`v17` migrations, DB path (`journal_mode=DELETE`), `cloneSanitizedDb()` (strips webhooks, outboxes, `mail_state`, `user_session`, `user_auth`).
+- `src/auth.js` — zero-dependency `scrypt` + `HttpOnly; SameSite=Lax` session cookie auth, first-time setup, 5-try/15-min lockout, password change, Admin reset/unlock.
 - `src/seed.js` — placeholder data loader and `--empty` initializer.
 - `src/server.js` — HTTP server, read API, `visible()`, dept/section grouping, `/api/version`.
 - `src/workflow.js` — 6-state workflow, goal confirmation gate, stage-gated L&D, receiver/watcher routing, change requests (single + batch), `/api/cell-info`, audit log.
@@ -59,7 +60,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - `src/portcheck.js` — port availability check for `run_skill_dashboard.csh`.
 - `public/` — `index.html`, `style.css`, `app.js` (includes `levelDefs` matrix table), `workflow.js`, `admin.js`, `cell.js`, `modal.js`, `notify.js`, `colfilter.js`, `xlsx.js`.
 - `tools/` — `teams_agent.csh` (verified live), `mail_agent.csh`, `mail_agent.js`, `git_backup.js`, `git_backup_agent.csh`.
-- `tests/` — `run.js` + 11 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`, `testmode`).
+- `tests/` — `run.js` + 12 suites (`migrate`, `guest`, `workflow`, `admin`, `notify`, `empty`, `mail`, `dept`, `agent`, `teams`, `testmode`, `auth`).
 - Launchers: `run_skill_dashboard.csh`, `start.sh`, `start.bat`.
 
 ## 5. What the program does, by topic
@@ -76,7 +77,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 - **Admin full edit access (all modes):** `Admin` can edit, submit, confirm/send back goals, review, approve, direct-edit (including `goal_sub:` / `goal_level:` personal goals), and propose/decide change requests in **both** `SKILL_TEST_MODE=0` and `SKILL_TEST_MODE=1` (all actions audited).
 - **Admin test mode (`SKILL_TEST_MODE=1` / `TEST_MODE` in `run_skill_dashboard.csh`):** Automatically runs on an isolated **`<DATA_DIR>/test_sandbox/skill.db`** copy (cloned via read-only `VACUUM INTO` in `src/db.js` / `start.sh`; snapshots & dry-run mails also stay in `test_sandbox/`, so real production data is **never modified**). `TEST_FRESH_COPY` (`SKILL_TEST_FRESH`) `= 1` re-clones on every start; `0` reuses the existing sandbox. **Zero-setup testing:** no Reviewer/Approver reassignment needed — all workflow/CR bell `To do` items and outgoing E-mail/Teams notifications are **automatically redirected strictly to `SKILL_ADMIN_EMAILS`** (separate test baseline avoids startup floods; fail-closed if empty; other users receive nothing; banners shown in Admin > E-mail / Teams). Also still allows Admin self-assignment. Displays an amber `TEST MODE · SANDBOX` pill next to the title. **Set `TEST_MODE = 0` for production.**
 - **Send-back notifications:** `src/notify.js` marks send-backs as urgent `To do` items (`Sent back: Revise personal goals / self-evaluation / review`) with actor name and feedback comment (never disguised as the original step). `src/mail.js` (and `src/teams.js` via `mail.events()`) emits `Sent back (Personal goals / Self-evaluation / Review)` with actor name and feedback comment (and suppresses `"Review needed"` on Approver→Reviewer send-backs). Form `.sent`/`.gfb` banners show friendly actor name (`byName`).
-- **Automated Git data backup:** `tools/git_backup.js` + `tools/git_backup_agent.csh` (started by `run_skill_dashboard.csh` when `GIT_BACKUP = 1` and `TEST_MODE != 1`) pushes a **sanitized `skill.db`** (`cloneSanitizedDb()` deletes `teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state` and runs `VACUUM`) + complete `snapshot/` CSVs (`department`, `goal`, `ld_plan`, `ld_actual`, `reviewer_note`, `final_note`, `tables/level_def.csv`) to sibling branch **`Skill_Dashboard_Data`**. Worktree (`<DATA_DIR>/.git_backup_wt`) and logs (`<DATA_DIR>/logs/git_backup.log`) stay inside `$DATA_DIR` (zero `$HOME` disk usage). Skips commits when unchanged. `src/seed.js` now requires `--force` (and creates a `.bak` copy) for both `--empty` and plain seeding when data exists.
+- **Automated Git data backup:** `tools/git_backup.js` + `tools/git_backup_agent.csh` (started by `run_skill_dashboard.csh` when `GIT_BACKUP = 1` and `TEST_MODE != 1`) pushes a **sanitized `skill.db`** (`cloneSanitizedDb()` deletes `teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state`, `user_session`, `user_auth` and runs `VACUUM`) + complete `snapshot/` CSVs (`department`, `goal`, `ld_plan`, `ld_actual`, `reviewer_note`, `final_note`, `tables/level_def.csv`) to sibling branch **`Skill_Dashboard_Data`**. Worktree (`<DATA_DIR>/.git_backup_wt`) and logs (`<DATA_DIR>/logs/git_backup.log`) stay inside `$DATA_DIR` (zero `$HOME` disk usage). Skips commits when unchanged. `src/seed.js` now requires `--force` (and creates a `.bak` copy) for both `--empty` and plain seeding when data exists.
 - **Home page Workflow pipeline:** `/api/home` returns `cycle`, `stageMeta`, `myStage`, and `pendingCR`. `#home` renders a horizontal 90°-rotated VS Code Source Control graph showing all 6 stages, send-back loops, post-approval `change-req` branch, counts, deadlines, active-stage highlight (`CURRENT`/`DONE`), signed-in engineer marker (`YOU`), and click-to-filter navigation to `#sections/flat`.
 - **Performance & caching:** `src/db.js` adds 4 indexes (`ix_audit_obj`, `ix_cr_dec`, `ix_emp_active_role`, `ix_emp_email_lo`) plus `temp_store=MEMORY` and 16 MB `cache_size` (keeping `journal_mode=DELETE`). `src/server.js` and `src/notify.js` use prepared-statement caching, bulk multi-year/target/manager/note/audit queries (eliminating N+1 loops), a version-keyed in-memory API cache (cleared on writes and `/api/form/*` opens), gzip compression for JSON/static responses ≥1 KB (agents stay uncompressed), and static `ETag`/`304` caching. Frontend removes render-blocking Google Fonts, caches `/api/home` locally for instant view/expand toggles, removes the redundant `/api/sections` call on Engineers tab, memoizes goal stats, optimizes tooltip `mousemove` and `colfilter.js`, and refreshes notifications on `sd:mutated`/`sd:changed` (plus 30s visible-tab fallback).
 - **Stage-gated L&D:** Enforced both in `src/workflow.js` (`writeLevels`, `canEditLdPlan`, `canEditLdActual`) and `public/workflow.js`. `L&D plan` editable in `Personal goals` (locked once submitted; legacy cycles without `goal_due` allow plan in `self`); `L&D actual` editable in `Self-evaluation`. Both locked in `Review` and `Final & Approve`. Text is not forced on every row.
@@ -122,11 +123,11 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 4. **Parked security note (outside this repo):** `Redmine-HTML/run_redmine_subticket_summary.csh` holds a plain-text password. Also check for any stray untracked `bao.phan.uj@renesas.com` file if ever seen.
 
 ## 8. Known gaps and caveats
-- Automated tests cover APIs only (`890` assertions across 11 suites), not interactive browser clicks.
+- Automated tests cover APIs only (`943` assertions across 12 suites), not interactive browser clicks.
 - Approving a level edit on an unapproved record stores it, but averages count `Approved` records only.
 - Basket is browser-tab scoped, one engineer at a time; batch approve/reject is all-or-nothing.
 - `head.dept` is seeded as `backup_approver_id` for all A/B/C engineers: receives **Sent / updates** watcher entries without inflating **To do** badge.
 - Role-change checks inspect current assignments only, not past years.
 - Experience for pre-`v3` closed years is estimated; skill/level names for pre-`v4` years use current values unless edited via **Also apply to past years**.
 - SQLite locking over NFS/SMB can fail under concurrent writers (`database is locked`); prefer local disk for `DATA_DIR` and run one server per DB.
-- Email sign-in checks no password: trusted intranet only until SSO.
+- Built-in **Email + Password (`SKILL_AUTH=password`)** uses per-user salted `scrypt` + 7-day `HttpOnly` session cookies; company SSO/OIDC proxy is optional future work.

@@ -2,7 +2,7 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
@@ -27,9 +27,13 @@ const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
 async function api(p) {
   const u = new URL(p, location.origin);
   if (S.year) u.searchParams.set('year', S.year);
-  if (S.as) u.searchParams.set('as', S.as);
+  if (S.authMode === 'email' && S.as) u.searchParams.set('as', S.as);
   const r = await fetch(u);
-  if (!r.ok) { let m = r.status; try { m = (await r.json()).error || m; } catch (e) {} const er = new Error(m); er.status = r.status; throw er; }
+  if (!r.ok) {
+    let m = r.status; try { m = (await r.json()).error || m; } catch (e) {}
+    if (r.status === 401 && M && M.me && M.me.role !== 'Guest' && S.authMode === 'password') { M = null; showLogin(typeof m === 'string' ? m : 'Your session expired. Please sign in again.'); }
+    const er = new Error(m); er.status = r.status; throw er;
+  }
   return r.json();
 }
 
@@ -1219,10 +1223,12 @@ async function route() {
 }
 async function loadMeta() {
   M = await api('/api/meta');
+  S.authMode = M.authMode || 'password';
   const ys0 = M.years.filter(y => y.state !== 'Planned'), ys = ys0.length ? ys0 : M.years;
   if (!S.year || !ys.some(y => y.year === S.year)) { const o = ys.filter(y => y.state === 'Open'); S.year = (o.length ? o[o.length - 1] : ys[ys.length - 1] || { year: new Date().getFullYear() }).year; }
   $('#selYear').innerHTML = ys.map(y => '<option value="' + y.year + '"' + (y.year === S.year ? ' selected' : '') + '>' + y.year + (y.state === 'Open' ? ' (open)' : '') + '</option>').join('');
   $('#btnLogout').textContent = M.me.role === 'Guest' ? 'Sign in' : 'Sign out';
+  if ($('#btnPw')) $('#btnPw').hidden = !(S.authMode === 'password' && M.me.role !== 'Guest');
   $('#avatar').textContent = M.me.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#welcome').innerHTML = 'Welcome, <strong>' + esc(M.me.name) + '</strong>';
   $('#upd').textContent = 'Updated: ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
@@ -1234,24 +1240,192 @@ async function loadMeta() {
   $('#navAdmin').hidden = !isAdm;
   $('#navTargets').hidden = !(M.me.roles || [M.me.role]).some(r => r === 'Approver' || r === 'DeptHead');
   ['requests', 'audit'].forEach(p => { document.querySelector('#nav a[data-p="' + p + '"]').hidden = M.me.role === 'Guest'; });
-  $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + 'Sign-in is by email only (no password) until SSO is connected. Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
+  const authNote = S.authMode === 'email' ? 'Sign-in is by email only (no password) until SSO is connected. ' : '';
+  $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + authNote + 'Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); homeCache = null; loadMeta().then(route); });
-$('#btnLogout').addEventListener('click', () => { M = null; S.as = ''; homeCache = null; localStorage.removeItem('sd_as'); S.exp.clear(); location.hash = '#home'; showLogin(''); });
-window.addEventListener('hashchange', route);
+let loginStep = 'email', loginEmailVal = '';
+async function authPost(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) { const er = new Error(j.error || r.status); er.status = r.status; throw er; }
+  return j;
+}
+function setLoginStep(step, email, name, msg) {
+  loginStep = step;
+  if (email !== undefined) loginEmailVal = email;
+  $('#loginEmailStep').hidden = step !== 'email';
+  $('#loginPwStep').hidden = step !== 'password';
+  $('#loginSetupStep').hidden = step !== 'setup';
+  $('#loginErr').textContent = msg || '';
+  $('#loginHint').textContent = S.authMode === 'email'
+    ? 'Email sign-in is not authentication: no password is checked until company SSO is connected.'
+    : 'Protected by password and HttpOnly session cookie (' + ((M && M.sessionDays) || 7) + '-day session).';
+  if (step === 'email') {
+    $('#loginSubmit').textContent = 'Continue';
+    $('#loginPw').value = ''; $('#loginNewPw').value = ''; $('#loginNewPw2').value = '';
+    $('#loginEmail').focus();
+  } else if (step === 'password') {
+    $('#loginWhoEmail').textContent = loginEmailVal;
+    $('#loginPwLead').textContent = (name ? 'Welcome back, ' + name + '. ' : '') + 'Enter your password to sign in.';
+    $('#loginSubmit').textContent = 'Sign in';
+    $('#loginPw').value = '';
+    $('#loginPw').focus();
+  } else if (step === 'setup') {
+    $('#loginSetupEmail').textContent = loginEmailVal;
+    $('#loginSetupLead').textContent = (name ? 'Welcome, ' + name + '. ' : '') + 'First-time sign-in: create a password (at least 8 characters).';
+    $('#loginSubmit').textContent = 'Set password & sign in';
+    $('#loginNewPw').value = ''; $('#loginNewPw2').value = '';
+    $('#loginNewPw').focus();
+  }
+}
 function showLogin(msg) {
   $('#login').hidden = false; $('#view').innerHTML = ''; $('#banner').hidden = true;
-  $('#loginErr').textContent = msg || ''; $('#loginEmail').focus();
+  if (loginEmailVal) $('#loginEmail').value = loginEmailVal;
+  setLoginStep('email', loginEmailVal, '', msg || '');
 }
+function openForceChangePw() {
+  if ($('#forcePwOv')) return;
+  const ov = document.createElement('div'); ov.id = 'forcePwOv'; ov.className = 'mov';
+  ov.innerHTML = '<form class="mdlg" id="forcePwForm" role="dialog" aria-modal="true">' +
+    '<h3>Change temporary password</h3>' +
+    '<p class="mtext">Your account requires a new password before continuing.</p>' +
+    '<label class="mf"><span>Temporary password *</span><input id="fp_cur" type="password" autocomplete="current-password" required></label>' +
+    '<label class="mf"><span>New password (min 8 chars) *</span><input id="fp_new" type="password" autocomplete="new-password" required></label>' +
+    '<label class="mf"><span>Confirm new password *</span><input id="fp_new2" type="password" autocomplete="new-password" required></label>' +
+    '<div class="merr" id="fp_err" hidden></div>' +
+    '<div class="mb"><button type="button" class="btn" id="fp_out">Sign out</button><button type="submit" class="btn pri" id="fp_ok">Update password</button></div>' +
+    '</form>';
+  document.body.appendChild(ov);
+  const errEl = $('#fp_err'), showErr = m => { errEl.textContent = m; errEl.hidden = !m; };
+  $('#fp_out').onclick = async () => {
+    ov.remove();
+    try { await authPost('/api/auth/logout', {}); } catch (e) {}
+    M = null; homeCache = null; sessionStorage.removeItem('sd_guest'); S.exp.clear(); location.hash = '#home'; showLogin('');
+  };
+  $('#forcePwForm').onsubmit = async ev => {
+    ev.preventDefault(); showErr('');
+    const cur = $('#fp_cur').value, nw = $('#fp_new').value, nw2 = $('#fp_new2').value;
+    if (nw.length < 8) return showErr('New password must be at least 8 characters');
+    if (nw !== nw2) return showErr('New passwords do not match');
+    $('#fp_ok').disabled = true;
+    try {
+      await authPost('/api/auth/change-password', { currentPassword: cur, newPassword: nw });
+      ov.remove();
+      await loadMeta();
+      await route();
+      const b = $('#banner'); b.textContent = 'Password updated.'; b.hidden = false; b.style.background = '#d1fae5'; b.style.color = '#047857';
+    } catch (e) { $('#fp_ok').disabled = false; showErr(e.message); }
+  };
+  $('#fp_cur').focus();
+}
+if ($('#btnPw')) $('#btnPw').addEventListener('click', () => {
+  mDialog({
+    title: 'Change password',
+    text: 'Changing your password signs out other browsers and keeps this session signed in.',
+    ok: 'Update password',
+    fields: [
+      { id: 'cur', label: 'Current password', type: 'password', required: true },
+      { id: 'nw', label: 'New password (min 8 chars)', type: 'password', required: true },
+      { id: 'nw2', label: 'Confirm new password', type: 'password', required: true },
+    ],
+    submit: async v => {
+      if (v.nw.length < 8) throw new Error('New password must be at least 8 characters');
+      if (v.nw !== v.nw2) throw new Error('New passwords do not match');
+      await authPost('/api/auth/change-password', { currentPassword: v.cur, newPassword: v.nw });
+    },
+  }).then(v => {
+    if (v) { const b = $('#banner'); b.textContent = 'Password updated.'; b.hidden = false; b.style.background = '#d1fae5'; b.style.color = '#047857'; }
+  });
+});
+$('#btnLogout').addEventListener('click', async () => {
+  if (M && M.me && M.me.role === 'Guest') { showLogin(''); return; }
+  if (S.authMode === 'password') { try { await authPost('/api/auth/logout', {}); } catch (e) {} }
+  M = null; S.as = ''; homeCache = null; localStorage.removeItem('sd_as'); sessionStorage.removeItem('sd_guest'); S.exp.clear(); location.hash = '#home'; showLogin('');
+});
+window.addEventListener('hashchange', route);
 async function enter(email) {
   S.as = email;
   try { await loadMeta(); }
   catch (err) { S.as = ''; localStorage.removeItem('sd_as'); if (err.status === 401) return showLogin(err.message); throw err; }
-  localStorage.setItem('sd_as', S.as); $('#login').hidden = true; await route();
+  if (S.authMode === 'email') localStorage.setItem('sd_as', S.as);
+  $('#login').hidden = true; await route();
 }
-$('#loginForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#loginEmail').value.trim(); if (!v) return showLogin('Enter your email, or continue as guest.'); enter(v).catch(err => showLogin('Cannot reach the API: ' + err.message)); });
-$('#btnGuest').addEventListener('click', () => enter('guest').catch(err => showLogin('Cannot reach the API: ' + err.message)));
-const boot = () => { if (!S.as) return showLogin(''); enter(S.as).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; }); };
+$('#loginBack').addEventListener('click', () => setLoginStep('email', loginEmailVal, '', ''));
+$('#loginBack2').addEventListener('click', () => setLoginStep('email', loginEmailVal, '', ''));
+$('#loginForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('#loginErr').textContent = '';
+  const btn = $('#loginSubmit');
+  if (loginStep === 'email') {
+    const v = $('#loginEmail').value.trim();
+    if (!v) return ($('#loginErr').textContent = 'Enter your email, or continue as guest.');
+    btn.disabled = true;
+    try {
+      if (S.authMode === 'email') { await enter(v); return; }
+      const r = await authPost('/api/auth/check', { email: v });
+      if (r.status === 'email') { S.authMode = 'email'; await enter(v); return; }
+      if (r.status === 'setup') setLoginStep('setup', r.email, r.name, '');
+      else setLoginStep('password', r.email, r.name, r.mustChange ? 'Sign in with your temporary password; you will be asked to change it.' : '');
+    } catch (err) { $('#loginErr').textContent = err.message || String(err); }
+    finally { btn.disabled = false; }
+    return;
+  }
+  if (loginStep === 'password') {
+    const pw = $('#loginPw').value;
+    if (!pw) return ($('#loginErr').textContent = 'Enter your password.');
+    btn.disabled = true;
+    try {
+      await authPost('/api/auth/login', { email: loginEmailVal, password: pw });
+      sessionStorage.removeItem('sd_guest'); localStorage.removeItem('sd_as'); S.as = '';
+      await loadMeta(); $('#login').hidden = true;
+      if (M.me.mustChange) openForceChangePw(); else await route();
+    } catch (err) { $('#loginErr').textContent = err.message || String(err); }
+    finally { btn.disabled = false; }
+    return;
+  }
+  if (loginStep === 'setup') {
+    const pw = $('#loginNewPw').value, pw2 = $('#loginNewPw2').value;
+    if (pw.length < 8) return ($('#loginErr').textContent = 'Password must be at least 8 characters.');
+    if (pw !== pw2) return ($('#loginErr').textContent = 'Passwords do not match.');
+    btn.disabled = true;
+    try {
+      await authPost('/api/auth/setup', { email: loginEmailVal, password: pw });
+      sessionStorage.removeItem('sd_guest'); localStorage.removeItem('sd_as'); S.as = '';
+      await loadMeta(); $('#login').hidden = true; await route();
+    } catch (err) { $('#loginErr').textContent = err.message || String(err); }
+    finally { btn.disabled = false; }
+  }
+});
+$('#btnGuest').addEventListener('click', async () => {
+  if (S.authMode === 'email') { enter('guest').catch(err => showLogin('Cannot reach the API: ' + err.message)); return; }
+  try {
+    try { await authPost('/api/auth/logout', {}); } catch (e) {}
+    sessionStorage.setItem('sd_guest', '1'); S.as = ''; localStorage.removeItem('sd_as');
+    await loadMeta(); $('#login').hidden = true; await route();
+  } catch (err) { showLogin('Cannot reach the API: ' + err.message); }
+});
+const boot = async () => {
+  try {
+    await loadMeta();
+    if (S.authMode === 'email') {
+      if (!S.as) return showLogin('');
+      return enter(S.as).catch(err => { $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false; });
+    }
+    S.as = ''; localStorage.removeItem('sd_as');
+    if (M.me.role !== 'Guest') {
+      $('#login').hidden = true;
+      if (M.me.mustChange) openForceChangePw(); else await route();
+    } else if (sessionStorage.getItem('sd_guest') === '1') {
+      $('#login').hidden = true; await route();
+    } else {
+      showLogin('');
+    }
+  } catch (err) {
+    if (err && err.status === 401) return showLogin(err.message);
+    $('#banner').textContent = 'Cannot reach the API: ' + err.message; $('#banner').hidden = false;
+  }
+};
 // start after every script has run: workflow.js and admin.js register their pages on window.SDX
 document.addEventListener('DOMContentLoaded', boot);
 

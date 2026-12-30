@@ -23,8 +23,8 @@ function mDialog(o) {
     async function ok() {
       const v = {};
       for (const f of fields) {
-        const x = f.type === 'select' ? val(f) : val(f).trim();
-        if (f.required && x === '') { showErr(f.label + ' is required'); return; }
+        const x = (f.type === 'select' || f.type === 'password') ? val(f) : val(f).trim();
+        if (f.required && (f.type === 'password' ? x.trim() === '' : x === '')) { showErr(f.label + ' is required'); return; }
         if (f.must && x !== f.must) { showErr('Type exactly: ' + f.must); return; }
         v[f.id] = x;
       }

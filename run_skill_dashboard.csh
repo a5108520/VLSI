@@ -1,7 +1,7 @@
 #!/bin/csh -f
 ### Skill Dashboard server (same idea as run_dashboard_server.csh of Redmine-HTML) ###
 ### Run this on the Linux host, then open the URL it prints from the browser on your PC.
-### Sign-in is by email only (NOT authentication): use on a trusted intranet only until SSO is connected.
+### Sign-in uses email + password with HttpOnly session cookies (SKILL_AUTH=password; set email only for legacy/tests).
 
 ## Shared data folder: the database file skill.db is stored here. It must be mounted on THIS server and writable by the account running it.
 ## If skill.db does not exist yet, start.sh creates it with PLACEHOLDER example data (Admin replaces it later).
@@ -25,8 +25,14 @@ else
 endif
 
 ## First admin: these emails sign in as Admin even before real people are loaded (then add people in the Admin console).
-## Email sign-in has no password, so anyone who types this address becomes Admin: trusted network only.
+## With SKILL_AUTH = password, the bootstrap Admin sets their password on first sign-in.
 setenv SKILL_ADMIN_EMAILS "bao.phan.uj@renesas.com"
+
+## Authentication: password (default, scrypt + HttpOnly session cookie) or email (legacy ?as= stub for tests only).
+## SESSION_DAYS controls how long a sign-in session stays active (default: 7 days).
+## Users set their own password on first sign-in; Admin can reset/unlock accounts in Admin > Roles & assignments.
+setenv SKILL_AUTH password
+setenv SKILL_SESSION_DAYS 7
 
 ## Test mode (0 = production; 1 = isolated sandbox + self-assign + admin-only notifications).
 ## When TEST_MODE = 1, the dashboard uses an isolated copy in $DATA_DIR/test_sandbox/skill.db

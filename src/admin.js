@@ -4,7 +4,7 @@
 
 const { rolesOf, hasRole, split: splitRoles, sqlHas, ALL: ALL_ROLES } = require('./roles.js');
 
-function create(db, { HttpError, snapshot, mail, teams }) {
+function create(db, { HttpError, snapshot, mail, teams, auth }) {
   const err = (c, m) => new HttpError(c, m);
   const all = (s, ...p) => db.prepare(s).all(...p);
   const one = (s, ...p) => db.prepare(s).get(...p);
@@ -290,16 +290,23 @@ function create(db, { HttpError, snapshot, mail, teams }) {
   };
   function peopleGet(me) {
     needAdmin(me);
+    const pwMap = auth ? auth.statusMap() : new Map();
     const people = all(`SELECT e.*, r.email rev, a.email app, b.email bak FROM employee e
       LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id
-      WHERE e.active=1 ORDER BY e.section, e.code`).map(e => ({
-      code: e.code, name: e.name, email: e.email, role: e.role, roles: rolesOf(e), adminOnly: rolesOf(e).length === 1 && rolesOf(e)[0] === 'Admin', section: e.section, department: e.department || 'Default', exp: e.exp_years,
-      reviewer: e.rev, approver: e.app, backup: e.bak,
-      problem: e.role === 'Engineer' && (!e.rev || !e.app || e.reviewer_id === e.id || e.approver_id === e.id),
-      sameReviewerApprover: e.reviewer_id != null && e.reviewer_id === e.approver_id,
-    }));
+      WHERE e.active=1 ORDER BY e.section, e.code`).map(e => {
+      const pw = pwMap.get(String(e.email || '').toLowerCase());
+      const pwStatus = !pw ? 'unset' : pw.lockedUntil ? 'locked' : pw.mustChange ? 'temp' : 'set';
+      return {
+        code: e.code, name: e.name, email: e.email, role: e.role, roles: rolesOf(e), adminOnly: rolesOf(e).length === 1 && rolesOf(e)[0] === 'Admin', section: e.section, department: e.department || 'Default', exp: e.exp_years,
+        reviewer: e.rev, approver: e.app, backup: e.bak,
+        pwStatus, lockedUntil: pw && pw.lockedUntil ? pw.lockedUntil : null,
+        problem: e.role === 'Engineer' && (!e.rev || !e.app || e.reviewer_id === e.id || e.approver_id === e.id),
+        sameReviewerApprover: e.reviewer_id != null && e.reviewer_id === e.approver_id,
+      };
+    });
     return {
       people,
+      authMode: auth ? auth.mode() : 'email',
       allRoles: ALL_ROLES, pastYears: closedYears(), inactive: all('SELECT code,name,email,role,section FROM employee WHERE active=0 ORDER BY name'), placeholderCount: one("SELECT COUNT(*) c FROM employee WHERE active=1 AND lower(email) LIKE '%@example.com'").c, domains: DOMAINS,
       reviewers: isTestAdmin(me)
         ? all('SELECT email,name FROM employee WHERE active=1 ORDER BY name').map(r => r.email)
@@ -445,7 +452,10 @@ function create(db, { HttpError, snapshot, mail, teams }) {
     const lab = { name: 'name', email: 'email', code: 'code', role: 'role', section: 'section', department: 'department', reviewer_id: 'reviewer', approver_id: 'approver', backup_approver_id: 'backup approver', exp_years: 'experience' };
     return tx(() => {
       run('UPDATE employee SET name=?, role=?, extra_roles=?, section=?, department=?, reviewer_id=?, approver_id=?, backup_approver_id=?, exp_years=?, email=?, code=? WHERE id=?', next.name, next.role, next.extra_roles, next.section, next.department, next.reviewer_id, next.approver_id, next.backup_approver_id, next.exp_years, next.email, next.code, e.id);
-      if (next.email !== e.email) run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);
+      if (next.email !== e.email) {
+        run('UPDATE employee SET manager_email=? WHERE lower(manager_email)=lower(?)', next.email, e.email);
+        if (auth) auth.renameEmail(e.email, next.email);
+      }
       // apply the same change to the people rows stored by the chosen past years (name, email, department, section, reviewer, approver, backup; role and experience are specific to a year)
       let pastRows = 0; const pyrs = pastYearsOf(body.applyYears);
       if (pyrs.length) {
@@ -642,7 +652,7 @@ function peopleAdd(me, body, opts) {
     } else if (hasRole(e, 'Approver') && one("SELECT id FROM employee WHERE active=1 AND " + sqlHas('Approver') + " AND section=? AND department=? AND id<>?", e.section, e.department, e.id)) throw err(409, 'section ' + e.section + ' of department ' + e.department + ' already has a manager (one per section)');
     return tx(() => {
       run('UPDATE employee SET active=? WHERE id=?', on ? 1 : 0, e.id);
-      if (!on) autoOptOut(e.id);
+      if (!on) { autoOptOut(e.id); if (auth) auth.revokeUser(e.email); }
       syncManagers();
       const oy = openYear();
       if (on && e.role === 'Engineer' && oy != null) run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, oy, stamp());
@@ -657,9 +667,9 @@ function peopleAdd(me, body, opts) {
     if (String(body.confirm || '') !== 'DEACTIVATE ' + dom) throw err(400, 'type "DEACTIVATE ' + dom + '" to confirm');
     if (me.id > 0 && String(me.email).toLowerCase().endsWith('@' + dom)) throw err(409, 'you cannot deactivate your own domain');
     return tx(() => {
-      const ids = all('SELECT id FROM employee WHERE active=1 AND lower(email) LIKE ?', '%@' + dom);
+      const ids = all('SELECT id, email FROM employee WHERE active=1 AND lower(email) LIKE ?', '%@' + dom);
       const n = Number(run('UPDATE employee SET active=0 WHERE active=1 AND lower(email) LIKE ?', '%@' + dom).changes);
-      for (const r of ids) autoOptOut(r.id);
+      for (const r of ids) { autoOptOut(r.id); if (auth) auth.revokeUser(r.email); }
       const orphans = one("SELECT COUNT(*) c FROM employee WHERE role='Engineer' AND active=1 AND (reviewer_id IN (SELECT id FROM employee WHERE active=0) OR approver_id IN (SELECT id FROM employee WHERE active=0))").c;
       audit(me.email, 'Deactivated users by domain', '@' + dom, '-', n + ' people');
       return { ok: true, deactivated: n, orphans };
@@ -1181,6 +1191,21 @@ function peopleAdd(me, body, opts) {
     audit(me.email, body.optOut === true ? 'Mail opt-out' : 'Mail opt-in', e.name, '-', '-');
     return { ok: true };
   }
+  function peopleResetPassword(me, body) {
+    needAdmin(me);
+    if (!auth || auth.mode() !== 'password') throw err(409, 'Password authentication is disabled');
+    const e = one('SELECT * FROM employee WHERE code=? AND active=1', String(body.code || ''));
+    if (!e) throw err(404, 'person not found');
+    if (e.id === me.id || String(e.email || '').toLowerCase() === String(me.email || '').toLowerCase()) {
+      throw err(409, 'use the Password button in the top bar to change your own password');
+    }
+    const rmode = String(body.mode || '').trim().toLowerCase();
+    if (rmode !== 'temp' && rmode !== 'clear') throw err(400, 'mode must be temp or clear');
+    return tx(() => {
+      auth.adminReset(me, e, { mode: rmode, tempPassword: body.tempPassword });
+      return { ok: true, mode: rmode, email: e.email };
+    });
+  }
   function snapshotNow(me) {
     needAdmin(me);
     if (!snapshot || !snapshot.enabled) throw err(409, 'snapshot files are switched off (SKILL_SNAPSHOT=0)');
@@ -1207,6 +1232,7 @@ function peopleAdd(me, body, opts) {
       case 'POST /api/admin/people/active': return peopleActive(me, body);
       case 'POST /api/admin/people/import': return peopleImport(me, body);
       case 'POST /api/admin/people/deactivate-domain': return peopleDeactivateDomain(me, body);
+      case 'POST /api/admin/people/reset-password': return peopleResetPassword(me, body);
       case 'POST /api/admin/snapshot': return snapshotNow(me);
       case 'POST /api/admin/cycles/addpast': return cyclesAddPast(me, body);
       case 'POST /api/admin/cycles/syncpast': return cyclesSyncPast(me, body);

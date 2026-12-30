@@ -3,10 +3,13 @@
 async function post(path, body) {
   const u = new URL(path, location.origin);
   if (S.year) u.searchParams.set('year', S.year);
-  if (S.as) u.searchParams.set('as', S.as);
+  if (S.authMode === 'email' && S.as) u.searchParams.set('as', S.as);
   const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   let j = {}; try { j = await r.json(); } catch (e) { /* ignore */ }
-  if (!r.ok) throw new Error(j.error || r.status);
+  if (!r.ok) {
+    if (r.status === 401 && M && M.me && M.me.role !== 'Guest' && S.authMode === 'password') { M = null; showLogin(j.error || 'Your session expired. Please sign in again.'); }
+    throw new Error(j.error || r.status);
+  }
   return j;
 }
 function note(msg, ok) {

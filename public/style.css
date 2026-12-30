@@ -111,7 +111,18 @@ small.nv { font-weight:400; color:var(--s500); }.login { position:fixed; inset:0
 .loginerr { color:var(--red); font-weight:600; min-height:1.2em; margin-top:8px; }
 .loginnote { margin-top:12px !important; text-align:center; }
 .linkbtn { background:none; border:0; color:var(--primary); font-weight:700; cursor:pointer; font:inherit; padding:0; }
-.loginbox small { display:block; margin-top:10px; color:var(--s500); font-size:.72rem; }.bell { position:relative; display:inline-block; }
+.loginbox small { display:block; margin-top:10px; color:var(--s500); font-size:.72rem; }
+.loginwho { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#f1f5f9; border:1px solid #e2e8f0; border-radius:10px; padding:7px 12px; margin:0 0 12px; font-size:.86rem; font-weight:600; color:#1e293b; }
+.loginwho span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.loginlbl { display:block; font-size:.78rem; font-weight:700; color:#475569; }
+.loginlbl input { margin-top:4px; }
+.pwbox { display:flex; align-items:center; justify-content:space-between; gap:10px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:10px; padding:10px 14px; margin-top:8px; }
+.pwbox code { font-family:ui-monospace, Consolas, monospace; font-size:1.05rem; font-weight:700; color:#0f172a; letter-spacing:.04em; user-select:all; }
+.pwst { display:inline-block; margin-left:5px; padding:1px 6px; border-radius:999px; font-size:.66rem; font-weight:700; vertical-align:middle; }
+.pwst.lock { background:#ffe4e6; color:#b91c1c; }
+.pwst.tmp { background:#fef3c7; color:#92400e; }
+.pwst.none { background:#e2e8f0; color:#475569; }
+.bell { position:relative; display:inline-block; }
 .bellbtn { position:relative; background:#0f172a; border-color:#475569; color:#fff; }
 .bbadge { position:absolute; top:-7px; right:-7px; background:#e11d48; color:#fff; border-radius:999px; font-size:.65rem; min-width:18px; padding:1px 5px; font-weight:800; }
 .bpanel { position:absolute; right:0; top:40px; width:380px; max-height:70vh; overflow:auto; background:#fff; color:var(--s800); border-radius:14px; box-shadow:0 12px 36px rgba(0,0,0,.35); z-index:150; }

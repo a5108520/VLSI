@@ -32,7 +32,14 @@ const snapshot = require('./snapshot.js')(db, { dir: path.join(path.dirname(requ
 const mail = require('./mail.js')(db, { dir: path.join(path.dirname(require('./db.js').DB_PATH), 'mail-dryrun') });
 const notify = require('./notify.js')(db, { HttpError });
 const teams = require('./teams.js')(db, { build: notify.build, events: mail.events });
-const admin = require('./admin.js')(db, { HttpError, snapshot, mail, teams });
+const stamp = () => { const t = nowD(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' '); };
+function auditLog(actor, action, object, before, after) {
+  const id = Number(prep('INSERT INTO audit_log(ts,actor,action,object,before,after) VALUES (?,?,?,?,?,?)').run(
+    stamp(), actor, action, object, before == null ? null : String(before), after == null ? null : String(after)).lastInsertRowid);
+  prep('UPDATE audit_log SET version=? WHERE id=?').run('v' + id, id);
+}
+const auth = require('./auth.js')(db, { HttpError, resolveEmail, nowD, audit: auditLog });
+const admin = require('./admin.js')(db, { HttpError, snapshot, mail, teams, auth });
 
 // ---------- identity and visibility ----------
 const GUEST = { id: -1, code: 'GUEST', name: 'Guest', email: '', role: 'Guest', roles: ['Guest'], section: null };
@@ -46,15 +53,31 @@ function displayName(email) {
   const parts = String(email).split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2);
   return parts.map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ') || String(email);
 }
-function getMe(url) {
-  const email = (url.searchParams.get('as') || '').trim().toLowerCase();
-  if (!email || email === 'guest') return GUEST;
+function resolveEmail(rawEmail) {
+  const email = String(rawEmail || '').trim().toLowerCase();
+  if (!email) return { reject: 'email is required' };
   if (!email.includes('@') || !DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1))) return { reject: 'only ' + DOMAINS.map(d => '@' + d).join(' / ') + ' emails can sign in; use your company email, or continue as guest' };
   const row = one('SELECT * FROM employee WHERE lower(email)=? AND active=1', email);
   // An address listed in SKILL_ADMIN_EMAILS is ALWAYS Admin, whatever its employee row says (so an Admin who changed their own role can still get back in).
-  if (row) { const rr = rolesOf(row); return { ...row, roles: ADMINS.includes(email) && !rr.includes('Admin') ? rr.concat('Admin') : rr }; }   // an address in SKILL_ADMIN_EMAILS is Admin on top of its own roles
-  if (ADMINS.includes(email)) return { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', roles: ['Admin'], section: 'All' };
+  if (row) { const rr = rolesOf(row); return { user: { ...row, roles: ADMINS.includes(email) && !rr.includes('Admin') ? rr.concat('Admin') : rr } }; }   // an address in SKILL_ADMIN_EMAILS is Admin on top of its own roles
+  if (ADMINS.includes(email)) return { user: { id: -2, code: 'BOOT', name: displayName(email), email, role: 'Admin', roles: ['Admin'], section: 'All' } };
   return { reject: email + ' is not in the department list; use your company email, or continue as guest' };
+}
+function getMe(url, req) {
+  const qAs = (url.searchParams.get('as') || '').trim().toLowerCase();
+  if (auth.mode() === 'email') {
+    if (!qAs || qAs === 'guest') return GUEST;
+    const r = resolveEmail(qAs);
+    return r.reject ? { reject: r.reject } : r.user;
+  }
+  if (url.searchParams.has('as') && qAs && qAs !== 'guest') {
+    return { reject: 'email-only ?as= sign-in is disabled; sign in with your email and password' };
+  }
+  const sess = auth.readSession(req);
+  if (!sess) return GUEST;
+  const r = resolveEmail(sess.email);
+  if (r.reject) return { reject: 'session is no longer valid; please sign in again', clearCookie: true };
+  return { ...r.user, mustChange: auth.mustChangeFor(sess.email) };
 }
 function visible(me, e) {
   const r = rolesOf(me);   // the union of everything the person's roles allow
@@ -218,7 +241,9 @@ function meta(me, year) {
   const users = all(`SELECT email, name, role, extra_roles, section FROM employee
     WHERE role<>'Engineer' OR extra_roles<>'' OR code IN ('A01','B01','C01') ORDER BY CASE role WHEN 'DeptHead' THEN 0 WHEN 'Admin' THEN 1 WHEN 'Approver' THEN 2 WHEN 'Reviewer' THEN 3 ELSE 4 END, section`);
   return {
-    me: { email: me.email, name: me.name, role: me.role, roles: rolesOf(me), section: me.section },
+    me: { email: me.email, name: me.name, role: me.role, roles: rolesOf(me), section: me.section, mustChange: !!me.mustChange },
+    authMode: auth.mode(),
+    sessionDays: auth.sessionDays(),
     years: all('SELECT year,state FROM cycle ORDER BY year'),
     skills: all('SELECT code,name,weight,active_from FROM skill WHERE retired_from IS NULL ORDER BY sort_order').map(k => ({ ...k, subs: all('SELECT b.id, b.name, b.share FROM subskill b JOIN skill s ON s.id=b.skill_id WHERE s.code=? AND b.retired=0 ORDER BY b.id', k.code) })),
     scale: scaleOf(year),
@@ -622,9 +647,10 @@ function history(code, year, me) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const wantsGzip = req => !!(req && /\bgzip\b/i.test(req.headers['accept-encoding'] || ''));
-const send = (res, code, body, type = 'application/json', req = null) => {
+const send = (res, code, body, type = 'application/json', req = null, extraHeaders = null) => {
   const raw = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
   const hdrs = { 'Content-Type': type, 'Cache-Control': 'no-store' };
+  if (extraHeaders) Object.assign(hdrs, extraHeaders);
   if (raw.length >= 1024 && wantsGzip(req)) {
     const gz = zlib.gzipSync(raw, { level: 6 });
     hdrs['Content-Encoding'] = 'gzip';
@@ -677,13 +703,29 @@ function cacheSet(key, ver, obj) {
 const CACHEABLE_READ = p => p === '/api/home' || p === '/api/sections' || p === '/api/skills' || p === '/api/heatmap' || p === '/api/engineers' || p === '/api/notifications' || p.startsWith('/api/engineer/') || p.startsWith('/api/history/');
 
 function api(url, res, method = 'GET', body = null, req = null) {
-  const me = getMe(url);
-  if (!me || me.reject) return send(res, 401, { error: me ? me.reject : 'unknown email' });
-  if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(url.pathname)) return send(res, 403, { error: 'sign in with your email to see this' });
+  const p = url.pathname;
+  if (p.startsWith('/api/auth/')) {
+    try {
+      const meForAuth = p === '/api/auth/change-password' ? getMe(url, req) : null;
+      const out = auth.handle(method, p, body, req, meForAuth);
+      if (out === undefined) return send(res, 404, { error: 'not found' });
+      const hdrs = out.setCookie ? { 'Set-Cookie': out.setCookie } : null;
+      return send(res, 200, out.body, 'application/json', req, hdrs);
+    } catch (e) {
+      if (e instanceof HttpError) return send(res, e.code, { error: e.message });
+      throw e;
+    }
+  }
+  const me = getMe(url, req);
+  if (!me || me.reject) {
+    const hdrs = me && me.clearCookie ? { 'Set-Cookie': auth.clearCookieHeader(req) } : null;
+    return send(res, 401, { error: me ? me.reject : 'unknown email' }, 'application/json', req, hdrs);
+  }
+  if (me.mustChange && p !== '/api/meta') return send(res, 403, { error: 'password change required before continuing', mustChange: true });
+  if (me.role === 'Guest' && !['/api/meta', '/api/home', '/api/sections', '/api/skills'].includes(p)) return send(res, 403, { error: 'sign in with your email to see this' });
   const q = url.searchParams;
   const latest = one("SELECT year FROM cycle WHERE state='Open' ORDER BY year DESC LIMIT 1") || one("SELECT MAX(year) year FROM cycle WHERE state<>'Planned'") || one('SELECT MAX(year) year FROM cycle');
   const year = Number(q.get('year')) || (latest && latest.year) || nowD().getFullYear();
-  const p = url.pathname;
   const meKey = (me.id < 0 ? me.email : me.id) + ':' + (isAdmin(me) ? 'adm' : me.role);
   if (method === 'GET' && p === '/api/notifications') {
     const ver = dataVersion();
@@ -858,6 +900,6 @@ snapshot.schedule(1500);
 mail.start();
 server.listen(PORT, HOST, () => {
   const shown = process.env.SKILL_BASE_URL || ('http://' + (/^(0\.0\.0\.0|::)$/.test(HOST) ? require('node:os').hostname() : HOST) + ':' + PORT);
-  console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ')');
+  console.log('Skill dashboard on ' + shown + '/  (listening on ' + HOST + ':' + PORT + ', db: ' + require('./db.js').DB_PATH + ', auth: ' + (auth.mode() === 'password' ? 'password (' + auth.sessionDays() + 'd session)' : 'email') + ')');
   if (testMode()) console.log('WARNING: SKILL_TEST_MODE=1 is active (' + (require('./db.js').IS_SANDBOX ? 'isolated sandbox DB — real data is NOT modified' : 'explicit SKILL_DB') + '; Admin can self-assign as reviewer/approver for testing; outgoing E-mail and Teams notifications are restricted to SKILL_ADMIN_EMAILS only). Set TEST_MODE=0 for production.');
 });

@@ -204,16 +204,30 @@ async function adPeople() {
     const deps = [...new Set(d.people.map(p => p.department || 'Default'))].sort();
     const rows = d.people.filter(p => (sec === 'All' || p.section === sec) && (dep === 'All' || (p.department || 'Default') === dep)).sort((a, b) => String(a.department || 'Default').localeCompare(String(b.department || 'Default')) || String(a.section).localeCompare(String(b.section)) || String(a.code).localeCompare(String(b.code)));
     const depHead = ri => { const g = rows[ri].department || 'Default'; if (ri && (rows[ri - 1].department || 'Default') === g) return ''; return '<tr class="dhead"><td class="l" colspan="11"><b>Department ' + esc(g) + '</b> &middot; ' + rows.filter(x => (x.department || 'Default') === g).length + ' people</td></tr>'; };
+    const isPw = d.authMode === 'password';
+    const pwBadge = p => {
+      if (!isPw) return '';
+      if (p.pwStatus === 'locked') return ' <span class="pwst lock" title="Locked until ' + esc(p.lockedUntil || '') + '">Locked</span>';
+      if (p.pwStatus === 'temp') return ' <span class="pwst tmp" title="Must change temporary password on next sign-in">Temp PW</span>';
+      if (p.pwStatus === 'unset') return ' <span class="pwst none" title="No password set yet (first-time setup)">No PW</span>';
+      return '';
+    };
+    const rpwBtn = p => (isPw && String(p.email || '').toLowerCase() !== String(M.me.email || '').toLowerCase() ? ' <button class="btn" data-rpw="' + esc(p.code) + '">Reset PW</button>' : '');
+    const genTempPw = () => {
+      const ch = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+      const arr = new Uint32Array(12); crypto.getRandomValues(arr);
+      return Array.from(arr, n => ch[n % ch.length]).join('');
+    };
     $('#view').innerHTML = '<h2 class="pg">Roles &amp; assignments</h2><p class="lead">Reviewer, approver and backup per person. Nobody reviews or approves themselves; Admin has no scoring rights. An assignment change needs a reason. Name, email, code, role, section and experience can be edited. A role, section or assignment change needs a reason, and a risky change (taking away approving rights, a second manager in a section, your own role) asks you to confirm.</p>' + adTabs('people') +
       addPanel() + '<div class="flt"><label>Department <select id="fDepA"><option>All</option>' + deps.map(x => '<option' + (x === dep ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label><label>Section <select id="fSecA"><option>All</option>' + secs.map(s => '<option' + (s === sec ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></label><span>' + rows.length + ' people</span> ' + pastSel() + ' <button class="btn" id="bBulk" title="Change one field for many people at once, with a preview">Bulk change...</button> <button class="btn pri" id="bSaveAll" title="Save every edited row at once, with one reason">Save all changes</button></div>' +
       '<div class="tblw"><table><thead><tr><th class="l">User</th><th class="l">Email</th><th>Code</th><th>Role</th><th>Dept</th><th>Sec.</th><th>Exp (yrs)</th><th class="l">Reviewer</th><th class="l">Approver</th><th class="l">Backup approver</th><th></th></tr></thead><tbody>' +
-      rows.map((p, ri) => depHead(ri) + (p.adminOnly ? '<tr><td class="l">' + nameIn(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button></td></tr>' :
-        '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
+      rows.map((p, ri) => depHead(ri) + (p.adminOnly ? '<tr><td class="l">' + nameIn(p) + pwBadge(p) + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td><td colspan="4" class="nv">no assignments</td><td><button class="btn" data-sv="' + esc(p.code) + '">Save</button>' + rpwBtn(p) + '</td></tr>' :
+        '<tr><td class="l ' + (p.problem ? 'bad' : '') + '">' + nameIn(p) + pwBadge(p) + (p.problem ? ' <small>(needs reviewer and approver)</small>' : '') + '</td><td>' + emIn(p) + '</td><td>' + cdIn(p) + '</td><td>' + roleSel(p) + '</td><td>' + depIn(p) + '</td><td>' + secIn(p) + '</td>' +
         '<td><input type="number" class="n" min="0" max="60" data-p="' + esc(p.code) + '" data-f="exp" value="' + (p.exp == null ? '' : p.exp) + '"></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="reviewer">' + opts(d.reviewers, p.reviewer) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="approver">' + opts(d.approvers, p.approver) + '</select></td>' +
         '<td><select data-p="' + esc(p.code) + '" data-f="backup">' + opts(d.approvers, p.backup) + '</select></td>' +
-        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button> <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>')).join('') + '</tbody></table></div>';
+        '<td><button class="btn" data-sv="' + esc(p.code) + '">Save</button>' + rpwBtn(p) + ' <button class="btn" data-off="' + esc(p.code) + '">Deactivate</button></td></tr>')).join('') + '</tbody></table></div>';
     const pyears = pastPick;
     $('#bBulk').onclick = () => bulkChangeDialog({ departments: deps, roles: d.allRoles, done: refresh });
     $('#bSaveAll').onclick = async () => {
@@ -263,6 +277,48 @@ async function adPeople() {
     };
     if ($('#bAU')) $('#bAU').onclick = async () => { const g = id => $('#' + id).value.trim(), nm = g('auN'); try { const r = await post('/api/admin/people/add', { email: g('auE'), name: nm, roles: [...document.querySelectorAll('input[data-au]:checked')].map(i => i.value), section: g('auS'), department: g('auD'), expYears: g('auX'), reviewerEmail: g('auV'), approverEmail: g('auA') }); S.addOpen = false; await refresh('Added ' + nm + ' (code ' + r.code + ')' + (r.warning ? '. ' + r.warning : '')); } catch (e) { note(e.message, false); } };
     document.querySelectorAll('[data-off],[data-on]').forEach(b => { b.onclick = async () => { const on = b.dataset.on !== undefined, code = b.dataset.on || b.dataset.off; if (!on && !(await mConfirm('Deactivate ' + code, 'They can no longer sign in and disappear from the dashboards; history is kept.', 'Deactivate'))) return; try { await post('/api/admin/people/active', { code, active: on }); await refresh((on ? 'Reactivated ' : 'Deactivated ') + code); } catch (e) { note(e.message, false); } }; });
+    document.querySelectorAll('[data-rpw]').forEach(b => {
+      b.onclick = async () => {
+        const code = b.dataset.rpw, p = d.people.find(x => x.code === code);
+        if (!p) return;
+        const initTemp = genTempPw();
+        const rv = await mDialog({
+          title: 'Reset password — ' + p.name,
+          text: p.email + (p.pwStatus === 'locked' ? '\nAccount is currently locked; resetting will unlock it immediately.' : '\nThis also signs out any active sessions for this user.'),
+          ok: 'Reset password',
+          fields: [
+            { id: 'mode', label: 'Action', type: 'select', value: 'temp', options: [
+              { v: 'temp', l: 'Set temporary password (user must change on next sign-in)' },
+              { v: 'clear', l: 'Clear password (user sets a new password on next sign-in)' },
+            ] },
+            { id: 'tempPassword', label: 'Temporary password (min 8 chars)', type: 'text', value: initTemp },
+          ],
+          onOpen: ov => {
+            const ms = ov.querySelector('#mf_mode'), tp = ov.querySelector('#mf_tempPassword'), lbl = tp && tp.closest('label');
+            const sync = () => { const isT = ms.value === 'temp'; if (lbl) lbl.hidden = !isT; if (tp) tp.disabled = !isT; };
+            ms.addEventListener('change', sync); sync();
+          },
+          submit: v => {
+            if (v.mode === 'temp' && String(v.tempPassword || '').length < 8) throw new Error('Temporary password must be at least 8 characters');
+            return post('/api/admin/people/reset-password', { code, mode: v.mode, tempPassword: v.mode === 'temp' ? v.tempPassword : '' });
+          },
+        });
+        if (!rv) return;
+        await refresh(rv.mode === 'temp' ? 'Temporary password set for ' + p.name : 'Password cleared for ' + p.name);
+        if (rv.mode === 'temp') {
+          await mDialog({
+            title: 'Temporary password issued',
+            text: 'Share this password with ' + p.name + ' (' + p.email + '). They will be prompted to change it on sign-in.',
+            html: '<div class="pwbox"><code id="pwOut">' + esc(rv.tempPassword) + '</code><button type="button" class="btn" id="pwCopy">Copy</button></div>',
+            ok: 'Done',
+            onOpen: ov => {
+              const cp = ov.querySelector('#pwCopy');
+              if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(rv.tempPassword); cp.textContent = 'Copied'; } catch (_) { cp.textContent = 'Select & copy'; } };
+            },
+          });
+        }
+      };
+    });
     document.querySelectorAll('[data-sv]').forEach(b => { b.onclick = async () => {
       const code = b.dataset.sv, p = d.people.find(x => x.code === code), q = f => document.querySelector('[data-p="' + code + '"][data-f="' + f + '"]'), g = f => (q(f) ? q(f).value : '');
       const body = { code, name: g('name'), email: g('email'), newCode: g('ecode'), roles: [...document.querySelectorAll('input[data-p="' + code + '"][data-f="roles"]:checked')].map(i => i.value), section: g('section'), department: g('department') };
@@ -279,7 +335,7 @@ async function adPeople() {
       if (changed) { const rv = await mDialog({ title: 'Change assignment', text: p.name, ok: 'Save', fields: [{ id: 'r', label: 'Reason', type: 'textarea', required: true }] }); if (!rv) return; body.reason = rv.r; }
       try {
         body.applyYears = pyears(); const r = await post('/api/admin/people/save', body);
-        if (String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }   // you changed your own address: keep signing in as yourself
+        if (M && M.authMode === 'email' && String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }   // you changed your own address: keep signing in as yourself
         await refresh();
         note(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes', true);
       } catch (e) { note(e.message, false); } }; });
@@ -540,7 +596,7 @@ async function pageMyTeam(sub) {
             if (!(await mConfirm('Confirm this change', e.message + '\nApply anyway?', 'Apply anyway'))) return;
             r = await send(true);
           }
-          if (String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }
+          if (M && M.authMode === 'email' && String(p.email).toLowerCase() === String(M.me.email || '').toLowerCase() && body.email.trim()) { S.as = body.email.trim().toLowerCase(); localStorage.setItem('sd_as', S.as); }
           await refresh(r.changed ? 'Saved ' + r.changed + ' change(s) for ' + p.name + (r.warning ? '. ' + r.warning : '') : 'No changes');
         } catch (e) { note(e.message, false); }
       };

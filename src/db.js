@@ -35,7 +35,7 @@ function cloneSanitizedDb(src, dst) {
   cloneDb(src, dst);
   const d = new DatabaseSync(dst);
   try {
-    for (const tbl of ['teams_webhook', 'mail_outbox', 'teams_outbox', 'mail_state']) {
+    for (const tbl of ['teams_webhook', 'mail_outbox', 'teams_outbox', 'mail_state', 'user_session', 'user_auth']) {
       try { d.exec('DELETE FROM ' + tbl); } catch (_) {}
     }
     d.exec('PRAGMA journal_mode = DELETE;');
@@ -252,6 +252,22 @@ CREATE TABLE IF NOT EXISTS cycle_level (
   PRIMARY KEY (year, level)
 );
 
+CREATE TABLE IF NOT EXISTS user_auth (
+  email        TEXT PRIMARY KEY,          -- lowercase email (works for employees + SKILL_ADMIN_EMAILS bootstrap admins)
+  pw_hash      TEXT NOT NULL,             -- scrypt$16384$8$1$<salt_hex>$<hash_hex>
+  must_change  INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  updated_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_session (
+  token_hash   TEXT PRIMARY KEY,          -- sha256 hex of raw cookie token
+  email        TEXT NOT NULL,             -- lowercase email
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  last_seen    TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS ix_subass_year ON sub_assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_assess_year  ON assessment(year, employee_id);
 CREATE INDEX IF NOT EXISTS ix_status_year  ON assessment_status(year, status);
@@ -261,6 +277,8 @@ CREATE INDEX IF NOT EXISTS ix_audit_obj    ON audit_log(object, id DESC);
 CREATE INDEX IF NOT EXISTS ix_cr_dec       ON change_request(decision, employee_id);
 CREATE INDEX IF NOT EXISTS ix_emp_active_role ON employee(active, role);
 CREATE INDEX IF NOT EXISTS ix_emp_email_lo ON employee(lower(email));
+CREATE INDEX IF NOT EXISTS ix_session_email ON user_session(email);
+CREATE INDEX IF NOT EXISTS ix_session_exp   ON user_session(expires_at);
 `;
 
 const hasCol = (db, t, c) => db.prepare('PRAGMA table_info(' + t + ')').all().some(x => x.name === c);

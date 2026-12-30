@@ -39,6 +39,8 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `HOST` | `127.0.0.1` (`0.0.0.0`) | Bind address. |
 | `DOMAIN` *(csh)* | `eda.renesas.com` | Appended when `hostname -f` returns only a short hostname. Set `""` to disable. |
 | `SKILL_EMAIL_DOMAINS` | `renesas.com` (`renesas.com example.com`) | Allowed sign-in email domains (space or comma separated). |
+| `SKILL_AUTH` | `password` | Auth mode: `password` (`scrypt` + `HttpOnly` session cookie, `?as=` rejected) or `email` (legacy `?as=` stub for automated tests only). |
+| `SKILL_SESSION_DAYS` | `7` | Session cookie lifetime in days (1–90) when `SKILL_AUTH=password`. |
 | `SKILL_ADMIN_EMAILS` | — | Emails granted Admin role even when not yet in the people list (bootstrap). |
 | `SKILL_START_EMPTY` (`START_EMPTY`) | off (`0`) | When `1` and `skill.db` does not exist, initialize an empty DB instead of placeholder data. |
 | `SKILL_SNAPSHOT` | on | `0` disables automatic CSV snapshot exports. |
@@ -238,7 +240,7 @@ With two or more departments, sections display as `Department/Section` and table
 - **Tables & exports:** Excel-style column filters (search, tick values, Select all; group/total rows stay visible; strips goal markers cleanly), sortable columns, expandable skill → sub-skill headers, **Copy / CSV / Excel** (`public/xlsx.js`, zero-dependency multi-sheet `.xlsx`), and **landscape Print / Save as PDF**. On the **Engineers tab**, `Excel` exports **all filtered engineers** (even when sections/sub-skills are collapsed) into a **3-sheet workbook** (`Summary`, `Sub-skills`, `L&D`) with clean numeric cells; `CSV` and `Copy` export the `Summary` sheet. Ctrl-click selects individual level cells; Shift-click selects the visible column (`Set level for all`, max 200 cells, non-calculated cells only).
 - **Proposals & basket:** Any cell (final level, Exp, L&D plan/actual, including empty `-` cells) in an open cycle can be edited through approval. Click a cell → **Propose changes** → adds to the bottom basket (one engineer per batch) → **Review and submit for approval** with one Reason, Evidence, and chosen Approver (defaults to assigned approver). Approvers decide per line or **Approve all / Reject all** per batch (reject requires a comment). Rejected requests can be revised and resent. Admin sees **Edit directly (Admin)** (immediate save, reason required, audited). Note: an approved edit to a level on an unapproved record is stored, but averages count only `Approved` records.
 - **Bell & live refresh:** Notification bell separates **To do** (drives badge count; own-department only for DeptHead when reviewer = approver) from **Sent / updates**. Clients poll `/api/version` every 5 seconds; read-only views refresh in place, while forms and Admin screens display an update notice instead of overwriting edits.
-- **Sign-in (email only — no SSO yet):** Accepts listed-domain emails from the people list (or `SKILL_ADMIN_EMAILS`). **No password is checked**; run on a trusted internal network only until SSO is integrated.
+- **Sign-in (Email + Password, `SKILL_AUTH=password`):** Uses per-user salted `scrypt` password hashes and random 256-bit `HttpOnly; SameSite=Lax` session cookies stored in SQLite (`user_session`, `user_auth`; `Secure` added automatically over `https://`). First-time users (and bootstrap Admins) set their own password (min 8 chars) on initial sign-in; users can change passwords via **Password** in the header (revokes other browsers). Failed logins lock the account for 15 minutes after 5 attempts. Admin can issue a temporary password (forces change on next sign-in) or clear a password in **Admin > Roles & assignments** (**Reset PW**). `?as=<email>` spoofing is rejected (`401`). `cloneSanitizedDb()` strips `user_session` and `user_auth` before pushing backups to `Skill_Dashboard_Data`. Guest read-only mode remains available via **continue as guest**. *(Set `SKILL_AUTH=email` only for legacy/automated tests.)*
 
 ## 6. Admin Console, Targets & Past Years
 
@@ -346,7 +348,9 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 
 ## 9. HTTP API Summary
 
-All UI routes accept `?year=` and `?as=<email>`.
+All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
+
+- **Auth (`POST`):** `/api/auth/check`, `/api/auth/setup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/change-password`.
 
 - **Read (`GET`):** `/api/meta`, `/api/home`, `/api/sections`, `/api/skills`, `/api/engineers`, `/api/heatmap`, `/api/engineer/<code>`, `/api/history/<code>`, `/api/form/<code>`, `/api/form/<code>/past?from=<year>`, `/api/cell-info?code=&field=`, `/api/change-requests`, `/api/audit`, `/api/notifications`, `/api/my-targets`, `/api/my-team`, `/api/version`.
 - **Write (`POST`):** `/api/form/<code>/save|submit|confirm-goals|reject|approve|reopen-goals`, `/api/change-requests`, `/api/change-requests/batch`, `/api/change-requests/<id>/approve|reject|cancel`, `/api/change-requests/batch/<id>/approve|reject`, `/api/notifications/read`, `/api/my-targets/save`, `/api/my-team/save|save-bulk|add|active`.
@@ -361,7 +365,8 @@ All UI routes accept `?year=` and `?as=<email>`.
 
 ```text
 src/
-  db.js        SQLite schema, v1-v17 migrations, DB path
+  db.js        SQLite schema, v1-v17 migrations, DB path, cloneSanitizedDb()
+  auth.js      Password (scrypt) + HttpOnly session cookie auth & lockout
   seed.js      Placeholder data loader and --empty initializer
   server.js    HTTP server, read API, dept/section grouping, /api/version
   workflow.js  5-state workflow, change requests, audit log
@@ -375,8 +380,8 @@ src/
 public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
                colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
 tools/         teams_agent.csh, mail_agent.csh, mail_agent.js, git_backup.js, git_backup_agent.csh
-tests/         run.js + 11 suites (migrate, guest, workflow, admin, notify,
-               empty, mail, dept, agent, teams, testmode)
+tests/         run.js + 12 suites (migrate, guest, workflow, admin, notify,
+               empty, mail, dept, agent, teams, testmode, auth)
 Launchers      run_skill_dashboard.csh, start.sh, start.bat
 ```
 
@@ -386,13 +391,13 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (890 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 12 suites passed (943 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
 ### Known limitations
 
-- Real SSO authentication is not yet integrated (email-only sign-in).
+- Company SSO / OIDC reverse-proxy integration is not yet wired (uses built-in Email + Password + `HttpOnly` session cookies).
 - No CSV import for past-year assessment results (enter manually via **Edit directly (Admin)**).
 - No dedicated server-side PDF export (use browser Print → Save as PDF).
 - No direct SMTP sender; `tools/mail_agent.csh` is untested against a live SMTP host.
