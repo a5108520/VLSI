@@ -273,6 +273,7 @@ export const api = {
   specRtlPins: (module: string) => get<{ pins: { name: string; direction: string; width: string }[]; bus: Record<string, unknown>[]; params: { name: string; type: string; value: string }[] }>("spec/rtl-pins", { module }),
   specSaveLists: (ip: string, lists: { ports: unknown[]; blocks: unknown[]; connections: unknown[]; parameters: unknown[]; interfaces: unknown[]; version: string }) => post<{ version: string }>("spec/lists", { ip, ...lists }),
   specNew: (ip: string, instance: string | null, draft = false) => post<{ folder: string }>("spec/new", { ip, instance, draft }),
+  specImport: (ip: string, instance: string | null) => post<{ folder: string; notes: string[] }>("spec/import", { ip, instance }),
   specCheck: (ip: string) => post<{ problems: string[] }>("spec/check", { ip }),
   specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
   specSections: (ip: string) => get<{ sections: { id: string; title: string; type: string; text: string; version: string }[] }>("spec/sections", { ip }),

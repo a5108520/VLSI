@@ -175,7 +175,7 @@ def rtl_params(model: DesignModel, module: str) -> list[dict[str, str]]:
 
 
 def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | None = None,
-             blocks_planned: list[str] | None = None) -> Path:
+             blocks_planned: list[str] | None = None, draft: dict[str, Any] | None = None) -> Path:
     """Create ``spec/<ip>/`` (spec.yaml + one file per written or table section). An existing spec is refused."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", ip):
         raise SpecError(f"'{ip}': a spec name has letters, digits, _ and - only")
@@ -183,7 +183,9 @@ def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | Non
     if folder.exists():
         raise SpecError(f"{folder} already exists: nothing written")
     version, sections = load_template(root)
-    if model is None:   # a new design: nothing to read, the lists are typed by hand
+    if draft is not None:   # a draft filled by the caller (import from design)
+        model, module, blocks, data = None, ip, draft["blocks"], draft
+    elif model is None:   # a new design: nothing to read, the lists are typed by hand
         data = draft_data(ip, blocks_planned or [], version)
         module, blocks = ip, data["blocks"]
     else:

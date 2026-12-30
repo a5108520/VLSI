@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.logic_service.builder import build_logic_graph
+from pathlib import Path
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_draft import draft_diagram, draft_problems
 from socrtl.services.spec_interfaces import rtl_buses
@@ -279,3 +280,21 @@ def test_draft_connects_the_detected_interface_of_an_rtl_block(tmp_path):
         encoding="utf-8")
     out = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
     assert out.error_count == 0, [d.message for d in out.diagnostics]
+
+
+def test_import_from_design_makes_an_editable_draft(tmp_path):
+    from socrtl.services.spec_draft import is_draft
+    from socrtl.services.spec_import import import_spec
+
+    soc = Path(__file__).parents[1] / "regression_designs" / "soc_v1"
+    m = CompilationManager(None).compile_project(load_project(soc / "project.yaml"), persist=False).model
+    folder, notes = import_spec(m, tmp_path, "soc_copy")
+    data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8"))
+    assert is_draft(tmp_path, "soc_copy") and data["imported_from"] == "soc_top (soc_top)"
+    assert {b["name"] for b in data["blocks"]} == {"u_cluster", "u_cpu", "u_ddr", "u_noc", "u_smmu"}
+    wires = {(c["from"], c["to"]) for c in data["connections"]}
+    assert ("u_cpu.m_wdata", "u_noc.s0_wdata") in wires and ("u_cluster.irq", "u_cpu.irq_i") in wires
+    assert any("u_smmu.bypass" in n for n in notes) and any("glue logic" in n for n in notes)
+    assert not [p for p in draft_problems(data) if "no port or block" in p or "has no pin" in p]
+    with pytest.raises(SpecError):
+        import_spec(m, tmp_path, "soc_copy")

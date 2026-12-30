@@ -19,6 +19,7 @@ In a **Net** or split-range field, type an instance name or path to list all its
 | Button | What it does |
 |---|---|
 | **New** | a spec of a compiled design: ports and sub-blocks come from the RTL |
+| **Import from design** | an editable draft copied from the chosen instance: its ports, sub-blocks and pin-to-pin wiring. Glue logic and constants are listed, not copied; bit slices are not recorded; the RTL is not changed |
 | **New draft (no RTL)** | a design that does not exist yet: you fill it in with **Tables** |
 | **Check** | lists what is wrong or missing |
 | **Refresh from RTL** | updates ports and blocks from the design; your text is kept |

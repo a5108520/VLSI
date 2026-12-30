@@ -75,9 +75,10 @@ def signals(row: dict[str, Any]) -> list[tuple[str, int, str]]:
         (f"{row['name']}_{n}", w, flow) for n, w, flow in sidebands(row) or []]
 
 
-def rtl_buses(model: Any, module: str) -> list[dict[str, Any]]:
-    """The AXI / AHB / APB interfaces detected on ``module`` (first instance), with the real port of each signal."""
-    inst = min((i for i in model.instances if i.definition_name == module), key=lambda i: i.path, default=None)
+def rtl_buses(model: Any, module: str, path: str | None = None) -> list[dict[str, Any]]:
+    """The AXI / AHB / APB interfaces detected on ``module`` (the instance at ``path``, else the first), with the real port of each signal."""
+    inst = min((i for i in model.instances if i.definition_name == module and path in (None, i.path)),
+                key=lambda i: i.path, default=None)
     if inst is None:
         return []
     widths = {e.id: e.width or 1 for e in model.endpoints if e.instance_id == inst.id}

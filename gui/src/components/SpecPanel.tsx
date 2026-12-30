@@ -116,6 +116,8 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button disabled={busy || !valid || exists} title="A spec of the chosen instance: ports and sub-blocks come from the RTL"
                 onClick={() => run(async () => { const r = await api.specNew(ip, instance); await load(); return [`Created ${r.folder}`]; })}>New</button>
+        <button disabled={busy || !valid || exists} data-testid="spec-import" title="An editable draft copied from the chosen instance: its ports, sub-blocks and wiring. The RTL is not changed"
+                onClick={() => run(async () => { const r = await api.specImport(ip, instance); await load(); return [`Created a draft in ${r.folder}`, ...r.notes]; })}>Import from design</button>
         <button disabled={busy || !valid || exists} title="A new design that has no RTL yet"
                 onClick={() => run(async () => { const r = await api.specNew(ip, null, true); await load(); return [`Created a draft in ${r.folder}. Type ports, blocks and connections in spec.yaml.`]; })}>New draft (no RTL)</button>
         <button disabled={busy || !exists} title="List what is wrong or missing"

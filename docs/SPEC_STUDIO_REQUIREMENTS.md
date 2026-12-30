@@ -41,6 +41,7 @@ Keep this file current: add every new request, and change a status only after it
 | 26 | Suggest values (parameters, interfaces, connectivity) from RTL, IP catalog and defined rows | Partly: from RTL blocks and the tables; IP catalog comes with requirement 6 |
 | 29 | At export, when the IO definition or spec does not exist: offer to create it, or skip it | Done: Export window, Design dossier step |
 | 27 | Spec Studio in the right panel when an instance is clicked | Done: Specification section in Properties |
+| 28 | Import from design: copy an instance's ports, sub-blocks and connections into a draft | Done: Spec Studio button, `spec new IP --import`; glue logic and constants are listed, not copied; no bit slices |
 | 30 | Suggest registers from existing RTL; the user can edit them | Not started |
 | 31 | A block from the IP catalog brings the spec of the IP (kept beside ip.yaml) | Not started, needs requirement 6 |
 | 32 | RTL interfaces listed in the Interfaces table; proposals with tick boxes; `block.` suggestions | Done, not reviewed visually |

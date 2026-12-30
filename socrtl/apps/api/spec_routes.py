@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from socrtl.services.spec_draft import dump, is_draft
 from socrtl.services.spec_interfaces import rtl_buses
+from socrtl.services.spec_import import import_spec
 from socrtl.services.spec_export import export_spec, preview_section, render_spec
 from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_params, rtl_pins, sections_of
 
@@ -231,6 +232,14 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
     @app.post("/api/spec/new", tags=["spec"])
     def spec_new(b: SpecIn) -> dict[str, Any]:
         return run(lambda m, root: {"folder": new_spec(None if b.draft else m, root, b.ip, b.instance).as_posix()})
+
+    @app.post("/api/spec/import", tags=["spec"])
+    def spec_import_design(b: SpecIn) -> dict[str, Any]:
+        """A draft spec copied from an instance of the design: ports, sub-blocks and their wiring."""
+        def action(m: Any, root: Path) -> dict[str, Any]:
+            folder, notes = import_spec(m, root, b.ip, b.instance)
+            return {"folder": folder.as_posix(), "notes": notes}
+        return run(action)
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:
