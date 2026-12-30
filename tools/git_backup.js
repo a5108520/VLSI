@@ -32,8 +32,18 @@ if (!fs.existsSync(DB_PATH)) {
 const BRANCH = (process.env.SKILL_GIT_BACKUP_BRANCH || 'Skill_Dashboard_Data').trim();
 const WT = process.env.SKILL_GIT_BACKUP_WT || path.join(path.dirname(DB_PATH), '.git_backup_wt');
 
+const AUTH_RE = /could not read Username|Authentication failed|terminal prompts disabled|Permission denied|Repository not found/i;
+
 function git(cwd, argv, opts = {}) {
-  const r = spawnSync('git', argv, { cwd, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, ...opts });
+  const { env: optEnv, ...rest } = opts;
+  const r = spawnSync('git', argv, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 10 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...(optEnv || {}) },
+    ...rest,
+  });
   return { ok: r.status === 0, status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
 }
 function gitOrThrow(cwd, argv, label) {
@@ -81,6 +91,9 @@ try {
 
   // Fetch remote backup branch if it already exists
   const fetched = git(WT, ['fetch', '--depth=1', 'origin', BRANCH]);
+  if (!fetched.ok && AUTH_RE.test(fetched.stderr)) {
+    throw new Error('git fetch failed (authentication required): ' + fetched.stderr);
+  }
   if (fetched.ok) {
     gitOrThrow(WT, ['checkout', '-B', BRANCH, 'origin/' + BRANCH], 'git checkout remote branch');
     git(WT, ['clean', '-fd']);
@@ -150,6 +163,10 @@ try {
   log('Backed up and pushed to ' + BRANCH + ' — ' + msg);
 } catch (e) {
   try { fs.rmSync(path.join(WT, '.skill_tmp.db'), { force: true }); } catch (_) {}
-  console.error('[' + ts() + '] git_backup ERROR: ' + (e && e.message ? e.message : e));
+  const msg = e && e.message ? e.message : String(e);
+  console.error('[' + ts() + '] git_backup ERROR: ' + msg);
+  if (AUTH_RE.test(msg)) {
+    console.error('[' + ts() + '] git_backup Hint: save GitHub credentials once on this Linux host: git config --global credential.helper store && git fetch origin (enter username + PAT), then chmod 600 ~/.git-credentials (or set GIT_BACKUP = 0 in run_skill_dashboard.csh).');
+  }
   process.exit(1);
 }

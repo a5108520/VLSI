@@ -158,7 +158,7 @@ if ($GIT_BACKUP == 1 && "$TEST_MODE" != "1") then
   setenv SKILL_GIT_BACKUP_HOURS "$GIT_BACKUP_HOURS"
   setenv SKILL_GIT_BACKUP_DELAY 30
   setenv SKILL_GIT_BACKUP_LOG "$DATA_DIR/logs/git_backup.log"
-  csh -f tools/git_backup_agent.csh >>& "$SKILL_GIT_BACKUP_LOG" &
+  csh -f tools/git_backup_agent.csh < /dev/null >>& "$SKILL_GIT_BACKUP_LOG" &
   echo "  Git backup agent started (branch: $GIT_BACKUP_BRANCH, every ${GIT_BACKUP_HOURS}h, log: $SKILL_GIT_BACKUP_LOG); it stops with the dashboard."
   echo ""
 endif

@@ -10,6 +10,9 @@ foreach a ($argv)
   if ("$a" == "-dry") set DRY = "--dry-run"
 end
 
+setenv GIT_TERMINAL_PROMPT 0
+setenv GCM_INTERACTIVE never
+
 if ($?SKILL_GIT_BACKUP_PIDFILE) then
   echo $$ > "$SKILL_GIT_BACKUP_PIDFILE"
 endif
