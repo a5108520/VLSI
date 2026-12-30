@@ -1147,6 +1147,34 @@ function peopleAdd(me, body, opts) {
       return { ok: true, changed, unchanged, skipped };
     });
   }
+  // Admin: different values for many cells at once (level or personal goal cells). Atomic; 404/409 cells are skipped and reported.
+  function directEditBatch(me, body) {
+    needAdmin(me);
+    if (!Array.isArray(body.edits) || !body.edits.length) throw err(400, 'edits list required');
+    if (body.edits.length > 500) throw err(400, 'too many edits (max 500)');
+    const cy = one('SELECT state FROM cycle WHERE year=?', Number(body.year));
+    if (!cy) throw err(404, 'cycle not found');
+    if (cy.state === 'Planned') throw err(409, 'a planned year has no records yet; open it first');
+    const reason = String(body.reason || '').trim();
+    if (!reason) throw err(400, 'a reason is required');
+    const seen = new Set();
+    for (const c of body.edits) {
+      if (!c || !/^(final|goal)_(sub:\d+|level:[A-Za-z0-9_]+)$/.test(String(c.field || ''))) throw err(400, 'batch edit works on level or goal cells only');
+      const raw = c.newValue;
+      if (!(raw === null || raw === undefined || String(raw).trim() === '' || (Number.isInteger(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 5))) throw err(400, 'level must be 1-5 (0 or blank clears it)');
+      const k = c.code + '|' + c.field; if (seen.has(k)) throw err(400, 'the same cell is selected twice');
+      seen.add(k);
+    }
+    return tx(() => {
+      let changed = 0, unchanged = 0; const skipped = [];
+      for (const c of body.edits) {
+        try { const r = directEdit(me, { code: c.code, year: body.year, field: c.field, newValue: c.newValue, reason }); if (r.changed) changed++; else unchanged++; }
+        catch (e) { if (e && (e.code === 404 || e.code === 409)) skipped.push({ code: c.code, field: c.field, message: e.message }); else throw e; }
+      }
+      audit(me.email, 'Batch edit', body.edits.length + ' cells ' + body.year, '-', changed + ' changed, ' + unchanged + ' unchanged, ' + skipped.length + ' skipped (' + reason.slice(0, 200) + ')');
+      return { ok: true, changed, unchanged, skipped };
+    });
+  }
   function mailGet(me, q) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); return mail.status(Number(q && q.get && q.get('limit')) || 50); }
   function mailScan(me) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); const r = mail.scan(); mail.flush(); return Object.assign({ ok: true }, r); }
   function mailTest(me, body) {
@@ -1244,6 +1272,7 @@ function peopleAdd(me, body, opts) {
       case 'POST /api/admin/people/bulk-change': return peopleBulkChange(me, body);
       case 'POST /api/admin/targets/bulk': return targetsBulk(me, year, body);
       case 'POST /api/admin/direct-edit-bulk': return directEditBulk(me, body);
+      case 'POST /api/admin/direct-edit-batch': return directEditBatch(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);

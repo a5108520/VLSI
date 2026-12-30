@@ -2,7 +2,7 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, editGoals: false, goalDraft: new Map(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
@@ -848,6 +848,10 @@ async function pageEngineers(mode, focus) {
   const th = (label, k, cls) => '<th class="' + (cls || '') + '" data-esort="' + esc(k) + '">' + label + arrow(k) + '</th>';
   const hcell = c => '<th class="' + (c.sub ? 'subh' : (S.colExp.has(c.code) && (sm[c.code] || []).length ? 'skx' : '')) + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.code + ' > ' + c.label) + '"' : '') + '>' + (c.sub ? '<small class="hsk">' + esc(c.code) + ' &rsaquo;</small>' + esc(c.label.slice(0, 16)) : esc(c.label)) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
   const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
+  const isAdm = !!M && (M.me.roles || [M.me.role]).includes('Admin');
+  const cyObj = M && M.years ? M.years.find(y => String(y.year) === String(S.year)) : null;
+  const canEditGoals = isAdm && (!cyObj || cyObj.state !== 'Planned');
+  const editingGoals = canEditGoals && !!S.editGoals;
   const bcell = (v, c, e) => {
     const fld = e && (c.sub ? 'final_sub:' + c.id : !(sm[c.code] || []).length ? 'final_level:' + c.code : null);   // a skill with sub-skills is calculated, so only sub-skills and skills without sub-skills are editable
     const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
@@ -858,6 +862,22 @@ async function pageEngineers(mode, focus) {
     const srcTag = isProv ? (e.provisional.stage === 'reviewer' ? 'R' : 'S') : '';
     const srcLabel = isProv ? (e.provisional.stage === 'reviewer' ? 'Reviewer (provisional)' : 'Self-eval (provisional)') : 'Final (official)';
     const g = e ? (c.sub ? (e.subGoals || {})[c.id] : (e.goals || {})[c.code]) : null;
+    if (editingGoals && e) {
+      const hasSub = !c.sub && (sm[c.code] || []).length > 0;
+      if (hasSub) {
+        return '<td class="c gedit-calc' + (g != null ? ' ' + lvCls(g) : ' nv') + '" data-tip="' + esc(lab + '|Personal goal: ' + (g == null ? '-' : g) + ' (calculated from sub-skills)|Click the arrow on ' + c.code + ' column header to expand and edit sub-skill goals') + '">' + (g == null ? '-' : g) + '<small class="gref">calc</small></td>';
+      }
+      const gField = c.sub ? 'goal_sub:' + c.id : 'goal_level:' + c.code;
+      const dk = e.code + '|' + gField;
+      const origStr = g == null ? '' : String(g);
+      const curStr = S.goalDraft.has(dk) ? S.goalDraft.get(dk).val : origStr;
+      const dirty = curStr !== origStr;
+      const gTip = lab + '|Personal goal: ' + (curStr || '-') + (origStr && dirty ? ' (was ' + origStr + ')' : '') + (valShown != null ? '|' + srcLabel + ': ' + valShown : '');
+      return '<td class="c gedit-cell ' + (curStr ? lvCls(Number(curStr)) : 'nv') + (c.sub ? ' sbc' : '') + (dirty ? ' gdirty' : '') + '" data-tip="' + esc(gTip) + '">' +
+        '<select class="gedit-sel" data-ge-code="' + esc(e.code) + '" data-ge-f="' + esc(gField) + '" data-ge-orig="' + origStr + '" aria-label="Personal goal for ' + esc(lab) + '">' +
+        '<option value="">-</option>' + [1, 2, 3, 4, 5].map(n => '<option value="' + n + '"' + (curStr === String(n) ? ' selected' : '') + '>' + n + '</option>').join('') +
+        '</select>' + (valShown != null ? '<small class="gref" title="Current ' + esc(srcLabel) + '">' + (isProv ? srcTag : 'F') + valShown + '</small>' : '') + '</td>';
+    }
     const diff = valShown != null && g != null ? valShown - g : null;
     const gMark = S.showGoal && diff != null
       ? (diff < 0 ? ' <span class="gmk gb">\u25BC</span>' : diff > 0 ? ' <span class="gmk ga">\u25B2</span>' : ' <span class="gmk gm">\u2713</span>')
@@ -915,12 +935,71 @@ async function pageEngineers(mode, focus) {
       '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') +
       '<label class="togpill"><input type="checkbox" id="tShowGoal"' + (S.showGoal ? ' checked' : '') + '> vs Personal goal</label>' +
       '<label class="togpill"><input type="checkbox" id="tShowProg"' + (S.showProg ? ' checked' : '') + '> Include Self / Rev.</label>' +
+      (canEditGoals ? '<button type="button" class="btn' + (editingGoals ? ' pri' : '') + '" id="btnEditGoals" title="Show and edit Personal goals inline in this table (Admin)">&#9998; ' + (editingGoals ? 'Editing goals' : 'Edit personal goals') + '</button>' : '') +
       '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
+      (editingGoals ? '<div id="goalSaveBar" class="gedit-bar"></div>' : '') +
       '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + th('vs Goal', 'goal') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() + goalLeg;
     const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
     bind('#eDept', 'department'); bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eGoal', 'goal'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
     if ($('#tShowGoal')) $('#tShowGoal').addEventListener('change', ev => { S.showGoal = ev.target.checked; draw(); });
     if ($('#tShowProg')) $('#tShowProg').addEventListener('change', ev => { S.showProg = ev.target.checked; draw(); });
+    const renderGoalBar = () => {
+      const bar = $('#goalSaveBar'); if (!bar) return;
+      const oldReasonEl = $('#goalBatchReason');
+      const reasonVal = oldReasonEl ? oldReasonEl.value : (sessionStorage.getItem('sd_direct_reason') || 'Admin personal goal update');
+      const n = S.goalDraft.size;
+      if (!n) {
+        bar.innerHTML = '<span><b>Personal goal edit mode (Admin)</b> &mdash; pick a goal (1&ndash;5 or -) in any cell. For skills with sub-skills, click <b>&#9656;</b> on the column header to expand.</span><span class="sp"></span><button type="button" class="btn" id="btnExitGoals">Done</button>';
+      } else {
+        bar.innerHTML = '<span><b>' + n + ' goal change' + (n > 1 ? 's' : '') + ' unsaved</b></span><input type="text" id="goalBatchReason" class="gedit-reason" placeholder="Reason for audit log" value="' + esc(reasonVal) + '"><button type="button" class="btn pri" id="btnSaveGoals">Save ' + n + ' change' + (n > 1 ? 's' : '') + '</button><button type="button" class="btn" id="btnDiscardGoals">Discard</button><button type="button" class="btn" id="btnExitGoals">Done</button>';
+      }
+      if ($('#btnExitGoals')) $('#btnExitGoals').onclick = async () => {
+        if (S.goalDraft.size && !(await mConfirm('Discard unsaved goals?', 'You have ' + S.goalDraft.size + ' unsaved personal goal change(s). Discard them and exit edit mode?', 'Discard'))) return;
+        S.goalDraft.clear(); S.editGoals = false; draw();
+      };
+      if ($('#btnDiscardGoals')) $('#btnDiscardGoals').onclick = () => { S.goalDraft.clear(); draw(); };
+      if ($('#btnSaveGoals')) $('#btnSaveGoals').onclick = async () => {
+        const rEl = $('#goalBatchReason');
+        const reason = rEl ? rEl.value.trim() : '';
+        if (!reason) { note('Please enter a reason for the audit log', false); if (rEl) rEl.focus(); return; }
+        const btn = $('#btnSaveGoals'); btn.disabled = true; btn.textContent = 'Saving...';
+        const edits = [...S.goalDraft.values()].map(x => ({ code: x.code, field: x.field, newValue: x.val === '' ? 0 : Number(x.val) }));
+        try {
+          const res = await post('/api/admin/direct-edit-batch', { year: S.year, reason, edits });
+          sessionStorage.setItem('sd_direct_reason', reason);
+          S.goalDraft.clear();
+          note('Saved ' + res.changed + ' personal goal(s)' + (res.unchanged ? ', ' + res.unchanged + ' unchanged' : '') + (res.skipped && res.skipped.length ? ', ' + res.skipped.length + ' skipped' : ''), true);
+          if (typeof reroute === 'function') await reroute(); else await pageEngineers(mode, focus);
+        } catch (err) {
+          btn.disabled = false; btn.textContent = 'Save ' + edits.length + ' change' + (edits.length > 1 ? 's' : '');
+          note(err.message, false);
+        }
+      };
+    };
+    if ($('#btnEditGoals')) $('#btnEditGoals').onclick = async () => {
+      if (S.editGoals && S.goalDraft.size && !(await mConfirm('Discard unsaved goals?', 'You have ' + S.goalDraft.size + ' unsaved personal goal change(s). Discard them and exit edit mode?', 'Discard'))) return;
+      if (S.editGoals) S.goalDraft.clear();
+      S.editGoals = !S.editGoals;
+      draw();
+    };
+    if (editingGoals) {
+      renderGoalBar();
+      document.querySelectorAll('.gedit-cell, .gedit-calc').forEach(td => td.addEventListener('click', ev => ev.stopPropagation()));
+      document.querySelectorAll('.gedit-sel').forEach(sel => sel.addEventListener('change', ev => {
+        ev.stopPropagation();
+        const code = sel.dataset.geCode, field = sel.dataset.geF, orig = sel.dataset.geOrig, val = sel.value;
+        const dk = code + '|' + field;
+        if (val === orig) S.goalDraft.delete(dk);
+        else S.goalDraft.set(dk, { code, field, orig, val });
+        const td = sel.closest('td');
+        if (td) {
+          td.classList.remove('l1', 'l2', 'l3', 'l4', 'l5', 'nv');
+          td.classList.add(val ? lvCls(Number(val)) : 'nv');
+          td.classList.toggle('gdirty', val !== orig);
+        }
+        renderGoalBar();
+      }));
+    }
     if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-tog="' + s + '"]'); }));
@@ -1300,7 +1379,7 @@ async function loadMeta() {
   const authNote = S.authMode === 'email' ? 'Sign-in is by email only (no password) until SSO is connected. ' : '';
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + authNote + 'Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
-$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); homeCache = null; loadMeta().then(route); });
+$('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); if (S.goalDraft) S.goalDraft.clear(); homeCache = null; loadMeta().then(route); });
 let loginStep = 'email', loginEmailVal = '';
 async function authPost(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });

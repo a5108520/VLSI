@@ -530,6 +530,19 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   const gCells = bkCells.map(c => ({ code: c.code, field: c.field.replace(/^final_sub:/, 'goal_sub:') }));
   r = await A('POST', '/api/admin/direct-edit-bulk', { year: 2026, cells: gCells, newValue: 5, reason: 'bulk goal test' });
   check('bulk edit supports goal_sub cells directly', r.s === 200 && r.j.changed + r.j.unchanged === 2 && r.j.skipped.length === 0, r.j);
+  r = await call('POST', '/api/admin/direct-edit-batch', MGR, { year: 2026, edits: [{ code: gCells[0].code, field: gCells[0].field, newValue: 3 }], reason: 'nope' });
+  check('non-admin cannot call direct-edit-batch -> 403', r.s === 403, r);
+  r = await A('POST', '/api/admin/direct-edit-batch', { year: 2026, edits: [
+    { code: gCells[0].code, field: gCells[0].field, newValue: 4 },
+    { code: gCells[1].code, field: gCells[1].field, newValue: 2 },
+    { code: 'A01', field: 'goal_level:RTL', newValue: 4 },
+  ], reason: 'batch goal test' });
+  check('direct-edit-batch saves distinct goal levels and skips calculated skill', r.s === 200 && r.j.changed === 2 && r.j.skipped.length === 1, r.j);
+  r = await A('POST', '/api/admin/direct-edit-batch', { year: 2026, edits: [
+    { code: gCells[0].code, field: gCells[0].field, newValue: 0 },
+    { code: gCells[1].code, field: gCells[1].field, newValue: 0 },
+  ], reason: 'batch goal clear' });
+  check('direct-edit-batch clears goals with 0', r.s === 200 && r.j.changed === 2 && r.j.skipped.length === 0, r.j);
   r = await A('GET', '/api/cell-info?code=A02&field=' + encodeURIComponent(bkCells[1].field));
   check('the value is stored', r.s === 200 && r.j.value === 4, r.j && r.j.value);
   for (let i = 0; i < bkCells.length; i++) { r = await A('POST', '/api/admin/direct-edit', { code: bkCells[i].code, year: 2026, field: bkCells[i].field, newValue: bkOld[i] == null ? '' : bkOld[i], reason: 'restore' }); check('bulk test cell ' + i + ' restored', r.s === 200, r); }

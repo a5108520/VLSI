@@ -821,6 +821,15 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .pl-subcnt { display:inline-block; padding:1px 7px; border-radius:999px; background:#e0e7ff; color:#3730a3; font-size:.64rem; font-weight:800; white-space:nowrap; }
 .pl-addsub { padding:2px 7px; font-size:.68rem; margin-left:4px; }
 .adg-btn { padding:1px 6px; font-size:.72rem; margin-left:5px; vertical-align:middle; }
+.gedit-cell { padding:3px 4px !important; white-space:nowrap; }
+.gedit-sel { width:44px; padding:2px 3px; font-size:.78rem; font-weight:700; border:1px solid #cbd5e1; border-radius:6px; background:rgba(255,255,255,.85); color:#14215c; cursor:pointer; text-align:center; }
+.gedit-cell.gdirty { outline:2px solid #2563eb; outline-offset:-2px; }
+.gedit-cell.gdirty .gedit-sel { border-color:#2563eb; background:#eff6ff; }
+.gref { display:block; font-size:.63rem; color:#64748b; line-height:1.1; margin-top:1px; font-weight:500; }
+.gedit-calc { cursor:default; }
+.gedit-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; margin:0 0 10px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:.82rem; }
+.gedit-bar .sp { flex:1; }
+.gedit-reason { flex:1; min-width:180px; max-width:340px; padding:5px 9px; border:1px solid #93c5fd; border-radius:7px; font-size:.8rem; background:#fff; }
 .pl-kbar { height:6px; border-radius:999px; background:#d1fae5; overflow:hidden; margin-top:6px; max-width:140px; }
 .pl-kbar i { display:block; height:100%; background:#059669; border-radius:999px; }
 .pl-mcard { margin-bottom:14px; }
