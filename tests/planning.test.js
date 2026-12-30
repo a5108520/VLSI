@@ -48,6 +48,17 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('engineer skillYear populated (approved or fallback)', a01Cap && a01Cap.skillYear >= 2023, a01Cap);
   const origEff = r.j.total.skills.RTL.effHc;
   check('effective HC computed > 0 for RTL', typeof origEff === 'number' && origEff > 0, origEff);
+  const rtlCell = r.j.total.skills.RTL;
+  check('capacity summary & matrix include quarterly Est. EM and readiness',
+    typeof r.j.summary.estEmQtr === 'number' && r.j.summary.estEmQtr > 0 &&
+    typeof r.j.summary.freeEstEmQtr === 'number' && r.j.summary.freeEstEmQtr > 0 &&
+    typeof r.j.matrix[0].estEmQtr === 'number' && typeof r.j.matrix[0].freeEstEmQtr === 'number' &&
+    typeof r.j.matrix[0].readySkills === 'number' && typeof r.j.matrix[0].leads === 'number' &&
+    ['ready', 'watch', 'busy', 'gap'].includes(r.j.matrix[0].teamStatus) &&
+    rtlCell.estEm === Math.round(origEff * 3 * 100) / 100 &&
+    rtlCell.netEstEm <= rtlCell.estEm && rtlCell.readyEstEm <= rtlCell.estEm &&
+    ['ready', 'capable', 'watch', 'busy', 'not_ready'].includes(rtlCell.readiness),
+    { sum: r.j.summary, m0: r.j.matrix[0] && { estEmQtr: r.j.matrix[0].estEmQtr, teamStatus: r.j.matrix[0].teamStatus, readySkills: r.j.matrix[0].readySkills }, rtlCell });
 
   r = await get('/api/planning/capacity', 'manager.a@example.com', 'period=2026-Q4');
   check('section manager A sees department capacity matrix', r.s === 200 && r.j.matrix.length >= 1 && r.j.canEditMult === false, r.s);

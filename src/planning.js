@@ -378,40 +378,125 @@ function create(db, { HttpError, audit, nowD }) {
       groups.get(key).list.push(e);
     }
     const calcCell = (list, code) => {
-      let hc = 0, effHc = 0, freeEffHc = 0, l45 = 0, l3 = 0, l12 = 0, unrated = 0;
+      let hc = 0, effHc = 0, freeEffHc = 0, readyEffHc = 0, freeReadyEffHc = 0;
+      let mentorNeed = 0, freeMentorNeed = 0, mentorCap = 0;
+      let l45 = 0, l3 = 0, l12 = 0, unrated = 0;
       for (const e of list) {
         const lv = e.skills[code];
         if (lv == null) { unrated++; continue; }
         hc++;
-        const m = (multMap[lv] || { mult: 0.35 }).mult;
+        const mInfo = multMap[lv] || { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 };
+        const m = mInfo.mult;
+        const freeShare = (e.freePct || 0) / 100;
         effHc += m;
-        freeEffHc += m * (e.freePct / 100);
-        if (lv >= 4) l45++;
-        else if (lv === 3) l3++;
-        else l12++;
+        freeEffHc += m * freeShare;
+        if (lv >= 4) {
+          l45++;
+          readyEffHc += m;
+          freeReadyEffHc += m * freeShare;
+          mentorCap += mInfo.mentor_cap || 0;
+        } else if (lv === 3) {
+          l3++;
+          readyEffHc += m;
+          freeReadyEffHc += m * freeShare;
+        } else {
+          l12++;
+          mentorNeed += mInfo.mentor_need || 0;
+          freeMentorNeed += (mInfo.mentor_need || 0) * freeShare;
+        }
       }
+      const mentorOverhead = l12 > mentorCap ? mentorNeed : (l12 > 0 ? mentorNeed * 0.5 : 0);
+      const freeMentorOverhead = l12 > mentorCap ? freeMentorNeed : (l12 > 0 ? freeMentorNeed * 0.5 : 0);
+      const netEffHc = Math.max(0, effHc - mentorOverhead);
+      const freeNetEffHc = Math.max(0, freeEffHc - freeMentorOverhead);
       const ready = l45 + l3;
       const busRisk = ready === 0 ? 'red' : ready === 1 ? 'amber' : 'ok';
-      return { hc, unrated, effHc: r2(effHc), freeEffHc: r2(freeEffHc), l45, l3, l12, busRisk };
+      let readiness = 'capable';
+      if (ready === 0) readiness = 'not_ready';
+      else if (freeReadyEffHc <= 0.005) readiness = 'busy';
+      else if (ready === 1) readiness = 'watch';
+      else if (l45 >= 1) readiness = 'ready';
+      return {
+        hc, unrated,
+        effHc: r2(effHc), freeEffHc: r2(freeEffHc),
+        netEffHc: r2(netEffHc), freeNetEffHc: r2(freeNetEffHc),
+        estEm: r2(effHc * 3), freeEstEm: r2(freeEffHc * 3),
+        netEstEm: r2(netEffHc * 3), freeNetEstEm: r2(freeNetEffHc * 3),
+        readyEstEm: r2(readyEffHc * 3), freeReadyEstEm: r2(freeReadyEffHc * 3),
+        mentorOverheadEm: r2(mentorOverhead * 3),
+        l45, l3, l12, busRisk, readiness,
+      };
     };
     const freeFteOf = list => r2(list.reduce((s, e) => s + (e.freePct || 0) / 100, 0));
+    const teamStatsOf = (list, bySkill) => {
+      let estEmQtr = 0, freeEstEmQtr = 0, leads = 0;
+      for (const e of list) {
+        let mSum = 0, mCnt = 0, hasLead = false;
+        for (const k of skills) {
+          const lv = e.skills[k.code];
+          if (lv == null) continue;
+          mSum += (multMap[lv] || { mult: 0.35 }).mult;
+          mCnt++;
+          if (lv >= 4) hasLead = true;
+        }
+        const avgM = mCnt ? (mSum / mCnt) : 0.35;
+        estEmQtr += avgM * 3;
+        freeEstEmQtr += avgM * ((e.freePct || 0) / 100) * 3;
+        if (hasLead) leads++;
+      }
+      let readySkills = 0, leadSkills = 0;
+      for (const k of skills) {
+        const cell = bySkill[k.code];
+        if (!cell) continue;
+        if (cell.l45 + cell.l3 >= 2) readySkills++;
+        if (cell.l45 >= 1) leadSkills++;
+      }
+      const freeFte = freeFteOf(list);
+      let teamStatus = 'watch';
+      if (list.length === 0 || (readySkills === 0 && leads === 0)) teamStatus = 'gap';
+      else if (freeFte <= 0.01) teamStatus = 'busy';
+      else if (readySkills >= Math.ceil(skills.length * 0.5) && leads >= 1) teamStatus = 'ready';
+      return {
+        estEmQtr: r2(estEmQtr),
+        freeEstEmQtr: r2(freeEstEmQtr),
+        readySkills,
+        leadSkills,
+        totalSkills: skills.length,
+        leads,
+        teamStatus,
+      };
+    };
     const matrix = [...groups.values()]
       .sort((a, b) => a.scope.localeCompare(b.scope))
       .map(g => {
         const bySkill = {};
         for (const k of skills) bySkill[k.code] = calcCell(g.list, k.code);
-        return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, freeFte: freeFteOf(g.list), skills: bySkill };
+        const st = teamStatsOf(g.list, bySkill);
+        return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, freeFte: freeFteOf(g.list), ...st, skills: bySkill };
       });
+    const projRows = all("SELECT * FROM plan_project WHERE period=? AND status<>'Archived'", period).filter(sc.canViewProj);
+    const demandBySkill = {};
+    let plannedDemandEm = 0;
+    for (const pr of projRows) {
+      const qShare = Math.min(1, 3 / Math.max(0.25, pr.duration_months));
+      for (const dm of all('SELECT skill_code, effort_em FROM plan_demand WHERE project_id=?', pr.id)) {
+        const val = dm.effort_em * qShare;
+        demandBySkill[dm.skill_code] = (demandBySkill[dm.skill_code] || 0) + val;
+        plannedDemandEm += val;
+      }
+    }
     const totalFreeFte = freeFteOf(engs);
     const totalFreePctAvg = engs.length ? Math.round((100 * totalFreeFte) / engs.length) : 0;
     const totalSkills = {};
     let criticalSkills = 0, warnSkills = 0;
     for (const k of skills) {
       const c = calcCell(engs, k.code);
+      c.plannedDemandEm = r2(demandBySkill[k.code] || 0);
       totalSkills[k.code] = c;
       if (c.busRisk === 'red') criticalSkills++;
       else if (c.busRisk === 'amber') warnSkills++;
     }
+    const totalStats = teamStatsOf(engs, totalSkills);
     let multSum = 0, multCnt = 0;
     for (const e of engs) {
       for (const k of skills) {
@@ -444,13 +529,16 @@ function create(db, { HttpError, audit, nowD }) {
         engineers: engs.length,
         freeFte: totalFreeFte,
         freePctAvg: totalFreePctAvg,
+        estEmQtr: totalStats.estEmQtr,
+        freeEstEmQtr: totalStats.freeEstEmQtr,
+        plannedDemandEm: r2(plannedDemandEm),
         avgMultiplier: multCnt ? r2(multSum / multCnt) : null,
         criticalSkills,
         warnSkills,
         readyLeads,
       },
       matrix,
-      total: { scope: 'Total', count: engs.length, freeFte: totalFreeFte, skills: totalSkills },
+      total: { scope: 'Total', count: engs.length, freeFte: totalFreeFte, ...totalStats, skills: totalSkills },
       subRisk: subRisk.slice(0, 40),
       engineers: engs.map(e => ({
         id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
