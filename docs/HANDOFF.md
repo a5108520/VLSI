@@ -8,6 +8,9 @@ This section is current. Where older sections below disagree (for example "uncom
 ### Spec Studio
 Requirements, status and design: `docs/SPEC_STUDIO_REQUIREMENTS.md` (the only list; keep it current).
 
+**Latest (2026-12-29, after release 2026.12.35; in source only, not in any installer):** Spec Studio draft tables, bus interfaces, RTL blocks and suggestions, section editor, Help > Spec Studio; spec section and export create/skip in the app; Connectivity tab editing (split bit ranges, bulk connect across levels, pin suggestions). Commits `8dd5e1c` .. `06a79de`. Related unit tests 209 passed and Edge `conn_edit.spec.ts` passed; full suite not run. Not tested: applying a split or a picked pin suggestion.
+Note: editor tools truncated `README.md` on this share; edit by script and check `git diff --numstat`.
+
 **State:** branch `HDL_BOX`, release code pushed at `e260a80`. Untracked and never committed: `.rica/`, `spec_studio_mockup.html`, `spec_studio_example.html`. Gemini shares this folder: check `git log` and `git status` before editing.
 
 **Versions:** `YYYY.MM.NN` = year, month, release number (NOT the day). `tools/release.py` checks this form. Next: 2026.12.36.
