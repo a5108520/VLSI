@@ -1,0 +1,9 @@
+﻿id,skill_id,name,share,active_from,retired
+1,7,AI Fundamentals,10,2025,0
+2,7,Prompt Engineering,10,2025,0
+3,7,AI Productivity,20,2025,0
+4,7,AI for Engineering,20,2025,0
+5,7,AI Automation & Agents,20,2025,0
+6,7,Data & AI Integration,10,2025,0
+7,7,AI Validation & Governance,5,2025,0
+8,7,AI Innovation & Leadership,5,2025,0

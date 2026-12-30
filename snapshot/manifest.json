@@ -1,0 +1,26 @@
+{
+  "written_at": "2026-12-30T00:44:18.324Z",
+  "schema_version": 17,
+  "rows": {
+    "level_scale": 5,
+    "level_def": 70,
+    "skill": 7,
+    "subskill": 8,
+    "employee": 32,
+    "cycle": 3,
+    "assessment_status": 62,
+    "assessment": 238,
+    "sub_assessment": 272,
+    "target": 0,
+    "change_request": 0,
+    "audit_log": 738,
+    "cycle_employee": 32,
+    "cycle_skill": 7,
+    "cycle_subskill": 8,
+    "cycle_level": 10,
+    "people": 32,
+    "assessments": 238,
+    "sub_assessments": 272,
+    "change_requests": 0
+  }
+}

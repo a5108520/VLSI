@@ -1,0 +1,33 @@
+﻿code,name,email,role,extra_roles,section,department,manager,exp_years,reviewer,approver,backup,active
+NGHIA_TRAN_X,Nghia Tran,nghia.tran.xm@renesas.com,DeptHead,Admin,All,HVSR1,,,,,,1
+AN_LE_PX,An Le,an.le.px@renesas.com,Engineer,Approver,HVSR11,HVSR1,nghia.tran.xm@renesas.com,13,nghia.tran.xm@renesas.com,nghia.tran.xm@renesas.com,,1
+BAO_PHAN_UJ,Bao Phan,bao.phan.uj@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,8,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+NGA_TRAN_XF,Nga Tran,nga.tran.xf@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+NHAT_NGUYEN_,Nhat Nguyen,nhat.nguyen.xh@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,8,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+THANH_NGO_XM,Thanh Ngo,thanh.ngo.xm@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+THAO_NGUYEN_,Thao Nguyen,thao.nguyen.ra@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,5,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+TRUNG_MAC_JX,Trung Mac,trung.mac.jx@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,5,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+VIET_TRAN_PX,Viet Tran,viet.tran.px@renesas.com,Engineer,,HVSR11,HVSR1,an.le.px@renesas.com,4,an.le.px@renesas.com,an.le.px@renesas.com,nghia.tran.xm@renesas.com,1
+CUONG_LE_RB,Cuong Le,cuong.le.rb@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+DUY_TRINH_XE,Duy Trinh,duy.trinh.xe@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+HAI_NGUYEN_X,Hai Nguyen,hai.nguyen.xk@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,9,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+HAI_VU_UW,Hai Vu,hai.vu.uw@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,11,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+HOANG_TRUONG,Hoang Truong,hoang.truong.yg@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,4,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+LOI_PHAN_XW,Loi Phan,loi.phan.xw@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+SON_PHAM_XR,Son Pham,son.pham.xr@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,2,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+THIEN_LE_RB,Thien Le,thien.le.rb@renesas.com,Engineer,,HVSR12,HVSR1,vu.tran.yw@renesas.com,4,vu.tran.yw@renesas.com,vu.tran.yw@renesas.com,nghia.tran.xm@renesas.com,1
+VU_TRAN_YW,Vu Tran,vu.tran.yw@renesas.com,Engineer,Approver,HVSR12,HVSR1,nghia.tran.xm@renesas.com,,nghia.tran.xm@renesas.com,nghia.tran.xm@renesas.com,,1
+HOANG_DO_JG,Hoang Do,hoang.do.jg@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,4,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+LONG_NGUYEN_,Long Nguyen,long.nguyen.yh@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,4,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+THAI_TRAN_EB,Thai Tran,thai.tran.eb@renesas.com,Engineer,Approver,HVSR13,HVSR1,nghia.tran.xm@renesas.com,12,nghia.tran.xm@renesas.com,nghia.tran.xm@renesas.com,,1
+THANH_NGUYEN,Thanh Nguyen,thanh.nguyen.zj@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,4,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+THIEU_NGUYEN,Thieu Nguyen,thieu.nguyen.xh@renesas.com,Engineer,,HVSR13,HVSR1,nghia.tran.xm@renesas.com,9,nghia.tran.xm@renesas.com,nghia.tran.xm@renesas.com,,1
+TRI_PHAN_RB,Tri Phan,tri.phan.rb@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+TRUNG_VU_RA,Trung Vu,trung.vu.ra@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+TUAN_TRAN_WR,Tuan Tran,tuan.tran.wr@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,6,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+VU_HO_XZ,Vu Ho,vu.ho.xz@renesas.com,Engineer,,HVSR13,HVSR1,thai.tran.eb@renesas.com,5,thai.tran.eb@renesas.com,thai.tran.eb@renesas.com,nghia.tran.xm@renesas.com,1
+AN_NGUYEN_VZ,An Nguyen,an.nguyen.vz@renesas.com,Engineer,Approver,HVSR14,HVSR1,nghia.tran.xm@renesas.com,14,nghia.tran.xm@renesas.com,nghia.tran.xm@renesas.com,,1
+BAO_PHAN_UH,Bao Chi Phan,bao.phan.uh@renesas.com,Engineer,,HVSR14,HVSR1,an.nguyen.vz@renesas.com,,an.nguyen.vz@renesas.com,an.nguyen.vz@renesas.com,nghia.tran.xm@renesas.com,1
+PHE_NGUYEN_A,Phe Nguyen,phe.nguyen.aj@renesas.com,Engineer,,HVSR14,HVSR1,an.nguyen.vz@renesas.com,,an.nguyen.vz@renesas.com,an.nguyen.vz@renesas.com,nghia.tran.xm@renesas.com,1
+PHONG_NGO_ZC,Phong Ngo,phong.ngo.zc@renesas.com,Engineer,,HVSR14,HVSR1,an.nguyen.vz@renesas.com,,an.nguyen.vz@renesas.com,an.nguyen.vz@renesas.com,nghia.tran.xm@renesas.com,1
+THU_VO_PX,Thu Vo,thu.vo.px@renesas.com,Engineer,,HVSR14,HVSR1,an.nguyen.vz@renesas.com,,an.nguyen.vz@renesas.com,an.nguyen.vz@renesas.com,nghia.tran.xm@renesas.com,1

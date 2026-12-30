@@ -1,0 +1,739 @@
+﻿id,ts,actor,action,object,before,after,version
+1,2026-12-24 12:17,bao.phan.uj@renesas.com,Planned cycle,Cycle 2027,-,Planned (deadlines copied from 2026),v1
+2,2026-12-24 12:19,bao.phan.uj@renesas.com,Changed deadline,self due 2026,,2026-12-31,v2
+3,2026-12-24 12:19,bao.phan.uj@renesas.com,Changed deadline,review due 2026,,2027-01-07,v3
+4,2026-12-24 12:19,bao.phan.uj@renesas.com,Changed deadline,final due 2026,,2027-01-14,v4
+5,2026-12-24 12:19,bao.phan.uj@renesas.com,Opened cycle,Cycle 2026,Planned,Open (0 engineers),v5
+6,2026-12-24 12:21,bao.phan.uj@renesas.com,Changed deadline,self due 2027,,2027-01-07,v6
+7,2026-12-24 12:21,bao.phan.uj@renesas.com,Changed deadline,review due 2027,,2027-01-14,v7
+8,2026-12-24 12:21,bao.phan.uj@renesas.com,Changed deadline,final due 2027,,2027-11-30,v8
+9,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,DESIGN added,-,"Logic Design (20%, from 2025)",v9
+10,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,CDC_RDC added,-,"CDC/RDC (20%, from 2025)",v10
+11,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,UPF added,-,"UPF (15%, from 2025)",v11
+12,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,LINT added,-,"Linting (15%, from 2025)",v12
+13,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,SYN added,-,"Synthesis (10%, from 2025)",v13
+14,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,SCRIPT added,-,"Scripting (5%, from 2025)",v14
+15,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML added,-,"AI_ML (15%, from 2025)",v15
+16,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI Fundamentals added,-,10%,v16
+17,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / Prompt Engineering added,-,10%,v17
+18,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI Productivity added,-,20%,v18
+19,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI for Engineering added,-,20%,v19
+20,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI Automation & Agents added,-,20%,v20
+21,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / Data & AI Integration added,-,10%,v21
+22,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI Validation & Governance added,-,5%,v22
+23,2026-12-24 15:58,bao.phan.uj@renesas.com,Changed skill tree,AI_ML / AI Innovation & Leadership added,-,5%,v23
+24,2026-12-24 15:58,bao.phan.uj@renesas.com,Added past year,Cycle 2025,-,"Closed (0 engineers, entered by hand)",v24
+25,2026-12-24 16:01,bao.phan.uj@renesas.com,Added user,An Le,-,"Approver an.le.px@renesas.com, section HVSR11",v25
+26,2026-12-24 16:02,bao.phan.uj@renesas.com,Added user,Nghia Tran,-,DeptHead nghia.tran.xm@renesas.com,v26
+27,2026-12-24 16:05,bao.phan.uj@renesas.com,Changed reviewer,An Le,,nghia.tran.xm@renesas.com (Update approver/reviewer),v27
+28,2026-12-24 16:05,bao.phan.uj@renesas.com,Changed approver,An Le,,nghia.tran.xm@renesas.com (Update approver/reviewer),v28
+29,2026-12-24 16:09,bao.phan.uj@renesas.com,Added user,Phe Nguyen,-,"Engineer phe.nguyen.aj@renesas.com, section HVSR14",v29
+30,2026-12-24 16:10,bao.phan.uj@renesas.com,Added user,Thu Vo,-,"Engineer thu.vo.px@renesas.com, section HVSR14",v30
+31,2026-12-24 16:11,bao.phan.uj@renesas.com,Added user,Vu Tran,-,"Approver vu.tran.yw@renesas.com, section HVSR12",v31
+32,2026-12-24 16:12,bao.phan.uj@renesas.com,Added user,An Nguyen,-,"Approver an.nguyen.vz@renesas.com, section HVSR14",v32
+33,2026-12-24 16:13,bao.phan.uj@renesas.com,Added user,Hai Vu,-,"Engineer hai.vu.uw@renesas.com, section HVSR12",v33
+34,2026-12-24 16:13,bao.phan.uj@renesas.com,Added user,Duy Trinh,-,"Engineer duy.trinh.xe@renesas.com, section HVSR12",v34
+35,2026-12-24 16:14,bao.phan.uj@renesas.com,Added user,Thanh Ngo,-,"Engineer thanh.ngo.xm@renesas.com, section HVSR11",v35
+36,2026-12-24 16:14,bao.phan.uj@renesas.com,Added user,Phong Ngo,-,"Engineer phong.ngo.zc@renesas.com, section HVSR14",v36
+37,2026-12-24 16:15,bao.phan.uj@renesas.com,Added user,Loi Phan,-,"Engineer loi.phan.xw@renesas.com, section HVSR12",v37
+38,2026-12-24 16:15,bao.phan.uj@renesas.com,Added user,Thien Le,-,"Engineer thien.le.rb@renesas.com, section HVSR12",v38
+39,2026-12-24 16:16,bao.phan.uj@renesas.com,Added user,Son Pham,-,"Engineer son.pham.xr@renesas.com, section HVSR12",v39
+40,2026-12-24 16:16,bao.phan.uj@renesas.com,Added user,Nga Tran,-,"Engineer nga.tran.xf@renesas.com, section HVSR11",v40
+41,2026-12-24 16:17,bao.phan.uj@renesas.com,Added user,Hai Nguyen,-,"Engineer hai.nguyen.xk@renesas.com, section HVSR12",v41
+42,2026-12-24 16:17,bao.phan.uj@renesas.com,Added user,Hoang Truong,-,"Engineer hoang.truong.yg@renesas.com, section HVSR12",v42
+43,2026-12-24 16:18,bao.phan.uj@renesas.com,Added user,Thai Tran,-,"Approver thai.tran.eb@renesas.com, section HVSR13",v43
+44,2026-12-24 16:18,bao.phan.uj@renesas.com,Added user,Thieu Nguyen,-,"Engineer thieu.nguyen.xh@renesas.com, section HVSR13",v44
+45,2026-12-24 16:19,bao.phan.uj@renesas.com,Added user,Vu Ho,-,"Engineer vu.ho.xz@renesas.com, section HVSR13",v45
+46,2026-12-24 16:19,bao.phan.uj@renesas.com,Added user,Long Nguyen,-,"Engineer long.nguyen.yh@renesas.com, section HVSR13",v46
+47,2026-12-24 16:19,bao.phan.uj@renesas.com,Added user,Hoang Do,-,"Engineer hoang.do.jg@renesas.com, section HVSR13",v47
+48,2026-12-24 16:20,bao.phan.uj@renesas.com,Added user,Thanh Nguyen,-,"Engineer thanh.nguyen.zj@renesas.com, section HVSR13",v48
+49,2026-12-24 16:20,bao.phan.uj@renesas.com,Added user,Tuan Tran,-,"Engineer tuan.tran.wr@renesas.com, section HVSR13",v49
+50,2026-12-24 16:21,bao.phan.uj@renesas.com,Added user,Thao Nguyen,-,"Engineer thao.nguyen.ra@renesas.com, section HVSR11",v50
+51,2026-12-24 16:21,bao.phan.uj@renesas.com,Added user,Trung Mac,-,"Engineer trung.mac.jx@renesas.com, section HVSR11",v51
+52,2026-12-24 16:22,bao.phan.uj@renesas.com,Added user,Bao Phan,-,"Engineer bao.phan.uj@renesas.com, section HVSR11",v52
+53,2026-12-24 17:32,bao.phan.uj@renesas.com,Added user,Nhat Nguyen,-,"Engineer nhat.nguyen.xh@renesas.com, section HVSR11",v53
+54,2026-12-24 17:33,bao.phan.uj@renesas.com,Added user,Viet Tran,-,"Engineer viet.tran.px@renesas.com, section HVSR11",v54
+55,2026-12-24 17:34,bao.phan.uj@renesas.com,Added user,Bao Chi Phan,-,"Engineer bao.phan.uh@renesas.com, section HVSR14",v55
+56,2026-12-24 17:34,bao.phan.uj@renesas.com,Added user,Cuong Le,-,"Engineer cuong.le.rb@renesas.com, section HVSR12",v56
+57,2026-12-24 17:35,bao.phan.uj@renesas.com,Added user,Tri Phan,-,"Engineer tri.phan.rb@renesas.com, section HVSR13",v57
+58,2026-12-24 17:35,bao.phan.uj@renesas.com,Added user,Trung Vu,-,"Engineer trung.vu.ra@renesas.com, section HVSR13",v58
+59,2026-12-24 17:39,bao.phan.uj@renesas.com,Changed role,Nghia Tran,DeptHead,DeptHead+Admin (Update info),v59
+60,2026-12-24 17:40,bao.phan.uj@renesas.com,Changed reviewer,Phe Nguyen,,an.nguyen.vz@renesas.com (Update info),v60
+61,2026-12-24 17:40,bao.phan.uj@renesas.com,Changed approver,Phe Nguyen,,an.nguyen.vz@renesas.com (Update info),v61
+62,2026-12-24 17:40,bao.phan.uj@renesas.com,Changed reviewer,Thu Vo,,an.nguyen.vz@renesas.com (Update info),v62
+63,2026-12-24 17:40,bao.phan.uj@renesas.com,Changed approver,Thu Vo,,an.nguyen.vz@renesas.com (Update info),v63
+64,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed reviewer,Vu Tran,,nghia.tran.xm@renesas.com (Update info),v64
+65,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed approver,Vu Tran,,nghia.tran.xm@renesas.com (Update info),v65
+66,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed reviewer,Thai Tran,,nghia.tran.xm@renesas.com (Update info),v66
+67,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed approver,Thai Tran,,nghia.tran.xm@renesas.com (Update info),v67
+68,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed reviewer,An Nguyen,,nghia.tran.xm@renesas.com (Update info),v68
+69,2026-12-24 17:42,bao.phan.uj@renesas.com,Changed approver,An Nguyen,,nghia.tran.xm@renesas.com (Update info),v69
+70,2026-12-24 17:45,bao.phan.uj@renesas.com,Filled past year,Cycle 2025,0 engineers,27 engineers,v70
+71,2026-12-24 18:36,bao.phan.uj@renesas.com,Changed role,An Le,Approver,Engineer+Approver (Add more roles),v71
+72,2026-12-24 18:37,bao.phan.uj@renesas.com,Changed role,Vu Tran,Approver,Engineer+Approver (Add more roles),v72
+73,2026-12-24 18:37,bao.phan.uj@renesas.com,Changed role,Thai Tran,Approver,Engineer+Approver (Add more roles),v73
+74,2026-12-24 18:37,bao.phan.uj@renesas.com,Changed role,An Nguyen,Approver,Engineer+Approver (Add more roles),v74
+75,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI Fundamentals),-,"AI Awareness: Understands AI, GenAI, LLM",v75
+76,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI Fundamentals),-,AI User: Understands AI capabilities and limitations,v76
+77,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI Fundamentals),-,"AI Practitioner: Understands RAG, embeddings, context window",v77
+78,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI Fundamentals),-,AI Solution Developer: Understands AI architecture and model selection,v78
+79,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI Fundamentals),-,AI Expert / Innovator: Designs AI strategy and architecture,v79
+80,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / Prompt Engineering),-,AI Awareness: Writes simple prompts,v80
+81,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / Prompt Engineering),-,AI User: Uses structured prompts,v81
+82,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / Prompt Engineering),-,AI Practitioner: Builds reusable prompt templates,v82
+83,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / Prompt Engineering),-,"AI Solution Developer: Designs multi-step prompting, tool calling",v83
+84,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / Prompt Engineering),-,AI Expert / Innovator: Standardizes prompt framework and evaluation,v84
+85,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI Productivity),-,AI Awareness: Knows AI tools,v85
+86,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI Productivity),-,AI User: Uses Copilot/ChatGPT for work,v86
+87,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI Productivity),-,AI Practitioner: Integrates AI into personal workflow,v87
+88,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI Productivity),-,AI Solution Developer: Automates multi-step workflows,v88
+89,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI Productivity),-,AI Expert / Innovator: Transforms organization-level work processes,v89
+90,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI for Engineering),-,AI Awareness: Knows how AI supports engineering,v90
+91,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI for Engineering),-,AI User: Uses AI to explain code/specs,v91
+92,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI for Engineering),-,"AI Practitioner: Uses AI to analyze RTL, review and debug",v92
+93,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI for Engineering),-,AI Solution Developer: Builds AI-assisted engineering workflows,v93
+94,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI for Engineering),-,AI Expert / Innovator: Designs AI-driven engineering methodology,v94
+95,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI Automation & Agents),-,AI Awareness: Understands automation and AI Agents,v95
+96,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI Automation & Agents),-,AI User: Uses existing agents,v96
+97,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI Automation & Agents),-,AI Practitioner: Configures agents and simple workflows,v97
+98,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI Automation & Agents),-,AI Solution Developer: Develops agents integrating multiple tools,v98
+99,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI Automation & Agents),-,AI Expert / Innovator: Designs multi-agent systems and orchestration,v99
+100,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / Data & AI Integration),-,AI Awareness: Understands AI input data,v100
+101,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / Data & AI Integration),-,AI User: Uses documents and data with AI,v101
+102,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / Data & AI Integration),-,"AI Practitioner: Processes structured data, combines multiple sources",v102
+103,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / Data & AI Integration),-,"AI Solution Developer: Builds RAG, APIs and data pipelines",v103
+104,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / Data & AI Integration),-,AI Expert / Innovator: Designs enterprise AI data architecture,v104
+105,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI Validation & Governance),-,"AI Awareness: Understands hallucination, data security",v105
+106,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI Validation & Governance),-,"AI User: Checks output, complies with policy",v106
+107,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI Validation & Governance),-,AI Practitioner: Builds checklists and evidence validation,v107
+108,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI Validation & Governance),-,AI Solution Developer: Designs automated evaluation and quality gates,v108
+109,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI Validation & Governance),-,AI Expert / Innovator: Establishes AI governance and risk management,v109
+110,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 1 (AI_ML / AI Innovation & Leadership),-,AI Awareness: Recognizes AI application opportunities,v110
+111,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 2 (AI_ML / AI Innovation & Leadership),-,AI User: Proposes AI use cases,v111
+112,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 3 (AI_ML / AI Innovation & Leadership),-,AI Practitioner: Implements and shares use cases,v112
+113,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 4 (AI_ML / AI Innovation & Leadership),-,AI Solution Developer: Leads AI process-improvement projects,v113
+114,2026-12-24 18:50,bao.phan.uj@renesas.com,Added level definition,Level 5 (AI_ML / AI Innovation & Leadership),-,AI Expert / Innovator: Builds AI roadmap and drives transformation,v114
+115,2026-12-24 18:51,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI Fundamentals 2025,-,1 (Default),v115
+116,2026-12-24 18:51,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / Prompt Engineering 2025,-,1 (Default),v116
+117,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI Productivity 2025,-,1 (Default),v117
+118,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI for Engineering 2025,-,1 (Default),v118
+119,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI Automation & Agents 2025,-,1 (Default),v119
+120,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / Data & AI Integration 2025,-,1 (Default),v120
+121,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI Validation & Governance 2025,-,1 (Default),v121
+122,2026-12-24 18:52,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v122
+123,2026-12-24 18:53,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI Fundamentals 2025,-,1 (Default),v123
+124,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / Prompt Engineering 2025,-,1 (Default),v124
+125,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI Productivity 2025,-,1 (Default),v125
+126,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI for Engineering 2025,-,1 (Default),v126
+127,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI Automation & Agents 2025,-,1 (Default),v127
+128,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / Data & AI Integration 2025,-,1 (Default),v128
+129,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI Validation & Governance 2025,-,1 (Default),v129
+130,2026-12-24 18:54,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v130
+131,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Default),v131
+132,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Default),v132
+133,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI Productivity 2025,-,1 (Default),v133
+134,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI for Engineering 2025,-,1 (Default),v134
+135,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Default),v135
+136,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Default),v136
+137,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Default),v137
+138,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v138
+139,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI Fundamentals 2025,-,1 (Default),v139
+140,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / Prompt Engineering 2025,-,1 (Default),v140
+141,2026-12-24 18:55,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI Productivity 2025,-,1 (Default),v141
+142,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI for Engineering 2025,-,1 (Default),v142
+143,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI Automation & Agents 2025,-,1 (Default),v143
+144,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / Data & AI Integration 2025,-,1 (Default),v144
+145,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI Validation & Governance 2025,-,1 (Default),v145
+146,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v146
+147,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Default),v147
+148,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Default),v148
+149,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI Productivity 2025,-,1 (Default),v149
+150,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI for Engineering 2025,-,1 (Default),v150
+151,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Default),v151
+152,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Default),v152
+153,2026-12-24 18:56,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Default),v153
+154,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v154
+155,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI Fundamentals 2025,-,1 (Default),v155
+156,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / Prompt Engineering 2025,-,1 (Default),v156
+157,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI Productivity 2025,-,1 (Default),v157
+158,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI for Engineering 2025,-,1 (Default),v158
+159,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI Automation & Agents 2025,-,1 (Default),v159
+160,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / Data & AI Integration 2025,-,1 (Default),v160
+161,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI Validation & Governance 2025,-,1 (Default),v161
+162,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v162
+163,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI Fundamentals 2025,-,1 (Default),v163
+164,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / Prompt Engineering 2025,-,1 (Default),v164
+165,2026-12-24 18:57,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI Productivity 2025,-,1 (Default),v165
+166,2026-12-24 18:58,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI for Engineering 2025,-,1 (Default),v166
+167,2026-12-24 18:58,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI Automation & Agents 2025,-,1 (Default),v167
+168,2026-12-24 18:58,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / Data & AI Integration 2025,-,1 (Default),v168
+169,2026-12-24 18:58,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI Validation & Governance 2025,-,1 (Default),v169
+170,2026-12-24 18:58,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v170
+171,2026-12-24 18:59,bao.phan.uj@renesas.com,Direct edit (open year),Cuong Le - AI_ML / AI Fundamentals 2026,-,1 (Default),v171
+172,2026-12-24 19:01,bao.phan.uj@renesas.com,Direct edit (open year),An Le - AI_ML / AI Fundamentals 2026,-,1 (Default),v172
+173,2026-12-24 21:10,bao.phan.uj@renesas.com,Added person to past year,An Le 2025,Approver,Engineer (Add section manager),v173
+174,2026-12-24 21:10,bao.phan.uj@renesas.com,Added person to past year,An Nguyen 2025,Approver,Engineer (Add section manager),v174
+175,2026-12-24 21:11,bao.phan.uj@renesas.com,Added person to past year,Thai Tran 2025,Approver,Engineer (Add section manager),v175
+176,2026-12-24 21:11,bao.phan.uj@renesas.com,Added person to past year,Vu Tran 2025,Approver,Engineer (Add section manager),v176
+177,2026-12-24 21:13,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI Fundamentals 2025,-,1 (Default),v177
+178,2026-12-24 21:13,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v178
+179,2026-12-24 21:13,bao.phan.uj@renesas.com,Bulk edit,9 cells 2025,-,"2 changed, 7 unchanged, 0 skipped (Default)",v179
+180,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / Prompt Engineering 2025,-,1 (Default),v180
+181,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI Productivity 2025,-,1 (Default),v181
+182,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI for Engineering 2025,-,1 (Default),v182
+183,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI Automation & Agents 2025,-,1 (Default),v183
+184,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / Data & AI Integration 2025,-,1 (Default),v184
+185,2026-12-24 21:14,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - AI_ML / AI Validation & Governance 2025,-,1 (Default),v185
+186,2026-12-24 21:14,bao.phan.uj@renesas.com,Bulk edit,6 cells 2025,-,"6 changed, 0 unchanged, 0 skipped (Default)",v186
+187,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - DESIGN 2025,-,3 (Based on 2025H2 record),v187
+188,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - DESIGN 2025,-,3 (Based on 2025H2 record),v188
+189,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - DESIGN 2025,-,3 (Based on 2025H2 record),v189
+190,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - DESIGN 2025,-,3 (Based on 2025H2 record),v190
+191,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - DESIGN 2025,-,3 (Based on 2025H2 record),v191
+192,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - DESIGN 2025,-,3 (Based on 2025H2 record),v192
+193,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - DESIGN 2025,-,3 (Based on 2025H2 record),v193
+194,2026-12-24 21:15,bao.phan.uj@renesas.com,Bulk edit,7 cells 2025,-,"7 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v194
+195,2026-12-24 21:15,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - DESIGN 2025,-,2 (Based on 2025H2 record),v195
+196,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - CDC_RDC 2025,-,3 (Based on 2025H2 record),v196
+197,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - CDC_RDC 2025,-,3 (Based on 2025H2 record),v197
+198,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v198
+199,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v199
+200,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - CDC_RDC 2025,-,3 (Based on 2025H2 record),v200
+201,2026-12-24 21:16,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v201
+202,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - CDC_RDC 2025,-,2 (Based on 2025H2 record),v202
+203,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - CDC_RDC 2025,-,2 (Based on 2025H2 record),v203
+204,2026-12-24 21:16,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - CDC_RDC 2025,-,2 (Based on 2025H2 record),v204
+205,2026-12-24 21:16,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v205
+206,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - UPF 2025,-,2 (Based on 2025H2 record),v206
+207,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - UPF 2025,-,2 (Based on 2025H2 record),v207
+208,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - UPF 2025,-,2 (Based on 2025H2 record),v208
+209,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - UPF 2025,-,2 (Based on 2025H2 record),v209
+210,2026-12-24 21:17,bao.phan.uj@renesas.com,Bulk edit,4 cells 2025,-,"4 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v210
+211,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - UPF 2025,-,1 (Based on 2025H2 record),v211
+212,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - UPF 2025,-,1 (Based on 2025H2 record),v212
+213,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - UPF 2025,-,1 (Based on 2025H2 record),v213
+214,2026-12-24 21:17,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - UPF 2025,-,1 (Based on 2025H2 record),v214
+215,2026-12-24 21:17,bao.phan.uj@renesas.com,Bulk edit,4 cells 2025,-,"4 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v215
+216,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - LINT 2025,-,3 (Based on 2025H2 record),v216
+217,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - LINT 2025,-,3 (Based on 2025H2 record),v217
+218,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v218
+219,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v219
+220,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - LINT 2025,-,3 (Based on 2025H2 record),v220
+221,2026-12-24 21:18,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v221
+222,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - LINT 2025,-,2 (Based on 2025H2 record),v222
+223,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - LINT 2025,-,2 (Based on 2025H2 record),v223
+224,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - LINT 2025,-,2 (Based on 2025H2 record),v224
+225,2026-12-24 21:18,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v225
+226,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - SYN 2025,-,3 (Based on 2025H2 record),v226
+227,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - SYN 2025,-,3 (Based on 2025H2 record),v227
+228,2026-12-24 21:18,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v228
+229,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - SYN 2025,-,4 (Based on 2025H2 record),v229
+230,2026-12-24 21:18,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - SYN 2025,-,4 (Based on 2025H2 record),v230
+231,2026-12-24 21:18,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v231
+232,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - SYN 2025,-,2 (Based on 2025H2 record),v232
+233,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - SYN 2025,-,1 (Based on 2025H2 record),v233
+234,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - SYN 2025,-,1 (Based on 2025H2 record),v234
+235,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - SYN 2025,-,1 (Based on 2025H2 record),v235
+236,2026-12-24 21:19,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v236
+237,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),An Le - SCRIPT 2025,-,3 (Based on 2025H2 record),v237
+238,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Nhat Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v238
+239,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Ngo - SCRIPT 2025,-,3 (Based on 2025H2 record),v239
+240,2026-12-24 21:19,bao.phan.uj@renesas.com,Direct edit (closed year),Thao Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v240
+241,2026-12-24 21:19,bao.phan.uj@renesas.com,Bulk edit,4 cells 2025,-,"4 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v241
+242,2026-12-24 21:20,bao.phan.uj@renesas.com,Direct edit (closed year),Nga Tran - SCRIPT 2025,-,2 (Based on 2025H2 record),v242
+243,2026-12-24 21:20,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Mac - SCRIPT 2025,-,2 (Based on 2025H2 record),v243
+244,2026-12-24 21:20,bao.phan.uj@renesas.com,Direct edit (closed year),Viet Tran - SCRIPT 2025,-,2 (Based on 2025H2 record),v244
+245,2026-12-24 21:20,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v245
+246,2026-12-24 21:20,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Phan - SCRIPT 2025,-,4 (Based on 2025H2 record),v246
+247,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - DESIGN 2025,-,1 (Based on 2025H2 record),v247
+248,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - DESIGN 2025,-,2 (Based on 2025H2 record),v248
+249,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - DESIGN 2025,-,3 (Based on 2025H2 record),v249
+250,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - DESIGN 2025,-,3 (Based on 2025H2 record),v250
+251,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - DESIGN 2025,-,3 (Based on 2025H2 record),v251
+252,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - DESIGN 2025,-,3 (Based on 2025H2 record),v252
+253,2026-12-24 21:21,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - DESIGN 2025,-,3 (Based on 2025H2 record),v253
+254,2026-12-24 21:21,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v254
+255,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v255
+256,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - CDC_RDC 2025,-,2 (Based on 2025H2 record),v256
+257,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - CDC_RDC 2025,-,2 (Based on 2025H2 record),v257
+258,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - CDC_RDC 2025,-,2 (Based on 2025H2 record),v258
+259,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - CDC_RDC 2025,-,2 (Based on 2025H2 record),v259
+260,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - CDC_RDC 2025,-,2 (Based on 2025H2 record),v260
+261,2026-12-24 21:22,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v261
+262,2026-12-24 21:22,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - CDC_RDC 2025,-,4 (Based on 2025H2 record),v262
+263,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - UPF 2025,-,3 (Based on 2025H2 record),v263
+264,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - UPF 2025,-,1 (Based on 2025H2 record),v264
+265,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - UPF 2025,-,1 (Based on 2025H2 record),v265
+266,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - UPF 2025,-,1 (Based on 2025H2 record),v266
+267,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - UPF 2025,-,1 (Based on 2025H2 record),v267
+268,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - UPF 2025,-,1 (Based on 2025H2 record),v268
+269,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - UPF 2025,-,1 (Based on 2025H2 record),v269
+270,2026-12-24 21:23,bao.phan.uj@renesas.com,Bulk edit,6 cells 2025,-,"6 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v270
+271,2026-12-24 21:23,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v271
+272,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - LINT 2025,-,2 (Based on 2025H2 record),v272
+273,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - LINT 2025,-,2 (Based on 2025H2 record),v273
+274,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - LINT 2025,-,2 (Based on 2025H2 record),v274
+275,2026-12-24 21:24,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v275
+276,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - LINT 2025,-,1 (Based on 2025H2 record),v276
+277,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - LINT 2025,-,1 (Based on 2025H2 record),v277
+278,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - LINT 2025,-,1 (Based on 2025H2 record),v278
+279,2026-12-24 21:24,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v279
+280,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - SYN 2025,-,3 (Based on 2025H2 record),v280
+281,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - SYN 2025,-,2 (Based on 2025H2 record),v281
+282,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - SYN 2025,-,2 (Based on 2025H2 record),v282
+283,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - SYN 2025,-,2 (Based on 2025H2 record),v283
+284,2026-12-24 21:24,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v284
+285,2026-12-24 21:24,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - SYN 2025,-,2 (Based on 2025H2 record),v285
+286,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - SYN 2025,-,1 (Based on 2025H2 record),v286
+287,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - SYN 2025,-,1 (Based on 2025H2 record),v287
+288,2026-12-24 21:25,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v288
+289,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v289
+290,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - SCRIPT 2025,-,3 (Based on 2025H2 record),v290
+291,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - SCRIPT 2025,-,3 (Based on 2025H2 record),v291
+292,2026-12-24 21:25,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v292
+293,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - SCRIPT 2025,-,2 (Based on 2025H2 record),v293
+294,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - SCRIPT 2025,-,2 (Based on 2025H2 record),v294
+295,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - SCRIPT 2025,-,2 (Based on 2025H2 record),v295
+296,2026-12-24 21:25,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - SCRIPT 2025,-,2 (Based on 2025H2 record),v296
+297,2026-12-24 21:25,bao.phan.uj@renesas.com,Bulk edit,4 cells 2025,-,"4 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v297
+298,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI Fundamentals 2025,-,1 (Default),v298
+299,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Default),v299
+300,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI Fundamentals 2025,-,1 (Default),v300
+301,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI Fundamentals 2025,-,1 (Default),v301
+302,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI Fundamentals 2025,-,1 (Default),v302
+303,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI Fundamentals 2025,-,1 (Default),v303
+304,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI Fundamentals 2025,-,1 (Default),v304
+305,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI Fundamentals 2025,-,1 (Default),v305
+306,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI Fundamentals 2025,-,1 (Default),v306
+307,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / Prompt Engineering 2025,-,1 (Default),v307
+308,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / Prompt Engineering 2025,-,1 (Default),v308
+309,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / Prompt Engineering 2025,-,1 (Default),v309
+310,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / Prompt Engineering 2025,-,1 (Default),v310
+311,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / Prompt Engineering 2025,-,1 (Default),v311
+312,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / Prompt Engineering 2025,-,1 (Default),v312
+313,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / Prompt Engineering 2025,-,1 (Default),v313
+314,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Default),v314
+315,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / Prompt Engineering 2025,-,1 (Default),v315
+316,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI Productivity 2025,-,1 (Default),v316
+317,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI for Engineering 2025,-,1 (Default),v317
+318,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI Automation & Agents 2025,-,1 (Default),v318
+319,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / Data & AI Integration 2025,-,1 (Default),v319
+320,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI Productivity 2025,-,1 (Default),v320
+321,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI for Engineering 2025,-,1 (Default),v321
+322,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Default),v322
+323,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Default),v323
+324,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI Productivity 2025,-,1 (Default),v324
+325,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI for Engineering 2025,-,1 (Default),v325
+326,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI Automation & Agents 2025,-,1 (Default),v326
+327,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / Data & AI Integration 2025,-,1 (Default),v327
+328,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI Productivity 2025,-,1 (Default),v328
+329,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI for Engineering 2025,-,1 (Default),v329
+330,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI Automation & Agents 2025,-,1 (Default),v330
+331,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / Data & AI Integration 2025,-,1 (Default),v331
+332,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI Productivity 2025,-,1 (Default),v332
+333,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI for Engineering 2025,-,1 (Default),v333
+334,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI Automation & Agents 2025,-,1 (Default),v334
+335,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / Data & AI Integration 2025,-,1 (Default),v335
+336,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI Productivity 2025,-,1 (Default),v336
+337,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI for Engineering 2025,-,1 (Default),v337
+338,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI Automation & Agents 2025,-,1 (Default),v338
+339,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / Data & AI Integration 2025,-,1 (Default),v339
+340,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI Productivity 2025,-,1 (Default),v340
+341,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI for Engineering 2025,-,1 (Default),v341
+342,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI Automation & Agents 2025,-,1 (Default),v342
+343,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / Data & AI Integration 2025,-,1 (Default),v343
+344,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI Productivity 2025,-,1 (Default),v344
+345,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI for Engineering 2025,-,1 (Default),v345
+346,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI Automation & Agents 2025,-,1 (Default),v346
+347,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / Data & AI Integration 2025,-,1 (Default),v347
+348,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI Productivity 2025,-,1 (Default),v348
+349,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI for Engineering 2025,-,1 (Default),v349
+350,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI Automation & Agents 2025,-,1 (Default),v350
+351,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / Data & AI Integration 2025,-,1 (Default),v351
+352,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI Validation & Governance 2025,-,1 (Default),v352
+353,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Duy Trinh - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v353
+354,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Default),v354
+355,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v355
+356,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI Validation & Governance 2025,-,1 (Default),v356
+357,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hai Vu - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v357
+358,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI Validation & Governance 2025,-,1 (Default),v358
+359,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Truong - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v359
+360,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI Validation & Governance 2025,-,1 (Default),v360
+361,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Loi Phan - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v361
+362,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI Validation & Governance 2025,-,1 (Default),v362
+363,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Son Pham - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v363
+364,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI Validation & Governance 2025,-,1 (Default),v364
+365,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Thien Le - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v365
+366,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI Validation & Governance 2025,-,1 (Default),v366
+367,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Cuong Le - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v367
+368,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI Validation & Governance 2025,-,1 (Default),v368
+369,2026-12-24 21:26,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Tran - AI_ML / AI Innovation & Leadership 2025,-,1 (Default),v369
+370,2026-12-24 21:26,bao.phan.uj@renesas.com,Bulk edit,72 cells 2025,-,"72 changed, 0 unchanged, 0 skipped (Default)",v370
+371,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - DESIGN 2025,-,3 (Based on 2025H2 record),v371
+372,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - DESIGN 2025,-,3 (Based on 2025H2 record),v372
+373,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - DESIGN 2025,-,3 (Based on 2025H2 record),v373
+374,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - DESIGN 2025,-,3 (Based on 2025H2 record),v374
+375,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - DESIGN 2025,-,3 (Based on 2025H2 record),v375
+376,2026-12-24 21:28,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v376
+377,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - DESIGN 2025,-,2 (Based on 2025H2 record),v377
+378,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - DESIGN 2025,-,2 (Based on 2025H2 record),v378
+379,2026-12-24 21:28,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v379
+380,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - DESIGN 2025,-,1 (Based on 2025H2 record),v380
+381,2026-12-24 21:28,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - DESIGN 2025,-,1 (Based on 2025H2 record),v381
+382,2026-12-24 21:28,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v382
+383,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - CDC_RDC 2025,-,3 (Based on 2025H2 record),v383
+384,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v384
+385,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v385
+386,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - CDC_RDC 2025,-,3 (Based on 2025H2 record),v386
+387,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - CDC_RDC 2025,-,3 (Based on 2025H2 record),v387
+388,2026-12-24 21:29,bao.phan.uj@renesas.com,Bulk edit,5 cells 2025,-,"5 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v388
+389,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - CDC_RDC 2025,-,2 (Based on 2025H2 record),v389
+390,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - CDC_RDC 2025,-,2 (Based on 2025H2 record),v390
+391,2026-12-24 21:29,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v391
+392,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - CDC_RDC 2025,-,1 (Based on 2025H2 record),v392
+393,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - CDC_RDC 2025,-,3 (Based on 2025H2 record),v393
+394,2026-12-24 21:29,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - UPF 2025,-,3 (Based on 2025H2 record),v394
+395,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - UPF 2025,-,2 (Based on 2025H2 record),v395
+396,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - UPF 2025,-,2 (Based on 2025H2 record),v396
+397,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - UPF 2025,-,2 (Based on 2025H2 record),v397
+398,2026-12-24 21:30,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v398
+399,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - UPF 2025,-,3 (Based on 2025H2 record),v399
+400,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - UPF 2025,-,2 (Based on 2025H2 record),v400
+401,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - UPF 2025,-,1 (Based on 2025H2 record),v401
+402,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - UPF 2025,-,1 (Based on 2025H2 record),v402
+403,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - UPF 2025,-,1 (Based on 2025H2 record),v403
+404,2026-12-24 21:30,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v404
+405,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - LINT 2025,-,3 (Based on 2025H2 record),v405
+406,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v406
+407,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - LINT 2025,-,3 (Based on 2025H2 record),v407
+408,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v408
+409,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - LINT 2025,-,3 (Based on 2025H2 record),v409
+410,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - LINT 2025,-,3 (Based on 2025H2 record),v410
+411,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - LINT 2025,-,3 (Based on 2025H2 record),v411
+412,2026-12-24 21:30,bao.phan.uj@renesas.com,Bulk edit,7 cells 2025,-,"7 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v412
+413,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - LINT 2025,-,1 (Based on 2025H2 record),v413
+414,2026-12-24 21:30,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - LINT 2025,-,1 (Based on 2025H2 record),v414
+415,2026-12-24 21:30,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v415
+416,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - SYN 2025,-,2 (Based on 2025H2 record),v416
+417,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - SYN 2025,-,2 (Based on 2025H2 record),v417
+418,2026-12-24 21:31,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v418
+419,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - SYN 2025,-,1 (Based on 2025H2 record),v419
+420,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - SYN 2025,-,3 (Based on 2025H2 record),v420
+421,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - SYN 2025,-,3 (Based on 2025H2 record),v421
+422,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - SYN 2025,-,3 (Based on 2025H2 record),v422
+423,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - SYN 2025,-,3 (Based on 2025H2 record),v423
+424,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - SYN 2025,-,3 (Based on 2025H2 record),v424
+425,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - SYN 2025,-,3 (Based on 2025H2 record),v425
+426,2026-12-24 21:31,bao.phan.uj@renesas.com,Bulk edit,6 cells 2025,-,"6 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v426
+427,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - SCRIPT 2025,-,3 (Based on 2025H2 record),v427
+428,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v428
+429,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - SCRIPT 2025,-,3 (Based on 2025H2 record),v429
+430,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v430
+431,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v431
+432,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - SCRIPT 2025,-,3 (Based on 2025H2 record),v432
+433,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - SCRIPT 2025,-,3 (Based on 2025H2 record),v433
+434,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - SCRIPT 2025,-,3 (Based on 2025H2 record),v434
+435,2026-12-24 21:31,bao.phan.uj@renesas.com,Bulk edit,8 cells 2025,-,"8 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v435
+436,2026-12-24 21:31,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - SCRIPT 2025,-,1 (Based on 2025H2 record),v436
+437,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v437
+438,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v438
+439,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v439
+440,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v440
+441,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v441
+442,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v442
+443,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v443
+444,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Hoang Do - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v444
+445,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v445
+446,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v446
+447,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v447
+448,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v448
+449,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v449
+450,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v450
+451,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v451
+452,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Long Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v452
+453,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v453
+454,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v454
+455,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v455
+456,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v456
+457,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v457
+458,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v458
+459,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v459
+460,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thai Tran - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v460
+461,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v461
+462,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v462
+463,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v463
+464,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v464
+465,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v465
+466,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v466
+467,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v467
+468,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thanh Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v468
+469,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v469
+470,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v470
+471,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v471
+472,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v472
+473,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v473
+474,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v474
+475,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v475
+476,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thieu Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v476
+477,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v477
+478,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v478
+479,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v479
+480,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v480
+481,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v481
+482,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v482
+483,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v483
+484,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v484
+485,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v485
+486,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v486
+487,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v487
+488,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v488
+489,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v489
+490,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v490
+491,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tri Phan - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v491
+492,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Trung Vu - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v492
+493,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v493
+494,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v494
+495,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v495
+496,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v496
+497,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v497
+498,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v498
+499,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v499
+500,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v500
+501,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v501
+502,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v502
+503,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v503
+504,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v504
+505,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v505
+506,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v506
+507,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Vu Ho - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v507
+508,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Tuan Tran - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v508
+509,2026-12-24 21:33,bao.phan.uj@renesas.com,Bulk edit,72 cells 2025,-,"72 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v509
+510,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v510
+511,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v511
+512,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v512
+513,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v513
+514,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v514
+515,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v515
+516,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v516
+517,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v517
+518,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v518
+519,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v519
+520,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v520
+521,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v521
+522,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI Innovation & Leadership 2025,-,1 (Based on 2025H2 record),v522
+523,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v523
+524,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v524
+525,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v525
+526,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v526
+527,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v527
+528,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v528
+529,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI Validation & Governance 2025,-,1 (Based on 2025H2 record),v529
+530,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / Data & AI Integration 2025,-,1 (Based on 2025H2 record),v530
+531,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v531
+532,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v532
+533,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v533
+534,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI Automation & Agents 2025,-,1 (Based on 2025H2 record),v534
+535,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v535
+536,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v536
+537,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v537
+538,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI for Engineering 2025,-,1 (Based on 2025H2 record),v538
+539,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v539
+540,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v540
+541,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI Productivity 2025,-,1 (Based on 2025H2 record),v541
+542,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v542
+543,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v543
+544,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v544
+545,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / Prompt Engineering 2025,-,1 (Based on 2025H2 record),v545
+546,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v546
+547,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v547
+548,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v548
+549,2026-12-24 21:33,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - AI_ML / AI Fundamentals 2025,-,1 (Based on 2025H2 record),v549
+550,2026-12-24 21:33,bao.phan.uj@renesas.com,Bulk edit,40 cells 2025,-,"40 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v550
+551,2026-12-24 21:34,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - DESIGN 2025,-,4 (Based on 2025H2 record),v551
+552,2026-12-24 21:34,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - DESIGN 2025,-,3 (Based on 2025H2 record),v552
+553,2026-12-24 21:34,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - DESIGN 2025,-,3 (Based on 2025H2 record),v553
+554,2026-12-24 21:34,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v554
+555,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - CDC_RDC 2025,-,3 (Based on 2025H2 record),v555
+556,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - CDC_RDC 2025,-,3 (Based on 2025H2 record),v556
+557,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - CDC_RDC 2025,-,3 (Based on 2025H2 record),v557
+558,2026-12-24 21:35,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v558
+559,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - UPF 2025,-,2 (Based on 2025H2 record),v559
+560,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - UPF 2025,-,2 (Based on 2025H2 record),v560
+561,2026-12-24 21:35,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - UPF 2025,-,2 (Based on 2025H2 record),v561
+562,2026-12-24 21:35,bao.phan.uj@renesas.com,Bulk edit,3 cells 2025,-,"3 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v562
+563,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - LINT 2025,-,2 (Based on 2025H2 record),v563
+564,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - LINT 2025,-,2 (Based on 2025H2 record),v564
+565,2026-12-24 21:36,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v565
+566,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - LINT 2025,-,3 (Based on 2025H2 record),v566
+567,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - SYN 2025,-,3 (Based on 2025H2 record),v567
+568,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - SYN 2025,-,3 (Based on 2025H2 record),v568
+569,2026-12-24 21:36,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v569
+570,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - SYN 2025,-,4 (Based on 2025H2 record),v570
+571,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),An Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v571
+572,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Bao Chi Phan - SCRIPT 2025,-,4 (Based on 2025H2 record),v572
+573,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Phong Ngo - SCRIPT 2025,-,4 (Based on 2025H2 record),v573
+574,2026-12-24 21:36,bao.phan.uj@renesas.com,Bulk edit,2 cells 2025,-,"2 changed, 0 unchanged, 0 skipped (Based on 2025H2 record)",v574
+575,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Phe Nguyen - SCRIPT 2025,-,3 (Based on 2025H2 record),v575
+576,2026-12-24 21:36,bao.phan.uj@renesas.com,Direct edit (closed year),Thu Vo - SCRIPT 2025,-,3 (Based on 2025H2 record),v576
+577,2026-12-24 21:38,bao.phan.uj@renesas.com,Direct edit (open year),An Nguyen - DESIGN 2026,-,4 (Based on 2026H2 record),v577
+578,2026-12-25 11:29,bao.phan.uj@renesas.com,Changed department,Nghia Tran,Default,HVSR1,v578
+579,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,An Le,Default,HVSR1,v579
+580,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Bao Phan,Default,HVSR1,v580
+581,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Nga Tran,Default,HVSR1,v581
+582,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Nhat Nguyen,Default,HVSR1,v582
+583,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thanh Ngo,Default,HVSR1,v583
+584,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thao Nguyen,Default,HVSR1,v584
+585,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Trung Mac,Default,HVSR1,v585
+586,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Viet Tran,Default,HVSR1,v586
+587,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Cuong Le,Default,HVSR1,v587
+588,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Duy Trinh,Default,HVSR1,v588
+589,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Hai Nguyen,Default,HVSR1,v589
+590,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Hai Vu,Default,HVSR1,v590
+591,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Hoang Truong,Default,HVSR1,v591
+592,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Loi Phan,Default,HVSR1,v592
+593,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Son Pham,Default,HVSR1,v593
+594,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thien Le,Default,HVSR1,v594
+595,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Vu Tran,Default,HVSR1,v595
+596,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Hoang Do,Default,HVSR1,v596
+597,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Long Nguyen,Default,HVSR1,v597
+598,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thai Tran,Default,HVSR1,v598
+599,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thanh Nguyen,Default,HVSR1,v599
+600,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thieu Nguyen,Default,HVSR1,v600
+601,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Tri Phan,Default,HVSR1,v601
+602,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Trung Vu,Default,HVSR1,v602
+603,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Tuan Tran,Default,HVSR1,v603
+604,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Vu Ho,Default,HVSR1,v604
+605,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,An Nguyen,Default,HVSR1,v605
+606,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Bao Chi Phan,Default,HVSR1,v606
+607,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Phe Nguyen,Default,HVSR1,v607
+608,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Phong Ngo,Default,HVSR1,v608
+609,2026-12-25 11:56,bao.phan.uj@renesas.com,Changed department,Thu Vo,Default,HVSR1,v609
+610,2026-12-25 11:56,bao.phan.uj@renesas.com,Bulk edit of people,31 people,-,31 changed (Add DEPT info),v610
+611,2026-12-25 16:40,bao.phan.uj@renesas.com,Renamed department,Default -> HVSR1,-,"0 people, 32 past rows (2025), 0 targets (Update DEPT infor)",v611
+612,2026-12-25 16:42,bao.phan.uj@renesas.com,Changed deadline,self due 2027,2027-01-07,2027-10-29,v612
+613,2026-12-25 16:42,bao.phan.uj@renesas.com,Changed deadline,review due 2027,2027-01-14,2027-11-04,v613
+614,2026-12-25 16:42,bao.phan.uj@renesas.com,Changed deadline,goal due 2027,,2027-01-07,v614
+615,2026-12-25 16:43,bao.phan.uj@renesas.com,Changed deadline,self due 2026,2026-12-31,2027-01-06,v615
+616,2026-12-25 16:43,bao.phan.uj@renesas.com,Changed deadline,review due 2026,2027-01-07,2027-01-13,v616
+617,2026-12-25 16:43,bao.phan.uj@renesas.com,Changed deadline,final due 2026,2027-01-14,2027-01-20,v617
+618,2026-12-25 16:43,bao.phan.uj@renesas.com,Changed deadline,goal due 2026,,2026-12-30,v618
+619,2026-12-25 16:45,an.le.px@renesas.com,Reopened goals,An Le 2026,DESIGN:- CDC_RDC:- UPF:- LINT:- SYN:- SCRIPT:- AI_ML:-,goals open,v619
+620,2026-12-25 18:22,bao.phan.uj@renesas.com,Teams webhook set,Nghia Tran,-,-,v620
+621,2026-12-25 18:23,bao.phan.uj@renesas.com,Teams webhook set,Bao Phan,-,-,v621
+622,2026-12-25 18:27,bao.phan.uj@renesas.com,Teams opt-out,Bao Phan,-,-,v622
+623,2026-12-25 18:37,bao.phan.uj@renesas.com,Teams opt-in,Bao Phan,-,-,v623
+624,2026-12-26 07:27,bao.phan.uj@renesas.com,Teams webhook removed,Bao Phan,-,-,v624
+625,2026-12-26 07:28,bao.phan.uj@renesas.com,Teams webhook set,Bao Phan,-,-,v625
+626,2026-12-26 07:48,bao.phan.uj@renesas.com,Teams opt-out,Bao Phan,-,-,v626
+627,2026-12-26 07:58,bao.phan.uj@renesas.com,Teams webhook set,Bao Phan,-,-,v627
+628,2026-12-26 07:58,bao.phan.uj@renesas.com,Teams opt-in,Bao Phan,-,-,v628
+629,2026-12-26 08:02,bao.phan.uj@renesas.com,Teams webhook removed,Bao Phan,-,-,v629
+630,2026-12-26 08:10,bao.phan.uj@renesas.com,Teams webhook set,Bao Phan,-,-,v630
+631,2026-12-26 08:11,bao.phan.uj@renesas.com,Teams opt-out,Bao Phan,-,-,v631
+632,2026-12-26 08:13,bao.phan.uj@renesas.com,Teams opt-in,Bao Phan,-,-,v632
+633,2026-12-26 08:15,bao.phan.uj@renesas.com,Teams opt-out,Bao Phan,-,-,v633
+634,2026-12-26 08:16,bao.phan.uj@renesas.com,Teams opt-in,Bao Phan,-,-,v634
+635,2026-12-26 08:37,bao.phan.uj@renesas.com,Teams webhook set,An Le,-,-,v635
+636,2026-12-26 08:37,bao.phan.uj@renesas.com,Teams webhook set,An Nguyen,-,-,v636
+637,2026-12-26 08:38,bao.phan.uj@renesas.com,Teams webhook set,Bao Chi Phan,-,-,v637
+638,2026-12-26 08:39,bao.phan.uj@renesas.com,Teams webhook set,Duy Trinh,-,-,v638
+639,2026-12-26 08:39,bao.phan.uj@renesas.com,Teams webhook set,Hai Nguyen,-,-,v639
+640,2026-12-26 08:40,bao.phan.uj@renesas.com,Teams webhook set,Hai Vu,-,-,v640
+641,2026-12-26 08:40,bao.phan.uj@renesas.com,Teams webhook set,Hoang Do,-,-,v641
+642,2026-12-26 08:41,bao.phan.uj@renesas.com,Teams webhook set,Hoang Truong,-,-,v642
+643,2026-12-26 08:41,bao.phan.uj@renesas.com,Teams webhook set,Loi Phan,-,-,v643
+644,2026-12-26 08:42,bao.phan.uj@renesas.com,Teams webhook set,Long Nguyen,-,-,v644
+645,2026-12-26 08:42,bao.phan.uj@renesas.com,Teams webhook set,Nga Tran,-,-,v645
+646,2026-12-26 08:43,bao.phan.uj@renesas.com,Teams webhook set,Nhat Nguyen,-,-,v646
+647,2026-12-26 08:43,bao.phan.uj@renesas.com,Teams webhook set,Phe Nguyen,-,-,v647
+648,2026-12-26 08:44,bao.phan.uj@renesas.com,Teams webhook set,Phong Ngo,-,-,v648
+649,2026-12-26 08:45,bao.phan.uj@renesas.com,Teams webhook set,Son Pham,-,-,v649
+650,2026-12-26 08:45,bao.phan.uj@renesas.com,Teams webhook set,Thai Tran,-,-,v650
+651,2026-12-26 08:46,bao.phan.uj@renesas.com,Teams webhook set,Thanh Ngo,-,-,v651
+652,2026-12-26 08:46,bao.phan.uj@renesas.com,Teams webhook set,Thanh Nguyen,-,-,v652
+653,2026-12-26 08:46,bao.phan.uj@renesas.com,Teams webhook set,Thao Nguyen,-,-,v653
+654,2026-12-26 08:47,bao.phan.uj@renesas.com,Teams webhook set,Thien Le,-,-,v654
+655,2026-12-26 08:48,bao.phan.uj@renesas.com,Teams webhook set,Thien Le,-,-,v655
+656,2026-12-26 08:48,bao.phan.uj@renesas.com,Teams webhook set,Thieu Nguyen,-,-,v656
+657,2026-12-26 08:49,bao.phan.uj@renesas.com,Teams webhook set,Thu Vo,-,-,v657
+658,2026-12-26 08:49,bao.phan.uj@renesas.com,Teams webhook set,Thu Vo,-,-,v658
+659,2026-12-26 08:50,bao.phan.uj@renesas.com,Teams webhook set,Tri Phan,-,-,v659
+660,2026-12-26 08:50,bao.phan.uj@renesas.com,Teams webhook set,Trung Mac,-,-,v660
+661,2026-12-26 08:51,bao.phan.uj@renesas.com,Teams webhook set,Trung Vu,-,-,v661
+662,2026-12-26 08:51,bao.phan.uj@renesas.com,Teams webhook set,Tuan Tran,-,-,v662
+663,2026-12-26 08:52,bao.phan.uj@renesas.com,Teams webhook set,Viet Tran,-,-,v663
+664,2026-12-26 08:52,bao.phan.uj@renesas.com,Teams webhook set,Vu Ho,-,-,v664
+665,2026-12-26 08:53,bao.phan.uj@renesas.com,Teams webhook set,Vu Tran,-,-,v665
+666,2026-12-26 08:53,bao.phan.uj@renesas.com,Teams webhook set,Cuong Le,-,-,v666
+667,2026-12-29 15:47,bao.phan.uj@renesas.com,Changed level scale,Level 5 name,Leader,Expert,v667
+668,2026-12-29 15:47,bao.phan.uj@renesas.com,Changed level scale,Level 4 name,Expert,Developer,v668
+669,2026-12-29 15:47,bao.phan.uj@renesas.com,Changed level scale,Level 3 name,Independent,Practitioner,v669
+670,2026-12-29 15:47,bao.phan.uj@renesas.com,Changed level scale,Level 2 name,Guided,User,v670
+671,2026-12-29 15:47,bao.phan.uj@renesas.com,Changed level scale,Level 1 name,Aware,Awareness,v671
+672,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (DESIGN),-,Awareness: Knows the functional design flow (chip spec → module/interface spec → block diagram → RTL → top netlist) and basic Verilog-HDL,v672
+673,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (DESIGN),-,User: Reads chip/module specs and block diagrams; writes simple RTL modules and connections independently,v673
+674,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (DESIGN),-,Practitioner: Creates module design specs (block/state transition diagrams) and RTL from specs; checks and fixes RTL with an RTL checker; results reviewed and verified,v674
+675,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (DESIGN),-,Developer: Breaks down chip specs into interface specs and module partitioning; designs complex modules and top-level integration; defines design rules and reusable IP,v675
+676,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (DESIGN),-,Expert: Leads chip/IP architecture and logic design methodology across projects; sets design standards and mentors other designers,v676
+677,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (CDC_RDC),-,Knows synchronous design and the concepts of clock/reset domain crossing and metastability,v677
+678,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (CDC_RDC),-,Understands CDC/RDC violation types and reads tool reports; applies standard synchronizers,v678
+679,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (CDC_RDC),-,"Analyzes CDC/RDC violations, decides RTL fix or waiver with justification, and closes violations with evidence",v679
+680,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (CDC_RDC),-,"Defines CDC/RDC constraints, setup and sign-off flow for IP/subsystem; develops scripts and checks for the flow; handles complex crossings",v680
+681,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (CDC_RDC),-,Establishes CDC/RDC sign-off methodology and waiver policy across projects; leads resolution of critical cases,v681
+682,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (UPF),-,"Knows power domains, power ON/OFF sequence, isolation, retention and level shifters",v682
+683,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (UPF),-,Reads UPF and power specifications; understands power intent of a design,v683
+684,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (UPF),-,"Creates and modifies UPF for IP/block (power domains, isolation, retention); verifies power intent vs. RTL and power ON/OFF sequence",v684
+685,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (UPF),-,Designs power architecture and UPF for subsystem/chip; builds low-power verification flow and sign-off checks,v685
+686,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (UPF),-,Defines low-power design methodology and standards across projects; leads power-intent sign-off,v686
+687,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (LINT),-,"Knows the purpose of RTL rule checking (grammar, integrity, coding rules)",v687
+688,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (LINT),-,Runs the lint tool and reads warnings/errors; fixes simple violations,v688
+689,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (LINT),-,"Analyzes lint violations, decides fix vs. waiver, and modifies RTL; results verified with evidence",v689
+690,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (LINT),-,"Defines lint rule sets, waiver process and lint flow for a project; automates run/report/regression",v690
+691,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (LINT),-,Standardizes lint methodology and quality gates across projects; leads rule-set improvement,v691
+692,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (SYN),-,"Knows timing concepts (synchronous design, STA), timing budget and SDC basics",v692
+693,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (SYN),-,"Runs synthesis with an existing flow; reads timing, area and power reports",v693
+694,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (SYN),-,"Creates and reviews SDC; analyzes synthesis results and tunes constraints/RTL/options to meet timing, area and power; results verified",v694
+695,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (SYN),-,Builds and maintains synthesis flow and timing budget for IP/subsystem; optimizes complex timing paths; automates reporting and regression,v695
+696,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (SYN),-,Defines synthesis and timing methodology across projects; leads timing closure strategy and flow standardization,v696
+697,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 1 (SCRIPT),-,"Knows common scripting languages (Python, Tcl, Shell) and their use in design flows",v697
+698,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 2 (SCRIPT),-,Writes and modifies simple scripts to run tools and process files independently,v698
+699,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 3 (SCRIPT),-,"Develops reusable, tested scripts for tool tasks (netlist creation, data checks, report parsing) with verified outputs",v699
+700,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 4 (SCRIPT),-,Builds automation frameworks integrating multiple EDA tools and data sources; maintained and deployed for team use,v700
+701,2026-12-29 15:53,bao.phan.uj@renesas.com,Added level definition,Level 5 (SCRIPT),-,Designs standardized scripting/automation infrastructure adopted across teams and projects; sets coding and maintenance standards,v701
+702,2026-12-29 15:57,bao.phan.uj@renesas.com,Changed deadline,self due 2026,2027-01-06,2027-01-15,v702
+703,2026-12-29 15:57,bao.phan.uj@renesas.com,Changed deadline,review due 2026,2027-01-13,2027-01-22,v703
+704,2026-12-29 15:57,bao.phan.uj@renesas.com,Changed deadline,final due 2026,2027-01-20,2027-01-29,v704
+705,2026-12-29 15:57,bao.phan.uj@renesas.com,Changed deadline,goal due 2026,2026-12-30,2027-01-08,v705
+706,2026-12-29 15:57,bao.phan.uj@renesas.com,Changed deadline,goal due 2027,2027-01-07,2027-02-05,v706
+707,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,An Le,-,-,v707
+708,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,An Nguyen,-,-,v708
+709,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Bao Chi Phan,-,-,v709
+710,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Cuong Le,-,-,v710
+711,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Duy Trinh,-,-,v711
+712,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Hai Nguyen,-,-,v712
+713,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Hai Vu,-,-,v713
+714,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Hoang Do,-,-,v714
+715,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Hoang Truong,-,-,v715
+716,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Loi Phan,-,-,v716
+717,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Long Nguyen,-,-,v717
+718,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Nghia Tran,-,-,v718
+719,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Nhat Nguyen,-,-,v719
+720,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Phe Nguyen,-,-,v720
+721,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Phong Ngo,-,-,v721
+722,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Son Pham,-,-,v722
+723,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Thai Tran,-,-,v723
+724,2026-12-29 16:27,bao.phan.uj@renesas.com,Teams opt-out,Thanh Ngo,-,-,v724
+725,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Thanh Nguyen,-,-,v725
+726,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Thao Nguyen,-,-,v726
+727,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Thien Le,-,-,v727
+728,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Thieu Nguyen,-,-,v728
+729,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Thu Vo,-,-,v729
+730,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Tri Phan,-,-,v730
+731,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Trung Mac,-,-,v731
+732,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Trung Vu,-,-,v732
+733,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Tuan Tran,-,-,v733
+734,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Nga Tran,-,-,v734
+735,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Viet Tran,-,-,v735
+736,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Vu Ho,-,-,v736
+737,2026-12-29 16:28,bao.phan.uj@renesas.com,Teams opt-out,Vu Tran,-,-,v737
+738,2026-12-30 09:44,bao.phan.uj@renesas.com,Set initial password,Bao Phan,-,password set,v738

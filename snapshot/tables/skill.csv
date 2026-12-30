@@ -1,0 +1,8 @@
+﻿id,code,name,weight,active_from,retired,sort_order,retired_from
+1,DESIGN,Logic Design,20,2025,0,1,
+2,CDC_RDC,CDC/RDC,20,2025,0,2,
+3,UPF,UPF,15,2025,0,3,
+4,LINT,Linting,15,2025,0,4,
+5,SYN,Synthesis,10,2025,0,5,
+6,SCRIPT,Scripting,5,2025,0,6,
+7,AI_ML,AI_ML,15,2025,0,7,

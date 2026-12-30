@@ -1,0 +1,71 @@
+﻿id,skill_id,level,title,body,sort_order,subskill_id
+1,7,1,AI Awareness,"Understands AI, GenAI, LLM",32,1
+2,7,2,AI User,Understands AI capabilities and limitations,24,1
+3,7,3,AI Practitioner,"Understands RAG, embeddings, context window",16,1
+4,7,4,AI Solution Developer,Understands AI architecture and model selection,8,1
+5,7,5,AI Expert / Innovator,Designs AI strategy and architecture,0,1
+6,7,1,AI Awareness,Writes simple prompts,33,2
+7,7,2,AI User,Uses structured prompts,25,2
+8,7,3,AI Practitioner,Builds reusable prompt templates,17,2
+9,7,4,AI Solution Developer,"Designs multi-step prompting, tool calling",9,2
+10,7,5,AI Expert / Innovator,Standardizes prompt framework and evaluation,1,2
+11,7,1,AI Awareness,Knows AI tools,34,3
+12,7,2,AI User,Uses Copilot/ChatGPT for work,26,3
+13,7,3,AI Practitioner,Integrates AI into personal workflow,18,3
+14,7,4,AI Solution Developer,Automates multi-step workflows,10,3
+15,7,5,AI Expert / Innovator,Transforms organization-level work processes,2,3
+16,7,1,AI Awareness,Knows how AI supports engineering,35,4
+17,7,2,AI User,Uses AI to explain code/specs,27,4
+18,7,3,AI Practitioner,"Uses AI to analyze RTL, review and debug",19,4
+19,7,4,AI Solution Developer,Builds AI-assisted engineering workflows,11,4
+20,7,5,AI Expert / Innovator,Designs AI-driven engineering methodology,3,4
+21,7,1,AI Awareness,Understands automation and AI Agents,36,5
+22,7,2,AI User,Uses existing agents,28,5
+23,7,3,AI Practitioner,Configures agents and simple workflows,20,5
+24,7,4,AI Solution Developer,Develops agents integrating multiple tools,12,5
+25,7,5,AI Expert / Innovator,Designs multi-agent systems and orchestration,4,5
+26,7,1,AI Awareness,Understands AI input data,37,6
+27,7,2,AI User,Uses documents and data with AI,29,6
+28,7,3,AI Practitioner,"Processes structured data, combines multiple sources",21,6
+29,7,4,AI Solution Developer,"Builds RAG, APIs and data pipelines",13,6
+30,7,5,AI Expert / Innovator,Designs enterprise AI data architecture,5,6
+31,7,1,AI Awareness,"Understands hallucination, data security",38,7
+32,7,2,AI User,"Checks output, complies with policy",30,7
+33,7,3,AI Practitioner,Builds checklists and evidence validation,22,7
+34,7,4,AI Solution Developer,Designs automated evaluation and quality gates,14,7
+35,7,5,AI Expert / Innovator,Establishes AI governance and risk management,6,7
+36,7,1,AI Awareness,Recognizes AI application opportunities,39,8
+37,7,2,AI User,Proposes AI use cases,31,8
+38,7,3,AI Practitioner,Implements and shares use cases,23,8
+39,7,4,AI Solution Developer,Leads AI process-improvement projects,15,8
+40,7,5,AI Expert / Innovator,Builds AI roadmap and drives transformation,7,8
+41,1,1,Awareness,Knows the functional design flow (chip spec → module/interface spec → block diagram → RTL → top netlist) and basic Verilog-HDL,40,
+42,1,2,User,Reads chip/module specs and block diagrams; writes simple RTL modules and connections independently,41,
+43,1,3,Practitioner,Creates module design specs (block/state transition diagrams) and RTL from specs; checks and fixes RTL with an RTL checker; results reviewed and verified,42,
+44,1,4,Developer,Breaks down chip specs into interface specs and module partitioning; designs complex modules and top-level integration; defines design rules and reusable IP,43,
+45,1,5,Expert,Leads chip/IP architecture and logic design methodology across projects; sets design standards and mentors other designers,44,
+46,2,1,,Knows synchronous design and the concepts of clock/reset domain crossing and metastability,45,
+47,2,2,,Understands CDC/RDC violation types and reads tool reports; applies standard synchronizers,46,
+48,2,3,,"Analyzes CDC/RDC violations, decides RTL fix or waiver with justification, and closes violations with evidence",47,
+49,2,4,,"Defines CDC/RDC constraints, setup and sign-off flow for IP/subsystem; develops scripts and checks for the flow; handles complex crossings",48,
+50,2,5,,Establishes CDC/RDC sign-off methodology and waiver policy across projects; leads resolution of critical cases,49,
+51,3,1,,"Knows power domains, power ON/OFF sequence, isolation, retention and level shifters",50,
+52,3,2,,Reads UPF and power specifications; understands power intent of a design,51,
+53,3,3,,"Creates and modifies UPF for IP/block (power domains, isolation, retention); verifies power intent vs. RTL and power ON/OFF sequence",52,
+54,3,4,,Designs power architecture and UPF for subsystem/chip; builds low-power verification flow and sign-off checks,53,
+55,3,5,,Defines low-power design methodology and standards across projects; leads power-intent sign-off,54,
+56,4,1,,"Knows the purpose of RTL rule checking (grammar, integrity, coding rules)",55,
+57,4,2,,Runs the lint tool and reads warnings/errors; fixes simple violations,56,
+58,4,3,,"Analyzes lint violations, decides fix vs. waiver, and modifies RTL; results verified with evidence",57,
+59,4,4,,"Defines lint rule sets, waiver process and lint flow for a project; automates run/report/regression",58,
+60,4,5,,Standardizes lint methodology and quality gates across projects; leads rule-set improvement,59,
+61,5,1,,"Knows timing concepts (synchronous design, STA), timing budget and SDC basics",60,
+62,5,2,,"Runs synthesis with an existing flow; reads timing, area and power reports",61,
+63,5,3,,"Creates and reviews SDC; analyzes synthesis results and tunes constraints/RTL/options to meet timing, area and power; results verified",62,
+64,5,4,,Builds and maintains synthesis flow and timing budget for IP/subsystem; optimizes complex timing paths; automates reporting and regression,63,
+65,5,5,,Defines synthesis and timing methodology across projects; leads timing closure strategy and flow standardization,64,
+66,6,1,,"Knows common scripting languages (Python, Tcl, Shell) and their use in design flows",65,
+67,6,2,,Writes and modifies simple scripts to run tools and process files independently,66,
+68,6,3,,"Develops reusable, tested scripts for tool tasks (netlist creation, data checks, report parsing) with verified outputs",67,
+69,6,4,,Builds automation frameworks integrating multiple EDA tools and data sources; maintained and deployed for team use,68,
+70,6,5,,Designs standardized scripting/automation infrastructure adopted across teams and projects; sets coding and maintenance standards,69,

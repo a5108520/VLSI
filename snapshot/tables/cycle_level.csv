@@ -1,0 +1,11 @@
+﻿year,level,name,descriptor,evidence,color
+2026,1,Aware,Knows the basics,"Understands concepts, no hands-on delivery",#eb5757
+2026,2,Guided,Needs review on work,Works with a reviewer on each task,#f2994a
+2026,3,Independent,Delivers without help,Owns a block end to end,#f2c94c
+2026,4,Expert,Solves hard cases alone,Debugs cross-block issues without help,#56b36b
+2026,5,Leader,Sets direction and trains others,Designs the team's flow; mentors seniors,#1a7f37
+2025,1,Aware,Knows the basics,"Understands concepts, no hands-on delivery",#eb5757
+2025,2,Guided,Needs review on work,Works with a reviewer on each task,#f2994a
+2025,3,Independent,Delivers without help,Owns a block end to end,#f2c94c
+2025,4,Expert,Solves hard cases alone,Debugs cross-block issues without help,#56b36b
+2025,5,Leader,Sets direction and trains others,Designs the team's flow; mentors seniors,#1a7f37

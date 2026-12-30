@@ -1,0 +1,6 @@
+﻿level,name,descriptor,evidence,color
+1,Awareness,Knows the basics,"Understands concepts, no hands-on delivery",#eb5757
+2,User,Needs review on work,Works with a reviewer on each task,#f2994a
+3,Practitioner,Delivers without help,Owns a block end to end,#f2c94c
+4,Developer,Solves hard cases alone,Debugs cross-block issues without help,#56b36b
+5,Expert,Sets direction and trains others,Designs the team's flow; mentors seniors,#1a7f37
