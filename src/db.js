@@ -31,6 +31,20 @@ function cloneDb(src, dst) {
   fs.renameSync(tmp, dst);
 }
 
+function cloneSanitizedDb(src, dst) {
+  cloneDb(src, dst);
+  const d = new DatabaseSync(dst);
+  try {
+    for (const tbl of ['teams_webhook', 'mail_outbox', 'teams_outbox', 'mail_state']) {
+      try { d.exec('DELETE FROM ' + tbl); } catch (_) {}
+    }
+    d.exec('PRAGMA journal_mode = DELETE;');
+    d.exec('VACUUM;');
+  } finally {
+    d.close();
+  }
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS level_scale (
   level      INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 5),
@@ -347,11 +361,12 @@ function open() {
   return db;
 }
 
-if (require.main === module && process.argv[2] === '--clone') {
+if (require.main === module && (process.argv[2] === '--clone' || process.argv[2] === '--clone-sanitized')) {
   const src = process.argv[3], dst = process.argv[4];
-  if (!src || !dst) { console.error('Usage: node src/db.js --clone <src> <dst>'); process.exit(2); }
-  cloneDb(src, dst);
+  if (!src || !dst) { console.error('Usage: node src/db.js ' + process.argv[2] + ' <src> <dst>'); process.exit(2); }
+  if (process.argv[2] === '--clone-sanitized') cloneSanitizedDb(src, dst);
+  else cloneDb(src, dst);
   process.exit(0);
 }
 
-module.exports = { open, DB_PATH, SCHEMA, SCHEMA_VERSION, IS_SANDBOX, cloneDb };
+module.exports = { open, DB_PATH, SCHEMA, SCHEMA_VERSION, IS_SANDBOX, cloneDb, cloneSanitizedDb };

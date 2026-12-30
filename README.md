@@ -52,6 +52,9 @@ If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@e
 | `SKILL_TEAMS_DIGEST_AT` | `08:30` | Local time for the daily Teams digest when enabled. |
 | `SKILL_TEAMS_SCAN_EVERY` | `50` | Seconds between server scans for new Teams cards while the agent polls. |
 | `TEAMS_AGENT` *(csh)* | `1` | `1` auto-starts `tools/teams_agent.csh` with the dashboard and stops it on exit. Set `0` to run manually. |
+| `GIT_BACKUP` *(csh)* | `1` | `1` auto-starts `tools/git_backup_agent.csh` (auto-disabled when `TEST_MODE = 1`) to push **sanitized `skill.db` + `snapshot/` CSVs** to sibling branch `Skill_Dashboard_Data` (worktree & logs stay inside `$DATA_DIR`, never `$HOME`). |
+| `GIT_BACKUP_BRANCH` (`SKILL_GIT_BACKUP_BRANCH`) | `Skill_Dashboard_Data` | Target branch for automated Git data backups. |
+| `GIT_BACKUP_HOURS` (`SKILL_GIT_BACKUP_HOURS`) | `24` | Backup interval in hours (`24` = daily, `168` = weekly). Skips committing when data has not changed. |
 | `TEAMS_NO_PROXY` *(csh)* | `.environment.api.powerplatform.com,environment.api.powerplatform.com` | Appended to `no_proxy` / `NO_PROXY` for the Teams agent so corporate proxies do not block Power Automate. Set `""` to route through the proxy. |
 | `SKILL_NOW` *(test)* | current time | Override current ISO date to test overdue / due-soon logic. |
 | `SKILL_TEST_MODE` (`TEST_MODE` *(csh)*) | `0` (`1` in launcher during testing) | When `1`, automatically uses an isolated copy in **`<DATA_DIR>/test_sandbox/skill.db`** (real `skill.db`, snapshots, and dry-run mails are **never modified**; controlled by `TEST_FRESH_COPY` / `SKILL_TEST_FRESH=1` to re-clone on each start), and enables **zero-setup testing**: no Reviewer/Approver reassignment needed — all workflow/CR bell `To do` items and outgoing E-mail/Teams notifications are **automatically redirected strictly to `SKILL_ADMIN_EMAILS`** (separate baseline avoids startup floods; fail-closed if empty; other users receive nothing). Shows an amber **TEST MODE · SANDBOX** badge next to the title. *(Admin can edit/submit/confirm/approve all workflow stages in all modes.)* **Set `TEST_MODE = 0` for production.** |
@@ -323,7 +326,9 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 ### 8.3 Operations & maintenance
 
 - **Change `DATA_DIR`:** Stop the server, copy `skill.db`, update `DATA_DIR` (or `SKILL_DATA_DIR`), restart.
-- **Backup / restore:** Copy `skill.db` when no `skill.db-journal` is present (`cp skill.db skill_backup_<date>.db`). Restore with the server stopped.
+- **Automated Git data backup (`GIT_BACKUP = 1`):** `tools/git_backup_agent.csh` runs `tools/git_backup.js --once` every `GIT_BACKUP_HOURS` (default `24`h = daily; `168` = weekly) and pushes a **sanitized `skill.db`** (`teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state` deleted + `VACUUM`ed) plus complete `snapshot/` CSVs to sibling branch **`Skill_Dashboard_Data`** (using `<DATA_DIR>/.git_backup_wt` and `<DATA_DIR>/logs/git_backup.log` — zero `$HOME` disk usage). Auto-disabled in `TEST_MODE = 1`; skips committing when no data changed. **Restore:** stop the server, copy `skill.db` from any commit on `Skill_Dashboard_Data` to `<DATA_DIR>/skill.db`, restart, and re-paste personal Teams webhook URLs in **Admin > Teams**.
+- **Anti-wipe guard:** Both `node src/seed.js` and `node src/seed.js --empty` refuse to overwrite a database that already holds data unless `--force` is passed (and write a `.bak-<timestamp>` copy first).
+- **Backup / restore (manual):** Copy `skill.db` when no `skill.db-journal` is present (`cp skill.db skill_backup_<date>.db`). Restore with the server stopped.
 - **Quick inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
 - **Network shares:** SQLite locking over NFS/SMB can return `database is locked` under concurrent writers; keep `DATA_DIR` on a local disk when possible and run only **one** server instance per DB.
 
@@ -369,7 +374,7 @@ src/
   portcheck.js Port availability helper for run_skill_dashboard.csh
 public/        index.html, style.css, app.js, workflow.js, admin.js, notify.js,
                colfilter.js, modal.js, cell.js, xlsx.js (multi-sheet .xlsx writer)
-tools/         teams_agent.csh, mail_agent.csh, mail_agent.js
+tools/         teams_agent.csh, mail_agent.csh, mail_agent.js, git_backup.js, git_backup_agent.csh
 tests/         run.js + 11 suites (migrate, guest, workflow, admin, notify,
                empty, mail, dept, agent, teams, testmode)
 Launchers      run_skill_dashboard.csh, start.sh, start.bat
@@ -381,7 +386,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (883 assertions)** — `migrate 17`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 11 suites passed (890 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
@@ -392,4 +397,3 @@ Front-end views are not click-tested automatically; multi-department behavior is
 - No dedicated server-side PDF export (use browser Print → Save as PDF).
 - No direct SMTP sender; `tools/mail_agent.csh` is untested against a live SMTP host.
 - E-mail sends one message per event (no daily digest).
-- `snapshot/people.csv` omits the `department` column (available in `snapshot/tables/employee.csv`).

@@ -99,6 +99,6 @@ const BOOT = 'boot.admin@renesas.com';
   r = await call('POST', '/api/admin/snapshot', BOOT, {});
   check('snapshot written again', r.s === 200 && r.j.ok, r);
   { const csv = read('people.csv').split('\n'), line = csv.find(l => l.includes('sm.x@renesas.com')) || '', eng = csv.find(l => l.includes('eng.x@renesas.com')) || '';
-    check('the section manager reports to the department head, not to themselves', line.includes(',Engineer,Approver,Y,head.x@renesas.com,'), line);
-    check('an ordinary engineer still reports to the section manager', eng.includes(',X,mgr.x@renesas.com,'), eng); }  console.log('RESULT pass=' + pass + ' fail=' + fail);
+    check('the section manager reports to the department head, not to themselves', line.includes(',Engineer,Approver,Y,Default,head.x@renesas.com,'), line);
+    check('an ordinary engineer still reports to the section manager', eng.includes(',X,Default,mgr.x@renesas.com,'), eng); }  console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

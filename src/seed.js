@@ -4,15 +4,13 @@
 const { open, DB_PATH } = require('./db.js');
 const db = open();
 
-// node src/seed.js --empty : only the level scale and one planned cycle (no people, no skills). Refuses to wipe a database that holds data unless --force (a backup copy is made first).
+// node src/seed.js [--empty] : refuses to wipe a database that holds data unless --force (a backup copy is made first).
 const EMPTY = process.argv.includes('--empty');
-if (EMPTY) {
-  const held = db.prepare('SELECT (SELECT COUNT(*) FROM employee) + (SELECT COUNT(*) FROM skill) n').get().n;
-  if (held > 0) {
-    if (!process.argv.includes('--force')) { console.error('This database already holds data (' + DB_PATH + '). --empty would wipe it. Run again with --force; a backup copy is made first.'); process.exit(2); }
-    const bak = DB_PATH + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
-    require('node:fs').copyFileSync(DB_PATH, bak); console.log('Backup copy: ' + bak);
-  }
+const held = db.prepare('SELECT (SELECT COUNT(*) FROM employee) + (SELECT COUNT(*) FROM skill) n').get().n;
+if (held > 0) {
+  if (!process.argv.includes('--force')) { console.error('This database already holds data (' + DB_PATH + '). ' + (EMPTY ? '--empty' : 'seed.js') + ' would wipe it. Run again with --force; a backup copy is made first.'); process.exit(2); }
+  const bak = DB_PATH + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
+  require('node:fs').copyFileSync(DB_PATH, bak); console.log('Backup copy: ' + bak);
 }
 
 // Deterministic PRNG so the seed is reproducible

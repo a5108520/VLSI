@@ -68,6 +68,56 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
       !!jSb && jSb.sb === true && /test_sandbox[\\/]skill\.db$/i.test(jSb.p) && jSb.c === 1 && rReal.out === '0',
       { jSb, realOut: rReal.out, err: rSb.stderr });
   }
+  {
+    // ---- plain seed.js anti-wipe guard + automated Git backup (sanitized skill.db + complete snapshots)
+    const gdir = path.join(tmp, 'gitbk');
+    fs.mkdirSync(gdir, { recursive: true });
+    const srcDb = path.join(gdir, 'skill.db');
+    spawnSync(process.execPath, [...flags, 'src/seed.js'], { cwd: root, env: { ...process.env, SKILL_DB: srcDb }, encoding: 'utf8' });
+    const noForce = spawnSync(process.execPath, [...flags, 'src/seed.js'], { cwd: root, env: { ...process.env, SKILL_DB: srcDb }, encoding: 'utf8' });
+    check('plain seed.js refuses to wipe non-empty DB without --force', noForce.status === 2 && /--force/.test(noForce.stderr), { s: noForce.status, err: noForce.stderr });
+
+    // Seed a secret webhook URL into srcDb to verify sanitization
+    js(srcDb, OPEN + "d.exec(\"CREATE TABLE IF NOT EXISTS teams_webhook (employee_id INTEGER PRIMARY KEY, url TEXT NOT NULL, updated_at TEXT NOT NULL)\");d.prepare(\"INSERT INTO teams_webhook VALUES (1,'https://secret.webhook.test/DO_NOT_LEAK_999','2026-12-30')\").run();");
+    const bare = path.join(gdir, 'remote.git');
+    spawnSync('git', ['init', '--bare', bare], { encoding: 'utf8' });
+    const wt = path.join(gdir, 'wt');
+    const bkEnv = { ...process.env, SKILL_DB: srcDb, SKILL_GIT_BACKUP_URL: bare, SKILL_GIT_BACKUP_BRANCH: 'Skill_Dashboard_Data', SKILL_GIT_BACKUP_WT: wt, SKILL_TEST_MODE: '0' };
+    const runBk = (extraEnv = {}) => spawnSync(process.execPath, [...flags, path.join(root, 'tools', 'git_backup.js'), '--once'], { cwd: root, env: { ...bkEnv, ...extraEnv }, encoding: 'utf8' });
+    const revCount = () => Number((spawnSync('git', ['-C', bare, 'rev-list', '--count', 'Skill_Dashboard_Data'], { encoding: 'utf8' }).stdout || '0').trim());
+
+    const b1 = runBk();
+    check('git_backup creates initial commit on Skill_Dashboard_Data', b1.status === 0 && revCount() === 1, { s: b1.status, out: b1.stdout, err: b1.stderr, revs: revCount() });
+
+    // Clone the backup branch and inspect contents + verify zero webhook leak
+    const chk = path.join(gdir, 'chk');
+    spawnSync('git', ['clone', '--branch', 'Skill_Dashboard_Data', bare, chk], { encoding: 'utf8' });
+    const peopleCsv = fs.existsSync(path.join(chk, 'snapshot', 'people.csv')) ? fs.readFileSync(path.join(chk, 'snapshot', 'people.csv'), 'utf8') : '';
+    const assCsv = fs.existsSync(path.join(chk, 'snapshot', 'assessments.csv')) ? fs.readFileSync(path.join(chk, 'snapshot', 'assessments.csv'), 'utf8') : '';
+    const subCsv = fs.existsSync(path.join(chk, 'snapshot', 'sub_assessments.csv')) ? fs.readFileSync(path.join(chk, 'snapshot', 'sub_assessments.csv'), 'utf8') : '';
+    check('backup branch includes complete snapshots and level_def.csv',
+      fs.existsSync(path.join(chk, 'skill.db')) && fs.existsSync(path.join(chk, 'README.md')) &&
+      fs.existsSync(path.join(chk, 'snapshot', 'tables', 'level_def.csv')) &&
+      peopleCsv.includes(',department,') && assCsv.includes(',reviewer_note,final_note,') && subCsv.includes(',goal,') && subCsv.includes(',ld_plan,ld_actual'),
+      { peopleHdr: peopleCsv.split('\n')[0], assHdr: assCsv.split('\n')[0], subHdr: subCsv.split('\n')[0] });
+
+    const bkDbRaw = fs.readFileSync(path.join(chk, 'skill.db'));
+    const bkHooks = js(path.join(chk, 'skill.db'), OPEN + "process.stdout.write(String(d.prepare('SELECT COUNT(*) c FROM teams_webhook').get().c))").out;
+    const bkEmps = Number(js(path.join(chk, 'skill.db'), OPEN + "process.stdout.write(String(d.prepare('SELECT COUNT(*) c FROM employee').get().c))").out);
+    check('backed-up skill.db is sanitized (zero webhook rows or bytes) and intact',
+      bkHooks === '0' && bkEmps > 40 && !bkDbRaw.includes(Buffer.from('DO_NOT_LEAK_999')),
+      { bkHooks, bkEmps, leaked: bkDbRaw.includes(Buffer.from('DO_NOT_LEAK_999')) });
+
+    const b2 = runBk();
+    check('git_backup skips committing when no data changed', b2.status === 0 && /skipped/i.test(b2.stdout) && revCount() === 1, { s: b2.status, out: b2.stdout, revs: revCount() });
+
+    const bTest = runBk({ SKILL_TEST_MODE: '1' });
+    check('git_backup skips cleanly in SKILL_TEST_MODE=1', bTest.status === 0 && /Skipped/i.test(bTest.stdout) && revCount() === 1, { s: bTest.status, out: bTest.stdout, revs: revCount() });
+
+    js(srcDb, OPEN + "d.prepare(\"UPDATE employee SET name='Renamed Test Eng' WHERE code='A01'\").run();");
+    const b3 = runBk();
+    check('git_backup commits and pushes when data changes', b3.status === 0 && revCount() === 2, { s: b3.status, out: b3.stdout, err: b3.stderr, revs: revCount() });
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 })();

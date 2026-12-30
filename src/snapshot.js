@@ -5,17 +5,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const RAW = ['level_scale', 'skill', 'subskill', 'employee', 'cycle', 'assessment_status', 'assessment', 'sub_assessment', 'target', 'change_request', 'audit_log', 'cycle_employee', 'cycle_skill', 'cycle_subskill', 'cycle_level'];
+const RAW = ['level_scale', 'level_def', 'skill', 'subskill', 'employee', 'cycle', 'assessment_status', 'assessment', 'sub_assessment', 'target', 'change_request', 'audit_log', 'cycle_employee', 'cycle_skill', 'cycle_subskill', 'cycle_level'];
 const READABLE = [
-  ['people.csv', ['code', 'name', 'email', 'role', 'extra_roles', 'section', 'manager', 'exp_years', 'reviewer', 'approver', 'backup', 'active'],
-    `SELECT e.code, e.name, e.email, e.role, e.extra_roles, e.section, e.manager_email manager, e.exp_years, r.email reviewer, a.email approver, b.email backup, e.active
-     FROM employee e LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id ORDER BY e.section, e.code`],
-  ['assessments.csv', ['year', 'section', 'code', 'name', 'status', 'skill', 'self', 'reviewer', 'final', 'target', 'ld_plan', 'ld_actual'],
-    `SELECT a.year, e.section, e.code, e.name, s.status, k.code skill, a.self_level self, a.reviewer_level reviewer, a.final_level final, a.target_level target, a.ld_plan, a.ld_actual
+  ['people.csv', ['code', 'name', 'email', 'role', 'extra_roles', 'section', 'department', 'manager', 'exp_years', 'reviewer', 'approver', 'backup', 'active'],
+    `SELECT e.code, e.name, e.email, e.role, e.extra_roles, e.section, COALESCE(e.department,'Default') department, e.manager_email manager, e.exp_years, r.email reviewer, a.email approver, b.email backup, e.active
+     FROM employee e LEFT JOIN employee r ON r.id=e.reviewer_id LEFT JOIN employee a ON a.id=e.approver_id LEFT JOIN employee b ON b.id=e.backup_approver_id ORDER BY COALESCE(e.department,'Default'), e.section, e.code`],
+  ['assessments.csv', ['year', 'section', 'code', 'name', 'status', 'skill', 'self', 'reviewer', 'final', 'target', 'reviewer_note', 'final_note', 'ld_plan', 'ld_actual'],
+    `SELECT a.year, e.section, e.code, e.name, s.status, k.code skill, a.self_level self, a.reviewer_level reviewer, a.final_level final, a.target_level target, a.reviewer_note, a.final_note, a.ld_plan, a.ld_actual
      FROM assessment a JOIN employee e ON e.id=a.employee_id JOIN skill k ON k.id=a.skill_id
      LEFT JOIN assessment_status s ON s.employee_id=a.employee_id AND s.year=a.year ORDER BY a.year, e.section, e.code, k.sort_order`],
-  ['sub_assessments.csv', ['year', 'section', 'code', 'name', 'skill', 'subskill', 'self', 'reviewer', 'final'],
-    `SELECT x.year, e.section, e.code, e.name, k.code skill, b.name subskill, x.self_level self, x.reviewer_level reviewer, x.final_level final
+  ['sub_assessments.csv', ['year', 'section', 'code', 'name', 'skill', 'subskill', 'goal', 'self', 'reviewer', 'final', 'ld_plan', 'ld_actual'],
+    `SELECT x.year, e.section, e.code, e.name, k.code skill, b.name subskill, x.goal_level goal, x.self_level self, x.reviewer_level reviewer, x.final_level final, x.ld_plan, x.ld_actual
      FROM sub_assessment x JOIN employee e ON e.id=x.employee_id JOIN subskill b ON b.id=x.subskill_id JOIN skill k ON k.id=b.skill_id
      ORDER BY x.year, e.section, e.code, k.sort_order, b.id`],
   ['change_requests.csv', ['id', 'batch_id', 'year', 'code', 'name', 'field', 'old_value', 'new_value', 'reason', 'evidence', 'requester', 'awaiting', 'decision', 'decided_by', 'decision_comment', 'created_at', 'decided_at'],

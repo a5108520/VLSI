@@ -131,6 +131,32 @@ if ("$SKILL_TEAMS" == "agent" && $TEAMS_AGENT == 1) then
   echo ""
 endif
 
+## Automated Git backup (sanitized skill.db + snapshot/ CSVs -> sibling branch Skill_Dashboard_Data).
+## Auto-disabled when TEST_MODE = 1. Set GIT_BACKUP = 0 to disable.
+## GIT_BACKUP_HOURS = 24 (daily) or 168 (weekly). Worktree & logs stay in $DATA_DIR (never $HOME).
+set GIT_BACKUP = 1
+set GIT_BACKUP_BRANCH = "Skill_Dashboard_Data"
+set GIT_BACKUP_HOURS = 24
+set GIT_BACKUP_PIDF = "$DATA_DIR/.git_backup.pid"
+if ($GIT_BACKUP == 1 && "$TEST_MODE" != "1") then
+  mkdir -p "$DATA_DIR/logs"
+  if (-e "$GIT_BACKUP_PIDF") then
+    set OLDG = `cat "$GIT_BACKUP_PIDF"`
+    if ("$OLDG" != "") then
+      if (`ps -p $OLDG -o args= | grep -c git_backup_agent.csh` > 0) kill $OLDG
+    endif
+    rm -f "$GIT_BACKUP_PIDF"
+  endif
+  setenv SKILL_GIT_BACKUP_PIDFILE "$GIT_BACKUP_PIDF"
+  setenv SKILL_GIT_BACKUP_BRANCH "$GIT_BACKUP_BRANCH"
+  setenv SKILL_GIT_BACKUP_HOURS "$GIT_BACKUP_HOURS"
+  setenv SKILL_GIT_BACKUP_DELAY 30
+  setenv SKILL_GIT_BACKUP_LOG "$DATA_DIR/logs/git_backup.log"
+  csh -f tools/git_backup_agent.csh >>& "$SKILL_GIT_BACKUP_LOG" &
+  echo "  Git backup agent started (branch: $GIT_BACKUP_BRANCH, every ${GIT_BACKUP_HOURS}h, log: $SKILL_GIT_BACKUP_LOG); it stops with the dashboard."
+  echo ""
+endif
+
 onintr cleanup
 ./start.sh
 
@@ -139,5 +165,10 @@ if (-e "$TEAMS_PIDF") then
   set OLD = `cat "$TEAMS_PIDF"`
   if ("$OLD" != "") kill $OLD
   rm -f "$TEAMS_PIDF"
+endif
+if (-e "$GIT_BACKUP_PIDF") then
+  set OLDG = `cat "$GIT_BACKUP_PIDF"`
+  if ("$OLDG" != "") kill $OLDG
+  rm -f "$GIT_BACKUP_PIDF"
 endif
 exit 0
