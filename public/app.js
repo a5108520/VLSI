@@ -959,6 +959,9 @@ function drDetailBody(d) {
     if (diff > 0) return '<td><span class="gsum gabove">Above (+' + diff + ')' + tag + '</span></td>';
     return '<td><span class="gsum gmet">Met' + tag + '</span></td>';
   };
+  const isAdm = !!M && (M.me.roles || [M.me.role]).includes('Admin');
+  const cyObj = M && M.years ? M.years.find(y => String(y.year) === String(d.year)) : null;
+  const canAdmGoal = isAdm && (!cyObj || cyObj.state !== 'Planned');
   let body = '', ld = '';
   d.skills.forEach(s => {
     const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
@@ -971,13 +974,19 @@ function drDetailBody(d) {
     const finDef = s.final != null ? levelDefSummary(s.code, null, s.final) : null;
     const finTip = s.final != null ? (e.name + ' / ' + s.name + '|Final: ' + s.final + (finDef && finDef.title ? ' \u2014 ' + finDef.title : '') + (finDef && finDef.body ? '|' + finDef.body : '') + '|Click to view definitions or propose a change') : '';
     const finTd = subs.length ? drLvCell(s.final, s.code, null, 'Final') : '<td class="' + (s.final == null ? 'nv' : 'c ' + lvCls(s.final)) + ' ce"' + ceAttr(e.code, 'final_level:' + s.code, e.name + ' / ' + s.name, s.final == null ? '' : s.final, finTip || undefined) + '>' + (s.final == null ? '-' : s.final) + '</td>';
-    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + noteMk + '</td>' + drLvCell(s.self, s.code, null, 'Self') + drLvCell(s.reviewer, s.code, null, 'Reviewer') + finTd + gapc(s.gap) + '<td>' + (s.target == null ? '-' : s.target) + '</td>' + vsGoalTd(s, s.target) + '<td>' + yrs(s.byYear) + '</td></tr>';
+    const goalTd = !subs.length && canAdmGoal
+      ? '<td class="c">' + (s.target == null ? '-' : s.target) + ' <button type="button" class="btn adg-btn" data-drg-code="' + esc(e.code) + '" data-drg-name="' + esc(e.name) + '" data-drg-year="' + esc(d.year) + '" data-drg-f="goal_level:' + esc(s.code) + '" data-drg-l="' + esc(s.name) + '" data-drg-v="' + (s.target == null ? '' : s.target) + '" data-drg-sk="' + esc(s.code) + '" title="Edit personal goal directly (Admin)">&#9998;</button></td>'
+      : '<td' + (subs.length && canAdmGoal ? ' title="Calculated from sub-skills — click the arrow to expand and edit sub-skill goals"' : '') + '>' + (s.target == null ? '-' : s.target) + '</td>';
+    body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + noteMk + '</td>' + drLvCell(s.self, s.code, null, 'Self') + drLvCell(s.reviewer, s.code, null, 'Reviewer') + finTd + gapc(s.gap) + goalTd + vsGoalTd(s, s.target) + '<td>' + yrs(s.byYear) + '</td></tr>';
     if (open) subs.forEach(b => {
       const g = b.self != null && b.reviewer != null ? b.reviewer - b.self : null;
       const bFinDef = b.final != null ? levelDefSummary(s.code, b.id, b.final) : null;
       const bFinTip = b.final != null ? (e.name + ' / ' + s.name + ' / ' + b.name + '|Final: ' + b.final + (bFinDef && bFinDef.title ? ' \u2014 ' + bFinDef.title : '') + (bFinDef && bFinDef.body ? '|' + bFinDef.body : '') + '|Click to view definitions or propose a change') : '';
       const bFinTd = '<td class="' + (b.final == null ? 'nv' : 'c ' + lvCls(b.final)) + ' ce"' + ceAttr(e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name, b.final == null ? '' : b.final, bFinTip || undefined) + '>' + (b.final == null ? '-' : b.final) + '</td>';
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + drLvCell(b.self, s.code, b.id, 'Self') + drLvCell(b.reviewer, s.code, b.id, 'Reviewer') + bFinTd + gapc(g) + '<td>' + (b.goal == null ? '-' : b.goal) + '</td>' + vsGoalTd(b, b.goal) + '<td>' + yrs(b.byYear) + '</td></tr>';
+      const bGoalTd = canAdmGoal
+        ? '<td class="c">' + (b.goal == null ? '-' : b.goal) + ' <button type="button" class="btn adg-btn" data-drg-code="' + esc(e.code) + '" data-drg-name="' + esc(e.name) + '" data-drg-year="' + esc(d.year) + '" data-drg-f="goal_sub:' + b.id + '" data-drg-l="' + esc(s.code + ' / ' + b.name) + '" data-drg-v="' + (b.goal == null ? '' : b.goal) + '" data-drg-sk="' + esc(s.code) + '" data-drg-subid="' + b.id + '" data-drg-subname="' + esc(b.name) + '" title="Edit personal goal directly (Admin)">&#9998;</button></td>'
+        : '<td>' + (b.goal == null ? '-' : b.goal) + '</td>';
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + drLvCell(b.self, s.code, b.id, 'Self') + drLvCell(b.reviewer, s.code, b.id, 'Reviewer') + bFinTd + gapc(g) + bGoalTd + vsGoalTd(b, b.goal) + '<td>' + yrs(b.byYear) + '</td></tr>';
     });
     const subLds = subs.filter(b => (b.ldPlan && b.ldPlan.trim()) || (b.ldActual && b.ldActual.trim()));
     ld += '<div class="dr-ld"><b>' + esc(s.name) + '</b><div><span>Plan</span> ' + ldSpan(e.code, e.name, s, 'plan') + '</div><div><span>Actual</span> ' + ldSpan(e.code, e.name, s, 'actual') + '</div>' +
@@ -1200,6 +1209,24 @@ document.addEventListener('click', e => {
   const v = t.closest('[data-dview]'); if (v) { setDView(v.dataset.dview); return; }
   const x = t.closest('[data-dx]');
   if (x) { const c = x.dataset.dx; S.dExp.has(c) ? S.dExp.delete(c) : S.dExp.add(c); if (drData) $('#drawer').innerHTML = drawerHtml(); return; }
+  const drg = t.closest('[data-drg-f]');
+  if (drg) {
+    e.stopPropagation();
+    if (typeof editAdminGoalDialog === 'function') {
+      editAdminGoalDialog({
+        code: drg.dataset.drgCode,
+        name: drg.dataset.drgName,
+        year: Number(drg.dataset.drgYear || S.year),
+        field: drg.dataset.drgF,
+        label: drg.dataset.drgL,
+        oldV: drg.dataset.drgV,
+        skill: drg.dataset.drgSk || null,
+        subId: drg.dataset.drgSubid ? Number(drg.dataset.drgSubid) : null,
+        subName: drg.dataset.drgSubname || null,
+      });
+    }
+    return;
+  }
   const rw = t.closest('[data-eng]'); if (rw) openDrawer(rw.dataset.eng);
 });
 document.addEventListener('change', e => {

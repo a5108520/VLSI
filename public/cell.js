@@ -4,9 +4,18 @@
 // redraw the current page after an edit WITHOUT moving it: keeps the page scroll and the table scroll (both directions)
 async function reroute() {
   const pg = [window.scrollX, window.scrollY], tb = document.querySelector('#view .tblw'), st = tb ? [tb.scrollTop, tb.scrollLeft] : null;
+  const drOpen = typeof drCode !== 'undefined' && drCode && !/^#(engineer|history)\//.test(location.hash) && typeof openDrawer === 'function';
+  const drCodeKeep = drOpen ? drCode : null, drViewKeep = drOpen ? drView : null;
+  const drEl = drOpen ? document.getElementById('drawer') : null, drB = drEl ? drEl.querySelector('.dr-b') : null;
+  const drSt = drEl ? [drEl.scrollTop, drB ? drB.scrollTop : 0] : null;
   if (typeof route === 'function') await route();
   const t2 = document.querySelector('#view .tblw'); if (st && t2) { t2.scrollTop = st[0]; t2.scrollLeft = st[1]; }
   window.scrollTo(pg[0], pg[1]);
+  if (drCodeKeep) {
+    await openDrawer(drCodeKeep, null, drViewKeep);
+    const drEl2 = document.getElementById('drawer'), drB2 = drEl2 ? drEl2.querySelector('.dr-b') : null;
+    if (drEl2 && drSt) { drEl2.scrollTop = drSt[0]; if (drB2) drB2.scrollTop = drSt[1]; }
+  }
 }
 function ldTd(e, kind) {
   const v = kind === 'plan' ? e.ldPlan : e.ldActual;
@@ -201,6 +210,30 @@ async function directEditGoalCell(d) {
   sessionStorage.setItem('sd_direct_reason', v.reason);
   note('Saved personal goal: ' + d.label + ' (' + S.year + ')', true);
   reroute();
+}
+// Reusable Admin dialog to edit a Personal goal directly from any view (e.g. Engineer Detail Drawer)
+async function editAdminGoalDialog({ code, name, year, field, label, oldV, skill, subId, subName }) {
+  const defs = skill && typeof M !== 'undefined' && M && M.levelDefs
+    ? M.levelDefs.filter(d => !d.skill || (d.skill === skill && (d.subId == null || (subId != null && Number(d.subId) === Number(subId)))))
+    : [];
+  const dd = { kind: 'level', skill, subName, defs, scale: typeof M !== 'undefined' && M ? M.scale : [] };
+  const cur = oldV == null || oldV === '' ? '-' : String(oldV);
+  const v = await mDialog({
+    title: 'Edit personal goal (Admin)',
+    text: name + ' / ' + label + ' - ' + year + '\nCurrent personal goal: ' + cur + '\nSaved at once, without reopening the workflow, and written to the audit log.',
+    ok: 'Save goal',
+    fields: [
+      { id: 'nv', label: 'New personal goal', type: 'select', required: true, options: levelOptions(dd, true) },
+      { id: 'reason', label: 'Reason (kept for the next edit)', type: 'textarea', required: true, value: sessionStorage.getItem('sd_direct_reason') || '' },
+    ],
+    html: cellDefsBlock(dd, oldV),
+    onOpen: bindDefHighlight,
+    submit: x => post('/api/admin/direct-edit', { code, year, field, newValue: x.nv, reason: x.reason }),
+  });
+  if (!v) return;
+  sessionStorage.setItem('sd_direct_reason', v.reason);
+  note('Saved personal goal: ' + label + ' (' + year + ')', true);
+  await reroute();
 }
 // A rejected request comes back into the basket (old value as the proposal) and the submit dialog opens with the old reason and evidence
 async function reviseRequest(id) {
