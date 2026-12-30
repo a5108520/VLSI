@@ -7516,6 +7516,21 @@ def jira_add_hier_row(sheet, it, i, det, names, today, site):
     overdue = (not i['closed']) and bool(i['due']) and i['due'] < today
     sheet_unique.setdefault(sheet, {})[i['key']] = (i['closed'], overdue)
     sheet_rows.setdefault(sheet, {})[i['key']] = row
+    note_ticket_name(sheet, i['key'])                # Name sub-group of the Configuration row
+    for hier_key in hiers:
+        sect = bug_hier_dict.setdefault(sheet, {})
+        if hier_key not in sect:
+            sect[hier_key] = {'Total': 0, 'Open': 0, 'Close': 0, 'OverDueDate': 0, 'html': '', 'html_open': '', 'html_close': '', 'html_overduedate': ''}
+        if (sheet, hier_key, i['key']) in bug_hier_seen:
+            continue
+        bug_hier_seen.add((sheet, hier_key, i['key']))
+        hd = sect[hier_key]
+        hd['Total'] += 1
+        hd['html'] += marker
+        if i['closed']:
+            hd['Close'] += 1
+            hd['html_close'] += marker
+        else:
             hd['Open'] += 1
             hd['html_open'] += marker
             if overdue:
