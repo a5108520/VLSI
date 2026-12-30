@@ -851,7 +851,7 @@ async function pageEngineers(mode, focus) {
   const isAdm = !!M && (M.me.roles || [M.me.role]).includes('Admin');
   const cyObj = M && M.years ? M.years.find(y => String(y.year) === String(S.year)) : null;
   const canEditGoals = isAdm && (!cyObj || cyObj.state !== 'Planned');
-  const editingGoals = canEditGoals && !!S.editGoals;
+  const isEditing = () => canEditGoals && !!S.editGoals;
   const bcell = (v, c, e) => {
     const fld = e && (c.sub ? 'final_sub:' + c.id : !(sm[c.code] || []).length ? 'final_level:' + c.code : null);   // a skill with sub-skills is calculated, so only sub-skills and skills without sub-skills are editable
     const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
@@ -862,7 +862,7 @@ async function pageEngineers(mode, focus) {
     const srcTag = isProv ? (e.provisional.stage === 'draft_final' ? 'F' : e.provisional.stage === 'reviewer' ? 'R' : 'S') : '';
     const srcLabel = isProv ? (e.provisional.stage === 'draft_final' ? 'Draft Final (unapproved — approve in Assessment form to make official)' : e.provisional.stage === 'reviewer' ? 'Reviewer (provisional)' : 'Self-eval (provisional)') : 'Final (official)';
     const g = e ? (c.sub ? (e.subGoals || {})[c.id] : (e.goals || {})[c.code]) : null;
-    if (editingGoals && e) {
+    if (isEditing() && e) {
       const af = S.adminEditField || 'goal';
       const al = e.adminLevels || {};
       const afLabel = af === 'goal' ? 'Personal goal' : af === 'self' ? 'Self-eval' : af === 'reviewer' ? 'Reviewer' : 'Final';
@@ -920,6 +920,7 @@ async function pageEngineers(mode, focus) {
   const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
   const draw = () => {
+    const editingGoals = isEditing();
     goalMemo = new Map();
     const flat = S.emode === 'flat';
     let body = '', shown = 0;

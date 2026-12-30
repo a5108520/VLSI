@@ -65,6 +65,7 @@ async function pageForm(code) {
         ? '<td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
         : '<td class="wrap">' + esc(k.ldActual || '-') + '</td>');
   };
+  let body = '';
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
     const tg = adminAll
