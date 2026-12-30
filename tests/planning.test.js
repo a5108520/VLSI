@@ -213,6 +213,18 @@ const post = (p, as, body) => req('POST', p, as, body);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   }
 
+  // 8. Styled XLSX writer produces valid ZIP and strips messy values
+  const XL = require('../public/xlsx.js');
+  const buf = XL.buildSheets([
+    { name: 'Summary', title: 'Test Plan', subtitle: 'Sub', rows: [['Project', 'Status', 'Val'], ['Alpha', 'Healthy', 12], ['Bad', 'Critical', NaN], ['U', undefined, '▲ 3']], },
+  ]);
+  const text = Buffer.from(buf).toString('latin1');
+  check('XL.buildSheets emits valid ZIP with styles.xml, autoFilter, mergeCells and strips NaN/undefined',
+    buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04 &&
+    text.includes('xl/styles.xml') && text.includes('autoFilter') && text.includes('mergeCells') &&
+    !text.includes('>NaN<') && !text.includes('>undefined<') && XL.cleanVal('▲ 3') === '3' && XL.cleanVal(NaN) === '',
+    { magic: [buf[0], buf[1], buf[2], buf[3]] });
+
   console.log('RESULT pass=' + pass + ' fail=' + fail);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e); process.exit(1); });

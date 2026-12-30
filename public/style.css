@@ -702,6 +702,12 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-glsum { margin-top:10px; padding:6px 10px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0; font-size:.8rem; color:#334155; }
 .pl-csvbox { display:flex; flex-direction:column; gap:8px; font-size:.8rem; color:#334155; }
 .pl-csvbox pre { margin:0; padding:9px 11px; border-radius:8px; background:#0f172a; color:#e2e8f0; font-family:ui-monospace, Consolas, monospace; font-size:.76rem; overflow:auto; }
+.pl-saved { margin-bottom:14px; }
+.pl-saved > summary { cursor:pointer; font-weight:700; font-size:.95rem; color:#0f172a; list-style:none; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.pl-saved > summary::-webkit-details-marker { display:none; }
+.pl-saved .tblw { margin-top:10px; max-height:260px; }
+.pl-saved td .btn { padding:3px 9px; font-size:.74rem; margin-right:3px; }
+.pl-curbadge { display:inline-block; padding:2px 8px; border-radius:999px; background:#dbeafe; color:#1d4ed8; font-size:.7rem; font-weight:800; margin-right:4px; }
 .pl-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .pl-tag { display:inline-block; padding:4px 10px; border-radius:999px; font-size:.74rem; font-weight:600; }
 .pl-tag.red { background:#fee2e2; color:#991b1b; }

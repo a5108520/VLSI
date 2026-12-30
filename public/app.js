@@ -280,7 +280,8 @@ function buildEngineersExport(ctx) {
     });
     sumRows.push(row);
   });
-  const sheets = [{ name: 'Summary', rows: sumRows }];
+  const expSub = 'Cycle ' + S.year + '  |  Exported ' + new Date().toLocaleString() + '  |  ' + list.length + ' engineer(s)';
+  const sheets = [{ name: 'Summary', title: 'Engineers — Skill Levels (' + S.year + ')', subtitle: expSub, rows: sumRows }];
   const hasSubs = sk.some(c => (sm[c] || []).length > 0);
   if (hasSubs) {
     const subRows = [['Code', 'Name', 'Department', 'Section', 'Status', 'Rating Stage', 'Skill', 'Sub-skill', 'Share %', 'Level', 'Personal Goal', 'vs Goal']];
@@ -295,7 +296,7 @@ function buildEngineersExport(ctx) {
         });
       });
     });
-    sheets.push({ name: 'Sub-skills', rows: subRows });
+    sheets.push({ name: 'Sub-skills', title: 'Sub-skill Breakdown (' + S.year + ')', subtitle: expSub, rows: subRows });
   }
   const ldRows = [['Code', 'Name', 'Department', 'Section', 'Skill', 'Sub-skill', 'L&D Plan', 'L&D Actual']];
   list.forEach(e => {
@@ -308,8 +309,7 @@ function buildEngineersExport(ctx) {
       });
     });
   });
-  if (ldRows.length === 1) ldRows.push(['', 'No L&D entries recorded for the filtered engineers', '', '', '', '', '', '']);
-  sheets.push({ name: 'L&D', rows: ldRows });
+  sheets.push({ name: 'L&D', title: 'L&D Plan & Actual (' + S.year + ')', subtitle: expSub, rows: ldRows });
   return sheets;
 }
 document.addEventListener('click', async e => {
@@ -1131,7 +1131,16 @@ async function exportProfile(kind) {
     dlBlob(new Blob(['\ufeff' + toCsv(pRows)], { type: 'text/csv' }), 'profile_' + safe + '_' + d.year + '.csv');
     return;
   }
-  const sheets = [{ name: 'Profile ' + d.year, rows: pRows }];
+  const kvIdx = Array.from({ length: 13 }, (_, i) => i);
+  const sheets = [{
+    name: 'Profile ' + d.year,
+    title: 'Engineer Skill Profile — ' + e.name + ' (' + d.year + ')',
+    subtitle: e.code + '  |  ' + (e.department || 'Default') + ' / ' + e.section + '  |  Exported ' + new Date().toLocaleDateString(),
+    rows: pRows,
+    kvRows: kvIdx,
+    headerRows: [14],
+    autoFilter: false,
+  }];
   if (h) {
     const hRows = [['Skill', 'Sub-skill'].concat(h.years.map(String)).concat(['Change (last)'])];
     h.skills.forEach(s => {
@@ -1141,13 +1150,21 @@ async function exportProfile(kind) {
       });
     });
     hRows.push(['AVG', ''].concat(h.avg.map(v => v == null ? '' : v)).concat([h.avgChange == null ? '' : h.avgChange]));
+    const ldHdrIdx = hRows.length + 1;
     hRows.push([], ['Year', 'Skill', 'L&D Plan', 'L&D Actual']);
     h.skills.forEach(s => {
       (s.ld || []).forEach((x, i) => {
         if (x && (x.plan || x.actual)) hRows.push([h.years[i], s.name, x.plan || '', x.actual || '']);
       });
     });
-    sheets.push({ name: 'History', rows: hRows });
+    sheets.push({
+      name: 'History',
+      title: 'Multi-Year History — ' + e.name,
+      subtitle: 'Approved final levels across ' + h.years.join(', '),
+      rows: hRows,
+      headerRows: [0, ldHdrIdx],
+      autoFilter: false,
+    });
   }
   dlBlob(XL.blobSheets(sheets), 'profile_' + safe + '_' + d.year + '.xlsx');
 }
