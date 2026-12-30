@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 import threading
@@ -116,7 +117,7 @@ def test_readonly_open_does_not_upgrade_older_db_and_future_version_returns_409(
 
     # app command exposes --db
     help_out = runner.invoke(cli, ["app", "--help"])
-    assert help_out.exit_code == 0 and "--db" in help_out.output
+    assert help_out.exit_code == 0 and "--db" in re.sub(r"\x1b\[[0-9;]*m", "", help_out.output)
 
 
 def test_app_open_returns_409_on_unsupported_db(tmp_path, monkeypatch):

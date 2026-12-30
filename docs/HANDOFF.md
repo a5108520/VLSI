@@ -18,6 +18,13 @@ The request list with status is `docs/SPEC_STUDIO_REQUIREMENTS.md`; numbers belo
 
 **Verify first (built, not tested):** apply a split and a picked pin suggestion; block colour and the subsection placement picker in a browser; export Create / Skip and value suggestions have no browser test; interfaces on an AXI (not only APB) RTL block; full unit suite not run since this work.
 
+**Checked since (RICA):**
+- Apply of a split and of a picked pin passed in Edge (`gui/e2e/conn_apply.spec.ts`, needs `E2E_DB7` / `E2E_PROJECT7` writable copy; not committed).
+- `rtl_buses` found every standard signal on the AXI3 / AXI4 / AXI4-Lite / AHB / APB modules of `showcase_soc` (function only, not the Spec Studio screen).
+- Full unit suite: 1286 passed, 4 failed, 2 skipped (47 min). The 4 also fail when rerun alone, cause not investigated: `test_compile_inputs.py` (unchanged compiler runs reused), two `test_text_edit.py` IDE sync tests, `test_wave2_api.py` read-only open (`--db` not found in the coloured help text; noted earlier as older).
+- Fixed after that run: the two IDE sync failures. `/api/stale` answered "nothing changed" without checking while only the light view was loaded (since `2daf735`); it now checks the file records (`light.py`, `app.py`). `test_text_edit.py` + `test_level_load.py` 10 passed; full suite not rerun; not committed.
+- The other two failures were in the tests and are fixed: `showcase_soc` now has 32 SystemVerilog files (was 31), and the `--db` help check now strips colour codes. That test plus `test_wave2_api.py`: 11 passed; full suite not rerun.
+
 **To build, suggested order** (RICA's proposal, not confirmed by the user):
 1. Import from design: copy an instance's ports, sub-blocks and connections into a draft (28).
 2. Connectivity: filter Net suggestions to valid drivers; suggestions in the schematic Connect dialog and Change set form (38); same editing in Port map (33).

@@ -1389,7 +1389,7 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
     stale_cache: dict[str, dict[str, Any]] = {}
     stale_guard = threading.Lock()
 
-    def _stale_scan(model: Any, ent: dict[str, Any]) -> None:
+    def _stale_scan(files_list: Any, ent: dict[str, Any]) -> None:
         import hashlib
         import os as _os
         import time as _t
@@ -1397,7 +1397,6 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
 
         try:
             stat: dict[str, tuple] = ent["stat"]
-            files_list = model.files
             if len(files_list) > 200:
                 def _stat_one(path: str) -> tuple[int, int] | None:
                     try:
@@ -1445,22 +1444,24 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         import time as _t
 
         lv = light(snapshot)
-        if lv and lv.summary() is not None:   # nothing loaded yet: source files are checked after the full load
-            return {"snapshot_id": lv.sid, "changed": [], "checking": False}
-        q = svc(snapshot)
-        sid = q.model.snapshot_id
+        files = lv.files() if lv else None   # nothing loaded yet: the file records alone are enough
+        if files is not None:
+            sid = lv.sid
+        else:
+            model = svc(snapshot).model
+            sid, files = model.snapshot_id, model.files
         with stale_guard:
             ent = stale_cache.setdefault(sid, {"stat": {}, "changed": None, "running": False, "at": 0.0})
             recent = (
                 not ent["running"]
                 and ent["changed"] is not None
-                and len(q.model.files) > 500
+                and len(files) > 500
                 and (_t.time() - ent["at"]) < 10.0
             )
             start = (not ent["running"]) and (not recent)
             if start:
                 ent["running"] = True
-                th = threading.Thread(target=_stale_scan, args=(q.model, ent), daemon=True, name="stale-scan")
+                th = threading.Thread(target=_stale_scan, args=(files, ent), daemon=True, name="stale-scan")
                 th.start()
         if start:
             th.join(5)   # a small design: the answer of this very poll; a big one: the last result, the scan goes on

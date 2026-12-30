@@ -111,7 +111,7 @@ def test_unchanged_compiler_runs_are_reused_and_the_log_reads_like_a_compile_log
     r = run(tmp_path / "b.log")
     assert r.exit_code == 0, r.output
     b = (tmp_path / "b.log").read_text(encoding="utf-8")
-    assert b.count("VHDL (GHDL): 4 file(s) top soc_top: reused") == 2 and "SystemVerilog (slang): 31 file(s) top soc_top ..." in b
+    assert b.count("VHDL (GHDL): 4 file(s) top soc_top: reused") == 2 and "SystemVerilog (slang): 32 file(s) top soc_top ..." in b
     assert "changed: " in b and "cpu.sv" in b and "(new)" in b
 
     # a VHDL body edited: GHDL runs again (its inputs changed)

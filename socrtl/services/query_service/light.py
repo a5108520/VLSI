@@ -90,6 +90,17 @@ class LightView:
         finally:
             store.close()
 
+    def files(self) -> list[Any] | None:
+        """The compiled source files: what the check for edits made outside the GUI compares with the disk."""
+        got = self._open()
+        if got is None:
+            return None
+        store = got[0]
+        try:
+            return read_blocks(store._conn, self.sid, "files", ["<all>"])
+        finally:
+            store.close()
+
     def findings(self) -> list[Any] | None:
         got = self._open()
         if got is None:
