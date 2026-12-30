@@ -13,6 +13,8 @@
     est: null,
     estId: null,
     compare: false,
+    candQ: '',
+    candOnlyAssigned: false,
   };
 
   const rolesOfMe = () => (M && M.me ? (M.me.roles || [M.me.role]) : []);
@@ -76,7 +78,55 @@
     return '<span class="pl-risk ' + cls + '">' + esc(label || riskLabel(risk)) + '</span>';
   };
 
-  function exportProjectXlsx(plan, ev, curGl, allProjects) {
+  function buildConsolidatedTeam(plan, ev, engs) {
+    const byId = new Map();
+    const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
+    const ensure = (id, fallback) => {
+      const nid = Number(id);
+      if (!byId.has(nid)) {
+        const e = engMap.get(nid) || fallback || {};
+        byId.set(nid, {
+          employeeId: nid,
+          code: e.code || '',
+          name: e.name || ('#' + nid),
+          section: e.section || '',
+          exp: e.exp != null ? e.exp : null,
+          isGeneralLead: plan.generalLeadId != null && Number(plan.generalLeadId) === nid,
+          assignments: [],
+          planPct: 0,
+          existingAllocPct: e.allocPct != null ? Number(e.allocPct) : 0,
+          freePct: e.freePct != null ? Number(e.freePct) : 100,
+          totalContrib: 0,
+          isSkillLead: false,
+          isGrowth: false,
+        });
+      }
+      return byId.get(nid);
+    };
+    if (plan.generalLeadId != null) ensure(plan.generalLeadId, plan.generalLead);
+    (ev.bySkill || []).forEach(s => {
+      const minLead = Number(s.minLeadLevel) || 3;
+      (s.assigned || []).forEach(a => {
+        const m = ensure(a.employeeId, a);
+        m.assignments.push({ skillCode: s.skillCode, allocPct: a.allocPct, level: a.level, contrib: a.contrib, isGrowth: !!a.isGrowth, goal: a.goal });
+        m.planPct += Number(a.allocPct) || 0;
+        m.totalContrib += Number(a.contrib) || 0;
+        if (a.level != null && a.level >= minLead) m.isSkillLead = true;
+        if (a.isGrowth) m.isGrowth = true;
+      });
+    });
+    const list = [...byId.values()].map(m => {
+      const projectedTotalPct = m.existingAllocPct + m.planPct;
+      let status = 'OK';
+      if (m.planPct > 100 || projectedTotalPct > 100) status = 'Overbooked';
+      else if (m.isGeneralLead && m.planPct === 0) status = 'Lead only (0%)';
+      else if (projectedTotalPct === 100) status = 'Full (100%)';
+      return { ...m, totalContrib: r2(m.totalContrib), projectedTotalPct, status };
+    });
+    return list.sort((a, b) => (b.isGeneralLead ? 1 : 0) - (a.isGeneralLead ? 1 : 0) || b.planPct - a.planPct || b.totalContrib - a.totalContrib || a.name.localeCompare(b.name));
+  }
+
+  function exportProjectXlsx(plan, ev, curGl, allProjects, engs) {
     const isEW = plan.unit === 'EW';
     const uFactor = isEW ? EW_PER_EM : 1;
     const uLabel = isEW ? 'EW' : 'EM';
@@ -119,11 +169,20 @@
       s.skillCode, a.code, a.name, a.level != null ? a.level : '',
       a.allocPct, a.contrib, a.isGrowth ? 'Yes' : 'No', a.goal != null ? a.goal : '',
     ])));
+    const cons = buildConsolidatedTeam(plan, ev, engs);
+    const teamSumRows = [['Code', 'Name', 'Section', 'General Lead', 'Assigned Skills', 'Plan %', 'Existing Alloc %', 'Free %', 'Projected Total %', 'Pace Contrib (EM/mo)', 'Status']];
+    cons.forEach(m => teamSumRows.push([
+      m.code, m.name, m.section, m.isGeneralLead ? 'Yes' : 'No',
+      m.assignments.map(a => a.skillCode + ' ' + a.allocPct + '%' + (a.level != null ? ' (L' + a.level + ')' : '')).join(', ') || '-',
+      m.planPct, m.existingAllocPct, m.freePct, m.projectedTotalPct, m.totalContrib,
+      m.status === 'Overbooked' ? 'Critical' : m.status === 'Full (100%)' ? 'Watch' : m.status === 'Lead only (0%)' ? 'Lead only' : 'Healthy',
+    ]));
     const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Exported ' + new Date().toLocaleString();
     const sheets = [
       { name: 'Summary', title: 'Project Resource Plan — ' + (plan.name || 'Draft'), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
+      { name: 'Team Summary', title: 'Consolidated Assigned Team', subtitle: sub + '  |  ' + cons.length + ' unique member(s)', rows: teamSumRows },
       { name: 'Skill Coverage', title: 'Skill Coverage & Bottleneck Analysis', subtitle: sub, rows: covRows },
-      { name: 'Assigned Team', title: 'Assigned Team Roster', subtitle: sub, rows: rosRows },
+      { name: 'Assigned Team', title: 'Assigned Team Roster (by Skill)', subtitle: sub, rows: rosRows },
     ];
     if (Array.isArray(allProjects) && allProjects.length > 1) {
       const scRows = [['Project', 'Scenario', 'Quarter', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
@@ -137,7 +196,7 @@
     dlBlob(XL.blobSheets(sheets), fname);
   }
 
-  function printProjectBrief(plan, ev, curGl) {
+  function printProjectBrief(plan, ev, curGl, engs) {
     const isEW = plan.unit === 'EW';
     const uFactor = isEW ? EW_PER_EM : 1;
     const uLabel = isEW ? 'EW' : 'EM';
@@ -147,6 +206,10 @@
     el.className = 'print-profile';
     const covRows = ev.bySkill.map(s =>
       '<tr><td class="l"><b>' + esc(s.skillCode) + '</b></td><td>' + r2(s.effortEm * uFactor) + ' ' + uLabel + '</td><td>L' + s.minLeadLevel + '+</td><td>' + r2(s.effSpeed) + ' / ' + r2(s.reqSpeed) + '</td><td>' + (s.mentorOverhead ? '-' + r2(s.mentorOverhead) : '-') + '</td><td>' + (s.estMonths != null ? r1(s.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + (s.hasLead ? 'Yes' : 'No') + '</td><td>' + riskLabel(s.risk) + '</td><td class="l">' + esc(s.flags.join('; ') || '-') + '</td></tr>'
+    ).join('');
+    const cons = buildConsolidatedTeam(plan, ev, engs);
+    const consRows = cons.map(m =>
+      '<tr><td>' + esc(m.code) + '</td><td class="l"><b>' + esc(m.name) + '</b>' + (m.isGeneralLead ? ' (General Lead)' : '') + '</td><td>' + esc(m.section) + '</td><td class="l">' + esc(m.assignments.map(a => a.skillCode + ' ' + a.allocPct + '%' + (a.level != null ? ' (L' + a.level + ')' : '')).join(', ') || '-') + '</td><td>' + m.planPct + '%</td><td>' + m.existingAllocPct + '% / ' + m.freePct + '%</td><td>' + m.projectedTotalPct + '%</td><td>' + r2(m.totalContrib) + '</td><td>' + esc(m.status) + '</td></tr>'
     ).join('');
     const rosRows = [];
     ev.bySkill.forEach(s => s.assigned.forEach(a => {
@@ -159,7 +222,8 @@
         '<div><b>Total Effort</b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</div><div><b>Target / Est. Finish</b>' + r1(ev.durationMonths) + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</div><div><b>Headcount</b>' + ev.headcount + ' engineers</div><div><b>Growth Picks</b>' + ev.growthHits + '</div>' +
       '</div></div>' +
       '<div class="pp-sec"><h2>Skill Coverage &amp; Risk Breakdown</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Effort</th><th>Min Lead</th><th>Net Pace (Net/Req EM/mo)</th><th>Mentor OH</th><th>Est. Finish</th><th>Lead?</th><th>Risk</th><th class="l">Notes / Flags</th></tr></thead><tbody>' + (covRows || '<tr><td colspan="9">No skills added</td></tr>') + '</tbody></table></div>' +
-      '<div class="pp-sec"><h2>Assigned Team Roster</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Code</th><th class="l">Name</th><th>Level</th><th>Alloc %</th><th>Contrib (EM/mo)</th><th>Growth Pick</th></tr></thead><tbody>' + (rosRows.join('') || '<tr><td colspan="7">No engineers assigned</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Consolidated Team Summary</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Contrib</th><th>Status</th></tr></thead><tbody>' + (consRows || '<tr><td colspan="9">No engineers assigned</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Assigned Team Roster (by Skill)</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Code</th><th class="l">Name</th><th>Level</th><th>Alloc %</th><th>Contrib (EM/mo)</th><th>Growth Pick</th></tr></thead><tbody>' + (rosRows.join('') || '<tr><td colspan="7">No engineers assigned</td></tr>') + '</tbody></table></div>' +
       (plan.notes ? '<div class="pp-sec"><h2>Notes</h2><p style="font-size:10.5px;margin:0;white-space:pre-wrap">' + esc(plan.notes) + '</p></div>' : '') +
       '<div class="pp-foot">Required pace = Effort / Target months &middot; Raw pace = sum(mult &times; alloc%) &middot; Net pace = Raw &minus; Mentor OH &middot; Est. finish = Effort / Net pace &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);
@@ -482,10 +546,19 @@
 
       const activeSkills = dr.demands.map(x => x.skillCode);
       const rosByKey = new Map(dr.roster.map(r => [r.employeeId + '|' + r.skillCode, r.allocPct]));
+      const candQ = (plState.candQ || '').trim().toLowerCase();
       const candHtml = activeSkills.map(sk => {
-        const list = scopePool.slice().sort((a, b) => (b.skills[sk] || 0) - (a.skills[sk] || 0) || b.freePct - a.freePct).slice(0, 14);
-        return '<div class="pl-skgrp"><b>' + esc(sk) + '</b><div class="pl-cands">' +
-          list.map(e => {
+        const assignedIds = new Set(dr.roster.filter(r => r.skillCode === sk && r.allocPct > 0).map(r => Number(r.employeeId)));
+        // Include scope pool + any manually added engineer from outside the default section
+        const poolMap = new Map(scopePool.map(e => [e.id, e]));
+        d.engineers.forEach(e => { if (assignedIds.has(e.id) && !poolMap.has(e.id)) poolMap.set(e.id, e); });
+        const list = [...poolMap.values()].filter(e => {
+          if (plState.candOnlyAssigned && !assignedIds.has(e.id)) return false;
+          if (candQ && !((e.name || '').toLowerCase().includes(candQ) || (e.code || '').toLowerCase().includes(candQ) || (e.section || '').toLowerCase().includes(candQ))) return false;
+          return true;
+        }).sort((a, b) => (assignedIds.has(b.id) ? 1 : 0) - (assignedIds.has(a.id) ? 1 : 0) || (b.skills[sk] || 0) - (a.skills[sk] || 0) || b.freePct - a.freePct);
+        return '<div class="pl-skgrp"><b>' + esc(sk) + ' <small class="nv">(' + assignedIds.size + ' assigned / ' + list.length + ' shown)</small></b><div class="pl-cands">' +
+          (list.length ? list.map(e => {
             const cur = rosByKey.get(e.id + '|' + sk) || 0;
             const lv = e.skills[sk];
             const g = e.goals && e.goals[sk];
@@ -495,12 +568,64 @@
               : '<span class="pl-risk r-gry">' + (lv != null ? 'L' + lv : '-') + '</span>');
             const busy = e.freePct < cur ? ' <small class="bad">busy (' + e.freePct + '% free)</small>' : ' <small class="nv">' + e.freePct + '% free</small>';
             return '<div class="pl-cand' + (cur ? ' on' : '') + '">' +
-              '<span><b>' + esc(e.name) + '</b> ' + tag + busy + '</span>' +
+              '<span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + busy + '</span>' +
               '<select data-ros-e="' + e.id + '" data-ros-s="' + esc(sk) + '"' + (editable ? '' : ' disabled') + '>' +
                 [0, 25, 50, 75, 100].map(p => '<option value="' + p + '"' + (p === cur ? ' selected' : '') + '>' + (p ? p + '%' : '-') + '</option>').join('') +
               '</select></div>';
-          }).join('') + '</div></div>';
+          }).join('') : '<div class="nv" style="padding:4px 2px">No matching engineers.</div>') + '</div></div>';
       }).join('');
+
+      const manualAddHtml = editable && activeSkills.length
+        ? '<div class="pl-cflt pl-madd">' +
+            '<select id="peAddEmp" title="Pick any visible engineer"><option value="">+ Add person manually...</option>' +
+              d.engineers.slice().sort((a, b) => a.name.localeCompare(b.name)).map(e => '<option value="' + e.id + '">' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + e.freePct + '% free)</option>').join('') +
+            '</select>' +
+            '<select id="peAddSkSel">' + activeSkills.map(sk => '<option>' + esc(sk) + '</option>').join('') + '</select>' +
+            '<select id="peAddPct"><option value="25">25%</option><option value="50" selected>50%</option><option value="75">75%</option><option value="100">100%</option></select>' +
+            '<button type="button" class="btn pri" id="peAddBtn">Add</button>' +
+          '</div>'
+        : '';
+
+      const consTeam = buildConsolidatedTeam(dr, ev, d.engineers);
+      const totPlanFte = r2(consTeam.reduce((s, m) => s + m.planPct, 0) / 100);
+      const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
+      const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
+      const teamCardHtml =
+        '<div class="card pl-teamcard">' +
+          '<div class="pl-mhead"><h3>Consolidated Assigned Team <span>(' + consTeam.length + ' unique member' + (consTeam.length === 1 ? '' : 's') + ')</span></h3>' +
+            '<div class="pl-tsum">' +
+              '<span>Plan FTE: <b>' + totPlanFte.toFixed(2) + '</b></span>' +
+              '<span>Raw pace: <b>' + totPace.toFixed(2) + ' EM/mo</b></span>' +
+              (overCnt ? '<span class="pl-risk r-red">' + overCnt + ' overbooked</span>' : '<span class="pl-risk r-ok">No overbooking</span>') +
+            '</div>' +
+          '</div>' +
+          (consTeam.length
+            ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th class="l">Skills &amp; Alloc %</th><th>Plan %</th><th>Existing / Free</th><th>Projected</th><th>Pace Contrib</th><th class="l">Roles</th><th></th></tr></thead><tbody>' +
+              consTeam.map(m => {
+                const bCls = m.projectedTotalPct > 100 ? 'b-red' : m.projectedTotalPct === 100 ? 'b-amb' : 'b-ok';
+                const stCls = m.status === 'Overbooked' ? 'r-red' : m.status === 'Full (100%)' ? 'r-amb' : m.status === 'Lead only (0%)' ? 'r-blu' : 'r-ok';
+                const skillsTxt = m.assignments.length
+                  ? m.assignments.map(a => '<span class="pl-chip">' + esc(a.skillCode) + ' <b>' + a.allocPct + '%</b>' + (a.level != null ? ' <small>L' + a.level + '</small>' : '') + '</span>').join('')
+                  : '<span class="nv">No skill allocation yet</span>';
+                const roleTags = (m.isGeneralLead ? '<span class="pl-gbadge">General Lead</span> ' : '') +
+                  (m.isSkillLead ? '<span class="pl-risk r-ok">Skill Lead</span> ' : '') +
+                  (m.isGrowth ? '<span class="pl-risk r-amb">Growth pick</span>' : '');
+                return '<tr>' +
+                  '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
+                  '<td>' + esc(m.section) + '</td>' +
+                  '<td class="l">' + skillsTxt + '</td>' +
+                  '<td><b>' + m.planPct + '%</b></td>' +
+                  '<td><small>' + m.existingAllocPct + '% used &middot; ' + m.freePct + '% free</small></td>' +
+                  '<td><div class="pl-bar" style="height:7px;min-width:74px"><i class="' + bCls + '" style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div><small><span class="pl-risk ' + stCls + '" style="margin-top:3px">' + m.projectedTotalPct + '% &middot; ' + esc(m.status) + '</span></small></td>' +
+                  '<td><b>' + m.totalContrib.toFixed(2) + '</b> <small class="nv">EM/mo</small></td>' +
+                  '<td class="l">' + (roleTags || '<span class="nv">Member</span>') + '</td>' +
+                  '<td>' + (editable && m.assignments.length ? '<button type="button" class="btn" data-rm-emp="' + m.employeeId + '">Remove</button>' : '') + '</td>' +
+                '</tr>';
+              }).join('') +
+              '<tr class="tot"><td class="l" colspan="3">Total (' + consTeam.length + ' member' + (consTeam.length === 1 ? '' : 's') + ')</td><td>' + totPlanFte.toFixed(2) + ' FTE</td><td colspan="2"></td><td>' + totPace.toFixed(2) + ' EM/mo</td><td colspan="2"></td></tr>' +
+              '</tbody></table></div>'
+            : '<p class="lead" style="margin:4px 0 0">No members assigned yet. Pick engineers manually or click <b>Auto-suggest balanced team</b> above.</p>') +
+        '</div>';
 
       const covHtml = ev.bySkill.map(s => {
         const pct = s.reqSpeed > 0 ? Math.min(140, Math.round(100 * s.effSpeed / s.reqSpeed)) : 0;
@@ -564,6 +689,8 @@
           '</div>' +
           '<div class="card pl-panel"><h3>2. Team picker</h3>' +
             (editable ? '<div class="tabs" style="margin-bottom:8px"><button class="btn pri" id="peSuggest">Auto-suggest balanced team</button> <button class="btn" id="peClearRos">Clear team</button></div>' : '') +
+            '<div class="pl-cflt"><input id="peCandQ" type="text" placeholder="Search name, code, section..." value="' + esc(plState.candQ || '') + '"><label class="pl-chk"><input type="checkbox" id="peCandOn"' + (plState.candOnlyAssigned ? ' checked' : '') + '> Assigned only</label></div>' +
+            manualAddHtml +
             (candHtml || '<p class="nv">Add at least one skill on the left to pick candidates.</p>') +
           '</div>' +
           '<div class="card pl-panel"><h3>3. Feasibility &amp; risk</h3>' +
@@ -579,6 +706,7 @@
             (editable ? '<div class="tabs" style="margin-top:14px"><button class="btn pri" id="peSave">Save plan</button>' + (dr.id ? ' <button class="btn" id="peDel">Delete</button>' : '') + '</div>' : '') +
           '</div>' +
         '</div>' +
+        teamCardHtml +
         estHelp;
 
       // Bindings
@@ -608,7 +736,7 @@
         };
       });
       document.querySelectorAll('[data-pxlsx]').forEach(b => {
-        b.onclick = () => { const p = d.projects.find(x => x.id === Number(b.dataset.pxlsx)); if (p) exportProjectXlsx(p, p.eval, p.generalLead, d.projects); };
+        b.onclick = () => { const p = d.projects.find(x => x.id === Number(b.dataset.pxlsx)); if (p) exportProjectXlsx(p, p.eval, p.generalLead, d.projects, d.engineers); };
       });
       document.querySelectorAll('[data-pdel]').forEach(b => {
         b.onclick = async () => {
@@ -673,6 +801,27 @@
           draw();
         };
       });
+      if ($('#peCandQ')) $('#peCandQ').oninput = e => {
+        const pos = e.target.selectionStart;
+        plState.candQ = e.target.value;
+        draw();
+        const nq = $('#peCandQ'); if (nq) { nq.focus(); try { nq.setSelectionRange(pos, pos); } catch (_) {} }
+      };
+      if ($('#peCandOn')) $('#peCandOn').onchange = e => { plState.candOnlyAssigned = e.target.checked; draw(); };
+      if ($('#peAddBtn')) $('#peAddBtn').onclick = () => {
+        const eid = Number($('#peAddEmp').value), sk = $('#peAddSkSel').value, pct = Number($('#peAddPct').value);
+        if (!eid) return note('Select an engineer first', false);
+        dr.roster = dr.roster.filter(r => !(Number(r.employeeId) === eid && r.skillCode === sk));
+        dr.roster.push({ employeeId: eid, skillCode: sk, allocPct: pct });
+        draw();
+      };
+      document.querySelectorAll('[data-rm-emp]').forEach(b => {
+        b.onclick = () => {
+          const eid = Number(b.dataset.rmEmp);
+          dr.roster = dr.roster.filter(r => Number(r.employeeId) !== eid);
+          draw();
+        };
+      });
       if ($('#peClearRos')) $('#peClearRos').onclick = () => { dr.roster = []; draw(); };
       if ($('#peSuggest')) $('#peSuggest').onclick = async () => {
         if (!dr.demands.length) return note('Add at least one skill first', false);
@@ -720,8 +869,8 @@
           await pageEstimator();
         } catch (e) { note(e.message, false); }
       };
-      $('#pePrint').onclick = () => printProjectBrief(dr, ev, curGl);
-      $('#peXlsx').onclick = () => exportProjectXlsx(dr, ev, curGl, d.projects);
+      $('#pePrint').onclick = () => printProjectBrief(dr, ev, curGl, d.engineers);
+      $('#peXlsx').onclick = () => exportProjectXlsx(dr, ev, curGl, d.projects, d.engineers);
     };
     draw();
   }

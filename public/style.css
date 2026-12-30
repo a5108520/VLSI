@@ -776,6 +776,17 @@ table.cdeftbl tr.cur td { background:#fff7d6; }
 .pl-gloss > div { background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:7px 10px; }
 .pl-gloss b { display:block; font-size:.76rem; color:#1e3a8a; margin-bottom:2px; }
 .pl-gloss span { display:block; font-size:.74rem; color:#475569; line-height:1.4; }
+.pl-cflt { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+.pl-cflt input[type=text] { flex:1; min-width:140px; padding:5px 9px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; font-size:.78rem; }
+.pl-cflt label.pl-chk { font-size:.75rem; color:#475569; }
+.pl-cflt label.pl-chk input[type=checkbox] { width:auto; margin:0; }
+.pl-madd { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:6px 8px; }
+.pl-madd select { padding:4px 6px; border:1px solid #cbd5e1; border-radius:6px; font:inherit; font-size:.75rem; max-width:100%; }
+.pl-madd #peAddEmp { flex:1; min-width:150px; }
+.pl-madd .btn { padding:4px 10px; font-size:.75rem; }
+.pl-teamcard { margin-top:14px; }
+.pl-tsum { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:.78rem; color:#475569; }
+.pl-gbadge { display:inline-block; padding:2px 8px; border-radius:999px; background:#16256b; color:#fff; font-size:.66rem; font-weight:800; white-space:nowrap; }
 .pl-cov { margin-bottom:10px; }
 .pl-cov-h { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:.78rem; margin-bottom:4px; }
 .pl-bar { height:10px; border-radius:999px; background:#e2e8f0; overflow:hidden; min-width:90px; }
