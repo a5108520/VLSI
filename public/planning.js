@@ -458,7 +458,7 @@
             d.projects.map(p => {
               const ef = p.eval, isCur = p.id === dr.id, tot = r2((ef.totalEm || 0) * uFactor);
               const canEd = p.canEdit !== false && d.canManage;
-              return '<tr' + (isCur ? ' class="sec"' : '') + '><td class="l"><b>' + esc(p.name) + '</b></td><td class="l">' + esc(p.scenario) + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(p.status) + '</span></td><td class="l">' + esc(p.generalLead ? p.generalLead.name : 'Unassigned') + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
+              return '<tr class="go' + (isCur ? ' sec' : '') + '" data-prow="' + p.id + '" title="Click to open this plan"><td class="l"><b>' + esc(p.name) + '</b></td><td class="l">' + esc(p.scenario) + '</td><td>' + esc(p.period) + '</td><td><span class="pl-risk ' + (p.status === 'Active' ? 'r-ok' : p.status === 'Archived' ? 'r-gry' : 'r-amb') + '">' + esc(p.status) + '</span></td><td class="l">' + esc(p.generalLead ? p.generalLead.name : 'Unassigned') + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' +
                 (isCur ? '<span class="pl-curbadge">Editing</span>' : '<button class="btn" data-pload="' + p.id + '">Open</button>') +
                 (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
                 '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
@@ -591,6 +591,13 @@
       if ($('#peNew')) $('#peNew').onclick = () => { plState.est = blankDraft(d); plState.estId = null; draw(); };
       document.querySelectorAll('[data-pload]').forEach(b => {
         b.onclick = () => { const p = d.projects.find(x => x.id === Number(b.dataset.pload)); if (p) { plState.est = structuredClone(p); plState.estId = p.id; draw(); } };
+      });
+      document.querySelectorAll('[data-prow]').forEach(tr => {
+        tr.onclick = ev => {
+          if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select')) return;
+          const p = d.projects.find(x => x.id === Number(tr.dataset.prow));
+          if (p) { plState.est = structuredClone(p); plState.estId = p.id; draw(); }
+        };
       });
       document.querySelectorAll('[data-pclone]').forEach(b => {
         b.onclick = async () => {
