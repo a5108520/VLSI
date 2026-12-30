@@ -567,8 +567,8 @@
               : (lv != null && lv <= 2 && g > lv ? '<span class="pl-risk r-amb">L' + lv + '&rarr;L' + g + ' Growth</span>'
               : '<span class="pl-risk r-gry">' + (lv != null ? 'L' + lv : '-') + '</span>');
             const busy = e.freePct < cur ? ' <small class="bad">busy (' + e.freePct + '% free)</small>' : ' <small class="nv">' + e.freePct + '% free</small>';
-            return '<div class="pl-cand' + (cur ? ' on' : '') + '">' +
-              '<span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + busy + '</span>' +
+            return '<div class="pl-cand' + (cur ? ' on' : '') + (editable ? ' clk' : '') + '"' + (editable ? ' data-cand-e="' + e.id + '" data-cand-s="' + esc(sk) + '" data-cand-free="' + e.freePct + '" title="Click to add/remove (or pick exact % on the right)"' : '') + '>' +
+              '<span class="pl-cand-l"><input type="checkbox" class="pl-cand-ck"' + (cur ? ' checked' : '') + (editable ? '' : ' disabled') + ' data-cand-ck="1"><span><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.section) + ')</small> ' + tag + busy + '</span></span>' +
               '<select data-ros-e="' + e.id + '" data-ros-s="' + esc(sk) + '"' + (editable ? '' : ' disabled') + '>' +
                 [0, 25, 50, 75, 100].map(p => '<option value="' + p + '"' + (p === cur ? ' selected' : '') + '>' + (p ? p + '%' : '-') + '</option>').join('') +
               '</select></div>';
@@ -794,10 +794,25 @@
         draw();
       };
       document.querySelectorAll('[data-ros-e]').forEach(s => {
+        s.onclick = ev => ev.stopPropagation();
         s.onchange = () => {
           const eid = Number(s.dataset.rosE), sk = s.dataset.rosS, pct = Number(s.value);
           dr.roster = dr.roster.filter(r => !(Number(r.employeeId) === eid && r.skillCode === sk));
           if (pct > 0) dr.roster.push({ employeeId: eid, skillCode: sk, allocPct: pct });
+          draw();
+        };
+      });
+      document.querySelectorAll('[data-cand-e]').forEach(row => {
+        row.onclick = ev => {
+          if (ev.target && ev.target.closest && ev.target.closest('select')) return;
+          const eid = Number(row.dataset.candE), sk = row.dataset.candS, free = Number(row.dataset.candFree) || 0;
+          const exists = dr.roster.some(r => Number(r.employeeId) === eid && r.skillCode === sk);
+          if (exists) {
+            dr.roster = dr.roster.filter(r => !(Number(r.employeeId) === eid && r.skillCode === sk));
+          } else {
+            const pct = free >= 25 && free < 50 ? 25 : 50;
+            dr.roster.push({ employeeId: eid, skillCode: sk, allocPct: pct });
+          }
           draw();
         };
       });
