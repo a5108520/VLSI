@@ -1,3 +1,5 @@
+import { useConnEdit } from "./ConnEdit";
+import type { EditSpec } from "./SchematicEdit";
 import { anyMatcher, isPattern, patternError, PATTERN_HELP } from "../pattern";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, localTime, reportUrl, type EcrRecord, type PathsResult } from "../api";
@@ -289,7 +291,8 @@ const CONN_PAGE_STEP = 500;
 const EMPTY_CONN_ROWS: InstanceConnRow[] = [];
 
 // ------------------------------------------------------------------------------------------------ instance connectivity
-export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInstance, onOpenConnectivity, onTrace, onOpenSource }: {
+export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInstance, onOpenConnectivity, onTrace, onOpenSource, onEdit }: {
+  onEdit?: (spec: EditSpec) => void;
   path: string;
   onSelectEndpoint: (p: string) => void;
   onSelectInstance: (p: string) => void;
@@ -311,6 +314,8 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const [showUnconn, setShowUnconn] = useState(true);
   const [rowLimit, setRowLimit] = useState(CONN_PAGE_INIT);
   const prevScopeRef = useRef("");
+  const ce = useConnEdit(path, onEdit);
+  const [jump, setJump] = useState("");
 
   useEffect(() => {
     const scopeKey = `${path}#${mode}`;
@@ -375,6 +380,14 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
   const isTruncated = !!(data.truncated || data.rows_truncated || truncPorts.length > 0);
   return (
     <div className="ic" data-testid="inst-connectivity">
+      {ce.bar}
+      <datalist id="ce-instances">{ce.instances.map((p) => <option key={p} value={p} />)}</datalist>
+      <input aria-label="Other instance" list="ce-instances" placeholder="open another instance: name or path, then Enter" value={jump} style={{ minWidth: 340 }}
+             onChange={(e) => setJump(e.target.value)} onKeyDown={(e) => {
+               if (e.key !== "Enter") return;
+               const same = ce.instances.filter((p) => p === jump || p.endsWith(`.${jump}`));
+               if (same.length === 1) { setJump(""); onOpenConnectivity(same[0]); }
+             }} />
       <div className="pm-head">
         <b>{data.name}</b> <span className="muted">{data.definition} · <code>{path}</code></span>
         <span className="pm-count" data-testid="ic-summary">
@@ -485,7 +498,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
                   <td className="muted"><code>{r.target_range || ""}</code></td>
                   <td className={`dir ${r.target_direction}`}>{r.link_direction}</td>
                   <td className="num">{r.width ?? "?"}</td>
-                  <td><code>{r.net || r.expression || "—"}</code></td>
+                  <td className={ce.changed(r.target_port) ? "attn" : ""}>{ce.net(r.target_port, r.net || r.expression || "") ?? <code>{r.net || r.expression || "\u2014"}</code>}</td>
                   <td>
                     {r.from_instance ? (
                       <>
@@ -513,6 +526,7 @@ export function InstanceConnectivityView({ path, onSelectEndpoint, onSelectInsta
                   <td className="row-act">
                     <button title="Trace drivers" onClick={() => onTrace(`${path}.${r.target_port}`, "drivers", true, mode === "resolved")}>◀</button>
                     <button title="Trace loads" onClick={() => onTrace(`${path}.${r.target_port}`, "loads", true, mode === "resolved")}>▶</button>
+                    {ce.disconnect(r.target_port)}
                     {canOpenPeer && <button title={`Open connectivity table for ${r.peer_instance}`} onClick={() => onOpenConnectivity(r.peer_instance)}>⇄</button>}
                   </td>
                 </tr>

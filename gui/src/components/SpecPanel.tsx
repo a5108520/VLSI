@@ -114,17 +114,17 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
       )}
       <p style={{ fontSize: 12 }}>A new spec describes: <code>{instance ?? "the top module"}</code></p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button disabled={busy || !valid || exists}
+        <button disabled={busy || !valid || exists} title="A spec of the chosen instance: ports and sub-blocks come from the RTL"
                 onClick={() => run(async () => { const r = await api.specNew(ip, instance); await load(); return [`Created ${r.folder}`]; })}>New</button>
         <button disabled={busy || !valid || exists} title="A new design that has no RTL yet"
                 onClick={() => run(async () => { const r = await api.specNew(ip, null, true); await load(); return [`Created a draft in ${r.folder}. Type ports, blocks and connections in spec.yaml.`]; })}>New draft (no RTL)</button>
-        <button disabled={busy || !exists}
+        <button disabled={busy || !exists} title="List what is wrong or missing"
                 onClick={() => run(async () => { const r = await api.specCheck(ip); return r.problems.length ? r.problems : ["No problems."]; })}>Check</button>
-        <button disabled={busy || !exists}
+        <button disabled={busy || !exists} title="Update ports and blocks from the design; your text is kept"
                 onClick={() => run(async () => { const r = await api.specRefresh(ip); await loadSections(); return r.changes.length ? r.changes : ["Already up to date."]; })}>Refresh from RTL</button>
-        <button disabled={busy || !exists}
+        <button disabled={busy || !exists} title="Write the HTML page into a new folder under out/"
                 onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export</button>
-        <button disabled={busy || !exists} onClick={show} data-testid="spec-preview-button">Preview</button>
+        <button disabled={busy || !exists} title="Show the page without writing it" onClick={show} data-testid="spec-preview-button">Preview</button>
         {drafts.includes(ip) && (
           <button disabled={busy} aria-pressed={tables} data-testid="spec-tables-button" title="Edit ports, blocks and connections"
                   onClick={() => { if (!tables) setTables(true); else if (!tablesDirty || window.confirm("Discard the unsaved tables?")) setTables(false); }}>Tables</button>

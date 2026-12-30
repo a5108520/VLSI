@@ -44,7 +44,9 @@ Keep this file current: add every new request, and change a status only after it
 | 30 | Suggest registers from existing RTL; the user can edit them | Not started |
 | 31 | A block from the IP catalog brings the spec of the IP (kept beside ip.yaml) | Not started, needs requirement 6 |
 | 32 | RTL interfaces listed in the Interfaces table; proposals with tick boxes; `block.` suggestions | Done, not reviewed visually |
-| 33 | Connectivity / Port map: reconnect, modify or add connections; type an instance name to list its ports; propose by name or protocol interface (reuse bulk search / edit) | Not started |
+| 33 | Connectivity / Port map: reconnect, modify or add connections; type an instance name to list its ports; propose by name or protocol interface (reuse bulk search / edit) | Done in the Connectivity table: reconnect / disconnect (inputs and outputs), proposals by name and interface; not in Port map; no bit-slice editing |
+| 34 | Wildcard / regexp in connection editing | Done: peer instances, port pattern, disconnect matching |
+| 35 | Edit partial bits: split a row into bit ranges with their own sources | Not started: the edit engine takes one source per port |
 
 ## Proposed order (not yet agreed)
 1. Real editor (14 to 17): toolbar and live preview over the same `sections/*.md` files, so export and version control stay as they are.

@@ -4,6 +4,10 @@ Write the implementation specification of a block or design. Open it with **File
 
 Click an instance: **Properties** has a **Specification** section to create or open its spec. When you export a design dossier and the instance has no IO definition or spec, the export window offers to create it or **Skip**; export is never blocked.
 
+## Changing connections of the real RTL
+
+Open an instance's **Connectivity** tab. Type a new source in **Net** (for an output: the net or parent port it drives), or click the scissors to disconnect. A reconnect replaces only that `.port(...)`; the old net and its other readers stay. **By name** and **By interface** propose wires for unconnected pins, with tick boxes. Then **Review**, **Preview & validate**, check the RTL diff and apply. Nothing is written before that.
+
 ## Start a spec
 
 | Button | What it does |

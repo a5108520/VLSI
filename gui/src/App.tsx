@@ -818,7 +818,7 @@ export default function App() {
         onFilterProblems={filterProblems} onShowSeverity={problemsOfSeverity} /></div>;
     if (t.kind === "ports") return <div className="tab-body"><PortMapView path={t.arg ?? ""} onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
-    if (t.kind === "iconn") return <div className="tab-body"><InstanceConnectivityView path={t.arg ?? ""}
+    if (t.kind === "iconn") return <div className="tab-body"><InstanceConnectivityView key={`ic-${epoch}`} onEdit={viewingOld ? undefined : runEdit} path={t.arg ?? ""}
         onSelectEndpoint={(p) => { onSelectEndpoint(p); setRightTab("properties"); setRightOpen(true); }}
         onSelectInstance={jumpToInstance}
         onOpenConnectivity={openInstConnectivity} onTrace={onTrace} onOpenSource={onOpenSource} /></div>;
