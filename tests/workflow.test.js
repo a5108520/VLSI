@@ -459,6 +459,23 @@ const wm = (subs, key) => { let S = 0, T = 0; subs.forEach(b => { S += b.share *
       const gSkillAfter = afAfterGoal.skills.find(k => k.code === gSkill.code);
       check('direct-edited goal sub-skill persists and derives parent target', gSkillAfter.subs.find(b => b.id === gSub.id).goal === 5 && gSkillAfter.target != null, { subGoal: gSkillAfter.subs.find(b => b.id === gSub.id).goal, target: gSkillAfter.target });
 
+      // Direct-edited unapproved Final shows as provisional draft_final (F) to Admin/Head, hidden from engineer
+      r = await call('POST', '/api/admin/direct-edit', AD, { code: targetE.code, year: 2026, field: 'final_sub:' + gSub.id, newValue: 4, reason: 'admin draft final test' });
+      check('Admin can direct-edit unapproved final_sub on Draft engineer', r.s === 200 && r.j.changed === 1, r);
+      const hmDraftFin = (await call('GET', '/api/heatmap', HEAD)).j.sections.flatMap(s => s.engineers).find(x => x.code === targetE.code);
+      check('unapproved direct-edited Final shows as provisional draft_final in heatmap',
+        !!hmDraftFin && !!hmDraftFin.provisional && hmDraftFin.provisional.stage === 'draft_final' && hmDraftFin.provisional.subLevels[gSub.id] === 4,
+        hmDraftFin && hmDraftFin.provisional);
+      const detDraftFin = (await call('GET', '/api/engineer/' + targetE.code, HEAD)).j;
+      const dSk = detDraftFin.skills.find(k => k.code === gSkill.code);
+      const dSub = dSk && dSk.subs.find(b => b.id === gSub.id);
+      check('engineer detail keeps final=null and exposes draftFinal on unapproved engineer',
+        !!dSub && dSub.final === null && dSub.draftFinal === 4, dSub);
+      const ownDetDraft = (await call('GET', '/api/engineer/' + targetE.code, targetE.email)).j;
+      const ownSubDraft = ownDetDraft.skills.find(k => k.code === gSkill.code).subs.find(b => b.id === gSub.id);
+      check('engineer does NOT see unapproved draftFinal on own record', ownSubDraft.draftFinal === null, ownSubDraft);
+      await call('POST', '/api/admin/direct-edit', AD, { code: targetE.code, year: 2026, field: 'final_sub:' + gSub.id, newValue: '', reason: 'cleanup' });
+
       const mkP = (form, lv, key) => {
         const out = {};
         form.skills.forEach(k => {

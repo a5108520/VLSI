@@ -502,15 +502,31 @@ function engineerRow(year, r, codes, me, cy) {
   const subGoals = {};
   for (const [sid, s] of Object.entries(r.subAss || {})) { if (s.goal_level != null) subGoals[sid] = s.goal_level; }
   let provisional = null;
-  if (!r.approved && (r.status === 'SelfEvaluated' || r.status === 'Reviewed')) {
+  if (!r.approved) {
     const hideRev = !!(me && me.id === r.id && !r.approved && !isAdmin(me));
-    const pStage = r.status === 'Reviewed' && !hideRev ? 'reviewer' : 'self';
-    const pCol = pStage === 'reviewer' ? 'reviewer_level' : 'self_level';
-    const pLevels = {};
-    for (const c of codes) { const v = r.ass[c] ? r.ass[c][pCol] : null; if (v != null) pLevels[c] = v; }
-    const pSubLevels = {};
-    for (const [sid, s] of Object.entries(r.subAss || {})) { if (s[pCol] != null) pSubLevels[sid] = s[pCol]; }
-    provisional = { stage: pStage, levels: pLevels, subLevels: pSubLevels, avg: r1(mean(Object.values(pLevels))) };
+    const hasSr = r.status === 'SelfEvaluated' || r.status === 'Reviewed';
+    const allowRev = r.status === 'Reviewed' && !hideRev;
+    const pLevels = {}, pSubLevels = {};
+    let hasDraftFinal = false;
+    for (const c of codes) {
+      const a = r.ass[c]; if (!a) continue;
+      let v = null;
+      if (!hideRev && a.final_level != null) { v = a.final_level; hasDraftFinal = true; }
+      else if (allowRev && a.reviewer_level != null) v = a.reviewer_level;
+      else if (hasSr && a.self_level != null) v = a.self_level;
+      if (v != null) pLevels[c] = v;
+    }
+    for (const [sid, s] of Object.entries(r.subAss || {})) {
+      let v = null;
+      if (!hideRev && s.final_level != null) { v = s.final_level; hasDraftFinal = true; }
+      else if (allowRev && s.reviewer_level != null) v = s.reviewer_level;
+      else if (hasSr && s.self_level != null) v = s.self_level;
+      if (v != null) pSubLevels[sid] = v;
+    }
+    if (Object.keys(pLevels).length || Object.keys(pSubLevels).length) {
+      const pStage = allowRev ? 'reviewer' : (hasDraftFinal ? 'draft_final' : 'self');
+      provisional = { stage: pStage, levels: pLevels, subLevels: pSubLevels, avg: r1(mean(Object.values(pLevels))) };
+    }
   }
   const ldBySkill = {};
   for (const c of codes) {
@@ -600,7 +616,8 @@ function engineerDetail(code, year, me) {
   const rows = skills.map(k => {
     const a = A[k.code] || {};
     const fin = approved ? a.final_level ?? null : null;
-    return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: ownUnapproved ? null : (a.reviewer_level ?? null), final: fin,
+    const draftFinal = !approved && !ownUnapproved ? (a.final_level ?? null) : null;
+    return { code: k.code, name: k.name, self: a.self_level ?? null, reviewer: ownUnapproved ? null : (a.reviewer_level ?? null), final: fin, draftFinal,
       gap: !ownUnapproved && a.self_level != null && a.reviewer_level != null ? a.reviewer_level - a.self_level : null,
       target: a.target_level ?? null, byYear: years.map(y => (byYear.get(y) || {})[k.code] ?? null),
       selfNote: a.self_note || '', reviewerNote: ownUnapproved ? '' : (a.reviewer_note || ''), finalNote: approved ? (a.final_note || '') : '',
@@ -612,7 +629,7 @@ function engineerDetail(code, year, me) {
   rows.forEach(r => {
     r.subs = (SBd[r.code] || []).map(b => { const x = SA[b.id] || {};
       return { id: b.id, name: b.name, share: b.share, goal: x.goal_level ?? null, self: x.self_level ?? null, reviewer: ownUnapproved ? null : x.reviewer_level ?? null,
-        final: approved ? x.final_level ?? null : null, ldPlan: x.ld_plan || '', ldActual: x.ld_actual || '', byYear: years.map(y => (SBY.get(y) || {})[b.id] ?? null) }; });
+        final: approved ? x.final_level ?? null : null, draftFinal: !approved && !ownUnapproved ? (x.final_level ?? null) : null, ldPlan: x.ld_plan || '', ldActual: x.ld_actual || '', byYear: years.map(y => (SBY.get(y) || {})[b.id] ?? null) }; });
   });
   const fin = rows.map(r => r.final).filter(x => x != null);
   const revRow = me.role !== 'Guest' && e.reviewer_id != null ? one('SELECT name FROM employee WHERE id=?', e.reviewer_id) : null;

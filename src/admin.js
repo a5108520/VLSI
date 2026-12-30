@@ -820,22 +820,16 @@ function peopleAdd(me, body, opts) {
     run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee', y);
     run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) SELECT id, ?, 'Draft', 0, 0, ? FROM employee WHERE role='Engineer'", y, y + '-12-31 12:00');
   }
-  function deriveSkill(id, y, skillId) {   // skill level = weighted mean of the entered sub-skill finals, rounded half up (same formula as the form)
+  function deriveSkillCol(id, y, skillId, subCol, assCol) {   // weighted mean of entered sub-skill values, rounded half up
     let S = 0, T = 0;
     for (const b of all('SELECT b.id, COALESCE(cb.share,b.share) share FROM subskill b LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=? WHERE b.skill_id=? AND b.active_from<=?', y, skillId, y)) {
-      const x = one('SELECT final_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', id, y, b.id);
+      const x = one('SELECT ' + subCol + ' lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', id, y, b.id);
       if (x && x.lv != null) { S += b.share * x.lv; T += b.share; }
     }
-    run('UPDATE assessment SET final_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
+    run('UPDATE assessment SET ' + assCol + '=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
   }
-  function deriveGoal(id, y, skillId) {   // skill personal goal = weighted mean of sub-skill goal_level, rounded half up
-    let S = 0, T = 0;
-    for (const b of all('SELECT b.id, COALESCE(cb.share,b.share) share FROM subskill b LEFT JOIN cycle_subskill cb ON cb.subskill_id=b.id AND cb.year=? WHERE b.skill_id=? AND b.active_from<=?', y, skillId, y)) {
-      const x = one('SELECT goal_level lv FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', id, y, b.id);
-      if (x && x.lv != null) { S += b.share * x.lv; T += b.share; }
-    }
-    run('UPDATE assessment SET target_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', T > 0 ? Math.floor((2 * S + T) / (2 * T)) : null, id, y, skillId);
-  }
+  const deriveSkill = (id, y, skillId) => deriveSkillCol(id, y, skillId, 'final_level', 'final_level');
+  const deriveGoal = (id, y, skillId) => deriveSkillCol(id, y, skillId, 'goal_level', 'target_level');
   function syncStatus(id, y) {   // a past person counts (Approved) as soon as one final level is entered, and goes back to Draft when none is left
     const n = one('SELECT (SELECT COUNT(*) FROM assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) + (SELECT COUNT(*) FROM sub_assessment WHERE employee_id=? AND year=? AND final_level IS NOT NULL) c', id, y, id, y).c;
     run('UPDATE assessment_status SET status=?, updated_at=? WHERE employee_id=? AND year=?', n > 0 ? 'Approved' : 'Draft', y + '-12-31 12:00', id, y);
@@ -1101,6 +1095,35 @@ function peopleAdd(me, body, opts) {
         if (one('SELECT 1 x FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) throw err(409, k.code + ' has sub-skills: edit a sub-skill personal goal (the skill goal is calculated)');
         now = level(); old = row.lv; label = 'Goal ' + k.code;
         if (old !== now) run('UPDATE assessment SET target_level=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id);
+      } else if ((m = /^(self|reviewer)_sub:(\d+)$/.exec(field))) {
+        const col = m[1] === 'self' ? 'self_level' : 'reviewer_level';
+        const sid = Number(m[2]);
+        const row = one('SELECT s.' + col + ' lv, b.skill_id sk, b.name bn, k.code kc FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id JOIN skill k ON k.id=b.skill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, y, sid);
+        if (!row) throw err(404, 'that sub-skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = level(); old = row.lv; label = (m[1] === 'self' ? 'Self ' : 'Reviewer ') + row.kc + ' / ' + row.bn;
+        if (old !== now) { run('UPDATE sub_assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND subskill_id=?', now, e.id, y, sid); deriveSkillCol(e.id, y, row.sk, col, col); }
+      } else if ((m = /^(self|reviewer)_level:([A-Za-z0-9_]+)$/.exec(field))) {
+        const col = m[1] === 'self' ? 'self_level' : 'reviewer_level';
+        const k = one('SELECT id, code FROM skill WHERE code=?', m[2]);
+        const row = k && one('SELECT ' + col + ' lv FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+        if (!row) throw err(404, 'that skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        if (one('SELECT 1 x FROM subskill WHERE skill_id=? AND active_from<=? AND retired=0', k.id, y)) throw err(409, k.code + ' has sub-skills: edit a sub-skill ' + m[1] + ' level (the skill level is calculated)');
+        now = level(); old = row.lv; label = (m[1] === 'self' ? 'Self ' : 'Reviewer ') + k.code;
+        if (old !== now) run('UPDATE assessment SET ' + col + '=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id);
+      } else if ((m = /^ld_(plan|actual)_sub:(\d+)$/.exec(field))) {
+        const col = m[1] === 'plan' ? 'ld_plan' : 'ld_actual';
+        const sid = Number(m[2]);
+        const row = one('SELECT s.' + col + ' v, b.name bn, k.code kc FROM sub_assessment s JOIN subskill b ON b.id=s.subskill_id JOIN skill k ON k.id=b.skill_id WHERE s.employee_id=? AND s.year=? AND s.subskill_id=?', e.id, y, sid);
+        if (!row) throw err(404, 'that sub-skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = blank ? null : String(raw).trim().slice(0, 500); old = row.v; label = 'L&D ' + m[1] + ' ' + row.kc + ' / ' + row.bn;
+        if ((old ?? null) !== now) run('UPDATE sub_assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND subskill_id=?', now, e.id, y, sid);
+      } else if ((m = /^(reviewer|final)_note:([A-Za-z0-9_]+)$/.exec(field))) {
+        const col = m[1] === 'reviewer' ? 'reviewer_note' : 'final_note';
+        const k = one('SELECT id, code FROM skill WHERE code=?', m[2]);
+        const row = k && one('SELECT ' + col + ' v FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+        if (!row) throw err(404, 'that skill does not exist in ' + y + ' (check its "active from" in Skills & sub-skills)');
+        now = blank ? null : String(raw).trim().slice(0, 1000); old = row.v; label = (m[1] === 'reviewer' ? 'Reviewer note ' : 'Approver note ') + k.code;
+        if ((old ?? null) !== now) run('UPDATE assessment SET ' + col + '=?, version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', now, e.id, y, k.id);
       } else if ((m = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field))) {
         const col = m[1] === 'plan' ? 'ld_plan' : 'ld_actual';
         const k = one('SELECT id, code FROM skill WHERE code=?', m[2]);
@@ -1173,6 +1196,131 @@ function peopleAdd(me, body, opts) {
       }
       audit(me.email, 'Batch edit', body.edits.length + ' cells ' + body.year, '-', changed + ' changed, ' + unchanged + ' unchanged, ' + skipped.length + ' skipped (' + reason.slice(0, 200) + ')');
       return { ok: true, changed, unchanged, skipped };
+    });
+  }
+  // Admin: edit an engineer's entire assessment form (Personal goal, Self, Reviewer, Final, Notes, L&D, Status) in one atomic transaction.
+  function directEditForm(me, body) {
+    needAdmin(me);
+    const y = Number(body.year), c = one('SELECT * FROM cycle WHERE year=?', y);
+    if (!c) throw err(404, 'cycle not found');
+    if (c.state === 'Planned') throw err(409, 'a planned year has no records yet; open it first');
+    const closed = c.state === 'Closed';
+    const reason = String(body.reason || '').trim(); if (!reason) throw err(400, 'a reason is required');
+    const e = one("SELECT * FROM employee WHERE code=? AND role='Engineer'", String(body.code || '')); if (!e) throw err(404, 'engineer not found');
+    const DSTATUS_MAP = {
+      Draft: ['Draft', 0],
+      GoalsReview: ['Draft', 2],
+      GoalsSet: ['Draft', 1],
+      SelfEvaluated: ['SelfEvaluated', 1],
+      Reviewed: ['Reviewed', 1],
+      Approved: ['Approved', 1],
+    };
+    const reqDstatus = body.dstatus != null && String(body.dstatus).trim() !== '' ? String(body.dstatus).trim() : null;
+    if (reqDstatus && !DSTATUS_MAP[reqDstatus]) throw err(400, 'invalid status: ' + reqDstatus);
+    const parseLv = (raw, what) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '' || Number(raw) === 0) return null;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 5) throw err(400, what + ' must be 1-5 (0 or blank clears it)');
+      return n;
+    };
+    const skillsIn = body.skills && typeof body.skills === 'object' ? body.skills : {};
+    return tx(() => {
+      run('INSERT OR IGNORE INTO cycle_employee(year,employee_id,name,email,section,department,manager_email,exp_years,role,extra_roles,reviewer_id,approver_id,backup_approver_id,active) SELECT ?, id, name, email, section, department, manager_email, exp_years, role, extra_roles, reviewer_id, approver_id, backup_approver_id, active FROM employee WHERE id=? AND ?=1', y, e.id, closed ? 1 : 0);
+      run("INSERT OR IGNORE INTO assessment_status(employee_id,year,status,opened,updated_after_review,updated_at) VALUES (?,?,'Draft',0,0,?)", e.id, y, stamp());
+      fillPerson(y, e.id);
+      const stBefore = one('SELECT status, goal_done FROM assessment_status WHERE employee_id=? AND year=?', e.id, y);
+      const oldStatus = stBefore ? stBefore.status : 'Draft';
+      let changed = 0, finChanged = false;
+      const actSkills = activeSkills(y);
+      const byCode = Object.fromEntries(actSkills.map(k => [k.code, k]));
+      for (const [code, sk] of Object.entries(skillsIn)) {
+        const k = byCode[code]; if (!k || !sk || typeof sk !== 'object') continue;
+        const curA = one('SELECT * FROM assessment WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id) || {};
+        let skDirty = false;
+        const setTxt = (key, col, max) => {
+          if (!(key in sk)) return;
+          const nv = sk[key] == null || String(sk[key]).trim() === '' ? null : String(sk[key]).trim().slice(0, max);
+          if ((curA[col] ?? null) !== nv) { run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', nv, e.id, y, k.id); skDirty = true; changed++; }
+        };
+        setTxt('reviewerNote', 'reviewer_note', 1000);
+        setTxt('finalNote', 'final_note', 1000);
+        setTxt('ldPlan', 'ld_plan', 500);
+        setTxt('ldActual', 'ld_actual', 500);
+
+        const subs = all('SELECT b.id FROM subskill b WHERE b.skill_id=? AND b.active_from<=? AND (b.retired=0 OR b.id IN (SELECT subskill_id FROM sub_assessment WHERE year=?))', k.id, y, y);
+        if (subs.length) {
+          const okIds = new Set(subs.map(b => String(b.id)));
+          const subsIn = sk.subs && typeof sk.subs === 'object' ? sk.subs : {};
+          let sSelf = false, sRev = false, sFin = false, sGoal = false;
+          for (const [sidStr, sv] of Object.entries(subsIn)) {
+            if (!okIds.has(sidStr) || !sv || typeof sv !== 'object') continue;
+            const sid = Number(sidStr);
+            const curS = one('SELECT * FROM sub_assessment WHERE employee_id=? AND year=? AND subskill_id=?', e.id, y, sid) || {};
+            const updLv = (key, col) => {
+              if (!(key in sv)) return false;
+              const nv = parseLv(sv[key], code + ' sub ' + sid + ' ' + key);
+              if ((curS[col] ?? null) !== nv) {
+                run('UPDATE sub_assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND subskill_id=?', nv, e.id, y, sid);
+                changed++;
+                return true;
+              }
+              return false;
+            };
+            if (updLv('self', 'self_level')) sSelf = true;
+            if (updLv('reviewer', 'reviewer_level')) sRev = true;
+            if (updLv('final', 'final_level')) { sFin = true; finChanged = true; }
+            if (updLv('goal', 'goal_level')) sGoal = true;
+            for (const [tk, tc] of [['ldPlan', 'ld_plan'], ['ldActual', 'ld_actual']]) {
+              if (!(tk in sv)) continue;
+              const nv = sv[tk] == null || String(sv[tk]).trim() === '' ? null : String(sv[tk]).trim().slice(0, 500);
+              if ((curS[tc] ?? null) !== nv) { run('UPDATE sub_assessment SET ' + tc + '=? WHERE employee_id=? AND year=? AND subskill_id=?', nv, e.id, y, sid); changed++; }
+            }
+          }
+          if (sSelf) deriveSkillCol(e.id, y, k.id, 'self_level', 'self_level');
+          if (sRev) deriveSkillCol(e.id, y, k.id, 'reviewer_level', 'reviewer_level');
+          if (sGoal) deriveGoal(e.id, y, k.id);
+          if ('finalOverride' in sk) {
+            const ov = parseLv(sk.finalOverride, code + ' final override');
+            if (ov != null) {
+              if ((curA.final_level ?? null) !== ov) { run('UPDATE assessment SET final_level=? WHERE employee_id=? AND year=? AND skill_id=?', ov, e.id, y, k.id); skDirty = true; finChanged = true; changed++; }
+            } else if (sFin || (curA.final_level != null)) {
+              deriveSkill(e.id, y, k.id);
+              finChanged = true;
+            }
+          } else if (sFin) {
+            deriveSkill(e.id, y, k.id);
+          }
+        } else {
+          for (const [key, col] of [['self', 'self_level'], ['reviewer', 'reviewer_level'], ['final', 'final_level'], ['target', 'target_level']]) {
+            if (!(key in sk)) continue;
+            const nv = parseLv(sk[key], code + ' ' + key);
+            if ((curA[col] ?? null) !== nv) {
+              run('UPDATE assessment SET ' + col + '=? WHERE employee_id=? AND year=? AND skill_id=?', nv, e.id, y, k.id);
+              skDirty = true;
+              if (col === 'final_level') finChanged = true;
+              changed++;
+            }
+          }
+        }
+        if (skDirty) run('UPDATE assessment SET version=version+1 WHERE employee_id=? AND year=? AND skill_id=?', e.id, y, k.id);
+      }
+      let newStatus = oldStatus;
+      let newGoalDone = stBefore ? stBefore.goal_done : 1;
+      if (reqDstatus) {
+        const [st, gd] = DSTATUS_MAP[reqDstatus];
+        if (!stBefore || stBefore.status !== st || stBefore.goal_done !== gd) {
+          run('UPDATE assessment_status SET status=?, goal_done=?, updated_at=? WHERE employee_id=? AND year=?', st, gd, stamp(), e.id, y);
+          changed++;
+        }
+        newStatus = st; newGoalDone = gd;
+      } else if (finChanged && closed) {
+        syncStatus(e.id, y);
+        const s2 = one('SELECT status, goal_done FROM assessment_status WHERE employee_id=? AND year=?', e.id, y);
+        if (s2) { newStatus = s2.status; newGoalDone = s2.goal_done; }
+      }
+      const outDstatus = reqDstatus || newStatus;
+      audit(me.email, 'Admin direct edit form', e.name + ' ' + y, oldStatus, newStatus + ' (' + changed + ' change(s): ' + reason.slice(0, 200) + ')');
+      return { ok: true, changed, status: newStatus, goalDone: newGoalDone, dstatus: outDstatus };
     });
   }
   function mailGet(me, q) { needAdmin(me); if (!mail) throw err(409, 'mail module is not loaded'); return mail.status(Number(q && q.get && q.get('limit')) || 50); }
@@ -1273,6 +1421,7 @@ function peopleAdd(me, body, opts) {
       case 'POST /api/admin/targets/bulk': return targetsBulk(me, year, body);
       case 'POST /api/admin/direct-edit-bulk': return directEditBulk(me, body);
       case 'POST /api/admin/direct-edit-batch': return directEditBatch(me, body);
+      case 'POST /api/admin/direct-edit-form': return directEditForm(me, body);
       case 'GET /api/admin/mail': return mailGet(me, q);
       case 'POST /api/admin/mail/scan': return mailScan(me);
       case 'POST /api/admin/mail/test': return mailTest(me, body);

@@ -2,7 +2,7 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, editGoals: false, goalDraft: new Map(), sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, editGoals: false, goalDraft: new Map(), formAdminAll: false, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
 const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
@@ -263,7 +263,7 @@ function vsGoalText(v, g) {
 function buildEngineersExport(ctx) {
   const { d, pass, engGoalStats, sk, sm } = ctx;
   const list = d.sections.flatMap(s => s.engineers).filter(pass);
-  const stName = gs => gs.src === 'final' ? 'Final' : gs.src === 'reviewer' ? 'Reviewer (provisional)' : gs.src === 'self' ? 'Self (provisional)' : 'Not rated';
+  const stName = gs => gs.src === 'final' ? 'Final' : gs.src === 'draft_final' ? 'Draft Final (unapproved)' : gs.src === 'reviewer' ? 'Reviewer (provisional)' : gs.src === 'self' ? 'Self (provisional)' : 'Not rated';
   const sumHdr = ['Code', 'Name', 'Email', 'Department', 'Section', 'Manager', 'Exp (yrs)', 'Status', 'Rating Stage', 'Avg', 'vs Goal'];
   sk.forEach(c => { sumHdr.push(c, c + ' Goal', c + ' vs Goal'); });
   const sumRows = [sumHdr];
@@ -804,8 +804,8 @@ async function pageEngineers(mode, focus) {
   };
   const goalSummaryTd = e => {
     const gs = engGoalStats(e);
-    const tag = gs.src === 'reviewer' ? ' (Rev.)' : gs.src === 'self' ? ' (Self)' : '';
-    const stageLbl = gs.src === 'final' ? 'Final (official)' : gs.src === 'reviewer' ? 'Reviewer (provisional)' : gs.src === 'self' ? 'Self-eval (provisional)' : 'Not yet rated';
+    const tag = gs.src === 'draft_final' ? ' (Draft)' : gs.src === 'reviewer' ? ' (Rev.)' : gs.src === 'self' ? ' (Self)' : '';
+    const stageLbl = gs.src === 'final' ? 'Final (official)' : gs.src === 'draft_final' ? 'Draft Final (unapproved)' : gs.src === 'reviewer' ? 'Reviewer (provisional)' : gs.src === 'self' ? 'Self-eval (provisional)' : 'Not yet rated';
     if (!gs.withGoal) return '<td class="nv" data-tip="' + esc(e.name + '|No personal goals set') + '">-</td>';
     if (!gs.compared) return '<td data-tip="' + esc(e.name + '|Personal goals set: ' + gs.withGoal + ' skills|Cannot compare until Self-eval / Review / Approval') + '"><span class="gsum gwait">Goals set</span></td>';
     const metOrAbove = gs.met + gs.above;
@@ -859,8 +859,8 @@ async function pageEngineers(mode, focus) {
     const pVal = prov ? (c.sub ? (e.provisional.subLevels || {})[c.id] : (e.provisional.levels || {})[c.code]) : null;
     const valShown = v != null ? v : (pVal != null ? pVal : null);
     const isProv = v == null && pVal != null;
-    const srcTag = isProv ? (e.provisional.stage === 'reviewer' ? 'R' : 'S') : '';
-    const srcLabel = isProv ? (e.provisional.stage === 'reviewer' ? 'Reviewer (provisional)' : 'Self-eval (provisional)') : 'Final (official)';
+    const srcTag = isProv ? (e.provisional.stage === 'draft_final' ? 'F' : e.provisional.stage === 'reviewer' ? 'R' : 'S') : '';
+    const srcLabel = isProv ? (e.provisional.stage === 'draft_final' ? 'Draft Final (unapproved — approve in Assessment form to make official)' : e.provisional.stage === 'reviewer' ? 'Reviewer (provisional)' : 'Self-eval (provisional)') : 'Final (official)';
     const g = e ? (c.sub ? (e.subGoals || {})[c.id] : (e.goals || {})[c.code]) : null;
     if (editingGoals && e) {
       const hasSub = !c.sub && (sm[c.code] || []).length > 0;
@@ -903,7 +903,7 @@ async function pageEngineers(mode, focus) {
     return '<td class="c ' + lvCls(valShown) + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + valShown + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</td>';
   };
   const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
-    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan') + ldTd(e, 'actual') + '</tr>';
+    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
   const draw = () => {
     goalMemo = new Map();
     const flat = S.emode === 'flat';
@@ -926,7 +926,7 @@ async function pageEngineers(mode, focus) {
     engExportCtx = { d, pass, engGoalStats, sk, sm };
     body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(allEngineers) + '</td><td class="l chipcell">' + chips(allEngineers) + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(allEngineers) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
-    const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup></span> Provisional Self / Reviewer (dashed, not yet approved)</span></div>';
+    const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup> / 3<sup>F</sup></span> Provisional Self / Reviewer / Draft Final (dashed, not yet approved)</span></div>';
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. Hover any skill cell for its level definition and personal goal comparison. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
       '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + DORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
@@ -1030,6 +1030,7 @@ function drDetailBody(d) {
     const approved = e.status === 'Approved';
     let v = null, tag = '';
     if (approved && obj.final != null) { v = obj.final; }
+    else if (!approved && obj.draftFinal != null) { v = obj.draftFinal; tag = ' (Draft)'; }
     else if (e.status === 'Reviewed' && obj.reviewer != null) { v = obj.reviewer; tag = ' (Rev.)'; }
     else if ((e.status === 'SelfEvaluated' || e.status === 'Reviewed') && obj.self != null) { v = obj.self; tag = ' (Self)'; }
     if (v == null) return '<td class="nv" data-tip="Goal set, waiting for rating">-</td>';
@@ -1050,18 +1051,26 @@ function drDetailBody(d) {
     ].filter(Boolean);
     const noteTip = noteLines.length ? noteLines.map(x => x[0] + ': ' + x[1]).join('|') : '';
     const noteMk = noteLines.length ? '<span class="notemk" data-tip="' + esc(s.name + ' \u2014 Reviewer / Approver notes|' + noteTip) + '" title="Has reviewer/approver comments">&#128221;</span>' : '';
-    const finDef = s.final != null ? levelDefSummary(s.code, null, s.final) : null;
-    const finTip = s.final != null ? (e.name + ' / ' + s.name + '|Final: ' + s.final + (finDef && finDef.title ? ' \u2014 ' + finDef.title : '') + (finDef && finDef.body ? '|' + finDef.body : '') + '|Click to view definitions or propose a change') : '';
-    const finTd = subs.length ? drLvCell(s.final, s.code, null, 'Final') : '<td class="' + (s.final == null ? 'nv' : 'c ' + lvCls(s.final)) + ' ce"' + ceAttr(e.code, 'final_level:' + s.code, e.name + ' / ' + s.name, s.final == null ? '' : s.final, finTip || undefined) + '>' + (s.final == null ? '-' : s.final) + '</td>';
+    const finShown = s.final != null ? s.final : s.draftFinal;
+    const finProv = s.final == null && s.draftFinal != null;
+    const finDef = finShown != null ? levelDefSummary(s.code, null, finShown) : null;
+    const finTip = finShown != null ? (e.name + ' / ' + s.name + '|' + (finProv ? 'Draft Final (unapproved): ' : 'Final: ') + finShown + (finDef && finDef.title ? ' \u2014 ' + finDef.title : '') + (finDef && finDef.body ? '|' + finDef.body : '') + (finProv ? '|Approve in Assessment form to make official' : '|Click to view definitions or propose a change')) : '';
+    const finTd = subs.length
+      ? (finProv
+        ? '<td class="c ' + lvCls(finShown) + ' prov" data-tip="' + esc(finTip) + '">' + finShown + '<sup class="ptag">F</sup></td>'
+        : drLvCell(s.final, s.code, null, 'Final'))
+      : '<td class="' + (finShown == null ? 'nv' : 'c ' + lvCls(finShown) + (finProv ? ' prov' : '')) + ' ce"' + ceAttr(e.code, 'final_level:' + s.code, e.name + ' / ' + s.name, finShown == null ? '' : finShown, finTip || undefined) + '>' + (finShown == null ? '-' : finShown + (finProv ? '<sup class="ptag">F</sup>' : '')) + '</td>';
     const goalTd = !subs.length && canAdmGoal
       ? '<td class="c">' + (s.target == null ? '-' : s.target) + ' <button type="button" class="btn adg-btn" data-drg-code="' + esc(e.code) + '" data-drg-name="' + esc(e.name) + '" data-drg-year="' + esc(d.year) + '" data-drg-f="goal_level:' + esc(s.code) + '" data-drg-l="' + esc(s.name) + '" data-drg-v="' + (s.target == null ? '' : s.target) + '" data-drg-sk="' + esc(s.code) + '" title="Edit personal goal directly (Admin)">&#9998;</button></td>'
       : '<td' + (subs.length && canAdmGoal ? ' title="Calculated from sub-skills — click the arrow to expand and edit sub-skill goals"' : '') + '>' + (s.target == null ? '-' : s.target) + '</td>';
     body += '<tr class="dr-sk' + (open ? ' sec' : '') + '"><td class="l">' + (subs.length ? '<span class="tg" data-dx="' + esc(s.code) + '" style="cursor:pointer">' + (open ? '&#9662;' : '&#9656;') + '</span>' : '') + esc(s.name) + noteMk + '</td>' + drLvCell(s.self, s.code, null, 'Self') + drLvCell(s.reviewer, s.code, null, 'Reviewer') + finTd + gapc(s.gap) + goalTd + vsGoalTd(s, s.target) + '<td>' + yrs(s.byYear) + '</td></tr>';
     if (open) subs.forEach(b => {
       const g = b.self != null && b.reviewer != null ? b.reviewer - b.self : null;
-      const bFinDef = b.final != null ? levelDefSummary(s.code, b.id, b.final) : null;
-      const bFinTip = b.final != null ? (e.name + ' / ' + s.name + ' / ' + b.name + '|Final: ' + b.final + (bFinDef && bFinDef.title ? ' \u2014 ' + bFinDef.title : '') + (bFinDef && bFinDef.body ? '|' + bFinDef.body : '') + '|Click to view definitions or propose a change') : '';
-      const bFinTd = '<td class="' + (b.final == null ? 'nv' : 'c ' + lvCls(b.final)) + ' ce"' + ceAttr(e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name, b.final == null ? '' : b.final, bFinTip || undefined) + '>' + (b.final == null ? '-' : b.final) + '</td>';
+      const bFinShown = b.final != null ? b.final : b.draftFinal;
+      const bFinProv = b.final == null && b.draftFinal != null;
+      const bFinDef = bFinShown != null ? levelDefSummary(s.code, b.id, bFinShown) : null;
+      const bFinTip = bFinShown != null ? (e.name + ' / ' + s.name + ' / ' + b.name + '|' + (bFinProv ? 'Draft Final (unapproved): ' : 'Final: ') + bFinShown + (bFinDef && bFinDef.title ? ' \u2014 ' + bFinDef.title : '') + (bFinDef && bFinDef.body ? '|' + bFinDef.body : '') + (bFinProv ? '|Approve in Assessment form to make official' : '|Click to view definitions or propose a change')) : '';
+      const bFinTd = '<td class="' + (bFinShown == null ? 'nv' : 'c ' + lvCls(bFinShown) + (bFinProv ? ' prov' : '')) + ' ce"' + ceAttr(e.code, 'final_sub:' + b.id, e.name + ' / ' + s.name + ' / ' + b.name, bFinShown == null ? '' : bFinShown, bFinTip || undefined) + '>' + (bFinShown == null ? '-' : bFinShown + (bFinProv ? '<sup class="ptag">F</sup>' : '')) + '</td>';
       const bGoalTd = canAdmGoal
         ? '<td class="c">' + (b.goal == null ? '-' : b.goal) + ' <button type="button" class="btn adg-btn" data-drg-code="' + esc(e.code) + '" data-drg-name="' + esc(e.name) + '" data-drg-year="' + esc(d.year) + '" data-drg-f="goal_sub:' + b.id + '" data-drg-l="' + esc(s.code + ' / ' + b.name) + '" data-drg-v="' + (b.goal == null ? '' : b.goal) + '" data-drg-sk="' + esc(s.code) + '" data-drg-subid="' + b.id + '" data-drg-subname="' + esc(b.name) + '" title="Edit personal goal directly (Admin)">&#9998;</button></td>'
         : '<td>' + (b.goal == null ? '-' : b.goal) + '</td>';
@@ -1070,7 +1079,7 @@ function drDetailBody(d) {
     const subLds = subs.filter(b => (b.ldPlan && b.ldPlan.trim()) || (b.ldActual && b.ldActual.trim()));
     ld += '<div class="dr-ld"><b>' + esc(s.name) + '</b><div><span>Plan</span> ' + ldSpan(e.code, e.name, s, 'plan') + '</div><div><span>Actual</span> ' + ldSpan(e.code, e.name, s, 'actual') + '</div>' +
       noteLines.map(x => '<div class="dr-note"><span>' + esc(x[0]) + '</span> ' + esc(x[1]) + '</div>').join('') +
-      subLds.map(b => '<div class="dr-subld"><b>' + esc(b.name) + '</b>' + (b.ldPlan ? ' Plan: ' + esc(b.ldPlan) : '') + (b.ldPlan && b.ldActual ? ' &middot;' : '') + (b.ldActual ? ' Actual: ' + esc(b.ldActual) : '') + '</div>').join('') +
+      subLds.map(b => '<div class="dr-subld"><b>' + esc(b.name) + '</b> Plan: ' + ldSubSpan(e.code, e.name, s.code, b, 'plan') + ' &middot; Actual: ' + ldSubSpan(e.code, e.name, s.code, b, 'actual') + '</div>').join('') +
       '</div>';
   });
   return '<p class="lead">Self and reviewer levels are shown here only; the official level is Final (approved). Hover any level for its definition. Click the arrow on a skill for its sub-skills.</p>' +
@@ -1106,6 +1115,7 @@ function profileVsGoal(e, obj, goal) {
   if (goal == null) return '';
   let v = null, tag = '';
   if (e.status === 'Approved' && obj.final != null) v = obj.final;
+  else if (e.status !== 'Approved' && obj.draftFinal != null) { v = obj.draftFinal; tag = ' (Draft)'; }
   else if (e.status === 'Reviewed' && obj.reviewer != null) { v = obj.reviewer; tag = ' (Rev.)'; }
   else if ((e.status === 'SelfEvaluated' || e.status === 'Reviewed') && obj.self != null) { v = obj.self; tag = ' (Self)'; }
   if (v == null) return '';
@@ -1258,10 +1268,15 @@ async function exportProfile(kind) {
 }
 function drawerHtml() {
   const d = drData, e = d.engineer;
+  const isAdmDr = !!M && (M.me.roles || [M.me.role]).includes('Admin');
+  const cyDr = M && M.years ? M.years.find(y => String(y.year) === String(d.year)) : null;
+  const canAdmAllDr = isAdmDr && (!cyDr || cyDr.state !== 'Planned');
   const body = drView === 'history' ? (drHist ? drHistBody(drHist) : '<p class="lead">Loading...</p>') : drDetailBody(d);
   return '<div class="dr-h"><div><b class="dr-t">' + esc(e.name) + '</b> ' + pill(e.dstatus || e.status, e) + '<div class="dr-s">' + esc(e.email) + ' &middot; ' + esc(e.manager) + ' &middot; ' + (e.exp == null ? '-' : e.exp) + ' yrs &middot; Section ' + esc(e.section) + '</div></div><button class="btn" data-dclose="1">&times; Close</button></div>' +
     '<div class="dr-b"><div class="sumbar"><b>Avg final ' + fmt(d.avg) + '</b> &middot; ' + esc(STAT[e.status]) + ' &middot; target = next-cycle target per skill, set by Admin</div>' +
-    '<div class="tabs"><button class="tab' + (drView === 'detail' ? ' on' : '') + '" data-dview="detail">Detail</button><button class="tab' + (drView === 'history' ? ' on' : '') + '" data-dview="history">History</button><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a><span class="sp"></span>' +
+    '<div class="tabs"><button class="tab' + (drView === 'detail' ? ' on' : '') + '" data-dview="detail">Detail</button><button class="tab' + (drView === 'history' ? ' on' : '') + '" data-dview="history">History</button><a class="tab" href="#form/' + esc(e.code) + '">Assessment form</a>' +
+    (canAdmAllDr ? '<button type="button" class="btn" data-dr-admall="' + esc(e.code) + '" title="Open Assessment form with all columns unlocked (Self, Reviewer, Final, Goal, Notes, L&amp;D, Status)">&#9998; Edit all (Admin)</button>' : '') +
+    '<span class="sp"></span>' +
     '<button type="button" class="btn" data-pexp="xlsx" title="Download 2-sheet Excel profile (Current cycle + History)">Excel</button>' +
     '<button type="button" class="btn" data-pexp="csv" title="Download CSV of current cycle skills &amp; sub-skills">CSV</button>' +
     '<button type="button" class="btn" data-pexp="print" title="Print or Save as PDF (clean engineer profile)">PDF / Print</button></div>' +
@@ -1306,6 +1321,16 @@ document.addEventListener('click', e => {
     }
     return;
   }
+  if (t.closest('.ldbox')) { e.stopPropagation(); return; }
+  const drAdm = t.closest('[data-dr-admall]');
+  if (drAdm) {
+    e.stopPropagation();
+    const cd = drAdm.dataset.drAdmall;
+    S.formAdminAll = true;
+    closeDrawer();
+    location.hash = '#form/' + encodeURIComponent(cd);
+    return;
+  }
   const rw = t.closest('[data-eng]'); if (rw) openDrawer(rw.dataset.eng);
 });
 document.addEventListener('change', e => {
@@ -1316,7 +1341,10 @@ document.addEventListener('change', e => {
   const b1 = el.querySelector('.dr-b'); el.scrollTop = st[0]; if (b1) b1.scrollTop = st[1];
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drCode && !document.querySelector('.fpop')) closeDrawer(); });
-window.addEventListener('hashchange', () => { if (!/^#(engineer|history)\//.test(location.hash)) closeDrawer(); });
+window.addEventListener('hashchange', () => {
+  if (!/^#(engineer|history)\//.test(location.hash)) closeDrawer();
+  if (!/^#form\//.test(location.hash)) S.formAdminAll = false;
+});
 window.addEventListener('sd:changed', () => { if (drCode) openDrawer(drCode, null, drView); });
 async function pageEngineer(code) {
   const d = await api('/api/engineer/' + encodeURIComponent(code));

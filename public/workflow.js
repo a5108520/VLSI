@@ -30,7 +30,21 @@ async function pageForm(code) {
   const canReq = f.cycleState === 'Open' && e.status === 'Approved';
   const goalMode = f.stage === 'goal' && f.canEdit;   // first step: the engineer sets a personal goal per sub-skill
   const rq = (field, old) => (canReq ? '<td><button class="btn" data-rq="' + esc(field) + '" data-old="' + (old == null ? '' : old) + '">Request edit</button></td>' : '');
+  const canAdminAll = !!f.adminEdit && f.cycleState !== 'Planned';
+  const adminAll = canAdminAll && !!(typeof S !== 'undefined' && S.formAdminAll);
+  const canLdPlan = !adminAll && f.canEdit && (f.stage === 'goal' || (f.stage === 'self' && !f.goalFlow));
+  const canLdActual = !adminAll && f.canEdit && f.stage === 'self';
+  const canAdminGoal = !!f.adminEdit && f.cycleState !== 'Planned' && !goalMode && !adminAll;
+  const adgBtn = (field, lbl, val) => canAdminGoal
+    ? ' <button type="button" class="btn adg-btn" data-adg-f="' + esc(field) + '" data-adg-l="' + esc(lbl) + '" data-adg-v="' + (val == null ? '' : val) + '" title="Edit personal goal directly (Admin)">&#9998;</button>'
+    : '';
   const noteCell = k => {
+    if (adminAll) {
+      return '<td class="wrap">' +
+        '<span class="af-note-lbl">Reviewer:</span><textarea class="ta" data-af-rn="' + esc(k.code) + '" maxlength="1000" placeholder="Reviewer comment">' + esc(k.reviewerNote) + '</textarea>' +
+        '<span class="af-note-lbl">Approver:</span><textarea class="ta" data-af-fn="' + esc(k.code) + '" maxlength="1000" placeholder="Approver comment">' + esc(k.finalNote) + '</textarea>' +
+      '</td>';
+    }
     if (f.canEdit && key[1]) {
       const ctx = key[0] === 'final' && k.reviewerNote ? '<div class="revnote-ctx"><b>Reviewer:</b> ' + esc(k.reviewerNote) + '</div>' : '';
       const ph = key[0] === 'final' ? 'Approver comment (required if overriding calculated level or differing >= 2 from reviewer)' : 'Reviewer comment / feedback (optional)';
@@ -39,39 +53,51 @@ async function pageForm(code) {
     const t = [['Reviewer', k.reviewerNote], ['Approver', k.finalNote]].filter(x => x[1]).map(x => '<b>' + x[0] + ':</b> ' + esc(x[1])).join('<br>');
     return '<td class="wrap">' + (t || '-') + '</td>';
   };
-  let body = '';
-  const canLdPlan = f.canEdit && (f.stage === 'goal' || (f.stage === 'self' && !f.goalFlow));
-  const canLdActual = f.canEdit && f.stage === 'self';
-  const ldCells = k => (canLdPlan
-    ? '<td class="wrap"><textarea class="ta" data-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td>'
-    : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td>') +
-    (canLdActual
-      ? '<td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
-      : '<td class="wrap">' + esc(k.ldActual || '-') + '</td>');
-  const canAdminGoal = !!f.adminEdit && f.cycleState !== 'Planned' && !goalMode;
-  const adgBtn = (field, lbl, val) => canAdminGoal
-    ? ' <button type="button" class="btn adg-btn" data-adg-f="' + esc(field) + '" data-adg-l="' + esc(lbl) + '" data-adg-v="' + (val == null ? '' : val) + '" title="Edit personal goal directly (Admin)">&#9998;</button>'
-    : '';
+  const ldCells = k => {
+    if (adminAll) {
+      return '<td class="wrap"><textarea class="ta" data-af-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td>' +
+        '<td class="wrap"><textarea class="ta" data-af-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>';
+    }
+    return (canLdPlan
+      ? '<td class="wrap"><textarea class="ta" data-ldp="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(k.ldPlan) + '</textarea></td>'
+      : '<td class="wrap">' + esc(k.ldPlan || '-') + '</td>') +
+      (canLdActual
+        ? '<td class="wrap"><textarea class="ta" data-lda="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(k.ldActual) + '</textarea></td>'
+        : '<td class="wrap">' + esc(k.ldActual || '-') + '</td>');
+  };
   f.skills.forEach(k => {
     const has = k.subs.length > 0;
-    const tg = (goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : (!has && canAdminGoal ? '<td class="c">' + (k.target == null ? '-' : k.target) + adgBtn('goal_level:' + k.code, k.name, k.target) + '</td>' : cell(k.target));
+    const tg = adminAll
+      ? (has ? cell(k.target) : '<td>' + sel('data-af-k="' + esc(k.code) + '" data-af-col="target"', k.target) + '</td>')
+      : ((goalMode && !has) || (f.canEdit && key[0] === 'self' && !f.goalFlow) ? '<td>' + sel('data-tg="' + esc(k.code) + '"', k.target) + '</td>' : (!has && canAdminGoal ? '<td class="c">' + (k.target == null ? '-' : k.target) + adgBtn('goal_level:' + k.code, k.name, k.target) + '</td>' : cell(k.target)));
     const lc = col => {
+      if (adminAll) {
+        if (has) return col === 'final' ? '<td>' + sel('data-af-ov="' + esc(k.code) + '" title="Leave on calc. to auto-derive from sub-skills, or override 1-5"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
+        return '<td>' + sel('data-af-k="' + esc(k.code) + '" data-af-col="' + col + '"', k[col]) + '</td>';
+      }
       if (!f.canEdit || key[0] !== col) return cell(k[col]);
       if (has) return col === 'final' ? '<td>' + sel('data-ov="' + esc(k.code) + '" title="Leave on calculated unless you override it with a comment"', k.override ? k.final : null, 'calc.') + '</td>' : cell(k[col]);
       return '<td>' + sel('data-k="' + esc(k.code) + '"', k[col]) + '</td>';
     };
     body += '<tr class="' + (has ? 'sec' : '') + '"><td class="l">' + esc(k.name) + (has ? ' <small class="nv">calculated from sub-skills</small>' : '') + (k.override ? ' <span class="badge" style="background:#f59e0b">override</span>' : '') + '</td>' +
-      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
+      lc('self') + lc('reviewer') + lc('final') + noteCell(k) + ldCells(k) + tg + (!adminAll && canReq ? (has ? '<td></td>' : rq('final_level:' + k.code, k.final)) : '') + '</tr>';
     k.subs.forEach(b => {
-      const sc = col => (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
-      const subLd = (canLdPlan
-        ? '<td class="wrap"><textarea class="ta" data-sub-ldp="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td>'
-        : '<td class="wrap">' + esc(b.ldPlan || '-') + '</td>') +
-        (canLdActual
-          ? '<td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
-          : '<td class="wrap">' + esc(b.ldActual || '-') + '</td>');
-      const gCell = goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : (canAdminGoal ? '<td class="c">' + (b.goal == null ? '-' : b.goal) + adgBtn('goal_sub:' + b.id, k.code + ' / ' + b.name, b.goal) + '</td>' : cell(b.goal));
-      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + gCell + rq('final_sub:' + b.id, b.final) + '</tr>';
+      const sc = col => adminAll
+        ? '<td class="sbc">' + sel('data-af-sub="' + b.id + '" data-af-k="' + esc(k.code) + '" data-af-col="' + col + '"', b[col]) + '</td>'
+        : (f.canEdit && key[0] === col ? '<td class="sbc">' + sel('data-sub="' + b.id + '" data-k="' + esc(k.code) + '"', col === 'final' && b[col] == null ? b.reviewer : b[col]) + '</td>' : cell(b[col]));
+      const subLd = adminAll
+        ? '<td class="wrap"><textarea class="ta" data-af-sub-ldp="' + b.id + '" data-af-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td>' +
+          '<td class="wrap"><textarea class="ta" data-af-sub-lda="' + b.id + '" data-af-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
+        : ((canLdPlan
+            ? '<td class="wrap"><textarea class="ta" data-sub-ldp="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Planned learning">' + esc(b.ldPlan) + '</textarea></td>'
+            : '<td class="wrap">' + esc(b.ldPlan || '-') + '</td>') +
+            (canLdActual
+              ? '<td class="wrap"><textarea class="ta" data-sub-lda="' + b.id + '" data-k="' + esc(k.code) + '" maxlength="500" placeholder="Learning done">' + esc(b.ldActual) + '</textarea></td>'
+              : '<td class="wrap">' + esc(b.ldActual || '-') + '</td>'));
+      const gCell = adminAll
+        ? '<td class="sbc">' + sel('data-af-sub="' + b.id + '" data-af-k="' + esc(k.code) + '" data-af-col="goal"', b.goal) + '</td>'
+        : (goalMode ? '<td class="sbc">' + sel('data-goal="' + b.id + '" data-gk="' + esc(k.code) + '"', b.goal) + '</td>' : (canAdminGoal ? '<td class="c">' + (b.goal == null ? '-' : b.goal) + adgBtn('goal_sub:' + b.id, k.code + ' / ' + b.name, b.goal) + '</td>' : cell(b.goal)));
+      body += '<tr class="sub"><td class="l">' + esc(b.name) + ' <small class="nv">' + b.share + '%</small></td>' + sc('self') + sc('reviewer') + sc('final') + '<td></td>' + subLd + gCell + (!adminAll ? rq('final_sub:' + b.id, b.final) : '') + '</tr>';
     });
   });
   const b = (id, label) => '<button class="btn" id="' + id + '">' + label + '</button>';
@@ -94,18 +120,31 @@ async function pageForm(code) {
   if (wt && wt.name) routeParts.push('Watcher (' + esc(wt.role || 'Approver') + '): <b>' + esc(wt.name) + '</b>');
   if (f.canConfirmGoals && rt.nextReceiver) routeParts.push('Confirm sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
   else if (f.canSubmit && rt.nextReceiver) routeParts.push('Submit sends to: <b>' + esc(fmtRec(rt.nextReceiver)) + '</b> (' + esc(rt.nextReceiver.role) + ')');
+  const stOpts = (f.goalFlow ? ['Draft', 'GoalsReview', 'GoalsSet', 'SelfEvaluated', 'Reviewed', 'Approved'] : ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved']);
+  const curDst = e.dstatus || e.status;
+  const adminBar = adminAll
+    ? '<div class="gedit-bar">' +
+        '<span><b>Admin edit all</b> &mdash; edit any stage directly (audited).</span>' +
+        '<label style="display:inline-flex;align-items:center;gap:5px;font-weight:700">Status <select id="adFormStatus">' + stOpts.map(s => '<option value="' + s + '"' + (s === curDst ? ' selected' : '') + '>' + esc(STAT[s] || s) + '</option>').join('') + '</select></label>' +
+        '<input type="text" id="adFormReason" class="gedit-reason" placeholder="Reason for audit log" value="' + esc(sessionStorage.getItem('sd_direct_reason') || 'Admin full assessment edit') + '">' +
+        '<button type="button" class="btn pri" id="bAdminSaveAll">Save all (Admin)</button>' +
+        '<button type="button" class="btn" id="bAdminCancelAll">Cancel</button>' +
+      '</div>'
+    : '';
   $('#view').innerHTML =
     '<div class="crumb"><a href="#heatmap">Heatmap</a> &rsaquo; <a href="#engineer/' + esc(e.code) + '">' + esc(e.name) + '</a> &rsaquo; Assessment form ' + f.year + '</div>' +
     '<h2 class="pg">' + esc(e.name) + ' ' + pill(e.dstatus || e.status, e) + '</h2>' +
-    '<p class="lead">Stage: ' + stageName + (f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + (f.testAdmin ? ' <b>[Admin test mode]</b>' : f.adminEdit && (f.canEdit || f.canConfirmGoals) ? ' <b>[Admin]</b>' : '') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + stageHelp + '</p>' +
+    '<p class="lead">Stage: ' + stageName + (adminAll ? ' (Admin edit all)' : f.canEdit ? ' (you can edit)' : f.canConfirmGoals ? ' (review &amp; confirm)' : ' (read-only for you)') + (f.testAdmin ? ' <b>[Admin test mode]</b>' : f.adminEdit && (adminAll || f.canEdit || f.canConfirmGoals) ? ' <b>[Admin]</b>' : '') + '. Cycle ' + f.year + ' is ' + esc(f.cycleState.toLowerCase()) + '.' + (adminAll ? ' Edit Self, Reviewer, Final, Personal goals, Notes, L&amp;D, and Status directly, then click <b>Save all (Admin)</b>.' : stageHelp) + '</p>' +
     (routeParts.length ? '<p class="lead" style="margin-top:-8px">' + routeParts.join(' &middot; ') + '</p>' : '') +
     (f.sentBack ? '<div class="sent"><b>Sent back for revision by ' + esc(f.sentBack.byName || f.sentBack.by) + '</b> (' + esc(f.sentBack.ts) + '): ' + esc(f.sentBack.comment) + '</div>' : '') +
     (f.goalFeedback ? '<div class="gfb"><b>Goal confirmed by ' + esc(f.goalFeedback.byName || f.goalFeedback.by) + '</b> (' + esc(f.goalFeedback.ts) + '): ' + esc(f.goalFeedback.comment) + '</div>' : '') +
     '<div class="tabs"><a class="tab" href="#engineer/' + esc(e.code) + '">&larr; Back to engineer</a>' +
-    (f.canEdit ? b('bSave', 'Save draft') : '') + (f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
-    (f.canConfirmGoals ? '<button class="btn blue" id="bConfirmGoals">Confirm goals</button>' : '') +
-    (f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (f.canApprove ? b('bApprove', 'Final & Approve') : '') + (f.canReject ? b('bReject', 'Send back') : '') + '</div>' +
-    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Reviewer / Approver notes</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    (!adminAll && f.canEdit ? b('bSave', 'Save draft') : '') + (!adminAll && f.canSubmit ? b('bSubmit', 'Submit ' + stageName.toLowerCase()) : '') +
+    (!adminAll && f.canConfirmGoals ? '<button class="btn blue" id="bConfirmGoals">Confirm goals</button>' : '') +
+    (!adminAll && f.canEdit && (f.pastYears || []).length && (!f.goalFlow || f.stage === 'goal') ? ' <label>Fill from past year <select id="pastY">' + f.pastYears.map(y => '<option>' + y + '</option>').join('') + '</select></label> ' + b('bPastFill', 'Fill') : '') + (!adminAll && f.canReopenGoals ? b('bReopen', 'Reopen goals') : '') + (!adminAll && f.canApprove ? b('bApprove', 'Final & Approve') : '') + (!adminAll && f.canReject ? b('bReject', 'Send back') : '') +
+    (canAdminAll ? '<span class="sp"></span><button type="button" class="btn' + (adminAll ? ' pri' : '') + '" id="bAdminAll" title="Unlock every column (Personal goal, Self, Reviewer, Final, Notes, L&amp;D, and Status) for direct Admin editing">&#9998; ' + (adminAll ? 'Editing all (Admin)' : 'Admin edit all') + '</button>' : '') + '</div>' +
+    adminBar +
+    '<div class="tblw"><table><thead><tr><th class="l">Skill / sub-skill</th><th>Self</th><th>Reviewer</th><th>Final</th><th class="l">Reviewer / Approver notes</th><th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th><th title="Your own goal level for this skill. It is not the section or department target (Team targets).">Personal goal</th>' + (!adminAll && canReq ? '<th>Change</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<p class="lead" style="margin-top:10px">Edits after approval need the approver&#39;s sign-off. See <a href="#requests">Requests</a>.</p>' + levelLegend() + levelDefs(f.skills.map(k => k.code));
 
   const collect = () => {
@@ -148,6 +187,42 @@ async function pageForm(code) {
       document.querySelectorAll('#view textarea[data-sub-lda]').forEach(t => put(t, p.subLdActual && p.subLdActual[t.dataset.subLda]));
       note(n ? 'Filled ' + n + ' empty field(s) from ' + p.from + '. Check them, then Save draft.' : 'Nothing to fill: the editable fields are not empty or ' + p.from + ' has no matching values', n > 0);
     } catch (err) { note(err.message, false); }
+  };
+  if ($('#bAdminAll')) $('#bAdminAll').onclick = () => { S.formAdminAll = !S.formAdminAll; pageForm(code); };
+  if ($('#bAdminCancelAll')) $('#bAdminCancelAll').onclick = () => { S.formAdminAll = false; pageForm(code); };
+  if ($('#bAdminSaveAll')) $('#bAdminSaveAll').onclick = async () => {
+    const rEl = $('#adFormReason'), reason = rEl ? rEl.value.trim() : '';
+    if (!reason) { note('Please enter a reason for the audit log', false); if (rEl) rEl.focus(); return; }
+    const skills = {};
+    const ensure = c => (skills[c] = skills[c] || {});
+    const ensureSub = (c, sid) => { ensure(c).subs = ensure(c).subs || {}; return (ensure(c).subs[sid] = ensure(c).subs[sid] || {}); };
+    document.querySelectorAll('#view select[data-af-k][data-af-col]:not([data-af-sub])').forEach(s => {
+      ensure(s.dataset.afK)[s.dataset.afCol] = s.value === '' ? null : Number(s.value);
+    });
+    document.querySelectorAll('#view select[data-af-ov]').forEach(s => {
+      ensure(s.dataset.afOv).finalOverride = s.value === '' ? null : Number(s.value);
+    });
+    document.querySelectorAll('#view select[data-af-sub]').forEach(s => {
+      ensureSub(s.dataset.afK, s.dataset.afSub)[s.dataset.afCol] = s.value === '' ? null : Number(s.value);
+    });
+    document.querySelectorAll('#view textarea[data-af-rn]').forEach(t => { ensure(t.dataset.afRn).reviewerNote = t.value; });
+    document.querySelectorAll('#view textarea[data-af-fn]').forEach(t => { ensure(t.dataset.afFn).finalNote = t.value; });
+    document.querySelectorAll('#view textarea[data-af-ldp]').forEach(t => { ensure(t.dataset.afLdp).ldPlan = t.value; });
+    document.querySelectorAll('#view textarea[data-af-lda]').forEach(t => { ensure(t.dataset.afLda).ldActual = t.value; });
+    document.querySelectorAll('#view textarea[data-af-sub-ldp]').forEach(t => { ensureSub(t.dataset.afK, t.dataset.afSubLdp).ldPlan = t.value; });
+    document.querySelectorAll('#view textarea[data-af-sub-lda]').forEach(t => { ensureSub(t.dataset.afK, t.dataset.afSubLda).ldActual = t.value; });
+    const dstatus = $('#adFormStatus') ? $('#adFormStatus').value : undefined;
+    const btn = $('#bAdminSaveAll'); btn.disabled = true; btn.textContent = 'Saving...';
+    try {
+      const res = await post('/api/admin/direct-edit-form', { code: e.code, year: f.year, dstatus, reason, skills });
+      sessionStorage.setItem('sd_direct_reason', reason);
+      S.formAdminAll = false;
+      await pageForm(code);
+      note('Saved all changes (Admin) · ' + res.changed + ' update(s) · Status: ' + (STAT[res.dstatus] || res.status), true);
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Save all (Admin)';
+      note(err.message, false);
+    }
   };
   if ($('#bReopen')) $('#bReopen').onclick = async () => { if (await mConfirm('Reopen goals', 'Personal goals and L&D plan will reopen for editing and require reviewer confirmation again before self-evaluation. The change is audited.', 'Reopen')) act('/reopen-goals', {}, 'Goals reopened'); };
   if ($('#bSave')) $('#bSave').onclick = () => act('/save', { levels: collect() }, 'Saved');

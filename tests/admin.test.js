@@ -729,5 +729,42 @@ const saveSk = (b, confirm) => A('POST', '/api/admin/skills/save', { skills: b, 
   check('closed 2026 still shows its 48 engineers after the placeholder people were deactivated', r.s === 200 && r.j.kpi.engineers === 48, r.j && r.j.kpi);
   r = await call('GET', '/api/admin/people', BOOT);
   check('people list shows the inactive placeholders and no placeholders left', r.s === 200 && r.j.inactive.length >= 50 && r.j.placeholderCount === 0, r.j && r.j.inactive && r.j.inactive.length);
+
+  // ---- full Admin edit capabilities: direct-edit (self/reviewer/L&D sub/notes) + direct-edit-form + cell-info sub-skill L&D
+  const fNew = (await call('GET', '/api/form/NEW_ENG', BOOT, undefined, 2027)).j;
+  const fSk = fNew.skills.find(k => k.subs && k.subs.length);
+  const fSub = fSk.subs[0];
+  r = await call('POST', '/api/admin/direct-edit', BOOT, { code: 'NEW_ENG', year: 2027, field: 'self_sub:' + fSub.id, newValue: 3, reason: 'adm self' });
+  check('Admin direct-edit supports self_sub', r.s === 200 && r.j.changed === 1, r);
+  r = await call('POST', '/api/admin/direct-edit', BOOT, { code: 'NEW_ENG', year: 2027, field: 'reviewer_sub:' + fSub.id, newValue: 4, reason: 'adm rev' });
+  check('Admin direct-edit supports reviewer_sub', r.s === 200 && r.j.changed === 1, r);
+  r = await call('POST', '/api/admin/direct-edit', BOOT, { code: 'NEW_ENG', year: 2027, field: 'ld_plan_sub:' + fSub.id, newValue: 'Take UPF course', reason: 'adm ld' });
+  check('Admin direct-edit supports ld_plan_sub', r.s === 200 && r.j.changed === 1, r);
+  r = await call('POST', '/api/admin/direct-edit', BOOT, { code: 'NEW_ENG', year: 2027, field: 'reviewer_note:' + fSk.code, newValue: 'Strong progress', reason: 'adm rn' });
+  check('Admin direct-edit supports reviewer_note', r.s === 200 && r.j.changed === 1, r);
+  r = await call('GET', '/api/cell-info?code=NEW_ENG&field=' + encodeURIComponent('ld_plan_sub:' + fSub.id), BOOT, undefined, 2027);
+  check('cell-info supports ld_plan_sub with directEdit=true for Admin', r.s === 200 && r.j.value === 'Take UPF course' && r.j.directEdit === true, r.j);
+
+  r = await call('POST', '/api/admin/direct-edit-form', 'new.eng@renesas.com', { code: 'NEW_ENG', year: 2027, dstatus: 'Approved', reason: 'nope', skills: {} }, 2027);
+  check('non-admin cannot call direct-edit-form -> 403', r.s === 403, r);
+  const fullSkills = {};
+  fullSkills[fSk.code] = {
+    reviewerNote: 'Rev note full',
+    finalNote: 'App note full',
+    ldPlan: 'Skill plan full',
+    ldActual: 'Skill actual full',
+    subs: { [fSub.id]: { self: 2, reviewer: 3, final: 4, goal: 5, ldPlan: 'Sub plan full', ldActual: 'Sub actual full' } },
+  };
+  r = await call('POST', '/api/admin/direct-edit-form', BOOT, { code: 'NEW_ENG', year: 2027, dstatus: 'Approved', reason: 'admin full edit test', skills: fullSkills }, 2027);
+  check('Admin direct-edit-form saves all fields & sets status Approved atomically', r.s === 200 && r.j.changed > 0 && r.j.status === 'Approved', r);
+  const detFull = (await call('GET', '/api/engineer/NEW_ENG', BOOT, undefined, 2027)).j;
+  const dSkF = detFull.skills.find(k => k.code === fSk.code);
+  const dSubF = dSkF.subs.find(b => b.id === fSub.id);
+  check('direct-edit-form persists self, reviewer, final, goal, notes, skill & sub-skill L&D and approves',
+    detFull.engineer.status === 'Approved' && dSubF.self === 2 && dSubF.reviewer === 3 && dSubF.final === 4 && dSubF.goal === 5 &&
+    dSkF.reviewerNote === 'Rev note full' && dSkF.finalNote === 'App note full' &&
+    dSkF.ldPlan === 'Skill plan full' && dSkF.ldActual === 'Skill actual full' &&
+    dSubF.ldPlan === 'Sub plan full' && dSubF.ldActual === 'Sub actual full',
+    { status: detFull.engineer.status, dSubF, notes: [dSkF.reviewerNote, dSkF.finalNote], ld: [dSkF.ldPlan, dSkF.ldActual] });
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

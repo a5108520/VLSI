@@ -821,6 +821,14 @@ tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc;
 .pl-subcnt { display:inline-block; padding:1px 7px; border-radius:999px; background:#e0e7ff; color:#3730a3; font-size:.64rem; font-weight:800; white-space:nowrap; }
 .pl-addsub { padding:2px 7px; font-size:.68rem; margin-left:4px; }
 .adg-btn { padding:1px 6px; font-size:.72rem; margin-left:5px; vertical-align:middle; }
+.ldcell { padding:3px 5px !important; }
+.ldbox { max-height:76px; overflow-y:auto; min-width:190px; max-width:300px; text-align:left; font-size:.75rem; line-height:1.35; padding:2px 4px; }
+.lditem { padding:2px 3px; border-radius:4px; word-break:break-word; }
+.lditem + .lditem { border-top:1px dashed #e2e8f0; margin-top:2px; padding-top:3px; }
+.lditem b { color:#14215c; font-weight:700; }
+.lditem:hover { background:#eff6ff; }
+.af-note-lbl { display:block; font-size:.68rem; font-weight:700; color:#475569; margin:3px 0 1px; text-align:left; }
+.af-note-lbl:first-child { margin-top:0; }
 .gedit-cell { padding:3px 4px !important; white-space:nowrap; }
 .gedit-sel { width:44px; padding:2px 3px; font-size:.78rem; font-weight:700; border:1px solid #cbd5e1; border-radius:6px; background:rgba(255,255,255,.85); color:#14215c; cursor:pointer; text-align:center; }
 .gedit-cell.gdirty { outline:2px solid #2563eb; outline-offset:-2px; }

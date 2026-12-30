@@ -357,6 +357,8 @@ function create(db, { visible }) {
   const fieldLabel = f => {
     if (f === 'exp_years') return 'experience';
     const lm = /^ld_(plan|actual):(.+)$/.exec(f); if (lm) return 'L&D ' + lm[1] + ' / ' + lm[2];
+    const lms = /^ld_(plan|actual)_sub:(\d+)$/.exec(f);
+    if (lms) { const b = one('SELECT b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(lms[2])); return b ? 'L&D ' + lms[1] + ' / ' + b.code + ' / ' + b.name : f; }
     const m = /^final_sub:(\d+)$/.exec(f);
     if (m) { const b = one('SELECT b.name, k.code FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(m[1])); return b ? b.code + ' / ' + b.name : f; }
     return f.replace('final_level:', '');
@@ -498,7 +500,7 @@ function create(db, { visible }) {
     const field = String(q.get('field') || '');
     const st = one('SELECT status FROM assessment_status WHERE employee_id=? AND year=?', e.id, year);
     const cy = one('SELECT state FROM cycle WHERE year=?', year);
-    const sm = /^final_sub:(\d+)$/.exec(field), km = /^final_level:([A-Za-z0-9_]+)$/.exec(field), lm = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field);
+    const sm = /^final_sub:(\d+)$/.exec(field), km = /^final_level:([A-Za-z0-9_]+)$/.exec(field), lm = /^ld_(plan|actual):([A-Za-z0-9_]+)$/.exec(field), lms = /^ld_(plan|actual)_sub:(\d+)$/.exec(field);
     const mine = me.id === e.id, rev = canReview(me, e), open = !!cy && cy.state === 'Open', approved = !!st && st.status === 'Approved', ta = isAdmin(me);
     let kind = 'level', value = null, lv = null, allowed = false, why = '', goal = null, selfLevel = null, reviewerLevel = null, subName = null;
     const hideRev = mine && !approved && !ta;
@@ -517,6 +519,15 @@ function create(db, { visible }) {
       value = lv;
       allowed = (mine || rev || ta) && open && !(km && hasSubs(year, km[1]));
       why = !(mine || rev || ta) ? 'only the engineer or the assigned reviewer can propose a change' : !open ? 'cycle ' + year + ' is not open' : (km && hasSubs(year, km[1])) ? 'rated per sub-skill: propose the change on a sub-skill' : '';
+    } else if (lms) {
+      kind = 'text';
+      const sid = Number(lms[2]);
+      const r0 = one('SELECT s.ld_plan lp, s.ld_actual lx, k.code kc, b.name bn FROM subskill b JOIN skill k ON k.id=b.skill_id LEFT JOIN sub_assessment s ON s.subskill_id=b.id AND s.employee_id=? AND s.year=? WHERE b.id=? AND b.active_from<=?', e.id, year, sid, year);
+      if (!r0) throw err(404, 'unknown sub-skill');
+      value = (lms[1] === 'plan' ? r0.lp : r0.lx) ?? '';
+      subName = r0.bn;
+      allowed = false;
+      why = 'edit sub-skill L&D in the assessment form (or directly as Admin)';
     } else if (lm) {
       kind = 'text';
       const a = one('SELECT a.ld_plan lp, a.ld_actual lx FROM assessment a JOIN skill k ON k.id=a.skill_id WHERE a.employee_id=? AND a.year=? AND k.code=?', e.id, year, lm[2]);
@@ -532,6 +543,7 @@ function create(db, { visible }) {
     } else throw err(400, 'unsupported field');
     let skCode = km ? km[1] : lm ? lm[2] : null;
     if (sm) { const r0 = one('SELECT k.code c FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(sm[1])); skCode = r0 ? r0.c : null; }
+    else if (lms) { const r0 = one('SELECT k.code c FROM subskill b JOIN skill k ON k.id=b.skill_id WHERE b.id=?', Number(lms[2])); skCode = r0 ? r0.c : null; }
     const defs = skCode ? all('SELECT d.level, d.title, d.body, k.code skill, b.name sub FROM level_def d LEFT JOIN skill k ON k.id=d.skill_id LEFT JOIN subskill b ON b.id=d.subskill_id WHERE d.skill_id IS NULL OR (k.code=? AND (d.subskill_id IS NULL OR d.subskill_id=?)) ORDER BY d.level DESC, d.sort_order, d.id', skCode, sm ? Number(sm[1]) : -1) : [];
     const scale = all('SELECT l.level, COALESCE(c.name,l.name) name, COALESCE(c.descriptor,l.descriptor) descriptor, COALESCE(c.evidence,l.evidence) evidence, COALESCE(c.color,l.color) color FROM level_scale l LEFT JOIN cycle_level c ON c.level=l.level AND c.year=? ORDER BY l.level ASC', year);
     const info = lv != null ? (one('SELECT name, descriptor, evidence FROM cycle_level WHERE year=? AND level=?', year, lv) || one('SELECT name, descriptor, evidence FROM level_scale WHERE level=?', lv) || null) : null;

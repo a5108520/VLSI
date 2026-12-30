@@ -17,14 +17,42 @@ async function reroute() {
     if (drEl2 && drSt) { drEl2.scrollTop = drSt[0]; if (drB2) drB2.scrollTop = drSt[1]; }
   }
 }
-function ldTd(e, kind) {
-  const v = kind === 'plan' ? e.ldPlan : e.ldActual;
-  if (!e.ldSkill) return '<td class="wrap">' + esc(v || '-') + '</td>';
-  return '<td class="wrap ce"' + ceAttr(e.code, 'ld_' + kind + ':' + e.ldSkill, e.name + ' / L&D ' + kind + ' / ' + e.ldSkill, v || '') + '>' + esc(v || '-') + '</td>';
+function ldTd(e, kind, sk, sm) {
+  const items = [];
+  if (Array.isArray(sk) && (e.ldBySkill || e.subLd)) {
+    sk.forEach(c => {
+      const skObj = e.ldBySkill && e.ldBySkill[c];
+      const sv = skObj ? (skObj[kind] || '').trim() : '';
+      if (sv) items.push({ field: 'ld_' + kind + ':' + c, label: c, full: e.name + ' / L&D ' + kind + ' / ' + c, text: sv });
+      const subs = (sm && sm[c]) || [];
+      subs.forEach(b => {
+        const bObj = e.subLd && e.subLd[b.id];
+        const bv = bObj ? (bObj[kind] || '').trim() : '';
+        if (bv) items.push({ field: 'ld_' + kind + '_sub:' + b.id, label: c + '/' + b.name, full: e.name + ' / L&D ' + kind + ' / ' + c + ' / ' + b.name, text: bv });
+      });
+    });
+  } else {
+    const v = kind === 'plan' ? e.ldPlan : e.ldActual;
+    if (v && String(v).trim()) items.push({ field: e.ldSkill ? 'ld_' + kind + ':' + e.ldSkill : null, label: e.ldSkill || '', full: e.name + ' / L&D ' + kind + (e.ldSkill ? ' / ' + e.ldSkill : ''), text: String(v).trim() });
+  }
+  if (!items.length) {
+    if (!e.ldSkill) return '<td class="wrap nv">-</td>';
+    return '<td class="wrap nv ce"' + ceAttr(e.code, 'ld_' + kind + ':' + e.ldSkill, e.name + ' / L&D ' + kind + ' / ' + e.ldSkill, '') + '>-</td>';
+  }
+  const inner = items.map(it => {
+    const tip = it.full + '|' + it.text + (it.field ? '|Click to view or edit' : '');
+    const attr = it.field ? ceAttr(e.code, it.field, it.full, it.text, tip) : ' data-tip="' + esc(tip) + '"';
+    return '<div class="lditem' + (it.field ? ' ce' : '') + '"' + attr + '>' + (it.label ? '<b>' + esc(it.label) + ':</b> ' : '') + esc(it.text) + '</div>';
+  }).join('');
+  return '<td class="wrap ldcell"><div class="ldbox">' + inner + '</div></td>';
 }
 function ldSpan(code, name, s, kind) {
   const v = kind === 'plan' ? s.ldPlan : s.ldActual;
   return '<em class="ldv ce"' + ceAttr(code, 'ld_' + kind + ':' + s.code, name + ' / L&D ' + kind + ' / ' + s.name, v || '') + '>' + esc(v || '-') + '</em>';
+}
+function ldSubSpan(code, name, skillCode, sub, kind) {
+  const v = kind === 'plan' ? sub.ldPlan : sub.ldActual;
+  return '<em class="ldv ce"' + ceAttr(code, 'ld_' + kind + '_sub:' + sub.id, name + ' / L&D ' + kind + ' / ' + skillCode + ' / ' + sub.name, v || '') + '>' + esc(v || '-') + '</em>';
 }
 function cellDefsMeta(d) {
   const scale = (d && d.scale && d.scale.length ? d.scale : (typeof M !== 'undefined' && M && M.scale ? M.scale : [])).slice().sort((a, b) => a.level - b.level);
@@ -81,7 +109,10 @@ function cellPanel(d) {
   return new Promise(resolve => {
     const ov = document.createElement('div'); ov.className = 'mov';
     const lv = d.levelInfo, empty = x => x == null || x === '';
-    const shown = d.kind === 'level' ? (empty(d.value) ? '-' : d.value + (lv ? ' - ' + lv.name : '')) : (empty(d.value) ? '-' : d.value);
+    const shownBase = d.kind === 'level' ? (empty(d.value) ? '-' : d.value + (lv ? ' - ' + lv.name : '')) : (empty(d.value) ? '-' : d.value);
+    const shown = (d.kind === 'level' && !empty(d.value) && d.status !== 'Approved' && d.cycleState === 'Open')
+      ? shownBase + ' (unapproved draft — approve in Assessment form to make official)'
+      : shownBase;
     const kv = (k, v) => '<dt>' + esc(k) + '</dt><dd>' + esc(empty(v) ? '-' : v) + '</dd>';
     const goalText = (() => {
       if (d.goal == null) return '-';
@@ -187,7 +218,11 @@ async function directEditCell(d) {
   });
   if (!v) return;
   sessionStorage.setItem('sd_direct_reason', v.reason);
-  note('Saved: ' + d.label + ' (' + S.year + ')', true);
+  if (d.kind === 'level' && d.status !== 'Approved' && d.cycleState === 'Open') {
+    note('Saved draft final: ' + d.label + ' (' + S.year + ') — shown as provisional (F) until Approved in Assessment form', true);
+  } else {
+    note('Saved: ' + d.label + ' (' + S.year + ')', true);
+  }
   reroute();
 }
 // Admin only: edit an engineer's Personal goal directly (without reopening/sending back the workflow)
