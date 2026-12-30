@@ -26,14 +26,15 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
     - `159f5ad` Expand Assessment Workflow & Scoring guide in README
     - `c611012` Stage-gate L&D plan in Personal goals and L&D actual in Self-evaluation
     - `ecb1f42` Render assessment form level definitions as a Sub-skill x Level matrix table
-- **Schema version: `v17`** (`MIGRATIONS` in `src/db.js`). Older programs refuse a newer DB—back up `skill.db` before upgrading on shared `DATA_DIR`.
+- **Schema version: `v18`** (`MIGRATIONS` in `src/db.js`). Older programs refuse a newer DB—back up `skill.db` before upgrading on shared `DATA_DIR`.
   - `v1`–`v12`: baseline, `skill.retired_from`, `cycle_employee`, cycle snapshots, `chosen_approver_id`, `batch_id`, `employee.extra_roles`, `level_def.subskill_id`, manager fixes, `department`, `cycle_employee.extra_roles`.
   - `v13`: goal step (`cycle.goal_due`, `assessment_status.goal_done` default `1`, `sub_assessment.goal_level`).
   - `v14`: merged `FinalJudged` into `Reviewed` → `Approved`, backfilled `cycle.goal_due` from `self_due`.
   - `v15`: unlocked `goal_done=0` for existing `Draft` rows in open cycles with no goals yet.
   - `v16`: added per-sub-skill `ld_plan` and `ld_actual` on `sub_assessment`.
   - `v17`: auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
-- **Tests:** `tests/run.js` passes all **13 suites (982 assertions, 0 failures)**: `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 39`. (API-level tests only; front end is not click-tested automatically.)
+  - `v18`: added `plan_project.general_lead_id` for overall project **General Lead**.
+- **Tests:** `tests/run.js` passes all **13 suites (984 assertions, 0 failures)**: `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 40`. (API-level tests only; front end is not click-tested automatically.)
 - **Teams live status:** Verified end-to-end on `mlsl006.eda.renesas.com:8766` posting Adaptive Cards to Power Automate webhooks (`HTTP/2 202`) using `TEAMS_NO_PROXY = ".environment.api.powerplatform.com,environment.api.powerplatform.com"`.
 
 ## 3. How to work in this folder
@@ -124,7 +125,7 @@ Engineer skill assessment dashboard (design: `Skill_Dashboard.pptx`, kept out of
 4. **Parked security note (outside this repo):** `Redmine-HTML/run_redmine_subticket_summary.csh` holds a plain-text password. Also check for any stray untracked `bao.phan.uj@renesas.com` file if ever seen.
 
 ## 8. Known gaps and caveats
-- Automated tests cover APIs only (`982` assertions across 13 suites), not interactive browser clicks.
+- Automated tests cover APIs only (`984` assertions across 13 suites), not interactive browser clicks.
 - Approving a level edit on an unapproved record stores it, but averages count `Approved` records only.
 - Basket is browser-tab scoped, one engineer at a time; batch approve/reject is all-or-nothing.
 - `head.dept` is seeded as `backup_approver_id` for all A/B/C engineers: receives **Sent / updates** watcher entries without inflating **To do** badge.

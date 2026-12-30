@@ -61,10 +61,18 @@ function create(db, { HttpError, audit, nowD }) {
   }
   const prevPeriod = p => shiftPeriod(p, -1);
   function periodList(center) {
-    const base = isPeriod(center) ? center : defaultPeriod();
-    const out = [];
-    for (let i = -1; i <= 4; i++) out.push(shiftPeriod(base, i));
-    return out;
+    const def = defaultPeriod();
+    const set = new Set();
+    for (let i = -2; i <= 8; i++) set.add(shiftPeriod(def, i));
+    if (isPeriod(center)) {
+      set.add(center);
+      set.add(shiftPeriod(center, -1));
+      set.add(shiftPeriod(center, 1));
+    }
+    for (const tbl of ['plan_project', 'plan_allocation', 'plan_alloc_request']) {
+      try { for (const r of all('SELECT DISTINCT period FROM ' + tbl)) if (isPeriod(r.period)) set.add(r.period); } catch (_) {}
+    }
+    return [...set].sort();
   }
   const parsePeriod = q => {
     const p = String((q && q.get('period')) || '').trim();
@@ -303,6 +311,44 @@ function create(db, { HttpError, audit, nowD }) {
     };
   }
 
+  function recommendGeneralLeads(demands, pool) {
+    const dems = (Array.isArray(demands) ? demands : []).filter(d => d && d.skillCode && Number(d.effortEm) > 0);
+    const totEff = dems.reduce((s, d) => s + Number(d.effortEm), 0);
+    const scored = pool.map(e => {
+      let weightedLv = 0, covered = 0, l45Count = 0;
+      if (dems.length && totEff > 0) {
+        for (const d of dems) {
+          const lv = e.skills[d.skillCode] != null ? Number(e.skills[d.skillCode]) : 0;
+          weightedLv += lv * Number(d.effortEm);
+          if (lv >= 3) covered++;
+          if (lv >= 4) l45Count++;
+        }
+        weightedLv /= totEff;
+      } else {
+        const vals = Object.values(e.skills || {}).map(Number).filter(v => v > 0);
+        weightedLv = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+        covered = vals.filter(v => v >= 3).length;
+        l45Count = vals.filter(v => v >= 4).length;
+      }
+      const covBonus = dems.length ? (covered / dems.length) * 1.2 : Math.min(1.2, covered * 0.25);
+      const leadBonus = l45Count * 0.45;
+      const expBonus = Math.min(1, (Number(e.exp) || 0) / 15) * 0.4;
+      const availBonus = ((Number(e.freePct) || 0) / 100) * 0.5;
+      const score = weightedLv + covBonus + leadBonus + expBonus + availBonus;
+      const parts = [];
+      parts.push(dems.length ? covered + '/' + dems.length + ' skills L3+' : covered + ' skills L3+');
+      if (l45Count) parts.push(l45Count + '\u00d7L4+');
+      if (e.exp != null) parts.push(e.exp + 'y exp');
+      parts.push((e.freePct || 0) + '% free');
+      return {
+        employeeId: e.id, code: e.code, name: e.name, section: e.section,
+        score: r2(score), weightedLv: r2(weightedLv), covered, totalSkills: dems.length,
+        l45Count, exp: e.exp, freePct: e.freePct || 0, reason: parts.join(', '),
+      };
+    });
+    return scored.sort((a, b) => b.score - a.score || b.freePct - a.freePct || a.name.localeCompare(b.name)).slice(0, 5);
+  }
+
   // ---------- endpoints ----------
   function capacityGet(me, q, year) {
     const sc = scopeOf(me);
@@ -348,13 +394,16 @@ function create(db, { HttpError, audit, nowD }) {
       const busRisk = ready === 0 ? 'red' : ready === 1 ? 'amber' : 'ok';
       return { hc, unrated, effHc: r2(effHc), freeEffHc: r2(freeEffHc), l45, l3, l12, busRisk };
     };
+    const freeFteOf = list => r2(list.reduce((s, e) => s + (e.freePct || 0) / 100, 0));
     const matrix = [...groups.values()]
       .sort((a, b) => a.scope.localeCompare(b.scope))
       .map(g => {
         const bySkill = {};
         for (const k of skills) bySkill[k.code] = calcCell(g.list, k.code);
-        return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, skills: bySkill };
+        return { scope: g.scope, department: g.department, section: g.section, count: g.list.length, freeFte: freeFteOf(g.list), skills: bySkill };
       });
+    const totalFreeFte = freeFteOf(engs);
+    const totalFreePctAvg = engs.length ? Math.round((100 * totalFreeFte) / engs.length) : 0;
     const totalSkills = {};
     let criticalSkills = 0, warnSkills = 0;
     for (const k of skills) {
@@ -393,13 +442,15 @@ function create(db, { HttpError, audit, nowD }) {
       sections,
       summary: {
         engineers: engs.length,
+        freeFte: totalFreeFte,
+        freePctAvg: totalFreePctAvg,
         avgMultiplier: multCnt ? r2(multSum / multCnt) : null,
         criticalSkills,
         warnSkills,
         readyLeads,
       },
       matrix,
-      total: { scope: 'Total', count: engs.length, skills: totalSkills },
+      total: { scope: 'Total', count: engs.length, freeFte: totalFreeFte, skills: totalSkills },
       subRisk: subRisk.slice(0, 40),
       engineers: engs.map(e => ({
         id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
@@ -445,9 +496,12 @@ function create(db, { HttpError, audit, nowD }) {
       engCache.set(p.period, engById);
     }
     const evalRes = evaluateProject(demands, roster, engById, multMap, p.duration_months);
+    const gl = p.general_lead_id != null ? one('SELECT id, code, name FROM employee WHERE id=?', p.general_lead_id) : null;
     return {
       id: p.id, name: p.name, scenario: p.scenario, department: p.department, section: p.section,
       period: p.period, durationMonths: p.duration_months, unit: p.unit, status: p.status, notes: p.notes,
+      generalLeadId: gl ? gl.id : null,
+      generalLead: gl ? { id: gl.id, code: gl.code, name: gl.name } : null,
       createdBy: p.created_by, updatedAt: p.updated_at,
       demands, roster, eval: evalRes,
     };
@@ -526,6 +580,12 @@ function create(db, { HttpError, audit, nowD }) {
     }
 
     const existingId = body.id != null ? Number(body.id) : null;
+    let generalLeadId = null;
+    if (body.generalLeadId !== undefined && body.generalLeadId !== null && body.generalLeadId !== '') {
+      const glRow = one('SELECT id FROM employee WHERE id=? AND active=1', Number(body.generalLeadId));
+      if (!glRow) throw err(400, 'selected general lead not found');
+      generalLeadId = glRow.id;
+    }
     if (existingId) {
       const ex = one('SELECT * FROM plan_project WHERE id=?', existingId);
       if (!ex) throw err(404, 'project not found');
@@ -537,13 +597,13 @@ function create(db, { HttpError, audit, nowD }) {
     const id = tx(() => {
       let pid = existingId;
       if (pid) {
-        run('UPDATE plan_project SET name=?, scenario=?, department=?, section=?, period=?, duration_months=?, unit=?, status=?, notes=?, updated_at=? WHERE id=?',
-          name, scenario, department, section, period, r2(dur), unit, status, notes, ts, pid);
+        run('UPDATE plan_project SET name=?, scenario=?, department=?, section=?, period=?, duration_months=?, unit=?, status=?, notes=?, general_lead_id=?, updated_at=? WHERE id=?',
+          name, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, ts, pid);
         run('DELETE FROM plan_demand WHERE project_id=?', pid);
         run('DELETE FROM plan_roster WHERE project_id=?', pid);
       } else {
-        pid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-          name, scenario, department, section, period, r2(dur), unit, status, notes, me.email, ts).lastInsertRowid);
+        pid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          name, scenario, department, section, period, r2(dur), unit, status, notes, generalLeadId, me.email, ts).lastInsertRowid);
       }
       const stD = db.prepare('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) VALUES (?,?,?,?)');
       for (const d of cleanDem) stD.run(pid, d.skillCode, d.effortEm, d.minLeadLevel);
@@ -568,8 +628,8 @@ function create(db, { HttpError, audit, nowD }) {
     const section = sc.role === 'Approver' ? sc.section : ex.section;
     const ts = stamp();
     const pid = tx(() => {
-      const nid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        ex.name, scenario, department, section, ex.period, ex.duration_months, ex.unit, 'Draft', ex.notes, me.email, ts).lastInsertRowid);
+      const nid = Number(run('INSERT INTO plan_project(name,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        ex.name, scenario, department, section, ex.period, ex.duration_months, ex.unit, 'Draft', ex.notes, ex.general_lead_id, me.email, ts).lastInsertRowid);
       run('INSERT INTO plan_demand(project_id,skill_code,effort_em,min_lead_level) SELECT ?, skill_code, effort_em, min_lead_level FROM plan_demand WHERE project_id=?', nid, ex.id);
       run('INSERT INTO plan_roster(project_id,employee_id,skill_code,alloc_pct) SELECT ?, employee_id, skill_code, alloc_pct FROM plan_roster WHERE project_id=?', nid, ex.id);
       audit(me.email, 'Cloned project plan', ex.name + ' (' + scenario + ')', ex.scenario, scenario);
@@ -669,9 +729,12 @@ function create(db, { HttpError, audit, nowD }) {
         }
       }
     }
+    const generalLeadSuggestions = recommendGeneralLeads(demands, pool);
     return {
       ok: true,
       roster,
+      generalLeadSuggestions,
+      generalLeadId: generalLeadSuggestions.length ? generalLeadSuggestions[0].employeeId : null,
       eval: evaluateProject(demands, roster, engById, multMap, dur),
     };
   }
@@ -719,10 +782,15 @@ function create(db, { HttpError, audit, nowD }) {
       decidedBy: r.decided_by || '', decidedAt: r.decided_at || '', decisionComment: r.decision_comment || '',
     } : null;
 
+    const knownProjects = [...new Set(
+      all("SELECT DISTINCT name n FROM plan_project WHERE name<>'' UNION SELECT DISTINCT project_name n FROM plan_allocation WHERE project_name<>''").map(r => r.n)
+    )].sort((a, b) => a.localeCompare(b));
+
     if (!sc.isManager) {
       const own = allEngs.find(e => e.id === me.id);
       return {
         year, period, periods: periodList(period), canManage: false, selfOnly: true,
+        knownProjects,
         engineers: own ? [{
           id: own.id, code: own.code, name: own.name, email: own.email,
           department: own.department, section: own.section, allocations: own.allocations,
@@ -793,7 +861,7 @@ function create(db, { HttpError, audit, nowD }) {
 
     return {
       year, period, prevPeriod: prevPeriod(period), periods: periodList(period),
-      canManage: true, selfOnly: false,
+      canManage: true, selfOnly: false, knownProjects,
       departments, sections, engineers, pendingApprovals, supplyDemand,
     };
   }

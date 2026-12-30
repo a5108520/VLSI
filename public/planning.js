@@ -1,5 +1,5 @@
 'use strict';
-// Resource Planning & Estimation UI: Capacity & Risk, Project Estimator (EM/EW, scenarios, Excel export),
+// Resource Planning & Estimation UI: Capacity & Risk, Project Estimator (EM/EW, General Lead, scenarios, Excel export),
 // and lightweight quarterly Allocations + Manager-requested self-update approval workflow.
 (function () {
   const EW_PER_EM = 4;
@@ -18,6 +18,49 @@
   const rolesOfMe = () => (M && M.me ? (M.me.roles || [M.me.role]) : []);
   const canSeeCap = () => rolesOfMe().some(r => ['Admin', 'DeptHead', 'Approver', 'Reviewer'].includes(r));
 
+  function shiftQ(p, delta) {
+    const m = /^(\d{4})-Q([1-4])$/.exec(p || '');
+    const d = new Date();
+    const y = m ? Number(m[1]) : d.getFullYear();
+    const q = m ? Number(m[2]) : (Math.floor(d.getMonth() / 3) + 1);
+    const idx = y * 4 + (q - 1) + delta;
+    return Math.floor(idx / 4) + '-Q' + ((idx % 4 + 4) % 4 + 1);
+  }
+
+  function quarterControl(selId, period, periods) {
+    const list = periods.includes(period) ? periods : periods.concat(period).sort();
+    return '<span class="pl-qctl">' +
+      '<button type="button" class="btn pl-qbtn" data-qstep="-1" data-qcur="' + esc(period) + '" title="Previous quarter">&#9664;</button>' +
+      '<select id="' + selId + '">' + list.map(p => '<option' + (p === period ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select>' +
+      '<button type="button" class="btn pl-qbtn" data-qstep="1" data-qcur="' + esc(period) + '" title="Next quarter">&#9654;</button>' +
+      '<button type="button" class="btn pl-qbtn" data-qadd="1" data-qcur="' + esc(period) + '" title="Jump to any quarter (past or future)">+ Quarter</button>' +
+    '</span>';
+  }
+
+  function bindQuarterControl(curPeriod, onChange) {
+    document.querySelectorAll('[data-qstep]').forEach(b => {
+      b.onclick = () => onChange(shiftQ(curPeriod, Number(b.dataset.qstep)));
+    });
+    document.querySelectorAll('[data-qadd]').forEach(b => {
+      b.onclick = async () => {
+        const yNow = Number((curPeriod || '').slice(0, 4)) || new Date().getFullYear();
+        const qNow = (curPeriod || '').slice(5) || 'Q1';
+        const yrs = [];
+        for (let y = yNow - 2; y <= yNow + 6; y++) yrs.push({ v: String(y), l: String(y) });
+        const rv = await mDialog({
+          title: 'Select / add quarter',
+          text: 'Jump to any quarter. It is automatically added to the dropdown once you save a plan or allocation in it.',
+          ok: 'Go to quarter',
+          fields: [
+            { id: 'y', label: 'Year', type: 'select', value: String(yNow), options: yrs },
+            { id: 'q', label: 'Quarter', type: 'select', value: qNow, options: ['Q1', 'Q2', 'Q3', 'Q4'].map(x => ({ v: x, l: x })) },
+          ],
+        });
+        if (rv) onChange(rv.y + '-' + rv.q);
+      };
+    });
+  }
+
   function plTabs(cur) {
     const tabs = canSeeCap()
       ? [['capacity', 'Capacity & Risk'], ['estimator', 'Project Estimator'], ['allocations', 'Allocations']]
@@ -32,6 +75,35 @@
     const txt = label || (risk === 'red' ? 'Critical' : risk === 'amber' ? 'Watch' : 'Healthy');
     return '<span class="pl-risk ' + cls + '">' + esc(txt) + '</span>';
   };
+
+  function recommendGeneralLeadsLocal(demands, engs) {
+    const dems = (demands || []).filter(d => d && d.skillCode && Number(d.effortEm) > 0);
+    const totEff = dems.reduce((s, d) => s + Number(d.effortEm), 0);
+    return engs.map(e => {
+      let weightedLv = 0, covered = 0, l45 = 0;
+      if (dems.length && totEff > 0) {
+        for (const d of dems) {
+          const lv = e.skills[d.skillCode] != null ? Number(e.skills[d.skillCode]) : 0;
+          weightedLv += lv * Number(d.effortEm);
+          if (lv >= 3) covered++;
+          if (lv >= 4) l45++;
+        }
+        weightedLv /= totEff;
+      } else {
+        const vals = Object.values(e.skills || {}).map(Number).filter(v => v > 0);
+        weightedLv = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+        covered = vals.filter(v => v >= 3).length;
+        l45 = vals.filter(v => v >= 4).length;
+      }
+      const covBonus = dems.length ? (covered / dems.length) * 1.2 : Math.min(1.2, covered * 0.25);
+      const score = weightedLv + covBonus + l45 * 0.45 + Math.min(1, (Number(e.exp) || 0) / 15) * 0.4 + ((Number(e.freePct) || 0) / 100) * 0.5;
+      const parts = [dems.length ? covered + '/' + dems.length + ' L3+' : covered + ' L3+'];
+      if (l45) parts.push(l45 + '\u00d7L4+');
+      if (e.exp != null) parts.push(e.exp + 'y');
+      parts.push((e.freePct || 0) + '% free');
+      return { employeeId: e.id, code: e.code, name: e.name, section: e.section, score: r2(score), reason: parts.join(', ') };
+    }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 3);
+  }
 
   // ---------- client-side mirror of server evaluateProject for instant feedback ----------
   function evalLocal(draft, engs, mults) {
@@ -107,18 +179,22 @@
     const multTxt = d.multipliers.map(m => 'L' + m.level + ': ' + m.mult.toFixed(2) + 'x').join(' · ');
 
     const cellHtml = (c, scope, skCode) => {
-      const val = plState.showFree ? c.freeEffHc : c.effHc;
+      const mainVal = plState.showFree ? c.freeEffHc : c.effHc;
+      const subFree = plState.showFree ? ('of ' + r1(c.effHc) + ' total') : (r1(c.freeEffHc) + ' free');
+      const freeCls = c.freeEffHc < c.effHc * 0.3 ? 'low' : '';
       const cls = c.busRisk === 'red' ? 'pl-cell-red' : c.busRisk === 'amber' ? 'pl-cell-amb' : '';
-      return '<td class="pl-c ' + cls + '" data-tf-scope="' + esc(scope) + '" data-tf-skill="' + esc(skCode) + '" data-tip="' + esc(skCode + ' (' + scope + ')|Effective HC: ' + c.effHc + ' (free: ' + c.freeEffHc + ')|Leads (L4-5): ' + c.l45 + ', L3: ' + c.l3 + ', L1-2: ' + c.l12 + '|Click to inspect matching engineers') + '">' +
-        '<b>' + r1(val) + '</b><small>' + c.l45 + 'L / ' + c.l3 + 'R / ' + c.l12 + 'J</small>' +
+      return '<td class="pl-c ' + cls + '" data-tf-scope="' + esc(scope) + '" data-tf-skill="' + esc(skCode) + '" data-tip="' + esc(skCode + ' (' + scope + ')|Total effective HC: ' + c.effHc + ' (sum of L1-L5 multipliers)|Free effective HC in ' + d.period + ': ' + c.freeEffHc + ' (multiplied by free %)|Leads (L4-5): ' + c.l45 + ' | Ready (L3): ' + c.l3 + ' | Junior (L1-2): ' + c.l12 + '|Click to open Talent Finder') + '">' +
+        '<b>' + r1(mainVal) + '</b>' +
+        '<span class="pl-free-pill ' + freeCls + '">' + subFree + '</span>' +
+        '<small>' + c.l45 + 'L / ' + c.l3 + 'R / ' + c.l12 + 'J</small>' +
         (c.busRisk !== 'ok' ? '<div class="pl-bf">' + (c.busRisk === 'red' ? '&#9888; 0 ready' : '&#9888; 1 ready') + '</div>' : '') +
       '</td>';
     };
 
     const rowsHtml = d.matrix.map(g =>
-      '<tr><td class="l"><b>' + esc(g.scope) + '</b> <small class="nv">(' + g.count + ')</small></td>' +
+      '<tr><td class="l"><b>' + esc(g.scope) + '</b><div class="pl-scsub">' + g.count + ' HC &middot; <span class="pl-frtxt">' + r1(g.freeFte) + ' free FTE</span></div></td>' +
       d.skills.map(k => cellHtml(g.skills[k.code], g.scope, k.code)).join('') + '</tr>'
-    ).join('') + '<tr class="tot"><td class="l">Total (' + d.total.count + ')</td>' +
+    ).join('') + '<tr class="tot"><td class="l">Total<div class="pl-scsub">' + d.total.count + ' HC &middot; <span class="pl-frtxt">' + r1(d.total.freeFte) + ' free FTE</span></div></td>' +
       d.skills.map(k => cellHtml(d.total.skills[k.code], 'All', k.code)).join('') + '</tr>';
 
     const subHtml = d.subRisk.length
@@ -127,31 +203,42 @@
         '</div></div>'
       : '';
 
+    const helpHtml =
+      '<details class="pl-help"><summary>How these stats &amp; formulas are calculated</summary><div class="pl-hgrid">' +
+        '<div><b>Effective HC</b><p>Sum of each engineer&rsquo;s skill productivity multiplier (<code>' + esc(multTxt) + '</code>) relative to an L3 baseline (<code>1.00x</code>). Uses the current year&rsquo;s Approved rating, or falls back to the latest Approved year.</p></div>' +
+        '<div><b>Free resource (FTE &amp; Free eff. HC)</b><p><code>Free FTE = &Sigma;(free % / 100)</code> for ' + esc(d.period) + ' from the <b>Allocations</b> tab (defaults to 100% free if no allocation is recorded yet). <code>Free eff. HC = &Sigma;(multiplier &times; free %)</code>.</p></div>' +
+        '<div><b>Avg multiplier</b><p>Average speed multiplier across all rated engineer-skill pairs in scope. Below <code>1.00x</code> means the team averages below L3 independent level.</p></div>' +
+        '<div><b>L / R / J &amp; Bus-factor risk</b><p><b>L</b> = L4&ndash;L5 Leads, <b>R</b> = L3 Ready (independent), <b>J</b> = L1&ndash;L2 Junior. <b>Critical</b> (red) = 0 engineers at L3+; <b>Watch</b> (amber) = only 1 engineer at L3+ (single point of failure).</p></div>' +
+      '</div></details>';
+
     $('#view').innerHTML =
       '<h2 class="pg">Resource planning &mdash; Capacity &amp; Risk</h2>' +
-      '<p class="lead">Skill-weighted effective headcount computed automatically from approved skill levels (falls back to latest approved year). Multipliers: ' + esc(multTxt) + '.</p>' +
+      '<p class="lead">Skill-weighted effective headcount and free capacity for <b>' + esc(d.period) + '</b> (from approved skill levels &amp; Allocations).</p>' +
       plTabs('capacity') +
       '<div class="flt">' +
-        '<label>Quarter <select id="plPer">' + d.periods.map(p => '<option' + (p === d.period ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select></label>' +
+        '<label>Quarter ' + quarterControl('plPer', d.period, d.periods) + '</label>' +
         (d.departments.length > 1 ? '<label>Department <select id="plDep"><option>All</option>' + d.departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
         '<label>Section <select id="plSec"><option>All</option>' + d.sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
-        '<label class="pl-chk"><input type="checkbox" id="plFree"' + (plState.showFree ? ' checked' : '') + '> Free capacity only</label>' +
+        '<label class="pl-chk"><input type="checkbox" id="plFree"' + (plState.showFree ? ' checked' : '') + '> Emphasize free capacity</label>' +
         '<span class="sp"></span>' +
         (d.canEditMult ? '<button class="btn" id="plEditMult">Edit multipliers</button>' : '') +
       '</div>' +
-      '<div class="kpis">' +
-        '<div class="kpi"><div><span>Engineers</span><b>' + sum.engineers + '</b><small>active in scope</small></div><div class="kic">&#128101;</div></div>' +
-        '<div class="kpi"><div><span>Avg multiplier</span><b>' + (sum.avgMultiplier != null ? sum.avgMultiplier.toFixed(2) + 'x' : '-') + '</b><small>L3 = 1.00x baseline</small></div><div class="kic">&#9889;</div></div>' +
-        '<div class="kpi ' + (sum.criticalSkills ? 'bad' : 'ok') + '"><div><span>Critical skills</span><b>' + sum.criticalSkills + '</b><small>0 engineers L3+ (' + sum.warnSkills + ' watch)</small></div><div class="kic">&#9888;</div></div>' +
-        '<div class="kpi ok"><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
+      '<div class="kpis pl-kpis">' +
+        '<div class="kpi" data-tip="Total active engineers in the selected scope."><div><span>Engineers</span><b>' + sum.engineers + '</b><small>active in scope</small></div><div class="kic">&#128101;</div></div>' +
+        '<div class="kpi ok" data-tip="Sum of (free % / 100) across all engineers in ' + esc(d.period) + '.|Unallocated engineers count as 100% free."><div><span>Free resource</span><b>' + r1(sum.freeFte) + ' / ' + sum.engineers + '</b><small>' + sum.freePctAvg + '% free in ' + esc(d.period) + '</small></div><div class="kic">&#9989;</div></div>' +
+        '<div class="kpi" data-tip="Average productivity multiplier across all rated engineer-skill cells.|L1=0.35x, L2=0.65x, L3=1.00x, L4=1.25x, L5=1.40x (defaults)."><div><span>Avg multiplier</span><b>' + (sum.avgMultiplier != null ? sum.avgMultiplier.toFixed(2) + 'x' : '-') + '</b><small>L3 = 1.00x baseline</small></div><div class="kic">&#9889;</div></div>' +
+        '<div class="kpi ' + (sum.criticalSkills ? 'bad' : 'ok') + '" data-tip="Skills with 0 engineers rated L3 or higher.|Watch = skills with only 1 engineer at L3+."><div><span>Critical skills</span><b>' + sum.criticalSkills + '</b><small>0 engineers L3+ (' + sum.warnSkills + ' watch)</small></div><div class="kic">&#9888;</div></div>' +
+        '<div class="kpi ok" data-tip="Count of engineers who hold L4 or L5 in at least one skill."><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
       '</div>' +
       '<div class="tblw"><table class="pl-tbl"><thead><tr><th class="l">Scope</th>' +
         d.skills.map(k => '<th title="' + esc(k.name) + '">' + esc(k.code) + '</th>').join('') +
       '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
-      '<p class="lead" style="margin-top:8px">Cell format: <b>Effective HC</b> (' + (plState.showFree ? 'free share for ' + esc(d.period) : 'total') + '), below: <b>L</b>=L4–5 leads / <b>R</b>=L3 ready / <b>J</b>=L1–2 junior. Click any cell to open the Talent Finder.</p>' +
+      '<p class="lead" style="margin-top:8px">Click any cell to open the <b>Talent Finder</b> for that skill. <b>L</b>=L4&ndash;5 leads, <b>R</b>=L3 ready, <b>J</b>=L1&ndash;2 junior.</p>' +
+      helpHtml +
       subHtml;
 
     $('#plPer').onchange = ev => { plState.period = ev.target.value; pageCapacity(); };
+    bindQuarterControl(d.period, p => { plState.period = p; pageCapacity(); });
     if ($('#plDep')) $('#plDep').onchange = ev => { plState.dept = ev.target.value; plState.section = 'All'; pageCapacity(); };
     $('#plSec').onchange = ev => { plState.section = ev.target.value; pageCapacity(); };
     $('#plFree').onchange = ev => { plState.showFree = ev.target.checked; pageCapacity(); };
@@ -182,9 +269,7 @@
 
   function editMultipliersDialog(mults) {
     const fields = [];
-    for (const m of mults) {
-      fields.push({ id: 'm' + m.level, label: 'L' + m.level + ' speed multiplier (e.g. 1.00)', value: String(m.mult), required: true });
-    }
+    for (const m of mults) fields.push({ id: 'm' + m.level, label: 'L' + m.level + ' speed multiplier (e.g. 1.00)', value: String(m.mult), required: true });
     const html = '<div class="pl-mult-extra">' + mults.map(m =>
       '<div class="pl-mrow"><b>L' + m.level + '</b>' +
       '<label>Mentor need <input type="number" step="0.05" min="0" max="2" data-mn="' + m.level + '" value="' + m.mentor_need + '"></label>' +
@@ -194,14 +279,11 @@
     mDialog({
       title: 'Edit skill productivity multipliers',
       text: 'Changes recalculate effective capacity and project estimates across the entire dashboard.',
-      fields,
-      html,
-      ok: 'Save multipliers',
+      fields, html, ok: 'Save multipliers',
       onOpen: ov => { capObj = ov; },
       submit: v => {
         const out = mults.map(m => ({
-          level: m.level,
-          mult: Number(v['m' + m.level]),
+          level: m.level, mult: Number(v['m' + m.level]),
           mentor_need: Number(capObj.querySelector('[data-mn="' + m.level + '"]').value),
           mentor_cap: Number(capObj.querySelector('[data-mc="' + m.level + '"]').value),
         }));
@@ -214,19 +296,12 @@
   function blankDraft(d) {
     const firstSkill = d.skills && d.skills[0] ? d.skills[0].code : '';
     return {
-      id: null,
-      name: '',
-      scenario: 'Baseline',
-      department: d.myDept || 'All',
-      section: d.mySection || 'All',
-      period: plState.period || d.period,
-      durationMonths: 6,
-      unit: 'EM',
-      status: 'Draft',
-      notes: '',
+      id: null, name: '', scenario: 'Baseline',
+      department: d.myDept || 'All', section: d.mySection || 'All',
+      period: plState.period || d.period, durationMonths: 6, unit: 'EM', status: 'Draft',
+      notes: '', generalLeadId: null, generalLead: null,
       demands: firstSkill ? [{ skillCode: firstSkill, effortEm: 6, minLeadLevel: 4 }] : [],
-      roster: [],
-      canEdit: d.canManage,
+      roster: [], canEdit: d.canManage,
     };
   }
 
@@ -251,16 +326,32 @@
       const ev = evalLocal(dr, d.engineers, d.multipliers);
       const editable = dr.id ? (dr.canEdit !== false && d.canManage) : d.canManage;
 
+      const scopePool = d.engineers.filter(e => {
+        if (dr.department && dr.department !== 'All' && e.department !== dr.department) return false;
+        if (dr.section && dr.section !== 'All' && e.section !== dr.section) return false;
+        return true;
+      });
+      const glRecs = recommendGeneralLeadsLocal(dr.demands, scopePool);
+      const curGl = dr.generalLeadId != null ? d.engineers.find(e => e.id === Number(dr.generalLeadId)) || dr.generalLead : null;
+      const glOpts = scopePool.slice().sort((a, b) => a.name.localeCompare(b.name))
+        .map(e => '<option value="' + e.id + '"' + (Number(dr.generalLeadId) === e.id ? ' selected' : '') + '>' + esc(e.name) + ' (' + esc(e.section) + ' &middot; ' + e.freePct + '% free)</option>').join('');
+      const glChips = glRecs.length
+        ? '<div class="pl-glbox"><span class="nv">Suggested general leads:</span>' + glRecs.map(g =>
+            '<button type="button" class="pl-glchip' + (Number(dr.generalLeadId) === g.employeeId ? ' on' : '') + '" data-glpick="' + g.employeeId + '"' + (editable ? '' : ' disabled') + ' data-tip="' + esc(g.name + ' (score ' + g.score + ')|' + g.reason + '|Click to set as General Lead') + '">' +
+            esc(g.name) + ' <small>' + esc(g.reason) + '</small></button>'
+          ).join('') + '</div>'
+        : '';
+
       const projOpts = d.projects.map(p =>
         '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(p.name) + ' [' + esc(p.scenario) + '] (' + esc(p.period) + ')</option>'
       ).join('');
 
       const cmpHtml = plState.compare && d.projects.length
-        ? '<div class="card"><h3>Scenario comparison</h3><div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Period</th><th>Effort</th><th>Target (m)</th><th>Est. Finish (m)</th><th>HC</th><th>Growth</th><th>Risk</th><th></th></tr></thead><tbody>' +
+        ? '<div class="card"><h3>Scenario comparison</h3><div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project</th><th class="l">Scenario</th><th>Period</th><th class="l">General Lead</th><th>Effort</th><th>Target (m)</th><th>Est. Finish (m)</th><th>HC</th><th>Growth</th><th>Risk</th><th></th></tr></thead><tbody>' +
           d.projects.map(p => {
             const ef = p.eval;
             const tot = r2((ef.totalEm || 0) * uFactor);
-            return '<tr' + (p.id === dr.id ? ' class="sec"' : '') + '><td class="l">' + esc(p.name) + '</td><td class="l">' + esc(p.scenario) + '</td><td>' + esc(p.period) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + '</td><td>' + (ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td><button class="btn" data-pload="' + p.id + '">Open</button></td></tr>';
+            return '<tr' + (p.id === dr.id ? ' class="sec"' : '') + '><td class="l">' + esc(p.name) + '</td><td class="l">' + esc(p.scenario) + '</td><td>' + esc(p.period) + '</td><td class="l">' + esc(p.generalLead ? p.generalLead.name : '-') + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + '</td><td>' + (ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td><button class="btn" data-pload="' + p.id + '">Open</button></td></tr>';
           }).join('') + '</tbody></table></div></div>'
         : '';
 
@@ -279,11 +370,7 @@
       const activeSkills = dr.demands.map(x => x.skillCode);
       const rosByKey = new Map(dr.roster.map(r => [r.employeeId + '|' + r.skillCode, r.allocPct]));
       const candHtml = activeSkills.map(sk => {
-        const list = d.engineers.filter(e => {
-          if (dr.department && dr.department !== 'All' && e.department !== dr.department) return false;
-          if (dr.section && dr.section !== 'All' && e.section !== dr.section) return false;
-          return true;
-        }).sort((a, b) => (b.skills[sk] || 0) - (a.skills[sk] || 0) || b.freePct - a.freePct).slice(0, 14);
+        const list = scopePool.slice().sort((a, b) => (b.skills[sk] || 0) - (a.skills[sk] || 0) || b.freePct - a.freePct).slice(0, 14);
         return '<div class="pl-skgrp"><b>' + esc(sk) + '</b><div class="pl-cands">' +
           list.map(e => {
             const cur = rosByKey.get(e.id + '|' + sk) || 0;
@@ -305,16 +392,25 @@
       const covHtml = ev.bySkill.map(s => {
         const pct = s.reqSpeed > 0 ? Math.min(140, Math.round(100 * s.effSpeed / s.reqSpeed)) : 0;
         const barCls = s.risk === 'red' ? 'b-red' : s.risk === 'amber' ? 'b-amb' : 'b-ok';
-        return '<div class="pl-cov">' +
+        const tip = s.skillCode + ' calculation|Required speed = ' + r2(s.effortEm) + ' EM / ' + r1(ev.durationMonths) + 'm = ' + r2(s.reqSpeed) + ' EM/mo|Raw team speed = ' + r2(s.rawSpeed) + ' EM/mo|Mentor overhead = -' + r2(s.mentorOverhead) + ' (' + s.juniors + ' jr vs ' + s.mentorCap + ' L4+ cap)|Effective speed = ' + r2(s.effSpeed) + ' EM/mo|Est. finish = ' + (s.estMonths != null ? r1(s.estMonths) + ' months' : 'Unstaffed');
+        return '<div class="pl-cov" data-tip="' + esc(tip) + '">' +
           '<div class="pl-cov-h"><b>' + esc(s.skillCode) + '</b><span>' + r2(s.effortEm * uFactor) + ' ' + uLabel + ' &middot; est. <b>' + (s.estMonths != null ? r1(s.estMonths) + 'm' : 'Unstaffed') + '</b> / ' + r1(ev.durationMonths) + 'm</span>' + riskBadge(s.risk) + '</div>' +
           '<div class="pl-bar"><i class="' + barCls + '" style="width:' + Math.min(100, pct) + '%"></i></div>' +
           '<small class="nv">Speed ' + r2(s.effSpeed) + ' / ' + r2(s.reqSpeed) + ' EM/mo' + (s.mentorOverhead ? ' (mentor overhead -' + r2(s.mentorOverhead) + ')' : '') + (s.growthCount ? ' &middot; ' + s.growthCount + ' growth pick(s)' : '') + (s.flags.length ? ' &middot; <b>' + esc(s.flags.join(', ')) + '</b>' : '') + '</small>' +
         '</div>';
       }).join('');
 
+      const estHelp =
+        '<details class="pl-help" style="margin-top:14px"><summary>How Estimator formulas &amp; General Lead ranking work</summary><div class="pl-hgrid">' +
+          '<div><b>Effort &amp; Speed</b><p><code>1 EM = ' + EW_PER_EM + ' EW</code> at L3 baseline (<code>1.00x</code>). <code>Required speed = Effort (EM) / Target months</code>. Team speed is the sum of <code>multiplier &times; alloc %</code>.</p></div>' +
+          '<div><b>Mentor overhead</b><p>Juniors (L1&ndash;L2) need senior review. If L1&ndash;L2 count exceeds L4&ndash;L5 mentor capacity (L4=2, L5=3), the full mentoring penalty is subtracted; otherwise half applies.</p></div>' +
+          '<div><b>Est. Finish &amp; Risk</b><p>Bottleneck skill drives finish date: <code>max(Effort / Effective speed)</code>. <b>Critical</b> = unstaffed, no L<sub>min</sub>+ lead, or &gt;15% late. <b>Watch</b> = slightly late or mentor shortage.</p></div>' +
+          '<div><b>General Lead score</b><p>Ranks overall project owners by effort-weighted skill level, breadth of L3+ skills, L4/L5 count, years of experience, and free % in the target quarter.</p></div>' +
+        '</div></details>';
+
       $('#view').innerHTML =
         '<h2 class="pg">Resource planning &mdash; Project Estimator</h2>' +
-        '<p class="lead">Estimate skill-adjusted duration, check mentoring overhead &amp; lead coverage, pair L2 growth picks with seniors, and compare scenarios.</p>' +
+        '<p class="lead">Estimate skill-adjusted duration, propose a <b>General Lead</b>, pair L2 growth picks with seniors, and compare scenarios.</p>' +
         plTabs('estimator') +
         '<div class="flt">' +
           '<label>Saved plan <select id="peSel"><option value="">(new draft)</option>' + projOpts + '</select></label>' +
@@ -332,7 +428,9 @@
             '<div class="pl-form">' +
               '<label>Project name<input id="peName" type="text" maxlength="80" placeholder="e.g. RCAR-X5H FE Tape-out" value="' + esc(dr.name) + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>Scenario<input id="peScen" type="text" maxlength="40" value="' + esc(dr.scenario) + '"' + (editable ? '' : ' disabled') + '></label>' +
-              '<label>Quarter<select id="pePer"' + (editable ? '' : ' disabled') + '>' + d.periods.map(p => '<option' + (p === dr.period ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select></label>' +
+              '<label>General Lead (project owner)<select id="peGL"' + (editable ? '' : ' disabled') + '><option value="">(unassigned)</option>' + glOpts + '</select></label>' +
+              glChips +
+              '<label>Quarter' + quarterControl('pePer', dr.period, d.periods) + '</label>' +
               '<label>Target duration (months)<input id="peDur" type="number" step="0.5" min="0.25" max="60" value="' + dr.durationMonths + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>Status<select id="peSt"' + (editable ? '' : ' disabled') + '>' + ['Draft', 'Active', 'Archived'].map(s => '<option' + (s === dr.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></label>' +
             '</div>' +
@@ -347,16 +445,18 @@
           '</div>' +
           '<div class="card pl-panel"><h3>3. Feasibility &amp; risk</h3>' +
             '<div class="pl-sum">' +
-              '<div><span>Total effort</span><b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</b></div>' +
-              '<div><span>Est. finish</span><b>' + (ev.estMonths != null ? r1(ev.estMonths) + ' m' : 'Unstaffed') + '</b></div>' +
-              '<div><span>Headcount</span><b>' + ev.headcount + '</b></div>' +
-              '<div><span>Growth picks</span><b>' + ev.growthHits + '</b></div>' +
+              '<div data-tip="Sum of baseline L3 effort across all demanded skills."><span>Total effort</span><b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</b></div>' +
+              '<div data-tip="Longest estimated duration among all demanded skills (the critical path)."><span>Est. finish</span><b>' + (ev.estMonths != null ? r1(ev.estMonths) + ' m' : 'Unstaffed') + '</b></div>' +
+              '<div data-tip="Unique engineers assigned across all skills in this plan."><span>Headcount</span><b>' + ev.headcount + '</b></div>' +
+              '<div data-tip="L1/L2 engineers assigned to a skill where their Personal Goal is higher than their current level."><span>Growth picks</span><b>' + ev.growthHits + '</b></div>' +
             '</div>' +
-            '<div style="margin:8px 0 12px">Overall: ' + riskBadge(ev.overallRisk) + (ev.bottleneckSkill ? ' <small class="nv">Bottleneck: <b>' + esc(ev.bottleneckSkill) + '</b></small>' : '') + '</div>' +
+            '<div class="pl-glsum">General Lead: ' + (curGl ? '<b>' + esc(curGl.name) + '</b>' : '<span class="pl-risk r-amb">Unassigned</span>') + '</div>' +
+            '<div style="margin:6px 0 12px">Overall: ' + riskBadge(ev.overallRisk) + (ev.bottleneckSkill ? ' <small class="nv">Bottleneck: <b>' + esc(ev.bottleneckSkill) + '</b></small>' : '') + '</div>' +
             covHtml +
             (editable ? '<div class="tabs" style="margin-top:14px"><button class="btn pri" id="peSave">Save plan</button>' + (dr.id ? ' <button class="btn" id="peDel">Delete</button>' : '') + '</div>' : '') +
           '</div>' +
-        '</div>';
+        '</div>' +
+        estHelp;
 
       // Bindings
       $('#peSel').onchange = e => {
@@ -375,7 +475,12 @@
       });
       if ($('#peName')) $('#peName').oninput = e => { dr.name = e.target.value; };
       if ($('#peScen')) $('#peScen').oninput = e => { dr.scenario = e.target.value; };
-      if ($('#pePer')) $('#pePer').onchange = e => { dr.period = e.target.value; };
+      if ($('#peGL')) $('#peGL').onchange = e => { dr.generalLeadId = e.target.value ? Number(e.target.value) : null; draw(); };
+      document.querySelectorAll('[data-glpick]').forEach(b => {
+        b.onclick = () => { dr.generalLeadId = Number(b.dataset.glpick); draw(); };
+      });
+      if ($('#pePer')) $('#pePer').onchange = e => { dr.period = e.target.value; plState.period = e.target.value; };
+      bindQuarterControl(dr.period, p => { dr.period = p; plState.period = p; pageEstimator(); });
       if ($('#peDur')) $('#peDur').onchange = e => { dr.durationMonths = Number(e.target.value) || 1; draw(); };
       if ($('#peSt')) $('#peSt').onchange = e => { dr.status = e.target.value; };
       if ($('#peNotes')) $('#peNotes').oninput = e => { dr.notes = e.target.value; };
@@ -430,8 +535,9 @@
             department: dr.department, section: dr.section, period: dr.period, includeGrowth: true,
           });
           dr.roster = r.roster;
+          if (!dr.generalLeadId && r.generalLeadId) dr.generalLeadId = r.generalLeadId;
           draw();
-          note('Suggested ' + r.roster.length + ' assignment(s) (leads first, growth picks paired)', true);
+          note('Suggested ' + r.roster.length + ' assignment(s)' + (r.generalLeadSuggestions && r.generalLeadSuggestions[0] ? ' · top General Lead: ' + r.generalLeadSuggestions[0].name : ''), true);
         } catch (e) { note(e.message, false); }
       };
       if ($('#peSave')) $('#peSave').onclick = async () => {
@@ -439,7 +545,8 @@
           const r = await post('/api/planning/projects/save', {
             id: dr.id, name: dr.name, scenario: dr.scenario, department: dr.department,
             section: dr.section, period: dr.period, durationMonths: dr.durationMonths,
-            unit: dr.unit, status: dr.status, notes: dr.notes, demands: dr.demands, roster: dr.roster,
+            unit: dr.unit, status: dr.status, notes: dr.notes, generalLeadId: dr.generalLeadId,
+            demands: dr.demands, roster: dr.roster,
           });
           plState.est = structuredClone(r.project);
           plState.estId = r.project.id;
@@ -469,8 +576,8 @@
       $('#pePrint').onclick = () => window.print();
       $('#peXlsx').onclick = () => {
         const sumRows = [
-          ['Project', 'Scenario', 'Period', 'Status', 'Target Months', 'Est. Months', 'Total Effort (' + uLabel + ')', 'Headcount', 'Growth Picks', 'Risk', 'Bottleneck', 'Notes'],
-          [dr.name || 'Draft', dr.scenario, dr.period, dr.status, dr.durationMonths, ev.estMonths != null ? r1(ev.estMonths) : 'Unstaffed', r2(ev.totalEm * uFactor), ev.headcount, ev.growthHits, ev.overallRisk, ev.bottleneckSkill || '-', dr.notes || ''],
+          ['Project', 'Scenario', 'Period', 'Status', 'General Lead', 'Target Months', 'Est. Months', 'Total Effort (' + uLabel + ')', 'Headcount', 'Growth Picks', 'Risk', 'Bottleneck', 'Notes'],
+          [dr.name || 'Draft', dr.scenario, dr.period, dr.status, curGl ? curGl.name : '-', dr.durationMonths, ev.estMonths != null ? r1(ev.estMonths) : 'Unstaffed', r2(ev.totalEm * uFactor), ev.headcount, ev.growthHits, ev.overallRisk, ev.bottleneckSkill || '-', dr.notes || ''],
         ];
         const covRows = [['Skill', 'Effort (' + uLabel + ')', 'Min Lead', 'Req Speed (EM/mo)', 'Raw Speed', 'Mentor Overhead', 'Eff Speed', 'Est. Months', 'Has Lead', 'Risk', 'Flags']];
         ev.bySkill.forEach(s => covRows.push([s.skillCode, r2(s.effortEm * uFactor), 'L' + s.minLeadLevel, s.reqSpeed, s.rawSpeed, s.mentorOverhead, s.effSpeed, s.estMonths != null ? r1(s.estMonths) : 'Unstaffed', s.hasLead ? 'Yes' : 'No', s.risk, s.flags.join('; ')]));
@@ -486,16 +593,23 @@
   // ---------- TAB 3: ALLOCATIONS & SELF-UPDATE WORKFLOW ----------
   function editAllocModal(title, initialItems, opts) {
     let items = (initialItems && initialItems.length ? initialItems.map(x => ({ project: x.project, pct: x.pct })) : [{ project: '', pct: 50 }]);
+    const listId = 'plProjList';
+    const known = opts.knownProjects || [];
+    const dlHtml = '<datalist id="' + listId + '">' + known.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>';
     const renderRows = box => {
-      box.innerHTML = items.map((it, i) =>
+      const tot = items.reduce((s, x) => s + (Number(x.pct) || 0), 0);
+      const free = Math.max(0, 100 - tot);
+      box.innerHTML = dlHtml + (opts.previewBanner || '') + items.map((it, i) =>
         '<div class="pl-arow">' +
-          '<input type="text" placeholder="Project name (e.g. RCAR-X5H)" data-ai-p="' + i + '" value="' + esc(it.project) + '">' +
+          '<input type="text" list="' + listId + '" placeholder="Project name (e.g. RCAR-X5H)" data-ai-p="' + i + '" value="' + esc(it.project) + '"' + (opts.readOnly ? ' disabled' : '') + '>' +
           '<div class="pl-presets">' + [0, 25, 50, 75, 100].map(p =>
-            '<button type="button" class="btn' + (it.pct === p ? ' pri' : '') + '" data-ai-pre="' + i + ':' + p + '">' + p + '%</button>'
+            '<button type="button" class="btn' + (it.pct === p ? ' pri' : '') + '" data-ai-pre="' + i + ':' + p + '"' + (opts.readOnly ? ' disabled' : '') + '>' + p + '%</button>'
           ).join('') + '</div>' +
-          '<button type="button" class="btn" data-ai-del="' + i + '">&times;</button>' +
+          (opts.readOnly ? '' : '<button type="button" class="btn" data-ai-del="' + i + '">&times;</button>') +
         '</div>'
-      ).join('') + '<div class="pl-atfoot"><button type="button" class="btn" id="aiAdd">+ Add project</button> <span>Total: <b id="aiTot">' + items.reduce((s, x) => s + (Number(x.pct) || 0), 0) + '%</b></span></div>';
+      ).join('') + '<div class="pl-atfoot">' + (opts.readOnly ? '<span></span>' : '<button type="button" class="btn" id="aiAdd">+ Add project</button>') +
+        ' <span>Total: <b class="' + (tot > 100 ? 'bad' : '') + '">' + tot + '%</b> &middot; Free: <b>' + free + '%</b></span></div>';
+      if (opts.readOnly) return;
       box.querySelectorAll('[data-ai-p]').forEach(inp => { inp.oninput = () => { items[Number(inp.dataset.aiP)].project = inp.value; }; });
       box.querySelectorAll('[data-ai-pre]').forEach(b => {
         b.onclick = () => {
@@ -508,15 +622,55 @@
       });
       box.querySelector('#aiAdd').onclick = () => { if (items.length < 10) { items.push({ project: '', pct: 25 }); renderRows(box); } };
     };
-    let boxEl = null;
     return mDialog({
       title,
       text: opts.text || 'Pick quick % presets per project. Total up to 150% allowed (over 100% flags overbooked).',
       html: '<div id="aiBox"></div>',
-      fields: opts.withComment ? [{ id: 'comment', label: opts.commentLabel || 'Comment', type: 'textarea' }] : [],
+      fields: opts.withComment ? [{ id: 'comment', label: opts.commentLabel || 'Comment', type: 'textarea', placeholder: opts.commentPh || '' }] : [],
       ok: opts.ok || 'Save',
-      onOpen: ov => { boxEl = ov.querySelector('#aiBox'); renderRows(boxEl); },
-      submit: v => opts.onSubmit(items.filter(x => x.project.trim() && x.pct > 0), v.comment || ''),
+      onOpen: ov => renderRows(ov.querySelector('#aiBox')),
+      submit: v => opts.readOnly ? null : opts.onSubmit(items.filter(x => x.project.trim() && x.pct > 0), v.comment || ''),
+    });
+  }
+
+  function openCsvImportModal(d, onDone) {
+    const e1 = d.engineers[0] ? d.engineers[0].email : 'engineer1@renesas.com';
+    const e2 = d.engineers[1] ? d.engineers[1].email : 'engineer2@renesas.com';
+    const p1 = (d.knownProjects && d.knownProjects[0]) || 'RCAR-X5H';
+    const sample = 'email,project,period,pct\n' + e1 + ',' + p1 + ',' + d.period + ',75\n' + e1 + ',Support,' + d.period + ',25\n' + e2 + ',' + p1 + ',' + d.period + ',50\n';
+    const html =
+      '<div class="pl-csvbox">' +
+        '<div><b>Required columns:</b> <code>email</code>, <code>project</code>, <code>pct</code> &nbsp;·&nbsp; <b>Optional:</b> <code>period</code> (defaults to <code>' + esc(d.period) + '</code>)</div>' +
+        '<div><b>Rules:</b> comma (<code>,</code>) or semicolon (<code>;</code>) separated · max 500 rows · <code>pct</code> 0–100 (total &le; 150% per person) · replaces that person&rsquo;s allocation for the specified quarter · only engineers in your scope.</div>' +
+        '<pre>' + esc(sample.trim()) + '</pre>' +
+        '<div class="tabs"><button type="button" class="btn" id="csvDlTpl">Download template CSV</button> <button type="button" class="btn pri" id="csvPickBtn">Choose CSV file...</button></div>' +
+        '<div id="csvMsg" class="nv" style="margin-top:6px"></div>' +
+      '</div>';
+    mDialog({
+      title: 'Import Allocations CSV',
+      text: 'Upload a CSV to bulk-update quarterly allocations. You will see a preview before anything is saved.',
+      html, ok: 'Close',
+      onOpen: ov => {
+        ov.querySelector('#csvDlTpl').onclick = () => dlBlob(new Blob([sample], { type: 'text/csv;charset=utf-8' }), 'allocations_template_' + d.period + '.csv');
+        ov.querySelector('#csvPickBtn').onclick = () => {
+          const inp = $('#alImpFile');
+          const msg = ov.querySelector('#csvMsg');
+          inp.onchange = async ev => {
+            const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+            try {
+              const csv = await f.text();
+              const pv = await post('/api/planning/allocations/import', { csv, period: d.period, apply: false });
+              if (pv.errors.length) { msg.innerHTML = '<span class="bad">' + esc(pv.errors.join(' | ')) + '</span>'; return; }
+              if (!(await mConfirm('Confirm CSV import', 'Update ' + pv.groups + ' engineer-period group(s) from ' + pv.rows + ' row(s)?', 'Import'))) return;
+              const r = await post('/api/planning/allocations/import', { csv, period: d.period, apply: true });
+              ov.remove();
+              note('Imported ' + r.groups + ' engineer-period group(s)', true);
+              onDone();
+            } catch (e) { msg.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
+          };
+          inp.click();
+        };
+      },
     });
   }
 
@@ -541,25 +695,27 @@
         const bCls = req.status === 'Rejected' ? 'sent' : 'gfb';
         reqHtml = '<div class="' + bCls + '">' +
           (req.status === 'Rejected' ? '<b>Returned by manager:</b> ' + esc(req.decisionComment) : '<b>Manager requested your ' + esc(d.period) + ' allocation update</b>' + (req.note ? ' — ' + esc(req.note) : '')) +
-          '</div><button class="btn pri" id="alSelfBtn">' + (req.status === 'Rejected' ? 'Revise &amp; resubmit' : 'Submit allocation update') + '</button>';
+          '</div><button class="btn pri" id="alSelfBtn">' + (req.status === 'Rejected' ? 'Revise &amp; resubmit' : 'Fill allocation form') + '</button>';
       } else if (req && req.status === 'Submitted') {
         reqHtml = '<div class="gfb">Submitted for manager approval on ' + esc(req.submittedAt || '') + '.</div>';
       } else if (req && req.status === 'Approved') {
         reqHtml = '<p class="lead">Latest update approved on ' + esc(req.decidedAt || '') + (req.decisionComment ? ' (' + esc(req.decisionComment) + ')' : '') + '.</p>';
       } else {
-        reqHtml = '<p class="lead">Your manager updates allocations directly and will send a request here if they need your input.</p>';
+        reqHtml = '<p class="lead">Your manager updates allocations directly and will send a bell request here if they need your input.</p>';
       }
       $('#view').innerHTML =
         '<h2 class="pg">My Allocation &mdash; ' + esc(d.period) + '</h2>' +
         plTabs('allocations') +
-        '<div class="flt"><label>Quarter <select id="alPer">' + d.periods.map(p => '<option' + (p === d.period ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select></label></div>' +
-        '<div class="card"><h3>Current projects (' + (own ? own.allocPct : 0) + '%)</h3><p>' + curHtml + '</p>' + reqHtml + '</div>';
+        '<div class="flt"><label>Quarter ' + quarterControl('alPer', d.period, d.periods) + '</label></div>' +
+        '<div class="card"><h3>Current projects (' + (own ? own.allocPct : 0) + '% allocated &middot; ' + (own ? own.freePct : 100) + '% free)</h3><p>' + curHtml + '</p>' + reqHtml + '</div>';
       $('#alPer').onchange = e => { plState.period = e.target.value; pageAllocations(); };
+      bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
       if ($('#alSelfBtn')) $('#alSelfBtn').onclick = () => {
         const seed = (req && req.submittedItems && req.submittedItems.length) ? req.submittedItems : (own ? own.allocations : []);
         editAllocModal('Submit ' + d.period + ' allocation', seed, {
-          text: 'Select your current projects and approximate % share for ' + d.period + '. Your manager will review and approve.',
-          withComment: true, commentLabel: 'Note to manager (optional)', ok: 'Submit for approval',
+          knownProjects: d.knownProjects,
+          text: 'List your projects and % share for ' + d.period + '. Takes ~10 seconds — your manager will review and approve.',
+          withComment: true, commentLabel: 'Note to manager (optional)', commentPh: 'e.g. Starting ramp-up on X5H in May', ok: 'Submit for approval',
           onSubmit: (items, comment) => post('/api/planning/allocations/submit-self', { period: d.period, items, note: comment }),
         }).then(v => { if (v) { note('Allocation update submitted to your manager', true); pageAllocations(); } });
       };
@@ -605,20 +761,26 @@
             '</div>' +
             '<span class="pl-sdnum">Supply ' + r1(s.supplyEm) + ' / Demand ' + r1(s.demandEm) + ' (' + s.utilPct + '%)</span></div>';
         }).join('') +
-        '<div class="legend"><span><i style="background:#38bdf8"></i>Effective Supply (EM)</span><span><i style="background:#059669"></i>Demand (&lt;80%)</span><span><i style="background:#f59e0b"></i>Demand (80–100%)</span><span><i style="background:#e11d48"></i>Over capacity (&gt;100%)</span></div></div>'
+        '<div class="legend"><span><i style="background:#38bdf8"></i>Effective Supply (EM)</span><span><i style="background:#059669"></i>Demand (&lt;80%)</span><span><i style="background:#f59e0b"></i>Demand (80–100%)</span><span><i style="background:#e11d48"></i>Over capacity (&gt;100%)</span></div>' +
+        '<details class="pl-help" style="margin-top:10px"><summary>How Supply vs. Demand is calculated</summary><div class="pl-hgrid">' +
+          '<div><b>Effective Supply (EM / quarter)</b><p><code>&Sigma;(skill multiplier) &times; 3 months</code> across engineers in the current filter.</p></div>' +
+          '<div><b>Demand (EM / quarter)</b><p>Pro-rated effort from saved <b>Active</b> &amp; <b>Draft</b> plans in ' + esc(d.period) + ': <code>effortEm &times; min(1, 3 / targetMonths)</code>.</p></div>' +
+          '<div><b>Utilization %</b><p><code>Demand / Supply &times; 100</code>. Above 100% indicates a skill bottleneck requiring re-prioritization, cross-section help, or upskilling.</p></div>' +
+        '</div></details></div>'
       : '';
 
     $('#view').innerHTML =
       '<h2 class="pg">Resource planning &mdash; Allocations</h2>' +
-      '<p class="lead">Lightweight quarterly % allocation (no timesheets). Update directly, copy from last quarter, import CSV, or click <b>Request update</b> to ask engineers to self-report for your approval.</p>' +
+      '<p class="lead">Lightweight quarterly % allocation (no timesheets). Update directly, copy from last quarter, import CSV, or request engineer self-updates for your approval.</p>' +
       plTabs('allocations') +
       '<div class="flt">' +
-        '<label>Quarter <select id="alPer">' + d.periods.map(p => '<option' + (p === d.period ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select></label>' +
+        '<label>Quarter ' + quarterControl('alPer', d.period, d.periods) + '</label>' +
         (d.departments.length > 1 ? '<label>Department <select id="alDep"><option>All</option>' + d.departments.map(x => '<option' + (x === plState.dept ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '') +
         '<label>Section <select id="alSec"><option>All</option>' + d.sections.map(x => '<option' + (x === plState.section ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
         '<span class="sp"></span>' +
+        '<button class="btn" id="alPrevForm">Preview engineer form</button>' +
         '<button class="btn" id="alCopy">Copy from ' + esc(d.prevPeriod) + '</button>' +
-        '<button class="btn" id="alImp">Import CSV</button><input type="file" id="alImpFile" accept=".csv,text/csv" hidden>' +
+        '<button class="btn" id="alImp">Import CSV...</button><input type="file" id="alImpFile" accept=".csv,text/csv" hidden>' +
         '<button class="btn pri" id="alReqAll">Request team update</button>' +
       '</div>' +
       pendHtml +
@@ -628,33 +790,42 @@
       '<div style="margin-top:16px">' + sdHtml + '</div>';
 
     $('#alPer').onchange = e => { plState.period = e.target.value; pageAllocations(); };
+    bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
     if ($('#alDep')) $('#alDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageAllocations(); };
     $('#alSec').onchange = e => { plState.section = e.target.value; pageAllocations(); };
+    $('#alPrevForm').onclick = () => {
+      editAllocModal('Preview: Engineer self-update form (' + d.period + ')', [{ project: (d.knownProjects && d.knownProjects[0]) || 'RCAR-X5H', pct: 75 }, { project: 'Support', pct: 25 }], {
+        knownProjects: d.knownProjects,
+        readOnly: true,
+        previewBanner: '<div class="gfb"><b>Preview only:</b> Engineers receive a bell To-do, enter their project names (autocomplete enabled), click quick % presets (0/25/50/75/100%), add an optional note, and click <b>Submit for approval</b>.</div>',
+        text: 'Read-only preview of what an engineer sees when you click "Request update".',
+        withComment: true, commentLabel: 'Note to manager (optional)', commentPh: 'e.g. Starting ramp-up on X5H in May', ok: 'Close preview',
+      });
+    };
     $('#alCopy').onclick = async () => {
       if (!(await mConfirm('Copy allocations', 'Copy ' + d.prevPeriod + ' allocations into ' + d.period + ' for engineers with no ' + d.period + ' entries yet?', 'Copy'))) return;
       try { const r = await post('/api/planning/allocations/copy-prev', { fromPeriod: d.prevPeriod, period: d.period, overwrite: false }); note('Copied ' + r.copied + ' engineer(s)', true); pageAllocations(); } catch (e) { note(e.message, false); }
     };
-    $('#alImp').onclick = () => $('#alImpFile').click();
-    $('#alImpFile').onchange = async ev => {
-      const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
-      try {
-        const csv = await f.text();
-        const pv = await post('/api/planning/allocations/import', { csv, period: d.period, apply: false });
-        if (pv.errors.length) return mConfirm('CSV import errors', pv.errors.join('\n'), 'OK');
-        if (!(await mConfirm('Import allocations', 'Update ' + pv.groups + ' engineer-period group(s) from ' + pv.rows + ' rows?', 'Import'))) return;
-        const r = await post('/api/planning/allocations/import', { csv, period: d.period, apply: true });
-        note('Imported ' + r.groups + ' group(s)', true); pageAllocations();
-      } catch (e) { note(e.message, false); }
-    };
+    $('#alImp').onclick = () => openCsvImportModal(d, pageAllocations);
     $('#alReqAll').onclick = async () => {
-      const rv = await mDialog({ title: 'Request allocation update', text: 'Send a bell To-do request to all engineers in your scope for ' + d.period + '.', ok: 'Send requests', fields: [{ id: 'n', label: 'Message (optional)', type: 'textarea' }] });
+      const rv = await mDialog({
+        title: 'Request allocation update',
+        text: 'Sends a bell To-do request to all engineers in your scope for ' + d.period + '.\nEach engineer fills: Project name(s), quick % preset (0/25/50/75/100%), and an optional note — then submits for your approval.',
+        ok: 'Send requests',
+        fields: [{ id: 'n', label: 'Message to engineers (optional)', type: 'textarea', placeholder: 'e.g. Please confirm your Q2 projects before Friday' }],
+      });
       if (!rv) return;
       try { const r = await post('/api/planning/allocations/request-update', { period: d.period, all: true, note: rv.n }); note('Requested update from ' + r.requested + ' engineer(s)', true); pageAllocations(); } catch (e) { note(e.message, false); }
     };
     document.querySelectorAll('[data-alrq]').forEach(b => {
       b.onclick = async () => {
         const code = b.dataset.alrq;
-        const rv = await mDialog({ title: 'Request update — ' + code, text: 'Ask this engineer to report their ' + d.period + ' allocation.', ok: 'Send request', fields: [{ id: 'n', label: 'Message (optional)', type: 'textarea' }] });
+        const rv = await mDialog({
+          title: 'Request update — ' + code,
+          text: 'Ask this engineer to report their ' + d.period + ' projects & % allocation (with optional note) for your approval.',
+          ok: 'Send request',
+          fields: [{ id: 'n', label: 'Message (optional)', type: 'textarea' }],
+        });
         if (!rv) return;
         try { await post('/api/planning/allocations/request-update', { period: d.period, codes: [code], note: rv.n }); note('Request sent to ' + code, true); pageAllocations(); } catch (e) { note(e.message, false); }
       };
@@ -664,7 +835,7 @@
         const eng = d.engineers.find(x => x.code === b.dataset.aled);
         if (!eng) return;
         editAllocModal('Edit allocation — ' + eng.name + ' (' + d.period + ')', eng.allocations, {
-          ok: 'Save allocation',
+          knownProjects: d.knownProjects, ok: 'Save allocation',
           onSubmit: items => post('/api/planning/allocations/save', { code: eng.code, period: d.period, items }),
         }).then(v => { if (v) { note('Updated allocation for ' + eng.name, true); pageAllocations(); } });
       };
@@ -680,7 +851,7 @@
         const p = d.pendingApprovals.find(x => x.code === b.dataset.pedit);
         if (!p) return;
         editAllocModal('Edit & Approve — ' + p.name + ' (' + d.period + ')', p.submittedItems, {
-          withComment: true, commentLabel: 'Comment (optional)', ok: 'Approve',
+          knownProjects: d.knownProjects, withComment: true, commentLabel: 'Comment (optional)', ok: 'Approve',
           onSubmit: (items, comment) => post('/api/planning/allocations/decide', { code: p.code, period: d.period, decision: 'Approved', items, comment }),
         }).then(v => { if (v) { note('Approved allocation for ' + p.name, true); pageAllocations(); } });
       };

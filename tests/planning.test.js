@@ -40,8 +40,10 @@ const post = (p, as, body) => req('POST', p, as, body);
   // 2. Capacity & Risk
   r = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2026-Q4');
   check('dept head gets capacity matrix for all 48 engineers',
-    r.s === 200 && r.j.summary.engineers === 48 && r.j.matrix.length === 3 && r.j.multipliers.length === 5 && r.j.ewPerEm === 4,
-    r.j && { sum: r.j.summary, matrixLen: r.j.matrix && r.j.matrix.length });
+    r.s === 200 && r.j.summary.engineers === 48 && r.j.matrix.length === 3 && r.j.multipliers.length === 5 && r.j.ewPerEm === 4 && typeof r.j.summary.freeFte === 'number' && typeof r.j.summary.freePctAvg === 'number' && typeof r.j.matrix[0].freeFte === 'number',
+    r.j && { sum: r.j.summary, matrixLen: r.j.matrix && r.j.matrix.length, m0: r.j.matrix && r.j.matrix[0] && r.j.matrix[0].freeFte });
+  const rFut = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2029-Q2');
+  check('dynamic future quarter accepted and included in periods', rFut.s === 200 && rFut.j.period === '2029-Q2' && rFut.j.periods.includes('2029-Q2'), rFut.j && { p: rFut.j.period, len: rFut.j.periods.length });
   const a01Cap = r.j.engineers.find(e => e.code === 'A01');
   check('engineer skillYear populated (approved or fallback)', a01Cap && a01Cap.skillYear >= 2023, a01Cap);
   const origEff = r.j.total.skills.RTL.effHc;
@@ -84,14 +86,18 @@ const post = (p, as, body) => req('POST', p, as, body);
     { skillCode: 'SYN', effortEm: 6, minLeadLevel: 3 },
   ];
   r = await post('/api/planning/projects/suggest', 'head.dept@example.com', { demands, durationMonths: 6, period: '2026-Q4', includeGrowth: true });
-  check('auto-suggest returns roster and eval', r.s === 200 && r.j.roster.length > 0 && r.j.eval.totalEm === 16, r.j && { len: r.j.roster.length, ev: r.j.eval && r.j.eval.totalEm });
+  check('auto-suggest returns roster, generalLeadSuggestions, and eval',
+    r.s === 200 && r.j.roster.length > 0 && r.j.eval.totalEm === 16 && Array.isArray(r.j.generalLeadSuggestions) && r.j.generalLeadSuggestions.length > 0 && r.j.generalLeadId === r.j.generalLeadSuggestions[0].employeeId,
+    r.j && { len: r.j.roster.length, gl: r.j.generalLeadSuggestions && r.j.generalLeadSuggestions[0] });
 
   const suggestedRoster = r.j.roster;
+  const topGlId = r.j.generalLeadId;
   r = await post('/api/planning/projects/save', 'head.dept@example.com', {
     name: 'RCAR-X5H FE', scenario: 'Plan A', period: '2026-Q4', durationMonths: 6, unit: 'EW', status: 'Active',
-    notes: 'Test plan', demands, roster: suggestedRoster,
+    notes: 'Test plan', generalLeadId: topGlId, demands, roster: suggestedRoster,
   });
-  check('dept head saves project with EW unit', r.s === 200 && r.j.project.id > 0 && r.j.project.unit === 'EW' && r.j.project.status === 'Active', r);
+  check('dept head saves project with EW unit and generalLead',
+    r.s === 200 && r.j.project.id > 0 && r.j.project.unit === 'EW' && r.j.project.status === 'Active' && r.j.project.generalLeadId === topGlId && !!r.j.project.generalLead, r);
   const pid = r.j.project.id;
 
   r = await post('/api/planning/projects/save', 'head.dept@example.com', {
@@ -100,7 +106,7 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('project rejects effort <= 0 -> 400', r.s === 400, r);
 
   r = await post('/api/planning/projects/clone', 'head.dept@example.com', { id: pid, scenario: 'Plan B' });
-  check('clone scenario creates second project', r.s === 200 && r.j.project.id !== pid && r.j.project.scenario === 'Plan B', r);
+  check('clone scenario creates second project and keeps generalLead', r.s === 200 && r.j.project.id !== pid && r.j.project.scenario === 'Plan B' && r.j.project.generalLeadId === topGlId, r);
   const pid2 = r.j.project.id;
 
   r = await get('/api/planning/projects', 'head.dept@example.com', 'period=2026-Q4');
@@ -148,9 +154,9 @@ const post = (p, as, body) => req('POST', p, as, body);
   check('CSV import applies cleanly', r.s === 200 && r.j.applied === true && r.j.groups === 1, r);
 
   r = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2026-Q4');
-  check('allocations returns supplyDemand with active RTL/SYN demand > 0',
-    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100,
-    r.j && r.j.supplyDemand.find(s => s.skill === 'RTL'));
+  check('allocations returns supplyDemand and knownProjects',
+    r.s === 200 && r.j.supplyDemand.some(s => s.skill === 'RTL' && s.demandEm > 0) && r.j.engineers.find(e => e.code === 'A02').allocPct === 100 && Array.isArray(r.j.knownProjects) && r.j.knownProjects.includes('RCAR-X5H'),
+    r.j && { rtl: r.j.supplyDemand.find(s => s.skill === 'RTL'), kp: r.j.knownProjects });
 
   // 6. Request self-update -> Engineer submit -> Reject -> Resubmit -> Approve flow + Bell notifications
   r = await post('/api/planning/allocations/submit-self', 'eng.a03@example.com', { period: '2026-Q4', items: [{ project: 'Sneak', pct: 50 }] });

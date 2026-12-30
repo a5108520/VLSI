@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS plan_project (
   unit            TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),
   status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Archived')),
   notes           TEXT NOT NULL DEFAULT '',
+  general_lead_id INTEGER REFERENCES employee(id),
   created_by      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
@@ -404,6 +405,9 @@ const MIGRATIONS = [
   } },
   { v: 17, name: 'auto opt-out already-deactivated users from mail_optout', up: db => {
     db.exec('INSERT OR IGNORE INTO mail_optout(employee_id) SELECT id FROM employee WHERE active=0');
+  } },
+  { v: 18, name: 'plan_project.general_lead_id (proposed overall project lead)', up: db => {
+    if (!hasCol(db, 'plan_project', 'general_lead_id')) db.exec('ALTER TABLE plan_project ADD COLUMN general_lead_id INTEGER REFERENCES employee(id)');
   } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

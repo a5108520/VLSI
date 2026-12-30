@@ -232,7 +232,7 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
 | `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
-| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: skill-weighted effective capacity & bus-factor radar (Talent Finder, Admin-editable L1–L5 multipliers), interactive **Project Estimator** (toggleable **EM / EW**, auto-suggest balanced team with L2 growth picks, mentor overhead penalty, saved scenario comparison, 3-sheet Excel export), and lightweight quarterly **Allocations** (`0/25/50/75/100%`, copy prev quarter, CSV import, **Supply vs. Demand** chart, plus manager-requested engineer self-update → approval flow with bell notifications). |
+| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: direct **Free resource (FTE & effective HC)** + bus-factor radar (Talent Finder, quarter stepper & `+ Quarter`, Admin-editable L1–L5 multipliers, collapsible formula explanations), interactive **Project Estimator** (**General Lead** recommendation & selector, toggleable **EM / EW**, auto-suggest balanced team with L2 growth picks, mentor overhead penalty, saved scenario comparison, 3-sheet Excel export), and lightweight quarterly **Allocations** (`0/25/50/75/100%`, project autocomplete, **Preview engineer form**, copy prev quarter, **CSV format/template modal**, **Supply vs. Demand** chart, plus manager-requested engineer self-update → approval flow with bell notifications). |
 | `#admin/...` | Admin console (see [Section 6](#6-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
@@ -320,7 +320,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 | `plan_multiplier` / `plan_project` / `plan_demand` / `plan_roster` / `plan_allocation` / `plan_alloc_request` | Resource planning multipliers, saved project/scenario plans, skill demands, team assignments, quarterly `%` allocations, and self-update approval requests (kept in Git backups) |
 | `schema_version` | Applied numbered migrations |
 
-**Schema version: v17.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
+**Schema version: v18.** Startup creates missing tables and runs new migrations inside one transaction (`src/db.js`). Opening a database newer than the running code is refused with an error—always back up `skill.db` before upgrading.
 
 - `v1–v12`: Baseline tables, `skill.retired_from`, `cycle_employee`, per-cycle snapshots, `change_request.chosen_approver_id` / `batch_id`, `employee.extra_roles`, `level_def.subskill_id`, manager data fixes, `department` columns, `cycle_employee.extra_roles`.
 - `v13`: Goal step columns (`cycle.goal_due`, `assessment_status.goal_done`, `sub_assessment.goal_level`).
@@ -328,6 +328,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 - `v15`: Unlocked personal goals (`goal_done=0`) for existing `Draft` records in open cycles that had no goals yet.
 - `v16`: Added per-sub-skill `ld_plan` and `ld_actual` columns on `sub_assessment`.
 - `v17`: Auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
+- `v18`: Added `plan_project.general_lead_id` for proposing/saving the overall project **General Lead**.
 
 ### 8.3 Operations & maintenance
 
@@ -397,7 +398,7 @@ Launchers      run_skill_dashboard.csh, start.sh, start.bat
 node tests/run.js        # or: npm test (use `node tests/run.js` on Windows UNC paths)
 ```
 
-Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (982 assertions)** — `migrate 24`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 39`.
+Runs each suite against a fresh temporary SQLite DB on a free port with a fixed date (never touches your `skill.db`). Last verified run: **all 13 suites passed (984 assertions)** — `migrate 25`, `guest 43`, `workflow 202`, `admin 311`, `notify 45`, `empty 67`, `mail 25`, `dept 59`, `agent 25`, `teams 44`, `testmode 45`, `auth 53`, `planning 40`.
 
 Front-end views are not click-tested automatically; multi-department behavior is covered at API level by the `dept` suite.
 
