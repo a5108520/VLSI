@@ -1,6 +1,6 @@
 # Skill Dashboard
 
-Engineer skill assessment dashboard for tracking skill growth year by year across departments, sections, and individuals. Engineers set personal goals and self-evaluate each sub-skill, reviewers rate independently, and approvers finalize and approve levels in one step. Zero npm dependencies: built with Node.js (22.5+) and a single SQLite file via built-in `node:sqlite`. Design reference: `Skill_Dashboard.pptx` (kept out of git).
+Engineer skill assessment and resource planning dashboard for tracking skill growth year by year across departments, sections, and individuals. Engineers set personal goals and self-evaluate each sub-skill, reviewers rate independently, and approvers finalize and approve levels in one step; managers also use approved levels and quarterly allocations for **Resource Planning & Estimation** (capacity/risk, project staffing & duration estimator, and quarterly allocations). Zero npm dependencies: built with Node.js (22.5+) and a single SQLite file via built-in `node:sqlite`. Design reference: `Skill_Dashboard.pptx` (kept out of git).
 
 ## 1. Quick Start
 
@@ -25,7 +25,7 @@ pkill -u $USER -f src/server.js    # stop dashboard
 **Linux (`sh` / `bash`):** `./start.sh` (e.g. `HOST=0.0.0.0 PORT=8080 ./start.sh`).  
 **Windows:** `start.bat`, then open `http://127.0.0.1:3000/`.
 
-If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@example.com` engineers across sections A/B/C (18/16/14), 6 skills with 20 sub-skills, cycles 2023–2025 closed, 2026 open, and 2027 planned. See [8.4 Replacing Placeholder Data](#84-replacing-placeholder-data) before production use.
+If `skill.db` does not exist yet, it is seeded with **placeholder data**: 48 `@example.com` engineers across sections A/B/C (18/16/14), 6 skills with 20 sub-skills, cycles 2023–2025 closed, 2026 open, and 2027 planned. See [9.4 Replacing Placeholder Data](#94-replacing-placeholder-data) before production use.
 
 ## 2. Configuration
 
@@ -234,8 +234,8 @@ Each active engineer moves through **6 display states** per cycle (internal DB v
 | `#requests` | Change requests: approve/reject per line or per batch, cancel pending, revise & resend rejected batches. |
 | `#audit` | Audit log (Admin and DeptHead). |
 | `#myteam/targets` · `#myteam/roles` | Unified **My team** (`Approver`: own section; `DeptHead`: own department) with **Targets** and scoped **Roles & assignments** (add/deactivate/edit email/code/roles/assignments within scope; no cross-dept review). Legacy `#mytargets` redirects here. |
-| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: **Capacity & Risk** (quarterly **`Est. EM` / `Est. EW` / `Eff. HC (EM/mo)`** toggle, `Total + Free` / `Free only`, per-cell **Net EM (mentor-adjusted)**, **Ready (L3+) EM**, L/R/J mix bar & readiness pills `Ready` / `L3 only` / `1 ready` / `Busy` / `0 ready`, non-double-counted team Est. EM/qtr & readiness pill `Ready` / `Watch` / `Busy` / `Gap`, **expandable per-engineer rows** with per-skill Est. EM/EW/HC & readiness + `Expand engineers` toggle, clickable skill headers & cells opening **Talent Finder** with summary strip, `Mult`, `Est. EM`, and `Mentor`, quarter stepper / `+ Quarter`, planned demand EM tooltips, and multi-sheet Excel export `Capacity Matrix` + `Engineers` with per-skill Est. EM); **Project Estimator** (always-visible **Saved plans** table with **inline expandable rows** showing the **Consolidated Assigned Team** — Plan FTE, Raw pace, Existing/Free %, Projected bar, overbooking check, Roles, live `Remove` / `Edit in Estimator`, plus an expandable unsaved draft row — **Team picker** with search, `Assigned only`, `+ Add person manually...`, and **1-click checkboxes/rows**, plain-English pace metrics `Required pace`, `Raw pace`, `Mentor overhead`, `Net pace`, `Est. finish`, 5-step hover math tooltips, **Metric glossary**, **General Lead** suggestion & selector, toggleable **EM / EW**, styled multi-sheet Excel `Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, `All Scenarios`, and standalone **PDF / Print Project Brief**); and lightweight quarterly **Allocations** (`0/25/50/75/100%`, project autocomplete, **Preview engineer form**, copy prev quarter, **CSV import format/template modal**, **Supply vs. Demand** chart, styled Excel export, plus manager-requested engineer self-update → approval flow with bell notifications). |
-| `#admin/...` | Admin console (see [Section 6](#6-admin-console-targets--past-years)). |
+| `#planning/capacity` · `estimator` · `allocations` | **Resource Planning & Estimation**: Capacity & Risk (quarterly Est. EM/EW, readiness, expandable per-engineer rows, Talent Finder), Project Estimator (EM/EW, General Lead, Saved plans inline Consolidated Team), and quarterly Allocations + self-update approvals (see [Section 6](#6-resource-planning--estimation)). |
+| `#admin/...` | Admin console (see [Section 7](#7-admin-console-targets--past-years)). |
 
 With two or more departments, sections display as `Department/Section` and table views gain a Department filter.
 
@@ -246,7 +246,84 @@ With two or more departments, sections display as `Department/Section` and table
 - **Bell & live refresh:** Notification bell separates **To do** (drives badge count; own-department only for DeptHead when reviewer = approver) from **Sent / updates**. Clients poll `/api/version` every 5 seconds; read-only views refresh in place, while forms and Admin screens display an update notice instead of overwriting edits.
 - **Sign-in (Email + Password, `SKILL_AUTH=password`):** Uses per-user salted `scrypt` password hashes and random 256-bit `HttpOnly; SameSite=Lax` session cookies stored in SQLite (`user_session`, `user_auth`; `Secure` added automatically over `https://`). First-time users (and bootstrap Admins) set their own password (min 8 chars) on initial sign-in; users can change passwords via **Password** in the header (revokes other browsers). Failed logins lock the account for 15 minutes after 5 attempts. Admin can issue a temporary password (forces change on next sign-in) or clear a password in **Admin > Roles & assignments** (**Reset PW**). `?as=<email>` spoofing is rejected (`401`). `cloneSanitizedDb()` strips `user_session` and `user_auth` before pushing backups to `Skill_Dashboard_Data`. Guest read-only mode remains available via **continue as guest**. *(Set `SKILL_AUTH=email` only for legacy/automated tests.)*
 
-## 6. Admin Console, Targets & Past Years
+## 6. Resource Planning & Estimation
+
+Built on top of approved skill levels (falling back to each engineer's latest approved year when the current cycle is not yet approved) and lightweight quarterly `%` allocations (`1 EM = 4 EW` at L3 baseline). Accessible via the **Planning** nav item (`#planning/*`).
+
+### 6.1 Access, Scope & Productivity Multipliers
+
+| Role | Capacity & Risk / Project Estimator | Allocations (`#planning/allocations`) | Edit multipliers (`#admin/planning`) |
+|---|---|---|---|
+| **Guest** | Blocked (`403`) | Blocked (`403`) | — |
+| **Engineer** | Blocked (`403`) | **My Allocation** — view own `%` & submit manager-requested self-updates | — |
+| **Reviewer** | Read-only (assigned & own section/dept) | Read-only (own scope) | — |
+| **Approver** *(section manager)* | View dept; create/edit/delete **own-section plans only** *(cannot edit/delete dept-wide `section='All'` plans)* | Manage **own section** + approve self-updates | — |
+| **DeptHead** | View all; create/edit/delete **own-department plans** | Manage **own department** + approve self-updates | — |
+| **Admin** | Full access across all departments & sections | Full access across all scopes | **Yes** (with live preview & reset) |
+
+**Default L1–L5 productivity multipliers** *(stored in `plan_multiplier`, configurable in **Admin > Planning**)*:
+
+| Level | Productivity multiplier (`mult`) | Mentor load (`mentor_need`, EM/mo) | Mentor capacity (`mentor_cap`, juniors) |
+|---|---|---|---|
+| **L1** | `0.35x` | `0.25` | `0` |
+| **L2** | `0.65x` | `0.15` | `0` |
+| **L3** *(baseline)* | `1.00x` | `0.00` | `0` |
+| **L4** *(lead)* | `1.25x` | `0.00` | `2` |
+| **L5** *(expert)* | `1.40x` | `0.00` | `3` |
+
+### 6.2 Capacity & Risk (`#planning/capacity`)
+
+Shows skill-weighted capacity, free resource, bus-factor risks, and readiness per **section × skill** and per **skill × engineer**.
+
+- **Controls:** Quarter stepper (`◀` / `▶` / **`+ Quarter`** to jump to any quarter), Department/Section filters, **`Est. EM` / `Est. EW` / `Eff. HC`** display unit toggle, **`Total + Free` / `Free only`** toggle, **Excel** export, and link to **Multipliers (Admin)**.
+- **Formulas (per skill cell):**
+  - `Eff. HC = Σ(multiplier)` (monthly pace in `EM/mo`); `Free eff. HC = Σ(multiplier × free %)` (unallocated engineers count as `100%` free).
+  - `Est. EM = Eff. HC × 3` (quarterly 3-month capacity; `Est. EW = Est. EM × 4`).
+  - `Mentor overhead`: if juniors (`L1–L2`) exceed L4–L5 `mentor_cap`, subtract full `mentor_need`; otherwise subtract half (`× 0.5`).
+  - `Net EM = max(0, Est. EM − Mentor overhead EM)`.
+  - `Ready (L3+) EM`: counts **only L3–L5** engineers so junior-only groups do not look falsely ready to lead delivery.
+  - `Planned demand EM` (on the `Total` row tooltips & KPI): pro-rated demand from non-archived `plan_project` plans for that quarter.
+- **Team-level Est. EM (Scope column):** Uses each engineer's *average* multiplier across active rated skills (`× 3` months) so section and department totals do **not** double-count engineers across multiple skills.
+- **Readiness pills:**
+  - *Skill cell:* **Ready** (L4+ lead & 2+ L3+ ready) · **L3 only** (2+ L3s, no L4+ lead) · **1 ready** (bus-factor watch) · **Busy** (no free ready capacity) · **0 ready** (critical gap).
+  - *Team / section row:* **Ready** (≥50% skills ready, ≥1 lead, free capacity > 0) · **Watch** · **Busy** · **Gap**.
+  - *Sub-skill bus-factor watch:* Lists active sub-skills with fewer than 2 engineers at L3+, grouped by skill.
+- **Per-engineer drill-down & Talent Finder:**
+  - Click any section cell (▸ / ▾) or **`Expand engineers`** to expand inline engineer rows showing readiness (`Lead` / `Ready` / `Junior` / `Unrated`), free `%`, `~free EM/qtr`, and each skill's **Est. EM/EW/HC** + level/growth pill (`L4 Lead`, `L3 Ready`, `L2→L3`, `L1 Jr`) with mentor & goal hover tooltips.
+  - Click any matrix cell or skill column header (`<th>`) to open **Talent Finder** (summary strip with `Est.`, `Free`, `Net`, `Ready (L3+)`, `L·R·J`, plus per-engineer `Level`, `Mult`, `Goal`, `Free`, `Est. (free / tot)`, `Mentor`, and `Role fit`).
+- **Excel export:** 2-sheet styled workbook (`Capacity Matrix` with team & per-skill Est./Net/Ready EM & readiness, plus `Engineers` with `Readiness`, `Avg Mult`, `Est EM/qtr`, `Free Est EM/qtr`, and per-skill `Lv / Est EM / Free Est EM`).
+
+### 6.3 Project Estimator (`#planning/estimator`)
+
+Models project staffing, lead coverage, mentoring overhead, growth picks, and delivery duration across saved scenarios.
+
+- **Key formulas (hover any skill bar for the 5-step math):**
+  - `Required pace (EM/mo) = Effort ÷ Target months`.
+  - `Raw pace (EM/mo) = Σ(multiplier × alloc %)`.
+  - `Mentor overhead (EM/mo)`: full `mentor_need` if juniors > L4–L5 `mentor_cap`; half otherwise.
+  - `Net pace (EM/mo) = max(0, Raw pace − Mentor overhead)`.
+  - `Est. finish (months) = Effort ÷ Net pace` per skill; the project's overall finish is set by its **slowest (bottleneck) skill**.
+  - **General Lead:** Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free `%` (persisted on `plan_project.general_lead_id`).
+  - **Growth picks:** L1–L2 engineers assigned to a skill where their Personal Goal is higher than their current level.
+- **Saved plans & inline Consolidated Assigned Team:**
+  - Always-visible **Saved plans** table above the 3-panel Estimator (`Open`, `Clone`, `Excel`, `Delete`).
+  - Clicking any saved plan row toggles an **inline expandable row** showing its **Consolidated Assigned Team** (`Plan FTE`, `Raw pace`, overbooking badge, unique member list, Skills & Alloc %, Existing / Free %, Projected bar, Pace Contrib, Roles).
+  - For the currently edited plan (or an **Unsaved** draft row at the top), the table updates live with `Remove` buttons; for other saved plans, it shows a read-only preview with **`Edit in Estimator`**.
+- **Team picker:** Full uncapped candidate list with search (name/code/section), **`Assigned only`** toggle, **`+ Add person manually...`** bar (cross-section), **1-click checkboxes/rows** (adds at `50%`, or `25%` if only `25%` free; click again to remove), and **`Auto-suggest balanced team`**.
+- **Exports:** Styled multi-sheet **Excel** (`Summary` + Metric Definitions, `Team Summary`, `Skill Coverage`, `Assigned Team`, and `All Scenarios` when > 1 plan exists) and standalone **PDF / Print Project Brief**.
+
+### 6.4 Allocations & Self-Update Workflow (`#planning/allocations`)
+
+Lightweight quarterly `%` tracking (no timesheets). Unallocated engineers default to `100%` free across Resource Planning.
+
+- **Direct editing:** Managers pick quick presets (`0%`, `25%`, `50%`, `75%`, `100%`) per project with autocomplete from known projects (totals up to `150%` allowed; `> 100%` flags overbooked).
+- **Bulk tools:** **Copy from previous quarter** (fills only engineers without entries in the target quarter), **Preview engineer form** (read-only preview of what engineers see), and **Import CSV...** modal with format rules & template download.
+- **CSV import format:** Header `email,project,pct[,period]` (comma or semicolon separated, max 500 rows, `pct` `0–100`, total ≤ `150%` per person, `period` defaults to active quarter; replaces that engineer's entries for that quarter; previewed before apply; scoped to managed engineers only).
+- **Supply vs. Demand chart:** Per skill, compares `Effective Supply (EM/qtr) = Σ(multiplier) × 3` against pro-rated **Active + Draft** plan demand (`effortEm × min(1, 3 / targetMonths)`) with utilization `%` highlighting.
+- **Self-update approval flow:** Managers click **Request update** (per person or whole team) → engineer receives a bell `To do` request → fills projects, `%` presets, and optional note → submits → manager reviews in **Pending self-update approvals** (**Approve**, **Edit & Approve**, or **Return** with comment shown in the engineer's bell).
+- **Excel export:** 2-sheet styled workbook (`Allocations <period>` + `Supply vs Demand`).
+
+## 7. Admin Console, Targets & Past Years
 
 | Tab | Capabilities |
 |---|---|
@@ -263,9 +340,9 @@ With two or more departments, sections display as `Department/Section` and table
 
 **Apply to past years (`applyYears`):** Admin saves on People, Skills, Level scale, and Targets include an **Also apply to past years** selector (none, specific years, or all closed years; reason required; audited as *"Applied to past years"*). Roles, experience, `Active from`, and `level_def` are not copied across years.
 
-## 7. Notifications: Microsoft Teams & E-mail
+## 8. Notifications: Microsoft Teams & E-mail
 
-### 7.1 Microsoft Teams (active channel — `SKILL_TEAMS=agent`)
+### 8.1 Microsoft Teams (active channel — `SKILL_TEAMS=agent`)
 
 Because no host is allowed to send SMTP mail, Teams is the active notification channel. The server queues Adaptive Cards in `teams_outbox`; `tools/teams_agent.csh` (`csh` + `curl`) polls with the shared Bearer token and posts each card to the recipient's personal Power Automate webhook. Verified live against Power Automate webhooks.
 
@@ -280,16 +357,16 @@ Because no host is allowed to send SMTP mail, Teams is the active notification c
   - `tools/teams_agent.csh` logs its active proxy mode (`(direct)` or `(proxy=...)`) on startup and captures `curl` stderr into `last_error`. Failed posts retry up to 5 times.
   - Manual / remote host usage (set `TEAMS_AGENT = 0` in the launcher): `csh -f tools/teams_agent.csh [-dry] [-once]` (optional `SKILL_URL`, `SKILL_MAIL_TOKEN_FILE`, `SKILL_TEAMS_WEBHOOK_FILE`). Run only **one** copy.
 
-### 7.2 E-mail (`SKILL_MAIL`)
+### 8.2 E-mail (`SKILL_MAIL`)
 
 E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site hosts cannot deliver mail via `sendmail`.
 
 - **Modes:** `off`, `dry-run`, `on` (`sendmail`), or `agent` (`tools/mail_agent.csh` or `tools/mail_agent.js` using `~/.skill_mail_token`, checking every 60s; options `-dry`, `-once`).
 - **Events & safety:** Cycle open, goal confirmation needed, waiting review/approval (approver copied as watcher), **sent back for revision (personal goals, self-evaluation, or review — includes actor name & feedback comment)**, change request waiting/decided, levels approved, due in 3 days, and overdue (sent to action owner, engineer's manager, and approver watcher; no digest). Every mail is deduplicated in `mail_outbox`. `@example.com`, inactive users, and `mail_optout` users are skipped automatically (and queued rows for inactive/opted-out users are skipped on flush/poll).
 
-## 8. Data Storage, Schema & Maintenance
+## 9. Data Storage, Schema & Maintenance
 
-### 8.1 `DATA_DIR` layout
+### 9.1 `DATA_DIR` layout
 
 ```text
 <DATA_DIR>/skill.db            SQLite database (journal_mode=DELETE; WAL avoided for network shares)
@@ -301,7 +378,7 @@ E-mail stays in `dry-run` (`<DATA_DIR>/mail-dryrun/*.eml`) because local site ho
 
 CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them.
 
-### 8.2 Tables
+### 9.2 Tables
 
 | Table | Purpose / key columns |
 |---|---|
@@ -333,7 +410,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 - `v17`: Auto opted-out already-deactivated users (`active=0`) into `mail_optout` (Teams mirrors this in `src/teams.js`).
 - `v18`: Added `plan_project.general_lead_id` for proposing/saving the overall project **General Lead**.
 
-### 8.3 Operations & maintenance
+### 9.3 Operations & maintenance
 
 - **Change `DATA_DIR`:** Stop the server, copy `skill.db`, update `DATA_DIR` (or `SKILL_DATA_DIR`), restart.
 - **Automated Git data backup (`GIT_BACKUP = 1`):** `tools/git_backup_agent.csh` runs `tools/git_backup.js --once` every `GIT_BACKUP_HOURS` (default `24`h = daily; `168` = weekly) and pushes a **sanitized `skill.db`** (`teams_webhook`, `mail_outbox`, `teams_outbox`, `mail_state`, `user_session`, `user_auth` deleted + `VACUUM`ed) plus complete `snapshot/` CSVs to sibling branch **`Skill_Dashboard_Data`** (using `<DATA_DIR>/.git_backup_wt` and `<DATA_DIR>/logs/git_backup.log` — zero `$HOME` disk usage). Auto-disabled in `TEST_MODE = 1`; skips committing when no data changed. **Restore:** stop the server, copy `skill.db` from any commit on `Skill_Dashboard_Data` to `<DATA_DIR>/skill.db`, restart, re-paste personal Teams webhook URLs in **Admin > Teams**, and have users re-set their password on next sign-in.
@@ -342,7 +419,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 - **Quick inspect:** `node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare('SELECT status,COUNT(*) c FROM assessment_status WHERE year=2026 GROUP BY status').all())" <DATA_DIR>/skill.db`
 - **Network shares:** SQLite locking over NFS/SMB can return `database is locked` under concurrent writers; keep `DATA_DIR` on a local disk when possible and run only **one** server instance per DB.
 
-### 8.4 Replacing placeholder data
+### 9.4 Replacing placeholder data
 
 1. Stop the server and back up `skill.db`.
 2. Reset to an empty DB (creates `skill.db.bak-<time>` first; keeps level scale + one planned cycle for the current year; refuses without `--force` if data exists):
@@ -354,7 +431,7 @@ CSV snapshots are write-only (never read back). `SKILL_SNAPSHOT=0` disables them
 4. Populate in **Admin console**: Level scale → Skills & sub-skills → Cycles & deadlines → Roles & assignments (Approvers first, then DeptHeads/Reviewers/Engineers) → Open cycle → Targets.
 5. Delete old `mail-dryrun/*.eml` files (snapshots regenerate automatically).
 
-## 9. HTTP API Summary
+## 10. HTTP API Summary
 
 All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
 
@@ -368,7 +445,7 @@ All UI routes accept `?year=` (and `?as=<email>` only when `SKILL_AUTH=email`).
   - Mail: `GET /api/mail/next` (headers `X-Mail-Id`, `X-Mail-To`; `204` if empty), `GET /api/mail/pending`, `POST /api/mail/result`.
   - Teams: `GET /api/teams/next` (headers `X-Teams-Id`, `X-Teams-To`, `X-Teams-Hook`; `204` if empty), `POST /api/teams/result`.
 
-## 10. Project Structure, Tests & Known Limitations
+## 11. Project Structure, Tests & Known Limitations
 
 ### Files
 
