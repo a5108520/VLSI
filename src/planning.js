@@ -114,12 +114,12 @@ function create(db, { HttpError, audit, nowD }) {
       if (exId != null && Number(p.id) === exId) continue;
       const pair = normKey(p.name) + '|' + normKey(p.subproject);
       if (exPair && pair === exPair) continue;
-      if (seenPairs.has(pair)) continue;
-      seenPairs.add(pair);
       const pStart = planStartMonth(p.period, p.start_month, p.start_part);
       if (pStart == null) continue;
       const pEnd = pStart + Math.max(0.25, Number(p.duration_months) || 3);
       if (!(pStart < tEnd - TIME_EPS && tStart < pEnd - TIME_EPS)) continue;
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
       chosen.push(p);
     }
     if (!chosen.length) return out;
@@ -168,12 +168,12 @@ function create(db, { HttpError, audit, nowD }) {
     const chosen = [];
     for (const p of rows) {
       const pair = normKey(p.name) + '|' + normKey(p.subproject);
-      if (seenPairs.has(pair)) continue;
-      seenPairs.add(pair);
       const pStart = planStartMonth(p.period, p.start_month, p.start_part);
       if (pStart == null) continue;
       const pEnd = pStart + Math.max(0.25, Number(p.duration_months) || 3);
       if (!(pStart < qEnd - TIME_EPS && qStart < pEnd - TIME_EPS)) continue;
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
       chosen.push(p);
     }
     if (!chosen.length) return out;

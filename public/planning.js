@@ -1399,7 +1399,7 @@
             '<div><b>Est. finish (months)</b><span>Expected time to finish that skill: <code>Effort &divide; Net pace</code>. The overall project finishes when its <b>slowest (bottleneck) skill</b> finishes.</span></div>' +
             '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
-            '<div><b>Cross-plan overbooking</b><span>Team Picker, Auto-suggest, and Consolidated Team subtract overlapping saved plans (toggle <i>Active + Draft</i> / <i>Active only</i> / <i>Ignore other plans</i>). Sibling scenarios of the same project/sub-project and plans already synced to <b>Allocations</b> are never double-counted.</span></div>' +
+            '<div><b>Cross-plan overbooking</b><span>Controls which other overlapping public saved plans reduce free %, trigger Overbooked warnings, and guide Auto-suggest / Best-Typical-Worst: <i>Active + Draft</i> (default), <i>Active only</i> (ignores drafts), or <i>Ignore other plans</i> (clean-slate / top-priority what-if checking human <b>Actual</b> allocations only; never modifies or deletes saved plans). Sibling scenarios of the same project/sub-project and plans already committed to <b>Actual</b> are never double-counted.</span></div>' +
             '<div><b>Sync to Allocations</b><span>Saved plans auto-sync into <b>Capacity &amp; Risk</b> and <b>Allocations</b> with a dashed <b>Plan</b> label. To commit a plan to <b>Actual</b> in any quarter (e.g. Q2), open <b>Allocations</b>, switch to that quarter, click <b>Edit</b>, and add the matching project name (replaces the Plan chip). On a saved plan&rsquo;s expanded team, <b>Sync to Allocations</b> commits the <b>start quarter</b> in one click.</span></div>' +
             '<div><b>Start timing (Month &amp; B/M/E)</b><span>Pick <b>M1/M2/M3</b> within the start quarter plus <b>B</b> (Beginning, days 1&ndash;10, +0 mo), <b>M</b> (Middle, days 11&ndash;20, +0.33 mo), or <b>E</b> (End, days 21&ndash;31, +0.67 mo) to stagger tasks on the Roadmap and compute exact month-fraction overlaps across quarters.</span></div>' +
             '<div><b>Quarter-crossing &amp; pro-rating</b><span>Example: a 3-month <b>6 EM</b> task starting <b>Feb/M</b> ends <b>May/M</b> (<code>1.67 mo</code> in Q1 + <code>1.33 mo</code> in Q2). <b>Planned Demand &amp; Supply vs. Demand EM</b> pro-rate by exact overlap (<code>6 &times; 1.67/3 = 3.33 EM</code> in Q1, <code>2.67 EM</code> in Q2). <b>Allocations &amp; Capacity &amp; Risk</b> show each engineer&rsquo;s active % in every overlapping quarter, while <b>Estimator overbooking</b> checks exact <code>Mon/B|M|E</code> dates.</span></div>' +
@@ -1460,10 +1460,10 @@
           (d.canManage ? '<button class="btn" id="peNew">+ New</button>' : '') +
           (dr.id && d.canManage ? '<button class="btn" id="peClone">Clone scenario</button>' : '') +
           '<span class="pl-seg"><button type="button" class="' + (!isEW ? 'on' : '') + '" data-unit="EM">EM</button><button type="button" class="' + (isEW ? 'on' : '') + '" data-unit="EW">EW</button></span>' +
-          '<span class="pl-seg soft" title="Count overlapping saved plans when computing free % and overbooking">' +
-            '<button type="button" data-opm="active_draft" class="' + (plState.otherPlansMode === 'active_draft' ? 'on' : '') + '">Active + Draft</button>' +
-            '<button type="button" data-opm="active" class="' + (plState.otherPlansMode === 'active' ? 'on' : '') + '">Active only</button>' +
-            '<button type="button" data-opm="none" class="' + (plState.otherPlansMode === 'none' ? 'on' : '') + '">Ignore other plans</button>' +
+          '<span class="pl-seg soft">' +
+            '<button type="button" data-opm="active_draft" class="' + (plState.otherPlansMode === 'active_draft' ? 'on' : '') + '" data-tip="Count Active + Draft plans|Subtracts engineers&#39; % from both Active and Draft overlapping public plans (plus human Actual allocations) for free %, Overbooked warnings, and Auto-suggest.">Active + Draft</button>' +
+            '<button type="button" data-opm="active" class="' + (plState.otherPlansMode === 'active' ? 'on' : '') + '" data-tip="Count Active plans only|Subtracts only Active overlapping public plans (ignores Draft plans; still counts human Actual allocations).">Active only</button>' +
+            '<button type="button" data-opm="none" class="' + (plState.otherPlansMode === 'none' ? 'on' : '') + '" data-tip="Clean-slate / top-priority estimation|Ignores all other saved plans and checks only human-confirmed Actual allocations. Useful to see how fast this project could finish if it gets priority — does not change or delete any saved plans.">Ignore other plans</button>' +
           '</span>' +
           unappSegHtml() + '</div>' +
           '<div class="pl-bgrp"><button class="btn" id="peXlsx">Excel</button><button class="btn" id="pePrint">PDF / Print</button></div>' +
@@ -1531,14 +1531,14 @@
         const id = Number(e.target.value);
         plState.planPresets = null; plState.planPresetPicked = null;
         if (!id) { plState.est = blankDraft(d); plState.estId = null; }
-        else { const p = d.projects.find(x => x.id === id); if (p) { plState.est = structuredClone(p); plState.estId = p.id; } }
+        else { const p = d.projects.find(x => x.id === id); if (p) { plState.est = structuredClone(p); plState.estId = p.id; if (p.period) plState.period = p.period; } }
         draw();
       };
       if ($('#peNew')) $('#peNew').onclick = () => { plState.planPresets = null; plState.planPresetPicked = null; plState.est = blankDraft(d); plState.estId = null; draw(); };
       document.querySelectorAll('[data-pload]').forEach(b => {
         b.onclick = () => {
           const p = d.projects.find(x => x.id === Number(b.dataset.pload));
-          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; if (p.period) plState.period = p.period; plState.expPlans.add(p.id); draw(); }
         };
       });
       document.querySelectorAll('[data-prow]').forEach(tr => {
@@ -1707,6 +1707,7 @@
           try {
             const res = await post('/api/planning/projects/visibility', { id: p.id, visibility: nextVis, flushAllocations });
             if (dr.id === p.id) dr.visibility = nextVis;
+            if (nextVis === 'public' && p.period) plState.period = p.period;
             const parts = [nextVis === 'public'
               ? ('Switched "' + projLabel(p) + '" to Public — resources are now occupied')
               : ('Switched "' + projLabel(p) + '" to Private — resource occupancy released')];
@@ -1866,6 +1867,7 @@
           plState.expPlans.add(r.project.id);
           plState.est = structuredClone(r.project);
           plState.estId = r.project.id;
+          if (r.project.period) plState.period = r.project.period;
           note('Saved plan "' + r.project.name + '" (' + r.project.scenario + ')', true);
           await pageEstimator();
         } catch (e) { note(e.message, false); }
@@ -1931,7 +1933,7 @@
         b.onclick = ev2 => {
           ev2.stopPropagation();
           const p = d.projects.find(x => x.id === Number(b.dataset.rmOpen));
-          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; if (p.period) plState.period = p.period; plState.expPlans.add(p.id); draw(); }
         };
       });
       document.querySelectorAll('[data-rm-grp]').forEach(tr => {

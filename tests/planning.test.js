@@ -599,6 +599,29 @@ const post = (p, as, body) => req('POST', p, as, body);
       { bEst, tEst, wEst });
   }
 
+  // 8g. Non-overlapping sibling scenario in another quarter must not suppress auto-sync
+  {
+    const capDup = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2029-Q3');
+    const engD = capDup.j.engineers.find(e => e.code === 'A04') || capDup.j.engineers[0];
+    const pOld = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'DupQ-Proj', scenario: 'Old Q2 Active', period: '2029-Q2', startMonth: 1, startPart: 'B', durationMonths: 1, visibility: 'public', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 1, minLeadLevel: 3 }],
+      roster: [{ employeeId: engD.id, skillCode: 'RTL', allocPct: 25 }],
+    });
+    const pNew = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'DupQ-Proj', scenario: 'New Q3 Draft', period: '2029-Q3', startMonth: 1, startPart: 'B', durationMonths: 3, visibility: 'public', status: 'Draft',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engD.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const alQ3 = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2029-Q3&planMode=active_draft');
+    const rowD = alQ3.j.engineers.find(e => e.code === engD.code);
+    check('non-overlapping Active scenario in Q2 does not suppress Q3 Draft auto-sync',
+      pOld.s === 200 && pNew.s === 200 && rowD && rowD.planAllocPct === 50 && rowD.planAllocations.some(x => x.project === 'DupQ-Proj' && x.scenario === 'New Q3 Draft'),
+      rowD && { pl: rowD.planAllocPct, items: rowD.planAllocations });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pNew.j.project.id });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pOld.j.project.id });
+  }
+
   // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([
