@@ -86,7 +86,7 @@ def _write_sections(folder: Path, sections: list[dict[str, Any]]) -> None:
     """Replace only the ``sections:`` list of spec.yaml, so the rest of the file (and its comments) stays as written."""
     path = folder / "spec.yaml"
     text = path.read_text(encoding="utf-8-sig").rstrip("\n") + "\n"
-    text = re.sub(r"(?m)^sections:.*\n(?:[ \t-].*\n)*", "", text)
+    text = re.sub(r"(?m)^sections:.*\n(?:(?:(?:#.*)?\n)*[ \t-].*\n)*", "", text)
     path.write_text(text + yaml.safe_dump({"sections": sections}, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 

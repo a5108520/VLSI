@@ -483,3 +483,25 @@ def test_bom_in_spec_yaml_and_stream_address_width_is_ignored(tmp_path):
                            {"block": "b", "name": "i", "protocol": "AXI4-Stream", "role": "slave"}],
             "connections": [{"from": "a.o", "to": "b.i"}]}
     assert draft_problems(data) == []
+
+
+def test_interfaces_with_bare_signal_names_are_found():
+    from socrtl.services import spec_interfaces as SI
+    from socrtl.services.spec_context import find_interfaces
+
+    pins = [{"name": n, "direction": "input" if f == "m2s" else "output", "width": 1} for n, _w, f in SI.PROTOCOLS["APB"]]
+    got = find_interfaces({"blocks": [{"name": "uart", "pins": pins}]})
+    assert [(x["row"]["name"], x["row"]["protocol"], x["row"]["role"]) for x in got["interfaces"]] == [("apb", "APB", "slave")]
+
+
+def test_section_list_with_blank_and_comment_lines_is_replaced_whole(tmp_path):
+    import yaml
+
+    from socrtl.services.spec_service import add_section
+
+    spec = tmp_path / "spec" / "ip" / "spec.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("module: ip\nsections:\n- id: overview\n  type: text\n\n# kept by hand\n- id: notes\n  type: text\nstatus: draft\n")
+    add_section(tmp_path, "ip", "extra", "Extra")
+    data = yaml.safe_load(spec.read_text())
+    assert [s["id"] for s in data["sections"]] == ["overview", "notes", "extra"] and data["status"] == "draft"

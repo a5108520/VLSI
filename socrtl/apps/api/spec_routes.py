@@ -150,6 +150,18 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
             except OSError as exc:
                 raise HTTPException(422, f"cannot write: {exc}") from exc
 
+    def read_files(action: Callable[[Any, Path], dict[str, Any]]) -> dict[str, Any]:
+        """For routes that only read spec files: no write lock, so a long edit does not stall them."""
+        found = root_of() if root_of else None
+        if not found:   # the root comes from the design: load it under the lock
+            return run(action)
+        try:
+            return action(None, Path(found))
+        except SpecError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(422, f"cannot read: {exc}") from exc
+
     @app.get("/api/spec", tags=["spec"])
     def spec_list() -> dict[str, Any]:
         """The specs of the project (folders of spec/ that have a spec.yaml)."""
@@ -204,7 +216,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
             return {"sections": out}
         if not SpecName.fullmatch(ip):
             raise HTTPException(422, "not a spec name")
-        return run(read)
+        return read_files(read)
 
     @app.post("/api/spec/section", tags=["spec"])
     def spec_save(b: SectionIn) -> dict[str, Any]:
@@ -231,7 +243,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         def read(_m: Any, root: Path) -> dict[str, Any]:
             _path, data, version = _draft_file(root, ip)
             return {**{k: data.get(k) or [] for k in LISTS}, "version": version}
-        return run(read)
+        return read_files(read)
 
     @app.post("/api/spec/lists", tags=["spec"])
     def spec_lists_save(b: ListsIn) -> dict[str, Any]:
@@ -266,7 +278,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         def show(_m: Any, root: Path) -> dict[str, Any]:
             section_path(root, b.ip, b.id)
             return {"html": preview_section(root, b.ip, b.id, b.text)}
-        return run(show)
+        return read_files(show)
 
     @app.post("/api/spec/image", tags=["spec"])
     def spec_image(b: ImageIn) -> dict[str, Any]:
@@ -337,7 +349,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     def spec_external_view(path: str, request: Request) -> dict[str, Any]:
         """A spec from another folder, read only (clients on this machine)."""
         local(request)
-        return run(lambda _m, _root: {"html": render_external(path), "folder": spec_folder(path).as_posix()})
+        return read_files(lambda _m, _root: {"html": render_external(path), "folder": spec_folder(path).as_posix()})
 
     @app.get("/api/spec/external/sections", tags=["spec"])
     def spec_external_sections(path: str, request: Request) -> dict[str, Any]:
@@ -346,7 +358,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         def read(_m: Any, _root: Path) -> dict[str, Any]:
             files = sorted((spec_folder(path) / "sections").glob("*.md"))
             return {"sections": [{"id": f.stem, "text": _read(f)[0], "version": _read(f)[1]} for f in files]}
-        return run(read)
+        return read_files(read)
 
     @app.post("/api/spec/external/section", tags=["spec"])
     def spec_external_save(b: ExternalSaveIn, request: Request) -> dict[str, Any]:

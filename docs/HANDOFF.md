@@ -12,6 +12,10 @@ This section is current. Where older sections below disagree (for example "uncom
 
 **From Gemini's review (below), done:** outer-link direction dropdown, in-place state mutation, "not written" marker for tables, `utf-8-sig` in `spec_export.py`, AXI4-Stream address-width check, GUI buttons for SystemVerilog / VHDL shells, and file-only Spec routes no longer load the design (lazy model; `test_file_routes_do_not_load_the_design`).
 
+**Added after that (uncommitted):** bus detection now finds bare names (`paddr`, `awaddr`), so that item below is done. ECR Studio, small version, approved by the user: `spec ecr-new` / `spec ecr-export` (`services/ecr_service.py`, `test_ecr.py`); command line only, no GUI, diagrams or spec sync. `test_ecr.py` + `test_readme.py` 137 passed, `test_spec.py -k interfaces` 5 passed; full suite not run.
+
+**Later (uncommitted), this overrides the list below:** `spec_shells.py` reads `project.yaml` as `utf-8-sig`; the `sections:` removal now covers blank and comment lines; the routes that only read spec files (sections, lists, preview-section, external) no longer take the write lock. The data-width multiple-of-8 check is kept on purpose. Full unit suite (with the bare-name and ECR changes, before these three) 1311 passed, 2 skipped, 1 failed: a timing limit, `test_huge_perf.py` alone 5 passed. After them `test_spec.py` + `test_spec_api.py` 36 passed.
+
 **From Gemini's review, not done:**
 - Spec routes still hold the global write lock; `GET /api/spec/preview`, registers and other design routes still load the full model.
 - `_facts()` / `rtl_buses()` scan linearly instead of using `QueryService` indexes.

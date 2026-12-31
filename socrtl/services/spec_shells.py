@@ -148,7 +148,7 @@ def write_shells(root: Path, ip: str, vhdl: bool = False) -> Path:
     if vhdl:
         to_vhdl(files)
     manifest = root / "project.yaml"
-    project = yaml.safe_load(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    project = yaml.safe_load(manifest.read_text(encoding="utf-8-sig")) if manifest.is_file() else {}
     run = OUT.new_run(root, f"{ip}-shells", output_dir=(project or {}).get("output_dir"), scope=ip)
     out = OUT.part(run, "rtl")
     try:

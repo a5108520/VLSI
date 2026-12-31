@@ -9,7 +9,9 @@ import typer
 import yaml
 
 from socrtl.apps.cli.export import DbOpt, ProjOpt, SnapOpt, _ctx, _fail, dossier_inputs
+from socrtl.services.ecr_service import EcrError, export_ecr, new_ecr
 from socrtl.services.spec_draft import is_draft
+
 from socrtl.services.spec_export import export_spec
 from socrtl.services.spec_import import import_spec
 from socrtl.services.spec_shells import write_shells
@@ -49,7 +51,40 @@ def new(
     typer.echo(f"created {folder}")
 
 
+@spec_app.command("ecr-new")
+def ecr_new(
+    ecr: Annotated[str, typer.Argument(help="ECR number, e.g. ECR0001: spec/ecr/<ID>/.")],
+    title: Annotated[str, typer.Option("--title", help="Short title of the change.")] = "",
+    project: ProjOpt = None,
+) -> None:
+    """Create spec/ecr/<ID>/ (ecr.yaml with the impact list, rationale.md). Never overwrites."""
+    try:
+        folder = new_ecr(Path(project).resolve().parent if project else Path.cwd(), ecr, title)
+    except EcrError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"created {folder}")
+
+
+@spec_app.command("ecr-export")
+def ecr_export(
+    ecr: Annotated[str, typer.Argument(help="ECR number: spec/ecr/<ID>/.")],
+    db: DbOpt = None,
+    project: ProjOpt = None,
+    changes: Annotated[Path | None, typer.Option("--changes", help="Change-set folder (default: changes/ next to the database).")] = None,
+) -> None:
+    """Write the ECR review page (rationale, impact, applied change sets) into a new run folder under out/."""
+    from socrtl.apps.cli.main import resolve_db
+
+    root = Path(project).resolve().parent if project else Path.cwd()
+    try:
+        path = export_ecr(root, ecr, changes or resolve_db(db).resolve().parent / "changes")
+    except EcrError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"wrote {path}")
+
+
 @spec_app.command("shells")
+
 def shells(
     ip: Annotated[str, typer.Argument(help="Name of a draft spec: spec/<IP>/.")],
     project: ProjOpt = None,

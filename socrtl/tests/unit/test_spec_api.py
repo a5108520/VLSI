@@ -109,3 +109,27 @@ def test_file_routes_do_not_load_the_design(tmp_path):
     assert c.get("/api/spec/lists", params={"ip": "d"}).status_code == 200
     assert c.get("/api/spec/preview", params={"ip": "d"}).status_code == 200
     assert c.post("/api/spec/check", json={"ip": "d"}).status_code == 200
+
+
+def test_reading_spec_files_does_not_take_the_write_lock(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.spec_routes import register
+
+    class Busy:
+        def __enter__(self):
+            raise AssertionError("the write lock was taken")
+
+        def __exit__(self, *exc):
+            return False
+
+    spec = tmp_path / "spec" / "ip" / "spec.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("module: ip\ndraft: true\n")
+    app = FastAPI()
+    register(app, lambda: None, Busy(), root_of=lambda: tmp_path)
+    client = TestClient(app)
+    assert client.get("/api/spec/sections", params={"ip": "ip"}).status_code == 200
+    assert client.get("/api/spec/lists", params={"ip": "ip"}).status_code == 200
+    assert client.get("/api/spec/sections", params={"ip": "none"}).status_code == 422

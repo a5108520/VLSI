@@ -17,7 +17,8 @@ def _match(pins: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
     """Interfaces in {pin: (direction, width)}: a common prefix whose signals and directions fit one protocol."""
     found: list[dict[str, Any]] = []
     prefixes = {m[1] for p in pins if (m := re.fullmatch(r"(.*?_)[a-z]+", p, re.I))}
-    for prefix in sorted(prefixes):
+    taken = {p.rstrip("_") for p in prefixes}
+    for prefix in ["", *sorted(prefixes)]:   # "": bare names (paddr, awaddr)
         rest = {p[len(prefix):].lower(): p for p in pins if p.startswith(prefix)}
         best: tuple[float, str, str, dict[str, list[Any]]] | None = None
         for protocol, sigs in SI.PROTOCOLS.items():
@@ -32,7 +33,12 @@ def _match(pins: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
                     best = (score, protocol, role, members)
         if best:
             _score, protocol, role, members = best
-            row: dict[str, Any] = {"name": prefix.rstrip("_"), "protocol": protocol, "role": role, "members": members}
+            name = prefix.rstrip("_")
+            if not prefix:
+                name = protocol.lower().replace("-", "_")
+                while name in taken:
+                    name += "_bare"
+            row: dict[str, Any] = {"name": name, "protocol": protocol, "role": role, "members": members}
             for key, names in (("addr", ("awaddr", "paddr", "haddr")), ("data", ("wdata", "tdata", "pwdata", "hwdata")), ("id", ("awid", "tid"))):
                 width = next((members[n][1] for n in names if n in members), None)
                 if width:
