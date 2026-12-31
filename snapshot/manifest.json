@@ -1,6 +1,6 @@
 {
-  "written_at": "2026-12-30T09:29:34.267Z",
-  "schema_version": 20,
+  "written_at": "2026-12-31T01:03:27.042Z",
+  "schema_version": 22,
   "rows": {
     "level_scale": 5,
     "level_def": 70,
@@ -13,7 +13,7 @@
     "sub_assessment": 488,
     "target": 0,
     "change_request": 0,
-    "audit_log": 900,
+    "audit_log": 902,
     "cycle_employee": 32,
     "cycle_skill": 7,
     "cycle_subskill": 8,
