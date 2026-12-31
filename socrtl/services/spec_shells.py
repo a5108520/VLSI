@@ -15,6 +15,7 @@ import yaml
 from socrtl.services import outputs as OUT
 from socrtl.services import spec_interfaces
 from socrtl.services.spec_service import SpecError
+from socrtl.services.spec_shells_vhdl import to_vhdl
 
 _ID = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 
@@ -113,6 +114,13 @@ def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
     for block, wanted in bus_pins.items():   # every interface signal is a pin, connected or not
         for pin, (direction, width) in wanted.items():
             pins[block].setdefault(pin, (direction, width, ""))
+    for name, block in blocks.items():   # pins typed for a planned block exist even while nothing is connected
+        for p in (block.get("pins") or []) if name not in real else []:
+            pin = _name(p.get("name"), f"pin of {name}")
+            direction, width = str(p.get("direction") or "input"), _width(p.get("width"), f"pin {name}.{pin}")
+            have = pins[name].setdefault(pin, (direction, width, ""))
+            if have[:2] != (direction, width):
+                raise SpecError(f"pin {name}.{pin}: typed as {direction} {width} bit, connected as {have[0]} {have[1]} bit")
     body = [f"    logic{f' [{w - 1}:0]' if w > 1 else ''} {n};" for n, w in nets.items()] + assigns
     for name, block in blocks.items():
         copies = int(block.get("copies") or 1)
@@ -127,7 +135,7 @@ def build_shells(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
     return files
 
 
-def write_shells(root: Path, ip: str) -> Path:
+def write_shells(root: Path, ip: str, vhdl: bool = False) -> Path:
     """Write the shells of spec/<ip>/ into a new run folder; returns its rtl/ folder. Nothing is written for a bad draft."""
     folder = root / "spec" / ip
     try:
@@ -136,7 +144,9 @@ def write_shells(root: Path, ip: str) -> Path:
         raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
     if not isinstance(data, dict) or not data.get("draft"):
         raise SpecError(f"{ip} is not a draft spec")
-    build_shells(data)   # fail before a run folder is created
+    files = build_shells(data)   # fail before a run folder is created
+    if vhdl:
+        to_vhdl(files)
     manifest = root / "project.yaml"
     project = yaml.safe_load(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
     run = OUT.new_run(root, f"{ip}-shells", output_dir=(project or {}).get("output_dir"), scope=ip)
@@ -146,7 +156,7 @@ def write_shells(root: Path, ip: str) -> Path:
     except ValueError:   # output_dir outside the project
         prefix = out.resolve().as_posix()
     out.mkdir(parents=True)
-    for name, text in build_shells(data, f"{prefix}/").items():   # filelist paths are read from the project folder
+    for name, text in (to_vhdl(build_shells(data, f"{prefix}/")) if vhdl else build_shells(data, f"{prefix}/")).items():   # filelist paths are read from the project folder
         (out / name).write_text(text, encoding="utf-8")
     OUT.record(run, "rtl", out, f"module shells of {ip}")
     return out

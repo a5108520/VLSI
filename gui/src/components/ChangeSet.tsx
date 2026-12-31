@@ -68,9 +68,22 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   }, []);
   useEffect(() => { setF((cur) => ({ ...cur, module: prefill.module ?? cur.module ?? "", instance: prefill.instance ?? cur.instance ?? "" })); }, [prefill.module, prefill.instance]);
   const v = (k: string) => f[k] ?? "";
+  const [insts, setInsts] = useState<string[]>([]);
+  const [pins, setPins] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => { api.hierarchy(undefined, 6).then((r) => setInsts(r.map((x) => x.path))).catch(() => setInsts([])); }, []);
+  // the instance named in a source / destination / port field: offer its pins
+  const [typed, setTyped] = useState("");
+  const owner = insts.filter((x) => typed === x || typed.startsWith(`${x}.`)).sort((a, b) => b.length - a.length)[0] ?? "";
+  useEffect(() => {
+    if (!owner) { setPins([]); return; }
+    let current = true;
+    api.instance(owner).then((d) => { if (current) setPins(d.port_groups.flatMap((g) => g.ports).map((p) => ({ value: `${owner}.${p.name}`, label: `${p.direction} ${p.width ?? "?"} bit` }))); }).catch(() => {});
+    return () => { current = false; };
+  }, [owner]);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const field = (k: string, label: string, ph = "", list?: string) => (
-    <label className="cs-f"><span>{label}</span><input data-testid={`cs-${k}`} value={v(k)} placeholder={ph} list={list} onChange={set(k)} /></label>);
+    <label className="cs-f"><span>{label}</span><input data-testid={`cs-${k}`} value={v(k)} placeholder={ph} list={list ?? (k === "instance" || k === "parent" ? "cs-insts" : ["source", "destination", "port"].includes(k) ? "cs-pins" : undefined)}
+      onChange={(e) => { if (["source", "destination", "port"].includes(k)) setTyped(e.target.value); set(k)(e); }} /></label>);
 
   const build = (): Op | string => {
     const need = (...ks: string[]) => ks.find((k) => !v(k).trim());
@@ -108,6 +121,8 @@ export function ChangeSetView({ queue, setQueue, prefill, onApplied, readOnly }:
   return (
     <div className="cs" data-testid="changeset">
       {modList}
+      <datalist id="cs-insts">{insts.map((x) => <option key={x} value={x} />)}</datalist>
+      <datalist id="cs-pins">{[...pins, ...insts.map((x) => ({ value: `${x}.`, label: "instance: type on to see its pins" }))].map((o) => <option key={o.value} value={o.value} label={o.label} />)}</datalist>
       <div className="cs-cols">
         <section className="cs-form">
           <div className="xtable-title">Add an operation</div>

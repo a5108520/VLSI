@@ -18,6 +18,7 @@ _W, _H, _GAPX, _GAPY = 190, 64, 210, 34
 _COLORS = (("#fde9d9", r"fifo|mem|ram|cache|buf|store"), ("#e7dcf5", r"arb|sched|ctrl|ctl|seq|fsm|pm"),
            ("#dcefd9", r"reg|csr|cfg|apb|host"), ("#fbdcdc", r"axi|bus|noc|bif|ifc|interface|bridge"))
 _DEFAULT = "#d8e8fb"
+_MEANING = ("memory / buffer", "control / arbitration", "registers / configuration", "bus / interface")   # as _COLORS
 MAX_BOXES = 16
 _CLKRST = re.compile(r"(^|[._])(a?rst|reset|clk|clock)[a-z0-9_]*(\[[^\]]*\])?$", re.I)
 
@@ -198,11 +199,18 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset(), clocks: 
             labels[f"{a}>{b}"] = ", ".join(shown[:3]) + (f" +{len(shown) - 3}" if len(shown) > 3 else "")
         routes.append((f"{a}>{b}", points, iface or count >= 4, str(count) if count > 1 else "", tip))
     out.append(wires(routes, "sa", labels))
+    meant: dict[str, str] = {}                # fill -> what it stands for, of the colours used here
+    by_hand: dict[str, list[str]] = {}
     for b in boxes:
         if b.sub in linked:   # click to open the logic schematic of the module
             out.append(f'<a href="#{html.escape(anchor(b.sub))}">')
         color = next((c for c, pat in _COLORS if re.search(pat, f"{b.title} {b.sub}", re.I)), _DEFAULT)
-        color = next(((colors or {})[i] for i in b.ids if i in (colors or {})), color)
+        picked = next(((colors or {})[i] for i in b.ids if i in (colors or {})), None)
+        if picked:
+            color = picked
+            by_hand.setdefault(color, []).append(b.title)
+        else:
+            meant[color] = next((m for (c, _p), m in zip(_COLORS, _MEANING) if c == color), "other logic")
         for n in range(min(b.copies, 3) - 1, 0, -1):
             out.append(f'<rect x="{b.x + n * 6:.0f}" y="{b.y - n * 6:.0f}" width="{_W}" height="{_H}" rx="6" '
                        f'fill="{color}" stroke="#334155" stroke-dasharray="4 3"/>')
@@ -213,6 +221,18 @@ def draw(g: SchGraph, title: str, linked: frozenset[str] = frozenset(), clocks: 
         if b.sub in linked:
             out.append("</a>")
     extra = bottom * 9
+    keys = list(meant.items()) + [(c, "set by hand: " + ", ".join(n[:3]) + (" ..." if len(n) > 3 else "")) for c, n in by_hand.items()]
+    x, y = 20.0, height + extra
+    out.append('<g aria-label="colour legend">')
+    for color, text in keys:
+        step = 34 + len(text) * 6.2
+        if x > 20 and x + step > width:
+            x, y = 20.0, y + 20
+        out.append(f'<rect x="{x:.0f}" y="{y:.0f}" width="14" height="12" fill="{color}" stroke="#334155"/>'
+                   f'<text x="{x + 19:.0f}" y="{y + 10:.0f}" font-size="11">{html.escape(text)}</text>')
+        x += step
+    out.append("</g>")
+    extra = y + 20 - height
     out[0] = out[0].replace(f'viewBox="0 0 {width:.0f} {height:.0f}"', f'viewBox="0 0 {width:.0f} {height + extra:.0f}"')
     return "".join(out) + "</svg>"
 

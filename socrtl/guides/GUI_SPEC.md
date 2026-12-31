@@ -19,8 +19,8 @@ In a **Net** or split-range field, type an instance name or path to list all its
 | Button | What it does |
 |---|---|
 | **New** | a spec of a compiled design: ports and sub-blocks come from the RTL |
-| **Import from design** | an editable draft copied from the chosen instance: its ports, sub-blocks and pin-to-pin wiring. Glue logic and constants are listed, not copied; bit slices are not recorded; the RTL is not changed |
-| **New draft (no RTL)** | a design that does not exist yet: you fill it in with **Tables** |
+| **New editable copy of design** | an editable draft copied from the chosen instance: its ports, sub-blocks and pin-to-pin wiring. Glue logic and constants are listed, not copied; bit slices are not recorded; the RTL is not changed |
+| **New blank (no RTL)** | a design that does not exist yet: you fill it in with **Tables** |
 | **Check** | lists what is wrong or missing |
 | **Refresh from RTL** | updates ports and blocks from the design; your text is kept |
 | **Preview** / **Export** | shows the page / writes it to `out/` |
@@ -107,3 +107,30 @@ Not supported yet: numbered lists, nested lists, block quotes (`>`), `_underscor
 ## Module shells
 
 For a draft, `socbuilder spec shells <name>` writes empty SystemVerilog modules with the ports and wiring into `out/`.
+
+## Figures, registers, blocks and buses
+
+- **State machine diagram / Timing waveform** (buttons above a section's text): a grid for the figure at the cursor, or a new one. **Put into text** writes the `fsm` / `timing` block. The timing editor suggests the ports and sub-block pins.
+- **Find registers in RTL** (Registers section): adds rows found in a `case` on an address that writes (`wdata`) or reads (`rdata`) a signal. SystemVerilog, Verilog and VHDL. Check the rows, fill the descriptions, then Save.
+- **Add from IP catalog** (Tables, Blocks): the IP's ports, AXI / AHB / APB interfaces and parameters. A spec kept in `spec/` beside the IP's `ip.yaml` is copied into the block's description when the tables are saved.
+- **Pins of one block** (under Blocks): type the pins of a planned block, take them from its IO Studio definition, or later **Use this RTL module** / **Use this IP**.
+- **Interfaces** include AXI4-Stream; **Signal prefix** replaces the default `name_` in the signal names.
+- Block diagrams end with a legend of the colours they use.
+
+The top of Spec Studio lists the specs of the project (name, what each describes, type, last change); type in **Find a spec** and click a name to open it.
+
+**Browse...** opens a spec kept elsewhere (choose its `spec.yaml`) read-only; diagrams that need that design are not drawn. **Copy into this project** makes an editable copy; the original is never changed.
+
+**Diagram from tables (shapes, gates)**: list the shapes (flow shapes, logic gates, multiplexer, flip-flop, latch) and which connects to which (arrow, line or bus; input number for gates). The layout is automatic, left to right. Saved as a `drawing` text block; put the cursor inside it and press the button again to change it.
+
+**Generate SystemVerilog / VHDL shells** (drafts) writes empty modules with their ports and wiring under `out/`.
+
+**Edit the original** changes the section texts of a browsed spec in place (tables and diagram editors need a copy). **Symbol...** in the text toolbar inserts arrows, maths, logic and Greek characters.
+
+In a timing waveform a clock can carry its frequency (`clk : clock 8 100 MHz`), a signal a colour (`req [red] : 0 1`) and one cycle a shade (`1@yellow`; for a clock `2@green` after the frequency).
+
+**Workflow drawing:** in Diagram from tables choose Layout **top to bottom** (or **Start from a workflow example**). **Insert example table** in Registers shows how to fill a register table.
+
+**Full address map** (Registers): every register of every block below the described instance, each copy listed. Type one base address per block; address = base + offset. Overlaps and missing bases are reported. Only registers behind a `case` on an address are found.
+
+**Find interfaces from pins and wiring** (Interfaces table) groups block pins with a common prefix into AXI / AHB / APB rows, from RTL, typed pins or pins copied from IO Studio; single wires are replaced by one bus connection only when all of them match. **Outer blocks** and **Connections to outer blocks** draw a System context diagram (your design among its neighbours) in the Architecture section.

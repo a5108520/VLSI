@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from socrtl.services.spec_ip import ip_spec_notes
 from socrtl.model.schema import DesignModel
 from socrtl.services.spec_draft import draft_data, draft_problems, dump
 
@@ -140,6 +141,21 @@ def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], li
     return inst.definition_name, blocks, ports
 
 
+def spec_signals(model: DesignModel | None, root: Path, ip: str) -> list[dict[str, str]]:
+    """The signals a figure can name: the ports of the block, then the pins of its sub-blocks."""
+    _folder, data = _load(root, ip)
+    out = [{"name": str(p.get("name")), "label": f"port, {p.get('direction')} {p.get('width')} bit"} for p in data.get("ports") or []]
+    for b in data.get("blocks") or []:
+        pins = b.get("pins")
+        if not pins and model is not None and b.get("rtl"):
+            try:
+                pins = _facts(model, str(b["rtl"]))[2]
+            except SpecError:   # gone from the design
+                pins = []
+        out += [{"name": f"{b.get('name')}.{p.get('name')}", "label": f"{p.get('direction')} {p.get('width')} bit"} for p in pins or []]
+    return out
+
+
 def add_block_notes(root: Path, ip: str, blocks: list[dict[str, Any]]) -> None:
     """A "## name (module)" part in the design description for every block that has none. Nothing is removed."""
     folder, data = _load(root, ip)
@@ -152,7 +168,8 @@ def add_block_notes(root: Path, ip: str, blocks: list[dict[str, Any]]) -> None:
     for b in blocks:
         name, module = str(b.get("name")), str(b.get("module") or b.get("name"))
         if not re.search(rf"(?m)^## {re.escape(name)} \(", text):
-            added += f"## {name} ({module})\n\n" + "".join(f"### {h}\n\nTODO\n\n" for h in section["per_block"])
+            body = ip_spec_notes(b) or "".join(f"### {h}\n\nTODO\n\n" for h in section["per_block"])   # an IP brings its own
+            added += f"## {name} ({module})\n\n{body}\n"
     if added:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text.rstrip() + "\n\n" + added, encoding="utf-8")

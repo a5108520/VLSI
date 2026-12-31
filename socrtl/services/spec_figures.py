@@ -10,6 +10,8 @@ import html
 import math
 import re
 
+from socrtl.services.spec_drawing import drawing
+
 _INK, _LINE, _FILL = "#1a1a1a", "#475569", "#d8e8fb"      # the palette of the block and logic diagrams
 
 
@@ -88,31 +90,51 @@ def fsm(source: str) -> str:
     return _svg(2 * cx, 2 * cy, "state machine", "".join(out + labels))
 
 
+# line colour and cycle shading
+_WAVE = {"red": ("#c62828", "#fbdcdc"), "green": ("#2e7d32", "#dcefd9"), "blue": ("#1565c0", "#d8e8fb"),
+         "orange": ("#e65100", "#fde9d9"), "purple": ("#6a1b9a", "#e7dcf5"), "gray": ("#6b7280", "#e5e7eb"),
+         "yellow": ("#a16207", "#fff3b0")}
+
+
 def timing(source: str) -> str:
-    rows: list[tuple[str, list[str]]] = []
+    rows: list[tuple[str, str, str, list[str], list[str]]] = []   # name, frequency, colour, values, cycle colours
     for line in _lines(source):
         name, sep, rest = line.partition(":")
         words = rest.split()
         if not sep or not words:
             raise FigureError(f"not 'name : values': {line}")
+        colour, frequency = "", ""
+        if m := re.fullmatch(r"(.*?)\s*\[(\w+)\]\s*", name):
+            name, colour = m[1], m[2]
         if words[0] == "clock":
-            if len(words) != 2 or not words[1].isdigit() or not 0 < int(words[1]) <= 200:
-                raise FigureError(f"not 'name : clock CYCLES': {line}")
-            words = ["clock"] * int(words[1])
-        rows.append((name.strip(), words))
+            if len(words) < 2 or not words[1].isdigit() or not 0 < int(words[1]) <= 200:
+                raise FigureError(f"not 'name : clock CYCLES [frequency]': {line}")
+            shaded = dict(w.split("@", 1) for w in words[2:] if re.fullmatch(r"\d+@\w+", w))
+            frequency = " ".join(w for w in words[2:] if not re.fullmatch(r"\d+@\w+", w))
+            words = [f"clock@{shaded[str(k)]}" if str(k) in shaded else "clock" for k in range(int(words[1]))]
+        pairs = [w.partition("@") for w in words]
+        rows.append((name.strip(), frequency, colour, [v or "." for v, _a, _c in pairs], [c for _v, _a, c in pairs]))
     if not rows:
         raise FigureError("no signals")
-    left, cycle, step = 130, 44, 34
-    cycles = max(len(w) for _n, w in rows)
+    for name, _f, colour, _v, marks in rows:
+        unknown_colours = [c for c in [colour, *marks] if c and c not in _WAVE]
+        if unknown_colours:
+            raise FigureError(f"{name}: unknown colour {unknown_colours[0]} (use {', '.join(_WAVE)})")
+    left, cycle, step = (170 if any(r[1] for r in rows) else 130), 44, 34
+    cycles = max(len(r[3]) for r in rows)
     width, height = left + cycles * cycle + 20, 30 + len(rows) * step
     out = [f'<path d="M{left + i * cycle} 14V{height - 8}" stroke="#d5dbe3" stroke-dasharray="2 3"/>'
            for i in range(cycles + 1)]
     out += [_text(left + i * cycle + cycle / 2, 11, str(i), size=9, fill=_LINE) for i in range(cycles)]
-    pen = f'fill="none" stroke="{_INK}" stroke-width="1.3"'
-    for n, (name, words) in enumerate(rows):
+    for n, (name, frequency, colour, words, marks) in enumerate(rows):
         top, bot = 22 + n * step, 22 + n * step + 20
         mid = (top + bot) / 2
-        out.append(_text(left - 10, mid + 4, name, "end"))
+        ink = _WAVE[colour][0] if colour else _INK
+        pen = f'fill="none" stroke="{ink}" stroke-width="1.3"'
+        for k, mark in enumerate(marks):   # shade the chosen cycles behind the wave
+            if mark:
+                out.append(f'<rect x="{left + k * cycle}" y="{top - 4}" width="{cycle}" height="{bot - top + 8}" fill="{_WAVE[mark][1]}"/>')
+        out.append(_text(left - 10, mid + 4, f"{name} ({frequency})" if frequency else name, "end", fill=ink))
         values = []
         for w in words:
             values.append(values[-1] if w == "." and values else w)
@@ -134,7 +156,7 @@ def timing(source: str) -> str:
             else:
                 unknown = v in ("x", "X")
                 out.append(f'<path d="M{x1} {mid}L{x1 + 4} {top}H{x2 - 4}L{x2} {mid}L{x2 - 4} {bot}H{x1 + 4}Z" '
-                           f'fill="{"#e5e7eb" if unknown else _FILL}" stroke="{_INK}"/>')
+                           f'fill="{"#e5e7eb" if unknown else (_WAVE[colour][1] if colour else _FILL)}" stroke="{ink}"/>')
                 if not unknown:
                     out.append(_text((x1 + x2) / 2, mid + 4, v, size=10))
                 level = None
@@ -142,7 +164,14 @@ def timing(source: str) -> str:
     return _svg(width, height, "timing diagram", "".join(out))
 
 
-KINDS = {"fsm": fsm, "timing": timing}
+def _drawing(source: str) -> str:
+    try:
+        return drawing(source)
+    except ValueError as exc:
+        raise FigureError(str(exc)) from exc
+
+
+KINDS = {"fsm": fsm, "timing": timing, "drawing": _drawing}
 
 
 def figure(kind: str, source: str) -> str:

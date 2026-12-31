@@ -228,7 +228,8 @@ function portStatus(p: PortInfo): string {
   return "ok";
 }
 
-export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource }: {
+export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource, onEditConnections }: {
+  onEditConnections?: (instance: string) => void;
   path: string; onSelectEndpoint: (p: string) => void; onOpenSource: (o: string) => void;
   onTrace: (endpoint: string, direction: string, collapse: boolean, resolved: boolean) => void;
 }) {
@@ -265,6 +266,7 @@ export function PortMapView({ path, onSelectEndpoint, onTrace, onOpenSource }: {
         <button data-testid="pm-csv" onClick={() => downloadCsv(`${d.name}_ports.csv`, [["port", "group", "direction", "width", "type", "connection", "drivers", "loads", "status"],
           ...sorted.map((r) => [r.name, r.group, r.direction, r.width, r.type, r.expression, r.drivers, r.loads, r.status])])}>Export CSV</button>
         <button onClick={() => onOpenSource(path)}>Open RTL</button>
+        {onEditConnections && <button data-testid="pm-edit" title="Reconnect, disconnect or split these ports in the Connectivity tab" onClick={() => onEditConnections(path)}>Edit connections</button>}
       </div>
       <div className="pm-table"><table className="grid">
         <thead><tr>{th("name", "Port")}{th("group", "Group")}{th("direction", "Dir")}{th("width", "Width", "num")}{th("expression", "Connected to")}{th("drivers", "Drv", "num")}{th("loads", "Loads", "num")}{th("status", "Status")}<th /></tr></thead>

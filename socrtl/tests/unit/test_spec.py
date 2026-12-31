@@ -10,6 +10,7 @@ from socrtl.apps.api.spec_editor import create_app
 from socrtl.services.compilation_service import CompilationManager
 from socrtl.services.logic_service.builder import build_logic_graph
 from pathlib import Path
+import shutil
 from socrtl.services.project_service import load_project
 from socrtl.services.spec_draft import draft_diagram, draft_problems
 from socrtl.services.spec_interfaces import rtl_buses
@@ -298,3 +299,187 @@ def test_import_from_design_makes_an_editable_draft(tmp_path):
     assert not [p for p in draft_problems(data) if "no port or block" in p or "has no pin" in p]
     with pytest.raises(SpecError):
         import_spec(m, tmp_path, "soc_copy")
+
+
+def test_block_diagram_has_a_legend_for_the_colours_it_uses():
+    svg = draft_diagram({"module": "m", "ports": [], "connections": [], "blocks": [
+        {"name": "u_fifo", "module": "fifo"}, {"name": "u_x", "module": "x", "color": "red"}]})
+    legend = svg.split('aria-label="colour legend"')[1]
+    assert "memory / buffer" in legend and "set by hand: u_x" in legend and "bus / interface" not in legend
+
+
+def test_registers_are_suggested_from_the_address_decode():
+    from socrtl.services.spec_registers import module_registers
+
+    rows = module_registers("""module r(input logic clk, input logic [7:0] paddr, input logic [31:0] pwdata, output logic [31:0] prdata);
+      localparam logic [7:0] A_CTRL = 8'h00;
+      logic [31:0] ctrl_q; logic [3:0] status_q; logic other_q;
+      always_ff @(posedge clk) begin
+        other_q <= 1'b1;
+        case (paddr)
+          A_CTRL: ctrl_q <= pwdata;
+          default: ;
+        endcase
+      end
+      always_comb case (paddr)
+        A_CTRL: prdata = ctrl_q;
+        8'h04: prdata = {28'd0, status_q};
+        default: prdata = '0;
+      endcase
+    endmodule""")
+    assert [(r["offset"], r["name"], r["access"], r["bits"]) for r in rows] == [
+        ("8'h00", "ctrl_q", "RW", "31:0"), ("8'h04", "status_q", "RO", "3:0")]
+
+
+def test_an_ip_block_brings_its_ports_interfaces_and_spec(tmp_path):
+    from socrtl.services.ip_service.catalog import IPCatalog
+    from socrtl.services.spec_ip import ip_block, ip_spec_notes
+
+    good = Path(__file__).parents[1] / "ip_catalog" / "uart" / "1.0.0"
+    shutil.copytree(good, tmp_path / "cat")
+    loaded = IPCatalog.scan([tmp_path / "cat"]).get("uart")
+    sections = Path(loaded.root) / "spec" / "sections"
+    sections.mkdir(parents=True)
+    (sections.parent / "spec.yaml").write_text("module: uart_top\n", encoding="utf-8")
+    (sections / "overview.md").write_text("# Overview\n\nSends bytes.\n\n## Frames\n\n8N1.\n", encoding="utf-8")
+    block = ip_block(loaded)
+    assert block["module"] == "uart_top" and block["source"] == "rtl"
+    assert [(b["protocol"], b["role"]) for b in block["bus"]] == [("APB", "slave")]
+    notes = ip_spec_notes(block)
+    assert "### Overview" in notes and "Sends bytes." in notes and "### Frames" in notes
+
+
+def test_typed_pins_of_a_planned_block_are_in_its_shell():
+    files = build_shells({"module": "top", "ports": [], "connections": [], "blocks": [
+        {"name": "u_a", "module": "a", "pins": [{"name": "req", "direction": "input", "width": "4"}]}]})
+    assert "req" in files["a.sv"] and "[3:0]" in files["a.sv"]
+
+
+def test_stream_interfaces_connect_with_custom_prefixes():
+    data = {"module": "top", "ports": [], "blocks": [{"name": "a", "module": "a"}, {"name": "b", "module": "b"}],
+            "interfaces": [{"block": "a", "name": "out", "protocol": "AXI4-Stream", "role": "master", "data": "64", "prefix": "M_AXIS_"},
+                           {"block": "b", "name": "in", "protocol": "AXI4-Stream", "role": "slave", "data": "64"}],
+            "connections": [{"from": "a.out", "to": "b.in"}]}
+    assert draft_problems(data) == []
+    files = build_shells(data)
+    assert "M_AXIS_tdata" in files["a.sv"] and "in_tdata" in files["b.sv"] and "M_AXIS_tready" in files["a.sv"]
+
+
+def test_a_spec_elsewhere_is_shown_and_copied_without_being_changed(tmp_path):
+    from socrtl.services.spec_external import copy_in, render_external
+
+    other = tmp_path / "other" / "spec" / "dma"
+    (other / "sections").mkdir(parents=True)
+    (other / "spec.yaml").write_text("module: dma\ndraft: true\ninstance: null\nports: []\nblocks: []\nconnections: []\n", encoding="utf-8")
+    (other / "sections" / "overview.md").write_text("# Overview\n\nMoves data.\n", encoding="utf-8")
+    before = sorted((p.name, p.stat().st_mtime_ns) for p in other.rglob("*"))
+    assert "Moves data." in render_external(str(other / "spec.yaml"))
+    target = copy_in(str(other), tmp_path / "mine", "dma2")
+    assert (target / "sections" / "overview.md").is_file()
+    assert sorted((p.name, p.stat().st_mtime_ns) for p in other.rglob("*")) == before
+    with pytest.raises(SpecError):
+        copy_in(str(other), tmp_path / "mine", "dma2")
+
+
+def test_drawing_figure_draws_shapes_gates_and_wires():
+    from socrtl.services.spec_figures import figure
+
+    kinds = ["box", "rounded", "ellipse", "diamond", "triangle", "parallelogram", "hexagon", "cylinder", "arrow", "text",
+             "and", "nand", "or", "nor", "xor", "xnor", "not", "buffer", "mux", "demux", "dff", "latch"]
+    source = "\n".join(f'shape s{i} {k} blue "{k}"' for i, k in enumerate(kinds)) + '\nwire s0 s1 bus pin 2 "data"\nwire s1 s0 arrow'
+    svg = figure("drawing", source)
+    assert 'aria-label="drawing"' in svg and "data</text>" in svg and "not drawn" not in svg
+    assert "not drawn" in figure("drawing", "wire a b")
+
+
+def test_timing_shows_clock_frequency_and_colours():
+    from socrtl.services.spec_figures import figure
+
+    svg = figure("timing", "clk : clock 4 100 MHz 2@green\nreq [red] : 0 1@yellow . x\nold : 0 1")
+    assert "clk (100 MHz)" in svg and "#c62828" in svg and "#fff3b0" in svg and "#dcefd9" in svg and "not drawn" not in svg
+    assert "unknown colour" in figure("timing", "a [pink] : 0 1")
+
+
+def test_vhdl_registers_and_workflow_layout():
+    from socrtl.services.spec_figures import figure
+    from socrtl.services.spec_registers import vhdl_registers
+
+    rows = vhdl_registers("""architecture rtl of r is
+      constant A_CTRL : std_logic_vector(7 downto 0) := x"00";
+      signal ctrl_q : std_logic_vector(31 downto 0); signal status_q : std_logic;
+    begin
+      process(clk) begin
+        ctrl_q <= (others => '0');
+        case paddr is
+          when A_CTRL => ctrl_q <= pwdata;
+          when others => null;
+        end case;
+      end process;
+      process(all) begin
+        case paddr is
+          when x"04" => prdata <= status_q;
+          when others => prdata <= (others => '0');
+        end case;
+      end process;
+    end architecture;""")
+    assert [(r["offset"], r["name"], r["access"], r["bits"]) for r in rows] == [
+        ('x"00"', "ctrl_q", "RW", "31:0"), ('x"04"', "status_q", "RO", "0")]
+    svg = figure("drawing", 'direction down\\nshape a terminator green "Start"\\nshape b diamond blue "OK?"\\nwire a b\\nwire b a arrow "no"'.replace("\\n", chr(10)))
+    assert 'aria-label="drawing"' in svg and "not drawn" not in svg
+
+
+def test_vhdl_shells_compile_with_ghdl(tmp_path):
+    from socrtl.services.spec_shells_vhdl import to_vhdl
+
+    files = to_vhdl(build_shells({"module": "top", "blocks": [{"name": "u_a", "module": "a"}, {"name": "u_b", "module": "b"}],
+                                  "ports": [{"name": "clk", "direction": "input"}, {"name": "din", "direction": "input", "width": "8"},
+                                            {"name": "dout", "direction": "output", "width": "8"}],
+                                  "connections": [{"from": "clk", "to": "u_a.clk"}, {"from": "din", "to": "u_a.d"},
+                                                  {"from": "u_a.q", "to": "u_b.d", "signals": 8}, {"from": "u_b.q", "to": "dout"}]}))
+    order = files.pop("top.f").split()
+    assert order == ["a.vhd", "b.vhd", "top.vhd"]
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "project.yaml").write_text('schema_version: "1.0"\nproject:\n  name: v\n  top: top\nsources:\n  - language: vhdl\n'
+                                           f"    files: [{', '.join(order)}]\n", encoding="utf-8")
+    model = CompilationManager(None).compile_project(load_project(tmp_path / "project.yaml"), persist=False).model
+    assert model.compilation.status.value == "ok", [d.message for d in model.diagnostics]
+    assert {i.path.split(".")[-1] for i in model.instances} == {"top", "u_a", "u_b"}
+    with pytest.raises(SpecError):
+        to_vhdl(build_shells({"module": "top", "ports": [{"name": "signal", "direction": "input"}], "blocks": [], "connections": []}))
+
+
+def test_interfaces_are_found_from_pins_and_wiring_and_outer_blocks_drawn():
+    from socrtl.services import spec_interfaces as SI
+    from socrtl.services.spec_context import context_diagram, find_interfaces
+
+    def block(name, prefix, role):
+        pins = [{"name": f"{prefix}_{n}", "width": "1", "direction": "output" if (f == "m2s") == (role == "master") else "input"}
+                for n, _w, f in SI.PROTOCOLS["APB"]]
+        return {"name": name, "pins": pins}
+
+    a, b = block("cpu", "m_apb", "master"), block("uart", "s_apb", "slave")
+    wires = []
+    for n, _w, f in SI.PROTOCOLS["APB"]:
+        ends = (f"cpu.m_apb_{n}", f"uart.s_apb_{n}")
+        wires.append(dict(zip(("from", "to"), ends if f == "m2s" else ends[::-1])))
+    got = find_interfaces({"blocks": [a, b], "connections": wires})
+    assert [(x["block"], x["row"]["protocol"], x["row"]["role"]) for x in got["interfaces"]] == [("cpu", "APB", "master"), ("uart", "APB", "slave")]
+    assert [(x["from"], x["to"], len(x["replaces"])) for x in got["connections"]] == [("cpu.m_apb", "uart.s_apb", 10)]
+    assert find_interfaces({"blocks": [a, b], "connections": wires[:-1]})["connections"] == []   # one wire missing: kept single
+    svg = context_diagram({"module": "top", "outer": [{"name": "Host"}], "outer_links": [{"outer": "Host", "port": "s_apb", "direction": "both"}]})
+    assert "System context" in svg and "Host" in svg and "s_apb" in svg and "not drawn" not in svg
+    assert context_diagram({"module": "top"}) == ""
+
+
+def test_bom_in_spec_yaml_and_stream_address_width_is_ignored(tmp_path):
+    from socrtl.services.spec_export import render_spec
+
+    (tmp_path / "spec" / "b").mkdir(parents=True)
+    (tmp_path / "spec" / "b" / "spec.yaml").write_text("module: b\ndraft: true\ninstance: null\n", encoding="utf-8-sig")
+    assert "<html" in render_spec(None, tmp_path, "b")
+    data = {"module": "t", "ports": [], "blocks": [{"name": n, "module": n} for n in "ab"],
+            "interfaces": [{"block": "a", "name": "o", "protocol": "AXI4-Stream", "role": "master", "addr": "40"},
+                           {"block": "b", "name": "i", "protocol": "AXI4-Stream", "role": "slave"}],
+            "connections": [{"from": "a.o", "to": "b.i"}]}
+    assert draft_problems(data) == []

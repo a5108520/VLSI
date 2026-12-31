@@ -18,6 +18,7 @@ from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
+from socrtl.services.spec_context import context_diagram
 from socrtl.services.spec_figures import KINDS, figure
 from socrtl.services.spec_service import TEMPLATE_FILE, SpecError, new_spec, spec_sections
 
@@ -196,7 +197,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
     folder = root / "spec" / ip
     try:
-        data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8-sig")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise SpecError(f"cannot read {folder / 'spec.yaml'}: {exc}") from exc
     sections = spec_sections(root, data)
@@ -220,6 +221,8 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             text = markdown(re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig")))   # the title is the section's
         if s["type"] == "generated":
             html = _generated(str(s.get("source", "")), model, data, schematic, detailed) + text
+            if s.get("source") in ("diagram", "architecture", "schematic"):
+                html = context_diagram(data) + html
         elif sid == "design":   # block-level text (and that of the former sections), then each module
             old = [folder / "sections" / f"{x}.md" for x in ("function", "operation", "blocks") if x not in {s["id"] for s in sections}]
             former = ""
@@ -301,7 +304,7 @@ def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None
     html = render_spec(model, root, ip, schematic, dossier)
     run = None
     if out is None:
-        project = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8")) if (root / "project.yaml").is_file() else {}
+        project = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8-sig")) if (root / "project.yaml").is_file() else {}
         run = OUT.new_run(root, ip, output_dir=(project or {}).get("output_dir"), snapshot=model.snapshot_id if model is not None else None, scope=ip)
         out = OUT.part(run, "spec") / f"spec_{ip}.html"
     if out.exists():

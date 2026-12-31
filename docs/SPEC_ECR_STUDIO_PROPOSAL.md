@@ -1,0 +1,271 @@
+# Spec Studio Review & ECR Studio Proposal (Handoff to RICA)
+
+**Date:** 2026-12-31  
+**Baseline reviewed:** branch `HDL_BOX`, release `2026.12.35` (including current uncommitted Spec Studio files in the working tree)  
+**Scope:** Read-only review + architecture proposal. No source files were modified and none of RICA's uncommitted Spec Studio files were touched.
+
+This document consolidates:
+1. **Concrete Spec Studio bugs & large-design fixes** (Priority 1)
+2. **Spec Studio feature & UX recommendations** (Priority 2)
+3. **ECR Studio design** — standardized, VCS-friendly, parallel-safe, replacing manual `.xlsx` without rebuilding 3DS or duplicating an existing ECR dashboard — built around a **Base + Delta Overlay** shared diagram/architecture model so Spec Studio and ECR Studio are linkable and reusable.
+
+---
+
+## Part 1 — Spec Studio Code Review: Bugs & Large-Design Fixes (Priority 1)
+
+### 1.1 Concrete bugs in current source
+
+| # | Location | Issue | Fix |
+|---|---|---|---|
+| 1 | `gui/src/components/SpecTables.tsx` (L237 vs L246) | `c === "direction"` (L237, renders `input`/`output`/`inout`) is evaluated **before** `c === "direction" && key === "outer_links"` (L246, renders `in`/`out`/`both`). The `outer_links` dropdown is dead code even though new rows default to `{ direction: "in" }`. | Check `key === "outer_links" && c === "direction"` **before** the generic `c === "direction"` branch. |
+| 2 | `gui/src/components/SpecTables.tsx` (L233) | `Object.assign(x, { [column]: value })` mutates the existing React state row object `x` in place before calling `complete(...)`. | Replace with immutable copy `{ ...x, [column]: value }`. |
+| 3 | `gui/src/components/SpecPanel.tsx` (L104–L105) | `written()` ignores every line starting with `\|` (`!/^(#|\|)/.test(l.trim())`). Fully populated `Registers`, `Features`, `Errors`, and `Verification points` tables falsely display as "not written" (grey dot) in the sidebar. | Treat non-empty Markdown table data rows (excluding header/separator rows or empty placeholder cells) as written. |
+| 4 | `gui/src/components/SpecPanel.tsx` (L54–L58) | `useEffect(...)` for the `keydown` Escape listener has no dependency array, unsubscribing and resubscribing on every keystroke in the editor. | Add a proper dependency array (e.g., `[onClose]` or stable ref). |
+| 5 | `socrtl/services/spec_export.py` (L195) & `socrtl/services/spec_shells.py` (L150) | `spec.yaml` is read with `encoding="utf-8"` instead of `encoding="utf-8-sig"` (unlike `spec_service.py` and `spec_routes.py`), breaking on Windows UTF-8 BOM files. | Use `encoding="utf-8-sig"` consistently whenever reading user-editable YAML/Markdown. |
+| 6 | `socrtl/services/spec_interfaces.py` (L156–L161) | Checks `addr` width equality even for `AXI4-Stream` (which has no address channel), and `signals()` forces `data % 8 == 0` globally for every protocol. | Gate `addr` width checks on protocols that carry an address signal, and validate `data` alignment per protocol. |
+| 7 | `socrtl/services/spec_draft.py` (L51) | `draft_problems` only validates `block.pin` names when `b.get("source") == "rtl"`, skipping validation for user-typed planned block pins (`SpecBlockPins`). | Validate `block.pin` against `pins` for planned/IP blocks whenever the block defines pins. |
+| 8 | `socrtl/services/spec_context.py` (L20) | Bus prefix regex `r"(.*?_)[a-z]+"` requires an underscore prefix and letters only, missing unprefixed standard buses (`awaddr`/`paddr`) and signals containing digits. | Support optional prefix (`r"(.*?_)?[a-z0-9]+"` with explicit protocol signal suffix matching). |
+| 9 | `socrtl/services/spec_service.py` (L80–L85) | `_write_sections()` strips `sections:` via regex `re.sub(r"(?m)^sections:.*\n(?:[ \t-].*\n)*", "", text)`, which can corrupt or miss entries if there are blank lines or indented comments inside `sections:`. | Use structured YAML update (e.g., AST/token-preserving or explicit block bounds parsing) instead of regex stripping. |
+| 10 | `socrtl/services/spec_export.py` (L131–L145) | `_io_table()` regex-parses its own generated HTML table (`re.findall(r"<th[^>]*>...")`) to splice in a `Description` column. Fragile if markup changes or cells contain nested tags. | Pass descriptions directly into the table builder instead of post-parsing HTML with regex. |
+
+### 1.2 Critical large-design & performance fixes
+
+1. **Decouple `spec_routes.py` from full `model_of()` (defeats level-by-level loading):**
+   - `socrtl/apps/api/spec_routes.py` (L111–L135): `run()` and `GET /api/spec` trigger full `DesignModel` deserialization (**330 s / 205 GB** on the 130k-instance GPU design) even for operations that only need `project.root_dir`:
+     - `GET /api/spec`, `sections`, `save`, `image`, `lists`, `preview-section`, `external`, and **all draft specs** (which explicitly pass `None` instead of `model`).
+   - Also holds the server's global write `lock` during read-only endpoints (`spec_preview`, `spec_registers`, `spec_sections`, `spec_for`, `spec_rtl_modules`), stalling other API requests while `suggest_registers` reads RTL files from disk.
+   - Redundant work in `spec_routes.py`:
+     - `GET /api/spec` (L122–L135) parses every `spec.yaml` twice (`details` loop + `is_draft(...)` comprehension).
+     - `GET /api/spec/sections` (L161) constructs `SpecIn(ip=ip)` repeatedly inside the loop.
+   - **Action:** Split route helpers into `project_root_only()` vs `model_required()` (and drop the global write lock for pure reads). Ensure Spec Studio respects RICA's level-by-level loading (`persistence/blocks.py`, `query_service/light.py`).
+2. **Replace O(N) scans on `DesignModel` with `QueryService` indexes:**
+   - `socrtl/services/spec_service.py` (L117–L128, `_facts()`) and `socrtl/services/spec_interfaces.py` (L77–L82, `rtl_buses()`) linearly scan `model.instances` and `model.endpoints` instead of using `QueryService` indexes (`inst_by_path`, `ep_by_inst_map`).
+3. **Replace fragile regex RTL register scraping over time:**
+   - `socrtl/services/spec_registers.py` reads raw `.sv`/`.v`/`.vhd` files from disk and matches `case (*addr*)` + literal `wdata`/`rdata`. It misses `if/else` decoders, macros/generated CSRs, bitfields, and `WO`/`W1C` semantics (labels any `wdata` write as `RW`), and takes the first `name <= CONST;` anywhere in the module as the reset value.
+   - **Action:** Keep current helper as a fallback hint, move RTL extraction toward compiler-backed IR (`process_trees` / `expressions`), and add **SystemRDL / IP-XACT / CSV** import.
+
+---
+
+## Part 2 — Spec Studio Feature & UX Recommendations (Priority 2)
+
+1. **Close the Draft ↔ RTL loop:**
+   - Let engineers bind/promote a draft or imported copy (`New editable copy of design`) to a real RTL instance with an in-GUI **Spec vs. RTL diff** (missing/extra ports, width mismatches, unimplemented planned blocks), transitioning items from `planned` → `real` incrementally.
+   - Expose existing `socrtl/services/spec_shells.py` (SV and VHDL module shell generation, currently CLI-only) as a GUI button, alongside **"Push draft ports to IO Studio"**.
+   - Auto-append a revision history entry when `Update from RTL` detects added, removed, or resized ports, parameters, or blocks.
+2. **Real register & memory-map support:**
+   - Bitfield-level register tables + inline SVG `[31:0]` bit-field diagrams (`RW`/`RO`/`WO`/`W1C`/`RC`, reset values).
+   - Import/export **SystemRDL, IP-XACT (XML), or CSV** as reliable register sources.
+   - Address-map overlap detection, alignment checks, and reserved-gap visualization.
+   - One-click collateral generation (to `out/`): C header (`.h`), SV register package (`_regs_pkg.sv`), and UVM RAL stub.
+3. **Hardware-specific spec sections:**
+   - **Clock, Reset & Power-Domain Summary** (reusing RTL + IO Studio metadata) + CDC/RDC crossing table.
+   - **Interrupt & DMA Map** (source, trigger type, polarity, target ID).
+   - **Requirements ↔ Verification Traceability IDs** (`FEAT-01` ↔ `VP-03` + test/assertion link).
+   - **SoC / Subsystem Roll-up Page** composing child `spec/<ip>/` specs (combined address map, top clock/reset summary, child IP links, `review: ok / needs_review` status).
+4. **Editor, review & workspace UX polish:**
+   - Convert the single-scroll light-only modal (`SpecPanel.tsx`, hardcoded `background: "#fff"`) into a **themed tabbed workspace** (*Write* / *Architecture & Tables* / *Full Preview*) plus a Spec Library start view.
+   - Replace the stacked `36vh` live preview iframe (above textarea, POST every 500 ms) with a toggleable **side-by-side split pane**; add `Ctrl+S` save shortcut and unsaved-changes guard on switch/close.
+   - Replace `window.prompt` / `window.confirm` with inline popovers (better in desktop Qt WebEngine).
+   - **Click-to-navigate SVG diagrams** (clicking a block/wire jumps to its description or table row — high value without needing full drag-and-drop editing yet).
+   - **Spec Health / Sign-off Gate** summary bar + `socbuilder spec check --strict` for CI (unwritten required sections, `needs_review` drift, broken `[@...]` cross-refs, missing port descriptions, draft wiring warnings).
+   - **DOCX / print-ready PDF export** (cover page, TOC, headers/footers) for teams/customers requiring non-HTML review artifacts.
+   - Visually inspect and browser-test the currently uncommitted Spec Studio batch (requirements #6, #7, #8, #12, #18, #23, #24, #30, #31, #32, #37) before committing/releasing.
+
+---
+
+## Part 3 — ECR Studio Proposal
+
+### 3.1 Goals & explicit boundaries
+
+- **Goal:** Standardize how engineers author, visualize, review, and trace engineering changes across RTL, IO, Target Spec, and all non-RTL collaterals — replacing ad-hoc multi-sheet `.xlsx` workbooks with fast, VCS-friendly tooling integrated into HDL_BOX.
+- **Explicit non-goals (keep scope lean):**
+  - **Do NOT rebuild 3DS requirements management.** 3DS remains the requirements system; TS and ECRs store lightweight external reference IDs/links only (e.g., `SRD-4120`).
+  - **Do NOT duplicate an existing project-level ECR dashboard.** If the team already tracks ECR lists in an existing dashboard / Redmine, focus HDL_BOX on (a) fast, standardized ECR authoring from scratch and (b) **automatic reflection into existing Target Specs, Change Record, Change Report, and Design Dossier**.
+- **Reuse existing foundations:** `trace_service.py` already records `refs` (e.g., `ECR0001`, `RM304108`) on every applied change set (`changes/<plan-id>/applied.json` + `trace-amend.json`), and `review_service.py` / Dossier already filter diffs and logs by ECR. Today `ECR0001` is only a string label — ECR Studio provides the upstream structured record `spec/ecr/<ECR-ID>/` behind it.
+
+### 3.2 Folder layout & VCS concurrency
+
+Keep the established HDL_BOX rule: `spec/` = Git/SVN source of truth, `out/` = generated review deliverables (never overwritten).
+
+```text
+spec/
+  ecr_template.yaml           # Project-standard rationale headings & collateral checklist
+  <ip>/                       # Existing Target Specs (TS) — Spec Studio
+    spec.yaml
+    sections/*.md
+  ecr/
+    ECR0001/                  # One folder per ECR -> zero merge conflicts across parallel engineers
+      ecr.yaml                # Metadata, status, owner, Redmine, 3DS refs, base ref, delta, collaterals
+      rationale.md            # Background, purpose, proposed approach, trade-offs
+      implementation.md       # Freeform notes, timing/FSM/drawing blocks, images
+      images/                 # Pasted screenshots / figures
+out/
+  out_ECR0001_<date>/
+    ecr/
+      ECR0001_review.html     # Self-contained standardized review pack (attach/link to Redmine)
+      ECR0001_summary.csv     # Optional spreadsheet export
+```
+
+- **Sibling to `spec/<ip>/`:** One ECR frequently impacts multiple IPs plus non-RTL collaterals (UPF, SDC, DFT, DV, FW). Keeping ECRs at `spec/ecr/` avoids duplicating an ECR across multiple IP folders.
+- **Conflict-free IDs in parallel branches:** Validate IDs against `project.yaml` `trace.pattern`, or tie IDs directly to the Redmine ticket number (e.g., `ECR-304108` / `RM304108`) so two engineers on parallel branches never pick the same sequence number.
+
+### 3.3 Core architectural rule: Shared, linkable, reusable diagrams (**Base + Delta Overlay**)
+
+**Do NOT copy a full `spec/<ip>/` into an ECR.** Copies immediately drift under parallel ECRs and overwrite each other on merge.
+
+Instead, **Spec Studio and ECR Studio share one architecture model** (`ports`, `blocks`, `interfaces`, `connections`, `outer`, `registers`, `parameters`) **and one freeform diagram layer** (`SpecDrawingEditor`, `timing`, `fsm` blocks with optional semantic `ref:` links to IPs/blocks), using a **Base + Delta Overlay**:
+
+| Mode | `base:` field | How it works | Reusability |
+|---|---|---|---|
+| **1. Inherit & Modify from Target Spec** | `spec:<ip>` (plus pinned `base_sha` for stable reviews) | References `spec/<ip>/` and stores **only the delta overlay** (`add` / `modify` / `remove` rows + added/overlaid diagram notes, timing, FSM). | Parallel ECRs compose cleanly on the same IP; exact port/block/wire collisions are detected automatically; **1-click Promote → Target Spec** merges cleanly with `state: planned, origin_ecr: ECR0001` (zero redrawing). |
+| **2. Inherit & Modify from Compiled RTL** | `rtl:<inst>` | Snapshots baseline via `spec_import.py`, stores delta overlay only. | Can later bootstrap a new `spec/<ip>/` or verify directly via `ecr check`. |
+| **3. Create Freely from Scratch** | `none` | Full Spec Studio authoring (`SpecTables`, `SpecDrawingEditor`, `SpecFigureEditor` timing/FSM, images) for greenfield blocks or concept diagrams. | **1-click Promote → New Target Spec** creates `spec/<new_ip>/` directly from the ECR without re-entering tables or diagrams. |
+
+**Shared renderer (`spec_diagram.py`) outputs both views from the same data:**
+- **Unified Color-Coded Delta SVG:** green = `+ Added`, amber = `~ Modified`, dashed red = `- Removed`, neutral = unchanged.
+- **Side-by-Side Before vs. After SVGs:** rendered dynamically from `base` and `apply(base, delta)`.
+
+**Two-way cross-links:**
+- ECR text/diagrams can reference spec anchors (`[@spec:dma_core#sec-design]`) and attach semantic `ref: <ip>.<block>` links on freeform drawing nodes.
+- Promoted elements in `spec/<ip>/` keep `origin_ecr: ECR0001`, so Target Spec HTML displays clickable provenance badges back to the originating ECR.
+
+### 3.4 How an engineer creates an ECR from scratch (5-step flow)
+
+```mermaid
+flowchart TD
+    S1["1. Launch & Auto-Capture Baseline\nHierarchy/Schematic right-click -> New ECR\nor Spec Studio -> + New ECR"] --> S2["2. Rationale & Idea\nrationale.md with shared SpecToolbar\n(text, tables, images, timing, FSM, sketches)"]
+    S2 --> S3["3. Edit Only What Changes\nToggle categories (Ports/IF/Regs/Diagrams/Params)\nStore Delta Overlay -> Auto Before/After Diff"]
+    S3 --> S4["4. All-Collateral Impact Matrix\nAuto-hinted from Step 3 + manual UPF/SDC/DFT/DV/FW"]
+    S4 --> S5["5. Export Review Pack -> Redmine Approval\nECR0001_review.html + Redmine summary snippet"]
+    S5 --> S6["6. Parallel Implementation\nContext-ranked multi-select ECR picker on Apply\n+ Git/SVN [ECR0001] commit pickup"]
+    S6 --> S7["7. Auto-Reflect Everywhere\nSpec HTML + Change Report + Design Dossier + ecr check"]
+```
+
+1. **Launch & Auto-Snapshot Baseline:**
+   - Entry points: right-click instance in Hierarchy / Schematic / Properties → **`New ECR for this block...`**, or **Spec Studio → ECR tab → `+ New ECR`**, or CLI `socbuilder ecr new ECR0001`.
+   - Minimal creation dialog: **ECR ID**, **Title**, **Redmine link** (optional while drafting), **Target IPs / Mode** (`spec:<ip>` / `rtl:<inst>` / scratch), and **Template**.
+   - Auto-snapshots `Before` state (ports, bus interfaces, parameters, sub-blocks/connections, registers) with zero manual retyping.
+2. **Write Rationale & Idea:**
+   - Standardized headings from `spec/ecr_template.yaml` (*Background / Problem*, *Purpose / Goal*, *Proposed Approach & Trade-offs*).
+   - Reuses `SpecToolbar` (formatting, tables, images, symbols, cross-refs, timing waveform editor, FSM editor, freeform drawing).
+3. **Edit Only What Changes → Compact Before/After Diff:**
+   - Engineer ticks only impacted categories: `Ports / IO`, `Interfaces / Wiring`, `Registers`, `Diagrams / Timing / FSM`, `Parameters`, `Other Collaterals`.
+   - Opens pre-filled with baseline using shared `SpecTables` / `SpecDrawingEditor` / `SpecFigureEditor`.
+   - Stores **only the delta**; even on a 300-port block, the review output highlights only the changed rows (`+ ADD`, `~ MOD 8→16`, `- DEL`) and side-by-side / unified delta SVGs.
+4. **Fill All-Collateral Impact Matrix:**
+   - Template-driven rows (`Target Spec`, `RTL`, `IO / Pinout`, `Registers`, `Clocks / CDC`, `UPF / Power`, `SDC / Timing`, `DFT`, `Synthesis / Floorplan`, `DV`, `FW / SW`, `Validation`).
+   - Categories edited in Step 3 are auto-marked `Impacted: YES` with a draft summary (e.g., `"+3 ports, ~1 width, +2 regs"`). Engineer completes remaining rows with owners, ticket links, and statuses.
+5. **Export Standardized Review Pack for Redmine:**
+   - One click writes `out/out_ECR0001_<date>/ecr/ECR0001_review.html` and copies a concise **Redmine summary snippet** to clipboard.
+   - After leader approval on Redmine (e.g., `RM304108`), set `redmine: RM304108` and `status: approved`.
+
+### 3.5 Parallel-safe attribution & automatic reflection
+
+**Do NOT use a global sticky `Active ECR = ECR0001` auto-fill mode.** In a large project with 20+ engineers and dozens of approved ECRs running in parallel, a forgotten sticky selection silently corrupts the audit trail.
+
+Instead:
+- **Context-ranked multi-select ECR picker on Apply:** When applying a change in Change Set, Connectivity, Schematic, RTL Editor, IO Studio, or Recipe, prompt explicitly for ECR attribution with smart ranking:
+  1. `★ Matches this IP` — Approved/Implementing ECRs whose `ips` / `base` / `delta` touch the edited module/instance.
+  2. `Assigned to me` — Other open ECRs where the user is owner or collateral owner.
+  3. All open ECRs (searchable by ID, title, or Redmine `#`).
+  - Supports **multi-ECR selection** (one edit can satisfy two overlapping ECRs) and `"No ECR (cleanup/bugfix) + mandatory reason"`.
+  - Optional **per-Change-Set / per-Recipe ECR binding** lets engineers keep separate named drafts for `ECR0001` and `ECR0007` side-by-side without global state.
+- **External Git/SVN commit pickup:** Scan commit messages matching `[ECR0001]` or `RM304108` so edits made outside HDL_BOX also appear in the ECR's implementation record.
+- **Parallel overlap detection:** Automatically warn during review and export when two open ECRs modify the same `ip.port`, `ip.block`, `ip.wire`, or `ip.register`.
+- **Live `ecr check`:** Evaluate each ECR's resolved planned `After` state against the latest compiled RTL snapshot independently (e.g., `4/4 planned port changes match`).
+
+**Automatic reflection into existing outputs (single join key = `ECR0001`):**
+
+| Existing Output | What Automatically Reflects `ECR0001` |
+|---|---|
+| **Target Spec HTML** (`spec/<ip>/`) | Auto-generated **ECR History** section listing all ECRs touching `<ip>` (title, status, Redmine link, summary, link to ECR review pack) + `origin_ecr` provenance badges on promoted items + 1-click **Promote ECR → Target Spec**. |
+| **Change Report** (`review_service` → `report.html`) | Under **By ECR → ECR0001**, displays ECR title, Redmine link, rationale summary, Collateral Impact Matrix status, overlap warnings, and Planned-vs-Actual RTL check right above the real RTL diffs and equivalence results. |
+| **Design Dossier** (`dossier.html`) | Enriches the existing Change Record table with the same ECR metadata, rationale snippet, and collateral closure summary. |
+| **Change History UI** (`trace_service`) | Clicking `ECR0001` navigates directly to `spec/ecr/ECR0001/` in ECR Studio. |
+
+### 3.6 Bidirectional ECR ↔ Spec Sync (Promote, Update from ECRs, Governance & Rollback)
+
+Both push (ECR author) and pull (IP owner) operate over the same **delta + `origin_ecr` provenance tags**, so parallel ECRs compose cleanly and never blindly overwrite manual prose or another ECR's edits.
+
+1. **Push — `Promote ECR → Target Spec` (from ECR Studio):**
+   - **Greenfield (`base: none`) → bootstrap new `spec/<new_ip>/`:** generates `spec.yaml` + `sections/*.md` directly from the ECR's ports, blocks, interfaces, connections, registers, parameters, and timing/FSM/drawing figures, tagging created elements with `state: planned, origin_ecr: ECR0001` and recording `promoted_to: spec:<new_ip>` on the ECR.
+   - **Existing IP (`base: spec:<ip>`) → 3-way merge preview:**
+     - `add`: inserts row with `state: planned, origin_ecr: ECR0001`.
+     - `modify`: compares `before` against current `spec/<ip>/`. If it matches, applies cleanly with `origin_ecr: ECR0001`. If a parallel ECR already modified that exact item, flags a **field-level conflict** for explicit resolution instead of clobbering the other ECR.
+     - `remove`: marks the row `state: removing, origin_ecr: ECR0001` (dropped cleanly once RTL removes it).
+     - Prose & figures (`rationale`, `timing`, `fsm`, `drawing`): never overwrites existing hand-written text; lets the user pick a target section and appends a tagged block (`origin_ecr: ECR0001 (RM304108)`).
+
+2. **Pull — `Update Spec from ECRs` (IP-owner batch sync inside Spec Studio):**
+   - When opening `spec/<ip>/`, Spec Studio scans `spec/ecr/*/` for ECRs targeting `<ip>` that are unsynced or revised since the last sync, surfacing a top banner:
+     `3 ECRs pending sync: ECR0001 (Approved) · ECR0008 (Verified) · ECR0012 (Revised)  [Review & Update Spec from ECRs...]`
+   - Opens a **batch merge preview** (ordered by approval date) where the IP owner ticks which ECRs to pull in (skipping `Draft` by default), resolves any cross-ECR field conflict once in place, and selects target sections for appended diagrams/notes.
+   - Tracks sync state in `spec/<ip>/spec.yaml`:
+     ```yaml
+     synced_ecrs:
+       - {id: ECR0001, rev: "f83a19", at: "2026-12-31"}
+       - {id: ECR0008, rev: "9c21b0", at: "2026-12-31"}
+     ```
+     If `ECR0008` is edited later, its `rev` hash changes and Spec Studio automatically flags it as updated since last sync. Auto-refreshes the spec's ECR History chapter.
+
+3. **3-State Governance (`Update from ECRs` + `Update from RTL`):**
+
+   | Synced from ECR? | Matches Compiled RTL? | Spec State | Meaning |
+   |---|---|---|---|
+   | **Yes (`ECR0001`)** | **Yes** | `real` (green) | Approved ECR is implemented in RTL and reflected in Spec (`origin_ecr` retained). |
+   | **Yes (`ECR0001`)** | **No** | `planned` (amber) | Approved ECR is in Spec, waiting for RTL; auto-graduates to `real` once `Update from RTL` sees a match. |
+   | **No** | **Changed in RTL** | `needs_review` (red) | **Untracked RTL drift** — RTL changed without a matching synced ECR. |
+
+4. **Clean Rollback (`Revert ECR from Spec`):**
+   - If an ECR is cancelled or deferred after promotion/sync, `origin_ecr: ECR0001` lets Spec Studio cleanly locate and revert only `ECR0001`'s rows and appended blocks without disturbing parallel ECRs (`ECR0002`) or unrelated prose.
+
+### 3.7 Minimal `spec/ecr/ECR0001/ecr.yaml` schema
+
+```yaml
+id: ECR0001
+title: Add Q-Channel Low-Power Handshake to dma_core
+status: implementing          # draft | review | approved | implementing | verified | closed | rejected
+owner: baophan
+redmine: RM304108             # expands via project.yaml trace.links.RM
+external_refs: [SRD-4120]     # optional 3DS ref IDs (links only; 3DS remains source of truth)
+ips: [dma_core, pmu_ctrl]
+created: "2026-12-31"
+approved_by: leader_name
+approved_at: "2026-12-31"
+
+# Base + Delta Overlay (shared architecture model; never duplicates full target spec)
+targets:
+  - ip: dma_core
+    base: spec:dma_core       # spec:<ip> | rtl:<inst> | none (greenfield scratch)
+    base_sha: "a1b2c3d4"      # pinned for stable review snapshots
+    delta:
+      ports:
+        - {op: add, name: qreqn, direction: input, width: 1, note: "2FF sync inside dma_core"}
+        - {op: add, name: qacceptn, direction: output, width: 1}
+        - {op: add, name: qdeny, direction: output, width: 1}
+        - {op: modify, name: dma_cfg, before: {width: 8}, after: {width: 16}, note: "bit[8] = lp_enable"}
+      blocks:
+        - {op: add, name: icg_dma, source: planned, note: "gates dma_clk when idle"}
+      registers:
+        - {op: add, offset: "0x24", name: LP_CTRL, bits: "[0]", access: RW, reset: "0", desc: "lp_en"}
+        - {op: add, offset: "0x28", name: LP_STAT, bits: "[1:0]", access: RO, reset: "0", desc: "qstate"}
+      figures:
+        - {id: qch_timing, kind: timing, mode: add, ref: dma_core}
+
+collaterals:
+  - {kind: Target Spec,     impacted: true,  owner: baophan, summary: "Add Q-ch section & regs", ref: "spec/dma_core", status: done}
+  - {kind: RTL,             impacted: true,  owner: baophan, summary: "Q-ch FSM + ICG + wiring", ref: "ECR0001",       status: done}
+  - {kind: IO / Pinout,     impacted: true,  owner: baophan, summary: "+3 ports, widen dma_cfg", ref: "io:dma_core",   status: done}
+  - {kind: Registers / CSR, impacted: true,  owner: baophan, summary: "+LP_CTRL, +LP_STAT",      ref: "dma.rdl",       status: done}
+  - {kind: UPF / Power,     impacted: true,  owner: minh,    summary: "Retention on LP_CTRL",    ref: "upf/dma.upf",   status: in_review}
+  - {kind: SDC / Timing,    impacted: true,  owner: minh,    summary: "False path async qreqn",  ref: "sdc/dma.sdc",   status: open}
+  - {kind: DV,              impacted: true,  owner: linh,    summary: "Q-ch deny/CDC tests",     ref: "RM304512",      status: open}
+  - {kind: FW / Driver,     impacted: true,  owner: tuan,    summary: "Enable LP_CTRL[0]",       ref: "RM304520",      status: open}
+  - {kind: DFT,             impacted: false, owner: "",      summary: "No scan impact",          ref: "",              status: na}
+```
+
+### 3.8 Suggested phased rollout
+
+1. **Phase 1 — Spec Studio Stability & Large-Design Decoupling:** Fix the 10 bugs in Part 1.1, decouple `spec_routes.py` from full `model_of()` and global `lock`, replace linear scans with `QueryService` indexes, and visually verify/commit pending Spec Studio work.
+2. **Phase 2 — ECR Studio Core (`spec/ecr/<ID>/`) + Base/Delta Diagrams:** Implement `ecr_template.yaml`, `New ECR` launcher (3 base modes: `spec:<ip>`, `rtl:<inst>`, `none`), shared `SpecToolbar`/`SpecTables`/`SpecDrawingEditor` delta overlay, unified color-coded Delta SVG + side-by-side Before/After SVG, All-Collateral Impact Matrix, and `ECR<ID>_review.html` export + Redmine snippet.
+3. **Phase 3 — Parallel-Safe Integration, Spec Sync & Reflection:** Context-ranked multi-select ECR picker on Apply, per-change-set ECR binding, parallel overlap warnings, `ecr check` vs compiled RTL, Git/SVN `[ECR...]` commit pickup, bidirectional **Promote ECR → Spec** & **`Update Spec from ECRs`** (with `synced_ecrs`, `origin_ecr`, 3-state governance, and rollback), and automatic enrichment of **Target Spec HTML**, **Change Report**, and **Design Dossier**.
+4. **Phase 4 — Spec Studio Depth & UX Polish:** Tabbed dark-themed workspace, side-by-side live preview, bitfield registers + SystemRDL/IP-XACT/CSV, Clock/Reset/Power/CDC summary, Draft→RTL bind + GUI shells button, SoC roll-up page, and DOCX/PDF export.

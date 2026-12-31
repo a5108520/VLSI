@@ -1,9 +1,37 @@
-# Handoff (last updated 2026-12-29, release 2026.12.35)
+# Handoff (last updated 2026-12-31, release 2026.12.35)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
+
+### NEW SESSION: start here (RICA, 2026-12-31)
+**State:** branch `HDL_BOX`. Spec Studio requirements 39 to 47 and the fixes below are in the commit titled "Spec Studio: browse, diagrams, address map, ...". Not in any installer (next release would be `2026.12.36`, not requested).
+
+**Last tests:** full unit suite 1305 passed, 2 skipped, 2 failed: both timing limits in `test_huge_perf.py` on a busy machine; that file alone 5 passed. Edge Spec tests 9 passed, `conn_apply.spec.ts` 2 passed, vitest 55 passed.
+
+**From Gemini's review (below), done:** outer-link direction dropdown, in-place state mutation, "not written" marker for tables, `utf-8-sig` in `spec_export.py`, AXI4-Stream address-width check, GUI buttons for SystemVerilog / VHDL shells, and file-only Spec routes no longer load the design (lazy model; `test_file_routes_do_not_load_the_design`).
+
+**From Gemini's review, not done:**
+- Spec routes still hold the global write lock; `GET /api/spec/preview`, registers and other design routes still load the full model.
+- `_facts()` / `rtl_buses()` scan linearly instead of using `QueryService` indexes.
+- Regex surgery: `sections:` removal in `spec_service.py`, IO table splice in `spec_export.py`.
+- Bus detection needs a `prefix_` (bare `awaddr` / `paddr` not found).
+- Deliberately not changed: unlisted pins of planned blocks are allowed (pins come from connections); re-registering the Esc handler is harmless.
+- UX: tabbed themed workspace, side-by-side preview, Ctrl+S, dialogs instead of `window.prompt`.
+- ECR Studio (`docs/SPEC_ECR_STUDIO_PROPOSAL.md`): proposal only, **not agreed by the user**. Ask before building.
+
+**Waiting on the user:** try a real AXI module and a real register block; say whether the screens and wording are clear; ECR Studio yes or no.
+
+**Lightly tested:** Use this IP, Copy pins from IO Studio, Add from IP catalog (not clicked), address map on a design with registers, VHDL split in the GUI, interface finding beyond APB; diagrams, legend and context diagram not reviewed by eye. Other features not checked on VHDL.
+
+**Run from source (no reinstall):** set `PYTHONPATH` to the repo and run `C:\Users\a5108520\hdlbox-venv\Scripts\python.exe -m socrtl.apps.cli.main app <project.yaml> --rebuild`.
+
+### Feedback & Proposal for RICA: Spec Studio Review + ECR Studio (2026-12-31)
+Full handoff proposal: **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (read-only review; Gemini made no code edits and left RICA's uncommitted Spec Studio working-tree files untouched).
+- **Priority 1 fixes before building further:** 10 concrete Spec Studio bugs (dead `outer_links` direction select & in-place `Object.assign` mutation in `SpecTables.tsx`, `written()` ignoring table rows & un-arrayed `keydown` effect in `SpecPanel.tsx`, missing `utf-8-sig` in `spec_export.py` / `spec_shells.py`, `AXI4-Stream` `addr` check in `spec_interfaces.py`, non-RTL pin validation in `spec_draft.py`, bus regex in `spec_context.py`, fragile regex YAML/HTML surgery) **plus** decoupling `spec_routes.py` from full `model_of()` and global write `lock` (so Spec Studio respects level-by-level loading on large designs) and replacing linear scans with `QueryService` indexes.
+- **Priority 2 Spec Studio upgrades:** close Draft ↔ RTL loop (bind/promote + GUI `spec shells` button), bitfield registers + SystemRDL/IP-XACT/CSV, clock/reset/power/CDC & IRQ sections, themed tabbed workspace with side-by-side preview, click-to-navigate SVGs, `spec check --strict`, DOCX/PDF export.
+- **ECR Studio design direction:** sibling `spec/ecr/<ECR-ID>/` (standardized, VCS-friendly, replaces `.xlsx`, no 3DS rebuild, no duplicate global dashboard). Uses a **Base + Delta Overlay** shared architecture/diagram model (`base: spec:<ip> | rtl:<inst> | none`) so engineers can inherit & modify from specs/RTL or sketch freely from scratch, render unified delta + side-by-side SVGs, and sync bidirectionally — push **Promote ECR → Spec**, IP-owner batch pull **`Update Spec from ECRs`** (`synced_ecrs` + `origin_ecr` + rollback), and 3-state governance (`real` / `planned` / `needs_review` with `Update from RTL`). Parallel-safe attribution via **context-ranked multi-select ECR picker on Apply** (no global sticky auto-fill), parallel overlap detection, `ecr check`, and automatic reflection into Target Spec HTML, Change Report (`review_service`), and Design Dossier.
 
 ### Spec Studio
 Requirements, status and design: `docs/SPEC_STUDIO_REQUIREMENTS.md` (the only list; keep it current).
@@ -26,6 +54,8 @@ The request list with status is `docs/SPEC_STUDIO_REQUIREMENTS.md`; numbers belo
 - The other two failures were in the tests and are fixed: `showcase_soc` now has 32 SystemVerilog files (was 31), and the `--db` help check now strips colour codes. That test plus `test_wave2_api.py`: 11 passed; full suite not rerun.
 - Later: full unit suite on `6b01b7a` 1290 passed, 2 skipped. Edge `spec_extras.spec.ts` 2 passed (export Create / Skip, block and connection-end suggestions, block colour changes the drawing and is kept on reopen, subsection placement); colour appearance not reviewed visually.
 - Import from design (requirement 28) done: `spec_import.py`, `/api/spec/import`, button, `spec new IP --import`, guide and README; Edge `spec_extras.spec.ts` 3 passed. Not tried on a large or generate-heavy design. This replaces item 1 of "To build" below.
+- **Later the same work (requirements 39 to 47):** spec list and Browse, table diagrams and workflow, symbols, timing colours, address map, interface finding, outer blocks, VHDL split and shells. Not yet tried by the user on a real AXI module or register block. Not in an installer.
+- **Spec Studio open items built:** requirements 6, 7, 8 (pins only), 13, 18, 19, 20, 26, 30, 31, 33, 38. Status per item is in `docs/SPEC_STUDIO_REQUIREMENTS.md`; this replaces the "To build" list below. Left out as never agreed: SoC page with address map, numbered / nested lists, block quotes, `.md` import.
 
 **To build, suggested order** (RICA's proposal, not confirmed by the user):
 1. Import from design: copy an instance's ports, sub-blocks and connections into a draft (28).

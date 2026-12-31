@@ -422,9 +422,11 @@ def _resolve_source(ctx: PlanContext, source: str, bits: str | None, parent: Ins
 
 def _concat_source(ctx: PlanContext, src: str, parent: Instance, same_scope: bool) -> _Src:
     """``{hi_part, ..., lo_part}``: each part is a signal or port of the parent (optionally [msb:lsb]) or a sized
-    constant. The port then has one source per bit range; only input ports, SystemVerilog."""
-    ctx.check("concat-language", f"{parent.path} is SystemVerilog",
-              not ctx.is_vhdl(ctx.def_by_id[parent.definition_id]), "a concatenation is not supported for VHDL")
+    constant. The port then has one source per bit range; only input ports. VHDL-2008 writes it as ``a & b``."""
+    vh = ctx.is_vhdl(ctx.def_by_id[parent.definition_id])
+    std = str(((ctx.model.project.config.get("compiler") or {}).get("ghdl") or {}).get("std", "08"))
+    ctx.check("concat-language", f"{parent.path} can take a concatenation", not vh or std == "08",
+              f"split sources in VHDL need VHDL-2008 (project.yaml compiler: ghdl: std: {std})")
     inner = src[1:-1]
     ctx.check("concat-flat", "no nested braces", "{" not in inner and "}" not in inner,
               "nested concatenations and replications are not supported")
@@ -443,7 +445,8 @@ def _concat_source(ctx: PlanContext, src: str, parent: Instance, same_scope: boo
         total += one.width or 0
         if one.endpoint is not None:
             paths.append(one.endpoint.path)
-    return _Src(text="{" + ", ".join(texts) + "}", width=total, endpoint=None, constant=False, parts=tuple(paths))
+    joined = " & ".join(texts) if vh else "{" + ", ".join(texts) + "}"
+    return _Src(text=joined, width=total, endpoint=None, constant=False, parts=tuple(paths))
 
 
 def _dest(ctx: PlanContext, path: str) -> tuple[Endpoint, Instance, Instance]:

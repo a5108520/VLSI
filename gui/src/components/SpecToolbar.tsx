@@ -1,3 +1,4 @@
+import { SpecSymbols } from "./SpecSymbols";
 /** Formatting buttons, a table grid and a live preview for one section of a spec. The file stays plain Markdown. */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api";
@@ -100,37 +101,38 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         <button onClick={() => wrap("**", "**", "bold")} title="Bold"><b>B</b></button>
         <button onClick={() => wrap("*", "*", "italic")} title="Italic"><i>I</i></button>
         <button onClick={() => wrap("==", "==", "important")} title="Highlight">Highlight</button>
-        <select aria-label="Text colour" value="" onChange={(e) => { if (e.target.value) wrap(`{${e.target.value}:`, "}", "text"); }}>
+        <select title="Colour the selected text" aria-label="Text colour" value="" onChange={(e) => { if (e.target.value) wrap(`{${e.target.value}:`, "}", "text"); }}>
           <option value="">Colour...</option>
           {["red", "green", "blue", "orange", "purple", "gray"].map((c) => <option key={c}>{c}</option>)}
         </select>
         <button onClick={bullets} title="Bulleted list">List</button>
+        <SpecSymbols text={draft} setText={setDraft} area={area} />
         <button onClick={() => setGrid(tableAt(draft, range()[0]))} title="New table, or edit the table at the cursor">Table</button>
         <button onClick={() => file.current?.click()} title="Insert a picture file">Figure</button>
         <input ref={file} type="file" accept=".png,.jpg,.jpeg,.gif,.svg" style={{ display: "none" }} aria-label="Figure file"
                onChange={(e) => { picture(e.target.files?.[0]); e.target.value = ""; }} />
         <button onClick={link} title="Link to a web page">Link</button>
         <button onClick={reference} title="Refer to a table, figure or subsection; its number follows by itself">Reference</button>
-        <label style={{ marginLeft: "auto" }}><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live preview</label>
+        <label style={{ marginLeft: "auto" }}><input title="Show the finished section while you type" type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live preview</label>
       </div>
       <div style={{ color: "#64748b" }}>Select text, then click a button. Tables and figures are numbered by themselves; give one a caption to refer to it.</div>
       {grid && (
         <div data-testid="spec-grid" style={{ border: "1px solid #cbd5e1", padding: 8, marginTop: 6, overflow: "auto" }}>
-          <input aria-label="Table caption" placeholder="Caption (needed to number and refer to it)" value={grid.title}
+          <input title="Caption of the table; needed to number it and refer to it" aria-label="Table caption" placeholder="Caption (needed to number and refer to it)" value={grid.title}
                  onChange={(e) => setGrid({ ...grid, title: e.target.value })} style={{ width: "100%" }} />
           <table style={{ marginTop: 6 }}>
             <tbody>
               {grid.cells.map((row, r) => (
-                <tr key={r}>{row.map((c, i) => <td key={i}><input aria-label={`Cell ${r + 1},${i + 1}`} value={c} onChange={(e) => setCell(r, i, e.target.value)} style={{ fontWeight: r === 0 ? 700 : 400 }} /></td>)}
+                <tr key={r}>{row.map((c, i) => <td key={i}><input title="Content of this cell; the first row is the heading" aria-label={`Cell ${r + 1},${i + 1}`} value={c} onChange={(e) => setCell(r, i, e.target.value)} style={{ fontWeight: r === 0 ? 700 : 400 }} /></td>)}
                   <td>{r > 0 && <button title="Delete row" onClick={() => setGrid({ ...grid, cells: grid.cells.filter((_x, i) => i !== r) })}>{"\u00d7"}</button>}</td></tr>
               ))}
             </tbody>
           </table>
-          <button onClick={() => setGrid({ ...grid, cells: [...grid.cells, Array(columns).fill("")] })}>+ Row</button>
-          <button onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => [...row, ""]) })}>+ Column</button>
-          <button disabled={columns < 2} onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => row.slice(0, -1)) })}>- Column</button>
-          <button onClick={apply} style={{ marginLeft: 12 }}>Put into text</button>
-          <button onClick={() => setGrid(null)}>Close table</button>
+          <button title="Add a row" onClick={() => setGrid({ ...grid, cells: [...grid.cells, Array(columns).fill("")] })}>+ Row</button>
+          <button title="Add a column" onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => [...row, ""]) })}>+ Column</button>
+          <button title="Remove the last column" disabled={columns < 2} onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => row.slice(0, -1)) })}>- Column</button>
+          <button title="Write the table into the section text" onClick={apply} style={{ marginLeft: 12 }}>Put into text</button>
+          <button title="Close without changing the text" onClick={() => setGrid(null)}>Close table</button>
         </div>
       )}
       {live && page && <iframe title="Section preview" data-testid="spec-live" sandbox="" srcDoc={page}

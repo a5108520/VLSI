@@ -369,12 +369,21 @@ socbuilder diff c2 && socbuilder apply c2 --project-root soc_v1_rs --yes
 | `spec new IP --draft [--block NAME]...` | a new design with **no RTL or database**: type `ports`, `blocks` and `connections` in `spec/IP/spec.yaml`; `spec check` tests their consistency and `spec export` draws them |
 | `spec edit IP [--project P] [--port N]` | edit the spec in the browser with a live preview, add or remove its sections; no compiled design needed; only this computer can connect |
 | `spec shells IP [--project P]` | from a draft: empty SystemVerilog modules (top ports, one shell per block, wiring from `connections`) in a new run folder `out/out_IP-shells_<date>/rtl/`; never overwrites. After adding them to the project set `instance:` in `spec.yaml` so `spec check` compares |
+| `spec shells IP --vhdl` | the same shells as VHDL entities (`std_logic` / `std_logic_vector`), lower levels first in the file list |
 | `spec check IP [--project P] [--db F]` | ports / sub-blocks that differ from the RTL, blocks marked needs_review, required sections not written or with TODO; exit 1 if any |
 | `spec refresh IP [--project P] [--db F]` | update ports / sub-blocks of `spec.yaml` from the RTL: descriptions kept, a vanished item is marked `missing`, changed blocks `needs_review` (set `review: ok` after updating the text) |
 | `spec export IP [-o FILE] [--project P] [--db F]` | the specification as one HTML page (template sections, `sections/*.md`, ports and parameters; no block diagram yet) in `out/out_IP_<date>/spec/`, or FILE; never overwrites |
 | `spec` in the GUI | **File > Specification...**: new (selected instance), check, refresh, export with the schematic as shown (`/api/spec`, `/api/spec/new`, `/api/spec/check`, `/api/spec/refresh`, `/api/spec/export`); section text is edited in the panel (`/api/spec/sections`, `/api/spec/section`; a file changed on disk is not overwritten) or in `spec/IP/sections/*.md` |
 | `export set save NAME --select PATH...`, `export set list`, `export set show NAME`, `export set delete NAME`, `export plans` | named selection sets (paths and globs `*` `**` `[*]` `[a:b]`, re-resolved per snapshot; use with `--set NAME`) and the stored export plans (`export run OUT --plan-id ID` is refused when the design changed since) |
 | `serve [--host --port --db --project --changes --catalog]` | GUI + REST API (OpenAPI at `/docs`), local only by default; `--port 0` picks a free port; a taken port is reported before starting |
+
+Spec Studio in the GUI (**File > Spec Studio...**; guide: **Help > Spec Studio**) also has:
+
+- a searchable list of the project's specs, and **Browse...** to read, edit or copy a spec kept elsewhere;
+- **New from RTL**, **New editable copy of design** and **New blank (no RTL)**;
+- grid editors for state machines and timing waveforms (clock frequency, colour per signal and per cycle), diagrams and workflows built from tables (shapes and logic gates, automatic layout), symbols, and a colour legend on block diagrams;
+- register suggestions from the address decode (SystemVerilog, Verilog, VHDL) and a full address map (typed base address + offset);
+- blocks from the design or the IP catalog (with the IP's own `spec/`), pin editing and later mapping, AXI3 / AXI4 / AXI4-Lite / AXI4-Stream / AHB / APB interfaces with custom prefixes, interfaces found from pins and wiring, and outer blocks in a System context diagram.
 
 Common edit options: `--db`, `--snapshot`, `--project` (default `./project.yaml`, then the root recorded in
 the snapshot), `--out DIR` (change set, default `./changes`), `--dry-run` (plan only), `--json`.
@@ -798,7 +807,7 @@ VALIDATED sets, or a FAILED one with `override_reason` when it still builds), `G
 
 Open an instance's **Connectivity** tab. Type a new source in **Net** (for an output: the net or parent port it drives), or use the scissors to disconnect. Only that `.port(...)` changes; the old net and its other readers stay. **By name** and **By interface** (`m_axi_*` to `s_axi_*`, also `ahb` / `apb`) propose wires for unconnected pins. The peer and port boxes take wildcards or `re:...`, and **Disconnect matching** marks every matching port. Everything is previewed, validated and shown as an RTL diff before it is applied.
 
-**Split** divides a multi-bit input into bit ranges with their own sources (SystemVerilog; written as one concatenation, each part checked for width). On the command line the same is `--source "{8=cfg_hi, 8=status[7:0]}"`.
+**Split** divides a multi-bit input into bit ranges with their own sources (SystemVerilog, or VHDL-2008 where it is written with `&`; one concatenation, each part checked for width). On the command line the same is `--source "{8=cfg_hi, 8=status[7:0]}"`.
 
 In a **Net** or split-range field, type an instance name or path to list all its pins with direction, width and net; picking a pin wires to it.
 

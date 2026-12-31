@@ -17,7 +17,7 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await page.getByText("Spec Studio...").click();
   const panel = page.getByTestId("spec-panel");
   await panel.getByPlaceholder("Spec name, e.g. dma").fill("top");
-  await panel.getByRole("button", { name: "New", exact: true }).click();
+  await panel.getByRole("button", { name: "New from RTL", exact: true }).click();
   await expect(panel).toContainText("Created");
   await panel.getByTestId("spec-help").click();
   await expect(page.getByTestId("help-viewer")).toContainText("Interfaces (AXI3");
@@ -26,7 +26,8 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await expect(page.getByTestId("help-viewer")).toHaveCount(0);
   await panel.getByTestId("spec-sec-design").click();
   await panel.locator("textarea").fill("Written in the browser.\n");
-  await panel.getByRole("button", { name: "Insert FSM" }).click();
+  await panel.getByRole("button", { name: "State machine diagram" }).click();
+  await panel.getByTestId("spec-fsm-editor").getByRole("button", { name: "Put into text" }).click();
   await panel.getByTestId("spec-toolbar").getByRole("button", { name: "Table" }).click();
   await panel.getByLabel("Table caption").fill("Priorities");
   await panel.getByLabel("Cell 1,1").fill("Channel");
@@ -64,7 +65,7 @@ test("first screen, then create, edit, save and export a spec", async ({ page })
   await expect(panel.locator("textarea")).toBeVisible();
   // a draft is filled in through tables
   await panel.getByPlaceholder("Spec name, e.g. dma").fill("fresh");
-  await panel.getByRole("button", { name: "New draft (no RTL)" }).click();
+  await panel.getByRole("button", { name: "New blank (no RTL)" }).click();
   await panel.getByTestId("spec-tables-button").click();
   await panel.getByTestId("spec-table-ports").getByRole("button", { name: "+ Add row" }).click();
   await panel.getByLabel("Ports 1 name").fill("clk");

@@ -44,6 +44,7 @@ PROTOCOLS: dict[str, list[tuple[str, str, str]]] = {
                   + _sig("rdata:DATA rresp:2 rvalid", "s2m") + _sig("rready", "m2s")),
     "AHB": (_sig("haddr:ADDR htrans:2 hwrite hsize:3 hburst:3 hprot:4 hmastlock hwdata:DATA", "m2s")
             + _sig("hrdata:DATA hready hresp", "s2m")),
+    "AXI4-Stream": (_sig("tdata:DATA tstrb:STRB tkeep:STRB tlast tid:ID tdest:4 tvalid", "m2s") + _sig("tready", "s2m")),
     "APB": (_sig("psel penable pwrite paddr:ADDR pwdata:DATA pstrb:STRB pprot:3", "m2s")
             + _sig("prdata:DATA pready pslverr", "s2m")),
 }
@@ -67,12 +68,18 @@ def sidebands(row: dict[str, Any]) -> list[tuple[str, int, str]] | None:
     return [out[n] for n in sorted(out)]
 
 
+def prefix_of(row: dict[str, Any]) -> str:
+    """What stands before every signal name: the typed prefix, else "<name>_"."""
+    return str(row.get("prefix") or "").strip() or f"{row['name']}_"
+
+
 def signals(row: dict[str, Any]) -> list[tuple[str, int, str]]:
     """(signal name with the interface prefix, width, flow) of one valid interface row."""
     addr, data, ident = (_number(row, k) for k in ("addr", "data", "id"))
     widths = {"ADDR": addr, "DATA": data, "STRB": data // 8, "ID": ident}
-    return [(f"{row['name']}_{n}", widths.get(w) or int(w), flow) for n, w, flow in PROTOCOLS[row["protocol"]]] + [
-        (f"{row['name']}_{n}", w, flow) for n, w, flow in sidebands(row) or []]
+    start = prefix_of(row)
+    return [(f"{start}{n}", widths.get(w) or int(w), flow) for n, w, flow in PROTOCOLS[row["protocol"]]] + [
+        (f"{start}{n}", w, flow) for n, w, flow in sidebands(row) or []]
 
 
 def rtl_buses(model: Any, module: str, path: str | None = None) -> list[dict[str, Any]]:
@@ -110,7 +117,7 @@ def _by_member(row: dict[str, Any]) -> dict[str, tuple[str, int, str]]:
     if "members" in row:
         flows = {n: f for n, _w, f in PROTOCOLS[row["protocol"]]}
         return {m: (pin, int(width), flows[m]) for m, (pin, width) in row["members"].items() if m in flows}
-    return {pin[len(str(row["name"])) + 1:]: (pin, width, flow) for pin, width, flow in signals(row)}
+    return {pin[len(prefix_of(row)):]: (pin, width, flow) for pin, width, flow in signals(row)}
 
 
 def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tuple[str, int]]], list[str]]:
@@ -132,6 +139,7 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
                or block and block not in blocks and f"no block named {block}"
                or block and blocks[block].get("source") == "rtl" and "members" not in row and "a block from RTL has its own interfaces"
                or any(_number(row, k) is None for k in DEFAULTS) and "addr, data and id must be numbers"
+               or row.get("prefix") and not re.fullmatch(r"[A-Za-z_]\w*", str(row["prefix"]).strip()) and "prefix: letters, digits and _ only"
                or _number(row, "data") % 8 and "data width must be a multiple of 8"
                or sidebands(row) is None and "sideband is a list of name:width or name:width:s2m, with names not used by the protocol" or end in found and "defined twice")
         if bad:
@@ -159,7 +167,7 @@ def expand(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, tu
         x, y = found[a], found[b]
         # inside the module, its own slave interface drives like a master
         drives = lambda r: r["role"] == ("master" if r.get("block") else "slave")   # noqa: E731
-        differ = [k for k in ("data", "addr") if _number(x, k) != _number(y, k)]
+        differ = [k for k in (("data",) if x["protocol"] == "AXI4-Stream" else ("data", "addr")) if _number(x, k) != _number(y, k)]
         if not drives(x) or drives(y):
             problems.append(f"{label}: From must be the master side and To the slave side")
         elif x["protocol"] != y["protocol"]:

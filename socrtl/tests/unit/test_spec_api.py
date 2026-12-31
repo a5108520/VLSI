@@ -86,3 +86,26 @@ def test_new_check_export_with_schematic(soc, tmp_path):  # noqa: F811
     assert "params" in c.get(f"/api/spec/rtl-pins?module={modules[0]}").json()
     assert c.get(f"/api/spec/for?instance={m.project.top}").json()["specs"] == ["top"]
     assert c.get("/api/spec/for?instance=nowhere").json()["specs"] == []
+
+
+def test_file_routes_do_not_load_the_design(tmp_path):
+    from threading import RLock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api import spec_routes
+
+    def never():
+        raise AssertionError("the design was loaded")
+
+    app = FastAPI()
+    spec_routes.register(app, never, RLock(), None, lambda: str(tmp_path))
+    c = TestClient(app)
+    assert c.get("/api/spec").json()["specs"] == []
+    assert c.post("/api/spec/new", json={"ip": "d", "draft": True}).status_code == 200
+    assert c.get("/api/spec").json()["drafts"] == ["d"]
+    assert c.get("/api/spec/sections", params={"ip": "d"}).status_code == 200
+    assert c.get("/api/spec/lists", params={"ip": "d"}).status_code == 200
+    assert c.get("/api/spec/preview", params={"ip": "d"}).status_code == 200
+    assert c.post("/api/spec/check", json={"ip": "d"}).status_code == 200

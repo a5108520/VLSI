@@ -11,14 +11,19 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from socrtl.services.spec_draft import dump, is_draft
 from socrtl.services.spec_interfaces import rtl_buses
+from socrtl.services.spec_context import find_interfaces
+from socrtl.services.spec_shells import write_shells
+from socrtl.services.spec_external import copy_in, render_external, spec_folder
 from socrtl.services.spec_import import import_spec
+from socrtl.services.spec_ip import ip_block
+from socrtl.services.spec_registers import suggest_registers
 from socrtl.services.spec_export import export_spec, preview_section, render_spec
-from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_params, rtl_pins, sections_of
+from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_params, rtl_pins, sections_of, spec_signals
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
 SpecName = re.compile(NAME)
@@ -29,6 +34,36 @@ class SpecIn(BaseModel):
     instance: str | None = None                  # spec new: the instance to describe (None = the top)
     schematic: dict[str, Any] | None = None      # spec export: the laid-out schematic the GUI is showing
     draft: bool = False                          # spec new: a new design with no RTL
+
+
+class CopyIn(BaseModel):
+    path: str
+    ip: str = Field(pattern=NAME)
+
+
+def local(request: Request) -> None:
+    """Folders outside the project are for clients on this machine only."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(403, "folders outside the project can be read on this machine only")
+
+
+class ExternalSaveIn(BaseModel):
+    path: str
+    id: str = Field(pattern=NAME)
+    text: str
+    version: str
+
+
+class FindIn(BaseModel):
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    interfaces: list[dict[str, Any]] = Field(default_factory=list)
+    connections: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ShellsIn(BaseModel):
+    ip: str = Field(pattern=NAME)
+    vhdl: bool = False
 
 
 class SectionIn(BaseModel):
@@ -51,10 +86,12 @@ class ListsIn(BaseModel):
     connections: list[dict[str, Any]]
     interfaces: list[dict[str, Any]] = Field(default_factory=list)
     parameters: list[dict[str, Any]] = Field(default_factory=list)
+    outer: list[dict[str, Any]] = Field(default_factory=list)
+    outer_links: list[dict[str, Any]] = Field(default_factory=list)
     version: str                                 # of spec.yaml as it was opened
 
 
-LISTS = ("ports", "blocks", "connections", "parameters", "interfaces")
+LISTS = ("ports", "blocks", "connections", "parameters", "interfaces", "outer", "outer_links")
 
 
 def _draft_file(root: Path, ip: str) -> tuple[Path, dict[str, Any], str]:
@@ -83,14 +120,31 @@ def _read(path: Path) -> tuple[str, str]:
     return text, hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
+class _Lazy:
+    """The design, loaded only when a route reads it: listing, text and draft routes never load it."""
+
+    def __init__(self, load: Callable[[], Any]) -> None:
+        self._load, self._model = load, None
+
+    def __getattr__(self, name: str) -> Any:
+        if self._model is None:
+            self._model = self._load()
+        return getattr(self._model, name)
+
+
+def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: Callable[[], Any] | None = None,
+             root_of: Callable[[], Any] | None = None) -> None:
     """``model_of``: the current design model; ``lock``: the app's write lock."""
+
+    def project_root() -> Path:
+        found = root_of() if root_of else None   # None: the design is loaded already, or no light record
+        return Path(found if found else model_of().project.root_dir)
 
     def run(action: Callable[[Any, Path], dict[str, Any]]) -> dict[str, Any]:
         with lock:
-            model = model_of()
+            model = _Lazy(model_of)
             try:
-                return action(model, Path(model.project.root_dir))
+                return action(model, project_root())
             except SpecError as exc:
                 raise HTTPException(422, str(exc)) from exc
             except OSError as exc:
@@ -99,22 +153,34 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
     @app.get("/api/spec", tags=["spec"])
     def spec_list() -> dict[str, Any]:
         """The specs of the project (folders of spec/ that have a spec.yaml)."""
-        folder = Path(model_of().project.root_dir) / "spec"
+        folder = project_root() / "spec"
         names = sorted(p.parent.name for p in folder.glob("*/spec.yaml")) if folder.is_dir() else []
-        return {"folder": folder.as_posix(), "specs": names,
+        details = []
+        for n in names:
+            path = folder / n / "spec.yaml"
+            try:
+                data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+                kind = ("Copy of design (editable)" if data.get("imported_from") else "Blank draft (no RTL yet)") if data.get("draft") else "Follows the RTL"
+                about = str(data.get("imported_from") or data.get("instance") or data.get("module") or "")
+            except (OSError, yaml.YAMLError, AttributeError):
+                kind, about = "cannot be read", ""
+            details.append({"name": n, "kind": kind, "about": about, "modified": int(path.stat().st_mtime)})
+        return {"details": details, "folder": folder.as_posix(), "specs": names,
                 "drafts": [n for n in names if is_draft(folder.parent, n)]}
 
     @app.get("/api/spec/for", tags=["spec"])
     def spec_for(instance: str = "") -> dict[str, Any]:
         """The specs that describe one instance (empty = the top)."""
         def find(m: Any, root: Path) -> dict[str, Any]:
-            wanted, out = instance or m.project.top, []
+            wanted, out = instance, []
             for f in sorted((root / "spec").glob("*/spec.yaml")):
                 try:
                     data = yaml.safe_load(f.read_text(encoding="utf-8-sig")) or {}
                 except (OSError, yaml.YAMLError):
                     continue
-                if (data.get("instance") or (None if data.get("draft") else m.project.top)) == wanted:
+                if not data.get("draft") and not data.get("instance") or not wanted:
+                    wanted = wanted or m.project.top   # only these cases need the design
+                if (data.get("instance") or (None if data.get("draft") else wanted)) == wanted:
                     out.append(f.parent.name)
             return {"specs": out}
         return run(find)
@@ -173,8 +239,8 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
             path, data, version = _draft_file(root, b.ip)
             if version != b.version:
                 raise SpecError("spec.yaml changed on disk since you opened it: reopen the tables")
-            required = {"ports": ("name",), "blocks": ("name",), "connections": ("from", "to"), "parameters": ("name",), "interfaces": ("name", "protocol", "role")}
-            for key, rows in zip(LISTS, (b.ports, b.blocks, b.connections, b.parameters, b.interfaces)):
+            required = {"ports": ("name",), "blocks": ("name",), "connections": ("from", "to"), "parameters": ("name",), "interfaces": ("name", "protocol", "role"), "outer": ("name",), "outer_links": ("outer",)}
+            for key, rows in zip(LISTS, (b.ports, b.blocks, b.connections, b.parameters, b.interfaces, b.outer, b.outer_links)):
                 for n, row in enumerate(rows, 1):
                     if any(not str(row.get(c) or "").strip() for c in required[key]):
                         raise SpecError(f"{key} row {n}: {' and '.join(required[key])} must be filled")
@@ -240,6 +306,73 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any) -> None:
             folder, notes = import_spec(m, root, b.ip, b.instance)
             return {"folder": folder.as_posix(), "notes": notes}
         return run(action)
+
+    @app.get("/api/spec/signals", tags=["spec"])
+    def spec_signal_list(ip: str) -> dict[str, Any]:
+        """Ports and sub-block pins, to pick from in the timing editor."""
+        if not SpecName.fullmatch(ip):
+            raise HTTPException(422, "not a spec name")
+        return run(lambda m, root: {"signals": spec_signals(None if is_draft(root, ip) else m, root, ip)})
+
+    @app.get("/api/spec/registers", tags=["spec"])
+    def spec_register_suggestions(ip: str) -> dict[str, Any]:
+        """Registers found in the address decode of the RTL; nothing is written."""
+        if not SpecName.fullmatch(ip):
+            raise HTTPException(422, "not a spec name")
+        def action(m: Any, root: Path) -> dict[str, Any]:
+            path = root / "spec" / ip / "spec.yaml"
+            data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+            where = data.get("instance") or str(data.get("imported_from") or "").split(" ")[0]
+            if not where:
+                raise SpecError("this spec has no RTL to read registers from")
+            return {"registers": suggest_registers(m, where)}
+        return run(action)
+
+    @app.get("/api/spec/ip-blocks", tags=["spec"])
+    def spec_ip_blocks() -> dict[str, Any]:
+        """The IPs of the catalog as ready-made draft blocks (newest version first)."""
+        return {"blocks": [ip_block(x) for x in catalog_of().list()] if catalog_of else []}
+
+    @app.get("/api/spec/external", tags=["spec"])
+    def spec_external_view(path: str, request: Request) -> dict[str, Any]:
+        """A spec from another folder, read only (clients on this machine)."""
+        local(request)
+        return run(lambda _m, _root: {"html": render_external(path), "folder": spec_folder(path).as_posix()})
+
+    @app.get("/api/spec/external/sections", tags=["spec"])
+    def spec_external_sections(path: str, request: Request) -> dict[str, Any]:
+        """The section files of a spec in another folder, to edit the original."""
+        local(request)
+        def read(_m: Any, _root: Path) -> dict[str, Any]:
+            files = sorted((spec_folder(path) / "sections").glob("*.md"))
+            return {"sections": [{"id": f.stem, "text": _read(f)[0], "version": _read(f)[1]} for f in files]}
+        return run(read)
+
+    @app.post("/api/spec/external/section", tags=["spec"])
+    def spec_external_save(b: ExternalSaveIn, request: Request) -> dict[str, Any]:
+        local(request)
+        def write(_m: Any, _root: Path) -> dict[str, Any]:
+            file = spec_folder(b.path) / "sections" / f"{b.id}.md"
+            if not file.is_file() or _read(file)[1] != b.version:
+                raise SpecError(f"{file.name} changed on disk since you opened it: copy your text, then reopen it")
+            file.write_text(b.text, encoding="utf-8")
+            return {"version": _read(file)[1]}
+        return run(write)
+
+    @app.post("/api/spec/copy-in", tags=["spec"])
+    def spec_copy_in(b: CopyIn, request: Request) -> dict[str, Any]:
+        local(request)
+        return run(lambda _m, root: {"folder": copy_in(b.path, root, b.ip).as_posix()})
+
+    @app.post("/api/spec/find-interfaces", tags=["spec"])
+    def spec_find_interfaces(b: FindIn) -> dict[str, Any]:
+        """Bus interfaces in the blocks' pins and wiring (as typed, unsaved rows included); nothing is written."""
+        return find_interfaces(b.model_dump())
+
+    @app.post("/api/spec/shells", tags=["spec"])
+    def spec_shells(b: ShellsIn) -> dict[str, Any]:
+        """Empty modules and wiring of a draft, written into a new folder under out/."""
+        return run(lambda _m, root: {"written": str(write_shells(root, b.ip, b.vhdl))})
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:

@@ -53,10 +53,11 @@ def new(
 def shells(
     ip: Annotated[str, typer.Argument(help="Name of a draft spec: spec/<IP>/.")],
     project: ProjOpt = None,
+    vhdl: Annotated[bool, typer.Option("--vhdl", help="Write VHDL entities instead of SystemVerilog modules.")] = False,
 ) -> None:
     """Write empty SystemVerilog modules (ports and wiring) from a draft into out/out_<IP>-shells_<date>/rtl/. Never overwrites."""
     try:
-        out = write_shells(Path(project).resolve().parent if project else Path.cwd(), ip)
+        out = write_shells(Path(project).resolve().parent if project else Path.cwd(), ip, vhdl)
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"wrote {out}: review, then add the files to your project")
