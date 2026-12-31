@@ -282,6 +282,9 @@ CREATE TABLE IF NOT EXISTS plan_project (
   department      TEXT NOT NULL DEFAULT 'All',
   section         TEXT NOT NULL DEFAULT 'All',
   period          TEXT NOT NULL,
+  start_month     INTEGER NOT NULL DEFAULT 1 CHECK (start_month BETWEEN 1 AND 3),
+  start_part      TEXT NOT NULL DEFAULT 'B' CHECK (start_part IN ('B','M','E')),
+  visibility      TEXT NOT NULL DEFAULT 'public' CHECK (visibility IN ('public','private')),
   duration_months REAL NOT NULL DEFAULT 6,
   unit            TEXT NOT NULL DEFAULT 'EM' CHECK (unit IN ('EM','EW')),
   status          TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Active','Closed','Archived')),
@@ -437,6 +440,13 @@ const MIGRATIONS = [
       SELECT id,name,subproject,scenario,department,section,period,duration_months,unit,status,notes,general_lead_id,created_by,updated_at FROM plan_project`);
     db.exec('DROP TABLE plan_project');
     db.exec('ALTER TABLE plan_project_new RENAME TO plan_project');
+  } },
+  { v: 21, name: 'plan_project.start_month (1-3 within quarter) and visibility (public/private)', up: db => {
+    if (!hasCol(db, 'plan_project', 'start_month')) db.exec('ALTER TABLE plan_project ADD COLUMN start_month INTEGER NOT NULL DEFAULT 1 CHECK (start_month BETWEEN 1 AND 3)');
+    if (!hasCol(db, 'plan_project', 'visibility')) db.exec("ALTER TABLE plan_project ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public' CHECK (visibility IN ('public','private'))");
+  } },
+  { v: 22, name: 'plan_project.start_part (B/M/E beginning, middle, end of start month)', up: db => {
+    if (!hasCol(db, 'plan_project', 'start_part')) db.exec("ALTER TABLE plan_project ADD COLUMN start_part TEXT NOT NULL DEFAULT 'B' CHECK (start_part IN ('B','M','E'))");
   } },
 ];
 const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

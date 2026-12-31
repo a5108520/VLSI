@@ -16,6 +16,8 @@
     capExp: new Set(),
     est: null,
     estId: null,
+    planPresets: null,
+    planPresetPicked: null,
     compare: false,
     candQ: '',
     candOnlyAssigned: false,
@@ -222,13 +224,40 @@
     const tip = 'Actual (human-filled)|' + a.project + ': ' + a.pct + '%' + (meta ? '|' + meta : '');
     return '<span class="pl-chip is-actual" data-tip="' + esc(tip) + '"><span class="pl-src src-act">Actual</span>' + esc(a.project) + ' <b>' + a.pct + '%</b></span>';
   };
+  const Q_MONTHS = { 1: ['Jan', 'Feb', 'Mar'], 2: ['Apr', 'May', 'Jun'], 3: ['Jul', 'Aug', 'Sep'], 4: ['Oct', 'Nov', 'Dec'] };
+  const quarterMonths = period => {
+    const m = /^\d{4}-Q([1-4])$/.exec(period || '');
+    return Q_MONTHS[m ? Number(m[1]) : 1] || Q_MONTHS[1];
+  };
+  const normStartM = v => { const n = Number(v); return n === 2 || n === 3 ? n : 1; };
+  const START_PART_OFF = { B: 0, M: 1 / 3, E: 2 / 3 };
+  const START_PART_DESC = { B: 'Beginning (days 1\u201310)', M: 'Middle (days 11\u201320)', E: 'End (days 21\u201331)' };
+  const TIME_EPS = 1e-6;
+  const normStartP = v => { const s = String(v || '').trim().toUpperCase(); return s === 'M' || s === 'E' ? s : 'B'; };
+  const planStartM = (period, startMonth, startPart) => periodToM(period) + (normStartM(startMonth) - 1) + (START_PART_OFF[normStartP(startPart)] || 0);
+  const startLabel = (period, startMonth, startPart) => (period || '') + ' \u00b7 ' + quarterMonths(period)[normStartM(startMonth) - 1] + '/' + normStartP(startPart);
+  const isPriv = p => !!(p && p.visibility === 'private');
+  const visBadgeHtml = (p, canToggle) => {
+    const priv = isPriv(p);
+    const tip = priv
+      ? 'Private (sandbox)|Visible only to you & Admin. Does NOT occupy resources, appear in Allocations, or cause overbooking.' + (canToggle ? '|Click to switch to Public' : '')
+      : 'Public (occupies resources)|Shared with your team. Reserves assigned engineers in Capacity & Risk, Allocations, Roadmap load, and overbooking.' + (canToggle ? '|Click to switch to Private' : '');
+    const cls = 'pl-visbtn ' + (priv ? 'prv' : 'pub');
+    const lbl = priv ? 'Private' : 'Public';
+    if (canToggle && !p.isDraft && p.id != null) {
+      return '<button type="button" class="' + cls + '" data-pvis="' + p.id + '" data-tip="' + esc(tip) + '">' + lbl + '</button>';
+    }
+    return '<span class="' + cls + '" data-tip="' + esc(tip) + '">' + lbl + '</span>';
+  };
+
   const planChipHtml = (p, clickable) => {
     const isDraft = p.status === 'Draft';
     const srcLbl = isDraft ? 'Plan · Draft' : 'Plan · Active';
     const srcCls = isDraft ? 'src-draft' : 'src-plan';
+    const winTxt = p.startPeriod ? startLabel(p.startPeriod, p.startMonth, p.startPart) : '';
     const tip = 'Saved Plan (auto-synced)|' + p.project + ': ' + p.pct + '%' +
       '|Scenario: ' + (p.scenario || 'Baseline') + ' · Status: ' + (p.status || 'Active') +
-      '|Window: ' + (p.startPeriod || '') + ' (' + (p.durationMonths || 3) + ' mo)' +
+      '|Window: ' + winTxt + ' (' + (p.durationMonths || 3) + ' mo)' +
       (p.createdBy ? '|Planner: ' + p.createdBy : '') +
       (clickable && p.projectId != null ? '|Click to open in Project Estimator' : '');
     const attr = clickable && p.projectId != null ? ' data-open-plan="' + p.projectId + '"' : '';
@@ -239,7 +268,7 @@
       '<span><span class="pl-src src-act">Actual</span> Human-filled allocation (editable)</span>' +
       '<span><span class="pl-src src-plan">Plan · Active</span> Auto-synced Active plan</span>' +
       '<span><span class="pl-src src-draft">Plan · Draft</span> Auto-synced Draft plan</span>' +
-      '<span class="nv">Human Actual overrides Saved Plan for the same project (no double-counting).</span>' +
+      '<span class="nv">Click <b>Edit</b> on any quarter to enter Actual % &mdash; matching project names replace the Saved Plan chip (no double-counting).</span>' +
     '</div>';
   const stackedAllocBarHtml = (actualPct, planPct) => {
     const a = Math.max(0, Number(actualPct) || 0);
@@ -270,14 +299,14 @@
     const out = new Map();
     const m = mode || 'active_draft';
     if (m === 'none' || !targetPlan) return out;
-    const tStart = periodToM(targetPlan.period);
+    const tStart = planStartM(targetPlan.period, targetPlan.startMonth, targetPlan.startPart);
     if (!Number.isFinite(tStart)) return out;
-    const tEnd = tStart + Math.max(1, Number(targetPlan.durationMonths) || 3);
+    const tEnd = tStart + Math.max(0.25, Number(targetPlan.durationMonths) || 3);
     const exId = targetPlan.id != null && targetPlan.id !== '__draft__' ? Number(targetPlan.id) : null;
     const exNameN = normKey(targetPlan.name);
     const exPair = exNameN ? exNameN + '|' + normKey(targetPlan.subproject) : null;
     const sorted = (allProjects || []).slice().filter(p => {
-      if (!p || p.isDraft) return false;
+      if (!p || p.isDraft || isPriv(p)) return false;
       if (m === 'active' && p.status !== 'Active') return false;
       if (m === 'active_draft' && p.status !== 'Active' && p.status !== 'Draft') return false;
       return true;
@@ -294,10 +323,10 @@
       if (exPair && pair === exPair) continue;
       if (seenPairs.has(pair)) continue;
       seenPairs.add(pair);
-      const pStart = periodToM(p.period);
+      const pStart = planStartM(p.period, p.startMonth, p.startPart);
       if (!Number.isFinite(pStart)) continue;
-      const pEnd = pStart + Math.max(1, Number(p.durationMonths) || 3);
-      if (!(pStart < tEnd && tStart < pEnd)) continue;
+      const pEnd = pStart + Math.max(0.25, Number(p.durationMonths) || 3);
+      if (!(pStart < tEnd - TIME_EPS && tStart < pEnd - TIME_EPS)) continue;
       const lbl = projLabel(p);
       const lblN = normKey(lbl), nmN = normKey(p.name);
       const byEmp = new Map();
@@ -380,7 +409,9 @@
     const totPace = r2(consTeam.reduce((s, m) => s + m.totalContrib, 0));
     const overCnt = consTeam.filter(m => m.status === 'Overbooked').length;
     const syncBtn = (!plan.isDraft && o.canSync && plan.id != null && consTeam.some(m => m.planPct > 0))
-      ? '<button type="button" class="btn" data-psync="' + plan.id + '" title="Commit this plan&#39;s team percentages as Actual (human-confirmed) allocations for ' + esc(plan.period) + '">Sync to Allocations</button>'
+      ? (isPriv(plan)
+        ? '<span class="pl-visbtn prv" data-tip="Private plan (no occupancy)|Switch visibility to Public before syncing to Allocations.">Private (no occupancy)</span>'
+        : '<button type="button" class="btn" data-psync="' + plan.id + '" title="Commit this plan&#39;s team percentages as Actual (human-confirmed) allocations for ' + esc(plan.period) + '">Sync to Allocations</button>')
       : '';
     const openBtn = (!o.isCurrent && o.canOpen && plan.id != null)
       ? '<button type="button" class="btn pri" data-pload="' + plan.id + '">Edit in Estimator</button>'
@@ -437,7 +468,8 @@
       ['Project Name', plan.name || 'Draft'],
       ['Sub-project', plan.subproject || ''],
       ['Scenario', plan.scenario || 'Baseline'],
-      ['Quarter', plan.period || ''],
+      ['Start', startLabel(plan.period, plan.startMonth, plan.startPart)],
+      ['Visibility', isPriv(plan) ? 'Private (no occupancy)' : 'Public (occupies resources)'],
       ['Status', plan.status || 'Draft'],
       ['General Lead', curGl ? curGl.name : 'Unassigned'],
       ['Target Duration (months)', plan.durationMonths],
@@ -482,7 +514,7 @@
       m.planPct, m.existingAllocPct, m.otherPlanPct, m.effFreePct, m.projectedTotalPct, m.totalContrib,
       m.status === 'Overbooked' ? 'Critical' : m.status === 'Full (100%)' ? 'Watch' : m.status === 'Lead only (0%)' ? 'Lead only' : 'Healthy',
     ]));
-    const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Quarter: ' + plan.period + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
+    const sub = 'Scenario: ' + (plan.scenario || 'Baseline') + '  |  Start: ' + startLabel(plan.period, plan.startMonth, plan.startPart) + '  |  Visibility: ' + (isPriv(plan) ? 'Private' : 'Public') + '  |  Data: ' + dataSrcLabel() + '  |  Exported ' + new Date().toLocaleString();
     const sheets = [
       { name: 'Summary', title: 'Project Resource Plan — ' + projLabel(plan), subtitle: sub, rows: sumRows, kvRows: kvIdx, headerRows: [defStart], autoFilter: false },
       { name: 'Team Summary', title: 'Consolidated Assigned Team', subtitle: sub + '  |  ' + cons.length + ' unique member(s)', rows: teamSumRows },
@@ -490,10 +522,10 @@
       { name: 'Assigned Team', title: 'Assigned Team Roster (by Skill)', subtitle: sub, rows: rosRows },
     ];
     if (Array.isArray(allProjects) && allProjects.length > 1) {
-      const scRows = [['Project', 'Sub-project', 'Scenario', 'Quarter', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
+      const scRows = [['Project', 'Sub-project', 'Scenario', 'Start', 'Visibility', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
       allProjects.forEach(p => {
         const ef = p.eval;
-        scRows.push([p.name, p.subproject || '', p.scenario, p.period, p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
+        scRows.push([p.name, p.subproject || '', p.scenario, startLabel(p.period, p.startMonth, p.startPart), isPriv(p) ? 'Private' : 'Public', p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
       });
       sheets.push({ name: 'All Scenarios', title: 'Saved Plans & Scenario Comparison', subtitle: 'Units: ' + uLabel + '  |  ' + allProjects.length + ' saved plan(s)', rows: scRows });
     }
@@ -524,7 +556,7 @@
     el.innerHTML =
       '<div class="pp-head"><div class="pp-title"><h1>Project Resource Brief &mdash; ' + esc(projLabel(plan)) + '</h1><span class="badge" style="background:' + (ev.overallRisk === 'red' ? '#dc2626' : ev.overallRisk === 'amber' ? '#d97706' : '#059669') + '">' + riskLabel(ev.overallRisk) + '</span></div>' +
       '<div class="pp-meta">' +
-        '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Quarter</b>' + esc(plan.period) + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
+        '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Start</b>' + esc(startLabel(plan.period, plan.startMonth, plan.startPart)) + '</div><div><b>Visibility</b>' + (isPriv(plan) ? 'Private (no occupancy)' : 'Public') + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
         '<div><b>Total Effort</b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</div><div><b>Target / Est. Finish</b>' + r1(ev.durationMonths) + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</div><div><b>Headcount</b>' + ev.headcount + ' engineers</div><div><b>Growth Picks</b>' + ev.growthHits + '</div>' +
       '</div></div>' +
       '<div class="pp-sec"><h2>Skill Coverage &amp; Risk Breakdown</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Effort</th><th>Min Lead</th><th>Net Pace (Net/Req EM/mo)</th><th>Mentor OH</th><th>Est. Finish</th><th>Lead?</th><th>Risk</th><th class="l">Notes / Flags</th></tr></thead><tbody>' + (covRows || '<tr><td colspan="9">No skills added</td></tr>') + '</tbody></table></div>' +
@@ -825,7 +857,7 @@
         '<div><b>Ready (L3+) EM</b><p>Counts <b>only L3&ndash;L5</b> engineers&rsquo; quarterly EM so junior-only teams do not look falsely ready to lead delivery.</p></div>' +
         '<div><b>Team Est. EM (Scope column)</b><p>Uses each engineer&rsquo;s <i>average</i> multiplier across rated skills (&times;3 months) so the section total does <b>not</b> double-count engineers across multiple skills.</p></div>' +
         '<div><b>Team &amp; Skill Readiness</b><p><b>Ready</b> = L4+ lead &amp; 2+ L3+ ready (team: &ge;50% skills ready &amp; &ge;1 lead). <b>L3 only</b> = 2+ L3s, no L4+ lead. <b>1 ready / Watch</b> = bus-factor risk. <b>Busy</b> = no free ready capacity. <b>0 ready / Gap</b> = critical shortage.</p></div>' +
-        '<div><b>Free resource &amp; Planned Demand</b><p><code>Free FTE = &Sigma;(free % / 100)</code> for ' + esc(d.period) + '. Automatically combines human-filled <b>Actual</b> allocations with overlapping <b>Saved Plans</b> based on the <i>Actual + Plan</i> / <i>Actual + Active</i> / <i>Actual only</i> toggle. Hover the <b>Total</b> row to see planned demand EM from non-archived plans.</p></div>' +
+        '<div><b>Free resource &amp; Planned Demand</b><p><code>Free FTE = &Sigma;(free % / 100)</code> for ' + esc(d.period) + '. Combines human-filled <b>Actual</b> allocations with overlapping <b>Saved Plans</b> based on the <i>Actual + Plan</i> / <i>Actual + Active</i> / <i>Actual only</i> toggle. Quarter-crossing plans show each engineer&rsquo;s active % in every overlapping quarter, while <b>Planned demand EM</b> (hover Total row) is pro-rated by exact overlapping months using <code>B/M/E</code> thirds.</p></div>' +
       '</div></details>';
 
     const freeBarPct = Math.min(100, Math.max(0, sum.freePctAvg || 0));
@@ -1002,7 +1034,7 @@
     return {
       id: null, name: '', subproject: '', scenario: 'Baseline',
       department: d.myDept || 'All', section: d.mySection || 'All',
-      period: plState.period || d.period, durationMonths: 6, unit: 'EM', status: 'Draft',
+      period: plState.period || d.period, startMonth: 1, startPart: 'B', visibility: 'public', durationMonths: 6, unit: 'EM', status: 'Draft',
       notes: '', generalLeadId: null, generalLead: null,
       demands: firstSkill ? [{ skillCode: firstSkill, effortEm: 6, minLeadLevel: 4 }] : [],
       roster: [], canEdit: d.canManage,
@@ -1056,7 +1088,7 @@
         : '';
 
       const projOpts = d.projects.map(p =>
-        '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(projLabel(p)) + ' [' + esc(p.scenario) + '] (' + esc(p.period) + ')</option>'
+        '<option value="' + p.id + '"' + (p.id === dr.id ? ' selected' : '') + '>' + esc(projLabel(p)) + ' [' + esc(p.scenario) + '] (' + esc(startLabel(p.period, p.startMonth, p.startPart)) + (isPriv(p) ? ' · Private' : '') + ')</option>'
       ).join('');
 
       const hasDraftRow = !dr.id && (dr.roster.length > 0 || dr.generalLeadId != null);
@@ -1068,8 +1100,9 @@
             return '<tr class="go sec' + (isExp ? ' exp' : '') + '" data-prow="__draft__" title="Click to expand/collapse consolidated team">' +
               '<td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b>' + esc(dr.name || '(Unsaved draft)') + '</b></td>' +
               '<td class="l">' + esc(dr.scenario || 'Baseline') + '</td>' +
-              '<td>' + esc(dr.period) + '</td>' +
+              '<td>' + esc(startLabel(dr.period, dr.startMonth, dr.startPart)) + '</td>' +
               '<td><span class="pl-risk r-gry">Unsaved</span></td>' +
+              '<td>' + visBadgeHtml({ ...dr, isDraft: true }, false) + '</td>' +
               '<td class="l">' + esc(curGl ? curGl.name : 'Unassigned') + '</td>' +
               '<td>' + tot + ' ' + uLabel + '</td>' +
               '<td>' + dr.durationMonths + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</td>' +
@@ -1077,7 +1110,7 @@
               '<td>' + ev.growthHits + '</td>' +
               '<td>' + riskBadge(ev.overallRisk) + '</td>' +
               '<td class="l"><span class="pl-curbadge">Editing</span></td></tr>' +
-              (isExp ? '<tr class="pl-exprow"><td colspan="11">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: false }) + '</td></tr>' : '');
+              (isExp ? '<tr class="pl-exprow"><td colspan="12">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: false }) + '</td></tr>' : '');
           })()
         : '';
 
@@ -1228,12 +1261,12 @@
               (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
               '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
               (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '');
-          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(p.period) + '</td><td>' + stCell + '</td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
+          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + stCell + '</td><td>' + visBadgeHtml(p, canEd) + '</td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
           if (!isExp) return rowHtml;
           const expBody = isCur
             ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: !isDraft && d.canManage && p.canEdit !== false })
             : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true, otherLoads: computeCrossPlanLoads(d.projects, p, d.engineers, plState.otherPlansMode), canSync: !isDraft && d.canManage && p.canEdit !== false });
-          return rowHtml + '<tr class="pl-exprow"><td colspan="11">' + expBody + '</td></tr>';
+          return rowHtml + '<tr class="pl-exprow"><td colspan="12">' + expBody + '</td></tr>';
         };
         const tRows = [];
         for (const g of grpMap.values()) {
@@ -1253,13 +1286,13 @@
             const openIds = g.items.filter(x => !x.p.isDraft && x.p.canEdit !== false && (x.p.status === 'Active' || x.p.status === 'Draft')).map(x => x.p.id);
             tRows.push('<tr class="pl-pgrp" data-rm-grp="' + esc(g.key) + '">' +
               '<td class="l" colspan="2"><span class="pl-chev">' + (collapsed ? '&#9656;' : '&#9662;') + '</span><b>' + esc(g.parentName) + '</b> <span class="pl-subcnt">' + g.items.length + ' sub-project' + (g.items.length === 1 ? '' : 's') + '</span></td>' +
-              '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td>' +
+              '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td><td class="nv">-</td>' +
               '<td><b>' + totEm + ' ' + uLabel + '</b></td><td class="nv">-</td><td><b>' + empSet.size + '</b></td><td>' + totGr + '</td><td>' + riskBadge(worst) + '</td>' +
               '<td class="l">' + (d.canManage ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(g.parentName) + '">+ Sub-project</button>' + (openIds.length ? ' <button type="button" class="btn pl-addsub" data-pclose-grp="' + openIds.join(',') + '" data-pclose-name="' + esc(g.parentName) + '" title="Close all open sub-projects under ' + esc(g.parentName) + '">Close all</button>' : '') : '') + '</td></tr>');
             if (!collapsed) g.items.forEach(x => tRows.push(renderItemRow(x.p, x.h, true)));
           }
         }
-        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project / Sub-project</th><th class="l">Scenario</th><th>Quarter</th><th>Status</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
+        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project / Sub-project</th><th class="l">Scenario</th><th>Start</th><th>Status</th><th>Visibility</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
           tRows.join('') + '</tbody></table></div>';
       }
 
@@ -1367,7 +1400,11 @@
             '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
             '<div><b>Cross-plan overbooking</b><span>Team Picker, Auto-suggest, and Consolidated Team subtract overlapping saved plans (toggle <i>Active + Draft</i> / <i>Active only</i> / <i>Ignore other plans</i>). Sibling scenarios of the same project/sub-project and plans already synced to <b>Allocations</b> are never double-counted.</span></div>' +
-            '<div><b>Sync to Allocations</b><span>Saved plans auto-sync into <b>Capacity &amp; Risk</b> and <b>Allocations</b> with a dashed <b>Plan</b> label. On any saved plan&rsquo;s expanded team, click <b>Sync to Allocations</b> to commit its member % as human-confirmed <b>Actual</b> allocations.</span></div>' +
+            '<div><b>Sync to Allocations</b><span>Saved plans auto-sync into <b>Capacity &amp; Risk</b> and <b>Allocations</b> with a dashed <b>Plan</b> label. To commit a plan to <b>Actual</b> in any quarter (e.g. Q2), open <b>Allocations</b>, switch to that quarter, click <b>Edit</b>, and add the matching project name (replaces the Plan chip). On a saved plan&rsquo;s expanded team, <b>Sync to Allocations</b> commits the <b>start quarter</b> in one click.</span></div>' +
+            '<div><b>Start timing (Month &amp; B/M/E)</b><span>Pick <b>M1/M2/M3</b> within the start quarter plus <b>B</b> (Beginning, days 1&ndash;10, +0 mo), <b>M</b> (Middle, days 11&ndash;20, +0.33 mo), or <b>E</b> (End, days 21&ndash;31, +0.67 mo) to stagger tasks on the Roadmap and compute exact month-fraction overlaps across quarters.</span></div>' +
+            '<div><b>Quarter-crossing &amp; pro-rating</b><span>Example: a 3-month <b>6 EM</b> task starting <b>Feb/M</b> ends <b>May/M</b> (<code>1.67 mo</code> in Q1 + <code>1.33 mo</code> in Q2). <b>Planned Demand &amp; Supply vs. Demand EM</b> pro-rate by exact overlap (<code>6 &times; 1.67/3 = 3.33 EM</code> in Q1, <code>2.67 EM</code> in Q2). <b>Allocations &amp; Capacity &amp; Risk</b> show each engineer&rsquo;s active % in every overlapping quarter, while <b>Estimator overbooking</b> checks exact <code>Mon/B|M|E</code> dates.</span></div>' +
+            '<div><b>Best / Typical / Worst plans</b><span>Click <b>Compare Best / Typical / Worst</b> in Team Picker to auto-generate 3 staffing options: <b>Best</b> (senior-led, fastest, low mentoring), <b>Typical</b> (balanced + growth pick), and <b>Worst</b> (constrained/junior-heavy schedule-risk baseline). Quick-select any plan and optionally adopt its estimated finish as your Target duration.</span></div>' +
+            '<div><b>Public vs. Private</b><span><b>Public</b> plans are shared with your team and occupy resources across Capacity &amp; Risk, Allocations, Roadmap load, and overbooking checks. <b>Private</b> plans are visible only to you and Admin and do <b>not</b> occupy any resources &mdash; switch anytime before or after saving.</span></div>' +
             '<div><b>Project statuses &amp; resource flush</b><span><b>Closed</b> = completed project kept for history; <b>Archived</b> = cancelled/superseded scenario. Both immediately flush load from overbooking, Auto-suggest, Planned demand, and default views &mdash; and optionally remove synced rows from the <b>Allocations</b> tab.</span></div>' +
           '</div>' +
         '</details>';
@@ -1376,6 +1413,43 @@
       const splitCand = editable ? detectSplitCandidate(dr.name, dr.subproject) : null;
       const splitHtml = splitCand
         ? '<button type="button" class="pl-splitbtn" id="peSplitBtn">Split &rarr; Project &ldquo;' + esc(splitCand.parent) + '&rdquo; + Sub-project &ldquo;' + esc(splitCand.sub) + '&rdquo;</button>'
+        : '';
+      const presetsHtml = plState.planPresets
+        ? (() => {
+            const keys = ['best', 'typical', 'worst'];
+            const cards = keys.map(k => {
+              const pr = plState.planPresets[k];
+              if (!pr) return '';
+              const pEv = pr.eval || { estMonths: null, headcount: 0, growthHits: 0, overallRisk: 'ok', bySkill: [] };
+              const mentorOh = r2((pEv.bySkill || []).reduce((s, x) => s + (Number(x.mentorOverhead) || 0), 0));
+              const dVal = pEv.estMonths != null ? r1(pEv.estMonths - ev.durationMonths) : null;
+              const deltaTxt = pEv.estMonths == null ? 'Unstaffed' : (Number(dVal) > 0 ? ('+' + dVal + 'm vs target') : (Number(dVal) < 0 ? (dVal + 'm ahead') : 'on target'));
+              const uniq = new Map();
+              (pr.roster || []).forEach(x => { uniq.set(Number(x.employeeId), { name: x.name, pct: (uniq.get(Number(x.employeeId))?.pct || 0) + (Number(x.allocPct) || 0) }); });
+              const memList = [...uniq.values()];
+              const chips = memList.slice(0, 6).map(m => '<span class="pl-chip" style="font-size:.66rem;padding:2px 6px">' + esc(m.name) + ' <b>' + m.pct + '%</b></span>').join('') +
+                (memList.length > 6 ? '<span class="pl-risk r-gry">+' + (memList.length - 6) + ' more</span>' : '');
+              const adoptDur = pEv.estMonths != null ? Math.max(0.5, Math.ceil(pEv.estMonths * 2) / 2) : null;
+              const showAdopt = adoptDur != null && Math.abs(adoptDur - Number(dr.durationMonths)) >= 0.25;
+              const isPicked = plState.planPresetPicked === k;
+              return '<div class="pl-btcard k-' + k + (isPicked ? ' on' : '') + '">' +
+                '<div class="pl-bttop"><h4>' + esc(pr.label) + (k === 'typical' ? ' <span class="pl-risk r-blu">Recommended</span>' : '') + '</h4>' + riskBadge(pEv.overallRisk) + '</div>' +
+                '<p class="pl-bttag">' + esc(pr.tagline) + '</p>' +
+                '<div class="pl-btmet">' +
+                  '<span>Est. finish: <b>' + (pEv.estMonths != null ? r1(pEv.estMonths) + 'm' : 'Unstaffed') + '</b><br><small class="nv">' + esc(deltaTxt) + '</small></span>' +
+                  '<span>Team: <b>' + pEv.headcount + ' HC</b><br><small class="nv">' + (pr.planFte != null ? pr.planFte.toFixed(1) : '0.0') + ' FTE</small></span>' +
+                  '<span>Mentor OH: <b>' + (mentorOh > 0 ? '-' + mentorOh.toFixed(2) : '0') + '</b><br><small class="nv">EM/mo</small></span>' +
+                  '<span>Growth: <b>' + pEv.growthHits + '</b><br><small class="nv">Lead: ' + esc(pr.generalLead ? pr.generalLead.name : 'None') + '</small></span>' +
+                '</div>' +
+                '<div class="pl-btchips">' + (chips || '<span class="nv">No available engineers</span>') + '</div>' +
+                '<div class="pl-btact">' +
+                  '<button type="button" class="btn' + (isPicked ? ' pri' : '') + '" data-pick-preset="' + k + '">Select plan</button>' +
+                  (showAdopt ? '<button type="button" class="btn" data-pick-preset-dur="' + k + '">Select + set ' + r1(adoptDur) + 'm target</button>' : '') +
+                '</div>' +
+              '</div>';
+            }).join('');
+            return '<div class="pl-btwrap"><div class="pl-bthead"><b>Auto-estimated Plan Options (Best / Typical / Worst) &mdash; target ' + r1(ev.durationMonths) + 'm, ' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</b><button type="button" class="btn" id="peClose3">&times; Close</button></div><div class="pl-btgrid">' + cards + '</div></div>';
+          })()
         : '';
       $('#view').innerHTML =
         '<h2 class="pg">Resource planning &mdash; Project Estimator</h2>' +
@@ -1396,6 +1470,7 @@
         '</div>' +
         provisionalBannerHtml(d) +
         savedHtml +
+        presetsHtml +
         '<datalist id="peProjList">' + parentNames.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
         '<div class="pl-grid">' +
           '<div class="card pl-panel"><h3>1. Project &amp; demand (' + uLabel + ')</h3>' +
@@ -1406,9 +1481,24 @@
               '<label>Scenario<input id="peScen" type="text" maxlength="40" value="' + esc(dr.scenario) + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>General Lead (project owner)<select id="peGL"' + (editable ? '' : ' disabled') + '><option value="">(unassigned)</option>' + glOpts + '</select></label>' +
               glChips +
-              '<label>Quarter' + quarterControl('pePer', dr.period, d.periods) + '</label>' +
+              '<label>Start (Quarter &middot; Month / B-M-E)<span class="pl-startrow">' + quarterControl('pePer', dr.period, d.periods) +
+                '<select id="peStartM" title="Start month inside the selected quarter"' + (editable ? '' : ' disabled') + '>' +
+                  quarterMonths(dr.period).map((mn, i) => '<option value="' + (i + 1) + '"' + (normStartM(dr.startMonth) === (i + 1) ? ' selected' : '') + '>' + mn + ' (M' + (i + 1) + ')</option>').join('') +
+                '</select>' +
+                '<span class="pl-seg soft" title="Beginning (days 1-10) / Middle (days 11-20) / End (days 21-31) of the start month">' +
+                  ['B', 'M', 'E'].map(pt => '<button type="button" data-pepart="' + pt + '" class="' + (normStartP(dr.startPart) === pt ? 'on' : '') + '" title="' + esc(START_PART_DESC[pt]) + '"' + (editable ? '' : ' disabled') + '>' + pt + '</button>').join('') +
+                '</span></span>' +
+                '<span class="pl-startnote">Starts: <b>' + esc(quarterMonths(dr.period)[normStartM(dr.startMonth) - 1] + '/' + normStartP(dr.startPart)) + '</b> &mdash; ' + esc(START_PART_DESC[normStartP(dr.startPart)]) + ' of ' + esc(quarterMonths(dr.period)[normStartM(dr.startMonth) - 1]) + ', ' + esc(dr.period) + '</span></label>' +
               '<label>Target duration (months)<input id="peDur" type="number" step="0.5" min="0.25" max="60" value="' + dr.durationMonths + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>Status<select id="peSt"' + (editable ? '' : ' disabled') + '>' + ['Draft', 'Active', 'Closed', 'Archived'].map(s => '<option' + (s === dr.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></label>' +
+              '<label>Visibility (resource occupancy)<span class="pl-seg soft" style="margin-top:2px">' +
+                '<button type="button" data-pevis="public" class="' + (!isPriv(dr) ? 'on' : '') + '"' + (editable ? '' : ' disabled') + '>Public</button>' +
+                '<button type="button" data-pevis="private" class="' + (isPriv(dr) ? 'on warn' : '') + '"' + (editable ? '' : ' disabled') + '>Private</button>' +
+              '</span>' +
+              (isPriv(dr)
+                ? '<div class="pl-vishelp is-prv"><b>Private (sandbox &mdash; no resource occupancy):</b> Visible only to you (and Admin). Does <b>not</b> occupy engineers&rsquo; capacity, appear in Allocations, or trigger overbooking. Switch to Public anytime when ready to reserve resources.</div>'
+                : '<div class="pl-vishelp is-pub"><b>Public (occupies resources):</b> Shared with your team. Automatically reserves assigned engineers in Capacity &amp; Risk, Allocations, Roadmap load, and cross-project overbooking.</div>') +
+              '</label>' +
             '</div>' +
             '<table class="pl-dtbl"><thead><tr><th>Skill</th><th>Effort (' + uLabel + ')</th><th>Min lead</th>' + (editable ? '<th></th>' : '') + '</tr></thead><tbody>' + demRows + '</tbody></table>' +
             (editable ? '<div class="tabs" style="margin-top:8px"><button class="btn" id="peAddSk">+ Add skill</button></div>' : '') +
@@ -1416,7 +1506,7 @@
             '<small class="nv">1 EM (engineer-month) = ' + EW_PER_EM + ' EW (engineer-weeks) at L3 baseline (1.00x).</small>' +
           '</div>' +
           '<div class="card pl-panel"><h3>2. Team picker</h3>' +
-            (editable ? '<div class="tabs" style="margin-bottom:8px"><button class="btn pri" id="peSuggest">Auto-suggest balanced team</button> <button class="btn" id="peClearRos">Clear team</button></div>' : '') +
+            (editable ? '<div class="tabs" style="margin-bottom:8px"><button class="btn pri" id="peSuggest">Auto-suggest balanced team</button> <button class="btn" id="peCompare3" title="Auto-estimate Best, Typical, and Worst staffing plans to compare and quick-select">Compare Best / Typical / Worst</button> <button class="btn" id="peClearRos">Clear team</button></div>' : '') +
             '<div class="pl-cflt"><input id="peCandQ" type="text" placeholder="Search name, code, section..." value="' + esc(plState.candQ || '') + '"><label class="pl-chk"><input type="checkbox" id="peCandOn"' + (plState.candOnlyAssigned ? ' checked' : '') + '> Assigned only</label></div>' +
             manualAddHtml +
             (candHtml || '<p class="nv">Add at least one skill on the left to pick candidates.</p>') +
@@ -1439,15 +1529,16 @@
       // Bindings
       $('#peSel').onchange = e => {
         const id = Number(e.target.value);
+        plState.planPresets = null; plState.planPresetPicked = null;
         if (!id) { plState.est = blankDraft(d); plState.estId = null; }
         else { const p = d.projects.find(x => x.id === id); if (p) { plState.est = structuredClone(p); plState.estId = p.id; } }
         draw();
       };
-      if ($('#peNew')) $('#peNew').onclick = () => { plState.est = blankDraft(d); plState.estId = null; draw(); };
+      if ($('#peNew')) $('#peNew').onclick = () => { plState.planPresets = null; plState.planPresetPicked = null; plState.est = blankDraft(d); plState.estId = null; draw(); };
       document.querySelectorAll('[data-pload]').forEach(b => {
         b.onclick = () => {
           const p = d.projects.find(x => x.id === Number(b.dataset.pload));
-          if (p) { plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
         };
       });
       document.querySelectorAll('[data-prow]').forEach(tr => {
@@ -1582,7 +1673,54 @@
       document.querySelectorAll('[data-glpick]').forEach(b => {
         b.onclick = () => { dr.generalLeadId = Number(b.dataset.glpick); draw(); };
       });
-      if ($('#pePer')) $('#pePer').onchange = e => { dr.period = e.target.value; plState.period = e.target.value; };
+      document.querySelectorAll('[data-pevis]').forEach(b => {
+        b.onclick = () => {
+          dr.visibility = b.dataset.pevis === 'private' ? 'private' : 'public';
+          draw();
+        };
+      });
+      document.querySelectorAll('[data-pvis]').forEach(b => {
+        b.onclick = async ev2 => {
+          ev2.stopPropagation();
+          const p = d.projects.find(x => x.id === Number(b.dataset.pvis));
+          if (!p) return;
+          const nextVis = isPriv(p) ? 'public' : 'private';
+          let flushAllocations = false;
+          if (nextVis === 'private') {
+            const rv = await mDialog({
+              title: 'Switch "' + projLabel(p) + '" to Private?',
+              text: 'Private plans are visible only to you (and Admin) and do NOT occupy resources.\nAuto-synced load is released immediately from Capacity & Risk, Allocations, Roadmap load, and overbooking.',
+              ok: 'Switch to Private',
+              fields: [{
+                id: 'flush',
+                label: 'Flush matching rows from the Allocations tab?',
+                type: 'select',
+                options: [
+                  { v: 'yes', l: 'Yes — flush synced rows from Allocations tab (recommended)' },
+                  { v: 'no', l: 'No — keep existing Allocations tab rows' },
+                ],
+              }],
+            });
+            if (!rv) return;
+            flushAllocations = rv.flush === 'yes';
+          }
+          try {
+            const res = await post('/api/planning/projects/visibility', { id: p.id, visibility: nextVis, flushAllocations });
+            if (dr.id === p.id) dr.visibility = nextVis;
+            const parts = [nextVis === 'public'
+              ? ('Switched "' + projLabel(p) + '" to Public — resources are now occupied')
+              : ('Switched "' + projLabel(p) + '" to Private — resource occupancy released')];
+            if (res.flushedRows > 0) parts.push('flushed ' + res.flushedRows + ' allocation row(s)');
+            note(parts.join(' · '), true);
+            await pageEstimator();
+          } catch (err) { note(err.message, false); }
+        };
+      });
+      if ($('#pePer')) $('#pePer').onchange = e => { dr.period = e.target.value; plState.period = e.target.value; draw(); };
+      if ($('#peStartM')) $('#peStartM').onchange = e => { dr.startMonth = normStartM(e.target.value); draw(); };
+      document.querySelectorAll('[data-pepart]').forEach(b => {
+        b.onclick = () => { dr.startPart = normStartP(b.dataset.pepart); draw(); };
+      });
       bindQuarterControl(dr.period, p => { dr.period = p; plState.period = p; pageEstimator(); });
       if ($('#peDur')) $('#peDur').onchange = e => { dr.durationMonths = Number(e.target.value) || 1; draw(); };
       if ($('#peSt')) $('#peSt').onchange = e => { dr.status = e.target.value; };
@@ -1665,13 +1803,47 @@
           draw();
         };
       });
-      if ($('#peClearRos')) $('#peClearRos').onclick = () => { dr.roster = []; draw(); };
+      if ($('#peClearRos')) $('#peClearRos').onclick = () => { dr.roster = []; plState.planPresetPicked = null; draw(); };
+      if ($('#peClose3')) $('#peClose3').onclick = () => { plState.planPresets = null; plState.planPresetPicked = null; draw(); };
+      const applyPreset = (key, withDur) => {
+        const pr = plState.planPresets && plState.planPresets[key];
+        if (!pr) return;
+        dr.roster = (pr.roster || []).map(x => ({ employeeId: x.employeeId, skillCode: x.skillCode, allocPct: x.allocPct }));
+        if (pr.generalLeadId != null) dr.generalLeadId = pr.generalLeadId;
+        if (!dr.id && ['Baseline', 'Best', 'Typical', 'Worst', ''].includes(dr.scenario || '')) {
+          dr.scenario = key.charAt(0).toUpperCase() + key.slice(1);
+        }
+        if (withDur && pr.eval && pr.eval.estMonths != null) {
+          dr.durationMonths = Math.max(0.5, Math.ceil(pr.eval.estMonths * 2) / 2);
+        }
+        plState.planPresetPicked = key;
+        draw();
+        note('Applied ' + pr.label + (withDur ? (' (target set to ' + r1(dr.durationMonths) + 'm)') : ''), true);
+      };
+      document.querySelectorAll('[data-pick-preset]').forEach(b => { b.onclick = () => applyPreset(b.dataset.pickPreset, false); });
+      document.querySelectorAll('[data-pick-preset-dur]').forEach(b => { b.onclick = () => applyPreset(b.dataset.pickPresetDur, true); });
+      if ($('#peCompare3')) $('#peCompare3').onclick = async () => {
+        if (!dr.demands.length) return note('Add at least one skill first', false);
+        try {
+          const r = await post('/api/planning/projects/suggest-plans', {
+            demands: dr.demands, durationMonths: dr.durationMonths,
+            department: dr.department, section: dr.section, period: dr.period, startMonth: normStartM(dr.startMonth), startPart: normStartP(dr.startPart), includeGrowth: true,
+            includeUnapproved: plState.includeUnapproved,
+            excludeProjectId: dr.id, name: dr.name || '', subproject: dr.subproject || '',
+            otherPlansMode: plState.otherPlansMode,
+          });
+          plState.planPresets = r.plans;
+          plState.planPresetPicked = null;
+          draw();
+          note('Generated Best / Typical / Worst plan options — click a card to apply', true);
+        } catch (e) { note(e.message, false); }
+      };
       if ($('#peSuggest')) $('#peSuggest').onclick = async () => {
         if (!dr.demands.length) return note('Add at least one skill first', false);
         try {
           const r = await post('/api/planning/projects/suggest', {
             demands: dr.demands, durationMonths: dr.durationMonths,
-            department: dr.department, section: dr.section, period: dr.period, includeGrowth: true,
+            department: dr.department, section: dr.section, period: dr.period, startMonth: normStartM(dr.startMonth), startPart: normStartP(dr.startPart), includeGrowth: true,
             includeUnapproved: plState.includeUnapproved,
             excludeProjectId: dr.id, name: dr.name || '', subproject: dr.subproject || '',
             otherPlansMode: plState.otherPlansMode,
@@ -1686,7 +1858,7 @@
         try {
           const r = await post('/api/planning/projects/save', {
             id: dr.id, name: dr.name, subproject: dr.subproject || '', scenario: dr.scenario, department: dr.department,
-            section: dr.section, period: dr.period, durationMonths: dr.durationMonths,
+            section: dr.section, period: dr.period, startMonth: normStartM(dr.startMonth), startPart: normStartP(dr.startPart), visibility: dr.visibility || 'public', durationMonths: dr.durationMonths,
             unit: dr.unit, status: dr.status, notes: dr.notes, generalLeadId: dr.generalLeadId,
             demands: dr.demands, roster: dr.roster, includeUnapproved: plState.includeUnapproved,
           });
@@ -1759,7 +1931,7 @@
         b.onclick = ev2 => {
           ev2.stopPropagation();
           const p = d.projects.find(x => x.id === Number(b.dataset.rmOpen));
-          if (p) { plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
+          if (p) { plState.planPresets = null; plState.planPresetPicked = null; plState.est = structuredClone(p); plState.estId = p.id; plState.expPlans.add(p.id); draw(); }
         };
       });
       document.querySelectorAll('[data-rm-grp]').forEach(tr => {
@@ -1774,6 +1946,7 @@
       document.querySelectorAll('[data-add-sub]').forEach(b => {
         b.onclick = ev2 => {
           ev2.stopPropagation();
+          plState.planPresets = null; plState.planPresetPicked = null;
           plState.est = { ...blankDraft(d), name: b.dataset.addSub, subproject: '' };
           plState.estId = null;
           draw();
@@ -1807,8 +1980,8 @@
 
     const engMap = new Map((engs || []).map(e => [Number(e.id), e]));
     const hier = resolveHierarchy(projects || []);
-    const rows = (projects || []).slice().sort((a, b) => periodToM(a.period) - periodToM(b.period) || (a.name || '').localeCompare(b.name || '')).map(p => {
-      const startM = periodToM(p.period);
+    const rows = (projects || []).slice().sort((a, b) => planStartM(a.period, a.startMonth, a.startPart) - planStartM(b.period, b.startMonth, b.startPart) || (a.name || '').localeCompare(b.name || '')).map(p => {
+      const startM = planStartM(p.period, p.startMonth, p.startPart);
       const targetDur = Math.max(0.25, Number(p.durationMonths) || 3);
       const estDur = p.eval && p.eval.estMonths != null ? Number(p.eval.estMonths) : null;
       const targetEndM = startM + targetDur;
@@ -1858,7 +2031,7 @@
       const empSet = new Set();
       let worstRisk = 'ok';
       for (const c of ch) {
-        (c.project.roster || []).forEach(r => empSet.add(Number(r.employeeId)));
+        if (!isPriv(c.project)) (c.project.roster || []).forEach(r => empSet.add(Number(r.employeeId)));
         const rk = (c.project.eval && c.project.eval.overallRisk) || 'ok';
         if (rnk(rk) > rnk(worstRisk)) worstRisk = rk;
       }
@@ -1870,7 +2043,7 @@
         clippedLeft: startM < winStartM, clippedRight: spanEndM > winEndM,
         totalEm: r2(ch.reduce((s, c) => s + ((c.project.eval && c.project.eval.totalEm) || 0), 0)),
         uniqueHc: empSet.size,
-        totalFte: r2(ch.reduce((s, c) => s + c.planFte, 0)),
+        totalFte: r2(ch.reduce((s, c) => s + (isPriv(c.project) ? 0 : c.planFte), 0)),
         worstRisk, startPeriod,
       };
     }).sort((a, b) => a.startM - b.startM || a.parentName.localeCompare(b.parentName));
@@ -1883,7 +2056,8 @@
     for (let qi = 0; qi < count; qi++) {
       const qs = winStartM + qi * 3, qe = qs + 3;
       for (const row of rows) {
-        if (!(row.startM < qe && row.spanEndM > qs)) continue;
+        if (isPriv(row.project)) continue;
+        if (!(row.startM < qe - TIME_EPS && row.spanEndM > qs + TIME_EPS)) continue;
         qActive[qi]++;
         const byEmp = new Map();
         for (const r of (row.project.roster || [])) {
@@ -1938,6 +2112,7 @@
       '<span><i class="lg-amb"></i>Watch</span>' +
       '<span><i class="lg-red"></i>Critical</span>' +
       '<span><i class="lg-dft"></i>Draft plan</span>' +
+      '<span><i class="lg-prv"></i>Private (no load)</span>' +
       '<span><i class="lg-slp"></i>Est. slip overrun</span>' +
       '<span><i class="lg-tdy"></i>Today</span>' +
     '</div>';
@@ -1952,7 +2127,7 @@
     const totalHc = o.totalHc || Math.max(1, (allEngs || []).length);
 
     const gridHead = rm.quarters.map(q =>
-      '<th class="pl-rmqth">' + esc(q) + '<small>M1 &middot; M2 &middot; M3</small></th>'
+      '<th class="pl-rmqth">' + esc(q) + '<small>' + quarterMonths(q).join(' &middot; ') + '</small></th>'
     ).join('');
 
     const renderChildRow = (row, indented) => {
@@ -1966,9 +2141,10 @@
       const effDisp = r2((ef.totalEm || 0) * uFactor);
       const barTxt = effDisp + ' ' + uLabel + ' · ' + row.planFte.toFixed(1) + ' FTE · ' + (row.estDur != null ? ('est ' + r1(row.estDur) + 'm / ' + r1(row.targetDur) + 'm') : 'unstaffed');
       const slipTxt = row.hasSlip ? ('+' + r1(row.estDur - row.targetDur) + 'm') : '';
+      const priv = isPriv(p);
       const tip = projLabel(p) + ' [' + (p.scenario || 'Baseline') + ']' +
-        '|Status: ' + (p.isDraft ? 'Unsaved draft' : p.status) + ' · Risk: ' + riskLabel(ef.overallRisk) +
-        '|Start: ' + p.period + ' · Target: ' + r1(row.targetDur) + 'm · Est. finish: ' + (row.estDur != null ? r1(row.estDur) + 'm' : 'Unstaffed') +
+        '|Status: ' + (p.isDraft ? 'Unsaved draft' : p.status) + ' · ' + (priv ? 'Private sandbox (does NOT occupy resources)' : 'Public (occupies resources)') + ' · Risk: ' + riskLabel(ef.overallRisk) +
+        '|Start: ' + startLabel(p.period, p.startMonth, p.startPart) + ' · Target: ' + r1(row.targetDur) + 'm · Est. finish: ' + (row.estDur != null ? r1(row.estDur) + 'm' : 'Unstaffed') +
         '|Effort: ' + effDisp + ' ' + uLabel + ' · Plan FTE: ' + row.planFte.toFixed(2) + ' · HC: ' + (ef.headcount || 0) +
         '|General Lead: ' + (p.generalLead ? p.generalLead.name : 'Unassigned') +
         (ef.bottleneckSkill ? '|Bottleneck: ' + ef.bottleneckSkill : '') +
@@ -1978,10 +2154,10 @@
       if (rm.todayPct != null) trackInner += '<i class="pl-rmtoday" style="left:' + rm.todayPct + '%"></i>';
       if (row.outDir) {
         trackInner += '<button type="button" class="pl-rmjump ' + row.outDir + '" data-rm-jump="' + esc(p.period) + '">' +
-          (row.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(p.period) + (row.outDir === 'after' ? ' &rarr;' : '') + '</button>';
+          (row.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(startLabel(p.period, p.startMonth, p.startPart)) + (row.outDir === 'after' ? ' &rarr;' : '') + '</button>';
       } else {
         if (row.tWidthPct > 0) {
-          trackInner += '<div class="pl-rmbar ' + rCls + (isDraft ? ' draft' : '') + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') +
+          trackInner += '<div class="pl-rmbar ' + (priv ? 'priv' : (rCls + (isDraft ? ' draft' : ''))) + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') +
             '" style="left:' + row.tLeftPct + '%;width:' + Math.max(2, row.tWidthPct) + '%" data-tip="' + esc(tip) + '"><span>' + esc(barTxt) + '</span></div>';
         }
         if (row.hasSlip && row.sWidthPct > 0) {
@@ -2003,8 +2179,8 @@
       const mainTr = '<tr class="go' + (indented ? ' pl-rmchild' : '') + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-rm-row="' + p.id + '" title="Click to expand consolidated team">' +
         '<td class="l pl-rmproj">' +
           '<div class="pl-rmptop"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispTitle + openBtn + addSubBtn + '</div>' +
-          '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span>' +
-            ' <small class="nv">' + esc(p.generalLead ? p.generalLead.name : 'No lead') + ' &middot; ' + (ef.headcount || 0) + ' HC &middot; ' + row.planFte.toFixed(1) + ' FTE</small></div>' +
+          '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span> ' + visBadgeHtml(p, !p.isDraft && p.canEdit !== false && !!o.canAddSub) +
+            ' <small class="nv">' + esc(startLabel(p.period, p.startMonth, p.startPart)) + ' &middot; ' + esc(p.generalLead ? p.generalLead.name : 'No lead') + ' &middot; ' + (ef.headcount || 0) + ' HC &middot; ' + row.planFte.toFixed(1) + ' FTE</small></div>' +
         '</td>' +
         '<td class="pl-rmtrack" colspan="' + qCnt + '" style="--qcnt:' + qCnt + '">' + trackInner + '</td>' +
       '</tr>';
@@ -2070,7 +2246,7 @@
   }
 
   function exportRoadmapXlsx(rm, d) {
-    const rRows = [['Project', 'Sub-project', 'Scenario', 'Status', 'Start Quarter', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
+    const rRows = [['Project', 'Sub-project', 'Scenario', 'Visibility', 'Status', 'Start', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
     rm.rows.forEach(row => {
       const p = row.project, ef = p.eval || {};
       const qMarks = rm.quarters.map(q => {
@@ -2080,7 +2256,7 @@
         return '';
       });
       rRows.push([
-        row.parentName || p.name, row.subLabel || p.subproject || '', p.scenario, p.status, p.period, row.targetDur,
+        row.parentName || p.name, row.subLabel || p.subproject || '', p.scenario, isPriv(p) ? 'Private' : 'Public', p.status, startLabel(p.period, p.startMonth, p.startPart), row.targetDur,
         row.estDur != null ? r1(row.estDur) : 'Unstaffed',
         row.hasSlip ? r1(row.estDur - row.targetDur) : 0,
         ef.totalEm || 0, row.planFte, ef.headcount || 0,
@@ -2111,7 +2287,7 @@
         if (row.hasSlip && row.targetEndM < qe && row.estEndM > qs) return '<td style="background:#fee2e2;color:#b91c1c;font-weight:700">Slip</td>';
         return '<td></td>';
       }).join('');
-      return '<tr><td class="l"><b>' + esc(row.parentName || p.name) + '</b></td><td class="l">' + esc(row.subLabel || p.subproject || '-') + '</td><td>' + esc(p.status) + '</td><td>' + esc(p.period) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
+      return '<tr><td class="l"><b>' + esc(row.parentName || p.name) + '</b></td><td class="l">' + esc(row.subLabel || p.subproject || '-') + '</td><td>' + (isPriv(p) ? 'Private' : 'Public') + '</td><td>' + esc(p.status) + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
     }).join('');
     const lRows = rm.engRows.map(er =>
       '<tr><td>' + esc(er.employee.code) + '</td><td class="l"><b>' + esc(er.employee.name) + '</b></td><td>' + esc(er.employee.section) + '</td><td>' + er.peakPct + '%</td>' +
@@ -2120,7 +2296,7 @@
     el.innerHTML =
       '<div class="pp-head"><div class="pp-title"><h1>Project Roadmap &amp; Resource Load (' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + ')</h1></div>' +
       '<div class="pp-meta"><div><b>Projects</b>' + rm.summary.count + ' (' + rm.summary.activeCount + ' active)</div><div><b>Total Effort</b>' + rm.summary.totalEm + ' EM</div><div><b>Peak Load</b>' + rm.summary.peakFte.toFixed(1) + ' FTE</div><div><b>Conflicts (&gt;100%)</b>' + rm.summary.conflictEngQtrs + ' eng-qtrs</div></div></div>' +
-      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th class="l">Sub-project</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (7 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th class="l">Sub-project</th><th>Visibility</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (8 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-sec"><h2>Resource Load by Engineer (%)</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th>Peak</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (lRows || '<tr><td colspan="' + (4 + rm.quarters.length) + '">No assigned engineers</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-foot">Data: ' + esc(dataSrcLabel()) + ' &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);
@@ -2325,7 +2501,7 @@
         '<div class="legend"><span><i style="background:#38bdf8"></i>Effective Supply (EM)</span><span><i style="background:#059669"></i>Demand (&lt;80%)</span><span><i style="background:#f59e0b"></i>Demand (80–100%)</span><span><i style="background:#e11d48"></i>Over capacity (&gt;100%)</span></div>' +
         '<details class="pl-help" style="margin-top:10px"><summary>How Supply vs. Demand is calculated</summary><div class="pl-hgrid">' +
           '<div><b>Effective Supply (EM / quarter)</b><p><code>&Sigma;(skill multiplier) &times; 3 months</code> across engineers in the current filter.</p></div>' +
-          '<div><b>Demand (EM / quarter)</b><p>Pro-rated effort from saved <b>Active</b> &amp; <b>Draft</b> plans in ' + esc(d.period) + ': <code>effortEm &times; min(1, 3 / targetMonths)</code>.</p></div>' +
+          '<div><b>Demand (EM / quarter)</b><p>Pro-rated effort from overlapping public <b>Active</b> &amp; <b>Draft</b> plans: <code>effortEm &times; (overlapMonths / targetMonths)</code> using <code>B/M/E</code> thirds across quarter boundaries (e.g., <b>Feb/M</b> 3m = <code>1.67m</code> in Q1 + <code>1.33m</code> in Q2).</p></div>' +
           '<div><b>Utilization %</b><p><code>Demand / Supply &times; 100</code>. Above 100% indicates a skill bottleneck requiring re-prioritization, cross-section help, or upskilling.</p></div>' +
         '</div></details></div>'
       : '';

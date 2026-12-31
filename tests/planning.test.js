@@ -449,6 +449,156 @@ const post = (p, as, body) => req('POST', p, as, body);
       { q1: cCleanQ1.j.engineers.find(e => e.code === engX.code).planAllocPct, q2: cCleanQ2.j.engineers.find(e => e.code === engX.code).planAllocPct });
   }
 
+  // 8e. Start month staggering & Public vs Private visibility (isolated in 2028-Q3 / 2028-Q4)
+  const cap28Q3 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q3');
+  const engY = cap28Q3.j.engineers.find(e => e.code === 'A02') || cap28Q3.j.engineers[0];
+  const engZ = cap28Q3.j.engineers.find(e => e.code === 'A03') || cap28Q3.j.engineers[1];
+  if (engY && engZ) {
+    // 1) Task 1: 1-month task in Jul (startMonth=1 of 2028-Q3), 100% on engY
+    const t1 = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'Stagger', subproject: 'A', scenario: 'Baseline', period: '2028-Q3', startMonth: 1, durationMonths: 1, visibility: 'public', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 1, minLeadLevel: 3 }],
+      roster: [{ employeeId: engY.id, skillCode: 'RTL', allocPct: 100 }],
+    });
+    check('saved 1-month task in 2028-Q3 M1 (Jul)', t1.s === 200 && t1.j.project.startMonth === 1 && t1.j.project.visibility === 'public', t1);
+    const t1Id = t1.j.project.id;
+
+    // 2) Task 2 starting Sep (startMonth=3 of 2028-Q3) does NOT overlap Jul task in the same quarter
+    const sgSep = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'Stagger', subproject: 'SepOnly', period: '2028-Q3', startMonth: 3, durationMonths: 1,
+      demands: [{ skillCode: 'RTL', effortEm: 1, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    check('suggest for M3 (Sep) has no overlap with M1 (Jul) 1-month task', sgSep.s === 200 && sgSep.j.otherLoadedCount === 0, { loaded: sgSep.j.otherLoadedCount });
+
+    // 3) Task 3 starting Aug (startMonth=2 of 2028-Q3), 3-month duration -> spans Aug, Sep, Oct (spills into 2028-Q4!)
+    const t3 = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'Stagger', subproject: 'B', scenario: 'Baseline', period: '2028-Q3', startMonth: 2, durationMonths: 3, visibility: 'public', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 1.5, minLeadLevel: 3 }],
+      roster: [{ employeeId: engY.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const t3Id = t3.j.project.id;
+    const cap28Q4 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q4');
+    const eYQ4 = cap28Q4.j.engineers.find(e => e.code === engY.code);
+    check('3-month task starting M2 (Aug) spills into 2028-Q4', eYQ4 && eYQ4.planAllocPct === 50 && eYQ4.planAllocations.some(x => x.project === 'Stagger / B' && x.startMonth === 2), eYQ4 && { pl: eYQ4.planAllocPct, items: eYQ4.planAllocations });
+
+    // 4) Private plan saved by manager.a (100% on engZ): visible to creator & Admin only, NO resource occupancy
+    const priv = await post('/api/planning/projects/save', 'manager.a@example.com', {
+      name: 'Secret-Plan', scenario: 'Sandbox', period: '2028-Q3', startMonth: 1, durationMonths: 3, visibility: 'private', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engZ.id, skillCode: 'RTL', allocPct: 100 }],
+    });
+    check('manager A saves private plan', priv.s === 200 && priv.j.project.visibility === 'private', priv);
+    const privId = priv.j.project.id;
+
+    const pMgrA = await get('/api/planning/projects', 'manager.a@example.com', 'period=2028-Q3');
+    const pAdmin = await get('/api/planning/projects', 'admin.1@example.com', 'period=2028-Q3');
+    const pMgrB = await get('/api/planning/projects', 'manager.b@example.com', 'period=2028-Q3');
+    const pHead = await get('/api/planning/projects', 'head.dept@example.com', 'period=2028-Q3');
+    check('private plan visible only to creator and Admin',
+      pMgrA.j.projects.some(x => x.id === privId) &&
+      pAdmin.j.projects.some(x => x.id === privId) &&
+      !pMgrB.j.projects.some(x => x.id === privId) &&
+      !pHead.j.projects.some(x => x.id === privId),
+      { a: pMgrA.j.projects.some(x => x.id === privId), adm: pAdmin.j.projects.some(x => x.id === privId), b: pMgrB.j.projects.some(x => x.id === privId), h: pHead.j.projects.some(x => x.id === privId) });
+
+    const capPriv = await get('/api/planning/capacity', 'manager.a@example.com', 'period=2028-Q3');
+    const alPriv = await get('/api/planning/allocations', 'manager.a@example.com', 'period=2028-Q3');
+    const eZCap = capPriv.j.engineers.find(e => e.code === engZ.code);
+    const eZAl = alPriv.j.engineers.find(e => e.code === engZ.code);
+    check('private plan does not occupy engineer in Capacity or Allocations',
+      eZCap && eZCap.planAllocPct === 0 && eZAl && eZAl.planAllocPct === 0,
+      { cap: eZCap && eZCap.planAllocPct, al: eZAl && eZAl.planAllocPct });
+
+    const syncPriv = await post('/api/planning/projects/apply-allocations', 'manager.a@example.com', { id: privId });
+    check('apply-allocations rejected for private plan -> 400', syncPriv.s === 400, syncPriv);
+
+    // 5) Toggle Private -> Public: visible to dept head & occupies resources immediately
+    const toPub = await post('/api/planning/projects/visibility', 'manager.a@example.com', { id: privId, visibility: 'public' });
+    const pHeadPub = await get('/api/planning/projects', 'head.dept@example.com', 'period=2028-Q3');
+    const capPub = await get('/api/planning/capacity', 'manager.a@example.com', 'period=2028-Q3');
+    const eZPub = capPub.j.engineers.find(e => e.code === engZ.code);
+    check('switching private -> public shares plan and occupies engineer',
+      toPub.s === 200 && toPub.j.visibility === 'public' &&
+      pHeadPub.j.projects.some(x => x.id === privId) &&
+      eZPub && eZPub.planAllocPct === 100,
+      { toPub, headSees: pHeadPub.j.projects.some(x => x.id === privId), zPl: eZPub && eZPub.planAllocPct });
+
+    // 6) Toggle Public -> Private: hides from dept head & releases occupancy immediately
+    const toPrv = await post('/api/planning/projects/visibility', 'manager.a@example.com', { id: privId, visibility: 'private' });
+    const pHeadPrv = await get('/api/planning/projects', 'head.dept@example.com', 'period=2028-Q3');
+    const capPrv2 = await get('/api/planning/capacity', 'manager.a@example.com', 'period=2028-Q3');
+    const eZPrv2 = capPrv2.j.engineers.find(e => e.code === engZ.code);
+    check('switching public -> private hides plan and releases occupancy',
+      toPrv.s === 200 && toPrv.j.visibility === 'private' &&
+      !pHeadPrv.j.projects.some(x => x.id === privId) &&
+      eZPrv2 && eZPrv2.planAllocPct === 0,
+      { toPrv, headSees: pHeadPrv.j.projects.some(x => x.id === privId), zPl: eZPrv2 && eZPrv2.planAllocPct });
+
+    // Clean up prior 2028-Q3 tasks before isolated B/M/E overlap checks
+    await post('/api/planning/projects/delete', 'manager.a@example.com', { id: privId });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: t3Id });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: t1Id });
+
+    // 7) B/M/E (beginning / middle / end of month) precision & quarter-crossing
+    const bmeB = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'BME-Test', subproject: 'Early', scenario: 'Baseline', period: '2028-Q3', startMonth: 1, startPart: 'B', durationMonths: 0.5, visibility: 'public', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 0.5, minLeadLevel: 3 }],
+      roster: [{ employeeId: engY.id, skillCode: 'RTL', allocPct: 100 }],
+    });
+    const bmeBId = bmeB.j.project.id;
+    const sgJulE = await post('/api/planning/projects/suggest', 'head.dept@example.com', {
+      name: 'BME-Test', subproject: 'Late', period: '2028-Q3', startMonth: 1, startPart: 'E', durationMonths: 0.25,
+      demands: [{ skillCode: 'RTL', effortEm: 0.25, minLeadLevel: 3 }], otherPlansMode: 'active_draft',
+    });
+    check('B/M/E: 0.5m task at Jul/B does not overlap Jul/E', bmeB.s === 200 && bmeB.j.project.startPart === 'B' && sgJulE.s === 200 && sgJulE.j.otherLoadedCount === 0, { sp: bmeB.j.project.startPart, loaded: sgJulE.j.otherLoadedCount });
+
+    const bmeM = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'BME-Spill', scenario: 'Baseline', period: '2028-Q3', startMonth: 1, startPart: 'M', durationMonths: 3, visibility: 'public', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engZ.id, skillCode: 'RTL', allocPct: 40 }],
+    });
+    const bmeMId = bmeM.j.project.id;
+    const capBmeQ4 = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2028-Q4');
+    const eZBmeQ4 = capBmeQ4.j.engineers.find(e => e.code === engZ.code);
+    const clonedBme = await post('/api/planning/projects/clone', 'head.dept@example.com', { id: bmeMId, scenario: 'Clone B' });
+    check('B/M/E: 3m task at Jul/M spills into Q4 and clone preserves startMonth/startPart',
+      bmeM.s === 200 && bmeM.j.project.startPart === 'M' &&
+      eZBmeQ4 && eZBmeQ4.planAllocations.some(x => x.project === 'BME-Spill' && x.startPart === 'M') &&
+      clonedBme.s === 200 && clonedBme.j.project.startMonth === 1 && clonedBme.j.project.startPart === 'M',
+      { q4: eZBmeQ4 && eZBmeQ4.planAllocations, clone: clonedBme.j && { sm: clonedBme.j.project.startMonth, sp: clonedBme.j.project.startPart } });
+
+    // 8) Cleanup
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: clonedBme.j.project.id });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: bmeMId });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: bmeBId });
+  }
+
+  // 8f. Auto-estimate Best / Typical / Worst plans (isolated in 2029-Q1)
+  {
+    const gDeny = await post('/api/planning/projects/suggest-plans', null, { demands, durationMonths: 6, period: '2029-Q1' });
+    const eDeny = await post('/api/planning/projects/suggest-plans', 'eng.a01@example.com', { demands, durationMonths: 6, period: '2029-Q1' });
+    check('guest & engineer blocked from suggest-plans -> 403', gDeny.s === 403 && eDeny.s === 403, { g: gDeny.s, e: eDeny.s });
+
+    const spRes = await post('/api/planning/projects/suggest-plans', 'head.dept@example.com', {
+      demands, durationMonths: 6, period: '2029-Q1', startMonth: 2, startPart: 'M', includeGrowth: true,
+    });
+    const pl = spRes.j && spRes.j.plans;
+    const bEst = pl && pl.best && pl.best.eval && pl.best.eval.estMonths;
+    const tEst = pl && pl.typical && pl.typical.eval && pl.typical.eval.estMonths;
+    const wEst = pl && pl.worst && pl.worst.eval && pl.worst.eval.estMonths;
+    check('suggest-plans returns valid Best / Typical / Worst options',
+      spRes.s === 200 && pl && pl.best && pl.typical && pl.worst &&
+      pl.best.roster.length > 0 && pl.typical.roster.length > 0 && pl.worst.roster.length > 0 &&
+      typeof bEst === 'number' && typeof tEst === 'number' && typeof wEst === 'number' &&
+      pl.best.planFte > 0 && pl.typical.planFte > 0 && pl.worst.planFte > 0 &&
+      !!pl.best.generalLeadId && !!pl.typical.generalLeadId && !!pl.worst.generalLeadId &&
+      !!pl.best.tagline && !!pl.typical.tagline && !!pl.worst.tagline,
+      spRes.j && { bEst, tEst, wEst, bFte: pl && pl.best && pl.best.planFte, wFte: pl && pl.worst && pl.worst.planFte });
+    check('suggest-plans finish times follow best <= typical <= worst with best < worst',
+      bEst <= tEst && tEst <= wEst && bEst < wEst,
+      { bEst, tEst, wEst });
+  }
+
   // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([

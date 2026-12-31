@@ -51,6 +51,10 @@ const parse = r => { try { return JSON.parse(r.out); } catch (e) { return null; 
     const j1 = parse(r1);
     check('migration 20: upgrades v19 plan_project to allow Closed while preserving demand & roster', r0.s === 0 && !!j1 && j1.v >= 20 && j1.st === 'Closed' && j1.dm === 1 && j1.rs === 1, { r0, r1 });
   }
+  r = js(a, OPEN + "const cols=d.prepare('PRAGMA table_info(plan_project)').all();const sm=cols.find(c=>c.name==='start_month'),vi=cols.find(c=>c.name==='visibility');process.stdout.write(JSON.stringify({sm:!!sm&&sm.dflt_value==='1',vi:!!vi&&vi.dflt_value===\"'public'\",v:m.SCHEMA_VERSION}))");
+  check('migration 21: plan_project has start_month (default 1) and visibility (default public) and schema >= 21', !!parse(r) && parse(r).sm === true && parse(r).vi === true && parse(r).v >= 21, r);
+  r = js(a, OPEN + "const sp=d.prepare('PRAGMA table_info(plan_project)').all().find(c=>c.name==='start_part');process.stdout.write(JSON.stringify({sp:!!sp&&sp.dflt_value===\"'B'\",v:m.SCHEMA_VERSION}))");
+  check('migration 22: plan_project has start_part (default B) and schema >= 22', !!parse(r) && parse(r).sp === true && parse(r).v >= 22, r);
   const b = path.join(tmp, 'legacy.db');
   js(b, OPEN);
   r = js(b, LEGACY); check('legacy fixture prepared (no version table, no retired_from)', r.s === 0, r);
