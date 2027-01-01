@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -241,3 +242,46 @@ def save_ecr(root: Path, ecr: str, data: dict[str, Any], rationale: str, version
     (folder / "ecr.yaml").write_text(yaml.safe_dump(new, sort_keys=False, allow_unicode=True), encoding="utf-8")
     (folder / "rationale.md").write_text(rationale, encoding="utf-8")
     return _version(folder)
+
+
+def _removable(parent: Path, name: str, marker: str) -> Path:
+    """``parent/name`` only when it is exactly that folder (same case, not a link) and holds ``marker``."""
+    folder = parent / name
+    exact = parent.is_dir() and any(p.name == name for p in parent.iterdir())
+    if not exact or not (folder / marker).is_file() or folder.resolve().parent != parent.resolve():
+        raise EcrError(f"{folder} is not a folder that can be deleted")
+    return folder
+
+
+def delete_ecr(root: Path, ecr: str) -> str:
+    """Remove spec/ecr/<ID>/. The change history in changes/ is never touched."""
+    folder = _removable(root / "spec" / "ecr", folder_of(root, ecr).name, "ecr.yaml")
+    shutil.rmtree(folder)
+    return folder.as_posix()
+
+
+def delete_spec(root: Path, ip: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", ip) or ip.lower() == "ecr":
+        raise EcrError(f"'{ip}' is not a spec name")
+    folder = _removable(root / "spec", ip, "spec.yaml")
+    shutil.rmtree(folder)
+    return folder.as_posix()
+
+
+def applied_count(root: Path, ecr: str, changes_root: Path | None) -> int:
+    return len(T.change_record(changes_root, _trace(root), ref=folder_of(root, ecr).name)["rows"])
+
+
+def clone_ecr(root: Path, source: Path, new: str) -> str:
+    """A new ECR with the text, impact list and pictures of ``source`` (an ECR folder); status back to draft."""
+    data = _load(source)
+    target, st = folder_of(root, new), _trace(root)
+    if not st.valid(target.name, re.compile(st.pattern, re.IGNORECASE)):
+        raise EcrError(f"'{target.name}' is not an ECR number (project.yaml trace.pattern {st.pattern})")
+    if target.exists():
+        raise EcrError(f"{target} already exists: nothing written")
+    shutil.copytree(source, target)
+    rows = [{**r, "status": "n/a" if r.get("impacted") is False else "open"} for r in data.get("collaterals") or []]
+    data = {**data, "id": target.name, "status": "draft", "owner": T.author(), "redmine": "", "collaterals": rows}
+    (target / "ecr.yaml").write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return target.name

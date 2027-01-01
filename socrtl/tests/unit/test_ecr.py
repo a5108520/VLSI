@@ -118,3 +118,21 @@ def test_spec_names_ignore_case_and_signals_and_dossier_records_work(tmp_path):
     register(app, lambda: None, RLock(), None, lambda: tmp_path)
     got = TestClient(app).get("/api/spec/signals", params={"ip": "ecr/ECR0001"})
     assert got.status_code == 200 and "signals" in got.json()
+
+
+def test_delete_and_clone(tmp_path):
+    from socrtl.services.ecr_service import clone_ecr, delete_ecr, delete_spec
+    from socrtl.services.spec_service import new_spec
+
+    first = new_ecr(tmp_path, "ECR0001", "Base")
+    assert clone_ecr(tmp_path, first, "ECR0002") == "ECR0002"
+    assert "Base" in (tmp_path / "spec" / "ecr" / "ECR0002" / "ecr.yaml").read_text()
+    with pytest.raises(EcrError):
+        clone_ecr(tmp_path, first, "ECR0002")
+    new_spec(None, tmp_path, "dma")
+    for bad in ("ecr", "DMA", "..", "none"):
+        with pytest.raises(EcrError):
+            delete_spec(tmp_path, bad)
+    delete_spec(tmp_path, "dma")
+    delete_ecr(tmp_path, "ECR0001")
+    assert not first.exists() and not (tmp_path / "spec" / "dma").exists() and (tmp_path / "spec" / "ecr" / "ECR0002").is_dir()

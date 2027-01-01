@@ -37,6 +37,9 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   const [tablesDirty, setTablesDirty] = useState(false);
   const [ecrs, setEcrs] = useState(false);
   const [ecrDirty, setEcrDirty] = useState(false);
+  const [ecrStart, setEcrStart] = useState("");
+  const [linked, setLinked] = useState<{ id: string; title: string }[]>([]);
+  const [cloneName, setCloneName] = useState("");
   const discard = () => (!dirty && !tablesDirty && !ecrDirty) || window.confirm("Discard the unsaved changes?");
   const close = () => { setOpen(null); setDraft(""); };
   const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); setDetails(r.details); setDrafts(r.drafts); }).catch((e) => setLines([String(e)]));
@@ -59,6 +62,15 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   const openSpec = (name: string) => {
     if (name === ip || !discard()) return;
     close(); setSections([]); setLines([]); setPicked(name); setIp(name);
+  };
+  useEffect(() => {
+    setLinked([]);
+    if (exists && !ecrs) api.ecrList().then((r) => setLinked(r.ecrs.filter((e) => e.ips.some((x) => x.toLowerCase() === ip.toLowerCase())))).catch(() => {});
+  }, [ip, exists, ecrs]);
+  const cloneSpec = () => run(async () => { await api.specCopyIn(`${folder}/${ip}`, cloneName); await load(); const name = cloneName; setCloneName(""); openSpec(name); return [`Cloned to spec/${name}`]; });
+  const deleteSpec = () => {
+    if (!window.confirm(`Delete the folder spec/${ip}/ with its text and pictures? This cannot be undone.`)) return;
+    run(async () => { const r = await api.specDelete(ip); close(); setSections([]); setIp(""); await load(); return [`Deleted ${r.deleted}`]; });
   };
   const cancel = () => { if (discard()) close(); };
   useEffect(() => {
@@ -130,8 +142,9 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
       </div>
       <p style={{ fontSize: 12, color: "#475569", margin: "6px 0" }}>Write the specification of a block: open one below, or type a new name and choose how to start it.</p>
       <button title="Engineering change records (spec/ecr/): rationale, impact list, review page" aria-pressed={ecrs} data-testid="spec-ecr-button"
-              onClick={() => { if (!ecrs || !ecrDirty || window.confirm("Discard the unsaved changes of this ECR?")) setEcrs(!ecrs); }}>{ecrs ? "Close ECRs" : "ECRs"}</button>
-      {ecrs && <EcrPanel onDirty={setEcrDirty} onMessage={setLines} />}
+              onClick={() => { if (!ecrs || !ecrDirty || window.confirm("Discard the unsaved changes of this ECR?")) { setEcrStart(""); setEcrs(!ecrs); } }}>{ecrs ? "Close ECRs" : "ECRs"}</button>
+      {ecrs && <EcrPanel onDirty={setEcrDirty} onMessage={setLines} specs={specs} start={ecrStart}
+        onOpenSpec={(name) => { if (!ecrDirty || window.confirm("Discard the unsaved changes of this ECR?")) { setEcrs(false); setEcrDirty(false); openSpec(name); } }} />}
       <b style={{ fontSize: 13, display: "block", marginTop: 8 }}>Open an existing spec</b>
       <div style={{ fontSize: 11, color: "#64748b", wordBreak: "break-all" }}>Saved in {folder}</div>
       {!specs.length && <p style={{ fontSize: 12 }}>No spec in this project yet.</p>}
@@ -197,6 +210,13 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
       {exists && (
         <div style={{ marginTop: 10, borderTop: "1px solid #cbd5e1", paddingTop: 6, fontSize: 12 }}>
           <b style={{ fontSize: 13 }}>Open: {ip}</b>
+          {linked.length > 0 && <span style={{ marginLeft: 10 }}>Linked ECRs: {linked.map((e) => <button key={e.id} title="Open this ECR" style={{ marginRight: 4 }}
+            onClick={() => { setEcrStart(e.id); setEcrs(true); }}>{e.id}{e.title ? `: ${e.title.slice(0, 30)}` : ""}</button>)}</span>}
+          <span style={{ float: "right", display: "inline-flex", gap: 6 }}>
+            <input title="Name of the new copy" aria-label="Name of the clone" placeholder="New spec name" value={cloneName} onChange={(e) => setCloneName(e.target.value)} />
+            <button title="New spec with these files (saved text)" disabled={busy || !/^[A-Za-z0-9_-]+$/.test(cloneName) || specs.some((s) => s.toLowerCase() === cloneName.toLowerCase())} onClick={cloneSpec}>Clone spec</button>
+            <button title="Delete this spec folder" disabled={busy} onClick={deleteSpec}>Delete spec</button>
+          </span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
             {drafts.includes(ip) && (
               <button title="Edit the lists the block diagram is drawn from" disabled={busy} aria-pressed={tables} data-testid="spec-tables-button"

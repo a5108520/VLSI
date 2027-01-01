@@ -78,6 +78,10 @@ class EcrSaveIn(EcrRef):
     version: str
 
 
+class EcrCloneIn(EcrRef):
+    source: str
+
+
 class ShellsIn(BaseModel):
     ip: str = Field(pattern=NAME)
     vhdl: bool = False
@@ -458,6 +462,42 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     @app.post("/api/spec/ecr/export", tags=["spec"])
     def ecr_export(b: EcrRef) -> dict[str, Any]:
         return ecr_run(lambda root: {"written": str(ECR.export_ecr(root, b.id, changes_of() if changes_of else None))}, write=True)
+
+    @app.post("/api/spec/ecr/clone", tags=["spec"])
+    def ecr_clone(b: EcrCloneIn, request: Request) -> dict[str, Any]:
+        """``source``: an ECR number of this project, or the ecr.yaml / folder of one elsewhere."""
+        outside = "/" in b.source or "\\" in b.source
+        if outside:
+            local(request)
+
+        def copy(root: Path) -> dict[str, Any]:
+            source = Path(b.source) if outside else ECR.folder_of(root, b.source)
+            return {"id": ECR.clone_ecr(root, source.parent if source.name == "ecr.yaml" else source, b.id)}
+        return ecr_run(copy, write=True)
+
+    @app.get("/api/spec/ecr/external", tags=["spec"])
+    def ecr_external(path: str, request: Request) -> dict[str, Any]:
+        """An ECR kept in another folder, read only."""
+        local(request)
+        folder = Path(path).parent if Path(path).name == "ecr.yaml" else Path(path)
+
+        def read(_root: Path) -> dict[str, Any]:
+            if folder.parent.name != "ecr" or folder.parent.parent.name != "spec":
+                raise ECR.EcrError("choose the ecr.yaml of a spec/ecr/<number>/ folder")
+            return {"html": ECR.render_ecr(folder.parents[2], folder.name), "folder": folder.as_posix()}
+        return ecr_run(read)
+
+    @app.get("/api/spec/ecr/applied", tags=["spec"])
+    def ecr_applied(id: str) -> dict[str, Any]:
+        return ecr_run(lambda root: {"applied": ECR.applied_count(root, id, changes_of() if changes_of else None)})
+
+    @app.delete("/api/spec/ecr/{id}", tags=["spec"])
+    def ecr_delete(id: str) -> dict[str, Any]:
+        return ecr_run(lambda root: {"deleted": ECR.delete_ecr(root, id)}, write=True)
+
+    @app.delete("/api/spec/folder/{ip}", tags=["spec"])
+    def spec_delete(ip: str) -> dict[str, Any]:
+        return ecr_run(lambda root: {"deleted": ECR.delete_spec(root, ip)}, write=True)
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:
