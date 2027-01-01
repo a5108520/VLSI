@@ -503,6 +503,33 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
                 raise SpecError(str(exc)) from exc
         return read_files(read, needs_root=False)
 
+    def outside_ecr(path: str) -> Path:
+        folder = Path(path).parent if Path(path).name.lower() == "ecr.yaml" else Path(path)
+        if folder.parent.name.lower() != "ecr" or folder.parent.parent.name.lower() != "spec" or not (folder / "ecr.yaml").is_file():
+            raise SpecError("choose the ecr.yaml of a spec/ecr/<number>/ folder")
+        return folder
+
+    @app.get("/api/spec/ecr/external/text", tags=["spec"])
+    def ecr_external_text(path: str, request: Request) -> dict[str, Any]:
+        local(request)
+
+        def read(_m: Any, _root: Path) -> dict[str, Any]:
+            text, version = _read(outside_ecr(path) / "rationale.md")
+            return {"text": text, "version": version}
+        return read_files(read, needs_root=False)
+
+    @app.post("/api/spec/ecr/external/text", tags=["spec"])
+    def ecr_external_save(b: ExternalSaveIn, request: Request) -> dict[str, Any]:
+        local(request)
+
+        def write(_m: Any, _root: Path) -> dict[str, Any]:
+            file = outside_ecr(b.path) / "rationale.md"
+            if _read(file)[1] != b.version:
+                raise SpecError(f"{file.name} changed on disk since you opened it: copy your text, then reopen it")
+            file.write_text(b.text, encoding="utf-8")
+            return {"version": _read(file)[1]}
+        return run(write)
+
     @app.get("/api/spec/ecr/applied", tags=["spec"])
     def ecr_applied(id: str) -> dict[str, Any]:
         return ecr_run(lambda root: {"applied": ECR.applied_count(root, id, changes_of() if changes_of else None)})

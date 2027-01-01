@@ -23,6 +23,8 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
   const [browsing, setBrowsing] = useState(false);
   const [other, setOther] = useState<{ folder: string; html: string } | null>(null);
   const [copyId, setCopyId] = useState("");
+  const [original, setOriginal] = useState<{ text: string; version: string } | null>(null);
+  useEffect(() => setOriginal(null), [other?.folder]);
   const [blocks, setBlocks] = useState<string[] | null>(null);   // design modules, read when the picker is first used
   const [pick, setPick] = useState("");
   const [list, setList] = useState<Awaited<ReturnType<typeof api.ecrList>>["ecrs"]>([]);
@@ -108,8 +110,15 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
           <div style={{ display: "flex", gap: 6, margin: "4px 0" }}>
             <input title="Number for the copy in this project" aria-label="Number of the copy" placeholder="ECR0002" value={copyId} onChange={(e) => setCopyId(e.target.value)} />
             <button disabled={!copyId.trim()} onClick={() => clone(`${other.folder}/ecr.yaml`, copyId.trim())}>Copy into this project</button>
+            <button title="Change the rationale of the original file" aria-pressed={!!original} onClick={() => { if (original) setOriginal(null); else api.ecrExternalText(other.folder).then(setOriginal).catch(say); }}>Edit the original</button>
             <button onClick={() => setOther(null)}>Close view</button>
           </div>
+          {original && (
+            <div>
+              <textarea aria-label="Original rationale" rows={10} value={original.text} onChange={(e) => setOriginal({ ...original, text: e.target.value })} style={{ width: "100%", fontFamily: "Consolas, monospace" }} />
+              <button onClick={() => api.ecrExternalSave(other.folder, original.text, original.version).then(async (r) => { setOriginal({ ...original, version: r.version }); setOther(await api.ecrExternal(other.folder)); onMessage([`Saved ${other.folder}/rationale.md`]); }).catch(say)}>Save original</button>
+            </div>
+          )}
           <iframe title="ECR from another folder" sandbox="" srcDoc={other.html} style={{ width: "100%", height: "40vh", border: "1px solid #cbd5e1" }} />
         </div>
       )}

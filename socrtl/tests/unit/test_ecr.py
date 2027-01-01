@@ -211,3 +211,26 @@ def test_applied_ecrs_link_to_their_diff():
     row = {"id": "ECR0001", "title": "t", "status": "", "scope": "This block, Applied in RTL", "redmine": "", "link": None,
            "why": "", "impact": ""}
     assert "dxEcr('ECR0001')" in records_table([row])
+
+
+def test_export_writes_review_pages_and_an_external_rationale_can_be_saved(tmp_path):
+    from threading import RLock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.spec_routes import register
+    from socrtl.services.spec_export import export_spec
+    from socrtl.services.spec_service import new_spec
+
+    new_spec(None, tmp_path, "dma")
+    f = new_ecr(tmp_path, "ECR0001") / "ecr.yaml"
+    f.write_text(f.read_text().replace("ips: []", "ips: [dma]"))
+    assert (export_spec(None, tmp_path, "dma").parent / "ECR0001_review.html").is_file()
+    app = FastAPI()
+    register(app, lambda: None, RLock(), None, lambda: tmp_path / "here")
+    c = TestClient(app)
+    got = c.get("/api/spec/ecr/external/text", params={"path": str(f)}).json()
+    body = {"path": str(f), "id": "rationale", "text": "new", "version": got["version"]}
+    assert c.post("/api/spec/ecr/external/text", json=body).status_code == 200
+    assert (f.parent / "rationale.md").read_text() == "new" and c.post("/api/spec/ecr/external/text", json=body).status_code == 422

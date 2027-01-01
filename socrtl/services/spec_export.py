@@ -401,7 +401,22 @@ def export_spec(model: DesignModel | None, root: Path, ip: str, out: Path | None
     out.write_text(html, encoding="utf-8")
     if run:
         OUT.record(run, "spec", out, ip)
+        _review_pages(root, run, out.parent, html)
     return out
+
+
+def _review_pages(root: Path, run: Path, folder: Path, html: str) -> None:
+    """The review page of every ECR the spec lists, beside it, so it can be read without the project."""
+    from socrtl.services import ecr_service as ECR   # here: ecr_service imports this module
+
+    chapter = html.partition('id="sec-ecr"')[2].partition("</section>")[0]
+    for name in dict.fromkeys(re.findall(r"<tr><td>(?:<a [^>]*>)?([A-Z][A-Z0-9_-]*\d)<", chapter)):
+        try:
+            page = folder / f"{name}_review.html"
+            page.write_text(ECR.render_ecr(root, name, root / "changes"), encoding="utf-8")
+        except (ECR.EcrError, OSError):
+            continue
+        OUT.record(run, "spec", page, name)
 
 def design_dossier(model: DesignModel, scope: str | None, *, filelist: str | None = None, review: dict[str, Any] | None = None,
                    report: str | None = None, schematic: dict[str, Any] | None = None) -> str | None:
