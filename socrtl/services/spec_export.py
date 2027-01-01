@@ -12,6 +12,7 @@ import yaml
 
 from socrtl.model.schema import DesignModel
 from socrtl.services import outputs as OUT
+from socrtl.services import spec_code as CODE
 from socrtl.services import spec_format as F
 from socrtl.services.export_service import dossier as D
 from socrtl.services.export_service.dossier_io import io_section
@@ -54,7 +55,7 @@ def markdown(text: str) -> str:
                 lang = line.strip()[3:].strip().lower()
             else:
                 source = chr(10).join(code)
-                out.append(figure(lang, source) if lang in KINDS else f'<pre class="code">{D._esc(source)}</pre>')
+                out.append(figure(lang, source) if lang in KINDS else CODE.block(lang, source))
                 code = None
             continue
         if code is not None:
@@ -79,12 +80,12 @@ def markdown(text: str) -> str:
         block.append(line)
     flush()
     if code is not None:
-        out.append(f'<pre class="code">{D._esc(chr(10).join(code))}</pre>')
+        out.append(CODE.block(lang, chr(10).join(code)))
     return "".join(out)
 
 
 # reference-manual look, applied over the dossier's base style
-_DOC_CSS = """
+_DOC_CSS = CODE.CSS + """
 body{background:#fff;color:#1a1a1a;font:14px/1.6 "Segoe UI",Arial,sans-serif}
 .wrap{max-width:980px;padding:32px 40px 60px}
 .cover{border-top:8px solid #0b2a4a;padding:28px 0 18px;margin-bottom:28px}

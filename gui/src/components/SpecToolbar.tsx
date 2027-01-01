@@ -5,6 +5,21 @@ import { api } from "../api";
 
 type Grid = { from: number; to: number; title: string; anchor: string; cells: string[][] };
 
+/** Unified-style difference of two texts, by longest common lines. */
+function lineDiff(before: string, after: string): string {
+  const a = before.replace(/\n+$/, "").split("\n"), b = after.replace(/\n+$/, "").split("\n");
+  if (a.length * b.length > 4_000_000) return [...a.map((x) => `-${x}`), ...b.map((x) => `+${x}`)].join("\n");
+  const n = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) n[i][j] = a[i] === b[j] ? n[i + 1][j + 1] + 1 : Math.max(n[i + 1][j], n[i][j + 1]);
+  const out: string[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { out.push(` ${a[i++]}`); j++; }
+    else if (j >= b.length || (i < a.length && n[i + 1][j] >= n[i][j + 1])) out.push(`-${a[i++]}`);
+    else out.push(`+${b[j++]}`);
+  }
+  return out.join("\n");
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const cellsOf = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
@@ -31,6 +46,16 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
 }) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [live, setLive] = useState(true);
+  const [code, setCode] = useState<{ at: number; lang: string; title: string; diff: boolean; text: string; before: string } | null>(null);
+  const putCode = () => {
+    if (!code) return;
+    const lang = code.diff ? "diff" : code.lang;
+    const body = code.diff ? lineDiff(code.before, code.text) : code.text.replace(/\n+$/, "");
+    const caption = code.title ? `Table: ${code.title} {#code-${slug(code.title) || "snippet"}}\n` : "";
+    const fence = body.includes("```") ? "````" : "```";
+    block(`${caption}${fence}${lang}\n${body}\n${fence}`, code.at, code.at);
+    setCode(null);
+  };
   const [page, setPage] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const say = (e: unknown) => onMessage([e instanceof Error ? e.message : String(e)]);
@@ -108,6 +133,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         <button onClick={bullets} title="Bulleted list">List</button>
         <SpecSymbols text={draft} setText={setDraft} area={area} />
         <button onClick={() => setGrid(tableAt(draft, range()[0]))} title="New table, or edit the table at the cursor">Table</button>
+        <button onClick={() => setCode({ at: range()[0], lang: "tcl", title: "", diff: false, text: "", before: "" })} title="Insert a script, constraint or RTL snippet, or a before / after difference">Code / Diff</button>
         <button onClick={() => file.current?.click()} title="Insert a picture file">Figure</button>
         <input ref={file} type="file" accept=".png,.jpg,.jpeg,.gif,.svg" style={{ display: "none" }} aria-label="Figure file"
                onChange={(e) => { picture(e.target.files?.[0]); e.target.value = ""; }} />
@@ -116,6 +142,22 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         <label style={{ marginLeft: "auto" }}><input title="Show the finished section while you type" type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live preview</label>
       </div>
       <div style={{ color: "#64748b" }}>Select text, then click a button. Tables and figures are numbered by themselves; give one a caption to refer to it.</div>
+      {code && (
+        <div data-testid="spec-code" style={{ border: "1px solid #cbd5e1", padding: 8, marginTop: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <label>Language <input list="code-langs" aria-label="Code language" value={code.lang} disabled={code.diff} onChange={(e) => setCode({ ...code, lang: e.target.value.trim() })} style={{ width: 90 }} /></label>
+            <datalist id="code-langs">{["tcl", "perl", "sv", "vhdl", "sdc", "upf", "python", "bash", "yaml"].map((x) => <option key={x} value={x} />)}</datalist>
+            <input aria-label="Code caption" title="Optional caption" placeholder="Caption (optional)" value={code.title} onChange={(e) => setCode({ ...code, title: e.target.value })} style={{ width: 260 }} />
+            <label><input type="checkbox" checked={code.diff} onChange={(e) => setCode({ ...code, diff: e.target.checked })} /> Before / after difference</label>
+          </div>
+          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+            {code.diff && <textarea aria-label="Code before" placeholder="Before" value={code.before} onChange={(e) => setCode({ ...code, before: e.target.value })} rows={8} style={{ flex: 1, fontFamily: "Consolas, monospace" }} />}
+            <textarea aria-label="Code text" placeholder={code.diff ? "After" : "Paste the code"} value={code.text} onChange={(e) => setCode({ ...code, text: e.target.value })} rows={8} style={{ flex: 1, fontFamily: "Consolas, monospace" }} />
+          </div>
+          <button disabled={!code.text.trim() && !code.before.trim()} onClick={putCode}>Put into text</button>
+          <button onClick={() => setCode(null)}>Close code</button>
+        </div>
+      )}
       {grid && (
         <div data-testid="spec-grid" style={{ border: "1px solid #cbd5e1", padding: 8, marginTop: 6, overflow: "auto" }}>
           <input title="Caption of the table; needed to number it and refer to it" aria-label="Table caption" placeholder="Caption (needed to number and refer to it)" value={grid.title}

@@ -136,3 +136,12 @@ def test_delete_and_clone(tmp_path):
     delete_spec(tmp_path, "dma")
     delete_ecr(tmp_path, "ECR0001")
     assert not first.exists() and not (tmp_path / "spec" / "dma").exists() and (tmp_path / "spec" / "ecr" / "ECR0002").is_dir()
+
+
+def test_code_and_diff_blocks():
+    from socrtl.services.spec_export import markdown
+
+    html = markdown("```tcl\nset a \"x<y\" # note\n```\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```\n\n```foo\n<b>\n```")
+    assert '<span class="c-k">set</span>' in html and "x&lt;y" in html and '<span class="c-c"># note</span>' in html
+    assert '<span class="d-del">-old</span>' in html and '<span class="d-add">+new</span>' in html
+    assert "&lt;b&gt;" in html and "<b>" not in html
