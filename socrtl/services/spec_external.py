@@ -39,7 +39,7 @@ def copy_in(path: str, root: Path, name: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         raise SpecError(f"'{name}': a spec name has letters, digits, _ and - only")
     target = root / "spec" / name
-    if target.exists():
+    if target.exists() or any(p.name.lower() == name.lower() for p in (root / "spec").glob("*")):
         raise SpecError(f"{target} already exists: nothing written")
     data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict):

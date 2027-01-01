@@ -1,9 +1,14 @@
-# Handoff (last updated 2026-12-31, release 2026.12.35)
+# Handoff (last updated 2027-01-01, release 2026.12.35)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
+
+### Live-trial feedback & additions for RICA (2027-01-01, post-`3564194`)
+Full details added as **Part 4** of **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (no source files edited by Gemini).
+- **Immediate fixes:** 3-way case-sensitivity (`spec/rgx` vs `RGX` across NTFS, `SpecPanel.tsx`, `ecr_service.records_of()`, and `new_spec`/`copy_in`); remove sticky `localStorage` prefill in `useEcrInput()` (`Ecr.tsx`) and keep manual links on toggle; fix `/api/spec/signals` `422` for `ecr/<ID>` timing editor; fix `design_dossier` `Path(tmp)` bug dropping ECR history (`spec_export.py`); fix sticky `Docs` preview header overlap, dark-input/white-modal CSS clash, collateral `Status` dropdown (auto `n/a` when `Impacted = no`), `dirty` check before `New ECR`, and Redmine prefix hint.
+- **New requested additions:** 2-way clickable ECR ↔ Spec chips + searchable `IPs` picker; **Delete Spec** & **Delete ECR** buttons (with folder confirmation + `changes/` warning, never deleting history); **ECR `Browse...`** + list search/filter + quick-edit diagram buttons; **universal cross-document reuse & cloning** (Spec ↔ Spec, ECR ↔ ECR, Spec ↔ ECR via `Insert from Spec / ECR...` with Link `[@spec:...#...]`, Live Include `{{include: ...}}`, Copy snapshot, plus `Clone Spec`/`Clone ECR`); **`Code / Diff` toolbar button** for `tcl`/`perl`/`sv`/`vhdl`/`sdc`/`upf`/etc. with Before/After diff generator and offline syntax highlighting; **scope-filtered export** (matching block/sub-blocks including uncompiled drafts + RTL-closure change sets, defaulting Appendix B filter chips to in-scope ECRs).
 
 ### NEW SESSION: start here (RICA, 2026-12-31)
 **State:** branch `HDL_BOX`. Spec Studio requirements 39 to 47 and the fixes below are in the commit titled "Spec Studio: browse, diagrams, address map, ...". Not in any installer (next release would be `2026.12.36`, not requested).

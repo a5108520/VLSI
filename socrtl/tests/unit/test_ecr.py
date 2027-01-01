@@ -91,3 +91,30 @@ def test_url_references_are_not_ecr_records_and_the_dossier_lists_records(tmp_pa
     new_ecr(tmp_path, "ECR0008", "Listed")
     assert record(tmp_path, "http://redmine/issues/1") is None
     assert "Listed" in _changes_v2({"change_sets": [{"refs": ["ECR0008"]}]}, None, tmp_path)
+
+
+def test_spec_names_ignore_case_and_signals_and_dossier_records_work(tmp_path):
+    from threading import RLock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.spec_routes import register
+    from socrtl.services.ecr_service import records_of
+    from socrtl.services.spec_export import render_spec
+    from socrtl.services.spec_service import SpecError, new_spec
+
+    new_spec(None, tmp_path, "rgx")
+    with pytest.raises(SpecError):
+        new_spec(None, tmp_path, "RGX")
+    spec = new_ecr(tmp_path, "ECR0001", "Case") / "ecr.yaml"
+    spec.write_text(spec.read_text().replace("ips: []", "ips: [RGX]"))
+    assert [r["id"] for r in records_of(tmp_path, "rgx")] == ["ECR0001"]
+    other = tmp_path / "other"
+    new_spec(None, other, "temp")
+    (other / "spec" / "temp" / "spec.yaml").write_text("module: rgx\ndraft: true\n")
+    assert "ECR history" in render_spec(None, other, "temp", records_root=tmp_path)
+    app = FastAPI()
+    register(app, lambda: None, RLock(), None, lambda: tmp_path)
+    got = TestClient(app).get("/api/spec/signals", params={"ip": "ecr/ECR0001"})
+    assert got.status_code == 200 and "signals" in got.json()

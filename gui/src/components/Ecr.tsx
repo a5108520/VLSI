@@ -62,6 +62,11 @@ export const refLabel = (ref: string) => {
 /** ECR number(s) + reason, as asked before an apply (the last ECR typed is proposed again). */
 export function useEcrInput(): [EcrInput, (v: EcrInput) => void] {
   const [v, setV] = useState<EcrInput>(() => ({ refs: localStorage.getItem(LAST) ?? "", reason: "", link: localStorage.getItem(LAST_LINK) ?? "" }));
+  // with ECRs to tick, the remembered number is not proposed: each apply chooses its own
+  useEffect(() => {
+    const first = v;
+    api.ecrList().then((r) => { if (r.ecrs.some((e) => e.status !== "closed" && e.status !== "rejected")) setV((now) => (now === first ? { ...now, refs: "", link: "" } : now)); }).catch(() => {});
+  }, []);
   return [v, (x) => { setV(x); localStorage.setItem(LAST, x.refs); localStorage.setItem(LAST_LINK, x.link ?? ""); }];
 }
 
@@ -73,8 +78,14 @@ function EcrPick({ value, onChange, ips, testid }: { value: EcrInput; onChange: 
   const chosen = splitRefs(value.refs);
   const toggle = (id: string) => {
     const typed = value.refs.split(/[\s,;]+/).filter(Boolean);
-    const next = chosen.includes(id) ? typed.filter((t) => splitRefs(t)[0] !== id) : [...typed, id];
-    onChange({ ...value, refs: next.join(" "), link: "" });
+    const off = chosen.includes(id);
+    let next = off ? typed.filter((t) => splitRefs(t)[0] !== id) : [...typed, id];
+    let link = value.link ?? "";
+    if (link && chosen.length === 1) {   // the link belongs to the one number typed so far
+      if (off && chosen[0] === id) link = "";
+      else if (next.length > 1) { next = next.map((t) => (splitRefs(t)[0] === chosen[0] && !t.includes("=") ? `${t}=${link}` : t)); link = ""; }
+    }
+    onChange({ ...value, refs: next.join(" "), link });
   };
   return <div className="small" data-testid={`${testid}-pick`} style={{ display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 80, overflow: "auto", width: "100%" }}>
     {list.map((e) => <label key={e.id} title={`${e.title} (${e.status}, ${e.owner})${e.matches ? ": names a block you are changing" : ""}`}>

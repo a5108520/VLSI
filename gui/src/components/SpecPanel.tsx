@@ -48,6 +48,7 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
     setBusy(false);
   };
   const exists = specs.includes(ip);
+  const taken = specs.find((s) => s.toLowerCase() === ip.toLowerCase());   // one folder on Windows
   const loadSections = () => api.specSections(ip).then((r) => setSections(r.sections)).catch((e) => setLines([String(e)]));
   useEffect(() => { close(); setSections([]); if (exists) loadSections(); }, [ip, exists]);
   // an existing spec chosen from the list opens its first section
@@ -164,11 +165,11 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
           <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "4px 0", flexWrap: "wrap" }}>
             <span>To edit it, copy it into this project as</span>
             <input title="Folder name for the copy in this project" aria-label="Name of the copy" value={copyName} onChange={(e) => setCopyName(e.target.value)} />
-            <button title="Copy the whole spec into this project so it can be edited" disabled={busy || !/^[A-Za-z0-9_-]+$/.test(copyName) || specs.includes(copyName)}
+            <button title="Copy the whole spec into this project so it can be edited" disabled={busy || !/^[A-Za-z0-9_-]+$/.test(copyName) || specs.some((s) => s.toLowerCase() === copyName.toLowerCase())}
               onClick={() => run(async () => { const r = await api.specCopyIn(other.folder, copyName); await load(); setOther(null); openSpec(copyName); return [`Copied to ${r.folder}`]; })}>Copy into this project</button>
             <button aria-pressed={direct} title="Change the section texts of the original files" onClick={() => setDirect(!direct)}>Edit the original</button>
             <button title="Close the read-only view" onClick={() => setOther(null)}>Close view</button>
-            {specs.includes(copyName) && <span style={{ color: "#b45309" }}>That name is already used.</span>}
+            {specs.some((s) => s.toLowerCase() === copyName.toLowerCase()) && <span style={{ color: "#b45309" }}>That name is already used.</span>}
           </div>
           {direct && <SpecOriginal folder={other.folder} onSaved={() => api.specExternal(other.folder).then(setOther).catch((e) => setLines([String(e)]))} />}
           <iframe title="Spec from another folder" data-testid="spec-other-page" sandbox="allow-scripts" srcDoc={other.html} style={{ width: "100%", height: "50vh", border: "1px solid #cbd5e1" }} />
@@ -181,16 +182,17 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
         <span style={{ fontSize: 12, color: "#64748b" }}>Block to describe: <code>{instance ?? "the top module"}</code> (click another in the hierarchy first to change it)</span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "4px 10px", fontSize: 12, marginTop: 6, alignItems: "center" }}>
-        <button title="Document an existing block: ports and sub-blocks stay tied to the RTL" disabled={busy || !valid || exists}
+        <button title="Document an existing block: ports and sub-blocks stay tied to the RTL" disabled={busy || !valid || !!taken}
                 onClick={() => run(async () => { const r = await api.specNew(ip, instance); await load(); return [`Created ${r.folder}`]; })}>New from RTL</button>
         <span>Document an existing block. Ports and sub-blocks stay tied to the RTL; you write the text.</span>
-        <button title="Editable copy of the block's ports, sub-blocks and wiring; the RTL is not changed" disabled={busy || !valid || exists} data-testid="spec-import"
+        <button title="Editable copy of the block's ports, sub-blocks and wiring; the RTL is not changed" disabled={busy || !valid || !!taken} data-testid="spec-import"
                 onClick={() => run(async () => { const r = await api.specImport(ip, instance); await load(); return [`Created a draft in ${r.folder}`, ...r.notes]; })}>New editable copy of design</button>
         <span>Plan changes to an existing block. Ports, blocks and wiring are copied and you can edit them; the RTL is not changed.</span>
-        <button title="Empty spec for a block that does not exist yet" disabled={busy || !valid || exists}
+        <button title="Empty spec for a block that does not exist yet" disabled={busy || !valid || !!taken}
                 onClick={() => run(async () => { const r = await api.specNew(ip, null, true); await load(); return [`Created a draft in ${r.folder}. Use "Edit ports, blocks, wiring" to fill it in.`]; })}>New blank (no RTL)</button>
         <span>Design a block that does not exist yet.</span>
       </div>
+      {taken && !exists && <div style={{ fontSize: 12, color: "#b45309" }}>A spec named <code>{taken}</code> exists (case does not count): open it from the list.</div>}
       {!ip && <div style={{ fontSize: 12, color: "#b45309" }}>Type a name to enable these buttons.</div>}
       {exists && (
         <div style={{ marginTop: 10, borderTop: "1px solid #cbd5e1", paddingTop: 6, fontSize: 12 }}>

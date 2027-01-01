@@ -172,8 +172,8 @@ def record(root: Path, ecr: str, st: T.TraceSettings | None = None) -> dict[str,
             "why": why[:300], "impact": "; ".join(impact)}
 
 
-def records_of(root: Path, ip: str) -> list[dict[str, Any]]:
-    """The ECRs whose ``ips`` name this spec."""
+def records_of(root: Path, ip: str, also: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    """The ECRs whose ``ips`` name this spec, or ``also`` (its module and instance); case does not matter."""
     files = sorted((root / "spec" / "ecr").glob("*/ecr.yaml"))
     if not files:
         return []
@@ -182,7 +182,9 @@ def records_of(root: Path, ip: str) -> list[dict[str, Any]]:
     except EcrError:
         st = T.settings(None)
     found = (record(root, f.parent.name, st) for f in files)
-    return [r for r in found if r and ip in r["ips"]]
+    names = {str(x).lower() for x in (ip, *also) if x}
+    names |= {x.rsplit(".", 1)[-1] for x in names}
+    return [r for r in found if r and names & {x.lower() for x in r["ips"]}]
 
 
 def _version(folder: Path) -> str:

@@ -98,6 +98,7 @@ section.ch1 h3{counter-increment:h2;counter-reset:h3;font-size:16px;color:#0b2a4
 section.ch1 h3::before{content:attr(data-ch) counter(h2) "  "}
 section.ch1 h4{font-size:14px;margin:16px 0 4px}
 .tw{border:0;border-radius:0;max-height:none}
+.tw{overflow:visible}table.grid thead th{position:static}
 table.grid{border-collapse:collapse;border-top:2px solid #0b2a4a;border-bottom:2px solid #0b2a4a}
 table.grid th{position:static;background:#e9eef4;color:#0b2a4a;text-transform:none;letter-spacing:0;font-size:12.5px}
 table.grid th,table.grid td{border:1px solid #c9d1dc}
@@ -193,7 +194,7 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
 
 
 def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None,
-                dossier: dict[str, Any] | None = None) -> str:
+                dossier: dict[str, Any] | None = None, records_root: Path | None = None) -> str:
     """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
     folder = root / "spec" / ip
     try:
@@ -256,14 +257,14 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
     from socrtl.services.ecr_service import records_of, records_table   # here: ecr_service imports this module
 
-    ecrs = records_of(root, ip)
+    ecrs = records_of(records_root or root, ip, (data.get("module"), data.get("instance")))
     if ecrs:
         body.append(_chapter("sec-ecr", len(body) + 1, "ECR history", records_table(ecrs)))
     extra: list[tuple[str, str, str]] = []
     if dossier is not None:
         filelist = dossier.get("filelist")
         extra = [("sec-chk", "Errors and findings", D._findings_v2(model, scope)),
-                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"), root)),
+                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"), records_root or root)),
                  ("sec-fl", "Filelist", f'<pre class="code">{D._esc(filelist)}</pre>' if filelist
                   else '<div class="empty">Not included.</div>')]
         for letter, (sid, title, html) in zip("ABC", extra):
@@ -349,4 +350,4 @@ def design_dossier(model: DesignModel, scope: str | None, *, filelist: str | Non
             shutil.copy(template, Path(tmp) / "spec" / TEMPLATE_FILE)
         for text in (new_spec(model, Path(tmp), ip, path) / "sections").glob("*.md"):
             text.unlink()   # unwritten sections say so, without TODO skeletons
-        return render_spec(model, Path(tmp), ip, schematic, extra)
+        return render_spec(model, Path(tmp), ip, schematic, extra, records_root=root)

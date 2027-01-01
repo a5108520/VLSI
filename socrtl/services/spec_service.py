@@ -193,8 +193,8 @@ def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | Non
     if not re.fullmatch(r"[A-Za-z0-9_-]+", ip):
         raise SpecError(f"'{ip}': a spec name has letters, digits, _ and - only")
     folder = root / "spec" / ip
-    if folder.exists():
-        raise SpecError(f"{folder} already exists: nothing written")
+    if folder.exists() or any(p.name.lower() == ip.lower() for p in (root / "spec").glob("*")):   # also on Linux
+        raise SpecError(f"{folder} already exists (names differing only in case count as the same): nothing written")
     version, sections = load_template(root)
     if draft is not None:   # a draft filled by the caller (import from design)
         model, module, blocks, data = None, ip, draft["blocks"], draft

@@ -1,6 +1,7 @@
 /** ECR screen: the fields and impact list of spec/ecr/<ID>/ecr.yaml, its rationale.md, preview and export. */
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { useEcrSettings } from "./Ecr";
 import { drawingAt, SpecDrawingEditor, type DrawingAt } from "./SpecDrawingEditor";
 import { figureAt, SpecFigureEditor, type FigureAt } from "./SpecFigureEditor";
 import { SpecToolbar } from "./SpecToolbar";
@@ -24,6 +25,8 @@ export function EcrPanel({ onDirty, onMessage }: { onDirty: (dirty: boolean) => 
   const [figure, setFigure] = useState<FigureAt | null>(null);
   const [picture, setPicture] = useState<DrawingAt | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const prefixes = Object.keys(useEcrSettings()?.links ?? {});
+  const ticket = prefixes.length ? `${prefixes[0]}12345 or http://...` : "http://... (no ticket prefix in project.yaml trace.links)";
   const ipList = () => ips.split(",").map((x) => x.trim()).filter(Boolean);
   const dirty = opened !== null && (draft !== opened.rationale || JSON.stringify(data) !== JSON.stringify(opened.data)
     || ipList().join() !== [opened.data.ips ?? []].flat().join());
@@ -40,7 +43,11 @@ export function EcrPanel({ onDirty, onMessage }: { onDirty: (dirty: boolean) => 
       setPage(""); setFigure(null); setPicture(null);
     } catch (e) { say(e); }
   };
-  const create = () => api.ecrNew(id.trim(), title.trim()).then(async (r) => { setId(""); setTitle(""); await load(); await open(r.id); }).catch(say);
+  const create = () => {
+    if (dirty && !window.confirm("Discard the unsaved changes of this ECR?")) return;
+    setOpened(null);
+    api.ecrNew(id.trim(), title.trim()).then(async (r) => { setId(""); setTitle(""); await load(); await open(r.id); }).catch(say);
+  };
   const save = async () => {
     if (!opened) return;
     try {
@@ -74,7 +81,7 @@ export function EcrPanel({ onDirty, onMessage }: { onDirty: (dirty: boolean) => 
             <label title="Where the change stands">Status <select aria-label="Status" value={text(data.status)} onChange={(e) => setData({ ...data, status: e.target.value })}>
               {[...new Set([text(data.status), ...STATUS])].map((s) => <option key={s}>{s}</option>)}</select></label>
             {field("owner", "Owner", "Who drives this change")}
-            {field("redmine", "Redmine", "Ticket number or link, e.g. RM304108")}
+            {field("redmine", "Redmine", `Ticket: ${ticket}`, 220)}
             <label title="Spec names this change touches, comma separated: the ECR then shows in those specs">IPs <input aria-label="IPs" value={ips} onChange={(e) => setIps(e.target.value)} style={{ width: 220 }} /></label>
           </div>
           <table data-testid="ecr-impact" style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
@@ -84,10 +91,13 @@ export function EcrPanel({ onDirty, onMessage }: { onDirty: (dirty: boolean) => 
                 <tr key={n}>
                   <td>{text(r.kind)}</td>
                   <td><select title="Does the change touch this?" aria-label={`${text(r.kind)} impacted`} value={r.impacted === true ? "yes" : r.impacted === false ? "no" : ""}
-                    onChange={(e) => row(n, { impacted: e.target.value === "" ? null : e.target.value === "yes" })}>
+                    onChange={(e) => row(n, { impacted: e.target.value === "" ? null : e.target.value === "yes",
+                      status: e.target.value === "no" ? "n/a" : r.status === "n/a" ? "open" : r.status })}>
                     <option value="">not decided</option><option value="yes">yes</option><option value="no">no</option></select></td>
-                  {(["owner", "summary", "status"] as const).map((k) => <td key={k} style={{ width: k === "summary" ? "50%" : undefined }}>
+                  {(["owner", "summary"] as const).map((k) => <td key={k} style={{ width: k === "summary" ? "50%" : undefined }}>
                     <input title={`${k} of ${text(r.kind)}`} aria-label={`${text(r.kind)} ${k}`} value={text(r[k])} onChange={(e) => row(n, { [k]: e.target.value })} style={{ width: "100%" }} /></td>)}
+                  <td><select title={`status of ${text(r.kind)}`} aria-label={`${text(r.kind)} status`} value={text(r.status)} onChange={(e) => row(n, { status: e.target.value })}>
+                    {[...new Set([text(r.status), "open", "in_review", "done", "n/a"])].map((s) => <option key={s}>{s}</option>)}</select></td>
                 </tr>
               ))}
             </tbody>

@@ -1002,3 +1002,6 @@ table.ipports input.needed { background: color-mix(in srgb, var(--warn) 12%, var
   padding: 3px 10px; border-radius: 12px; background: var(--menu-bg, var(--sidebar)); border: 1px solid var(--bd);
   color: var(--ink2); font-size: 11px; box-shadow: var(--shadow); }
 .sch-fast-chip button { font-size: 11px; padding: 1px 7px; }
+
+/* Spec Studio is a light page in every theme: its controls must be light too */
+[data-testid="spec-panel"] { color-scheme: light; --input: #fff; --ink: #0b1324; --bd: #cbd5e1; --btn2: #e8edf5; --btn2-h: #d8e0ee; }

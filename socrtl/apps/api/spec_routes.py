@@ -347,6 +347,15 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     @app.get("/api/spec/signals", tags=["spec"])
     def spec_signal_list(ip: str) -> dict[str, Any]:
         """Ports and sub-block pins, to pick from in the timing editor."""
+        if ip.startswith("ecr/"):   # those of the specs the ECR names
+            def read(_m: Any, root: Path) -> dict[str, Any]:
+                try:
+                    names = {x.lower() for x in [ECR.open_ecr(root, ip[4:])["data"].get("ips") or []][0]}
+                except (ECR.EcrError, TypeError, AttributeError) as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                specs = [p.parent.name for p in sorted((root / "spec").glob("*/spec.yaml")) if p.parent.name.lower() in names]
+                return {"signals": [x for n in specs for x in spec_signals(None, root, n)]}
+            return read_files(read)
         if not SpecName.fullmatch(ip):
             raise HTTPException(422, "not a spec name")
         return run(lambda m, root: {"signals": spec_signals(None if is_draft(root, ip) else m, root, ip)})

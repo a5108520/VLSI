@@ -269,3 +269,80 @@ collaterals:
 2. **Phase 2 — ECR Studio Core (`spec/ecr/<ID>/`) + Base/Delta Diagrams:** Implement `ecr_template.yaml`, `New ECR` launcher (3 base modes: `spec:<ip>`, `rtl:<inst>`, `none`), shared `SpecToolbar`/`SpecTables`/`SpecDrawingEditor` delta overlay, unified color-coded Delta SVG + side-by-side Before/After SVG, All-Collateral Impact Matrix, and `ECR<ID>_review.html` export + Redmine snippet.
 3. **Phase 3 — Parallel-Safe Integration, Spec Sync & Reflection:** Context-ranked multi-select ECR picker on Apply, per-change-set ECR binding, parallel overlap warnings, `ecr check` vs compiled RTL, Git/SVN `[ECR...]` commit pickup, bidirectional **Promote ECR → Spec** & **`Update Spec from ECRs`** (with `synced_ecrs`, `origin_ecr`, 3-state governance, and rollback), and automatic enrichment of **Target Spec HTML**, **Change Report**, and **Design Dossier**.
 4. **Phase 4 — Spec Studio Depth & UX Polish:** Tabbed dark-themed workspace, side-by-side live preview, bitfield registers + SystemRDL/IP-XACT/CSV, Clock/Reset/Power/CDC summary, Draft→RTL bind + GUI shells button, SoC roll-up page, and DOCX/PDF export.
+
+---
+
+## Part 4 — Live-Trial Findings & Next Additions (2027-01-01, post-`3564194`)
+
+After RICA shipped commit `3564194` (ECR GUI screen, `EcrPick` on Apply, dossier fallback ECR table, draft preview without write lock, review fixes), a live browser trial and code review surfaced the concrete fixes and next feature requests below.
+
+### 4.1 Immediate bug fixes from `3564194` & live browser trial
+
+1. **3-way case-sensitivity fix (Windows NTFS vs. GUI vs. ECR):**
+   - Today NTFS treats `spec\rgx` and `spec\RGX` as the same folder (backend refuses `RGX` as *"already exists"*), while `SpecPanel.tsx` (`specs.includes(ip)`) and `ecr_service.records_of()` (`ip in r["ips"]`) are both case-sensitive — silently breaking `ECR0001` (`IPs: RGX`) → `spec/rgx` linking and confusing the `New ...` buttons.
+   - **Fix:** Match spec names case-insensitively in `SpecPanel.tsx` (`s.toLowerCase() === ip.toLowerCase()`) and `ecr_service.records_of()` (plus match a spec's `module` / `instance` and planned sub-blocks). Reject case-colliding spec names in `new_spec` / `copy_in` on **all OSes** so Linux never creates `spec/rgx` + `spec/RGX`.
+2. **Remove sticky `localStorage` prefill in `useEcrInput()` (`gui/src/components/Ecr.tsx` L61–76):**
+   - Pre-filling `refs` from `socbuilder.lastEcr` causes `EcrPick.toggle()` to append a second ECR (silently stamping `"ECR0001 ECR0007"`) or silently reuse a stale ECR on Apply. Toggling a checkbox also resets `link: ""` unconditionally, erasing a manually typed link.
+   - **Fix:** Default `refs` to `""` when open ECRs exist in `EcrPick` (require explicit selection for parallel safety), and preserve manual links for non-toggled entries.
+3. **Timing editor `422` in `EcrPanel` (`EcrPanel.tsx` L103 + `SpecFigureEditor.tsx` L47):**
+   - `EcrPanel` passes `ip="ecr/ECR0001"` to `SpecFigureEditor`, which calls `GET /api/spec/signals?ip=ecr/ECR0001` → rejected with `422 "not a spec name"`.
+   - **Fix:** Extend `/api/spec/signals` to accept `ecr/<ID>` (returning ports/pins from the ECR's listed `ips`), or skip the request cleanly when `ips` is empty.
+4. **`design_dossier` temp-dir ECR bug (`socrtl/services/spec_export.py` L345–352):**
+   - When generating a fallback dossier for a block with no written `spec/<ip>/`, `design_dossier` creates a temporary spec in `Path(tmp)` and calls `render_spec(..., Path(tmp), ip)`. `records_of(Path(tmp), ip)` scans the empty temp folder instead of `project.root_dir`, dropping all ECRs from `ECR history`.
+   - **Fix:** Pass real `project.root_dir` for `records_of()` regardless of where the temp spec files live.
+5. **Visual & form bugs observed in screenshots:**
+   - **Sticky preview header overlap:** the dark-navy `<ip> Docs` sticky bar inside the preview iframe covers scrolled table headers (`Offset | Name | Bits | Access | Reset | Description`).
+   - **Light/dark theme clash:** `SpecPanel.tsx` hardcodes `background: "#fff"` while inheriting dark-theme `<input>` / `<button>` colors from app CSS, making form rows/impact tables look like heavy dark bars on bright white.
+   - **Collateral `Status` UX:** change `Status` in `EcrPanel.tsx` from a free-text `<input>` to a `<select>` (`open | in_review | done | n/a`) and auto-set `n/a` when `Impacted` changes to `no`.
+   - **Unsaved guard on `New ECR`:** `create()` (`EcrPanel.tsx` L40) creates the new folder on disk before checking `dirty` on the currently open ECR — confirm discard first.
+   - **Redmine input guidance:** `#12345` won't link unless `project.yaml` `trace.links` defines `#`; show the project's configured prefix (e.g., `RM12345` or full `http://...` URL) in the placeholder/tooltip.
+
+### 4.2 Navigation, delete, & ECR browser
+
+1. **2-way clickable ECR ↔ Spec links + IP picker:**
+   - Replace/augment the bare `IPs` text input in `EcrPanel.tsx` with a searchable dropdown/checklist of existing specs and design blocks (warning gently if a typed IP has no spec yet).
+   - Under `Open: <ip>` in `SpecPanel.tsx`, show clickable `Linked ECRs: [ECR0001: ...]` chips (opening that ECR directly).
+   - Inside `EcrPanel.tsx`, show clickable `[Open spec: rgx]` chips for each linked IP.
+2. **Delete Spec & Delete ECR buttons:**
+   - Add explicit **Delete spec** and **Delete ECR** buttons with confirmation naming the exact folder (`spec/<ip>/` or `spec/ecr/<ID>/`).
+   - Before deleting an ECR, warn if applied change sets in `changes/` reference it (and never delete `changes/` history).
+   - Backend: `DELETE /api/spec/{ip}` and `DELETE /api/spec/ecr/{id}` under the write lock, rejecting traversal and non-matching folders.
+3. **ECR `Browse...` + search/filter + quick-edit diagrams:**
+   - Mirror Spec Studio's `Browse...` (`PathBrowser` picking an external `ecr.yaml` → read-only preview → **Copy into this project** or **Edit original**).
+   - Add a quick search/filter box + `"hide closed/rejected"` toggle on the ECR list so it stays usable at 20+ ECRs.
+   - Add the `"Diagrams in this section"` quick-edit buttons (already in `SpecPanel.tsx`) to `EcrPanel.tsx`.
+
+### 4.3 Universal cross-document reuse & cloning (Spec ↔ Spec, ECR ↔ ECR, Spec ↔ ECR)
+
+Any Spec or ECR should be able to extract, reference, include, or clone **tables, figures, diagrams (`drawing`/`fsm`/`timing`), register tables, or sections** from **any other Spec or ECR** — always keyed by stable anchor IDs (`{#tbl-...}`, `{#fig-...}`, `{#sec-...}`), never fragile display numbers (`Table 1-1`).
+
+1. **`Insert from Spec / ECR...` button in `SpecToolbar` (shared by both studios):**
+   - Pick any source Spec or ECR → list its anchored Tables, Figures, Diagrams, and Sections → choose one of 3 modes:
+     - **Link:** `[@spec:spec2#tbl-prio]` or `[@ecr:ECR0001#fig-qchan]` → resolves to live numbering with a clickable link.
+     - **Live Include (transclusion):** `{{include: spec/spec2#tbl-prio}}` or `{{include: ecr/ECR0001#fig-qchan}}` → embeds the rendered item at preview/export time, auto-numbered in the host document (e.g., `Table 4-2`) with a subtle `from ECR0001` note. Edit once, always in sync.
+     - **Clone / Copy snapshot:** copies the Markdown source (and copies any referenced `images/*` into the destination folder) so the engineer can edit it independently (e.g., copying `Table 3-1` from a Spec into an ECR to author the "After" version).
+2. **`Clone Spec` and `Clone ECR` actions:**
+   - Create a new Spec or ECR initialized from an existing one (copying structure/text/images under a new validated name/ID, never overwriting).
+
+### 4.4 Code & diff snippets in `SpecToolbar` (Tcl, Perl, SV, VHDL, SDC, UPF, ...)
+
+Engineers often need to document script, constraint, or RTL changes (`tcl`, `perl`, `sdc`, `upf`, `sv`, `vhdl`, `python`, `bash`, `yaml`, `diff`) directly inside Spec Studio or ECR Studio.
+
+1. **`Code / Diff` button in `SpecToolbar`:**
+   - Choose language (`tcl`, `perl`, `sv`, `vhdl`, `sdc`, `upf`, `python`, `bash`, `yaml`, `diff`, or custom) plus optional caption/anchor (e.g., `Code: SDC clock-group update {#code-sdc}`).
+   - **Before / After Diff mode:** two side-by-side paste boxes (*Before* vs. *After*) that automatically generate a unified ```` ```diff ```` fenced block.
+2. **Self-contained offline HTML rendering (zero external JS/CDN):**
+   - Render ```` ```diff ```` blocks with green (`+`), red (`-`), and blue (`@@`) highlighting, line numbers, language badge, and a copy button.
+   - Lightweight server-side syntax highlighting (keywords / comments / strings) for `tcl`, `perl`, `sv`, `vhdl`, `sdc`, `upf`, `python`, and `bash`.
+
+### 4.5 Scope-filtered export (Spec & Design Dossier)
+
+When exporting a scope `S` (e.g., `soc_top.u_dma`):
+1. **Collect all In-Scope ECRs** (union of):
+   - ECRs whose `ips` match `S`'s spec name, module name, **or any sub-instance/sub-block inside `S`** (including uncompiled/planned sub-blocks in draft specs).
+   - ECRs tagged on applied change sets whose modified files belong to `S`'s RTL closure / filelist.
+   - Always read `spec/ecr/` from the real `project.root_dir` (fixing the `Path(tmp)` bug in §4.1.4).
+2. **Display cleanly in two linked places:**
+   - **`ECR history` chapter:** columns `ECR | Title | Status | Scope (This block / Sub-block u_fifo / Applied in RTL / Planned) | Redmine | Why | Impact`, linking each applied ECR to its diff in Appendix B.
+   - **`Appendix B: Changes and review`:** default the ECR filter chips to **In-Scope ECRs** (with a `"Show all project ECRs"` toggle) so reviewers see only relevant ECR records, RTL diffs, and equivalence checks.
+   - *(Optional)* Bundle/link each in-scope `ECRxxxx_review.html` inside `out/out_<scope>_<date>/` so offline reviewers can click straight into the full ECR page.
