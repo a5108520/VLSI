@@ -1434,6 +1434,57 @@ function create(db, { HttpError, audit, nowD }) {
     for (const it of items) st.run(empId, period, it.project, it.pct, actorEmail, ts);
   }
 
+  function computeAssignedPeriodsForEmp(empId) {
+    const curP = defaultPeriod();
+    const byP = new Map();
+    const ensure = p => {
+      let e = byP.get(p);
+      if (!e) { e = { actualNames: new Set(), actualCount: 0, actualPct: 0, planPairs: new Set(), planCount: 0, planPct: 0 }; byP.set(p, e); }
+      return e;
+    };
+    for (const r of all('SELECT period, project_name, pct FROM plan_allocation WHERE employee_id=? AND pct > 0', empId)) {
+      if (!isPeriod(r.period)) continue;
+      const e = ensure(r.period);
+      e.actualCount++;
+      e.actualPct += Math.round(Number(r.pct) || 0);
+      e.actualNames.add(normKey(r.project_name));
+    }
+    const projs = all(`SELECT p.id, p.name, p.subproject, p.period, p.start_month, p.start_part, p.duration_months, SUM(r.alloc_pct) pct
+      FROM plan_roster r
+      JOIN plan_project p ON p.id = r.project_id
+      WHERE r.employee_id = ? AND p.status = 'Active' AND p.visibility = 'public' AND r.alloc_pct > 0
+      GROUP BY p.id
+      ORDER BY p.updated_at DESC, p.id DESC`, empId);
+    for (const p of projs) {
+      const spanned = spannedPeriods(p.period, p.duration_months, p.start_month, p.start_part);
+      const pair = normKey(p.name) + '|' + normKey(p.subproject);
+      const fullN = normKey(projFullLabel(p.name, p.subproject));
+      const baseN = normKey(p.name);
+      const pct = Math.round(Number(p.pct) || 0);
+      for (const qp of spanned) {
+        const e = ensure(qp);
+        if (e.planPairs.has(pair)) continue;
+        e.planPairs.add(pair);
+        if (e.actualNames.has(fullN) || (!p.subproject && e.actualNames.has(baseN))) continue;
+        e.planCount++;
+        e.planPct += pct;
+      }
+    }
+    return [...byP.entries()]
+      .filter(([, v]) => v.actualCount > 0 || v.planCount > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([period, v]) => ({
+        period,
+        actualCount: v.actualCount,
+        planCount: v.planCount,
+        actualPct: v.actualPct,
+        planPct: v.planPct,
+        totalPct: v.actualPct + v.planPct,
+        isCurrent: period === curP,
+        isUpcoming: period > curP,
+      }));
+  }
+
   function allocationsGet(me, q, year) {
     const sc = scopeOf(me);
     const period = parsePeriod(q);
@@ -1460,11 +1511,13 @@ function create(db, { HttpError, audit, nowD }) {
         UNION SELECT DISTINCT (name || ' / ' || subproject) n FROM plan_project WHERE name<>'' AND subproject<>''
         UNION SELECT DISTINCT project_name n FROM plan_allocation WHERE project_name<>''`).map(r => r.n)
     )].sort((a, b) => a.localeCompare(b));
+    const assignedPeriods = me && me.id > 0 ? computeAssignedPeriodsForEmp(me.id) : [];
+    const mergedPeriods = [...new Set(periodList(period).concat(assignedPeriods.map(x => x.period)))].sort();
 
     if (!sc.isManager) {
       const own = allEngs.find(e => e.id === me.id);
       return {
-        year, period, periods: periodList(period), planMode, canManage: false, selfOnly: true,
+        year, period, periods: mergedPeriods, assignedPeriods, planMode, canManage: false, selfOnly: true,
         knownProjects,
         engineers: own ? [{
           id: own.id, code: own.code, name: own.name, email: own.email,
@@ -1546,7 +1599,7 @@ function create(db, { HttpError, audit, nowD }) {
     });
 
     return {
-      year, period, prevPeriod: prevPeriod(period), periods: periodList(period),
+      year, period, prevPeriod: prevPeriod(period), periods: mergedPeriods, assignedPeriods,
       includeUnapproved, planMode,
       provisionalCount: filtered.filter(e => isProvSrc(e.skillSource)).length,
       canManage: true, selfOnly: false, knownProjects,

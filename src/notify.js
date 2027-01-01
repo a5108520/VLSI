@@ -54,7 +54,7 @@ function create(db, { HttpError }) {
                 ? 'Returned by manager: "' + (r.decision_comment || '') + '". Update and resubmit.'
                 : 'Your manager requested your ' + r.period + ' project allocation update.' + (r.note ? ' Note: ' + r.note : ''),
               ts: r.decided_at || r.requested_at || '',
-              href: '#planning/allocations',
+              href: '#planning/allocations/' + r.period,
             });
           } else if (r.status === 'Submitted' || r.status === 'Approved') {
             sent.push({
@@ -65,7 +65,7 @@ function create(db, { HttpError }) {
                 ? 'Your ' + r.period + ' allocation update was approved.' + (r.decision_comment ? ' Comment: ' + r.decision_comment : '')
                 : 'Waiting for manager approval.',
               ts: r.decided_at || r.submitted_at || '',
-              href: '#planning/allocations',
+              href: '#planning/allocations/' + r.period,
             });
           }
         }
@@ -77,9 +77,46 @@ function create(db, { HttpError }) {
             title: 'Approve allocation update (' + r.ename + ')',
             text: r.period + ': ' + r.ename + ' submitted an allocation update for your review.',
             ts: r.submitted_at || '',
-            href: '#planning/allocations',
+            href: '#planning/allocations/' + r.period,
           });
         }
+      }
+    } catch (_) { /* table not created in legacy unit tests */ }
+    try {
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const ownerMap = new Map(all('SELECT lower(email) em, name FROM employee').map(x => [x.em, x.name]));
+      const assigns = all(`SELECT p.id, p.name, p.subproject, p.scenario, p.period, p.start_month, p.start_part,
+          p.duration_months, p.created_by, p.updated_at,
+          SUM(r.alloc_pct) pct, GROUP_CONCAT(DISTINCT r.skill_code) skills
+        FROM plan_roster r
+        JOIN plan_project p ON p.id = r.project_id
+        WHERE r.employee_id = ? AND p.status = 'Active' AND p.visibility = 'public' AND r.alloc_pct > 0
+        GROUP BY p.id
+        ORDER BY p.updated_at DESC, p.id DESC`, me.id);
+      for (const p of assigns) {
+        const sm = (Number(p.start_month) === 2 || Number(p.start_month) === 3) ? Number(p.start_month) : 1;
+        const spRaw = String(p.start_part || '').trim().toUpperCase();
+        const sp = spRaw === 'M' || spRaw === 'E' ? spRaw : 'B';
+        const qIdx = /^\d{4}-Q([1-4])$/.test(p.period) ? Number(p.period.slice(6)) - 1 : 0;
+        const startLbl = p.period + ' · ' + MONTHS[qIdx * 3 + (sm - 1)] + '/' + sp;
+        const durNum = Math.round(Math.max(0.25, Number(p.duration_months) || 3) * 10) / 10;
+        const durStr = (Number.isInteger(durNum) ? String(durNum) : durNum.toFixed(1)) + 'm';
+        const sub = String(p.subproject || '').trim();
+        const name = String(p.name || '').trim();
+        const label = sub ? name + ' / ' + sub : name;
+        const skillsStr = String(p.skills || '').split(',').filter(Boolean).sort().join(', ');
+        const pct = Math.round(Number(p.pct) || 0);
+        const ownerEmail = String(p.created_by || '').trim();
+        const owner = ownerEmail ? (ownerMap.get(ownerEmail.toLowerCase()) || ownerEmail) : '';
+        const sig = pct + ':' + p.period + ':' + sm + ':' + sp + ':' + durStr;
+        sent.push({
+          key: 'passign:' + p.id + ':' + sig,
+          kind: 'planning',
+          title: 'Assigned to project: ' + label + ' (' + pct + '%)',
+          text: startLbl + ' (' + durStr + ')' + (skillsStr ? ' · ' + skillsStr : '') + (owner ? ' · Planned by ' + owner : ''),
+          ts: p.updated_at || '',
+          href: '#planning/allocations/' + p.period,
+        });
       }
     } catch (_) { /* table not created in legacy unit tests */ }
   }

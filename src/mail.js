@@ -143,6 +143,49 @@ function create(db, { dir }) {
         summary: 'Your change request for ' + c.ename + more + ' was ' + c.decision.toLowerCase() + '. Open the dashboard for details.',
         body: 'Your change request for ' + c.ename + ' was ' + c.decision.toLowerCase() + '.\n\n' + lines + (c.decision_comment ? '\n\nComment: ' + c.decision_comment : '') + link('#requests') });
     }
+    try {
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const assigns = all(`SELECT p.id, p.name, p.subproject, p.scenario, p.period, p.start_month, p.start_part,
+          p.duration_months, p.created_by, p.updated_at,
+          r.employee_id, SUM(r.alloc_pct) pct, GROUP_CONCAT(DISTINCT r.skill_code) skills
+        FROM plan_roster r
+        JOIN plan_project p ON p.id = r.project_id
+        JOIN employee e ON e.id = r.employee_id
+        WHERE p.status = 'Active' AND p.visibility = 'public' AND e.active = 1 AND r.alloc_pct > 0
+        GROUP BY p.id, r.employee_id
+        ORDER BY p.id, r.employee_id`);
+      for (const row of assigns) {
+        const e = emp.get(row.employee_id);
+        if (!e || !e.email) continue;
+        const ownerEmail = String(row.created_by || '').trim();
+        const owner = ownerEmail ? (empByEmail.get(ownerEmail.toLowerCase()) || ownerEmail) : '';
+        const sm = (Number(row.start_month) === 2 || Number(row.start_month) === 3) ? Number(row.start_month) : 1;
+        const spRaw = String(row.start_part || '').trim().toUpperCase();
+        const sp = spRaw === 'M' || spRaw === 'E' ? spRaw : 'B';
+        const qIdx = /^\d{4}-Q([1-4])$/.test(row.period) ? Number(row.period.slice(6)) - 1 : 0;
+        const startLbl = row.period + ' · ' + MONTHS[qIdx * 3 + (sm - 1)] + '/' + sp;
+        const durNum = Math.round(Math.max(0.25, Number(row.duration_months) || 3) * 10) / 10;
+        const durStr = (Number.isInteger(durNum) ? String(durNum) : durNum.toFixed(1)) + 'm';
+        const sub = String(row.subproject || '').trim();
+        const name = String(row.name || '').trim();
+        const label = sub ? name + ' / ' + sub : name;
+        const skillsStr = String(row.skills || '').split(',').filter(Boolean).sort().join(', ');
+        const pct = Math.round(Number(row.pct) || 0);
+        const sig = pct + ':' + row.period + ':' + sm + ':' + sp + ':' + durStr;
+        const key = 'passign:' + row.id + ':' + e.code + ':' + sig;
+        const href = '#planning/allocations/' + row.period;
+        const subject = 'Project assignment: ' + label + ' (' + pct + '%, ' + row.period + ')';
+        const summary = 'You are assigned to ' + label + ' at ' + pct + '% (' + startLbl + ', ' + durStr + (skillsStr ? ', ' + skillsStr : '') + ')' + (owner ? ' — planned by ' + owner : '') + '. Open My Allocation to review.';
+        const body = 'Hello ' + e.name + ',\n\nYou have been assigned to a public active project plan:\n\n' +
+          '- Project: ' + label + '\n' +
+          '- Allocation: ' + pct + '%\n' +
+          '- Schedule: ' + startLbl + ' (' + durStr + ')\n' +
+          (skillsStr ? '- Skill(s): ' + skillsStr + '\n' : '') +
+          (owner ? '- Plan owner: ' + owner + '\n' : '') +
+          link(href);
+        out.push({ key, to: [e.email], subject, href, summary, body });
+      }
+    } catch (_) { /* plan tables absent in minimal DBs */ }
     return out;
   }
 

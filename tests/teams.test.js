@@ -145,5 +145,35 @@ async function res(items, tok) {
 
   r = await callApi('GET', '/api/admin/teams', 'eng.a01@example.com');
   check('engineer cannot trigger Teams scan -> 403', (await callApi('POST', '/api/admin/teams/scan', 'eng.a01@example.com', {})).s === 403, 'expected 403');
+  // ---- Public Active project assignment Teams Adaptive Card
+  const capT = await callApi('GET', '/api/planning/capacity?period=2029-Q4', 'head.dept@example.com');
+  const engT = capT.j && capT.j.engineers && capT.j.engineers.find(e => e.code === 'A02');
+  if (engT) {
+    const pDrT = await callApi('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'TeamsAssign-Draft', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'public', status: 'Draft', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engT.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    await adm('POST', '/api/admin/teams/scan', {});
+    evCards = await drain();
+    check('no Teams assignment card queued for Draft plan',
+      !evCards.some(c => /Project assignment:/.test(c.text)),
+      evCards.map(c => c.to));
+
+    const pAcT = await callApi('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'TeamsAssign-Pub', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'public', status: 'Active', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engT.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    await adm('POST', '/api/admin/teams/scan', {});
+    evCards = await drain();
+    const paCard = evCards.find(c => c.to === 'eng.a02@example.com' && /Project assignment: TeamsAssign-Pub \(50%, 2029-Q4\)/.test(c.text));
+    check('Public Active assignment sends privacy-safe Teams Adaptive Card',
+      !!paCard && /Nov\/M/.test(paCard.text) && !/->|final_level|Reason/.test(paCard.text),
+      paCard && paCard.text);
+
+    await callApi('POST', '/api/planning/projects/delete', 'head.dept@example.com', { id: pAcT.j.project.id });
+    await callApi('POST', '/api/planning/projects/delete', 'head.dept@example.com', { id: pDrT.j.project.id });
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => console.log('TEST CRASH', e));

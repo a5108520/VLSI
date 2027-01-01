@@ -630,6 +630,95 @@ const post = (p, as, body) => req('POST', p, as, body);
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pOld.j.project.id });
   }
 
+  // 8h. Assignment notifications (Bell Updates) & assignedPeriods on My Allocation (isolated in 2029-Q4 / 2030-Q1)
+  {
+    const capN = await get('/api/planning/capacity', 'head.dept@example.com', 'period=2029-Q4');
+    const engN = capN.j.engineers.find(e => e.code === 'A05') || capN.j.engineers.find(e => e.code === 'A01') || capN.j.engineers[0];
+    const alMgrN = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2029-Q4');
+    const engNEmail = (alMgrN.j.engineers.find(e => e.code === engN.code) || {}).email;
+    const nBase = await get('/api/notifications', engNEmail);
+    const baseBadge = nBase.j.badge;
+
+    const pPrivN = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'Notif-Priv', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 6,
+      visibility: 'private', status: 'Active',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engN.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const pDraftN = await post('/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'Notif-Draft', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 6,
+      visibility: 'public', status: 'Draft',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engN.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const nHidden = await get('/api/notifications', engNEmail);
+    const alHidden = await get('/api/planning/allocations', engNEmail, 'period=2026-Q4');
+    check('Private Active and Public Draft plans do not notify engineer or appear in assignedPeriods',
+      !nHidden.j.sent.some(x => /Notif-(Priv|Draft)/.test(x.title)) &&
+      !nHidden.j.todo.some(x => /Notif-(Priv|Draft)/.test(x.title)) &&
+      !(alHidden.j.assignedPeriods || []).some(x => x.period === '2029-Q4'),
+      { sent: nHidden.j.sent.map(x => x.title), ap: alHidden.j.assignedPeriods });
+
+    // Switch draft -> Active (becomes Public + Active)
+    const stAct = await post('/api/planning/projects/status', 'head.dept@example.com', { id: pDraftN.j.project.id, status: 'Active' });
+    const nAct = await get('/api/notifications', engNEmail);
+    const hit = nAct.j.sent.find(x => x.kind === 'planning' && /Notif-Draft/.test(x.title));
+    check('Public Active assignment sends unread bell Update with deep-link & owner without inflating todo badge',
+      stAct.s === 200 && !!hit && hit.unread === true &&
+      hit.href === '#planning/allocations/2029-Q4' &&
+      /50%/.test(hit.title) && /Nov\/M/.test(hit.text) && /6m/.test(hit.text) && /RTL/.test(hit.text) &&
+      hit.text.includes(pDraftN.j.project.createdByName) &&
+      nAct.j.badge === baseBadge,
+      { hit, badge: nAct.j.badge, baseBadge });
+
+    // Mark read -> unrelated notes edit keeps it read -> % change makes it unread again
+    await post('/api/notifications/read', engNEmail, { keys: [hit.key] });
+    await post('/api/planning/projects/save', 'head.dept@example.com', {
+      id: pDraftN.j.project.id,
+      name: 'Notif-Draft', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 6,
+      visibility: 'public', status: 'Active', notes: 'Unrelated note update',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engN.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const nSame = await get('/api/notifications', engNEmail);
+    const hitSame = nSame.j.sent.find(x => x.key === hit.key);
+    await post('/api/planning/projects/save', 'head.dept@example.com', {
+      id: pDraftN.j.project.id,
+      name: 'Notif-Draft', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 6,
+      visibility: 'public', status: 'Active', notes: 'Changed pct',
+      demands: [{ skillCode: 'RTL', effortEm: 3, minLeadLevel: 3 }],
+      roster: [{ employeeId: engN.id, skillCode: 'RTL', allocPct: 75 }],
+    });
+    const nUpd = await get('/api/notifications', engNEmail);
+    const hitUpd = nUpd.j.sent.find(x => x.kind === 'planning' && /Notif-Draft/.test(x.title));
+    check('unrelated notes edit keeps bell item read; allocation % change triggers new unread item',
+      !!hitSame && hitSame.unread === false &&
+      !!hitUpd && hitUpd.key !== hit.key && hitUpd.unread === true && /75%/.test(hitUpd.title),
+      { hitSame: hitSame && hitSame.unread, hitUpd });
+
+    // assignedPeriods lists both 2029-Q4 and 2030-Q1 as upcoming even when viewing 2026-Q4
+    const alUp = await get('/api/planning/allocations', engNEmail, 'period=2026-Q4');
+    const ap9 = (alUp.j.assignedPeriods || []).find(x => x.period === '2029-Q4');
+    const ap0 = (alUp.j.assignedPeriods || []).find(x => x.period === '2030-Q1');
+    check('My Allocation returns assignedPeriods for spanned future quarters and includes them in periods',
+      !!ap9 && ap9.planCount >= 1 && ap9.totalPct === 75 && ap9.isUpcoming === true &&
+      !!ap0 && ap0.planCount >= 1 && ap0.totalPct === 75 && ap0.isUpcoming === true &&
+      alUp.j.periods.includes('2029-Q4') && alUp.j.periods.includes('2030-Q1'),
+      { ap: alUp.j.assignedPeriods, periods: alUp.j.periods });
+
+    // Switching back to Private removes bell item and assignedPeriods
+    await post('/api/planning/projects/visibility', 'head.dept@example.com', { id: pDraftN.j.project.id, visibility: 'private' });
+    const nOff = await get('/api/notifications', engNEmail);
+    const alOff = await get('/api/planning/allocations', engNEmail, 'period=2026-Q4');
+    check('switching project back to Private removes bell item and assignedPeriods',
+      !nOff.j.sent.some(x => /Notif-Draft/.test(x.title)) &&
+      !(alOff.j.assignedPeriods || []).some(x => x.period === '2029-Q4' || x.period === '2030-Q1'),
+      { sent: nOff.j.sent.map(x => x.title), ap: alOff.j.assignedPeriods });
+
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pDraftN.j.project.id });
+    await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pPrivN.j.project.id });
+  }
+
   // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([

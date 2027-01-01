@@ -67,5 +67,56 @@ const ADM = 'admin.1@example.com', E1 = 'eng.a01@example.com', OPT = 'reviewer.b
   const h2 = await call('GET', '/api/home', 'head.dept@example.com');
   check('2 days away IS due soon (mail and /api/home)', r.j.recent.some(x => /^Due soon:.*2026-12-25/.test(x.subject)) && h2.j.kpi.dueSoon > 0, { dueSoon: h2.j && h2.j.kpi.dueSoon });
   await call('POST', '/api/admin/cycles/save', ADM, { year: 2026, selfDue: '2026-11-30', reviewDue: '2026-12-15', finalDue: '2026-12-31', confirm: true });
+  // ---- Public Active project assignment e-mail notifications
+  const capM = await call('GET', '/api/planning/capacity?period=2029-Q4', 'head.dept@example.com');
+  const engM = capM.j && capM.j.engineers && capM.j.engineers.find(e => e.code === 'A01');
+  if (engM) {
+    const pDr = await call('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'MailAssign-Draft', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'public', status: 'Draft', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engM.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const pPv = await call('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'MailAssign-Priv', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'private', status: 'Active', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engM.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    await call('POST', '/api/admin/mail/scan', ADM, {});
+    r = await call('GET', '/api/admin/mail?limit=500', ADM);
+    check('no assignment mail queued for Draft or Private plans',
+      !r.j.recent.some(x => /Project assignment: MailAssign-(Draft|Priv)/.test(x.subject)),
+      r.j.recent.filter(x => /Project assignment:/.test(x.subject)));
+
+    const pAc = await call('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      name: 'MailAssign-Pub', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'public', status: 'Active', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engM.id, skillCode: 'RTL', allocPct: 50 }],
+    });
+    const s1 = await call('POST', '/api/admin/mail/scan', ADM, {});
+    r = await call('GET', '/api/admin/mail?limit=500', ADM);
+    const am = r.j.recent.find(x => x.to_email === E1 && /Project assignment: MailAssign-Pub \(50%, 2029-Q4\)/.test(x.subject));
+    const amBody = am ? fs.readFileSync(path.join(r.j.dir, String(am.id).padStart(5, '0') + '.eml'), 'utf8') : '';
+    check('Public Active assignment queues mail with schedule, skill, and owner',
+      s1.j.queued >= 1 && !!am && /MailAssign-Pub/.test(amBody) && /50%/.test(amBody) && /Nov\/M/.test(amBody) && /RTL/.test(amBody) && /Plan owner:/.test(amBody),
+      am || r.j.recent.slice(0, 5));
+
+    const s2 = await call('POST', '/api/admin/mail/scan', ADM, {});
+    check('second scan does not duplicate assignment mail', s2.j.queued === 0, s2.j);
+
+    await call('POST', '/api/planning/projects/save', 'head.dept@example.com', {
+      id: pAc.j.project.id, name: 'MailAssign-Pub', scenario: 'Baseline', period: '2029-Q4', startMonth: 2, startPart: 'M', durationMonths: 3,
+      visibility: 'public', status: 'Active', demands: [{ skillCode: 'RTL', effortEm: 2, minLeadLevel: 3 }],
+      roster: [{ employeeId: engM.id, skillCode: 'RTL', allocPct: 75 }],
+    });
+    const s3 = await call('POST', '/api/admin/mail/scan', ADM, {});
+    r = await call('GET', '/api/admin/mail?limit=500', ADM);
+    check('changing assignment % queues updated assignment mail (75%)',
+      s3.j.queued >= 1 && r.j.recent.some(x => x.to_email === E1 && /Project assignment: MailAssign-Pub \(75%, 2029-Q4\)/.test(x.subject)),
+      r.j.recent.filter(x => /MailAssign-Pub/.test(x.subject)));
+
+    await call('POST', '/api/planning/projects/delete', 'head.dept@example.com', { id: pAc.j.project.id });
+    await call('POST', '/api/planning/projects/delete', 'head.dept@example.com', { id: pPv.j.project.id });
+    await call('POST', '/api/planning/projects/delete', 'head.dept@example.com', { id: pDr.j.project.id });
+  }
   console.log('RESULT pass=' + pass + ' fail=' + fail);
 })().catch(e => { console.log('TEST CRASH', e); });

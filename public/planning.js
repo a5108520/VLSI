@@ -2447,6 +2447,24 @@
     });
   }
 
+  function assignedQuartersStripHtml(assignedPeriods, curPeriod, label) {
+    const list = Array.isArray(assignedPeriods) ? assignedPeriods : [];
+    if (!list.length) return '';
+    return '<div class="pl-qstrip"><span class="pl-qlbl">' + esc(label) + '</span>' +
+      list.map(q => {
+        const parts = [];
+        if (q.actualCount > 0) parts.push(q.actualCount + ' actual');
+        if (q.planCount > 0) parts.push(q.planCount + ' ' + (q.planCount === 1 ? 'plan' : 'plans'));
+        const tip = q.period + '|Actual: ' + q.actualCount + ' (' + q.actualPct + '%)|Active plans: ' + q.planCount + ' (' + q.planPct + '%)|Total: ' + q.totalPct + '%|Click to view';
+        const cls = 'pl-qpill' + (q.period === curPeriod ? ' on' : (q.isUpcoming ? ' up' : ''));
+        return '<button type="button" class="' + cls + '" data-aqjump="' + esc(q.period) + '" data-tip="' + esc(tip) + '">' +
+          '<b>' + esc(q.period) + '</b> ' +
+          (q.isUpcoming && q.period !== curPeriod ? '<span class="pl-qpup">Upcoming</span> ' : '') +
+          '<span>' + esc(parts.join(' + ')) + ' &middot; ' + q.totalPct + '%</span></button>';
+      }).join('') +
+      '</div>';
+  }
+
   async function pageAllocations() {
     const qs = new URLSearchParams();
     if (plState.period) qs.set('period', plState.period);
@@ -2466,6 +2484,10 @@
       const curChips = []
         .concat(((own && own.allocations) || []).map(actualChipHtml))
         .concat(ownPlans.map(p => planChipHtml(p, false)));
+      const otherUp = (d.assignedPeriods || []).filter(x => x.period !== d.period);
+      const otherHint = !curChips.length && otherUp.length
+        ? '<p class="lead" style="margin-top:6px">You have assignments in <b>' + esc(otherUp.map(x => x.period).join(', ')) + '</b> &mdash; click a quarter pill above to jump there.</p>'
+        : '';
       const curHtml = curChips.length
         ? curChips.join(' ')
         : '<span class="nv">No allocation recorded yet for ' + esc(d.period) + '.</span>';
@@ -2494,9 +2516,13 @@
         '<h2 class="pg">My Allocation &mdash; ' + esc(d.period) + '</h2>' +
         plTabs('allocations') +
         '<div class="flt"><label>Quarter ' + quarterControl('alPer', d.period, d.periods) + '</label></div>' +
-        '<div class="card"><h3>' + ownHead + '</h3><p>' + curHtml + '</p>' + ownLeg + reqHtml + '</div>';
+        assignedQuartersStripHtml(d.assignedPeriods, d.period, 'Assigned quarters:') +
+        '<div class="card"><h3>' + ownHead + '</h3><p>' + curHtml + '</p>' + otherHint + ownLeg + reqHtml + '</div>';
       $('#alPer').onchange = e => { plState.period = e.target.value; pageAllocations(); };
       bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
+      document.querySelectorAll('[data-aqjump]').forEach(b => {
+        b.onclick = () => { plState.period = b.dataset.aqjump; pageAllocations(); };
+      });
       if ($('#alSelfBtn')) $('#alSelfBtn').onclick = () => {
         const seed = (req && req.submittedItems && req.submittedItems.length) ? req.submittedItems : (own ? own.allocations : []);
         editAllocModal('Submit ' + d.period + ' allocation', seed, {
@@ -2575,6 +2601,7 @@
         '<button class="btn" id="alImp">Import CSV...</button><input type="file" id="alImpFile" accept=".csv,text/csv" hidden>' +
         '<button class="btn pri" id="alReqAll">Request team update</button></div>' +
       '</div>' +
+      assignedQuartersStripHtml(d.assignedPeriods, d.period, 'My assigned quarters:') +
       provisionalBannerHtml(d) +
       pendHtml +
       allocLegendHtml() +
@@ -2585,6 +2612,9 @@
 
     $('#alPer').onchange = e => { plState.period = e.target.value; pageAllocations(); };
     bindQuarterControl(d.period, p => { plState.period = p; pageAllocations(); });
+    document.querySelectorAll('[data-aqjump]').forEach(b => {
+      b.onclick = () => { plState.period = b.dataset.aqjump; pageAllocations(); };
+    });
     if ($('#alDep')) $('#alDep').onchange = e => { plState.dept = e.target.value; plState.section = 'All'; pageAllocations(); };
     $('#alSec').onchange = e => { plState.section = e.target.value; pageAllocations(); };
     bindUnappSeg(() => pageAllocations());
@@ -2699,7 +2729,12 @@
   }
 
   async function pagePlanning(tab) {
-    const t = canSeeCap() ? (tab || 'capacity') : 'allocations';
+    const raw = String(tab || '');
+    const sl = raw.indexOf('/');
+    const subTab = sl < 0 ? raw : raw.slice(0, sl);
+    const subArg = sl < 0 ? '' : raw.slice(sl + 1).trim();
+    if (/^\d{4}-Q[1-4]$/.test(subArg)) plState.period = subArg;
+    const t = canSeeCap() ? (subTab || 'capacity') : 'allocations';
     if (t === 'estimator') return pageEstimator();
     if (t === 'roadmap') { plState.savedView = 'roadmap'; return pageEstimator(); }
     if (t === 'allocations') return pageAllocations();
