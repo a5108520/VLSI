@@ -1439,7 +1439,7 @@ function create(db, { HttpError, audit, nowD }) {
     const byP = new Map();
     const ensure = p => {
       let e = byP.get(p);
-      if (!e) { e = { actualNames: new Set(), actualCount: 0, actualPct: 0, planPairs: new Set(), planCount: 0, planPct: 0 }; byP.set(p, e); }
+      if (!e) { e = { actualNames: new Set(), actualCount: 0, actualPct: 0, planPairs: new Set(), planCount: 0, draftCount: 0, planPct: 0 }; byP.set(p, e); }
       return e;
     };
     for (const r of all('SELECT period, project_name, pct FROM plan_allocation WHERE employee_id=? AND pct > 0', empId)) {
@@ -1449,12 +1449,12 @@ function create(db, { HttpError, audit, nowD }) {
       e.actualPct += Math.round(Number(r.pct) || 0);
       e.actualNames.add(normKey(r.project_name));
     }
-    const projs = all(`SELECT p.id, p.name, p.subproject, p.period, p.start_month, p.start_part, p.duration_months, SUM(r.alloc_pct) pct
+    const projs = all(`SELECT p.id, p.name, p.subproject, p.status, p.period, p.start_month, p.start_part, p.duration_months, SUM(r.alloc_pct) pct
       FROM plan_roster r
       JOIN plan_project p ON p.id = r.project_id
-      WHERE r.employee_id = ? AND p.status = 'Active' AND p.visibility = 'public' AND r.alloc_pct > 0
+      WHERE r.employee_id = ? AND p.status IN ('Active','Draft') AND p.visibility = 'public' AND r.alloc_pct > 0
       GROUP BY p.id
-      ORDER BY p.updated_at DESC, p.id DESC`, empId);
+      ORDER BY CASE p.status WHEN 'Active' THEN 0 ELSE 1 END, p.updated_at DESC, p.id DESC`, empId);
     for (const p of projs) {
       const spanned = spannedPeriods(p.period, p.duration_months, p.start_month, p.start_part);
       const pair = normKey(p.name) + '|' + normKey(p.subproject);
@@ -1467,6 +1467,7 @@ function create(db, { HttpError, audit, nowD }) {
         e.planPairs.add(pair);
         if (e.actualNames.has(fullN) || (!p.subproject && e.actualNames.has(baseN))) continue;
         e.planCount++;
+        if (p.status === 'Draft') e.draftCount++;
         e.planPct += pct;
       }
     }
@@ -1477,6 +1478,7 @@ function create(db, { HttpError, audit, nowD }) {
         period,
         actualCount: v.actualCount,
         planCount: v.planCount,
+        draftCount: v.draftCount,
         actualPct: v.actualPct,
         planPct: v.planPct,
         totalPct: v.actualPct + v.planPct,
@@ -1489,9 +1491,7 @@ function create(db, { HttpError, audit, nowD }) {
     const sc = scopeOf(me);
     const period = parsePeriod(q);
     const includeUnapproved = sc.isManager && parseUnapproved(q);
-    const planMode = sc.isManager
-      ? parsePlanMode(q, 'active_draft')
-      : (parsePlanMode(q, 'active') === 'none' ? 'none' : 'active');
+    const planMode = parsePlanMode(q, 'active_draft');
     const deptF = String(q.get('department') || 'All').trim();
     const secF = String(q.get('section') || 'All').trim();
     const allEngs = loadEngineers(year, period, { includeUnapproved, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin', planMode });

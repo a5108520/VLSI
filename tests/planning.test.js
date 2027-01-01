@@ -399,7 +399,7 @@ const post = (p, as, body) => req('POST', p, as, body);
       eANone && eANone.planAllocPct === 0 && eANone.planAllocations.length === 0 && eANone.allocPct === 25 && eANone.freePct === 75,
       { c: eCNone && { pl: eCNone.planAllocPct, tot: eCNone.allocPct }, a: eANone && { pl: eANone.planAllocPct, tot: eANone.allocPct } });
 
-    // 6) Draft plan visible to managers in active_draft, hidden in active, and never leaked to engineer self-view
+    // 6) Public Draft plan respects planMode on both manager and engineer self-view (Option 1: visible on My Allocation, silent until Active)
     const asDraft = await post('/api/planning/projects/save', 'head.dept@example.com', {
       name: 'AutoSync-Draft', scenario: 'Draft Scen', period: '2028-Q1', durationMonths: 3, status: 'Draft',
       demands: [{ skillCode: 'RTL', effortEm: 1, minLeadLevel: 3 }],
@@ -410,15 +410,19 @@ const post = (p, as, body) => req('POST', p, as, body);
     const aMgrAct = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2028-Q1&planMode=active');
     const engXEmail = aMgrAD.j.engineers.find(e => e.code === engX.code).email;
     const aEngSelf = await get('/api/planning/allocations', engXEmail, 'period=2028-Q1&planMode=active_draft');
+    const aEngAct = await get('/api/planning/allocations', engXEmail, 'period=2028-Q1&planMode=active');
     const eAD = aMgrAD.j.engineers.find(e => e.code === engX.code);
     const eAct = aMgrAct.j.engineers.find(e => e.code === engX.code);
     const eSelf = aEngSelf.j.engineers[0];
-    check('draft plan respects planMode and is hidden from engineer self-view',
+    const eSelfAct = aEngAct.j.engineers[0];
+    check('draft plan respects planMode and shows on engineer self-view as Plan · Draft',
       eAD && eAD.planAllocPct === 75 && eAD.allocPct === 100 &&
       eAct && eAct.planAllocPct === 50 && eAct.allocPct === 75 &&
-      eSelf && aEngSelf.j.selfOnly === true && aEngSelf.j.planMode === 'active' && eSelf.planAllocPct === 50 &&
-      eSelf.planAllocations.every(p => p.status === 'Active'),
-      { ad: eAD && eAD.planAllocPct, act: eAct && eAct.planAllocPct, self: eSelf && { mode: aEngSelf.j.planMode, pl: eSelf.planAllocPct, items: eSelf.planAllocations } });
+      eSelf && aEngSelf.j.selfOnly === true && aEngSelf.j.planMode === 'active_draft' && eSelf.planAllocPct === 75 &&
+      eSelf.planAllocations.some(p => p.status === 'Draft' && p.pct === 25) &&
+      eSelfAct && aEngAct.j.planMode === 'active' && eSelfAct.planAllocPct === 50 &&
+      eSelfAct.planAllocations.every(p => p.status === 'Active'),
+      { ad: eAD && eAD.planAllocPct, act: eAct && eAct.planAllocPct, self: eSelf && { mode: aEngSelf.j.planMode, pl: eSelf.planAllocPct, items: eSelf.planAllocations }, selfAct: eSelfAct && eSelfAct.planAllocPct });
 
     // 7) Human Actual override removes matching Saved Plan (zero double-counting)
     await post('/api/planning/allocations/save', 'head.dept@example.com', {
@@ -653,23 +657,32 @@ const post = (p, as, body) => req('POST', p, as, body);
     });
     const nHidden = await get('/api/notifications', engNEmail);
     const alHidden = await get('/api/planning/allocations', engNEmail, 'period=2026-Q4');
-    check('Private Active and Public Draft plans do not notify engineer or appear in assignedPeriods',
+    const alDrfQ = await get('/api/planning/allocations', engNEmail, 'period=2029-Q4');
+    const drfAp = (alDrfQ.j.assignedPeriods || []).find(x => x.period === '2029-Q4');
+    const drfSelf = alDrfQ.j.engineers[0];
+    check('Private Active is hidden everywhere; Public Draft shows on My Allocation without notifying',
       !nHidden.j.sent.some(x => /Notif-(Priv|Draft)/.test(x.title)) &&
       !nHidden.j.todo.some(x => /Notif-(Priv|Draft)/.test(x.title)) &&
-      !(alHidden.j.assignedPeriods || []).some(x => x.period === '2029-Q4'),
-      { sent: nHidden.j.sent.map(x => x.title), ap: alHidden.j.assignedPeriods });
+      !!drfAp && drfAp.planCount === 1 && drfAp.draftCount === 1 && drfAp.totalPct === 50 &&
+      !!drfSelf && drfSelf.planAllocations.some(p => p.project === 'Notif-Draft' && p.status === 'Draft') &&
+      !drfSelf.planAllocations.some(p => p.project === 'Notif-Priv') &&
+      !(alHidden.j.assignedPeriods || []).some(x => x.totalPct === 100),
+      { sent: nHidden.j.sent.map(x => x.title), ap: alDrfQ.j.assignedPeriods, items: drfSelf && drfSelf.planAllocations });
 
     // Switch draft -> Active (becomes Public + Active)
     const stAct = await post('/api/planning/projects/status', 'head.dept@example.com', { id: pDraftN.j.project.id, status: 'Active' });
     const nAct = await get('/api/notifications', engNEmail);
+    const alActQ = await get('/api/planning/allocations', engNEmail, 'period=2029-Q4');
+    const actAp = (alActQ.j.assignedPeriods || []).find(x => x.period === '2029-Q4');
     const hit = nAct.j.sent.find(x => x.kind === 'planning' && /Notif-Draft/.test(x.title));
     check('Public Active assignment sends unread bell Update with deep-link & owner without inflating todo badge',
       stAct.s === 200 && !!hit && hit.unread === true &&
       hit.href === '#planning/allocations/2029-Q4' &&
       /50%/.test(hit.title) && /Nov\/M/.test(hit.text) && /6m/.test(hit.text) && /RTL/.test(hit.text) &&
       hit.text.includes(pDraftN.j.project.createdByName) &&
+      !!actAp && actAp.draftCount === 0 &&
       nAct.j.badge === baseBadge,
-      { hit, badge: nAct.j.badge, baseBadge });
+      { hit, actAp, badge: nAct.j.badge, baseBadge });
 
     // Mark read -> unrelated notes edit keeps it read -> % change makes it unread again
     await post('/api/notifications/read', engNEmail, { keys: [hit.key] });

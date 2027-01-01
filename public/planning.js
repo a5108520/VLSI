@@ -2455,7 +2455,7 @@
         const parts = [];
         if (q.actualCount > 0) parts.push(q.actualCount + ' actual');
         if (q.planCount > 0) parts.push(q.planCount + ' ' + (q.planCount === 1 ? 'plan' : 'plans'));
-        const tip = q.period + '|Actual: ' + q.actualCount + ' (' + q.actualPct + '%)|Active plans: ' + q.planCount + ' (' + q.planPct + '%)|Total: ' + q.totalPct + '%|Click to view';
+        const tip = q.period + '|Actual: ' + q.actualCount + ' (' + q.actualPct + '%)|Saved plans: ' + q.planCount + (q.draftCount ? ' (' + q.draftCount + ' draft)' : '') + ' (' + q.planPct + '%)|Total: ' + q.totalPct + '%|Click to view';
         const cls = 'pl-qpill' + (q.period === curPeriod ? ' on' : (q.isUpcoming ? ' up' : ''));
         return '<button type="button" class="' + cls + '" data-aqjump="' + esc(q.period) + '" data-tip="' + esc(tip) + '">' +
           '<b>' + esc(q.period) + '</b> ' +
@@ -2496,8 +2496,13 @@
       const ownHead = ownPlPct > 0
         ? ('Current projects (' + (own ? own.allocPct : 0) + '% occupied: ' + ownActPct + '% actual + ' + ownPlPct + '% planned &middot; ' + (own ? own.freePct : 100) + '% free)')
         : ('Current projects (' + (own ? own.allocPct : 0) + '% allocated &middot; ' + (own ? own.freePct : 100) + '% free)');
+      const hasActPl = ownPlans.some(p => p.status !== 'Draft');
+      const hasDrfPl = ownPlans.some(p => p.status === 'Draft');
       const ownLeg = ownPlans.length
-        ? '<div class="pl-srcleg" style="margin-top:6px"><span><span class="pl-src src-act">Actual</span> Confirmed allocation</span><span><span class="pl-src src-plan">Plan · Active</span> Auto-synced Active project plan</span></div>'
+        ? '<div class="pl-srcleg" style="margin-top:6px"><span><span class="pl-src src-act">Actual</span> Confirmed allocation</span>' +
+          (hasActPl ? '<span><span class="pl-src src-plan">Plan · Active</span> Auto-synced Active project plan</span>' : '') +
+          (hasDrfPl ? '<span><span class="pl-src src-draft">Plan · Draft</span> Auto-synced Draft plan (reserves capacity; notifies when Active)</span>' : '') +
+          '</div>'
         : '';
       let reqHtml = '';
       if (canSub) {
