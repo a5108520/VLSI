@@ -145,3 +145,16 @@ def test_code_and_diff_blocks():
     assert '<span class="c-k">set</span>' in html and "x&lt;y" in html and '<span class="c-c"># note</span>' in html
     assert '<span class="d-del">-old</span>' in html and '<span class="d-add">+new</span>' in html
     assert "&lt;b&gt;" in html and "<b>" not in html
+
+
+def test_the_ecr_history_covers_sub_blocks_of_the_scope(tmp_path):
+    from socrtl.services.spec_export import _only_ecrs, render_spec
+    from socrtl.services.spec_service import new_spec
+
+    new_spec(None, tmp_path, "top", blocks_planned=["u_fifo"])
+    for name, ip in (("ECR0001", "U_FIFO"), ("ECR0002", "elsewhere")):
+        f = new_ecr(tmp_path, name, f"title of {name}") / "ecr.yaml"
+        f.write_text(f.read_text().replace("ips: []", f"ips: [{ip}]"))
+    page = render_spec(None, tmp_path, "top")
+    assert "title of ECR0001" in page and "Sub-block u_fifo" in page and "title of ECR0002" not in page
+    assert "'ECR0001'" in _only_ecrs("<body></body>", ["ECR0001"]) and _only_ecrs("x", []) == "x"

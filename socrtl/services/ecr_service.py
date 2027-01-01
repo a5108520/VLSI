@@ -101,8 +101,11 @@ def _linked(head: list[str], rows: list[list[Any]], column: int, links: list[str
 
 
 def records_table(records: list[dict[str, Any]]) -> str:
-    keys = ("id", "title", "status", "redmine", "why", "impact")
-    return _linked(["ECR", "Title", "Status", "Redmine", "Why", "Impact"], [[r[k] for k in keys] for r in records], 3,
+    columns = [("id", "ECR"), ("title", "Title"), ("status", "Status"), ("scope", "Scope"), ("redmine", "Redmine"),
+               ("why", "Why"), ("impact", "Impact")]
+    columns = [c for c in columns if c[0] != "scope" or any(r.get("scope") for r in records)]
+    keys = [k for k, _t in columns]
+    return _linked([t for _k, t in columns], [[r.get(k, "") for k in keys] for r in records], keys.index("redmine"),
                    [r["link"] for r in records])
 
 
@@ -173,8 +176,7 @@ def record(root: Path, ecr: str, st: T.TraceSettings | None = None) -> dict[str,
             "why": why[:300], "impact": "; ".join(impact)}
 
 
-def records_of(root: Path, ip: str, also: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-    """The ECRs whose ``ips`` name this spec, or ``also`` (its module and instance); case does not matter."""
+def _all_records(root: Path) -> list[dict[str, Any]]:
     files = sorted((root / "spec" / "ecr").glob("*/ecr.yaml"))
     if not files:
         return []
@@ -182,10 +184,27 @@ def records_of(root: Path, ip: str, also: tuple[Any, ...] = ()) -> list[dict[str
         st = _trace(root)
     except EcrError:
         st = T.settings(None)
-    found = (record(root, f.parent.name, st) for f in files)
+    return [r for r in (record(root, f.parent.name, st) for f in files) if r]
+
+
+def scoped_records(root: Path, names: dict[str, str], applied: set[str] = frozenset()) -> list[dict[str, Any]]:
+    """The ECRs of one scope: their ``ips`` name something in ``names`` ({lower-case name: what it is in the scope}), or
+    their number is in ``applied`` (changes applied to files of the scope). ``scope`` says why each one is listed."""
+    out = []
+    for r in _all_records(root):
+        why = [names[x.lower()] for x in r["ips"] if x.lower() in names]
+        if r["id"] in applied:
+            why.append("Applied in RTL")
+        if why:
+            out.append({**r, "scope": ", ".join(dict.fromkeys(why))})
+    return out
+
+
+def records_of(root: Path, ip: str, also: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    """The ECRs whose ``ips`` name this spec, or ``also`` (its module and instance); case does not matter."""
     names = {str(x).lower() for x in (ip, *also) if x}
     names |= {x.rsplit(".", 1)[-1] for x in names}
-    return [r for r in found if r and names & {x.lower() for x in r["ips"]}]
+    return scoped_records(root, dict.fromkeys(names, ""))
 
 
 def _version(folder: Path) -> str:

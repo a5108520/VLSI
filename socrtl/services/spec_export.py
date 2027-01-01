@@ -194,6 +194,47 @@ def _generated(source: str, model: DesignModel | None, data: dict[str, Any], sch
     return f'<div class="empty">No generator for "{D._esc(source)}".</div>'
 
 
+def _scope_names(model: DesignModel | None, scope: str | None, ip: str, data: dict[str, Any]) -> dict[str, str]:
+    """{lower-case name an ECR may list: what it is here}: the block itself, then everything inside it."""
+    names: dict[str, str] = {}
+    for b in data.get("blocks") or []:
+        for x in (b.get("name"), b.get("module")):
+            if x:
+                names[str(x).lower()] = f"Sub-block {b.get('name')}"
+    if model is not None:
+        for i in D._scope_instances(model, scope):
+            for x in (i.name, i.definition_name):
+                names.setdefault(x.lower(), f"Sub-block {i.name}")
+    for x in (ip, data.get("module"), data.get("instance"), scope):
+        if x:
+            for name in (str(x), str(x).rsplit(".", 1)[-1]):
+                names[name.lower()] = "This block"
+    return names
+
+
+def _applied_in(model: DesignModel | None, scope: str | None, review: dict[str, Any] | None) -> set[str]:
+    """The ECRs whose applied changes wrote a source file of a module in the scope."""
+    if model is None or not review:
+        return set()
+    used = {i.definition_id for i in D._scope_instances(model, scope)}
+    regions = {r.id: r.file_id for r in model.regions}
+    files = {f.id: f.rel_path for f in model.files}
+    mine = {files.get(regions.get(d.region_id or "", "")) for d in model.definitions if d.id in used}
+    rows = (review.get("record") or {}).get("by_ref") or []
+    return {str(g.get("ref")) for g in rows if mine & set(g.get("files") or [])}
+
+
+def _only_ecrs(report: str | None, ecrs: list[str]) -> str | None:
+    """The change report opened with its ECR filter on the ECRs of the scope ("all" shows the rest)."""
+    if not report or not ecrs:
+        return report
+    wanted = ",".join(f"'{x}'" for x in ecrs if re.fullmatch(r"[A-Z0-9_-]+", x))
+    script = (f"<script>[{wanted}].forEach(function(k){{var b=document.querySelector('.chip[data-f=\"'+k+'\"]');"
+              "if(b)b.click();});</script>")
+    head, mark, tail = report.rpartition("</body>")
+    return head + script + mark + tail if mark else report + script
+
+
 def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None,
                 dossier: dict[str, Any] | None = None, records_root: Path | None = None) -> str:
     """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
@@ -256,16 +297,19 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
         body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
-    from socrtl.services.ecr_service import records_of, records_table   # here: ecr_service imports this module
+    from socrtl.services.ecr_service import records_table, scoped_records   # here: ecr_service imports this module
 
-    ecrs = records_of(records_root or root, ip, (data.get("module"), data.get("instance")))
+    names, applied = _scope_names(model, scope, ip, data), set()
+    if dossier is not None:
+        applied = _applied_in(model, scope, dossier.get("review"))
+    ecrs = scoped_records(records_root or root, names, applied)
     if ecrs:
         body.append(_chapter("sec-ecr", len(body) + 1, "ECR history", records_table(ecrs)))
     extra: list[tuple[str, str, str]] = []
     if dossier is not None:
         filelist = dossier.get("filelist")
         extra = [("sec-chk", "Errors and findings", D._findings_v2(model, scope)),
-                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"), records_root or root)),
+                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), _only_ecrs(dossier.get("report"), [r["id"] for r in scoped_records(records_root or root, _scope_names(model, scope, ip, data), _applied_in(model, scope, dossier.get("review")))]), records_root or root)),
                  ("sec-fl", "Filelist", f'<pre class="code">{D._esc(filelist)}</pre>' if filelist
                   else '<div class="empty">Not included.</div>')]
         for letter, (sid, title, html) in zip("ABC", extra):
