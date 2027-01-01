@@ -158,3 +158,28 @@ def test_the_ecr_history_covers_sub_blocks_of_the_scope(tmp_path):
     page = render_spec(None, tmp_path, "top")
     assert "title of ECR0001" in page and "Sub-block u_fifo" in page and "title of ECR0002" not in page
     assert "'ECR0001'" in _only_ecrs("<body></body>", ["ECR0001"]) and _only_ecrs("x", []) == "x"
+
+
+def test_reuse_between_specs_and_ecrs(tmp_path):
+    from socrtl.services import spec_reuse as R
+    from socrtl.services.ecr_service import render_ecr
+    from socrtl.services.spec_service import new_spec
+
+    new_spec(None, tmp_path, "dma")
+    d = tmp_path / "spec"
+    (d / "dma" / "images").mkdir()
+    (d / "dma" / "images" / "a.png").write_bytes(b"png")
+    (d / "dma" / "sections" / "overview.md").write_text(
+        "## Notes {#sec-n}\n\nTable: Prio {#tbl-p}\n| A | B |\n|---|---|\n| 1 | 2 |\n\n![shot](images/a.png){#fig-a}\n")
+    assert {k: v[0] for k, v in R.items(d, "spec", "dma").items()} == {"sec-n": "Section", "tbl-p": "Table", "fig-a": "Figure"}
+    folder = new_ecr(tmp_path, "ECR0001")
+    (folder / "rationale.md").write_text("{{include: spec/dma#sec-n}}\n\nSee [@spec:dma#tbl-p].\n\n{{include: spec/dma#none}}\n")
+    page = render_ecr(tmp_path, "ECR0001")
+    assert "<td>1</td>" in page and "data:image/png;base64," in page and "cannot include spec/dma#none" in page
+    assert "<i>Prio</i> (dma)" in page
+    text = R.copy_item(d, "spec", "dma", "fig-a", "ecr", "ECR0001")
+    assert "images/a.png" in text and (folder / "images" / "a.png").is_file()
+    (folder / "rationale.md").write_text("## L {#sec-l}\n\n{{include: ecr/ECR0001#sec-l}}\n")
+    assert "cannot include" in render_ecr(tmp_path, "ECR0001")   # a loop ends
+    with pytest.raises(R.ReuseError):
+        R.items(d, "spec", "..")

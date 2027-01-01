@@ -46,6 +46,28 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
 }) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [live, setLive] = useState(true);
+  const [reuse, setReuse] = useState<{ at: number; sources: string[]; source: string; items: { id: string; kind: string; title: string }[] } | null>(null);
+  const openReuse = async () => {
+    const at = range()[0];
+    try {
+      const [specs, ecrs] = await Promise.all([api.specList(), api.ecrList()]);
+      setReuse({ at, sources: [...specs.specs.map((s) => `spec/${s}`), ...ecrs.ecrs.map((e) => `ecr/${e.id}`)], source: "", items: [] });
+    } catch (e) { say(e); }
+  };
+  const pickSource = async (source: string) => {
+    if (!reuse) return;
+    const [kind, name] = source.split("/");
+    try { setReuse({ ...reuse, source, items: source ? (await api.reuseItems(kind, name)).items : [] }); } catch (e) { say(e); }
+  };
+  const use = async (id: string, how: "link" | "include" | "copy") => {
+    if (!reuse) return;
+    const [kind, name] = reuse.source.split("/");
+    try {
+      if (how === "link") setDraft(`${draft.slice(0, reuse.at)}[@${kind}:${name}#${id}]${draft.slice(reuse.at)}`);
+      else block(how === "include" ? `{{include: ${kind}/${name}#${id}}}` : (await api.reuseCopy(kind, name, id, ip)).text, reuse.at, reuse.at);
+      setReuse(null);
+    } catch (e) { say(e); }
+  };
   const [code, setCode] = useState<{ at: number; lang: string; title: string; diff: boolean; text: string; before: string } | null>(null);
   const putCode = () => {
     if (!code) return;
@@ -134,6 +156,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         <SpecSymbols text={draft} setText={setDraft} area={area} />
         <button onClick={() => setGrid(tableAt(draft, range()[0]))} title="New table, or edit the table at the cursor">Table</button>
         <button onClick={() => setCode({ at: range()[0], lang: "tcl", title: "", diff: false, text: "", before: "" })} title="Insert a script, constraint or RTL snippet, or a before / after difference">Code / Diff</button>
+        <button onClick={openReuse} title="Link, include or copy a table, figure, diagram or subsection of another spec or ECR">Insert from Spec / ECR...</button>
         <button onClick={() => file.current?.click()} title="Insert a picture file">Figure</button>
         <input ref={file} type="file" accept=".png,.jpg,.jpeg,.gif,.svg" style={{ display: "none" }} aria-label="Figure file"
                onChange={(e) => { picture(e.target.files?.[0]); e.target.value = ""; }} />
@@ -156,6 +179,22 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
           </div>
           <button disabled={!code.text.trim() && !code.before.trim()} onClick={putCode}>Put into text</button>
           <button onClick={() => setCode(null)}>Close code</button>
+        </div>
+      )}
+      {reuse && (
+        <div data-testid="spec-reuse" style={{ border: "1px solid #cbd5e1", padding: 8, marginTop: 6 }}>
+          <label>From <select aria-label="Reuse source" value={reuse.source} onChange={(e) => pickSource(e.target.value)}>
+            <option value="">choose a spec or ECR...</option>{reuse.sources.map((s) => <option key={s}>{s}</option>)}</select></label>
+          <button onClick={() => setReuse(null)} style={{ marginLeft: 8 }}>Close</button>
+          {reuse.source && !reuse.items.length && <p>Nothing to reuse there: give tables, figures or subsections a label like {"{#tbl-name}"}.</p>}
+          {reuse.items.map((x) => (
+            <div key={x.id} style={{ display: "flex", gap: 6, marginTop: 4, alignItems: "center" }}>
+              <span style={{ flex: 1 }}>{x.kind}: {x.title} <code>#{x.id}</code></span>
+              <button title="Refer to it by title" onClick={() => use(x.id, "link")}>Link</button>
+              <button title="Show it here; it follows the source" onClick={() => use(x.id, "include")}>Include</button>
+              <button title="Copy its text here to edit on its own" onClick={() => use(x.id, "copy")}>Copy</button>
+            </div>
+          ))}
         </div>
       )}
       {grid && (

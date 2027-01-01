@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from socrtl.services import ecr_service as ECR
+from socrtl.services import spec_reuse as REUSE
 from socrtl.services.spec_draft import dump, is_draft
 from socrtl.services.trace_service import author
 from socrtl.services.spec_interfaces import rtl_buses
@@ -80,6 +81,13 @@ class EcrSaveIn(EcrRef):
 
 class EcrCloneIn(EcrRef):
     source: str
+
+
+class CopyItemIn(BaseModel):
+    kind: str
+    name: str
+    id: str
+    to: str = Field(pattern=OWNER)
 
 
 class ShellsIn(BaseModel):
@@ -498,6 +506,24 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     @app.delete("/api/spec/folder/{ip}", tags=["spec"])
     def spec_delete(ip: str) -> dict[str, Any]:
         return ecr_run(lambda root: {"deleted": ECR.delete_spec(root, ip)}, write=True)
+
+    def reuse_run(action: Callable[[Path], dict[str, Any]], write: bool = False) -> dict[str, Any]:
+        def go(root: Path) -> dict[str, Any]:
+            try:
+                return action(root / "spec")
+            except REUSE.ReuseError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        return ecr_run(go, write)
+
+    @app.get("/api/spec/reuse", tags=["spec"])
+    def spec_reuse_items(kind: str, name: str) -> dict[str, Any]:
+        """The anchored items of a spec or an ECR."""
+        return reuse_run(lambda d: {"items": [{"id": k, "kind": v[0], "title": v[1]} for k, v in REUSE.items(d, kind, name).items()]})
+
+    @app.post("/api/spec/reuse/copy", tags=["spec"])
+    def spec_reuse_copy(b: CopyItemIn) -> dict[str, Any]:
+        to_kind, to_name = ("ecr", b.to[4:]) if b.to.startswith("ecr/") else ("spec", b.to)
+        return reuse_run(lambda d: {"text": REUSE.copy_item(d, b.kind, b.name, b.id, to_kind, to_name)}, write=True)
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +20,20 @@ from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
+from socrtl.services.spec_reuse import expand
 from socrtl.services.spec_context import context_diagram
 from socrtl.services.spec_figures import KINDS, figure
 from socrtl.services.spec_service import TEMPLATE_FILE, SpecError, new_spec, spec_sections
 
 
+SPEC_DIR: ContextVar[Path | None] = ContextVar("spec_dir", default=None)   # where {{include: ...}} looks
+
+
 def markdown(text: str) -> str:
     """The Markdown the section files use: headings, tables, lists, fenced code, paragraphs. Comments are dropped."""
+    spec_dir = SPEC_DIR.get()
+    if spec_dir is not None:
+        text = expand(text, spec_dir)
     out: list[str] = []
     block: list[str] = []
     kind = ""
@@ -239,6 +247,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
                 dossier: dict[str, Any] | None = None, records_root: Path | None = None) -> str:
     """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
     folder = root / "spec" / ip
+    SPEC_DIR.set((records_root or root) / "spec")
     try:
         data = yaml.safe_load((folder / "spec.yaml").read_text(encoding="utf-8-sig")) or {}
     except (OSError, yaml.YAMLError) as exc:
@@ -337,6 +346,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
 
 def preview_section(root: Path, ip: str, sid: str, text: str) -> str:
     """One section as it will look, from text that is not saved yet. Numbers follow the section order."""
+    SPEC_DIR.set(root / "spec")
     if ip.startswith("ecr/"):   # the rationale of an ECR: no template, no numbering by chapter
         refs: dict[str, str] = {}
         body = F.number(1, markdown(re.sub(r"\A\s*# .*\n", "", text)), refs)

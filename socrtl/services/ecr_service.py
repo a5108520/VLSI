@@ -17,7 +17,7 @@ from socrtl.services import outputs as OUT
 from socrtl.services import spec_format as F
 from socrtl.services import trace_service as T
 from socrtl.services.export_service import dossier as D
-from socrtl.services.spec_export import _DOC_CSS, _table, markdown
+from socrtl.services.spec_export import _DOC_CSS, SPEC_DIR, _table, markdown
 
 ID = re.compile(r"[A-Z][A-Z0-9_-]*\d")
 COLLATERALS = ("Target Spec", "RTL", "IO / Pinout", "Registers", "Clocks / CDC", "UPF / Power", "SDC / Timing", "DFT",
@@ -120,6 +120,7 @@ def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
     impact = [[r.get("kind"), yes_no.get(r.get("impacted"), "not decided"), r.get("owner"), r.get("summary"),
                r.get("status")] for r in data.get("collaterals") or []]
     text = folder / "rationale.md"
+    SPEC_DIR.set(root / "spec")
     rationale = markdown(re.sub(r"\A\s*# .*\n", "", text.read_text(encoding="utf-8-sig"))) if text.is_file() else ""
     changes = [[r["change_set"], r["state"], r["applied_at"], r["by"], r["summary"], ", ".join(r["files"])]
                for r in T.change_record(changes_root, st, ref=folder.name)["rows"]]

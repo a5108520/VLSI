@@ -100,6 +100,11 @@ def finish(page: str, refs: dict[str, str], folder: Path) -> str:
     def image(m: re.Match) -> str:
         name = html.unescape(m.group(1))
         path, root = (folder / name).resolve(), (folder / "images").resolve()
+        other = re.fullmatch(r"images/~(spec|ecr)~([A-Za-z0-9_-]+)~([A-Za-z0-9_.-]+)", name)
+        spec_dir = next((p for p in (folder, *folder.parents) if p.name == "spec"), None)
+        if other and spec_dir:
+            root = (spec_dir / ("ecr" if other[1] == "ecr" else "") / other[2] / "images").resolve()
+            path = (root / other[3]).resolve()
         kind = IMAGE_TYPES.get(path.suffix.lower())
         if kind and path.is_relative_to(root) and path.is_file() and path.stat().st_size <= MAX_IMAGE:
             return f'src="data:{kind};base64,{base64.b64encode(path.read_bytes()).decode()}"'

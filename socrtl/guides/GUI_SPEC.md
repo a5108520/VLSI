@@ -146,3 +146,10 @@ In a timing waveform a clock can carry its frequency (`clk : clock 8 100 MHz`), 
 5. **Save**, then **Preview** or **Export HTML** (written under `out/`). The page lists the change sets applied under this number.
 
 When you apply a change, tick the ECRs it implements under the ECR field (several are allowed). A star marks an ECR that names a block being changed.
+
+## Code, reuse, clone and delete
+
+- **Code / Diff**: paste a script, constraint or RTL snippet, or tick **Before / after difference** and paste both.
+- **Insert from Spec / ECR...**: tables, figures, code and subsections that have a label such as `{#tbl-prio}` can be used elsewhere. **Link** names it, **Include** shows it and follows the source, **Copy** puts its text here to edit.
+- **Clone spec** / **Clone ECR** start a new one from an existing one. **Delete spec** / **Delete ECR** remove the folder after asking; the change history in `changes/` is kept.
+- An exported spec or dossier lists the ECRs of the block and of what is inside it.
