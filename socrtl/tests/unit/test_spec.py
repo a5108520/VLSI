@@ -505,3 +505,13 @@ def test_section_list_with_blank_and_comment_lines_is_replaced_whole(tmp_path):
     add_section(tmp_path, "ip", "extra", "Extra")
     data = yaml.safe_load(spec.read_text())
     assert [s["id"] for s in data["sections"]] == ["overview", "notes", "extra"] and data["status"] == "draft"
+
+
+def test_two_buses_with_bare_names_on_one_block_are_both_found():
+    from socrtl.services import spec_interfaces as SI
+    from socrtl.services.spec_context import find_interfaces
+
+    pins = [{"name": n, "direction": "input" if f == "m2s" else "output", "width": 1}
+            for p in ("APB", "AXI4-Stream") for n, _w, f in SI.PROTOCOLS[p]]
+    got = find_interfaces({"blocks": [{"name": "uart", "pins": pins}]})
+    assert sorted(x["row"]["protocol"] for x in got["interfaces"]) == ["APB", "AXI4-Stream"]

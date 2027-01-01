@@ -254,6 +254,17 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
         body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
+    from socrtl.services.ecr_service import records_of   # here: ecr_service imports this module
+
+    ecrs = records_of(root, ip)
+    if ecrs:
+        table = _table(["ECR", "Title", "Status", "Redmine", "Why", "Impact"],
+                       [[r[k] for k in ("id", "title", "status", "redmine", "why", "impact")] for r in ecrs])
+        for r in ecrs:
+            if r["link"]:
+                cell = D._esc(r["redmine"])
+                table = table.replace(f"<td>{cell}</td>", f'<td><a href="{D._esc(r["link"])}">{cell}</a></td>')
+        body.append(_chapter("sec-ecr", len(body) + 1, "ECR history", table))
     extra: list[tuple[str, str, str]] = []
     if dossier is not None:
         filelist = dossier.get("filelist")
@@ -271,8 +282,8 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     title = f"{ip} · implementation specification"
     info = (("Module", data.get("module")), ("Instance", data.get("instance")), ("Status", data.get("status")),
             ("Revision", history[-1].get("rev") if history else "-"), ("Design snapshot", model.snapshot_id if model is not None else "none (draft, no RTL)"))
-    titles = [str(s.get("title") or s["id"]) for s in sections] + (["Revision history"] if history else [])
-    ids = [f"sec-{s['id']}" for s in sections] + (["sec-history"] if history else [])
+    titles = [str(s.get("title") or s["id"]) for s in sections] + (["Revision history"] if history else []) + (["ECR history"] if ecrs else [])
+    ids = [f"sec-{s['id']}" for s in sections] + (["sec-history"] if history else []) + (["sec-ecr"] if ecrs else [])
     toc = "".join(f'<li><a href="#{D._esc(i)}">{D._esc(t)}</a></li>' for i, t in zip(ids, titles))
     toc += "".join(f'<li style="list-style:none"><a href="#{i}">Appendix {c}: {D._esc(t)}</a></li>' for c, (i, t, _h) in zip("ABC", extra))
     head = (f'<header class="cover"><h1>{D._esc(ip)}</h1><div class="kind">Implementation Specification</div><table>'

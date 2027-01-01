@@ -933,6 +933,16 @@ def _html(review: Review, title: str | None, d: dict[str, Any]) -> str:
     else:
         h.append("<p class='muted'>No change was applied through SoC Builder" + (f" for {e(review.ref)}" if review.ref else "")
                  + ".</p>")
+    from socrtl.services.ecr_service import record as ecr_record
+
+    found = [(g["ref"], ecr_record(review.project, g["ref"])) for g in rec["by_ref"] if g["ref"] != NO_REF]
+    rows = [(f" data-k='{_dk([ref])}'", [
+        ref_html(ref), e(r["title"]), e(r["status"]),
+        f"<a href='{e(r['link'])}'>{e(r['redmine'])}</a>" if r["link"] else e(r["redmine"]),
+        e(r["why"]), e(r["impact"])]) for ref, r in found if r]
+    if rows:
+        h.append("<h3>ECR records (spec/ecr/)</h3>" + table(
+            [("ECR", "nw"), ("Title", ""), ("Status", "nw"), ("Redmine", "nw"), ("Why", ""), ("Impact", "")], rows))
     h.append("</section>")
 
     # ---- change log: every change set (why / who / when), then the edits made outside SoC Builder

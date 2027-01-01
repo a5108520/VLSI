@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from socrtl.services.query_service.schematic import model_index
 from socrtl.services.spec_ip import ip_spec_notes
 from socrtl.model.schema import DesignModel
 from socrtl.services.spec_draft import draft_data, draft_problems, dump
@@ -121,20 +122,15 @@ def _value(x: Any) -> str:
 
 def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     """(module name, direct sub-blocks, ports) of the instance at ``path``."""
-    inst = next((i for i in model.instances if i.path == path), None)
+    ix = model_index(model)   # cached per snapshot: no scan of the whole design per block
+    inst = ix.inst.get(path)
     if inst is None:
         raise SpecError(f"no instance '{path}' in the snapshot")
-    below = sorted((i for i in model.instances if i.path.startswith(path + ".")), key=lambda i: i.path)
-    paths = {i.path for i in below}
-
-    def direct(p: str) -> bool:   # no other instance in between (generate scopes are not instances)
-        parts = p.split(".")
-        return not any(".".join(parts[:n]) in paths for n in range(path.count(".") + 2, len(parts)))
-
+    below = sorted(ix.children.get(inst.id, ()), key=lambda i: i.path)   # generate scopes are not instances
     blocks = [{"name": i.path[len(path) + 1:], "module": i.definition_name, "state": "real", "rtl": i.path,
-               "review": "ok"} for i in below if direct(i.path)]
+               "review": "ok"} for i in below]
     pdef = {p.id: p for p in model.ports}
-    ends = [e for e in model.endpoints if e.instance_id == inst.id and _value(e.kind).lower() == "port"]
+    ends = [e for e in ix.eps_of.get(inst.id, ()) if _value(e.kind).lower() == "port"]
     ends.sort(key=lambda e: (getattr(pdef.get(e.port_id or ""), "index", 1 << 30), e.name))
     ports = [{"name": e.name, "state": "real", "direction": _value(e.direction).lower(), "width": str(e.width or 1),
               "description": ""} for e in ends]

@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from socrtl.services.query_service.schematic import model_index
+
 ROLES = ("master", "slave")
 
 
@@ -84,15 +86,20 @@ def signals(row: dict[str, Any]) -> list[tuple[str, int, str]]:
 
 def rtl_buses(model: Any, module: str, path: str | None = None) -> list[dict[str, Any]]:
     """The AXI / AHB / APB interfaces detected on ``module`` (the instance at ``path``, else the first), with the real port of each signal."""
-    inst = min((i for i in model.instances if i.definition_name == module and path in (None, i.path)),
-                key=lambda i: i.path, default=None)
+    ix = model_index(model)
+    if path is None:
+        inst = min((i for i in model.instances if i.definition_name == module), key=lambda i: i.path, default=None)
+    else:
+        inst = ix.inst.get(path)
+        inst = inst if inst is not None and inst.definition_name == module else None
     if inst is None:
         return []
-    widths = {e.id: e.width or 1 for e in model.endpoints if e.instance_id == inst.id}
-    ports = {e.name: e.width or 1 for e in model.endpoints if e.instance_id == inst.id}
+    mine = ix.eps_of.get(inst.id, ())
+    widths = {e.id: e.width or 1 for e in mine}
+    ports = {e.name: e.width or 1 for e in mine}
     out = []
-    for g in model.interface_groups:
-        if g.instance_id != inst.id or g.kind != "bus" or g.protocol not in PROTOCOLS or g.role not in ROLES:
+    for g in ix.bus_by_inst.get(inst.id, ()):
+        if g.protocol not in PROTOCOLS or g.role not in ROLES:
             continue
         members = {m.name: [m.port_name, widths.get(m.endpoint_id, 1)] for m in g.members}
         protocol, wid = g.protocol, f"{g.prefix or ''}wid"

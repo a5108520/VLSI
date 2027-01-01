@@ -18,8 +18,11 @@ def _match(pins: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     prefixes = {m[1] for p in pins if (m := re.fullmatch(r"(.*?_)[a-z]+", p, re.I))}
     taken = {p.rstrip("_") for p in prefixes}
-    for prefix in ["", *sorted(prefixes)]:   # "": bare names (paddr, awaddr)
-        rest = {p[len(prefix):].lower(): p for p in pins if p.startswith(prefix)}
+    claimed: set[str] = set()
+    queue = ["", *sorted(prefixes)]   # "": bare names (paddr, awaddr), possibly several buses
+    while queue:
+        prefix = queue.pop(0)
+        rest = {p[len(prefix):].lower(): p for p in pins if p.startswith(prefix) and p not in claimed}
         best: tuple[float, str, str, dict[str, list[Any]]] | None = None
         for protocol, sigs in SI.PROTOCOLS.items():
             for role in SI.ROLES:
@@ -44,6 +47,9 @@ def _match(pins: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
                 if width:
                     row[key] = width
             found.append(row)
+            if not prefix:   # look again in the bare names that are left
+                claimed |= {pin for pin, _w in members.values()}
+                queue.insert(0, "")
     return found
 
 

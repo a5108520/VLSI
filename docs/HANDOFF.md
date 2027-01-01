@@ -12,9 +12,11 @@ This section is current. Where older sections below disagree (for example "uncom
 
 **From Gemini's review (below), done:** outer-link direction dropdown, in-place state mutation, "not written" marker for tables, `utf-8-sig` in `spec_export.py`, AXI4-Stream address-width check, GUI buttons for SystemVerilog / VHDL shells, and file-only Spec routes no longer load the design (lazy model; `test_file_routes_do_not_load_the_design`).
 
-**Added after that (uncommitted):** bus detection now finds bare names (`paddr`, `awaddr`), so that item below is done. ECR Studio, small version, approved by the user: `spec ecr-new` / `spec ecr-export` (`services/ecr_service.py`, `test_ecr.py`); command line only, no GUI, diagrams or spec sync. `test_ecr.py` + `test_readme.py` 137 passed, `test_spec.py -k interfaces` 5 passed; full suite not run.
+**Added after that (`89c1cd7`):** bus detection now finds bare names (`paddr`, `awaddr`), so that item below is done. ECR Studio, small version, approved by the user: `spec ecr-new` / `spec ecr-export` (`services/ecr_service.py`, `test_ecr.py`); command line only, no GUI, diagrams or spec sync. `test_ecr.py` + `test_readme.py` 137 passed, `test_spec.py -k interfaces` 5 passed; full suite not run.
 
-**Later (uncommitted), this overrides the list below:** `spec_shells.py` reads `project.yaml` as `utf-8-sig`; the `sections:` removal now covers blank and comment lines; the routes that only read spec files (sections, lists, preview-section, external) no longer take the write lock. The data-width multiple-of-8 check is kept on purpose. Full unit suite (with the bare-name and ECR changes, before these three) 1311 passed, 2 skipped, 1 failed: a timing limit, `test_huge_perf.py` alone 5 passed. After them `test_spec.py` + `test_spec_api.py` 36 passed.
+**Later (`89c1cd7`), this overrides the list below:** `spec_shells.py` reads `project.yaml` as `utf-8-sig`; the `sections:` removal now covers blank and comment lines; the routes that only read spec files (sections, lists, preview-section, external) no longer take the write lock. The data-width multiple-of-8 check is kept on purpose. Full unit suite (with the bare-name and ECR changes, before these three) 1311 passed, 2 skipped, 1 failed: a timing limit, `test_huge_perf.py` alone 5 passed. After them `test_spec.py` + `test_spec_api.py` 36 passed.
+
+**Latest (the commit after `89c1cd7`):** Gemini's five follow-up points fixed; Import from design 37.8 s -> 1.5 s on a 36,897-instance `gen_big` design (`_facts` / `rtl_buses` now use the cached index, so the "scan linearly" item below is done); ECR records show in the change report (By ECR) and as "ECR history" in the spec of each name in `ips`. Full unit suite 1316 passed, 2 skipped, 1 failed: `test_workbench_api.py::test_snapshot_compare_reports_what_an_edit_changed`, passed when rerun alone, cause not found (that run took 18 h wall time). Not checked by eye. Next from Gemini: ECR screen; delta diagrams and spec sync need the user's go-ahead.
 
 **From Gemini's review, not done:**
 - Spec routes still hold the global write lock; `GET /api/spec/preview`, registers and other design routes still load the full model.
@@ -23,7 +25,7 @@ This section is current. Where older sections below disagree (for example "uncom
 - Bus detection needs a `prefix_` (bare `awaddr` / `paddr` not found).
 - Deliberately not changed: unlisted pins of planned blocks are allowed (pins come from connections); re-registering the Esc handler is harmless.
 - UX: tabbed themed workspace, side-by-side preview, Ctrl+S, dialogs instead of `window.prompt`.
-- ECR Studio (`docs/SPEC_ECR_STUDIO_PROPOSAL.md`): proposal only, **not agreed by the user**. Ask before building.
+- ECR Studio: only the small command-line version is built (approved). The rest of `docs/SPEC_ECR_STUDIO_PROPOSAL.md` (GUI, delta overlay, spec sync) is not agreed: ask first.
 
 **Waiting on the user:** try a real AXI module and a real register block; say whether the screens and wording are clear; ECR Studio yes or no.
 

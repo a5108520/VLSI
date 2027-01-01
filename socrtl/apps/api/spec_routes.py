@@ -150,13 +150,13 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
             except OSError as exc:
                 raise HTTPException(422, f"cannot write: {exc}") from exc
 
-    def read_files(action: Callable[[Any, Path], dict[str, Any]]) -> dict[str, Any]:
+    def read_files(action: Callable[[Any, Any], dict[str, Any]], needs_root: bool = True) -> dict[str, Any]:
         """For routes that only read spec files: no write lock, so a long edit does not stall them."""
         found = root_of() if root_of else None
-        if not found:   # the root comes from the design: load it under the lock
+        if needs_root and not found:   # the root comes from the design: load it under the lock
             return run(action)
         try:
-            return action(None, Path(found))
+            return action(None, Path(found) if found else None)
         except SpecError as exc:
             raise HTTPException(422, str(exc)) from exc
         except OSError as exc:
@@ -165,20 +165,24 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     @app.get("/api/spec", tags=["spec"])
     def spec_list() -> dict[str, Any]:
         """The specs of the project (folders of spec/ that have a spec.yaml)."""
-        folder = project_root() / "spec"
-        names = sorted(p.parent.name for p in folder.glob("*/spec.yaml")) if folder.is_dir() else []
-        details = []
-        for n in names:
-            path = folder / n / "spec.yaml"
-            try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
-                kind = ("Copy of design (editable)" if data.get("imported_from") else "Blank draft (no RTL yet)") if data.get("draft") else "Follows the RTL"
-                about = str(data.get("imported_from") or data.get("instance") or data.get("module") or "")
-            except (OSError, yaml.YAMLError, AttributeError):
-                kind, about = "cannot be read", ""
-            details.append({"name": n, "kind": kind, "about": about, "modified": int(path.stat().st_mtime)})
-        return {"details": details, "folder": folder.as_posix(), "specs": names,
-                "drafts": [n for n in names if is_draft(folder.parent, n)]}
+        def read(_m: Any, root: Path) -> dict[str, Any]:
+            folder = root / "spec"
+            names = sorted(p.parent.name for p in folder.glob("*/spec.yaml")) if folder.is_dir() else []
+            details, drafts = [], []
+            for n in names:
+                path = folder / n / "spec.yaml"
+                try:
+                    data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+                    if data.get("draft"):
+                        drafts.append(n)
+                    kind = ("Copy of design (editable)" if data.get("imported_from") else "Blank draft (no RTL yet)") if data.get("draft") else "Follows the RTL"
+                    about = str(data.get("imported_from") or data.get("instance") or data.get("module") or "")
+                except (OSError, yaml.YAMLError, AttributeError):
+                    kind, about = "cannot be read", ""
+                details.append({"name": n, "kind": kind, "about": about, "modified": int(path.stat().st_mtime)})
+            return {"details": details, "folder": folder.as_posix(), "specs": names,
+                    "drafts": drafts}
+        return read_files(read)
 
     @app.get("/api/spec/for", tags=["spec"])
     def spec_for(instance: str = "") -> dict[str, Any]:
@@ -209,8 +213,8 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         """The sections of the template with the text and version of each file of spec/<ip>/."""
         def read(_m: Any, root: Path) -> dict[str, Any]:
             out = []
-            for s in sections_of(root, SpecIn(ip=ip).ip):
-                text, version = _read(section_path(root, SpecIn(ip=ip).ip, s["id"]))
+            for s in sections_of(root, ip):
+                text, version = _read(section_path(root, ip, s["id"]))
                 out.append({"id": s["id"], "title": s.get("title") or s["id"], "type": s["type"], "text": text,
                             "version": version})
             return {"sections": out}
@@ -349,7 +353,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     def spec_external_view(path: str, request: Request) -> dict[str, Any]:
         """A spec from another folder, read only (clients on this machine)."""
         local(request)
-        return read_files(lambda _m, _root: {"html": render_external(path), "folder": spec_folder(path).as_posix()})
+        return read_files(lambda _m, _root: {"html": render_external(path), "folder": spec_folder(path).as_posix()}, needs_root=False)
 
     @app.get("/api/spec/external/sections", tags=["spec"])
     def spec_external_sections(path: str, request: Request) -> dict[str, Any]:
@@ -358,7 +362,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         def read(_m: Any, _root: Path) -> dict[str, Any]:
             files = sorted((spec_folder(path) / "sections").glob("*.md"))
             return {"sections": [{"id": f.stem, "text": _read(f)[0], "version": _read(f)[1]} for f in files]}
-        return read_files(read)
+        return read_files(read, needs_root=False)
 
     @app.post("/api/spec/external/section", tags=["spec"])
     def spec_external_save(b: ExternalSaveIn, request: Request) -> dict[str, Any]:
