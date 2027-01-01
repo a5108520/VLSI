@@ -120,8 +120,11 @@ def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
     impact = [[r.get("kind"), yes_no.get(r.get("impacted"), "not decided"), r.get("owner"), r.get("summary"),
                r.get("status")] for r in data.get("collaterals") or []]
     text = folder / "rationale.md"
-    SPEC_DIR.set(root / "spec")
-    rationale = markdown(re.sub(r"\A\s*# .*\n", "", text.read_text(encoding="utf-8-sig"))) if text.is_file() else ""
+    before = SPEC_DIR.set(root / "spec")
+    try:
+        rationale = markdown(re.sub(r"\A\s*# .*\n", "", text.read_text(encoding="utf-8-sig"))) if text.is_file() else ""
+    finally:
+        SPEC_DIR.reset(before)
     changes = [[r["change_set"], r["state"], r["applied_at"], r["by"], r["summary"], ", ".join(r["files"])]
                for r in T.change_record(changes_root, st, ref=folder.name)["rows"]]
     title = f"{folder.name} \u00b7 change review"

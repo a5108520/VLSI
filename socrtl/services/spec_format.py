@@ -57,20 +57,22 @@ def heading(level: int, text: str) -> str:
 
 def caption(line: str) -> str | None:
     """The HTML of a "Table: title {#id}" line, else None."""
-    m = re.fullmatch(rf"Table:\s*(.*?)\s*(?:\{{#({ANCHOR})\}})?", line.strip())
-    return None if not m or not m.group(1) else f'<div class="cap" id="{m.group(2) or ""}" data-tbl>{inline(m.group(1))}</div>'
+    m = re.fullmatch(rf"(Table|Listing):\s*(.*?)\s*(?:\{{#({ANCHOR})\}})?", line.strip())
+    if not m or not m.group(2):
+        return None
+    return f'<div class="cap" id="{m.group(3) or ""}" data-{"tbl" if m.group(1) == "Table" else "code"}>{inline(m.group(2))}</div>'
 
 
 def number(chapter: int | str, body: str, refs: dict[str, str]) -> str:
     """Number the tables and figures of one chapter ("Table 3-1") and note what each anchor is called in ``refs``."""
-    counts = {"Table": 0, "Figure": 0, "Section": 0}
+    counts = {"Table": 0, "Figure": 0, "Section": 0, "Listing": 0}
 
     def one(m: re.Match) -> str:
         tag = m.group(0)
         if tag.startswith("<h3"):
             kind = "Section"
         else:
-            kind = "Table" if "data-tbl" in tag else "Figure"
+            kind = "Table" if "data-tbl" in tag else "Listing" if "data-code" in tag else "Figure"
         counts[kind] += 1
         label = f"{kind} {chapter}.{counts[kind]}" if kind == "Section" else f"{kind} {chapter}-{counts[kind]}"
         anchor = re.search(r'\bid="([^"]+)"', tag)
@@ -79,10 +81,10 @@ def number(chapter: int | str, body: str, refs: dict[str, str]) -> str:
         return tag
 
     body = re.sub(r'<h3\b[^>]*>|<div class="cap"[^>]*>|<figure [^>]*>', one, body)
-    seen = {"cap": 0, "fig": 0}
+    seen = {"tbl": 0, "code": 0, "fig": 0}
 
     def label(m: re.Match) -> str:
-        key, kind = ("cap", "Table") if m.group(1).startswith("<div") else ("fig", "Figure")
+        key, kind = ("fig", "Figure") if not m.group(1).startswith("<div") else ("code", "Listing") if "data-code" in m.group(1) else ("tbl", "Table")
         seen[key] += 1
         return f"{m.group(1)}{kind} {chapter}-{seen[key]}. "
 

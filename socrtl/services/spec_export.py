@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 from contextvars import ContextVar
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ def markdown(text: str) -> str:
     kind = ""
     code: list[str] | None = None
     lang = ""
+    fence = 0
 
     def flush() -> None:
         nonlocal kind
@@ -56,11 +58,12 @@ def markdown(text: str) -> str:
         kind = ""
 
     for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
-        if line.lstrip().startswith("```"):
+        mark = re.match(r"\s*(`{3,})(.*)", line)
+        if mark and (code is None or (len(mark[1]) >= fence and not mark[2].strip())):
             if code is None:
                 flush()
                 code = []
-                lang = line.strip()[3:].strip().lower()
+                fence, lang = len(mark[1]), mark[2].strip().lower()
             else:
                 source = chr(10).join(code)
                 out.append(figure(lang, source) if lang in KINDS else CODE.block(lang, source))
@@ -243,6 +246,19 @@ def _only_ecrs(report: str | None, ecrs: list[str]) -> str | None:
     return head + script + mark + tail if mark else report + script
 
 
+def _resets_spec_dir(render):
+    """{{include: ...}} looks in the folder of this call only."""
+    @wraps(render)
+    def run(*args: Any, **kwargs: Any) -> str:
+        before = SPEC_DIR.set(None)
+        try:
+            return render(*args, **kwargs)
+        finally:
+            SPEC_DIR.reset(before)
+    return run
+
+
+@_resets_spec_dir
 def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None,
                 dossier: dict[str, Any] | None = None, records_root: Path | None = None) -> str:
     """``dossier``: add findings, changes, hierarchy and filelist chapters (keys: filelist, review, report)."""
@@ -318,7 +334,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     if dossier is not None:
         filelist = dossier.get("filelist")
         extra = [("sec-chk", "Errors and findings", D._findings_v2(model, scope)),
-                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), _only_ecrs(dossier.get("report"), [r["id"] for r in scoped_records(records_root or root, _scope_names(model, scope, ip, data), _applied_in(model, scope, dossier.get("review")))]), records_root or root)),
+                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), _only_ecrs(dossier.get("report"), sorted({r["id"] for r in ecrs} | applied)), records_root or root)),
                  ("sec-fl", "Filelist", f'<pre class="code">{D._esc(filelist)}</pre>' if filelist
                   else '<div class="empty">Not included.</div>')]
         for letter, (sid, title, html) in zip("ABC", extra):
@@ -344,6 +360,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     return F.finish(page, refs, folder)
 
 
+@_resets_spec_dir
 def preview_section(root: Path, ip: str, sid: str, text: str) -> str:
     """One section as it will look, from text that is not saved yet. Numbers follow the section order."""
     SPEC_DIR.set(root / "spec")

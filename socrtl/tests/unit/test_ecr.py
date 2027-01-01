@@ -183,3 +183,23 @@ def test_reuse_between_specs_and_ecrs(tmp_path):
     assert "cannot include" in render_ecr(tmp_path, "ECR0001")   # a loop ends
     with pytest.raises(R.ReuseError):
         R.items(d, "spec", "..")
+
+
+def test_code_fences_includes_listings_and_the_reserved_name(tmp_path):
+    from socrtl.services import spec_format as F
+    from socrtl.services.spec_export import SPEC_DIR, markdown, preview_section
+    from socrtl.services.spec_reuse import expand
+    from socrtl.services.spec_service import SpecError, new_spec
+
+    page = markdown("````tcl\nset a 1\n```\nset b 2\n````\nafter")
+    assert page.count('<div class="codebox">') == 1 and '<span class="c-k">set</span> b 2' in page and "<p>after</p>" in page
+    kept = "```text\n{{include: spec/a#b}}\n[@spec:a#b]\n```"
+    assert expand(kept, tmp_path) == kept and "cannot include" in expand("{{include: spec/a#b}}", tmp_path)
+    refs: dict[str, str] = {}
+    body = F.number(1, markdown("Listing: Clocks {#code-c}\n```sdc\nx\n```\n\nTable: T {#tbl-t}\n| A |\n|---|\n"), refs)
+    assert refs == {"code-c": "Listing 1-1", "tbl-t": "Table 1-1"} and "Listing 1-1. Clocks" in body
+    with pytest.raises(SpecError):
+        new_spec(None, tmp_path, "ECR")
+    new_spec(None, tmp_path, "dma")
+    preview_section(tmp_path, "dma", "overview", "x")
+    assert SPEC_DIR.get() is None

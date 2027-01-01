@@ -487,13 +487,16 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     def ecr_external(path: str, request: Request) -> dict[str, Any]:
         """An ECR kept in another folder, read only."""
         local(request)
-        folder = Path(path).parent if Path(path).name == "ecr.yaml" else Path(path)
+        folder = Path(path).parent if Path(path).name.lower() == "ecr.yaml" else Path(path)
 
-        def read(_root: Path) -> dict[str, Any]:
-            if folder.parent.name != "ecr" or folder.parent.parent.name != "spec":
-                raise ECR.EcrError("choose the ecr.yaml of a spec/ecr/<number>/ folder")
-            return {"html": ECR.render_ecr(folder.parents[2], folder.name), "folder": folder.as_posix()}
-        return ecr_run(read)
+        def read(_m: Any, _root: Path) -> dict[str, Any]:
+            if folder.parent.name.lower() != "ecr" or folder.parent.parent.name.lower() != "spec":
+                raise SpecError("choose the ecr.yaml of a spec/ecr/<number>/ folder")
+            try:
+                return {"html": ECR.render_ecr(folder.parents[2], folder.name), "folder": folder.as_posix()}
+            except ECR.EcrError as exc:
+                raise SpecError(str(exc)) from exc
+        return read_files(read, needs_root=False)
 
     @app.get("/api/spec/ecr/applied", tags=["spec"])
     def ecr_applied(id: str) -> dict[str, Any]:

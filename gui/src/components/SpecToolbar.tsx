@@ -73,7 +73,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
     if (!code) return;
     const lang = code.diff ? "diff" : code.lang;
     const body = code.diff ? lineDiff(code.before, code.text) : code.text.replace(/\n+$/, "");
-    const caption = code.title ? `Table: ${code.title} {#code-${slug(code.title) || "snippet"}}\n` : "";
+    const caption = code.title ? `Listing: ${code.title} {#code-${slug(code.title) || "snippet"}}\n` : "";
     const fence = body.includes("```") ? "````" : "```";
     block(`${caption}${fence}${lang}\n${body}\n${fence}`, code.at, code.at);
     setCode(null);

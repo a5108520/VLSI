@@ -192,6 +192,8 @@ def new_spec(model: DesignModel | None, root: Path, ip: str, instance: str | Non
     """Create ``spec/<ip>/`` (spec.yaml + one file per written or table section). An existing spec is refused."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", ip):
         raise SpecError(f"'{ip}': a spec name has letters, digits, _ and - only")
+    if ip.lower() == "ecr":
+        raise SpecError("'ecr' is the folder of the ECRs: choose another name")
     folder = root / "spec" / ip
     if folder.exists() or any(p.name.lower() == ip.lower() for p in (root / "spec").glob("*")):   # also on Linux
         raise SpecError(f"{folder} already exists (names differing only in case count as the same): nothing written")

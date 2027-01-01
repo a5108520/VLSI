@@ -18,6 +18,9 @@ INCLUDE = re.compile(rf"(?m)^[ \t]*\{{\{{include:\s*{OWNER}#({ANCHOR})\s*\}}\}}[
 LINK = re.compile(rf"\[@(spec|ecr):([A-Za-z0-9_-]+)#({ANCHOR})\]")
 
 
+FENCED = re.compile(r"(?ms)(^[ \t]*(?P<f>`{3,})[^\n]*\n.*?(?:^[ \t]*(?P=f)`*[ \t]*$|\Z))")
+
+
 class ReuseError(Exception):
     pass
 
@@ -55,7 +58,7 @@ def _items(text: str) -> dict[str, tuple[str, str, str]]:
         if inside[n]:
             continue
         head = re.match(rf"(#{{1,4}})\s+(.*?)\s*\{{#({ANCHOR})\}}\s*$", line)
-        cap = re.match(rf"Table:\s*(.*?)\s*\{{#({ANCHOR})\}}\s*$", line)
+        cap = re.match(rf"(?:Table|Listing):\s*(.*?)\s*\{{#({ANCHOR})\}}\s*$", line)
         fig = re.search(rf"!\[([^\]]*)\]\(images/[^)\s]+\)\{{#({ANCHOR})\}}", line)
         if head:
             stop = n + 1
@@ -110,7 +113,11 @@ def expand(text: str, spec_dir: Path, seen: tuple[str, ...] = ()) -> str:
         found = find(*m.groups())
         return f"*{found[1]}* ({m[2]})" if found else f"{{red:[missing reference: {m[2]}#{m[3]}]}}"
 
-    return LINK.sub(link, INCLUDE.sub(include, text))
+    out, at = "", 0   # code stays as typed
+    for code in FENCED.finditer(text):
+        out += LINK.sub(link, INCLUDE.sub(include, text[at:code.start()])) + code[0]
+        at = code.end()
+    return out + LINK.sub(link, INCLUDE.sub(include, text[at:]))
 
 
 def copy_item(spec_dir: Path, kind: str, name: str, anchor: str, to_kind: str, to_name: str) -> str:

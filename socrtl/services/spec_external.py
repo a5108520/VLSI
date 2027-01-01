@@ -38,6 +38,8 @@ def copy_in(path: str, root: Path, name: str) -> Path:
     folder = spec_folder(path)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         raise SpecError(f"'{name}': a spec name has letters, digits, _ and - only")
+    if name.lower() == "ecr":
+        raise SpecError("'ecr' is the folder of the ECRs: choose another name")
     target = root / "spec" / name
     if target.exists() or any(p.name.lower() == name.lower() for p in (root / "spec").glob("*")):
         raise SpecError(f"{target} already exists: nothing written")
