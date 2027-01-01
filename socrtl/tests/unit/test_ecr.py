@@ -234,3 +234,22 @@ def test_export_writes_review_pages_and_an_external_rationale_can_be_saved(tmp_p
     body = {"path": str(f), "id": "rationale", "text": "new", "version": got["version"]}
     assert c.post("/api/spec/ecr/external/text", json=body).status_code == 200
     assert (f.parent / "rationale.md").read_text() == "new" and c.post("/api/spec/ecr/external/text", json=body).status_code == 422
+
+
+def test_overlapping_ecrs_and_git_commits(tmp_path):
+    import shutil
+    import subprocess
+
+    from socrtl.services.ecr_service import commits_of, overlaps
+
+    for name in ("ECR0001", "ECR0002"):
+        f = new_ecr(tmp_path, name) / "ecr.yaml"
+        f.write_text(f.read_text().replace("ips: []", "ips: [dma]"))
+    assert [o["id"] for o in overlaps(tmp_path, "ECR0001")] == ["ECR0002"]
+    assert commits_of(tmp_path, "ECR0001") == [] or shutil.which("git")
+    if shutil.which("git"):
+        run = lambda *a: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        run("init", "-q")
+        for message in ("[ECR0001] widen", "ECR00010 other"):
+            run("commit", "-q", "--allow-empty", "-m", message)
+        assert [c[3] for c in commits_of(tmp_path, "ECR0001")] == ["[ECR0001] widen"]

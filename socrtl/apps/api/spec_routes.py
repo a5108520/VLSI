@@ -530,6 +530,10 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
             return {"version": _read(file)[1]}
         return run(write)
 
+    @app.get("/api/spec/ecr/overlaps", tags=["spec"])
+    def ecr_overlaps(id: str) -> dict[str, Any]:
+        return ecr_run(lambda root: {"overlaps": ECR.overlaps(root, id)})
+
     @app.get("/api/spec/ecr/applied", tags=["spec"])
     def ecr_applied(id: str) -> dict[str, Any]:
         return ecr_run(lambda root: {"applied": ECR.applied_count(root, id, changes_of() if changes_of else None)})

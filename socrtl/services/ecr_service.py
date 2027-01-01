@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -131,6 +132,7 @@ def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
         SPEC_DIR.reset(before)
     changes = [[r["change_set"], r["state"], r["applied_at"], r["by"], r["summary"], ", ".join(r["files"])]
                for r in T.change_record(changes_root, st, ref=folder.name)["rows"]]
+    others, commits = overlaps(root, folder.name), commits_of(root, folder.name)
     title = f"{folder.name} \u00b7 change review"
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
             f'<style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style></head><body><div class="wrap">'
@@ -138,6 +140,9 @@ def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
             + _linked(["Item", "Value"], info, 1, [st.link(redmine) if k == "Redmine" and redmine else None for k, _v in info])
             + "<h2>Rationale</h2>" + rationale
             + "<h2>Impact</h2>" + _table(["Collateral", "Impacted", "Owner", "Summary", "Status"], impact)
+            + ("<h2>Open ECRs on the same IPs</h2>" + _table(["ECR", "Title", "Status", "Owner", "Shared IPs"],
+               [[o["id"], o["title"], o["status"], o["owner"], ", ".join(o["ips"])] for o in others]) if others else "")
+            + ("<h2>Git commits</h2>" + _table(["Commit", "Date", "Author", "Subject"], commits) if commits else "")
             + "<h2>Applied change sets</h2>"
             + _table(["Change set", "State", "Applied", "By", "Summary", "Files"], changes)
             + "</div></body></html>")
@@ -213,6 +218,40 @@ def records_of(root: Path, ip: str, also: tuple[Any, ...] = ()) -> list[dict[str
     names = {str(x).lower() for x in (ip, *also) if x}
     names |= {x.rsplit(".", 1)[-1] for x in names}
     return scoped_records(root, dict.fromkeys(names, ""))
+
+
+OPEN = ("draft", "review", "approved", "implementing")
+
+
+def overlaps(root: Path, ecr: str) -> list[dict[str, Any]]:
+    """The other open ECRs that name an IP this one names: their owners should talk."""
+    rows = list_ecrs(root)
+    name = folder_of(root, ecr).name
+    mine = next(({x.lower() for x in r["ips"]} for r in rows if r["id"] == name), set())
+    out = []
+    for r in rows:
+        shared = [x for x in r["ips"] if x.lower() in mine]
+        if r["id"] != name and shared and r["status"] in OPEN:
+            out.append({"id": r["id"], "title": r["title"], "status": r["status"], "owner": r["owner"], "ips": shared})
+    return out
+
+
+def commits_of(root: Path, ecr: str, limit: int = 50) -> list[list[str]]:
+    """[commit, date, author, subject] of the Git commits whose message has this ECR number (or its Redmine number).
+    Nothing when the project is not in Git."""
+    folder = folder_of(root, ecr)
+    try:
+        redmine = str(_load(folder).get("redmine") or "")
+    except EcrError:
+        redmine = ""
+    words = [folder.name] + ([redmine] if re.fullmatch(r"[A-Za-z]+\d+", redmine) else [])
+    args = ["git", "-C", str(root), "log", "--all", "-i", "-E", f"-n{limit}", "--date=short", "--format=%h%x09%ad%x09%an%x09%s"]
+    args += [f"--grep=(^|[^A-Za-z0-9]){w}([^0-9]|$)" for w in words]
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line.split("\t", 3) for line in done.stdout.splitlines() if line.count("\t") >= 3] if done.returncode == 0 else []
 
 
 def _version(folder: Path) -> str:

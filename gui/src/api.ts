@@ -279,6 +279,7 @@ export const api = {
   ecrBlocks: () => get<{ blocks: string[] }>("spec/ecr/blocks"),
   ecrExternalText: (path: string) => get<{ text: string; version: string }>("spec/ecr/external/text", { path }),
   ecrExternalSave: (path: string, text: string, version: string) => post<{ version: string }>("spec/ecr/external/text", { path, id: "rationale", text, version }),
+  ecrOverlaps: (id: string) => get<{ overlaps: { id: string; title: string; status: string; owner: string; ips: string[] }[] }>("spec/ecr/overlaps", { id }),
   specList: () => get<{ details: { name: string; kind: string; about: string; modified: number }[]; folder: string; specs: string[]; drafts: string[] }>("spec"),
   specLists: (ip: string) => get<{ ports: Record<string, unknown>[]; blocks: Record<string, unknown>[]; connections: Record<string, unknown>[]; parameters: Record<string, unknown>[]; interfaces: Record<string, unknown>[]; outer: Record<string, unknown>[]; outer_links: Record<string, unknown>[]; version: string }>("spec/lists", { ip }),
   specPreviewSection: (ip: string, id: string, text: string) => post<{ html: string }>("spec/preview-section", { ip, id, text }),

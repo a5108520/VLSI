@@ -23,6 +23,7 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
   const [browsing, setBrowsing] = useState(false);
   const [other, setOther] = useState<{ folder: string; html: string } | null>(null);
   const [copyId, setCopyId] = useState("");
+  const [shared, setShared] = useState<Awaited<ReturnType<typeof api.ecrOverlaps>>["overlaps"]>([]);
   const [original, setOriginal] = useState<{ text: string; version: string } | null>(null);
   useEffect(() => setOriginal(null), [other?.folder]);
   const [blocks, setBlocks] = useState<string[] | null>(null);   // design modules, read when the picker is first used
@@ -43,6 +44,7 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
   const ipList = () => ips.split(",").map((x) => x.trim()).filter(Boolean);
   const dirty = opened !== null && (draft !== opened.rationale || JSON.stringify(data) !== JSON.stringify(opened.data)
     || ipList().join() !== [opened.data.ips ?? []].flat().join());
+  useEffect(() => { setShared([]); if (opened) api.ecrOverlaps(opened.id).then((r) => setShared(r.overlaps)).catch(() => {}); }, [opened?.id, opened?.version]);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty]);
   const say = (e: unknown) => onMessage([e instanceof Error ? e.message : String(e)]);
   const load = () => api.ecrList().then((r) => setList(r.ecrs)).catch(say);
@@ -129,6 +131,8 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
       {opened && (
         <>
           <b>{opened.id}</b>
+          {shared.length > 0 && <div data-testid="ecr-overlaps" style={{ color: "#b45309", margin: "4px 0" }}>Also changing {[...new Set(shared.flatMap((o) => o.ips))].join(", ")}:{" "}
+            {shared.map((o) => <button key={o.id} title={`${o.title} (${o.status}, ${o.owner})`} onClick={() => open(o.id)} style={{ marginRight: 4 }}>{o.id}</button>)}</div>}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", margin: "6px 0", alignItems: "center" }}>
             {field("title", "Title", "Short title of the change", 300)}
             <label title="Where the change stands">Status <select aria-label="Status" value={text(data.status)} onChange={(e) => setData({ ...data, status: e.target.value })}>
