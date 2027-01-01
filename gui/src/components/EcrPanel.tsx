@@ -23,6 +23,8 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
   const [browsing, setBrowsing] = useState(false);
   const [other, setOther] = useState<{ folder: string; html: string } | null>(null);
   const [copyId, setCopyId] = useState("");
+  const [blocks, setBlocks] = useState<string[] | null>(null);   // design modules, read when the picker is first used
+  const [pick, setPick] = useState("");
   const [list, setList] = useState<Awaited<ReturnType<typeof api.ecrList>>["ecrs"]>([]);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [data, setData] = useState<Data>({});
@@ -125,10 +127,13 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
             {field("owner", "Owner", "Who drives this change")}
             {field("redmine", "Redmine", `Ticket: ${ticket}`, 220)}
             <label title="Spec names this change touches, comma separated: the ECR then shows in those specs">IPs <input aria-label="IPs" value={ips} onChange={(e) => setIps(e.target.value)} style={{ width: 220 }} /></label>
-            <select title="Add a spec to IPs" aria-label="Add a spec to IPs" value="" onChange={(e) => { if (e.target.value) setIps([...ipList(), e.target.value].join(", ")); }}>
-              <option value="">Add spec...</option>
-              {specs.filter((s) => !ipList().some((x) => x.toLowerCase() === s.toLowerCase())).map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <input list="ecr-ip-choices" title="Type to search specs and design blocks, then pick one to add it" aria-label="Add a spec or block to IPs" placeholder="Add spec or block..." value={pick}
+              onFocus={() => { if (blocks === null) { setBlocks([]); api.ecrBlocks().then((r) => setBlocks(r.blocks)).catch(() => {}); } }}
+              onChange={(e) => { const v = e.target.value; if ([...specs, ...(blocks ?? [])].includes(v)) { if (!ipList().some((x) => x.toLowerCase() === v.toLowerCase())) setIps([...ipList(), v].join(", ")); setPick(""); } else setPick(v); }} />
+            <datalist id="ecr-ip-choices">
+              {specs.map((s) => <option key={`s-${s}`} value={s}>spec</option>)}
+              {(blocks ?? []).filter((b) => !specOf(b)).map((b) => <option key={`b-${b}`} value={b}>design block</option>)}
+            </datalist>
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
             {ipList().map((x) => specOf(x)

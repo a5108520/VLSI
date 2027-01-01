@@ -105,8 +105,12 @@ def records_table(records: list[dict[str, Any]]) -> str:
                ("why", "Why"), ("impact", "Impact")]
     columns = [c for c in columns if c[0] != "scope" or any(r.get("scope") for r in records)]
     keys = [k for k, _t in columns]
-    return _linked([t for _k, t in columns], [[r.get(k, "") for k in keys] for r in records], keys.index("redmine"),
-                   [r["link"] for r in records])
+    table = _linked([t for _k, t in columns], [[r.get(k, "") for k in keys] for r in records], keys.index("redmine"),
+                    [r["link"] for r in records])
+    for r in records:
+        if "Applied in RTL" in str(r.get("scope", "")):
+            table = table.replace("Applied in RTL", f'<a href="#sec-chg" onclick="return dxEcr(\'{D._esc(r["id"])}\')">Applied in RTL: diff</a>', 1)
+    return table
 
 
 def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:

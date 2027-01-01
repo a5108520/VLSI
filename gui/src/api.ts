@@ -276,6 +276,7 @@ export const api = {
   specDelete: (ip: string) => del<{ deleted: string }>(`spec/folder/${encodeURIComponent(ip)}`),
   reuseItems: (kind: string, name: string) => get<{ items: { id: string; kind: string; title: string }[] }>("spec/reuse", { kind, name }),
   reuseCopy: (kind: string, name: string, id: string, to: string) => post<{ text: string }>("spec/reuse/copy", { kind, name, id, to }),
+  ecrBlocks: () => get<{ blocks: string[] }>("spec/ecr/blocks"),
   specList: () => get<{ details: { name: string; kind: string; about: string; modified: number }[]; folder: string; specs: string[]; drafts: string[] }>("spec"),
   specLists: (ip: string) => get<{ ports: Record<string, unknown>[]; blocks: Record<string, unknown>[]; connections: Record<string, unknown>[]; parameters: Record<string, unknown>[]; interfaces: Record<string, unknown>[]; outer: Record<string, unknown>[]; outer_links: Record<string, unknown>[]; version: string }>("spec/lists", { ip }),
   specPreviewSection: (ip: string, id: string, text: string) => post<{ html: string }>("spec/preview-section", { ip, id, text }),

@@ -258,6 +258,11 @@ def _resets_spec_dir(render):
     return run
 
 
+_DIFF_LINK_JS = """<script>function dxEcr(k){var f=document.querySelector('iframe.report');if(!f)return true;
+var d=f.contentDocument;if(d){var all=d.getElementById('chip-all');if(all)all.click();
+var c=d.querySelector('.chip[data-f="'+k+'"]');if(c)c.click();}f.scrollIntoView();return false;}</script>"""
+
+
 @_resets_spec_dir
 def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[str, Any] | None = None,
                 dossier: dict[str, Any] | None = None, records_root: Path | None = None) -> str:
@@ -355,7 +360,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
             + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{F.CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script></head>'
+            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{F.CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script>{_DIFF_LINK_JS if dossier is not None else ""}</head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
     return F.finish(page, refs, folder)
 

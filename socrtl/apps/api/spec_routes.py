@@ -450,6 +450,11 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
             return {"ecrs": sorted(rows, key=lambda r: (not r["matches"], not r["mine"], r["id"]))}
         return ecr_run(read)
 
+    @app.get("/api/spec/ecr/blocks", tags=["spec"])
+    def ecr_blocks() -> dict[str, Any]:
+        """The modules of the design, to pick as IPs of an ECR (loads the design)."""
+        return run(lambda m, _root: {"blocks": sorted({i.definition_name for i in m.instances})})
+
     @app.get("/api/spec/ecr/open", tags=["spec"])
     def ecr_open(id: str) -> dict[str, Any]:
         return ecr_run(lambda root: ECR.open_ecr(root, id))

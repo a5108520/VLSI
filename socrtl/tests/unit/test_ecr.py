@@ -203,3 +203,11 @@ def test_code_fences_includes_listings_and_the_reserved_name(tmp_path):
     new_spec(None, tmp_path, "dma")
     preview_section(tmp_path, "dma", "overview", "x")
     assert SPEC_DIR.get() is None
+
+
+def test_applied_ecrs_link_to_their_diff():
+    from socrtl.services.ecr_service import records_table
+
+    row = {"id": "ECR0001", "title": "t", "status": "", "scope": "This block, Applied in RTL", "redmine": "", "link": None,
+           "why": "", "impact": ""}
+    assert "dxEcr('ECR0001')" in records_table([row])
