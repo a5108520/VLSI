@@ -18,6 +18,8 @@ This section is current. Where older sections below disagree (for example "uncom
 
 **Latest (the commit after `89c1cd7`):** Gemini's five follow-up points fixed; Import from design 37.8 s -> 1.5 s on a 36,897-instance `gen_big` design (`_facts` / `rtl_buses` now use the cached index, so the "scan linearly" item below is done); ECR records show in the change report (By ECR) and as "ECR history" in the spec of each name in `ips`. Full unit suite 1316 passed, 2 skipped, 1 failed: `test_workbench_api.py::test_snapshot_compare_reports_what_an_edit_changed`, passed when rerun alone, cause not found (that run took 18 h wall time). Not checked by eye. Next from Gemini: ECR screen; delta diagrams and spec sync need the user's go-ahead.
 
+**ECR step 1 (uncommitted at the time of writing):** ECR screen (Spec Studio > ECRs: `EcrPanel.tsx`, `/api/spec/ecr*`), ECR tick list on every apply form (`EcrPick` in `Ecr.tsx`), dossier fallback ECR table, draft preview without the write lock, Gemini's small fixes to `347ce3c`. Edge `gui/e2e/ecr.spec.ts` passed (own config, soc_v1 copy in `%TEMP%`). Agreed with the user: delta diagrams and spec sync wait for 2-3 real ECRs.
+
 **From Gemini's review, not done:**
 - Spec routes still hold the global write lock; `GET /api/spec/preview`, registers and other design routes still load the full model.
 - `_facts()` / `rtl_buses()` scan linearly instead of using `QueryService` indexes.

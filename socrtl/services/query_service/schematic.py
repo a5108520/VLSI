@@ -302,6 +302,21 @@ class _Index:
         return self._port_index
 
     @property
+    def port_by_id(self) -> dict[str, Any]:
+        if getattr(self, "_port_by_id", None) is None:
+            self._port_by_id = {p.id: p for p in self._model.ports}
+        return self._port_by_id
+
+    @property
+    def params_by_def(self) -> dict[str, list]:
+        if getattr(self, "_params_by_def", None) is None:
+            by: dict[str, list] = {}
+            for p in self._model.parameters:
+                by.setdefault(p.definition_id, []).append(p)
+            self._params_by_def = by
+        return self._params_by_def
+
+    @property
     def port_order(self) -> dict[str, int]:
         """Built lazily only if requested directly."""
         if self._port_order is None:

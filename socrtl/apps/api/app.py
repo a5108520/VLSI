@@ -4182,5 +4182,5 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         with SnapshotStore(db(), read_only=True) as store:
             return store.load_head(store.latest_snapshot_id()).project.root_dir
 
-    spec_routes.register(app, lambda: svc(None).model, lock, ip_catalog, light_root)
+    spec_routes.register(app, lambda: svc(None).model, lock, ip_catalog, light_root, changes_root)
     return app

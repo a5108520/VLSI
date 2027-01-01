@@ -107,7 +107,8 @@ export function PlanView({ plan, busy, onApply, noQueue, progressText, acceptNew
         <div className="apply-row"><button className="cs-btn has-items" data-testid="btn-add-to-changeset" title="Keep this change in the Change set and apply it together with others, in one go"
           onClick={() => { queueBridge.add?.(planOps.get(plan.plan_id)!); }}>Add to Change set (apply later with others)</button></div>
       )}
-      {!readOnly && (plan.status === "VALIDATED" || (plan.status === "FAILED" && ovr?.allowed)) && <EcrFields value={ecr} onChange={setEcr} settings={ecrSet} />}
+      {!readOnly && (plan.status === "VALIDATED" || (plan.status === "FAILED" && ovr?.allowed)) && <EcrFields value={ecr} onChange={setEcr} settings={ecrSet}
+          ips={plan.files_affected.map((f) => f.split(/[\\/]/).pop()!.replace(/\.\w+$/, "")).join(",")} />}
       {plan.status === "VALIDATED" && (
         <div className="apply-row">
           <label className="chk"><input type="checkbox" data-testid="chk-reviewed" disabled={readOnly} checked={reviewed}

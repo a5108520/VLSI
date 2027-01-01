@@ -56,3 +56,38 @@ def test_ecr_shows_in_the_spec_of_its_ips_and_a_broken_one_is_said(tmp_path):
     assert "ECR history" in page and "Widen &lt;cfg&gt;" in page and "Too narrow." in page
     spec.write_text("collaterals: [RTL]\n")
     assert "cannot be read" in record(tmp_path, "ECR0005")["title"] and records_of(tmp_path, "dma") == []
+
+
+def test_ecr_screen_routes(tmp_path):
+    from threading import RLock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.spec_routes import register
+
+    app = FastAPI()
+    register(app, lambda: None, RLock(), None, lambda: tmp_path, lambda: tmp_path / "changes")
+    c = TestClient(app)
+    assert c.post("/api/spec/ecr/new", json={"id": "ECR0007", "title": "t"}).json() == {"id": "ECR0007"}
+    got = c.get("/api/spec/ecr/open", params={"id": "ECR0007"}).json()
+    body = {"id": "ECR0007", "data": {**got["data"], "ips": ["dma"]}, "rationale": "## Why\n\nBecause.\n", "version": got["version"]}
+    assert c.post("/api/spec/ecr/save", json=body).status_code == 200
+    assert c.post("/api/spec/ecr/save", json=body).status_code == 422   # changed since it was opened
+    new_ecr(tmp_path, "ECR0001")
+    rows = c.get("/api/spec/ecr", params={"ips": "DMA"}).json()["ecrs"]
+    assert [(r["id"], r["matches"]) for r in rows] == [("ECR0007", True), ("ECR0001", False)]
+    assert "Because." in c.get("/api/spec/ecr/preview", params={"id": "ECR0007"}).json()["html"]
+    shot = c.post("/api/spec/image", json={"ip": "ecr/ECR0007", "name": "a.png", "data": "cG5n"})
+    assert shot.status_code == 200 and (tmp_path / "spec" / "ecr" / "ECR0007" / "images" / "a.png").is_file()
+    assert c.post("/api/spec/preview-section", json={"ip": "ecr/ECR0007", "id": "rationale", "text": "x"}).status_code == 200
+    assert c.post("/api/spec/image", json={"ip": "ecr/..", "name": "a.png", "data": "cG5n"}).status_code == 422
+
+
+def test_url_references_are_not_ecr_records_and_the_dossier_lists_records(tmp_path):
+    from socrtl.services.ecr_service import record
+    from socrtl.services.export_service.dossier import _changes_v2
+
+    new_ecr(tmp_path, "ECR0008", "Listed")
+    assert record(tmp_path, "http://redmine/issues/1") is None
+    assert "Listed" in _changes_v2({"change_sets": [{"refs": ["ECR0008"]}]}, None, tmp_path)

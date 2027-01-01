@@ -4,6 +4,7 @@ The ID is the request number used when a change is applied, so the applied chang
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,15 +54,15 @@ def _trace(root: Path) -> T.TraceSettings:
 
 def folder_of(root: Path, ecr: str) -> Path:
     ecr = ecr.upper()
-    st = _trace(root)
-    # the folder name is checked first: a URL is a valid reference but never a folder
-    if not ID.fullmatch(ecr) or not st.valid(ecr, re.compile(st.pattern, re.IGNORECASE)):
-        raise EcrError(f"'{ecr}' is not an ECR number (project.yaml trace.pattern {st.pattern})")
+    if not ID.fullmatch(ecr):   # a folder name: never a path or a URL
+        raise EcrError(f"'{ecr}' is not an ECR number (e.g. ECR0001)")
     return root / "spec" / "ecr" / ecr
 
 
 def new_ecr(root: Path, ecr: str, title: str = "") -> Path:
-    folder = folder_of(root, ecr)
+    folder, st = folder_of(root, ecr), _trace(root)
+    if not st.valid(folder.name, re.compile(st.pattern, re.IGNORECASE)):
+        raise EcrError(f"'{folder.name}' is not an ECR number (project.yaml trace.pattern {st.pattern})")
     if folder.exists():
         raise EcrError(f"{folder} already exists: nothing written")
     folder.mkdir(parents=True)
@@ -84,56 +85,78 @@ def _load(folder: Path) -> dict[str, Any]:
     return data
 
 
-def export_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> Path:
-    """Write the review page into a new run folder ``out/out_<ID>_<date>/spec/``."""
+def _linked(head: list[str], rows: list[list[Any]], column: int, links: list[str | None]) -> str:
+    """A table whose ``column`` is a link where one is known."""
+    if not rows:
+        return _table(head, rows)
+    body = ""
+    for row, link in zip(rows, links):
+        cells = [D._esc(c) for c in row]
+        if link:
+            cells[column] = f'<a href="{D._esc(link)}">{cells[column]}</a>'
+        body += "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+    th = "".join(f"<th>{D._esc(h)}</th>" for h in head)
+    return f'<div class="tw"><table class="grid"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def records_table(records: list[dict[str, Any]]) -> str:
+    keys = ("id", "title", "status", "redmine", "why", "impact")
+    return _linked(["ECR", "Title", "Status", "Redmine", "Why", "Impact"], [[r[k] for k in keys] for r in records], 3,
+                   [r["link"] for r in records])
+
+
+def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
     folder = folder_of(root, ecr)
-    data = _load(folder)
-    project, st = _project(root), _trace(root)
+    data, st = _load(folder), _trace(root)
     ips = data.get("ips") or []
-    info = [["Title", data.get("title")], ["Status", data.get("status")], ["Owner", data.get("owner")],
-            ["Redmine", data.get("redmine")], ["IPs", ", ".join(map(str, ips)) if isinstance(ips, list) else ips]]
-    yes_no = {True: "yes", False: "no"}
     redmine = str(data.get("redmine") or "")
-    link = st.link(redmine) if redmine else None
+    info = [["Title", data.get("title")], ["Status", data.get("status")], ["Owner", data.get("owner")],
+            ["Redmine", redmine], ["IPs", ", ".join(map(str, ips)) if isinstance(ips, list) else ips]]
+    yes_no = {True: "yes", False: "no"}
     impact = [[r.get("kind"), yes_no.get(r.get("impacted"), "not decided"), r.get("owner"), r.get("summary"),
                r.get("status")] for r in data.get("collaterals") or []]
     text = folder / "rationale.md"
     rationale = markdown(re.sub(r"\A\s*# .*\n", "", text.read_text(encoding="utf-8-sig"))) if text.is_file() else ""
     changes = [[r["change_set"], r["state"], r["applied_at"], r["by"], r["summary"], ", ".join(r["files"])]
                for r in T.change_record(changes_root, st, ref=folder.name)["rows"]]
-    title = f"{folder.name} · change review"
+    title = f"{folder.name} \u00b7 change review"
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
             f'<style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style></head><body><div class="wrap">'
             f'<header class="cover"><h1>{D._esc(folder.name)}</h1><div class="kind">Change Review</div></header>'
-            + _table(["Item", "Value"], info)
+            + _linked(["Item", "Value"], info, 1, [st.link(redmine) if k == "Redmine" and redmine else None for k, _v in info])
             + "<h2>Rationale</h2>" + rationale
             + "<h2>Impact</h2>" + _table(["Collateral", "Impacted", "Owner", "Summary", "Status"], impact)
             + "<h2>Applied change sets</h2>"
             + _table(["Change set", "State", "Applied", "By", "Summary", "Files"], changes)
             + "</div></body></html>")
-    if link:
-        page = page.replace(f"<td>{D._esc(redmine)}</td>", f'<td><a href="{D._esc(link)}">{D._esc(redmine)}</a></td>', 1)
-    page = F.finish(page, {}, folder)   # pictures of images/ go into the page
-    run = OUT.new_run(root, folder.name, output_dir=project.get("output_dir"), scope=folder.name)
-    out = OUT.part(run, "spec") / f"{folder.name}_review.html"
+    return F.finish(page, {}, folder)   # pictures of images/ go into the page
+
+
+def export_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> Path:
+    """Write the review page into a new run folder ``out/out_<ID>_<date>/spec/``."""
+    name, page = folder_of(root, ecr).name, render_ecr(root, ecr, changes_root)
+    run = OUT.new_run(root, name, output_dir=_project(root).get("output_dir"), scope=name)
+    out = OUT.part(run, "spec") / f"{name}_review.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
-    OUT.record(run, "spec", out, folder.name)
+    OUT.record(run, "spec", out, name)
     return out
 
 
-def record(root: Path, ecr: str) -> dict[str, Any] | None:
-    """What reports show of one ECR; None when it has no folder. A broken file is said, it never stops a report."""
+def record(root: Path, ecr: str, st: T.TraceSettings | None = None) -> dict[str, Any] | None:
+    """What reports show of one ECR; None when there is no spec/ecr/<ID>/ecr.yaml (a URL reference, say). A broken
+    file is said, it never stops a report."""
+    if not ID.fullmatch(ecr.upper()) or not (folder_of(root, ecr) / "ecr.yaml").is_file():
+        return None
+    folder = folder_of(root, ecr)
     try:
-        folder = folder_of(root, ecr)
-        if not (folder / "ecr.yaml").is_file():
-            return None
-        data, st = _load(folder), _trace(root)
+        data, st = _load(folder), st or _trace(root)
         text = folder / "rationale.md"
-        lines = re.sub(r"<!--.*?-->", "", text.read_text(encoding="utf-8-sig"), flags=re.S) if text.is_file() else ""
+        lines = text.read_text(encoding="utf-8-sig") if text.is_file() else ""
     except (EcrError, OSError, UnicodeError) as exc:
-        return {"id": ecr, "title": f"cannot be read: {exc}", "status": "", "redmine": "", "link": None, "ips": [],
-                "why": "", "impact": ""}
+        return {"id": folder.name, "title": f"cannot be read: {exc}", "status": "", "redmine": "", "link": None,
+                "ips": [], "why": "", "impact": ""}
+    lines = re.sub(r"(?ms)^[ \t]*```.*?^[ \t]*```[ \t]*$|<!--.*?-->", "", lines)   # figures are not the reason
     why = next((p for p in (" ".join(x.strip() for x in part.splitlines() if not x.startswith("#")).strip()
                             for part in re.split(r"\n\s*\n", lines)) if p), "")
     rows = data.get("collaterals") or []
@@ -151,5 +174,68 @@ def record(root: Path, ecr: str) -> dict[str, Any] | None:
 
 def records_of(root: Path, ip: str) -> list[dict[str, Any]]:
     """The ECRs whose ``ips`` name this spec."""
-    found = (record(root, f.parent.name) for f in sorted((root / "spec" / "ecr").glob("*/ecr.yaml")))
+    files = sorted((root / "spec" / "ecr").glob("*/ecr.yaml"))
+    if not files:
+        return []
+    try:
+        st = _trace(root)
+    except EcrError:
+        st = T.settings(None)
+    found = (record(root, f.parent.name, st) for f in files)
     return [r for r in found if r and ip in r["ips"]]
+
+
+def _version(folder: Path) -> str:
+    data = b"".join(p.read_bytes() for p in (folder / "ecr.yaml", folder / "rationale.md") if p.is_file())
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _names(root: Path, ips: Any) -> list[str]:
+    """The ``ips`` of an ECR, and the module and instance name each of those specs describes."""
+    out = [str(x) for x in ips] if isinstance(ips, list) else [str(ips)]
+    for ip in list(out):
+        path = root / "spec" / ip / "spec.yaml"
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", ip) or not path.is_file():
+            continue
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+            out += [str(x).rsplit(".", 1)[-1] for x in (data.get("module"), data.get("instance")) if x]
+        except (OSError, yaml.YAMLError, AttributeError):
+            continue
+    return out
+
+
+def list_ecrs(root: Path) -> list[dict[str, Any]]:
+    out = []
+    for f in sorted((root / "spec" / "ecr").glob("*/ecr.yaml")):
+        try:
+            data = _load(f.parent)
+        except EcrError:
+            data = {"title": "cannot be read", "status": ""}
+        ips = data.get("ips") or []
+        out.append({"names": _names(root, ips), "id": f.parent.name, "title": str(data.get("title") or ""), "status": str(data.get("status") or ""),
+                    "owner": str(data.get("owner") or ""), "ips": [str(x) for x in ips] if isinstance(ips, list) else [str(ips)]})
+    return out
+
+
+def open_ecr(root: Path, ecr: str) -> dict[str, Any]:
+    folder = folder_of(root, ecr)
+    data = _load(folder)
+    text = folder / "rationale.md"
+    return {"data": data, "rationale": text.read_text(encoding="utf-8-sig") if text.is_file() else "",
+            "version": _version(folder)}
+
+
+def save_ecr(root: Path, ecr: str, data: dict[str, Any], rationale: str, version: str) -> str:
+    """Write the form's values; keys the form does not know are kept. A file changed on disk is not overwritten."""
+    folder = folder_of(root, ecr)
+    old = _load(folder)
+    if _version(folder) != version:
+        raise EcrError(f"{folder.name} changed on disk since you opened it: copy your text, then reopen it")
+    rows = data.get("collaterals", old.get("collaterals"))
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise EcrError("collaterals must be a list of rows")
+    new = {**old, **data, "id": folder.name}
+    (folder / "ecr.yaml").write_text(yaml.safe_dump(new, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    (folder / "rationale.md").write_text(rationale, encoding="utf-8")
+    return _version(folder)

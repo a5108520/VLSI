@@ -254,22 +254,16 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
     if history:
         rows = [[h.get("rev"), h.get("ecr"), ", ".join(h.get("blocks") or []), h.get("summary")] for h in history]
         body.append(_chapter("sec-history", len(body) + 1, "Revision history", _table(["Rev", "ECR", "Blocks", "Summary"], rows)))
-    from socrtl.services.ecr_service import records_of   # here: ecr_service imports this module
+    from socrtl.services.ecr_service import records_of, records_table   # here: ecr_service imports this module
 
     ecrs = records_of(root, ip)
     if ecrs:
-        table = _table(["ECR", "Title", "Status", "Redmine", "Why", "Impact"],
-                       [[r[k] for k in ("id", "title", "status", "redmine", "why", "impact")] for r in ecrs])
-        for r in ecrs:
-            if r["link"]:
-                cell = D._esc(r["redmine"])
-                table = table.replace(f"<td>{cell}</td>", f'<td><a href="{D._esc(r["link"])}">{cell}</a></td>')
-        body.append(_chapter("sec-ecr", len(body) + 1, "ECR history", table))
+        body.append(_chapter("sec-ecr", len(body) + 1, "ECR history", records_table(ecrs)))
     extra: list[tuple[str, str, str]] = []
     if dossier is not None:
         filelist = dossier.get("filelist")
         extra = [("sec-chk", "Errors and findings", D._findings_v2(model, scope)),
-                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"))),
+                 ("sec-chg", "Changes and review", D._changes_v2(dossier.get("review"), dossier.get("report"), root)),
                  ("sec-fl", "Filelist", f'<pre class="code">{D._esc(filelist)}</pre>' if filelist
                   else '<div class="empty">Not included.</div>')]
         for letter, (sid, title, html) in zip("ABC", extra):
@@ -297,6 +291,11 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
 
 def preview_section(root: Path, ip: str, sid: str, text: str) -> str:
     """One section as it will look, from text that is not saved yet. Numbers follow the section order."""
+    if ip.startswith("ecr/"):   # the rationale of an ECR: no template, no numbering by chapter
+        refs: dict[str, str] = {}
+        body = F.number(1, markdown(re.sub(r"\A\s*# .*\n", "", text)), refs)
+        return F.finish(f'<!doctype html><html><head><meta charset="utf-8"><style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style></head>'
+                        f'<body><div class="wrap">{body}</div></body></html>', refs, root / "spec" / ip)
     data = yaml.safe_load((root / "spec" / ip / "spec.yaml").read_text(encoding="utf-8-sig")) or {}
     sections = spec_sections(root, data)
     at = next(((n, s) for n, s in enumerate(sections, 1) if s["id"] == sid), None)

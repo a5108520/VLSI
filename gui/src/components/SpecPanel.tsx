@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { DossierSchematic } from "./Schematic";
 import { SpecTables } from "./SpecTables";
+import { EcrPanel } from "./EcrPanel";
 import { PathBrowser } from "./PathBrowser";
 import { SpecAddressMap } from "./SpecAddressMap";
 import { SpecOriginal } from "./SpecOriginal";
@@ -34,7 +35,9 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   const [drafts, setDrafts] = useState<string[]>([]);
   const [tables, setTables] = useState(false);
   const [tablesDirty, setTablesDirty] = useState(false);
-  const discard = () => (!dirty && !tablesDirty) || window.confirm("Discard the unsaved changes?");
+  const [ecrs, setEcrs] = useState(false);
+  const [ecrDirty, setEcrDirty] = useState(false);
+  const discard = () => (!dirty && !tablesDirty && !ecrDirty) || window.confirm("Discard the unsaved changes?");
   const close = () => { setOpen(null); setDraft(""); };
   const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); setDetails(r.details); setDrafts(r.drafts); }).catch((e) => setLines([String(e)]));
   useEffect(() => { load(); if (instance) api.specFor(instance).then((r) => { if (r.specs.length) { setPicked(r.specs[0]); setIp(r.specs[0]); } }).catch(() => {}); }, []);
@@ -125,7 +128,10 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
         <b>Specification</b><button onClick={onHelp} data-testid="spec-help" style={{ marginLeft: "auto", marginRight: 8 }} title="How to use Spec Studio">? Help</button><button title="Close Spec Studio" onClick={() => { if (discard()) onClose(); }}>Close</button>
       </div>
       <p style={{ fontSize: 12, color: "#475569", margin: "6px 0" }}>Write the specification of a block: open one below, or type a new name and choose how to start it.</p>
-      <b style={{ fontSize: 13 }}>Open an existing spec</b>
+      <button title="Engineering change records (spec/ecr/): rationale, impact list, review page" aria-pressed={ecrs} data-testid="spec-ecr-button"
+              onClick={() => { if (!ecrs || !ecrDirty || window.confirm("Discard the unsaved changes of this ECR?")) setEcrs(!ecrs); }}>{ecrs ? "Close ECRs" : "ECRs"}</button>
+      {ecrs && <EcrPanel onDirty={setEcrDirty} onMessage={setLines} />}
+      <b style={{ fontSize: 13, display: "block", marginTop: 8 }}>Open an existing spec</b>
       <div style={{ fontSize: 11, color: "#64748b", wordBreak: "break-all" }}>Saved in {folder}</div>
       {!specs.length && <p style={{ fontSize: 12 }}>No spec in this project yet.</p>}
       {specs.length > 0 && (

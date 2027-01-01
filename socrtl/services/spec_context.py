@@ -41,6 +41,7 @@ def _match(pins: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
                 name = protocol.lower().replace("-", "_")
                 while name in taken:
                     name += "_bare"
+            taken.add(name)
             row: dict[str, Any] = {"name": name, "protocol": protocol, "role": role, "members": members}
             for key, names in (("addr", ("awaddr", "paddr", "haddr")), ("data", ("wdata", "tdata", "pwdata", "hwdata")), ("id", ("awid", "tid"))):
                 width = next((members[n][1] for n in names if n in members), None)

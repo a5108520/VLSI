@@ -14,7 +14,9 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from socrtl.services import ecr_service as ECR
 from socrtl.services.spec_draft import dump, is_draft
+from socrtl.services.trace_service import author
 from socrtl.services.spec_interfaces import rtl_buses
 from socrtl.services.spec_context import find_interfaces
 from socrtl.services.spec_shells import write_shells
@@ -26,6 +28,7 @@ from socrtl.services.spec_export import export_spec, preview_section, render_spe
 from socrtl.services.spec_service import SpecError, add_block_notes, add_section, check_spec, new_spec, refresh_spec, remove_section, rtl_params, rtl_pins, sections_of, spec_signals
 
 NAME = r"^[A-Za-z0-9_-]+$"     # a folder name under spec/: never a path
+OWNER = r"^(ecr/)?[A-Za-z0-9_-]+$"   # a spec, or the folder of an ECR (pictures and preview)
 SpecName = re.compile(NAME)
 
 
@@ -59,6 +62,20 @@ class FindIn(BaseModel):
     blocks: list[dict[str, Any]] = Field(default_factory=list)
     interfaces: list[dict[str, Any]] = Field(default_factory=list)
     connections: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EcrRef(BaseModel):
+    id: str = Field(pattern=NAME)
+
+
+class EcrNewIn(EcrRef):
+    title: str = ""
+
+
+class EcrSaveIn(EcrRef):
+    data: dict[str, Any]
+    rationale: str
+    version: str
 
 
 class ShellsIn(BaseModel):
@@ -103,13 +120,13 @@ def _draft_file(root: Path, ip: str) -> tuple[Path, dict[str, Any], str]:
 
 
 class TextIn(BaseModel):
-    ip: str = Field(pattern=NAME)
+    ip: str = Field(pattern=OWNER)
     id: str = Field(pattern=NAME)
     text: str
 
 
 class ImageIn(BaseModel):
-    ip: str = Field(pattern=NAME)
+    ip: str = Field(pattern=OWNER)
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+\.(png|jpg|jpeg|gif|svg)$")
     data: str = Field(max_length=7_000_000)      # base64
 
@@ -133,7 +150,7 @@ class _Lazy:
 
 
 def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: Callable[[], Any] | None = None,
-             root_of: Callable[[], Any] | None = None) -> None:
+             root_of: Callable[[], Any] | None = None, changes_of: Callable[[], Path] | None = None) -> None:
     """``model_of``: the current design model; ``lock``: the app's write lock."""
 
     def project_root() -> Path:
@@ -280,7 +297,8 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     @app.post("/api/spec/preview-section", tags=["spec"])
     def spec_preview_section(b: TextIn) -> dict[str, Any]:
         def show(_m: Any, root: Path) -> dict[str, Any]:
-            section_path(root, b.ip, b.id)
+            if not b.ip.startswith("ecr/"):
+                section_path(root, b.ip, b.id)
             return {"html": preview_section(root, b.ip, b.id, b.text)}
         return read_files(show)
 
@@ -289,7 +307,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         """A figure for the text, kept in spec/<ip>/images/. An existing file is not overwritten."""
         def save(_m: Any, root: Path) -> dict[str, Any]:
             folder = root / "spec" / b.ip
-            if not (folder / "spec.yaml").is_file():
+            if not (folder / ("ecr.yaml" if b.ip.startswith("ecr/") else "spec.yaml")).is_file():
                 raise SpecError(f"no spec '{b.ip}'")
             try:
                 raw = base64.b64decode(b.data, validate=True)
@@ -309,6 +327,9 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         """The page as it would be exported; nothing is written."""
         if not SpecName.fullmatch(ip):
             raise HTTPException(422, "not a spec name")
+        found = root_of() if root_of else None
+        if found and is_draft(Path(found), ip):   # a draft needs neither the design nor the write lock
+            return read_files(lambda _m, root: {"html": render_spec(None, root, ip)})
         return run(lambda m, root: {"html": render_spec(None if is_draft(root, ip) else m, root, ip)})
 
     @app.post("/api/spec/new", tags=["spec"])
@@ -389,6 +410,45 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     def spec_shells(b: ShellsIn) -> dict[str, Any]:
         """Empty modules and wiring of a draft, written into a new folder under out/."""
         return run(lambda _m, root: {"written": str(write_shells(root, b.ip, b.vhdl))})
+
+    def ecr_run(action: Callable[[Path], dict[str, Any]], write: bool = False) -> dict[str, Any]:
+        def go(_m: Any, root: Path) -> dict[str, Any]:
+            try:
+                return action(root)
+            except ECR.EcrError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        return run(go) if write else read_files(go)
+
+    @app.get("/api/spec/ecr", tags=["spec"])
+    def ecr_list(ips: str = "") -> dict[str, Any]:
+        """The ECRs of spec/ecr/; those naming one of ``ips`` (comma separated) or owned by the user come first."""
+        def read(root: Path) -> dict[str, Any]:
+            wanted, me = {x.lower() for x in ips.split(",") if x}, author()
+            rows = [{**r, "matches": bool(wanted & {x.lower() for x in r.pop("names")}), "mine": r["owner"] == me}
+                    for r in ECR.list_ecrs(root)]
+            return {"ecrs": sorted(rows, key=lambda r: (not r["matches"], not r["mine"], r["id"]))}
+        return ecr_run(read)
+
+    @app.get("/api/spec/ecr/open", tags=["spec"])
+    def ecr_open(id: str) -> dict[str, Any]:
+        return ecr_run(lambda root: ECR.open_ecr(root, id))
+
+    @app.post("/api/spec/ecr/new", tags=["spec"])
+    def ecr_new(b: EcrNewIn) -> dict[str, Any]:
+        return ecr_run(lambda root: {"id": ECR.new_ecr(root, b.id, b.title).name}, write=True)
+
+    @app.post("/api/spec/ecr/save", tags=["spec"])
+    def ecr_save(b: EcrSaveIn) -> dict[str, Any]:
+        return ecr_run(lambda root: {"version": ECR.save_ecr(root, b.id, b.data, b.rationale, b.version)}, write=True)
+
+    @app.get("/api/spec/ecr/preview", tags=["spec"])
+    def ecr_preview(id: str) -> dict[str, Any]:
+        """The review page of the saved files; nothing is written."""
+        return ecr_run(lambda root: {"html": ECR.render_ecr(root, id, changes_of() if changes_of else None)})
+
+    @app.post("/api/spec/ecr/export", tags=["spec"])
+    def ecr_export(b: EcrRef) -> dict[str, Any]:
+        return ecr_run(lambda root: {"written": str(ECR.export_ecr(root, b.id, changes_of() if changes_of else None))}, write=True)
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:

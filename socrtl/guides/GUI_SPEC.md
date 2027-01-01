@@ -134,3 +134,15 @@ In a timing waveform a clock can carry its frequency (`clk : clock 8 100 MHz`), 
 **Full address map** (Registers): every register of every block below the described instance, each copy listed. Type one base address per block; address = base + offset. Overlaps and missing bases are reported. Only registers behind a `case` on an address are found.
 
 **Find interfaces from pins and wiring** (Interfaces table) groups block pins with a common prefix into AXI / AHB / APB rows, from RTL, typed pins or pins copied from IO Studio; single wires are replaced by one bus connection only when all of them match. **Outer blocks** and **Connections to outer blocks** draw a System context diagram (your design among its neighbours) in the Architecture section.
+
+## ECRs
+
+**ECRs** at the top of Spec Studio opens the change records in `spec/ecr/<number>/`.
+
+1. Type the ECR number and a title, then **New ECR**.
+2. Fill in status, owner, Redmine and **IPs** (the spec names the change touches).
+3. In the impact table, set each collateral to yes or no, with owner, summary and status.
+4. Write the rationale. Tables, pictures, timing waveforms, state machines and drawings work as in a spec (type signal names by hand).
+5. **Save**, then **Preview** or **Export HTML** (written under `out/`). The page lists the change sets applied under this number.
+
+When you apply a change, tick the ECRs it implements under the ECR field (several are allowed). A star marks an ECR that names a block being changed.

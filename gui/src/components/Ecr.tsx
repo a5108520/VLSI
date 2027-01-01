@@ -65,11 +65,29 @@ export function useEcrInput(): [EcrInput, (v: EcrInput) => void] {
   return [v, (x) => { setV(x); localStorage.setItem(LAST, x.refs); localStorage.setItem(LAST_LINK, x.link ?? ""); }];
 }
 
-export function EcrFields({ value, onChange, settings, testid = "ecr" }: { value: EcrInput; onChange: (v: EcrInput) => void;
-  settings: EcrSettings | null; testid?: string }) {
+/** Tick the ECRs of spec/ecr/ this change implements; those naming an edited block come first, then your own. */
+function EcrPick({ value, onChange, ips, testid }: { value: EcrInput; onChange: (v: EcrInput) => void; ips: string; testid: string }) {
+  const [list, setList] = useState<Awaited<ReturnType<typeof api.ecrList>>["ecrs"]>([]);
+  useEffect(() => { api.ecrList(ips).then((r) => setList(r.ecrs.filter((e) => e.status !== "closed" && e.status !== "rejected"))).catch(() => setList([])); }, [ips]);
+  if (!list.length) return null;
+  const chosen = splitRefs(value.refs);
+  const toggle = (id: string) => {
+    const typed = value.refs.split(/[\s,;]+/).filter(Boolean);
+    const next = chosen.includes(id) ? typed.filter((t) => splitRefs(t)[0] !== id) : [...typed, id];
+    onChange({ ...value, refs: next.join(" "), link: "" });
+  };
+  return <div className="small" data-testid={`${testid}-pick`} style={{ display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 80, overflow: "auto", width: "100%" }}>
+    {list.map((e) => <label key={e.id} title={`${e.title} (${e.status}, ${e.owner})${e.matches ? ": names a block you are changing" : ""}`}>
+      <input type="checkbox" checked={chosen.includes(e.id)} onChange={() => toggle(e.id)} /> {e.matches ? "\u2605 " : ""}{e.id}{e.title ? `: ${e.title.slice(0, 30)}` : ""}</label>)}
+  </div>;
+}
+
+export function EcrFields({ value, onChange, settings, testid = "ecr", ips = "" }: { value: EcrInput; onChange: (v: EcrInput) => void;
+  settings: EcrSettings | null; testid?: string; ips?: string }) {
   const problem = ecrProblem(settings, value);
   const noRef = !splitRefs(value.refs).length;
   return <div className="ecr-fields" data-testid={`${testid}-fields`}>
+    <EcrPick value={value} onChange={onChange} ips={ips} testid={testid} />
     <label title="The request this change implements, as in Jira / Redmine / SPO: its number (e.g. ECR0001) or the full link of the ticket (several: separated by spaces)">
       <span>ECR</span>
       <input data-testid={`${testid}-refs`} className={problem && !noRef ? "bad" : ""} placeholder="ECR0001 or ticket link" value={value.refs}

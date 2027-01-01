@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from socrtl.model.schema import DesignModel
@@ -133,6 +134,21 @@ def _filelist(filelist_text: str | None) -> str:
     if not filelist_text:
         return '<div class="empty">No filelist for this scope (a virtual structure has no compiled sources yet).</div>'
     return f'<pre class="filelist">{_esc(filelist_text)}</pre>'
+
+
+def _ecr_records(review: dict[str, Any] | None, root: Any) -> str:
+    """The spec/ecr/ records of the ECRs named in the review (the change report, when built, has its own)."""
+    if not review or root is None:
+        return ""
+    from socrtl.services.ecr_service import record, records_table   # here: ecr_service imports this module
+
+    rows = [*(review.get("by_ref") or []), *((review.get("record") or {}).get("by_ref") or [])]
+    refs = [g.get("ref") for g in rows if isinstance(g, dict)]
+    for c in review.get("change_sets") or review.get("changes") or []:
+        if isinstance(c, dict) and isinstance(c.get("refs"), list):
+            refs += c["refs"]
+    found = [r for r in (record(Path(root), str(x)) for x in dict.fromkeys(refs) if x) if r]
+    return f"<h4>ECR records</h4>{records_table(found)}" if found else ""
 
 
 def _change_record(review: dict[str, Any] | None) -> str:
@@ -433,7 +449,7 @@ def _findings_v2(model: DesignModel, scope: str | None) -> str:
             f'<tbody>{"".join(body)}</tbody></table></div>{more}')
 
 
-def _changes_v2(review: dict[str, Any] | None, report_html: str | None) -> str:
+def _changes_v2(review: dict[str, Any] | None, report_html: str | None, root: Any = None) -> str:
     if report_html:
         s = (review or {}).get("summary") or {}
         frm = ((review or {}).get("compared") or {}).get("from") or {}
@@ -446,7 +462,7 @@ def _changes_v2(review: dict[str, Any] | None, report_html: str | None) -> str:
         return pills + f'<iframe class="report" title="Change report" srcdoc="{_esc(report_html)}" onload="dxFit(this)"></iframe>'
     if review and review.get("error"):
         return f'<div class="note warn">The change report could not be built: {_esc(review["error"])}</div>'
-    return _change_record(review)
+    return _change_record(review) + _ecr_records(review, root)
 
 
 def _hier_v2(model: DesignModel, scope: str | None) -> str:
@@ -721,7 +737,7 @@ def _p_findings(c: dict[str, Any]) -> tuple[str, str, bool]:
 
 def _p_changes(c: dict[str, Any]) -> tuple[str, str, bool]:
     report = c["change_report_html"]
-    return _changes_v2(c["review"], report), "same as the change report" if report else "", bool(report)
+    return _changes_v2(c["review"], report, c["model"].project.root_dir), "same as the change report" if report else "", bool(report)
 
 
 def _p_hierarchy(c: dict[str, Any]) -> tuple[str, str, bool]:

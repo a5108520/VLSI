@@ -129,7 +129,7 @@ def _facts(model: DesignModel, path: str) -> tuple[str, list[dict[str, Any]], li
     below = sorted(ix.children.get(inst.id, ()), key=lambda i: i.path)   # generate scopes are not instances
     blocks = [{"name": i.path[len(path) + 1:], "module": i.definition_name, "state": "real", "rtl": i.path,
                "review": "ok"} for i in below]
-    pdef = {p.id: p for p in model.ports}
+    pdef = ix.port_by_id
     ends = [e for e in ix.eps_of.get(inst.id, ()) if _value(e.kind).lower() == "port"]
     ends.sort(key=lambda e: (getattr(pdef.get(e.port_id or ""), "index", 1 << 30), e.name))
     ports = [{"name": e.name, "state": "real", "direction": _value(e.direction).lower(), "width": str(e.width or 1),
@@ -183,7 +183,7 @@ def rtl_params(model: DesignModel, module: str) -> list[dict[str, str]]:
     """name / type / value of the parameters of ``module`` (localparams left out)."""
     ids = {i.definition_id for i in model.instances if i.definition_name == module}
     found = {p.name: {"name": p.name, "type": p.type_text or "", "value": str(p.value or "")}
-             for p in model.parameters if p.definition_id in ids and not p.is_local}
+             for d in ids for p in model_index(model).params_by_def.get(d, ()) if not p.is_local}
     return [found[n] for n in sorted(found)]
 
 
