@@ -783,8 +783,12 @@ table.pl-rmtbl th.pl-rmqth small { display:block; font-size:.6rem; font-weight:5
 .pl-rmpsub { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:3px; padding-left:18px; }
 td.pl-rmtrack { position:relative; height:48px; padding:0 !important; vertical-align:middle; border-bottom:1px solid #eef2f7; background:repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / var(--qcnt) - 1px), #cbd5e1 calc(100% / var(--qcnt) - 1px), #cbd5e1 calc(100% / var(--qcnt))), repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / (var(--qcnt) * 3) - 1px), #f1f5f9 calc(100% / (var(--qcnt) * 3) - 1px), #f1f5f9 calc(100% / (var(--qcnt) * 3))); }
 .pl-rmtoday { position:absolute; top:0; bottom:0; width:0; border-left:2px dashed #2563eb; z-index:2; pointer-events:none; }
-.pl-rmbar { position:absolute; top:11px; height:26px; border-radius:6px; display:flex; align-items:center; padding:0 8px; font-size:.68rem; font-weight:700; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; z-index:3; box-shadow:0 1px 3px rgba(15,23,42,.15); box-sizing:border-box; }
-.pl-rmbar span { overflow:hidden; text-overflow:ellipsis; }
+.pl-rmbar { position:absolute; top:11px; height:26px; border-radius:6px; display:flex; align-items:center; gap:6px; padding:0 8px 0 5px; font-size:.68rem; font-weight:700; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; z-index:3; box-shadow:0 1px 3px rgba(15,23,42,.15); box-sizing:border-box; }
+.pl-rmbar > span.pl-rmbtxt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pl-rmown { flex:none; max-width:104px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:1px 7px; border-radius:999px; background:rgba(255,255,255,.22); border:1px solid rgba(255,255,255,.42); color:#fff; font-size:.63rem; font-weight:800; line-height:1.35; letter-spacing:.01em; }
+.pl-ownpill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:.68rem; font-weight:700; white-space:nowrap; max-width:130px; overflow:hidden; text-overflow:ellipsis; }
+.pl-ownpill.me { background:#eff6ff; border-color:#93c5fd; color:#1d4ed8; }
+.pl-meta-own { font-size:.74rem; color:#475569; margin:-4px 0 8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .pl-rmbar.ok { background:linear-gradient(90deg, #059669, #10b981); }
 .pl-rmbar.amb { background:linear-gradient(90deg, #d97706, #f59e0b); }
 .pl-rmbar.red { background:linear-gradient(90deg, #be123c, #e11d48); }
@@ -816,8 +820,8 @@ tr.pl-rmgrp > td { background:#eef2ff !important; border-top:1.5px solid #c7d2fe
 tr.pl-rmgrp > td.pl-rmproj { background:#eef2ff !important; }
 tr.pl-rmgrp:hover > td.pl-rmproj { background:#e0e7ff !important; }
 tr.pl-rmchild > td.pl-rmproj { padding-left:20px; border-left:3px solid #a5b4fc; }
-.pl-rmpbar { position:absolute; top:14px; height:20px; border-radius:5px; background:linear-gradient(90deg, #1e3a8a, #3730a3); color:#fff; font-size:.66rem; font-weight:700; display:flex; align-items:center; padding:0 8px; overflow:hidden; white-space:nowrap; z-index:3; box-shadow:0 1px 3px rgba(30,58,138,.25); box-sizing:border-box; }
-.pl-rmpbar span { overflow:hidden; text-overflow:ellipsis; }
+.pl-rmpbar { position:absolute; top:14px; height:20px; border-radius:5px; background:linear-gradient(90deg, #1e3a8a, #3730a3); color:#fff; font-size:.66rem; font-weight:700; display:flex; align-items:center; gap:6px; padding:0 8px 0 4px; overflow:hidden; white-space:nowrap; z-index:3; box-shadow:0 1px 3px rgba(30,58,138,.25); box-sizing:border-box; }
+.pl-rmpbar > span.pl-rmbtxt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pl-rmpbar.cl { border-top-left-radius:0; border-bottom-left-radius:0; }
 .pl-rmpbar.cr { border-top-right-radius:0; border-bottom-right-radius:0; }
 .pl-subcnt { display:inline-block; padding:1px 7px; border-radius:999px; background:#e0e7ff; color:#3730a3; font-size:.64rem; font-weight:800; white-space:nowrap; }

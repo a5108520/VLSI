@@ -615,9 +615,17 @@ const post = (p, as, body) => req('POST', p, as, body);
     });
     const alQ3 = await get('/api/planning/allocations', 'head.dept@example.com', 'period=2029-Q3&planMode=active_draft');
     const rowD = alQ3.j.engineers.find(e => e.code === engD.code);
+    const prQ3 = await get('/api/planning/projects', 'head.dept@example.com', 'period=2029-Q3');
+    const prNew = prQ3.j.projects.find(x => x.id === pNew.j.project.id);
     check('non-overlapping Active scenario in Q2 does not suppress Q3 Draft auto-sync',
       pOld.s === 200 && pNew.s === 200 && rowD && rowD.planAllocPct === 50 && rowD.planAllocations.some(x => x.project === 'DupQ-Proj' && x.scenario === 'New Q3 Draft'),
       rowD && { pl: rowD.planAllocPct, items: rowD.planAllocations });
+    check('saved project and auto-synced plan allocation include resolved createdByName',
+      pNew.j.project.createdBy === 'head.dept@example.com' &&
+      typeof pNew.j.project.createdByName === 'string' && pNew.j.project.createdByName.length > 0 && pNew.j.project.createdByName !== pNew.j.project.createdBy &&
+      prNew && prNew.createdByName === pNew.j.project.createdByName &&
+      rowD.planAllocations.some(x => x.project === 'DupQ-Proj' && x.createdBy === 'head.dept@example.com' && x.createdByName === pNew.j.project.createdByName),
+      { saved: pNew.j.project.createdByName, list: prNew && prNew.createdByName, alloc: rowD && rowD.planAllocations });
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pNew.j.project.id });
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pOld.j.project.id });
   }

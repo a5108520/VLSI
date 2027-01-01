@@ -24,6 +24,7 @@
     expPlans: new Set(),
     savedView: 'table',
     savedFilter: 'active_draft',
+    ownerFilter: 'all',
     otherPlansMode: 'active_draft',
     planMode: 'active_draft',
     rmStatus: 'active_draft',
@@ -237,6 +238,23 @@
   const planStartM = (period, startMonth, startPart) => periodToM(period) + (normStartM(startMonth) - 1) + (START_PART_OFF[normStartP(startPart)] || 0);
   const startLabel = (period, startMonth, startPart) => (period || '') + ' \u00b7 ' + quarterMonths(period)[normStartM(startMonth) - 1] + '/' + normStartP(startPart);
   const isPriv = p => !!(p && p.visibility === 'private');
+  const myEmailLow = () => String((M && M.me && M.me.email) || '').toLowerCase();
+  const ownerEmail = p => String((p && p.createdBy) || (M && M.me && M.me.email) || '').trim();
+  const ownerName = p => String((p && (p.createdByName || p.createdBy)) || (M && M.me && (M.me.name || M.me.email)) || '').trim();
+  const isMine = p => { const em = ownerEmail(p); return !!em && em.toLowerCase() === myEmailLow(); };
+  const ownerPillHtml = p => {
+    const nm = ownerName(p);
+    if (!nm) return '<span class="nv">-</span>';
+    const em = ownerEmail(p);
+    const tip = 'Plan owner (estimator)|' + nm + (em && em !== nm ? ' (' + em + ')' : '') + (isMine(p) ? '|Created by you' : '');
+    return '<span class="pl-ownpill' + (isMine(p) ? ' me' : '') + '" data-tip="' + esc(tip) + '">' + esc(nm) + '</span>';
+  };
+  const matchesOwnerFlt = p => {
+    const f = plState.ownerFilter || 'all';
+    if (f === 'all') return true;
+    if (f === 'mine') return isMine(p);
+    return ownerEmail(p).toLowerCase() === f;
+  };
   const visBadgeHtml = (p, canToggle) => {
     const priv = isPriv(p);
     const tip = priv
@@ -258,7 +276,7 @@
     const tip = 'Saved Plan (auto-synced)|' + p.project + ': ' + p.pct + '%' +
       '|Scenario: ' + (p.scenario || 'Baseline') + ' · Status: ' + (p.status || 'Active') +
       '|Window: ' + winTxt + ' (' + (p.durationMonths || 3) + ' mo)' +
-      (p.createdBy ? '|Planner: ' + p.createdBy : '') +
+      ((p.createdByName || p.createdBy) ? '|Owner: ' + (p.createdByName || p.createdBy) + (p.createdByName && p.createdBy && p.createdByName !== p.createdBy ? ' (' + p.createdBy + ')' : '') : '') +
       (clickable && p.projectId != null ? '|Click to open in Project Estimator' : '');
     const attr = clickable && p.projectId != null ? ' data-open-plan="' + p.projectId + '"' : '';
     return '<span class="pl-chip is-plan' + (isDraft ? ' is-draft' : '') + (clickable && p.projectId != null ? ' clk' : '') + '"' + attr + ' data-tip="' + esc(tip) + '"><span class="pl-src ' + srcCls + '">' + srcLbl + '</span>' + esc(p.project) + ' <b>' + p.pct + '%</b></span>';
@@ -468,6 +486,7 @@
       ['Project Name', plan.name || 'Draft'],
       ['Sub-project', plan.subproject || ''],
       ['Scenario', plan.scenario || 'Baseline'],
+      ['Owner (Planner)', ownerName(plan)],
       ['Start', startLabel(plan.period, plan.startMonth, plan.startPart)],
       ['Visibility', isPriv(plan) ? 'Private (no occupancy)' : 'Public (occupies resources)'],
       ['Status', plan.status || 'Draft'],
@@ -522,10 +541,10 @@
       { name: 'Assigned Team', title: 'Assigned Team Roster (by Skill)', subtitle: sub, rows: rosRows },
     ];
     if (Array.isArray(allProjects) && allProjects.length > 1) {
-      const scRows = [['Project', 'Sub-project', 'Scenario', 'Start', 'Visibility', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
+      const scRows = [['Project', 'Sub-project', 'Scenario', 'Start', 'Visibility', 'Owner', 'Status', 'General Lead', 'Effort (' + uLabel + ')', 'Target (m)', 'Est. Finish (m)', 'Headcount', 'Growth Picks', 'Risk']];
       allProjects.forEach(p => {
         const ef = p.eval;
-        scRows.push([p.name, p.subproject || '', p.scenario, startLabel(p.period, p.startMonth, p.startPart), isPriv(p) ? 'Private' : 'Public', p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
+        scRows.push([p.name, p.subproject || '', p.scenario, startLabel(p.period, p.startMonth, p.startPart), isPriv(p) ? 'Private' : 'Public', ownerName(p), p.status, p.generalLead ? p.generalLead.name : 'Unassigned', r2((ef.totalEm || 0) * uFactor), p.durationMonths, ef.estMonths != null ? r1(ef.estMonths) : 'Unstaffed', ef.headcount, ef.growthHits, riskLabel(ef.overallRisk)]);
       });
       sheets.push({ name: 'All Scenarios', title: 'Saved Plans & Scenario Comparison', subtitle: 'Units: ' + uLabel + '  |  ' + allProjects.length + ' saved plan(s)', rows: scRows });
     }
@@ -556,7 +575,7 @@
     el.innerHTML =
       '<div class="pp-head"><div class="pp-title"><h1>Project Resource Brief &mdash; ' + esc(projLabel(plan)) + '</h1><span class="badge" style="background:' + (ev.overallRisk === 'red' ? '#dc2626' : ev.overallRisk === 'amber' ? '#d97706' : '#059669') + '">' + riskLabel(ev.overallRisk) + '</span></div>' +
       '<div class="pp-meta">' +
-        '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Start</b>' + esc(startLabel(plan.period, plan.startMonth, plan.startPart)) + '</div><div><b>Visibility</b>' + (isPriv(plan) ? 'Private (no occupancy)' : 'Public') + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
+        '<div><b>Scenario</b>' + esc(plan.scenario || 'Baseline') + '</div><div><b>Owner</b>' + esc(ownerName(plan) || '-') + '</div><div><b>Start</b>' + esc(startLabel(plan.period, plan.startMonth, plan.startPart)) + '</div><div><b>Visibility</b>' + (isPriv(plan) ? 'Private (no occupancy)' : 'Public') + '</div><div><b>Status</b>' + esc(plan.status) + '</div><div><b>General Lead</b>' + esc(curGl ? curGl.name : 'Unassigned') + '</div>' +
         '<div><b>Total Effort</b>' + r2(ev.totalEm * uFactor) + ' ' + uLabel + '</div><div><b>Target / Est. Finish</b>' + r1(ev.durationMonths) + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</div><div><b>Headcount</b>' + ev.headcount + ' engineers</div><div><b>Growth Picks</b>' + ev.growthHits + '</div>' +
       '</div></div>' +
       '<div class="pp-sec"><h2>Skill Coverage &amp; Risk Breakdown</h2><table class="pp-tbl"><thead><tr><th class="l">Skill</th><th>Effort</th><th>Min Lead</th><th>Net Pace (Net/Req EM/mo)</th><th>Mentor OH</th><th>Est. Finish</th><th>Lead?</th><th>Risk</th><th class="l">Notes / Flags</th></tr></thead><tbody>' + (covRows || '<tr><td colspan="9">No skills added</td></tr>') + '</tbody></table></div>' +
@@ -1103,6 +1122,7 @@
               '<td>' + esc(startLabel(dr.period, dr.startMonth, dr.startPart)) + '</td>' +
               '<td><span class="pl-risk r-gry">Unsaved</span></td>' +
               '<td>' + visBadgeHtml({ ...dr, isDraft: true }, false) + '</td>' +
+              '<td>' + ownerPillHtml(dr) + '</td>' +
               '<td class="l">' + esc(curGl ? curGl.name : 'Unassigned') + '</td>' +
               '<td>' + tot + ' ' + uLabel + '</td>' +
               '<td>' + dr.durationMonths + 'm / ' + (ev.estMonths != null ? r1(ev.estMonths) + 'm' : 'Unstaffed') + '</td>' +
@@ -1110,12 +1130,24 @@
               '<td>' + ev.growthHits + '</td>' +
               '<td>' + riskBadge(ev.overallRisk) + '</td>' +
               '<td class="l"><span class="pl-curbadge">Editing</span></td></tr>' +
-              (isExp ? '<tr class="pl-exprow"><td colspan="12">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: false }) + '</td></tr>' : '');
+              (isExp ? '<tr class="pl-exprow"><td colspan="13">' + renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: false }) + '</td></tr>' : '');
           })()
         : '';
 
       const closedCnt = d.projects.filter(p => p.status === 'Closed' || p.status === 'Archived').length;
+      const ownerMap = new Map();
+      d.projects.forEach(p => {
+        const em = ownerEmail(p).toLowerCase();
+        if (em && !ownerMap.has(em)) ownerMap.set(em, ownerName(p));
+      });
+      const ownerOpts = [...ownerMap.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+      const ownerSelHtml = '<select id="plOwnFlt" class="pl-rmst" title="Filter saved plans by plan owner (estimator)">' +
+        '<option value="all"' + (plState.ownerFilter === 'all' ? ' selected' : '') + '>All owners</option>' +
+        '<option value="mine"' + (plState.ownerFilter === 'mine' ? ' selected' : '') + '>My plans</option>' +
+        ownerOpts.map(([em, nm]) => '<option value="' + esc(em) + '"' + (plState.ownerFilter === em ? ' selected' : '') + '>' + esc(nm) + '</option>').join('') +
+      '</select>';
       const savedToggleHtml = '<span class="pl-shead-r">' +
+        ownerSelHtml +
         (savedView === 'table'
           ? '<span class="pl-seg soft" title="Filter saved plans in table view">' +
               '<button type="button" data-sflt="active_draft" class="' + (plState.savedFilter === 'active_draft' ? 'on' : '') + '">Active + Draft</button>' +
@@ -1139,6 +1171,7 @@
         if (hasDraftRow) liveList.unshift({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', subproject: dr.subproject || '', scenario: dr.scenario || 'Baseline', status: 'Draft', eval: ev, generalLead: curGl || null, isDraft: true });
         const rmList = liveList.filter(p => {
           if (p.isDraft || p.id === dr.id) return true;
+          if (!matchesOwnerFlt(p)) return false;
           if (plState.rmStatus === 'active' && p.status !== 'Active') return false;
           if (plState.rmStatus === 'active_draft' && p.status !== 'Active' && p.status !== 'Draft') return false;
           return true;
@@ -1215,6 +1248,7 @@
         if (hasDraftRow) allForHier.push({ ...dr, id: '__draft__', name: dr.name || '(Unsaved draft)', subproject: dr.subproject || '', status: 'Unsaved', eval: ev, generalLead: curGl || null, isDraft: true });
         const visProjects = d.projects.filter(p => {
           if (p.id === dr.id) return true;
+          if (!matchesOwnerFlt(p)) return false;
           if (plState.savedFilter === 'active_draft' && (p.status === 'Closed' || p.status === 'Archived')) return false;
           return true;
         });
@@ -1261,12 +1295,12 @@
               (d.canManage ? '<button class="btn" data-pclone="' + p.id + '">Clone</button>' : '') +
               '<button class="btn" data-pxlsx="' + p.id + '">Excel</button>' +
               (canEd ? '<button class="btn" data-pdel="' + p.id + '">Delete</button>' : '');
-          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + stCell + '</td><td>' + visBadgeHtml(p, canEd) + '</td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
+          const rowHtml = '<tr class="go' + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-prow="' + p.id + '" title="Click to expand/collapse consolidated team"><td class="l"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispName + '</td><td class="l">' + esc(p.scenario || 'Baseline') + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + stCell + '</td><td>' + visBadgeHtml(p, canEd) + '</td><td>' + ownerPillHtml(p) + '</td><td class="l">' + esc(glName) + '</td><td>' + tot + ' ' + uLabel + '</td><td>' + p.durationMonths + 'm / ' + (ef.estMonths != null ? r1(ef.estMonths) + 'm' : 'Unstaffed') + '</td><td>' + ef.headcount + '</td><td>' + ef.growthHits + '</td><td>' + riskBadge(ef.overallRisk) + '</td><td class="l">' + acts + '</td></tr>';
           if (!isExp) return rowHtml;
           const expBody = isCur
             ? renderConsolidatedTeamTable(dr, ev, d.engineers, { editable, isCurrent: true, canOpen: false, otherLoads: curOtherLoads, canSync: !isDraft && d.canManage && p.canEdit !== false })
             : renderConsolidatedTeamTable(p, p.eval, d.engineers, { editable: false, isCurrent: false, canOpen: true, otherLoads: computeCrossPlanLoads(d.projects, p, d.engineers, plState.otherPlansMode), canSync: !isDraft && d.canManage && p.canEdit !== false });
-          return rowHtml + '<tr class="pl-exprow"><td colspan="12">' + expBody + '</td></tr>';
+          return rowHtml + '<tr class="pl-exprow"><td colspan="13">' + expBody + '</td></tr>';
         };
         const tRows = [];
         for (const g of grpMap.values()) {
@@ -1284,15 +1318,17 @@
             g.items.forEach(x => { const rk = (x.p.eval && x.p.eval.overallRisk) || 'ok'; if (rnk(rk) > rnk(worst)) worst = rk; });
             const collapsed = plState.rmCollapsedGrp.has(g.key);
             const openIds = g.items.filter(x => !x.p.isDraft && x.p.canEdit !== false && (x.p.status === 'Active' || x.p.status === 'Draft')).map(x => x.p.id);
+            const gOwners = [...new Set(g.items.map(x => ownerName(x.p)).filter(Boolean))];
+            const gOwnCell = gOwners.length === 1 ? ownerPillHtml(g.items[0].p) : (gOwners.length > 1 ? '<span class="pl-ownpill" data-tip="' + esc('Owners|' + gOwners.join('|')) + '">' + gOwners.length + ' owners</span>' : '<span class="nv">-</span>');
             tRows.push('<tr class="pl-pgrp" data-rm-grp="' + esc(g.key) + '">' +
               '<td class="l" colspan="2"><span class="pl-chev">' + (collapsed ? '&#9656;' : '&#9662;') + '</span><b>' + esc(g.parentName) + '</b> <span class="pl-subcnt">' + g.items.length + ' sub-project' + (g.items.length === 1 ? '' : 's') + '</span></td>' +
-              '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td><td class="nv">-</td>' +
+              '<td>' + esc(spanTxt) + '</td><td class="nv">Rollup</td><td class="nv">-</td><td>' + gOwnCell + '</td><td class="nv">-</td>' +
               '<td><b>' + totEm + ' ' + uLabel + '</b></td><td class="nv">-</td><td><b>' + empSet.size + '</b></td><td>' + totGr + '</td><td>' + riskBadge(worst) + '</td>' +
               '<td class="l">' + (d.canManage ? '<button type="button" class="btn pl-addsub" data-add-sub="' + esc(g.parentName) + '">+ Sub-project</button>' + (openIds.length ? ' <button type="button" class="btn pl-addsub" data-pclose-grp="' + openIds.join(',') + '" data-pclose-name="' + esc(g.parentName) + '" title="Close all open sub-projects under ' + esc(g.parentName) + '">Close all</button>' : '') : '') + '</td></tr>');
             if (!collapsed) g.items.forEach(x => tRows.push(renderItemRow(x.p, x.h, true)));
           }
         }
-        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project / Sub-project</th><th class="l">Scenario</th><th>Start</th><th>Status</th><th>Visibility</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
+        savedBodyHtml = '<div class="tblw"><table class="pl-cmp"><thead><tr><th class="l">Project / Sub-project</th><th class="l">Scenario</th><th>Start</th><th>Status</th><th>Visibility</th><th>Owner</th><th class="l">General Lead</th><th>Effort</th><th>Target / Est.</th><th>HC</th><th>Growth</th><th>Risk</th><th class="l">Actions</th></tr></thead><tbody>' +
           tRows.join('') + '</tbody></table></div>';
       }
 
@@ -1397,7 +1433,8 @@
             '<div><b>Mentor overhead (&minus;EM/mo)</b><span>Senior time spent coaching L1&ndash;L2 juniors. Full cost applies if juniors exceed L4/L5 mentor capacity (L4=2, L5=3); half applies otherwise.</span></div>' +
             '<div><b>Net pace (EM/mo)</b><span>Actual delivery speed: <code>Raw pace &minus; Mentor overhead</code>. Compare this against Required pace.</span></div>' +
             '<div><b>Est. finish (months)</b><span>Expected time to finish that skill: <code>Effort &divide; Net pace</code>. The overall project finishes when its <b>slowest (bottleneck) skill</b> finishes.</span></div>' +
-            '<div><b>General Lead</b><span>Suggested overall project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
+            '<div><b>General Lead</b><span>Suggested overall technical project owner ranked by effort-weighted skill level, L3+ breadth, L4/L5 count, experience, and free %.</span></div>' +
+            '<div><b>Owner (Planner)</b><span>The manager/planner who created and owns the estimate (stored as <code>created_by</code>). Shown as a rounded pill inside each Roadmap bar, in the Saved plans Table &amp; filter, in Allocations tooltips, and in Excel/PDF exports.</span></div>' +
             '<div><b>Growth pick</b><span>An L1/L2 engineer whose Personal Goal is higher than their current level in that skill (pair them with a lead).</span></div>' +
             '<div><b>Cross-plan overbooking</b><span>Controls which other overlapping public saved plans reduce free %, trigger Overbooked warnings, and guide Auto-suggest / Best-Typical-Worst: <i>Active + Draft</i> (default), <i>Active only</i> (ignores drafts), or <i>Ignore other plans</i> (clean-slate / top-priority what-if checking human <b>Actual</b> allocations only; never modifies or deletes saved plans). Sibling scenarios of the same project/sub-project and plans already committed to <b>Actual</b> are never double-counted.</span></div>' +
             '<div><b>Sync to Allocations</b><span>Saved plans auto-sync into <b>Capacity &amp; Risk</b> and <b>Allocations</b> with a dashed <b>Plan</b> label. To commit a plan to <b>Actual</b> in any quarter (e.g. Q2), open <b>Allocations</b>, switch to that quarter, click <b>Edit</b>, and add the matching project name (replaces the Plan chip). On a saved plan&rsquo;s expanded team, <b>Sync to Allocations</b> commits the <b>start quarter</b> in one click.</span></div>' +
@@ -1474,6 +1511,7 @@
         '<datalist id="peProjList">' + parentNames.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
         '<div class="pl-grid">' +
           '<div class="card pl-panel"><h3>1. Project &amp; demand (' + uLabel + ')</h3>' +
+            (dr.id ? '<div class="pl-meta-own"><span>Owner:</span> ' + ownerPillHtml(dr) + (dr.updatedAt ? ' <small class="nv">&middot; Updated ' + esc(dr.updatedAt) + '</small>' : '') + '</div>' : '') +
             '<div class="pl-form">' +
               '<label>Project<input id="peName" list="peProjList" type="text" maxlength="80" placeholder="e.g. RCAR-X5H" value="' + esc(dr.name) + '"' + (editable ? '' : ' disabled') + '></label>' +
               '<label>Sub-project / task (optional)<input id="peSub" type="text" maxlength="80" placeholder="e.g. SYNTHESIS, RTL, UPF (blank = top-level)" value="' + esc(dr.subproject || '') + '"' + (editable ? '' : ' disabled') + '></label>' +
@@ -1606,6 +1644,10 @@
       document.querySelectorAll('[data-sflt]').forEach(b => {
         b.onclick = ev2 => { ev2.preventDefault(); ev2.stopPropagation(); plState.savedFilter = b.dataset.sflt; draw(); };
       });
+      if ($('#plOwnFlt')) {
+        $('#plOwnFlt').onclick = ev2 => ev2.stopPropagation();
+        $('#plOwnFlt').onchange = ev2 => { ev2.stopPropagation(); plState.ownerFilter = ev2.target.value; draw(); };
+      }
       document.querySelectorAll('[data-pstat]').forEach(sel => {
         sel.onclick = ev2 => ev2.stopPropagation();
         sel.onchange = ev2 => {
@@ -2038,8 +2080,9 @@
         if (rnk(rk) > rnk(worstRisk)) worstRisk = rk;
       }
       const startPeriod = ch.slice().sort((a, b) => a.startM - b.startM)[0].project.period;
+      const owners = [...new Set(ch.map(c => ownerName(c.project)).filter(Boolean))];
       return {
-        key: g.key, parentName: g.parentName, children: ch, isMulti,
+        key: g.key, parentName: g.parentName, children: ch, isMulti, owners,
         startM, targetEndM, estEndM, spanEndM, hasSlip, outDir,
         tLeftPct, tWidthPct, sLeftPct, sWidthPct,
         clippedLeft: startM < winStartM, clippedRight: spanEndM > winEndM,
@@ -2144,7 +2187,10 @@
       const barTxt = effDisp + ' ' + uLabel + ' · ' + row.planFte.toFixed(1) + ' FTE · ' + (row.estDur != null ? ('est ' + r1(row.estDur) + 'm / ' + r1(row.targetDur) + 'm') : 'unstaffed');
       const slipTxt = row.hasSlip ? ('+' + r1(row.estDur - row.targetDur) + 'm') : '';
       const priv = isPriv(p);
+      const oNm = ownerName(p);
+      const oEm = ownerEmail(p);
       const tip = projLabel(p) + ' [' + (p.scenario || 'Baseline') + ']' +
+        (oNm ? '|Owner (Planner): ' + oNm + (oEm && oEm !== oNm ? ' (' + oEm + ')' : '') : '') +
         '|Status: ' + (p.isDraft ? 'Unsaved draft' : p.status) + ' · ' + (priv ? 'Private sandbox (does NOT occupy resources)' : 'Public (occupies resources)') + ' · Risk: ' + riskLabel(ef.overallRisk) +
         '|Start: ' + startLabel(p.period, p.startMonth, p.startPart) + ' · Target: ' + r1(row.targetDur) + 'm · Est. finish: ' + (row.estDur != null ? r1(row.estDur) + 'm' : 'Unstaffed') +
         '|Effort: ' + effDisp + ' ' + uLabel + ' · Plan FTE: ' + row.planFte.toFixed(2) + ' · HC: ' + (ef.headcount || 0) +
@@ -2160,7 +2206,9 @@
       } else {
         if (row.tWidthPct > 0) {
           trackInner += '<div class="pl-rmbar ' + (priv ? 'priv' : (rCls + (isDraft ? ' draft' : ''))) + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') +
-            '" style="left:' + row.tLeftPct + '%;width:' + Math.max(2, row.tWidthPct) + '%" data-tip="' + esc(tip) + '"><span>' + esc(barTxt) + '</span></div>';
+            '" style="left:' + row.tLeftPct + '%;width:' + Math.max(2, row.tWidthPct) + '%" data-tip="' + esc(tip) + '">' +
+            (oNm ? '<span class="pl-rmown">' + esc(oNm) + '</span>' : '') +
+            '<span class="pl-rmbtxt">' + esc(barTxt) + '</span></div>';
         }
         if (row.hasSlip && row.sWidthPct > 0) {
           trackInner += '<div class="pl-rmslip" style="left:' + row.sLeftPct + '%;width:' + Math.max(1.5, row.sWidthPct) + '%" data-tip="' + esc('Estimated overrun: ' + slipTxt + ' past ' + r1(row.targetDur) + 'm target' + (ef.bottleneckSkill ? ' (bottleneck: ' + ef.bottleneckSkill + ')' : '')) + '">' +
@@ -2181,7 +2229,7 @@
       const mainTr = '<tr class="go' + (indented ? ' pl-rmchild' : '') + (isCur ? ' sec' : '') + (isExp ? ' exp' : '') + '" data-rm-row="' + p.id + '" title="Click to expand consolidated team">' +
         '<td class="l pl-rmproj">' +
           '<div class="pl-rmptop"><span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + dispTitle + openBtn + addSubBtn + '</div>' +
-          '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span> ' + visBadgeHtml(p, !p.isDraft && p.canEdit !== false && !!o.canAddSub) +
+          '<div class="pl-rmpsub"><span class="pl-risk r-gry">' + esc(p.scenario || 'Baseline') + '</span> <span class="pl-risk ' + stCls + '">' + esc(p.isDraft ? 'Unsaved' : p.status) + '</span> ' + visBadgeHtml(p, !p.isDraft && p.canEdit !== false && !!o.canAddSub) + ' ' + ownerPillHtml(p) +
             ' <small class="nv">' + esc(startLabel(p.period, p.startMonth, p.startPart)) + ' &middot; ' + esc(p.generalLead ? p.generalLead.name : 'No lead') + ' &middot; ' + (ef.headcount || 0) + ' HC &middot; ' + row.planFte.toFixed(1) + ' FTE</small></div>' +
         '</td>' +
         '<td class="pl-rmtrack" colspan="' + qCnt + '" style="--qcnt:' + qCnt + '">' + trackInner + '</td>' +
@@ -2202,7 +2250,9 @@
       if (!g.isMulti) return renderChildRow(g.children[0], false);
       const collapsed = plState.rmCollapsedGrp.has(g.key);
       const gEff = r2(g.totalEm * uFactor);
-      const gTip = g.parentName + ' (' + g.children.length + ' sub-projects)|Total effort: ' + gEff + ' ' + uLabel + ' · Unique HC: ' + g.uniqueHc + ' · Sum FTE: ' + g.totalFte.toFixed(1) + '|Worst risk: ' + riskLabel(g.worstRisk) + '|Click to expand/collapse sub-projects';
+      const gOwners = g.owners || [];
+      const gOwnLbl = gOwners.length === 1 ? gOwners[0] : (gOwners.length > 1 ? gOwners.length + ' owners' : '');
+      const gTip = g.parentName + ' (' + g.children.length + ' sub-projects)' + (gOwners.length ? '|Owners: ' + gOwners.join(', ') : '') + '|Total effort: ' + gEff + ' ' + uLabel + ' · Unique HC: ' + g.uniqueHc + ' · Sum FTE: ' + g.totalFte.toFixed(1) + '|Worst risk: ' + riskLabel(g.worstRisk) + '|Click to expand/collapse sub-projects';
       let gTrack = '';
       if (rm.todayPct != null) gTrack += '<i class="pl-rmtoday" style="left:' + rm.todayPct + '%"></i>';
       if (g.outDir) {
@@ -2211,8 +2261,9 @@
       } else {
         if (g.tWidthPct > 0) {
           gTrack += '<div class="pl-rmpbar' + (g.clippedLeft ? ' cl' : '') + (g.clippedRight && !g.hasSlip ? ' cr' : '') +
-            '" style="left:' + g.tLeftPct + '%;width:' + Math.max(2, g.tWidthPct) + '%" data-tip="' + esc(gTip) + '"><span>' +
-            esc(g.parentName + ' · ' + gEff + ' ' + uLabel + ' · ' + g.uniqueHc + ' HC') + '</span></div>';
+            '" style="left:' + g.tLeftPct + '%;width:' + Math.max(2, g.tWidthPct) + '%" data-tip="' + esc(gTip) + '">' +
+            (gOwnLbl ? '<span class="pl-rmown">' + esc(gOwnLbl) + '</span>' : '') +
+            '<span class="pl-rmbtxt">' + esc(g.parentName + ' · ' + gEff + ' ' + uLabel + ' · ' + g.uniqueHc + ' HC') + '</span></div>';
         }
         if (g.hasSlip && g.sWidthPct > 0) {
           gTrack += '<div class="pl-rmslip" style="left:' + g.sLeftPct + '%;width:' + Math.max(1.5, g.sWidthPct) + '%;top:14px;height:20px" data-tip="' + esc('Sub-project estimated slip extends past target') + '"></div>';
@@ -2248,7 +2299,7 @@
   }
 
   function exportRoadmapXlsx(rm, d) {
-    const rRows = [['Project', 'Sub-project', 'Scenario', 'Visibility', 'Status', 'Start', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
+    const rRows = [['Project', 'Sub-project', 'Scenario', 'Visibility', 'Owner', 'Status', 'Start', 'Target (m)', 'Est. Finish (m)', 'Slip (m)', 'Effort (EM)', 'Plan FTE', 'Headcount', 'General Lead', 'Risk', 'Bottleneck'].concat(rm.quarters)];
     rm.rows.forEach(row => {
       const p = row.project, ef = p.eval || {};
       const qMarks = rm.quarters.map(q => {
@@ -2258,7 +2309,7 @@
         return '';
       });
       rRows.push([
-        row.parentName || p.name, row.subLabel || p.subproject || '', p.scenario, isPriv(p) ? 'Private' : 'Public', p.status, startLabel(p.period, p.startMonth, p.startPart), row.targetDur,
+        row.parentName || p.name, row.subLabel || p.subproject || '', p.scenario, isPriv(p) ? 'Private' : 'Public', ownerName(p), p.status, startLabel(p.period, p.startMonth, p.startPart), row.targetDur,
         row.estDur != null ? r1(row.estDur) : 'Unstaffed',
         row.hasSlip ? r1(row.estDur - row.targetDur) : 0,
         ef.totalEm || 0, row.planFte, ef.headcount || 0,
@@ -2289,7 +2340,7 @@
         if (row.hasSlip && row.targetEndM < qe && row.estEndM > qs) return '<td style="background:#fee2e2;color:#b91c1c;font-weight:700">Slip</td>';
         return '<td></td>';
       }).join('');
-      return '<tr><td class="l"><b>' + esc(row.parentName || p.name) + '</b></td><td class="l">' + esc(row.subLabel || p.subproject || '-') + '</td><td>' + (isPriv(p) ? 'Private' : 'Public') + '</td><td>' + esc(p.status) + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
+      return '<tr><td class="l"><b>' + esc(row.parentName || p.name) + '</b></td><td class="l">' + esc(row.subLabel || p.subproject || '-') + '</td><td>' + (isPriv(p) ? 'Private' : 'Public') + '</td><td class="l">' + esc(ownerName(p) || '-') + '</td><td>' + esc(p.status) + '</td><td>' + esc(startLabel(p.period, p.startMonth, p.startPart)) + '</td><td>' + r1(row.targetDur) + 'm / ' + (row.estDur != null ? r1(row.estDur) + 'm' : '-') + '</td><td>' + row.planFte.toFixed(1) + '</td><td>' + riskLabel(ef.overallRisk) + '</td>' + qCells + '</tr>';
     }).join('');
     const lRows = rm.engRows.map(er =>
       '<tr><td>' + esc(er.employee.code) + '</td><td class="l"><b>' + esc(er.employee.name) + '</b></td><td>' + esc(er.employee.section) + '</td><td>' + er.peakPct + '%</td>' +
@@ -2298,7 +2349,7 @@
     el.innerHTML =
       '<div class="pp-head"><div class="pp-title"><h1>Project Roadmap &amp; Resource Load (' + esc(rm.quarters[0]) + ' &ndash; ' + esc(rm.quarters[rm.quarters.length - 1]) + ')</h1></div>' +
       '<div class="pp-meta"><div><b>Projects</b>' + rm.summary.count + ' (' + rm.summary.activeCount + ' active)</div><div><b>Total Effort</b>' + rm.summary.totalEm + ' EM</div><div><b>Peak Load</b>' + rm.summary.peakFte.toFixed(1) + ' FTE</div><div><b>Conflicts (&gt;100%)</b>' + rm.summary.conflictEngQtrs + ' eng-qtrs</div></div></div>' +
-      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th class="l">Sub-project</th><th>Visibility</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (8 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
+      '<div class="pp-sec"><h2>Project Timeline</h2><table class="pp-tbl"><thead><tr><th class="l">Project</th><th class="l">Sub-project</th><th>Visibility</th><th class="l">Owner</th><th>Status</th><th>Start</th><th>Target / Est.</th><th>FTE</th><th>Risk</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (rRows || '<tr><td colspan="' + (9 + rm.quarters.length) + '">No projects</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-sec"><h2>Resource Load by Engineer (%)</h2><table class="pp-tbl"><thead><tr><th>Code</th><th class="l">Name</th><th>Sec</th><th>Peak</th>' + rm.quarters.map(q => '<th>' + esc(q) + '</th>').join('') + '</tr></thead><tbody>' + (lRows || '<tr><td colspan="' + (4 + rm.quarters.length) + '">No assigned engineers</td></tr>') + '</tbody></table></div>' +
       '<div class="pp-foot">Data: ' + esc(dataSrcLabel()) + ' &middot; Generated ' + esc(new Date().toLocaleString()) + '</div>';
     document.body.appendChild(el);

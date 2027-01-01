@@ -75,6 +75,21 @@ function create(db, { HttpError, audit, nowD }) {
   const TIME_EPS = 1e-6;
   const normStartPart = v => { const s = String(v || '').trim().toUpperCase(); return s === 'M' || s === 'E' ? s : 'B'; };
   const normVisibility = v => (String(v || '').trim().toLowerCase() === 'private' ? 'private' : 'public');
+  function loadOwnerNameMap() {
+    const m = new Map();
+    for (const r of all('SELECT lower(email) em, name FROM employee')) {
+      if (r.em) m.set(r.em, r.name);
+    }
+    return m;
+  }
+  function ownerNameOf(email, map) {
+    const e = String(email || '').trim();
+    if (!e) return '';
+    const k = e.toLowerCase();
+    if (map) return map.get(k) || e;
+    const row = one('SELECT name FROM employee WHERE lower(email)=?', k);
+    return (row && row.name) || e;
+  }
   const planStartMonth = (period, startMonth, startPart) => {
     const m = periodToMonth(period);
     return m == null ? null : m + (normStartMonth(startMonth) - 1) + (START_PART_OFF[normStartPart(startPart)] || 0);
@@ -179,6 +194,7 @@ function create(db, { HttpError, audit, nowD }) {
     if (!chosen.length) return out;
     const byId = new Map(chosen.map(p => [Number(p.id), p]));
     const marks = chosen.map(() => '?').join(',');
+    const ownerMap = loadOwnerNameMap();
     const ros = all(`SELECT project_id, employee_id, SUM(alloc_pct) pct FROM plan_roster WHERE project_id IN (${marks}) GROUP BY project_id, employee_id`, ...chosen.map(p => p.id));
     for (const r of ros) {
       const pct = Number(r.pct) || 0;
@@ -206,6 +222,7 @@ function create(db, { HttpError, audit, nowD }) {
         startPart: normStartPart(p.start_part),
         durationMonths: p.duration_months,
         createdBy: p.created_by || '',
+        createdByName: ownerNameOf(p.created_by, ownerMap),
       });
     }
     for (const arr of out.values()) {
@@ -838,7 +855,7 @@ function create(db, { HttpError, audit, nowD }) {
     });
   }
 
-  function hydrateProject(p, multMap, year, engCache, loadOpts) {
+  function hydrateProject(p, multMap, year, engCache, loadOpts, ownerMap) {
     const demands = all('SELECT skill_code skillCode, effort_em effortEm, min_lead_level minLeadLevel FROM plan_demand WHERE project_id=? ORDER BY skill_code', p.id);
     const roster = all(`SELECT r.employee_id employeeId, r.skill_code skillCode, r.alloc_pct allocPct, e.code, e.name
       FROM plan_roster r JOIN employee e ON e.id=r.employee_id WHERE r.project_id=? ORDER BY r.skill_code, e.code`, p.id);
@@ -855,7 +872,7 @@ function create(db, { HttpError, audit, nowD }) {
       durationMonths: p.duration_months, unit: p.unit, status: p.status, notes: p.notes,
       generalLeadId: gl ? gl.id : null,
       generalLead: gl ? { id: gl.id, code: gl.code, name: gl.name } : null,
-      createdBy: p.created_by, updatedAt: p.updated_at,
+      createdBy: p.created_by, createdByName: ownerNameOf(p.created_by, ownerMap), updatedAt: p.updated_at,
       demands, roster, eval: evalRes,
     };
   }
@@ -868,8 +885,9 @@ function create(db, { HttpError, audit, nowD }) {
     const mults = getMultipliers();
     const multMap = multMapOf(mults);
     const engCache = new Map();
+    const ownerMap = loadOwnerNameMap();
     const rows = all('SELECT * FROM plan_project ORDER BY updated_at DESC, id DESC').filter(sc.canViewProj);
-    const projects = rows.map(p => ({ ...hydrateProject(p, multMap, year, engCache, loadOpts), canEdit: sc.canEditProj(p) }));
+    const projects = rows.map(p => ({ ...hydrateProject(p, multMap, year, engCache, loadOpts, ownerMap), canEdit: sc.canEditProj(p) }));
     const period = parsePeriod(q);
     const engs = loadEngineers(year, period, loadOpts).filter(sc.canViewEmp).map(e => ({
       id: e.id, code: e.code, name: e.name, department: e.department, section: e.section,
