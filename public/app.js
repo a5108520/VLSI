@@ -53,52 +53,144 @@ document.addEventListener('mousemove', e => {
   t.style.top = (e.clientY + 14) + 'px';
 });
 
+// ---------- theme helpers ----------
+const VALID_THEMES = ['canva', 'navy', 'dark', 'classic'];
+function curTheme() {
+  const t = document.documentElement.dataset.theme || 'canva';
+  return VALID_THEMES.includes(t) ? t : 'canva';
+}
+function themeChartColors() {
+  const t = curTheme();
+  if (t === 'navy') return {
+    target: '#06b6d4', finalStart: '#2563eb', finalEnd: '#16256b',
+    grid: '#e3eaf4', axis: '#5c6d8e', text: '#0f1c4d',
+    radarFillA: '#06b6d4', radarFillB: '#16256b', radarStroke: '#1d4ed8', radarTarget: '#d97706',
+    sparkLine: '#67e8f9', sparkAreaTop: 'rgba(103,232,249,.34)', sparkAreaBot: 'rgba(103,232,249,.02)', modern: true,
+  };
+  if (t === 'dark') return {
+    target: '#2dd4bf', finalStart: '#38bdf8', finalEnd: '#818cf8',
+    grid: '#253452', axis: '#93a4c0', text: '#e6edf7',
+    radarFillA: '#2dd4bf', radarFillB: '#a78bfa', radarStroke: '#38bdf8', radarTarget: '#fb923c',
+    sparkLine: '#5eead4', sparkAreaTop: 'rgba(94,234,212,.32)', sparkAreaBot: 'rgba(94,234,212,.02)', modern: true,
+  };
+  if (t === 'classic') return {
+    target: '#7cc4f5', finalStart: '#16256b', finalEnd: '#16256b',
+    grid: '#dbe3f1', axis: '#7b88a6', text: '#16256b',
+    radarFillA: '#3d7bea', radarFillB: '#26b5cf', radarStroke: '#16256b', radarTarget: '#d97706',
+    sparkLine: '#7dd3fc', sparkAreaTop: null, sparkAreaBot: null, modern: false,
+  };
+  return {
+    target: '#14b8a6', finalStart: '#0ea5e9', finalEnd: '#6366f1',
+    grid: '#e5edf5', axis: '#5f718a', text: '#0f172a',
+    radarFillA: '#14b8a6', radarFillB: '#7c3aed', radarStroke: '#2563eb', radarTarget: '#7c3aed',
+    sparkLine: '#5eead4', sparkAreaTop: 'rgba(94,234,212,.38)', sparkAreaBot: 'rgba(94,234,212,.02)', modern: true,
+  };
+}
+
 // ---------- charts ----------
 function donut(parts, center, sub) {
+  const tc = themeChartColors();
+  const nonZero = parts.filter(p => p.v > 0);
+  const gap = tc.modern && nonZero.length > 1 ? 1.5 : 0;
+  const sw = tc.modern ? 18 : 16;
   const R = 40, C = 2 * Math.PI * R, tot = parts.reduce((a, p) => a + p.v, 0) || 1;
   let off = 0;
-  const arcs = parts.filter(p => p.v > 0).map(p => {
+  const arcs = nonZero.map(p => {
     const len = C * p.v / tot;
-    const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="16" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
+    const drawLen = Math.max(0.5, len - gap);
+    const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="' + sw + '" stroke-dasharray="' + drawLen + ' ' + (C - drawLen) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
     off += len; return s;
   }).join('');
   return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target, scopeLabel) {
+  const tc = themeChartColors();
   const W = 760, H = 210, pl = 30, pr = 8, pt = 22, pb = 26, n = Math.max(1, pts.length);
   const y = v => pt + (5 - v) * (H - pt - pb) / 5, band = (W - pl - pr) / n, bw = Math.min(30, band * 0.4), gap = 4;
   const bar = (x, v, fill, tip) => {
-    const t = y(v), b = y(0), rr = Math.max(0, Math.min(5, (b - t) / 2));
+    const t = y(v), b = y(0), rr = Math.max(0, Math.min(tc.modern ? 7 : 5, (b - t) / 2));
     return '<path class="yb" d="M' + x + ',' + b + ' V' + (t + rr) + ' Q' + x + ',' + t + ' ' + (x + rr) + ',' + t + ' H' + (x + bw - rr) + ' Q' + (x + bw) + ',' + t + ' ' + (x + bw) + ',' + (t + rr) + ' V' + b + ' Z" fill="' + fill + '" data-tip="' + esc(tip) + '"/>';
   };
-  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%">';
-  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#dbe3f1"/><text x="' + (pl - 6) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#7b88a6">' + l + '</text>';
+  const defs = tc.modern
+    ? '<defs><linearGradient id="bcFinalGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.finalStart + '"/><stop offset="100%" stop-color="' + tc.finalEnd + '"/></linearGradient></defs>'
+    : '';
+  const finalFill = tc.modern ? 'url(#bcFinalGrad)' : tc.finalEnd;
+  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%">' + defs;
+  for (let l = 0; l <= 5; l++) s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="' + tc.grid + '"/><text x="' + (pl - 6) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="' + tc.axis + '">' + l + '</text>';
   pts.forEach((p, i) => {
     const t = p.target != null ? p.target : target, x0 = pl + band * i + (band - 2 * bw - gap) / 2, last = i === pts.length - 1;
-    s += bar(x0, t, '#7cc4f5', p.year + '|Target ' + t + '|' + (scopeLabel || 'Department') + ' target (set in Admin > Targets)') +
-      '<text x="' + (x0 + bw / 2) + '" y="' + (y(t) - 4) + '" text-anchor="middle" font-size="10" fill="#7b88a6">' + t + '</text>';
-    if (p.avg != null) s += bar(x0 + bw + gap, p.avg, '#16256b', p.year + '|Final ' + fmt(p.avg) + ' (target ' + t + ')|' + p.n + ' approved engineers') +
-      '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(p.avg) - 4) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#16256b">' + fmt(p.avg) + '</text>';
-    else s += '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(0) - 4) + '" text-anchor="middle" font-size="10" fill="#94a3b8" data-tip="' + esc(p.year + '|No approved final levels yet') + '">-</text>';
-    s += '<text x="' + (pl + band * i + band / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10" fill="#7b88a6" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
+    s += bar(x0, t, tc.target, p.year + '|Target ' + t + '|' + (scopeLabel || 'Department') + ' target (set in Admin > Targets)') +
+      '<text x="' + (x0 + bw / 2) + '" y="' + (y(t) - 4) + '" text-anchor="middle" font-size="10" fill="' + tc.axis + '">' + t + '</text>';
+    if (p.avg != null) s += bar(x0 + bw + gap, p.avg, finalFill, p.year + '|Final ' + fmt(p.avg) + ' (target ' + t + ')|' + p.n + ' approved engineers') +
+      '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(p.avg) - 4) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + tc.text + '">' + fmt(p.avg) + '</text>';
+    else s += '<text x="' + (x0 + bw + gap + bw / 2) + '" y="' + (y(0) - 4) + '" text-anchor="middle" font-size="10" fill="' + tc.axis + '" data-tip="' + esc(p.year + '|No approved final levels yet') + '">-</text>';
+    s += '<text x="' + (pl + band * i + band / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10" fill="' + tc.axis + '" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
   });
-  return s + '</svg><div class="legend"><span><i style="background:#7cc4f5"></i>Target</span><span><i style="background:#16256b"></i>Final (average of approved engineers)</span></div>';
+  const legFinalBg = tc.modern ? ('linear-gradient(135deg,' + tc.finalStart + ',' + tc.finalEnd + ')') : tc.finalEnd;
+  return s + '</svg><div class="legend"><span><i style="background:' + tc.target + '"></i>Target</span><span><i style="background:' + legFinalBg + '"></i>Final (average of approved engineers)</span></div>';
 }
 function lineChart(pts, target) {
+  const tc = themeChartColors();
   const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
   const x = i => pl + (n < 2 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
   const y = v => pt + (5 - v) * (H - pt - pb) / 4;
   let g = '';
-  for (let l = 1; l <= 5; l++) g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="#e2e8f0"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="#64748b">' + l + '</text>';
-  g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="#d97706" stroke-dasharray="5 4"/><text x="' + (W - pr) + '" y="' + (y(target) - 4) + '" text-anchor="end" font-size="10" fill="#d97706">target ' + target + '</text>';
+  for (let l = 1; l <= 5; l++) g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(l) + '" y2="' + y(l) + '" stroke="' + tc.grid + '"/><text x="' + (pl - 8) + '" y="' + (y(l) + 4) + '" text-anchor="end" font-size="10" fill="' + tc.axis + '">' + l + '</text>';
+  g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="' + tc.radarTarget + '" stroke-dasharray="5 4"/><text x="' + (W - pr) + '" y="' + (y(target) - 4) + '" text-anchor="end" font-size="10" fill="' + tc.radarTarget + '">target ' + target + '</text>';
   const ok = pts.map((p, i) => ({ p, i })).filter(o => o.p.avg != null);
   const path = ok.map((o, k) => (k ? 'L' : 'M') + x(o.i) + ' ' + y(o.p.avg)).join(' ');
-  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="190">' + g + '<path d="' + path + '" fill="none" stroke="#2563eb" stroke-width="2.5"/>';
+  let area = '', defs = '';
+  if (tc.modern && ok.length > 1) {
+    const bY = y(1);
+    defs = '<defs><linearGradient id="lcAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.28"/><stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.02"/></linearGradient></defs>';
+    area = '<path d="' + path + ' L' + x(ok[ok.length - 1].i) + ' ' + bY + ' L' + x(ok[0].i) + ' ' + bY + ' Z" fill="url(#lcAreaGrad)"/>';
+  }
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="190">' + defs + g + area + '<path d="' + path + '" fill="none" stroke="' + tc.radarStroke + '" stroke-width="2.5"/>';
   pts.forEach((p, i) => {
-    s += '<text x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#64748b">' + p.year + '</text>';
-    if (p.avg != null) s += '<circle cx="' + x(i) + '" cy="' + y(p.avg) + '" r="5" fill="#2563eb" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/><text x="' + x(i) + '" y="' + (y(p.avg) - 10) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">' + fmt(p.avg) + '</text>';
+    s += '<text x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="' + tc.axis + '">' + p.year + '</text>';
+    if (p.avg != null) s += '<circle cx="' + x(i) + '" cy="' + y(p.avg) + '" r="5" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.5" data-tip="' + esc(p.year + '|Avg final ' + fmt(p.avg) + '|' + p.n + ' approved engineers') + '"/><text x="' + x(i) + '" y="' + (y(p.avg) - 10) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + tc.text + '">' + fmt(p.avg) + '</text>';
   });
   return s + '</svg>';
+}
+function skillRadarChart(skills, shortScope) {
+  const list = Array.isArray(skills) ? skills : [];
+  if (list.length < 3) return '<p class="none" style="padding:20px 6px;text-align:center">Radar chart needs at least 3 skills; switch to <b>Bars</b>.</p>';
+  const tc = themeChartColors();
+  const cx = 170, cy = 128, R = 90, n = list.length;
+  const pt = (idx, val) => {
+    const ang = -Math.PI / 2 + (idx * 2 * Math.PI / n);
+    const rr = Math.max(0, Math.min(5, val || 0)) / 5 * R;
+    return [cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr];
+  };
+  const poly = vals => vals.map((v, i) => pt(i, v).map(c => c.toFixed(1)).join(',')).join(' ');
+  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(list.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
+  const spokes = list.map((sk, i) => {
+    const [x2, y2] = pt(i, 5);
+    const [lx, ly] = pt(i, 5.95);
+    return '<line x1="' + cx + '" y1="' + cy + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + tc.grid + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(sk.name + '|Avg: ' + fmt(sk.avg) + ' / 5|Target: ' + sk.target) + '">' + esc(sk.code) + '</text>';
+  }).join('');
+  const tgtPoly = '<polygon points="' + poly(list.map(sk => sk.target || 0)) + '" fill="none" stroke="' + tc.radarTarget + '" stroke-width="2" stroke-dasharray="5 4"/>';
+  const actPoly = '<polygon points="' + poly(list.map(sk => sk.avg || 0)) + '" fill="url(#skRadarFill)" stroke="' + tc.radarStroke + '" stroke-width="2.4"/>';
+  const dots = list.map((sk, i) => {
+    const [x, y] = pt(i, sk.avg || 0);
+    const diff = sk.avg == null ? null : Math.round((sk.avg - (sk.target || 0)) * 10) / 10;
+    const gapTxt = diff == null ? 'No approved ratings yet' : ('Gap: ' + (diff >= 0 ? '+' : '') + fmt(diff));
+    const tip = sk.name + '|Actual: ' + fmt(sk.avg) + ' / 5|Target: ' + sk.target + '|' + gapTxt + '|Click to open By skill';
+    return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.8" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.6" style="cursor:pointer" data-go="#sections/skill" data-tip="' + esc(tip) + '"/>';
+  }).join('');
+  return '<div class="skradar">' +
+    '<svg viewBox="0 0 340 260" width="100%">' +
+      '<defs><linearGradient id="skRadarFill" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.36"/>' +
+        '<stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.28"/>' +
+      '</linearGradient></defs>' +
+      webs + spokes + tgtPoly + actPoly + dots +
+    '</svg>' +
+    '<div class="legend" style="justify-content:center;margin-top:4px">' +
+      '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(shortScope || 'Scope') + ')</span>' +
+      '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
+    '</div></div>';
 }
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
 function levelDefSummary(skillCode, subId, lv) {
@@ -344,6 +436,7 @@ document.addEventListener('click', async e => {
 const SKC = { RTL: '#2563eb', SYN: '#7c3aed', VER: '#0891b2', AI: '#f59e0b', SCR: '#64748b', COL: '#059669' };
 const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i % 4];
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
+S.homeSkillChart = 'bars';
 S.homeDept = 'All';
 S.secExp = new Set();
 let homeCache = null;
@@ -357,6 +450,7 @@ const redrawHomeLocal = listScroll => {
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; homeCache = null; route(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hskchart]'); if (b) { S.homeSkillChart = b.dataset.hskchart; redrawHomeLocal(); } });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp]');
   if (!b || e.target.closest('[data-go]')) return;
@@ -377,6 +471,7 @@ document.addEventListener('click', e => {
 });
 
 function heroTrend(h) {
+  const tc = themeChartColors();
   const sp = h.spark || [], py = h.ptsYoY, pw = h.ptsWeek, pyr = h.prevYear;
   const fmtP = p => (p > 0 ? '&#9650; +' : p < 0 ? '&#9660; ' : '') + p;
   let s = '';
@@ -384,8 +479,14 @@ function heroTrend(h) {
     const W = 220, H = 50, hasP = sp.some(x => x.pp != null);
     const mx = Math.max(1, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
     const X = i => 4 + i * (W - 8) / (sp.length - 1), Y = v => H - 6 - v / mx * (H - 14);
-    const line = (key, stroke, dash) => '<polyline points="' + sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ') + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="5 4"' : '') + ' vector-effect="non-scaling-stroke"/>';
-    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', '#7dd3fc', false) + '</svg>' +
+    const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
+    const line = (key, stroke, dash) => '<polyline points="' + ptsStr(key) + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="5 4"' : '') + ' vector-effect="non-scaling-stroke"/>';
+    let defs = '', area = '';
+    if (tc.modern && tc.sparkAreaTop) {
+      defs = '<defs><linearGradient id="spAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.sparkAreaTop + '"/><stop offset="100%" stop-color="' + tc.sparkAreaBot + '"/></linearGradient></defs>';
+      area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - 6) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - 6) + '" fill="url(#spAreaGrad)"/>';
+    }
+    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + defs + area + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', tc.sparkLine, false) + '</svg>' +
       '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
   }
   const main = py != null ? '<span class="pts ' + (py > 0 ? 'pu' : py < 0 ? 'pd' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
@@ -618,7 +719,10 @@ function renderHome(h) {
     '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
     '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
     '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3><p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div></div>' +
+    '<div class="card"><h3>Final level by skill <span class="skctl"><span class="sg"><button class="' + (S.homeSkillChart !== 'radar' ? 'on' : '') + '" data-hskchart="bars">Bars</button><button class="' + (S.homeSkillChart === 'radar' ? 'on' : '') + '" data-hskchart="radar">Radar</button></span>' + (S.homeSkillChart === 'radar' ? '' : '<button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button>') + '</span></h3>' +
+    (S.homeSkillChart === 'radar'
+      ? '<p class="cap">' + esc(shortScope) + ' avg vs. target across all skills (hover a point for details)</p>' + skillRadarChart(h.skills, shortScope)
+      : '<p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div>') + '</div>' +
     '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><div class="cap">' + cap + '</div><div class="seclist">' + sec + '</div>' + leg + '</div>' +
     '</div>';
 }
@@ -1448,6 +1552,17 @@ async function loadMeta() {
   $('#foot').textContent = (M.placeholder ? 'Placeholder example data. Skills, sections and people will be configured by Admin. ' : '') + authNote + 'Updated ' + new Date(M.now).toLocaleString() + ' - cycle ' + S.year;
 }
 $('#selYear').addEventListener('change', e => { S.year = Number(e.target.value); if (S.goalDraft) S.goalDraft.clear(); homeCache = null; loadMeta().then(route); });
+if ($('#selTheme')) {
+  $('#selTheme').value = curTheme();
+  $('#selTheme').addEventListener('change', e => {
+    const v = VALID_THEMES.includes(e.target.value) ? e.target.value : 'canva';
+    document.documentElement.dataset.theme = v;
+    try { localStorage.setItem('sd_theme', v); } catch (_) {}
+    const h = (location.hash || '#home').slice(1);
+    if ((h === '' || h === 'home') && homeCacheValid()) redrawHomeLocal();
+    else if (h.startsWith('engineer/') || h.startsWith('history/')) route();
+  });
+}
 let loginStep = 'email', loginEmailVal = '';
 async function authPost(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
