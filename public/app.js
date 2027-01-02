@@ -20,7 +20,7 @@ const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(
 const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + v + '</td>');
 const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
 const STATTIP = { Draft: 'Waiting for the engineer: personal goals and L&D plan', GoalsReview: 'Personal goals submitted: waiting for the reviewer to confirm', GoalsSet: 'Personal goals confirmed: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final approval', Approved: 'Approved: the final levels are official' };
-const pill = (s, e) => '<span class="badge" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
+const pill = (s, e) => '<span class="badge st-' + esc(s) + '" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
 const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
 const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
 
@@ -104,16 +104,6 @@ function donut(parts, center, sub) {
   const tc = themeChartColors();
   const nonZero = parts.filter(p => p.v > 0);
   const tot = parts.reduce((a, p) => a + p.v, 0) || 1;
-  if (!tc.modern) {
-    const R = 40, C = 2 * Math.PI * R;
-    let off = 0;
-    const arcs = nonZero.map(p => {
-      const len = C * p.v / tot;
-      const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="16" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
-      off += len; return s;
-    }).join('');
-    return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
-  }
   const R = 48, C = 2 * Math.PI * R, gap = nonZero.length > 1 ? 2.2 : 0;
   let off = 0;
   const track = '<circle cx="70" cy="70" r="' + R + '" fill="none" stroke="' + tc.grid + '" stroke-width="20"/>';
@@ -295,6 +285,97 @@ function skillRadarChart(skills, shortScope, showSubs, focusSkill) {
     '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(shortScope || 'Scope') + (showSubs ? ' \u00b7 ' + n + ' sub-skills' : '') + ')</span>' +
     '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
     '</div></div>';
+}
+function sectionRadarChart(secs, skills, focusKey) {
+  const skList = Array.isArray(skills) ? skills : [];
+  if (skList.length < 3) {
+    return '<p class="none" style="padding:20px 6px;text-align:center">Radar view needs at least 3 skills.</p>';
+  }
+  const tc = themeChartColors();
+  const palette = tc.skillCols || ['#2563eb', '#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48'];
+  const allRows = Array.isArray(secs) ? secs : [];
+  const secOnly = allRows.filter(s => !s.dept);
+  const items = secOnly.length > 0 ? secOnly : allRows;
+  if (!items.length) return '<p class="none" style="padding:20px 6px;text-align:center">No sections to display.</p>';
+  const labelOf = s => s.allDepts ? 'All depts' : s.dept ? s.dname : (s.name || s.section);
+  const titleOf = s => s.allDepts ? 'All departments' : s.dept ? 'Department ' + s.dname : 'Section ' + (s.name || s.section);
+  const destOf = s => s.dept || M.me.role === 'Guest' ? '#sections/section' : '#heatmap/' + esc(s.section);
+  const tgtOf = (s, sk) => (s.skillTargets && s.skillTargets[sk.code] != null ? s.skillTargets[sk.code] : (sk.target != null ? sk.target : s.target)) || 0;
+  let validFocus;
+  if (items.length === 1) validFocus = items[0].key;
+  else if (focusKey === 'All') validFocus = 'All';
+  else if (focusKey && items.some(s => s.key === focusKey)) validFocus = focusKey;
+  else validFocus = items.length <= 4 ? 'All' : items[0].key;
+
+  const fltHtml = items.length > 1
+    ? '<div class="skradar-flt">' +
+      '<button type="button" class="' + (validFocus === 'All' ? 'on' : '') + '" data-hsecr="All">Compare all</button>' +
+      items.map(s => '<button type="button" class="' + (validFocus === s.key ? 'on' : '') + '" data-hsecr="' + esc(s.key) + '">' + esc(labelOf(s)) + '</button>').join('') +
+      '</div>'
+    : '';
+
+  const cx = 190, cy = 132, R = 86, n = skList.length;
+  const pt = (idx, val) => {
+    const ang = -Math.PI / 2 + (idx * 2 * Math.PI / n);
+    const rr = Math.max(0, Math.min(5, val || 0)) / 5 * R;
+    return [cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr];
+  };
+  const poly = vals => vals.map((v, i) => pt(i, v).map(c => c.toFixed(1)).join(',')).join(' ');
+  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(skList.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
+  const lblFs = n > 10 ? 9 : 11;
+  const spokes = skList.map((sk, i) => {
+    const [x2, y2] = pt(i, 5);
+    const [lx, ly] = pt(i, 6.0);
+    const anchor = Math.abs(lx - cx) < 12 ? 'middle' : (lx > cx ? 'start' : 'end');
+    const tip = sk.name + '|Target: ' + (sk.target || 0) + ' / 5';
+    return '<line x1="' + cx + '" y1="' + cy + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + tc.grid + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.5).toFixed(1) + '" text-anchor="' + anchor + '" font-size="' + lblFs + '" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(tip) + '">' + esc(sk.code) + '</text>';
+  }).join('');
+
+  let defs = '', shapes = '', leg = '';
+  if (validFocus === 'All') {
+    shapes = items.map((s, si) => {
+      const col = palette[si % palette.length];
+      const vals = skList.map(sk => (s.skills || {})[sk.code] || 0);
+      const pg = '<polygon points="' + poly(vals) + '" fill="' + col + '" fill-opacity="0.08" stroke="' + col + '" stroke-width="2"/>';
+      const dots = skList.map((sk, i) => {
+        const v = (s.skills || {})[sk.code];
+        const t = tgtOf(s, sk);
+        const [x, y] = pt(i, v || 0);
+        const tip = titleOf(s) + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + (M.me.role === 'Guest' ? '' : '|Click to open');
+        return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.6" fill="' + col + '" stroke="#fff" stroke-width="1.2" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
+      }).join('');
+      return pg + dots;
+    }).join('');
+    leg = '<div class="legend" style="justify-content:center;margin-top:4px">' +
+      items.map((s, si) => '<span><i style="background:' + palette[si % palette.length] + '"></i>' + esc(labelOf(s)) + ' (' + s.total + ')</span>').join('') +
+      '</div>';
+  } else {
+    const s = items.find(x => x.key === validFocus) || items[0];
+    const tVals = skList.map(sk => tgtOf(s, sk));
+    const aVals = skList.map(sk => (s.skills || {})[sk.code] || 0);
+    defs = '<defs><linearGradient id="secRadarFill" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.34"/>' +
+      '<stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.24"/>' +
+      '</linearGradient></defs>';
+    const tgtPoly = '<polygon points="' + poly(tVals) + '" fill="none" stroke="' + tc.radarTarget + '" stroke-width="2" stroke-dasharray="5 4"/>';
+    const actPoly = '<polygon points="' + poly(aVals) + '" fill="url(#secRadarFill)" stroke="' + tc.radarStroke + '" stroke-width="2.2"/>';
+    const dots = skList.map((sk, i) => {
+      const v = (s.skills || {})[sk.code];
+      const t = tVals[i];
+      const diff = v == null ? null : Math.round((v - t) * 10) / 10;
+      const gapTxt = diff == null ? 'No approved ratings yet' : ('Gap: ' + (diff >= 0 ? '+' : '') + fmt(diff));
+      const [x, y] = pt(i, v || 0);
+      const tip = titleOf(s) + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + '|' + gapTxt + (M.me.role === 'Guest' ? '' : '|Click to open');
+      return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
+    }).join('');
+    shapes = tgtPoly + actPoly + dots;
+    leg = '<div class="legend" style="justify-content:center;margin-top:4px">' +
+      '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(labelOf(s)) + ')</span>' +
+      '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
+      '</div>';
+  }
+  return fltHtml + '<div class="skradar"><svg viewBox="0 0 380 268" width="100%">' + defs + webs + spokes + shapes + '</svg>' + leg + '</div>';
 }
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
 function levelDefSummary(skillCode, subId, lv) {
@@ -543,9 +624,10 @@ S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
 S.homeSkillChart = null;
 S.homeTrendChart = null;
 S.homeRadarSkill = 'All';
+S.homeSecRadar = null;
 S.homeDept = 'All';
-const effSkillChart = () => S.homeSkillChart || (curTheme() === 'classic' ? 'bars' : 'radar');
-const effTrendChart = () => S.homeTrendChart || (curTheme() === 'classic' ? 'compare' : 'stack');
+const effSkillChart = () => S.homeSkillChart || 'radar';
+const effTrendChart = () => S.homeTrendChart || 'stack';
 S.secExp = new Set();
 let homeCache = null;
 const homeCacheValid = () => homeCache && homeCache.year === S.year && homeCache.dept === (S.homeDept || 'All');
@@ -561,6 +643,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-hvie
 document.addEventListener('click', e => { const b = e.target.closest('[data-hskchart]'); if (b) { S.homeSkillChart = b.dataset.hskchart; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-htrend]'); if (b) { S.homeTrendChart = b.dataset.htrend; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hrsk]'); if (b) { S.homeRadarSkill = b.dataset.hrsk; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hsecr]'); if (b) { S.homeSecRadar = b.dataset.hsecr; redrawHomeLocal(); } });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp]');
   if (!b || e.target.closest('[data-go]')) return;
@@ -587,36 +670,26 @@ function heroTrend(h) {
   let s = '';
   if (sp.length > 1) {
     const hasP = sp.some(x => x.pp != null);
-    if (tc.modern) {
-      const W = 340, H = 120, pl = 28, pr = 8, pt = 10, pb = 14;
-      const mx = Math.max(10, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
-      const X = i => pl + i * (W - pl - pr) / (sp.length - 1);
-      const Y = v => H - pb - (v / mx) * (H - pt - pb);
-      const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
-      const grid = [0, 0.5, 1].map(f => {
-        const gv = Math.round(mx * f), gy = Y(gv);
-        return '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + tc.grid + '" stroke-dasharray="3 3"/>' +
-          '<text x="' + (pl - 5) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + tc.axis + '">' + gv + '%</text>';
-      }).join('');
-      const defs = '<defs>' +
-        '<linearGradient id="spLineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="' + tc.radarFillA + '"/><stop offset="100%" stop-color="' + tc.radarFillB + '"/></linearGradient>' +
-        '<linearGradient id="spAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.radarFillB + '" stop-opacity="0.26"/><stop offset="100%" stop-color="' + tc.radarFillA + '" stop-opacity="0.02"/></linearGradient>' +
-        '</defs>';
-      const area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - pb) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - pb) + '" fill="url(#spAreaGrad)"/>';
-      const prev = hasP ? '<polyline points="' + ptsStr('pp') + '" fill="none" stroke="' + tc.axis + '" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="4 3"/>' : '';
-      const cur = '<polyline points="' + ptsStr('pct') + '" fill="none" stroke="url(#spLineGrad)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>';
-      s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="120">' + defs + grid + area + prev + cur + '</svg>' +
-        '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
-    } else {
-      const W = 220, H = 50;
-      const mx = Math.max(1, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
-      const X = i => 4 + i * (W - 8) / (sp.length - 1), Y = v => H - 6 - v / mx * (H - 14);
-      const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
-      const line = (key, stroke, dash) => '<polyline points="' + ptsStr(key) + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="5 4"' : '') + ' vector-effect="non-scaling-stroke"/>';
-      s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', tc.sparkLine, false) + '</svg>' +
-        '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
-    }
-  } else if (tc.modern) {
+    const W = 340, H = 120, pl = 28, pr = 8, pt = 10, pb = 14;
+    const mx = Math.max(10, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
+    const X = i => pl + i * (W - pl - pr) / (sp.length - 1);
+    const Y = v => H - pb - (v / mx) * (H - pt - pb);
+    const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
+    const grid = [0, 0.5, 1].map(f => {
+      const gv = Math.round(mx * f), gy = Y(gv);
+      return '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + tc.grid + '" stroke-dasharray="3 3"/>' +
+        '<text x="' + (pl - 5) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + tc.axis + '">' + gv + '%</text>';
+    }).join('');
+    const defs = '<defs>' +
+      '<linearGradient id="spLineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="' + tc.radarFillA + '"/><stop offset="100%" stop-color="' + tc.radarFillB + '"/></linearGradient>' +
+      '<linearGradient id="spAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.radarFillB + '" stop-opacity="0.22"/><stop offset="100%" stop-color="' + tc.radarFillA + '" stop-opacity="0.02"/></linearGradient>' +
+      '</defs>';
+    const area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - pb) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - pb) + '" fill="url(#spAreaGrad)"/>';
+    const prev = hasP ? '<polyline points="' + ptsStr('pp') + '" fill="none" stroke="' + tc.axis + '" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="4 3"/>' : '';
+    const cur = '<polyline points="' + ptsStr('pct') + '" fill="none" stroke="url(#spLineGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="120">' + defs + grid + area + prev + cur + '</svg>' +
+      '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
+  } else {
     s = '<div class="herot-s" style="margin-top:8px">Daily cumulative approval curve will appear once multiple daily snapshots exist.</div>';
   }
   const main = py != null ? '<span class="pts ' + (py > 0 ? 'pu' : py < 0 ? 'pd' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
@@ -647,131 +720,66 @@ function workflowGraph(h) {
     ? 'No engineers in cycle'
     : activeStage === 'Approved'
       ? 'All ' + tot + ' approved'
-      : 'Current main stage: ' + STAT[activeStage] + ' (' + cntOf(activeStage) + ')';
+      : 'Current: ' + STAT[activeStage] + ' (' + cntOf(activeStage) + ')';
   const mySt = h.myStage ? h.myStage.status : null;
   const crCount = h.pendingCR || 0;
   const tc = themeChartColors();
   const stCol = st => (tc.statusCols && tc.statusCols[st]) || SCOL[st];
 
-  if (tc.modern) {
-    const sbTips = {
-      GoalsReview: 'Can be sent back or reopened to Not started',
-      SelfEvaluated: 'Can be sent back to Goals confirmed',
-      Reviewed: 'Can be sent back to Self-eval.',
-    };
-    const railSegs = DORDER.map(st => {
-      const m = smAll[st] || { count: cntOf(st) };
-      if (!m.count || !tot) return '';
-      const pct = (100 * m.count / tot).toFixed(1);
-      return '<i style="width:' + pct + '%;background:' + stCol(st) + '" data-tip="' + esc(STAT[st] + '|' + m.count + ' of ' + tot + ' engineers (' + Math.round(100 * m.count / tot) + '%)') + '"></i>';
-    }).join('');
-    const stepTiles = DORDER.map((st, i) => {
-      const m = smAll[st] || { count: cntOf(st), overdue: 0, dueSoon: 0, due: null };
-      const pct = tot ? Math.round(100 * m.count / tot) : 0;
-      const active = st === activeStage, isMine = st === mySt;
-      const badge = (active ? '<span class="wfpill ' + (st === 'Approved' ? 'done' : 'head') + '">' + (st === 'Approved' ? 'DONE' : 'NOW') + '</span>' : '') +
-        (isMine ? '<span class="wfpill you">YOU</span>' : '');
-      let dueHtml = '<span class="wfdue">-</span>';
-      if (m.overdue > 0) dueHtml = '<span class="wfdue od">' + m.overdue + ' overdue' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
-      else if (m.dueSoon > 0) dueHtml = '<span class="wfdue ds">' + m.dueSoon + ' due &le;3d' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
-      else if (m.due) dueHtml = '<span class="wfdue">due ' + esc(m.due) + '</span>';
-      else if (st === 'Approved') dueHtml = '<span class="wfdue ok">' + (cyState === 'Closed' ? 'Closed' : 'Published') + '</span>';
-      else if ((st === 'GoalsReview' || st === 'GoalsSet') && cy && !cy.goalDue) dueHtml = '<span class="wfdue">no goal due</span>';
-      const tipParts = [STAT[st], STATTIP[st] || '', m.count + ' of ' + tot + ' engineers (' + pct + '%)'];
-      if (sbTips[st]) tipParts.push(sbTips[st]);
-      if (m.due) tipParts.push('Deadline: ' + m.due + (m.overdue ? ' (' + m.overdue + ' overdue)' : m.dueSoon ? ' (' + m.dueSoon + ' due within 3 days)' : ''));
-      if (isMine) tipParts.push('Your current stage in this cycle');
-      if (!isGuest) tipParts.push('Click to list engineers in this stage');
-      const cls = 'wfm-step' + (active ? ' is-active' : '') + (isMine ? ' is-you' : '') + (m.count === 0 ? ' is-empty' : '') + (isGuest ? '' : ' clk');
-      const attrs = isGuest
-        ? ' data-tip="' + esc(tipParts.join('|')) + '"'
-        : ' data-go="#sections/flat" data-st="' + esc(st) + '"' + (selDept ? ' data-dept="' + esc(selDept) + '"' : '') + ' data-tip="' + esc(tipParts.join('|')) + '"';
-      return '<div class="' + cls + '"' + attrs + '>' +
-        '<div class="wfm-top">' +
-        '<span class="wfm-lbl"><i class="wfm-dot" style="background:' + stCol(st) + '">' + (i + 1) + '</i><span>' + esc(STAT[st]) + '</span></span>' +
-        (sbTips[st] ? '<span class="wfm-sb" data-tip="' + esc('Send-back available|' + sbTips[st]) + '">&#8617;</span>' : '') +
-        '</div>' +
-        '<div class="wfm-mid"><b class="wfm-num">' + m.count + '</b><span class="wfm-pct">' + pct + '%</span>' + badge + '</div>' +
-        dueHtml +
-        '</div>';
-    }).join('');
-    const crEl = isGuest
-      ? '<span class="wfm-cr' + (crCount ? ' has' : '') + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + '</span>'
-      : '<a class="wfm-cr' + (crCount ? ' has' : '') + '" href="#requests" data-tip="' + esc('Change requests (post-approval)|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Approved records are locked — post-approval edits go through Requests (audited).') + '|Click to open Requests') + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + ' &rarr;</a>';
-    return '<div class="card wfcard wfm">' +
-      '<div class="wfm-head">' +
-      '<div class="wfhead-l"><h3>Workflow pipeline</h3>' +
-      '<span class="wfpill ' + cyCls + '">Cycle ' + esc(h.year) + ' &middot; ' + esc(cyState) + '</span>' +
-      '<span class="wfpill sum">' + esc(summaryTxt) + '</span>' +
-      (mySt ? '<span class="wfpill you">Your stage: ' + esc(STAT[mySt]) + '</span>' : '') +
-      '</div>' +
-      '<div class="wfm-actions">' +
-      '<span class="wfm-help" data-tip="Workflow rules &amp; send-back|Send-back / Reopen: Reviewer or Approver can return Goals in review, Self-eval., or Reviewed to the previous stage with feedback.|After Approved (locked): Click any cell on Engineers -&gt; Propose changes (reason &amp; evidence) -&gt; Approver decides on Requests (audited).">? Rules &amp; &#8617;</span>' +
-      crEl +
-      '</div>' +
-      '</div>' +
-      '<div class="wfm-rail">' + (railSegs || '<i style="width:100%;background:var(--ui-border)"></i>') + '</div>' +
-      '<div class="wfm-steps">' + stepTiles + '</div>' +
-      '</div>';
-  }
-
-  const xs = DORDER.map((_, i) => (i + 0.5) * 160); // 80, 240, 400, 560, 720, 880
-  const yMain = 64, yBack = 20, yCr = 98;
-  const backLoop = (fromI, toI, color, label) => {
-    const x1 = xs[fromI], x2 = xs[toI], mid = (x1 + x2) / 2;
-    const d = 'M ' + x1 + ' ' + (yMain - 10) + ' C ' + x1 + ' ' + yBack + ', ' + x2 + ' ' + yBack + ', ' + x2 + ' ' + (yMain - 10);
-    const tip = 'Send-back / Reopen loop|' + label + '|Reviewer or Approver can return an assessment to the previous stage with a reason.';
-    return '<g class="wfback" data-tip="' + esc(tip) + '">' +
-      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2" stroke-opacity="0.72" stroke-dasharray="4 3"/>' +
-      '<path d="M ' + (mid + 4) + ' ' + (yBack + 8) + ' L ' + (mid - 3) + ' ' + (yBack + 12) + ' L ' + (mid + 4) + ' ' + (yBack + 16) + '" fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85"/>' +
-      '<circle cx="' + mid + '" cy="' + (yBack + 12) + '" r="10" fill="transparent"/>' +
-      '</g>';
-  };
-  const backLoops =
-    backLoop(1, 0, '#f59e0b', 'Goals in review \u21a9 Not started (send back or reopen)') +
-    backLoop(3, 2, '#38bdf8', 'Self-eval. \u21a9 Goals confirmed (send back)') +
-    backLoop(4, 3, '#7c3aed', 'Reviewed \u21a9 Self-eval. (send back)');
-
+  const xs = [100, 300, 500, 700, 900, 1100];
+  const yMain = 44, yBack = 9, yCr = 67;
+  const backDefs = [
+    { from: 1, to: 0, left: '16.667%', color: stCol('GoalsReview'), label: 'Goals in review \u21a9 Not started (send back or reopen)' },
+    { from: 3, to: 2, left: '50%', color: stCol('SelfEvaluated'), label: 'Self-eval. \u21a9 Goals confirmed (send back)' },
+    { from: 4, to: 3, left: '66.667%', color: stCol('Reviewed'), label: 'Reviewed \u21a9 Self-eval. (send back)' },
+  ];
+  const backPaths = backDefs.map(b => {
+    const x1 = xs[b.from], x2 = xs[b.to];
+    const d = 'M ' + x1 + ' ' + (yMain - 8) + ' C ' + x1 + ' ' + yBack + ', ' + x2 + ' ' + yBack + ', ' + x2 + ' ' + (yMain - 8);
+    return '<path d="' + d + '" fill="none" stroke="' + b.color + '" stroke-width="1.8" stroke-opacity="0.72" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>';
+  }).join('');
   const rails = DORDER.slice(0, 5).map((_, i) => {
     const done = i < furthestIdx;
-    const stroke = done ? SCOL[DORDER[i + 1]] : '#cbd5e1';
-    return '<line x1="' + xs[i] + '" y1="' + yMain + '" x2="' + xs[i + 1] + '" y2="' + yMain + '" stroke="' + stroke + '" stroke-width="' + (done ? 4.5 : 3) + '"' + (done ? '' : ' stroke-dasharray="6 5"') + ' stroke-linecap="round"/>';
+    const stroke = done ? stCol(DORDER[i + 1]) : tc.grid;
+    return '<line x1="' + xs[i] + '" y1="' + yMain + '" x2="' + xs[i + 1] + '" y2="' + yMain + '" stroke="' + stroke + '" stroke-width="' + (done ? 3.5 : 2.5) + '"' + (done ? '' : ' stroke-dasharray="5 5"') + ' stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
   }).join('');
-
   const crActive = crCount > 0;
-  const crColor = crActive ? '#2f6fdc' : '#94a3b8';
-  const crPath = 'M ' + xs[5] + ' ' + (yMain + 9) + ' C ' + xs[5] + ' ' + yCr + ', ' + (xs[5] - 32) + ' ' + yCr + ', ' + (xs[5] - 118) + ' ' + yCr;
-  const crBranch = '<g class="wfcr' + (isGuest ? '' : ' clk') + '"' + (isGuest ? '' : ' data-go="#requests"') + ' data-tip="' + esc('Change requests (post-approval)|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Approved records are locked — post-approval edits go through a Change request branch.') + '|Click a cell on Engineers -> Propose changes (batched with reason & evidence) -> Approver decides on Requests (audited).' + (isGuest ? '' : '|Click to open Requests')) + '">' +
-    '<path d="' + crPath + '" fill="none" stroke="' + crColor + '" stroke-width="' + (crActive ? 2.5 : 1.8) + '" stroke-opacity="' + (crActive ? 0.95 : 0.6) + '"/>' +
-    '<circle cx="' + (xs[5] - 118) + '" cy="' + yCr + '" r="4.5" fill="' + (crActive ? crColor : '#fff') + '" stroke="' + crColor + '" stroke-width="2"/>' +
-    '<text x="' + (xs[5] - 128) + '" y="' + (yCr + 3.5) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="' + (crActive ? '#1d4ed8' : '#64748b') + '">change-req' + (crCount ? ' (' + crCount + ' pending)' : '') + '</text>' +
-    '</g>';
+  const crColor = crActive ? '#2563eb' : '#94a3b8';
+  const crPath = 'M ' + xs[5] + ' ' + (yMain + 8) + ' C ' + xs[5] + ' ' + yCr + ', ' + (xs[5] - 34) + ' ' + yCr + ', 970 ' + yCr;
+  const crLine = '<path d="' + crPath + '" fill="none" stroke="' + crColor + '" stroke-width="' + (crActive ? 2.2 : 1.6) + '" stroke-opacity="' + (crActive ? 0.92 : 0.6) + '" vector-effect="non-scaling-stroke"/>';
+  const svg = '<svg class="wfsvg" viewBox="0 0 1200 74" preserveAspectRatio="none" aria-label="Assessment workflow graph">' +
+    backPaths + rails + crLine + '</svg>';
 
-  const dots = DORDER.map((st, i) => {
-    const c = cntOf(st), active = st === activeStage, isMine = st === mySt;
-    const x = xs[i], col = SCOL[st];
-    const pulse = active ? '<circle class="wfpulse" cx="' + x + '" cy="' + yMain + '" r="15" fill="none" stroke="' + col + '" stroke-width="2.5" stroke-opacity="0.5"/>' : '';
-    const youRing = isMine ? '<circle cx="' + x + '" cy="' + yMain + '" r="13.5" fill="none" stroke="#2f6fdc" stroke-width="2" stroke-dasharray="3 2"/>' : '';
-    const outer = '<circle cx="' + x + '" cy="' + yMain + '" r="9.5" fill="' + (c > 0 ? col : '#fff') + '" stroke="' + col + '" stroke-width="3"/>';
-    const inner = c > 0 ? '<circle cx="' + x + '" cy="' + yMain + '" r="3.2" fill="#fff"/>' : '';
-    return '<g>' + pulse + youRing + outer + inner + '</g>';
+  const backBadges = backDefs.map(b => {
+    const tip = 'Send-back / Reopen|' + b.label + '|Reviewer or Approver can return an assessment with a reason.';
+    return '<span class="wfn-back" style="left:' + b.left + ';top:14px;color:' + b.color + ';border-color:' + b.color + '" data-tip="' + esc(tip) + '">&#8249;</span>';
   }).join('');
-
-  const svg = '<svg class="wfsvg" viewBox="0 0 960 114" width="100%" height="114" aria-label="Assessment workflow graph">' +
-    backLoops + rails + crBranch + dots + '</svg>';
+  const trackDots = DORDER.map((st, i) => {
+    const c = cntOf(st), active = st === activeStage, isMine = st === mySt;
+    const col = stCol(st);
+    const leftPct = ((i + 0.5) * 100 / 6).toFixed(3) + '%';
+    const cls = 'wfn-dot' + (c > 0 ? ' has' : '') + (active ? ' is-active' : '') + (isMine ? ' is-you' : '');
+    const style = 'left:' + leftPct + ';border-color:' + col + (c > 0 ? ';background:' + col : '') + ';--wf-col:' + col;
+    return '<span class="wfn-stem" style="left:' + leftPct + '"></span>' +
+      '<span class="' + cls + '" style="' + style + '">' + (c > 0 ? '<i></i>' : '') + '</span>';
+  }).join('');
+  const crTip = 'Change requests (post-approval)|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Approved records are locked \u2014 post-approval edits go through Requests (audited).') + (isGuest ? '' : '|Click to open Requests');
+  const crTag = isGuest
+    ? '<span class="wfn-cr' + (crCount ? ' has' : '') + '" data-tip="' + esc(crTip) + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + '</span>'
+    : '<a class="wfn-cr' + (crCount ? ' has' : '') + '" href="#requests" data-tip="' + esc(crTip) + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + ' &rarr;</a>';
 
   const nodes = DORDER.map(st => {
     const m = smAll[st] || { count: cntOf(st), overdue: 0, dueSoon: 0, due: null };
     const pct = tot ? Math.round(100 * m.count / tot) : 0;
     const active = st === activeStage, isMine = st === mySt;
-    const refs = (active ? '<span class="wfpill ' + (st === 'Approved' ? 'done' : 'head') + '">' + (st === 'Approved' ? 'DONE' : 'CURRENT') + '</span>' : '') +
+    const badges = (active ? '<span class="wfpill ' + (st === 'Approved' ? 'done' : 'head') + '">' + (st === 'Approved' ? 'DONE' : 'NOW') + '</span>' : '') +
       (isMine ? '<span class="wfpill you">YOU</span>' : '');
-    let dueHtml = '<span class="wfdue">-</span>';
+    let dueHtml = '<span class="wfdue plain">&ndash;</span>';
     if (m.overdue > 0) dueHtml = '<span class="wfdue od">' + m.overdue + ' overdue' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
     else if (m.dueSoon > 0) dueHtml = '<span class="wfdue ds">' + m.dueSoon + ' due &le;3d' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
     else if (m.due) dueHtml = '<span class="wfdue">due ' + esc(m.due) + '</span>';
     else if (st === 'Approved') dueHtml = '<span class="wfdue ok">' + (cyState === 'Closed' ? 'Closed' : 'Published') + '</span>';
-    else if ((st === 'GoalsReview' || st === 'GoalsSet') && cy && !cy.goalDue) dueHtml = '<span class="wfdue">no goal due</span>';
+    else if ((st === 'GoalsReview' || st === 'GoalsSet') && cy && !cy.goalDue) dueHtml = '<span class="wfdue plain">no goal due</span>';
     const tipParts = [STAT[st], STATTIP[st] || '', m.count + ' of ' + tot + ' engineers (' + pct + '%)'];
     if (m.due) tipParts.push('Deadline: ' + m.due + (m.overdue ? ' (' + m.overdue + ' overdue)' : m.dueSoon ? ' (' + m.dueSoon + ' due within 3 days)' : ''));
     if (isMine) tipParts.push('Your current stage in this cycle');
@@ -781,8 +789,7 @@ function workflowGraph(h) {
       ? ' data-tip="' + esc(tipParts.join('|')) + '"'
       : ' data-go="#sections/flat" data-st="' + esc(st) + '"' + (selDept ? ' data-dept="' + esc(selDept) + '"' : '') + ' data-tip="' + esc(tipParts.join('|')) + '"';
     return '<div class="' + cls + '"' + attrs + '>' +
-      '<div class="wfrefs">' + refs + '</div>' +
-      '<div class="wftitle"><i class="wfd" style="background:' + SCOL[st] + '"></i><span>' + esc(STAT[st]) + '</span></div>' +
+      '<div class="wfntop"><span class="wftitle"><i class="wfd" style="background:' + stCol(st) + '"></i><span>' + esc(STAT[st]) + '</span></span>' + (badges ? '<span class="wfbads">' + badges + '</span>' : '') + '</div>' +
       '<div class="wfcnt"><b>' + m.count + '</b><span>' + pct + '%</span></div>' +
       dueHtml + '</div>';
   }).join('');
@@ -798,16 +805,13 @@ function workflowGraph(h) {
     '<span><i class="wfsw main"></i>main</span>' +
     '<span><i class="wfsw back"></i>send-back</span>' +
     '<span' + (isGuest ? '' : ' class="clk" data-go="#requests" data-tip="Change requests|Click to view post-approval change requests"') + '><i class="wfsw cr"></i>change-req' + (crCount ? ' (' + crCount + ')' : '') + '</span>' +
+    '<span class="wfhelp-pill" data-tip="Workflow rules|Send-back: Reviewer or Approver can return Goals in review, Self-eval., or Reviewed to the previous stage with a reason.|After Approved (locked): Click any cell on Engineers -&gt; Propose changes (reason &amp; evidence) -&gt; Approver decides on Requests (audited).">? Rules</span>' +
     '</div>' +
     '</div>' +
-    '<div class="wfscroll"><div class="wfinner">' + svg + '<div class="wfnodes">' + nodes + '</div></div></div>' +
-    '<div class="wffoot">' +
-    '<div class="wffoot-t">' +
-    '<span class="wfpill cr">change-req</span>' +
-    '<span><b>After Approved (locked):</b> Official levels, experience, and L&amp;D cannot be edited in the form. Click any cell on <b>Engineers</b> &rarr; <b>Propose changes</b> (reason &amp; evidence) &rarr; <b>Approver</b> approves or rejects on <b>Requests</b> (audited; rejected batches can be revised &amp; resent).</span>' +
-    '</div>' +
-    (isGuest ? '' : '<a class="wffoot-btn" href="#requests">' + (crCount ? crCount + ' pending &rarr;' : 'Open Requests &rarr;') + '</a>') +
-    '</div>' +
+    '<div class="wfscroll"><div class="wfinner">' +
+    '<div class="wftrack">' + svg + backBadges + trackDots + crTag + '</div>' +
+    '<div class="wfnodes">' + nodes + '</div>' +
+    '</div></div>' +
     '</div>';
 }
 
@@ -855,7 +859,11 @@ function renderHome(h) {
   const base = (h.departments || []).length ? h.departments.flatMap(dp => [Object.assign({}, dp, { dept: true, dname: dp.department, section: dp.department, key: 'dept:' + dp.department })].concat(h.sections.filter(s => s.department === dp.department).map(s => Object.assign({}, s, { key: 'sec:' + s.department + '/' + s.name })))) : h.sections.map(s => Object.assign({}, s, { key: 'sec:' + s.department + '/' + s.name }));
   const secs = h.department && multiD ? base.concat([Object.assign({ dept: true, allDepts: true, dname: 'All departments', section: 'All', key: 'all' }, h.department)]) : base;
   let sec = '', cap = '', leg = '';
-  if (S.homeView === 'status') {
+  if (S.homeView === 'radar') {
+    cap = 'Avg final level across skills &middot; click a section pill to isolate vs. target';
+    sec = sectionRadarChart(secs, h.skills, S.homeSecRadar);
+    leg = '';
+  } else if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
     sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + stCol(o) + '" data-tip="' + esc(rowTitle(s) + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
     leg = '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + stCol(s) + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
@@ -905,18 +913,9 @@ function renderHome(h) {
     (effSkillChart() === 'radar'
       ? '<p class="cap">' + esc(shortScope) + (S.homeSubs ? ' sub-skill' : ' skill') + ' avg vs. target (hover a point for details)</p>' + skillRadarChart(h.skills, shortScope, S.homeSubs, S.homeRadarSkill)
       : '<p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div>') + '</div>';
-  const secCard = '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><div class="cap">' + cap + '</div><div class="seclist">' + sec + '</div>' + leg + '</div>';
-  const homeGrid = curTheme() === 'classic'
-    ? '<div class="hg">' +
-    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers' + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' across ' + k.departments + ' departments' : '') + ', ' + k.sections + ' ' + secWord(k.sections) + ', ' + h.skills.length + ' skills</div></div>' +
-    donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
-    heroTrend(h) + statusChips + '</div>' +
-    '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
-    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
-    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    skillCard + secCard +
-    '</div>'
-    : '<div class="hg">' +
+  const secBody = S.homeView === 'radar' ? '<div class="secradar">' + sec + '</div>' : '<div class="seclist">' + sec + '</div>';
+  const secCard = '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + view('radar', 'Radar') + '</span></h3><div class="cap">' + cap + '</div>' + secBody + leg + '</div>';
+  const homeGrid = '<div class="hg">' +
     '<div class="card span2"><h3>' + (effTrendChart() === 'stack' ? 'Skill maturity distribution (L1&ndash;L5)' : 'Average final level by year (approved)') +
     ' <span class="skctl"><span class="sg"><button class="' + (effTrendChart() === 'stack' ? 'on' : '') + '" data-htrend="stack">Stacked L1&ndash;L5</button><button class="' + (effTrendChart() === 'compare' ? 'on' : '') + '" data-htrend="compare">Target vs Final</button></span><span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></span></h3>' +
     (effTrendChart() === 'stack' ? stackedLevelBarChart(h.trend, targetScopeLabel) : barChart(h.trend, k.target, targetScopeLabel)) + '</div>' +
@@ -960,7 +959,7 @@ async function pageSections(tab) {
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
       (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
-      '<td><div class="prg"><div class="pb"><i style="width:' + p + '%"></i><b class="pctn">' + p + '%</b></div></div></td><td><b>' + r.total + '</b></td>' +
+      '<td><div class="prg ' + (p >= 80 ? 'hi' : p >= 40 ? 'mid' : 'lo') + '"><b class="pctn">' + p + '%</b><div class="pb"><i style="width:' + p + '%"></i></div></div></td><td><b>' + r.total + '</b></td>' +
       np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
       lvCells(r, tot) + '</tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
   };
@@ -1041,7 +1040,7 @@ function colList(codes, sm) {
 }
 const cxBtn = (c, sm) => ((sm[c] || []).length ? ' <span class="cx" data-colx="' + esc(c) + '" title="Expand into sub-skills">' + (S.colExp.has(c) ? '&#9662;' : '&#9656;') + '</span>' : '');
 const sbc = (h, c) => (c.sub ? h.replace('<td class="', '<td class="sbc ') : h);
-const progCell = v => '<td><div class="prg"><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i><b class="pctn">' + fmt(v) + '</b></div></div></td>';
+const progCell = v => '<td><div class="prg ' + (v == null ? 'lo' : v >= 3 ? 'hi' : v >= 2 ? 'mid' : 'lo') + '"><b class="pctn">' + fmt(v) + '</b><div class="pb"><i style="width:' + (v == null ? 0 : v / 5 * 100) + '%"></i></div></div></td>';
 function bar(s, sub, tgt) {
   const t = sub ? tgt : s.target;
   return '<div class="brow' + (sub ? ' subb' : '') + '" data-go="#sections/skill" style="cursor:pointer"><span>' + (sub ? '&nbsp;&nbsp;&nbsp;' : '') + esc(s.name) + '</span><div class="t"><i style="width:' + (s.avg == null ? 0 : s.avg / 5 * 100) + '%"></i><u data-tip="' + esc('Target|Target ' + t + ' for ' + s.name + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + t / 5 * 100 + '%"></u></div><span class="v">' + fmt(s.avg) + '</span></div>';
@@ -1058,7 +1057,7 @@ async function pageBySkill() {
   const r = (x, label, cls, attr) => {
     const n = x.n || 0;
     const mix = n ? '<div class="mix">' + x.mix.map((c, i) => c ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc('Level ' + (i + 1) + '|' + c + ' engineers') + '"></i>' : '').join('') + '</div>' : '-';
-    return '<tr class="' + cls + '"' + (attr || '') + '><td class="l">' + label + '</td><td><div class="prg"><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div><b class="pctn">' + fmt(x.avg) + '</b></div><div class="pbl">' + n + ' eng.</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
+    return '<tr class="' + cls + '"' + (attr || '') + '><td class="l">' + label + '</td><td><div class="prg ' + (x.avg == null ? 'lo' : x.avg >= 3 ? 'hi' : x.avg >= 2 ? 'mid' : 'lo') + '"><b class="pctn">' + fmt(x.avg) + '</b><div class="pb"><i style="width:' + (x.avg == null ? 0 : x.avg / 5 * 100) + '%"></i></div></div><div class="pbl">' + n + ' eng.</div></td><td>' + mix + '</td><td>' + delta(x.delta) + '</td><td>' + delta(x.vsTarget) + '</td><td class="' + (x.low ? 'gapc' : '') + '">' + (x.low || '-') + '</td></tr>';
   };
   let body = '';
   d.skills.slice().sort(skOrd).forEach(k => {
@@ -1076,7 +1075,7 @@ async function pageBySkill() {
 }
 
 // ---------- engineers: ONE list, grouped by section or flat (replaces the by-engineer table and the heatmap) ----------
-const apprCell = (a, t) => '<td><div class="prg"><div class="pb"><i style="width:' + (t ? Math.round(100 * a / t) : 0) + '%"></i><b class="pctn">' + a + ' / ' + t + '</b></div></div></td>';
+const apprCell = (a, t) => { const p = t ? Math.round(100 * a / t) : 0; return '<td><div class="prg ' + (p >= 80 ? 'hi' : p >= 40 ? 'mid' : 'lo') + '"><b class="pctn">' + a + ' / ' + t + '</b><div class="pb"><i style="width:' + p + '%"></i></div></div></td>'; };
 S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
 async function pageEngineers(mode, focus) {
   S.emode = mode;
@@ -1091,7 +1090,7 @@ async function pageEngineers(mode, focus) {
       if (e.overdue) overdue++;
       if (e.gap) gaps++;
     }
-    return '<span class="chipn upd" data-tip="Submitted or reviewed, not yet approved">' + inReview + ' in review</span> <span class="chipn gr">' + draft + ' not submitted</span> <span class="chipn ' + (overdue ? 'rd' : 'gr') + '">' + overdue + ' overdue</span> <span class="chipn ' + (gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + gaps + ' gaps</span>';
+    return '<span class="chipn ' + (inReview ? 'upd' : 'gr') + '" data-tip="Submitted or reviewed, not yet approved">' + inReview + ' in review</span> <span class="chipn gr">' + draft + ' not submitted</span> <span class="chipn ' + (overdue ? 'rd' : 'gr') + '">' + overdue + ' overdue</span> <span class="chipn ' + (gaps ? 'upd' : 'gr') + '" data-tip="Engineers with at least one skill gap of 1 level or more">' + gaps + ' gaps</span>';
   };
   { const hit = d.sections.find(s => s.section === focus) || d.sections.find(s => s.department + '/' + s.name === focus) || d.sections.find(s => s.name === focus); if (focus && hit) S.exp.add(hit.section); }
   const allEngineers = d.sections.flatMap(s => s.engineers);

@@ -921,7 +921,7 @@
           '<button type="button" class="btn" id="plCapExpAll" style="padding:4px 10px;font-size:.74rem">' + (allCapExp ? 'Collapse engineers' : 'Expand engineers') + '</button>' +
           '<div class="pl-mleg"><span><i class="m-l"></i>L4–5 Leads</span><span><i class="m-r"></i>L3 Ready</span><span><i class="m-j"></i>L1–2 Junior</span></div>' +
         '</div></div>' +
-        '<div class="tblw" style="box-shadow:none;border-radius:10px;border:1px solid #e2e8f0"><table class="pl-tbl' + (plState.capCompact ? ' compact' : '') + '"><thead><tr><th class="l">Scope</th>' +
+        '<div class="tblw"><table class="pl-tbl' + (plState.capCompact ? ' compact' : '') + '"><thead><tr><th class="l">Scope</th>' +
           d.skills.map(k => {
             const tc = d.total.skills[k.code];
             const hv = tc ? ((plState.showFree ? tc.freeEstEm : tc.estEm) * uMult) : 0;
@@ -930,27 +930,24 @@
         '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       '</div>' +
       (() => {
-        const iconSvg = (cls, label) => '<svg class="pl-picto-ico ' + cls + '" width="18" height="22" viewBox="0 0 24 28" data-tip="' + esc(label) + '"><circle cx="12" cy="6" r="4.2"/><path d="M5 24v-6a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v6"/></svg>';
-        const capIcons = 14;
         const pRows = d.skills.map(k => {
           const tc = d.total.skills[k.code];
           if (!tc) return '';
           const total = tc.l45 + tc.l3 + tc.l12;
-          const items = [];
-          for (let i = 0; i < tc.l45; i++) items.push(iconSvg('p-l', k.code + '|Lead (L4–L5)'));
-          for (let i = 0; i < tc.l3; i++) items.push(iconSvg('p-r', k.code + '|Ready (L3)'));
-          for (let i = 0; i < tc.l12; i++) items.push(iconSvg('p-j', k.code + '|Junior (L1–L2)'));
-          const shown = items.slice(0, capIcons).join('');
-          const extra = items.length > capIcons ? '<span class="pl-picto-more">+' + (items.length - capIcons) + '</span>' : '';
+          const segs = total > 0
+            ? (tc.l45 ? '<i class="p-l" style="width:' + (100 * tc.l45 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Lead (L4–L5): ' + tc.l45 + ' eng') + '"></i>' : '') +
+              (tc.l3 ? '<i class="p-r" style="width:' + (100 * tc.l3 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Ready (L3): ' + tc.l3 + ' eng') + '"></i>' : '') +
+              (tc.l12 ? '<i class="p-j" style="width:' + (100 * tc.l12 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Junior (L1–L2): ' + tc.l12 + ' eng') + '"></i>' : '')
+            : '';
           const rCls = tc.busRisk === 'red' ? 'red' : tc.busRisk === 'amber' ? 'amb' : 'ok';
           const tip = k.name + '|Leads (L4–L5): ' + tc.l45 + '|Ready (L3): ' + tc.l3 + '|Junior (L1–L2): ' + tc.l12 + '|Click to open Talent Finder';
-          return '<div class="pl-picto-row" data-tf-scope="Total" data-tf-skill="' + esc(k.code) + '" data-tip="' + esc(tip) + '">' +
+          return '<div class="pl-picto-row" data-tf-scope="All" data-tf-skill="' + esc(k.code) + '" data-tip="' + esc(tip) + '">' +
             '<div class="pl-picto-sk"><b>' + esc(k.code) + '</b><small>' + total + ' eng</small></div>' +
-            '<div class="pl-picto-icons">' + (shown || '<span class="nv">Unstaffed</span>') + extra + '</div>' +
+            '<div class="pl-picto-bar">' + (segs || '<span class="nv" style="padding:0 6px;font-size:.66rem">Unstaffed</span>') + '</div>' +
             '<span class="pl-bf ' + rCls + '">' + tc.l45 + 'L &middot; ' + tc.l3 + 'R &middot; ' + tc.l12 + 'J</span>' +
           '</div>';
         }).join('');
-        return pRows ? '<div class="card pl-picto-card"><h3>Talent Depth Pictogram <span>Visual bus-factor view &middot; click any skill for Talent Finder</span></h3><div class="pl-picto-grid">' + pRows + '</div><div class="pl-picto-leg"><span><i class="p-l"></i>Lead (L4&ndash;L5)</span><span><i class="p-r"></i>Ready (L3)</span><span><i class="p-j"></i>Junior (L1&ndash;L2)</span></div></div>' : '';
+        return pRows ? '<div class="card pl-picto-card"><h3>Talent pool by skill <span>Click any skill to view engineers</span></h3><div class="pl-picto-grid">' + pRows + '</div><div class="pl-picto-leg"><span><i class="p-l"></i>Lead (L4&ndash;L5)</span><span><i class="p-r"></i>Ready (L3)</span><span><i class="p-j"></i>Junior (L1&ndash;L2)</span></div></div>' : '';
       })() +
       subHtml +
       helpHtml;
@@ -1011,7 +1008,7 @@
         const sc = td.dataset.tfScope, sk = td.dataset.tfSkill;
         const cell = sc === 'All' ? d.total.skills[sk] : ((d.matrix.find(m => m.scope === sc) || { skills: {} }).skills[sk]);
         const sumStrip = cell
-          ? '<div class="pl-tsum" style="margin-bottom:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">' +
+          ? '<div class="pl-tsum">' +
               '<span>Est. ' + uLbl + ': <b>' + r1((cell.estEm || 0) * uMult) + '</b></span>' +
               '<span>Free: <b>' + r1((cell.freeEstEm || 0) * uMult) + '</b></span>' +
               '<span>Net: <b>' + r1((cell.netEstEm || 0) * uMult) + '</b></span>' +
@@ -1020,29 +1017,82 @@
               (d.canManage ? '<button type="button" class="btn pri" id="tfPlanSkill" style="margin-left:auto;padding:4px 11px;font-size:.75rem">Plan this skill &rarr;</button>' : '') +
             '</div>'
           : '';
+        const avCols = ['#2563eb', '#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48'];
+        const initials = nm => String(nm || '?').trim().split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
+        const avCol = nm => { let h = 0; const s = String(nm || ''); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return avCols[Math.abs(h) % avCols.length]; };
         const list = d.engineers.filter(e => {
           const eSc = e.department === 'Default' ? e.section : e.department + '/' + e.section;
           return sc === 'All' || eSc === sc;
         }).sort((a, b) => (b.skills[sk] || 0) - (a.skills[sk] || 0) || b.freePct - a.freePct);
+        const tfBar = '<div class="pl-tfbar">' +
+          '<div class="pl-tfflt">' +
+            '<button type="button" class="on" data-tff="all">All (' + list.length + ')</button>' +
+            '<button type="button" data-tff="lead">Leads (L4&ndash;5)</button>' +
+            '<button type="button" data-tff="ready">Ready (L3)</button>' +
+            '<button type="button" data-tff="jr">Junior (L1&ndash;2)</button>' +
+            '<button type="button" data-tff="free">Free &gt; 0%</button>' +
+          '</div>' +
+          '<input type="search" id="tfSearch" placeholder="Search engineer..." aria-label="Search engineer"/>' +
+        '</div>';
         const rows = list.map(e => {
           const lv = e.skills[sk];
           const g = e.goals && e.goals[sk];
           const mi = lv != null ? (multInfoByLv[lv] || { mult: 0.35, mentor_need: 0.25, mentor_cap: 0 }) : null;
           const eTot = mi ? (mi.mult * 3 * uMult) : 0;
           const eFree = eTot * ((e.freePct || 0) / 100);
-          const mentorTxt = !mi ? '-' : lv >= 4 ? ('Cap ' + mi.mentor_cap + ' jr') : lv <= 2 ? ('-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl) : '-';
-          const tag = lv >= 4 ? '<span class="pl-risk r-ok">Lead</span>' : lv === 3 ? '<span class="pl-risk r-blu">Ready</span>' : (lv <= 2 && g > lv ? '<span class="pl-risk r-amb">Growth &rarr; L' + g + '</span>' : (lv != null && lv <= 2 ? '<span class="pl-risk r-red">Junior</span>' : ''));
+          const mentorNote = !mi ? '' : lv >= 4 ? ('Cap ' + mi.mentor_cap + ' jr') : lv <= 2 ? ('-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl + ' mentor') : '';
+          const roleKey = lv >= 4 ? 'lead' : lv === 3 ? 'ready' : (lv != null && lv <= 2 ? 'jr' : 'none');
+          const tag = lv >= 4
+            ? '<span class="pl-rfit rf-lead">Lead</span>'
+            : lv === 3
+              ? '<span class="pl-rfit rf-ready">Ready</span>'
+              : (lv != null && lv <= 2 && g > lv
+                ? '<span class="pl-rfit rf-grow">Growth &rarr; L' + g + '</span>'
+                : (lv != null && lv <= 2 ? '<span class="pl-rfit rf-jr">Junior</span>' : '<span class="nv">-</span>'));
+          const fp = Math.max(0, Math.min(100, e.freePct || 0));
+          const pTone = fp >= 60 ? 'hi' : fp >= 25 ? 'mid' : 'lo';
           const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
           const ePlPct = e.planAllocPct || 0;
-          const freeSub = ePlPct > 0 ? ('<br><small class="nv">' + (eActPct > 0 ? eActPct + '% act + ' : '') + ePlPct + '% plan</small>') : '';
-          return '<tr><td class="l">' + esc(e.name) + ' <small class="nv">(' + esc(e.code) + ')</small> ' + srcBadge(e.skillSource) + '</td><td>' + esc(e.section) + '</td><td>' + (lv != null ? 'L' + lv : '-') + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '') + '</td><td>' + (mi ? mi.mult.toFixed(2) + 'x' : '-') + '</td><td>' + (g != null ? 'L' + g : '-') + '</td><td>' + e.freePct + '%' + freeSub + '</td><td>' + (lv != null ? (r1(eFree) + ' / ' + r1(eTot)) : '-') + '</td><td>' + mentorTxt + '</td><td>' + tag + '</td></tr>';
+          const freeSub = ePlPct > 0 ? ('<div class="pl-tfsub">' + (eActPct > 0 ? eActPct + '% act + ' : '') + ePlPct + '% plan</div>') : '';
+          const lvHtml = lv != null
+            ? '<span class="ldm-badge l' + lv + '">L' + lv + '</span> <small class="nv">' + mi.mult.toFixed(2) + 'x</small>' + (e.skillYear && e.skillYear !== d.year ? ' <small class="nv">(' + e.skillYear + ')</small>' : '')
+            : '<span class="nv">-</span>';
+          const q = (e.name + ' ' + e.code + ' ' + e.section).toLowerCase();
+          return '<tr data-role="' + roleKey + '" data-free="' + fp + '" data-q="' + esc(q) + '">' +
+            '<td class="l"><div class="pl-engcell"><span class="pl-av" style="background:' + avCol(e.name) + '">' + esc(initials(e.name)) + '</span><div><b>' + esc(e.name) + '</b> ' + srcBadge(e.skillSource) + '<div class="pl-tfsub">' + esc(e.code) + ' &middot; ' + esc(e.section) + '</div></div></div></td>' +
+            '<td>' + lvHtml + '</td>' +
+            '<td>' + (g != null ? 'L' + g : '<span class="nv">-</span>') + '</td>' +
+            '<td><div class="prg ' + pTone + '"><b class="pctn">' + fp + '%</b><div class="pb"><i style="width:' + fp + '%"></i></div></div>' + freeSub + '</td>' +
+            '<td>' + (lv != null ? ('<b>' + r1(eFree) + '</b> <small class="nv">/ ' + r1(eTot) + '</small>' + (mentorNote ? '<div class="pl-tfsub">' + esc(mentorNote) + '</div>' : '')) : '<span class="nv">-</span>') + '</td>' +
+            '<td>' + tag + '</td></tr>';
         }).join('');
         mDialog({
           title: 'Talent Finder — ' + sk + ' (' + sc + ')',
           text: 'Period ' + d.period + ' · sorted by approved skill level, then free capacity.',
-          html: sumStrip + '<div class="tblw" style="max-height:50vh"><table><thead><tr><th class="l">Engineer</th><th>Sec</th><th>Level</th><th>Mult</th><th>Goal</th><th>Free</th><th>Est. ' + uLbl + ' (free / tot)</th><th>Mentor</th><th>Role fit</th></tr></thead><tbody>' + (rows || '<tr><td colspan="9" class="nv">No engineers</td></tr>') + '</tbody></table></div>',
+          html: sumStrip + tfBar + '<div class="tblw" style="max-height:50vh"><table id="tfTbl"><thead><tr><th class="l">Engineer</th><th>Level</th><th>Goal</th><th>Availability</th><th>Est. ' + uLbl + ' (free / tot)</th><th>Role fit</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="nv">No engineers</td></tr>') + '</tbody></table></div>',
           ok: 'Close',
           onOpen: ov => {
+            let curFilter = 'all';
+            const applyTfFilter = () => {
+              const q = ((ov.querySelector('#tfSearch') || {}).value || '').trim().toLowerCase();
+              ov.querySelectorAll('#tfTbl tbody tr[data-role]').forEach(tr => {
+                const role = tr.dataset.role;
+                const free = Number(tr.dataset.free || 0);
+                const hay = tr.dataset.q || '';
+                const okF = curFilter === 'all' ? true : curFilter === 'free' ? free > 0 : role === curFilter;
+                const okQ = !q || hay.includes(q);
+                tr.style.display = (okF && okQ) ? '' : 'none';
+              });
+            };
+            ov.querySelectorAll('[data-tff]').forEach(btn => {
+              btn.onclick = () => {
+                curFilter = btn.dataset.tff;
+                ov.querySelectorAll('[data-tff]').forEach(b => b.classList.toggle('on', b === btn));
+                applyTfFilter();
+              };
+            });
+            const sInp = ov.querySelector('#tfSearch');
+            if (sInp) sInp.oninput = applyTfFilter;
             const pb = ov.querySelector('#tfPlanSkill');
             if (!pb) return;
             pb.onclick = () => {
