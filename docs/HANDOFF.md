@@ -7,6 +7,23 @@ This section is current. Where older sections below disagree (for example "uncom
 
 **RICA, after that review:** the high and medium items below are fixed (tests in `test_ecr.py`). Before it: full unit suite on `9873de1` 1335 passed, 2 skipped; Edge `ecr.spec.ts` passed. Since then `a1d471d..9873de1` added Part 4 gaps, register import, strict check and Part 5 A/B/C; not yet looked at by eye. Not built: `blocks.parent` in draft tables, table numbers in cross-document links.
 
+### NEW SESSION: start here (RICA, 2027-01-02)
+This section wins over everything below.
+
+**State:** branch `HDL_BOX`, code pushed at `29deb94`. Nothing since `2026.12.35` is in an installer (next: `2026.12.36`, not requested). Untracked, never commit: `.appdata/`, `.rica/`, `spec_studio_*`.
+**Tests on `29deb94`:** full unit suite 1337 passed, 2 skipped (42 min). Edge `gui/e2e/ecr.spec.ts` passed.
+
+**Built since `c47b070`:** ECR Studio (`spec ecr-new` / `ecr-export`, GUI screen, tick list on apply, ECR history in spec / dossier, overlaps, Git commits); clone / delete; link, include, copy across specs and ECRs; code and diff blocks; register import and bit fields; strict check; richer drawings, waveforms, state machines, `bits`; rich tables; editor undo / recovery / screenshot paste; faster Import from design; all Gemini review items through `a1d471d..9873de1`.
+
+**In progress (Gemini):** "Option A": Gemini does Wave 2 (findings API pagination, hierarchy virtualization, stale-poll backoff; section E below), without touching `persistence/`, then hands off. The user was given that message; check `git log` / `git status` whether it has started, and do not edit its files meanwhile.
+**Next for RICA, after Wave 2 is committed:** review it, rebuild the GUI, run tests; then Wave 3A: compact entity classes (`tools/proto_compact.py` into production; 43% less for the five largest kinds only, so measure the whole load on a `gen_big` design).
+
+**Waiting on the user:** trial of the new GUI (not looked at by eye: drawings, waveforms, table grid, undo, screenshot paste, light theme in Spec Studio); 2-3 real ECRs before delta diagrams, Promote / Update from ECRs and `ecr check`.
+
+**Open:** preview of a non-draft spec loads the whole design; CDC / interrupt sections; tabbed side-by-side screen; DOCX / PDF; `blocks.parent` in draft tables; links across documents show titles, not numbers.
+
+**Practical:** tool calls die at 2 minutes: run tests with `Start-Process` and wait at most 100 s, then poll. Full run: send output to `%TEMP%` and do not edit code while it runs. A network share drop can fail many tests (`WinError 53`): rerun those files. After writing code by a Python script, check regex backslashes. GUI build: copy `gui` to `%TEMP%\socbuilder-gui-build`, `npm run build`, `robocopy /MIR` the output to `socrtl\apps\api\static`. ECR browser test: `playwright.ecr.config.ts` in that folder (written by hand, not in the repo) with `E2E_DB` / `E2E_PROJECT` on a compiled copy of `socrtl/tests/regression_designs/soc_v1`, and a fresh `E2E_PORT`.
+
 ### Review of commits `a1d471d..9873de1` (Gemini, 2027-01-02)
 - **Status:** Reviewed all 14 commits (`a1d471d` .. `9873de1`, rebuilt GUI). Part 5 Batches A/B/C, CSV/IP-XACT/SystemRDL register import + bitfield SVGs, strict spec check, ECR overlaps, Git commit listing, and bundled ECR review pages are implemented cleanly (no source files edited by Gemini).
 - **High priority fixes before pilot:**
@@ -36,7 +53,7 @@ Full details added as **Part 4** of **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (no s
 - **Immediate fixes:** 3-way case-sensitivity (`spec/rgx` vs `RGX` across NTFS, `SpecPanel.tsx`, `ecr_service.records_of()`, and `new_spec`/`copy_in`); remove sticky `localStorage` prefill in `useEcrInput()` (`Ecr.tsx`) and keep manual links on toggle; fix `/api/spec/signals` `422` for `ecr/<ID>` timing editor; fix `design_dossier` `Path(tmp)` bug dropping ECR history (`spec_export.py`); fix sticky `Docs` preview header overlap, dark-input/white-modal CSS clash, collateral `Status` dropdown (auto `n/a` when `Impacted = no`), `dirty` check before `New ECR`, and Redmine prefix hint.
 - **New requested additions:** 2-way clickable ECR ↔ Spec chips + searchable `IPs` picker; **Delete Spec** & **Delete ECR** buttons (with folder confirmation + `changes/` warning, never deleting history); **ECR `Browse...`** + list search/filter + quick-edit diagram buttons; **universal cross-document reuse & cloning** (Spec ↔ Spec, ECR ↔ ECR, Spec ↔ ECR via `Insert from Spec / ECR...` with Link `[@spec:...#...]`, Live Include `{{include: ...}}`, Copy snapshot, plus `Clone Spec`/`Clone ECR`); **`Code / Diff` toolbar button** for `tcl`/`perl`/`sv`/`vhdl`/`sdc`/`upf`/etc. with Before/After diff generator and offline syntax highlighting; **scope-filtered export** (matching block/sub-blocks including uncompiled drafts + RTL-closure change sets, defaulting Appendix B filter chips to in-scope ECRs).
 
-### NEW SESSION: start here (RICA, 2026-12-31)
+### Earlier session (RICA, 2026-12-31)
 **State:** branch `HDL_BOX`. Spec Studio requirements 39 to 47 and the fixes below are in the commit titled "Spec Studio: browse, diagrams, address map, ...". Not in any installer (next release would be `2026.12.36`, not requested).
 
 **Last tests:** full unit suite 1305 passed, 2 skipped, 2 failed: both timing limits in `test_huge_perf.py` on a busy machine; that file alone 5 passed. Edge Spec tests 9 passed, `conn_apply.spec.ts` 2 passed, vitest 55 passed.
