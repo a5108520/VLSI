@@ -359,3 +359,42 @@ def test_rich_tables():
     assert "background:#fff3b0" in page and "a<br>b" in page and "merge" not in page
     plain = markdown("| op | note |\n|---|---|\n| ^ | > |\n")
     assert "<td>^</td><td>&gt;</td>" in plain and "colspan" not in plain
+
+
+def test_review_fixes_for_merges_fsm_registers_and_git(tmp_path):
+    from socrtl.services import spec_regmap as R
+    from socrtl.services.ecr_service import commits_of, overlaps
+    from socrtl.services.spec_export import markdown
+    from socrtl.services.spec_figures import figure
+    from socrtl.services.spec_service import check_spec, new_spec
+
+    assert "not drawn" in figure("fsm", "state A red")
+    across = markdown("{merge}\n| H | B |\n|---|---|\n| ^ | 1 |\n")
+    assert "rowspan" not in across and "<td>^</td>" in across
+    shape = markdown("{merge}\n| a | b | c |\n|---|---|---|\n| X | > | 1 |\n| ^ | 2 | 3 |\n")
+    assert 'colspan="2"' in shape and "rowspan" not in shape and "<td>^</td><td>2</td><td>3</td>" in shape
+    block = markdown("{merge}\n| a | b | c |\n|---|---|---|\n| X | > | 1 |\n| ^ | ^ | 3 |\n")
+    assert '<td colspan="2" rowspan="2">X</td>' in block and "<tr><td>3</td></tr>" in block
+    rows = "| Offset | Name | Bits |\n|---|---|---|\n| 0x0 | A | 0 |\n| ^ | | 1 |\n"
+    assert [len(v) for v in R.registers(rows).values()] == [2] and not R.registers("```text\n" + rows + "```\n")
+    assert R.from_systemrdl("reg { field {} f[0:3]; } A @ 0;")[0][2] == "3:0"
+    log = [["a1", "d", "me", "s", "fix [ECR0001]"], ["a2", "d", "me", "t", "ECR00012"]]
+    new_ecr(tmp_path, "ECR0001")
+    assert [c[0] for c in commits_of(tmp_path, "ECR0001", log=log)] == ["a1"]
+    new_spec(None, tmp_path, "dma")
+    (tmp_path / "spec" / "dma" / "spec.yaml").write_text("module: dma_core\ndraft: true\n")
+    for name, ip in (("ECR0001", "dma"), ("ECR0002", "dma_core")):
+        f = tmp_path / "spec" / "ecr" / name / "ecr.yaml"
+        if not f.is_file():
+            new_ecr(tmp_path, name)
+        f.write_text(f.read_text().replace("ips: []", f"ips: [{ip}]"))
+    assert [o["id"] for o in overlaps(tmp_path, "ECR0001")] == ["ECR0002"]
+    (tmp_path / "spec" / "dma" / "sections" / "overview.md").write_text("[@sec-ecr] [@sec-history]\n````c\n```\n[@none]\n````\n")
+    assert not [p for p in check_spec(None, tmp_path, "dma", strict=True) if "has no target" in p]
+
+
+def test_coloured_arrowheads_and_a_late_arrow_stays_inside():
+    from socrtl.services.spec_figures import figure
+
+    wave = figure("timing", "a : 0 1\nb : 0 1\narrow a@1 -> b@6 red")
+    assert 'marker id="fa-c62828"' in wave and "url(#fa-c62828)" in wave and 'viewBox="0 0 414 ' in wave

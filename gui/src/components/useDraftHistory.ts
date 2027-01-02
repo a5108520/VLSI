@@ -19,7 +19,7 @@ export function useDraftHistory(key: string, draft: string, saved: string, setDr
     if (draft === saved) localStorage.removeItem(PREFIX + key);
     else try { localStorage.setItem(PREFIX + key, draft); } catch { /* storage full: editing goes on */ }
   }, [draft]);
-  useEffect(() => { if (key && draft === saved && recover === null) localStorage.removeItem(PREFIX + key); }, [saved]);
+  useEffect(() => { if (key && draft === saved) { localStorage.removeItem(PREFIX + key); setRecover(null); } }, [saved]);   // just saved
   const go = (from: typeof past, to: typeof past) => {
     const text = from.current.pop();
     if (text === undefined) return;

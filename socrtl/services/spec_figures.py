@@ -28,11 +28,18 @@ def _lines(source: str) -> list[str]:
     return [x.strip() for x in source.splitlines() if x.strip() and not x.strip().startswith("#")]
 
 
+def _heads(body: str) -> str:
+    """An arrowhead in the colour of each coloured arrow."""
+    used = sorted(set(re.findall(r"url\(#fa-([0-9a-f]{6})\)", body)))
+    return "".join(f'<marker id="fa-{c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" '
+                   f'markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#{c}"/></marker>' for c in used)
+
+
 def _svg(width: float, height: float, label: str, body: str) -> str:
     marker = ('<defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" '
               f'markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="{_LINE}"/></marker></defs>')
     return (f'<div style="overflow-x:auto"><svg viewBox="0 0 {width:.0f} {height:.0f}" width="{width:.0f}" '
-            f'style="max-width:100%;height:auto" role="img" aria-label="{label}">{marker}{body}</svg></div>')
+            f'style="max-width:100%;height:auto" role="img" aria-label="{label}">{marker}<defs>{_heads(body)}</defs>{body}</svg></div>')
 
 
 def fsm(source: str) -> str:
@@ -62,7 +69,7 @@ def fsm(source: str) -> str:
             words = style[1].split()
             styles[(a, b)] = (next((w for w in words if w in _WAVE), ""), next((w for w in words if w in ("dashed", "dotted")), ""))
         moves.setdefault((a, b), []).append(cond)
-    if not states:
+    if not moves:
         raise FigureError("no transitions")
     names = list(states)
     first = next(iter(moves))[0]   # the reset state: From of the first transition
@@ -99,7 +106,7 @@ def fsm(source: str) -> str:
             lx, ly = (x1 + x2) / 2 + nx * (bend / 2 + 9), (y1 + y2) / 2 + ny * (bend / 2 + 9)
         colour, dash = styles.get((a, b), ("", ""))
         dashes = {"dashed": ' stroke-dasharray="7 4"', "dotted": ' stroke-dasharray="2 3"', "": ""}[dash]
-        out.append(f'<path d="{d}" fill="none" stroke="{_WAVE[colour][0] if colour else _LINE}" stroke-width="1.2"{dashes} marker-end="url(#fa)"/>')
+        out.append(f'<path d="{d}" fill="none" stroke="{_WAVE[colour][0] if colour else _LINE}" stroke-width="1.2"{dashes} marker-end="url(#{"fa-" + _WAVE[colour][0][1:] if colour else "fa"})"/>')
         if cond:
             labels.append(f'<g style="paint-order:stroke" stroke="#fff" stroke-width="3">{_text(lx, ly + 4, cond, size=11)}</g>')
     for i, s in enumerate(names):
@@ -174,6 +181,7 @@ def timing(source: str) -> str:
             raise FigureError(f"{name}: unknown colour {unknown_colours[0]} (use {', '.join(_WAVE)})")
     left, cycle, step = (170 if any(r[1] for r in rows) else 130), 44, 34
     cycles = max(len(r[3]) for r in rows)
+    cycles = max([cycles] + [int(x) for e in extras if e[0] == "arrow" for x in (e[1][1], e[1][3])])
     head = 16 if any(e[0] == "span" for e in extras) else 0
     width, height = left + cycles * cycle + 20, 30 + head + len(rows) * step
     out = [f'<path d="M{left + i * cycle} {14 + head}V{height - 8}" stroke="#d5dbe3" stroke-dasharray="2 3"/>'
@@ -237,7 +245,7 @@ def timing(source: str) -> str:
             if a not in middle or b not in middle:
                 raise FigureError(f"arrow: no signal named {a if a not in middle else b}")
             x1, y1, x2, y2 = left + int(i) * cycle, middle[a], left + int(j) * cycle, middle[b]
-            out.append(f'<path d="M{x1} {y1}C{x1 + 22} {y1} {x2 - 22} {y2} {x2} {y2}" fill="none" stroke="{ink}" stroke-width="1.4"{dashes} marker-end="url(#fa)"/>')
+            out.append(f'<path d="M{x1} {y1}C{x1 + 22} {y1} {x2 - 22} {y2} {x2} {y2}" fill="none" stroke="{ink}" stroke-width="1.4"{dashes} marker-end="url(#{"fa-" + ink[1:] if colour else "fa"})"/>')
             if text:
                 out.append(f'<g style="paint-order:stroke" stroke="#fff" stroke-width="3">{_text((x1 + x2) / 2, (y1 + y2) / 2 - 3, text, size=10, fill=ink)}</g>')
         elif kind == "span":

@@ -291,8 +291,10 @@ def _strict(folder: Path, data: dict[str, Any]) -> list[str]:
         out += register_problems(path.read_text(encoding="utf-8-sig"))
     texts = {f.stem: f.read_text(encoding="utf-8-sig") for f in sorted((folder / "sections").glob("*.md"))}
     anchors = {a for t in texts.values() for a in re.findall(r"\{#([\w-]+)\}", t)} | {f"sec-{x}" for x in texts}
+    anchors |= {f"sec-{s['id']}" for s in spec_sections(folder.parents[1], data)} | {"sec-history", "sec-ecr"}
+    anchors |= {a for t in texts.values() for a in re.findall(r"\{\{include:[^#}]*#([\w-]+)", t)}
     for name, text in texts.items():
-        text = re.sub(r"(?ms)^[ \t]*```.*?^[ \t]*```", "", text)
+        text = re.sub(r"(?ms)^[ \t]*(`{3,}).*?^[ \t]*\1`*[ \t]*$", "", text)
         out += [f"section {name}: reference [@{a}] has no target" for a in re.findall(r"\[@([\w-]+)\]", text) if a not in anchors]
         out += [f"section {name}: picture {p} is missing" for p in re.findall(r"\]\((images/[^)\s]+)\)", text) if not (folder / p).is_file()]
     bare = [str(p.get("name")) for p in data.get("ports") or [] if not str(p.get("description") or "").strip()]

@@ -285,12 +285,12 @@ def _resets_spec_dir(render):
 _SAVE_JS = """<script>addEventListener('DOMContentLoaded',function(){
 function add(before,label,run){var b=document.createElement('button');b.type='button';b.className='savebtn';b.textContent=label;b.onclick=run;before.parentNode.insertBefore(b,before);}
 function save(name,url){var a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();}
-document.querySelectorAll('section.ch1 svg[role=img]').forEach(function(s,i){
+document.querySelectorAll('.wrap svg[role=img]').forEach(function(s,i){
 var text=function(){var c=s.cloneNode(true);c.setAttribute('xmlns','http://www.w3.org/2000/svg');return new XMLSerializer().serializeToString(c);};
 var box=s.viewBox.baseVal,w=box.width||s.clientWidth,h=box.height||s.clientHeight;
 add(s,'SVG',function(){save('figure'+(i+1)+'.svg','data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text()));});
 add(s,'PNG',function(){var img=new Image();img.onload=function(){var c=document.createElement('canvas');c.width=w*2;c.height=h*2;var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);save('figure'+(i+1)+'.png',c.toDataURL('image/png'));};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text());});});
-document.querySelectorAll('section.ch1 table.grid').forEach(function(t,i){add(t.parentNode,'copy CSV',function(){
+document.querySelectorAll('.wrap table.grid').forEach(function(t,i){add(t.parentNode,'copy CSV',function(){
 navigator.clipboard.writeText(Array.prototype.map.call(t.rows,function(r){return Array.prototype.map.call(r.cells,function(c){return '"'+c.textContent.replace(/"/g,'""')+'"';}).join(',');}).join('\\n'));});});});</script>"""
 
 _DIFF_LINK_JS = """<script>function dxEcr(k){var f=document.querySelector('iframe.report');if(!f)return true;
@@ -329,7 +329,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             text = markdown(re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig")))   # the title is the section's
         registers = ""
         if sid == "registers" and written.is_file():   # a picture of the bit fields under the tables
-            registers = bitfields(written.read_text(encoding="utf-8-sig"))
+            registers = bitfields(expand(written.read_text(encoding="utf-8-sig"), SPEC_DIR.get() or root / "spec"))
         if s["type"] == "generated":
             html = _generated(str(s.get("source", "")), model, data, schematic, detailed) + text
             if s.get("source") in ("diagram", "architecture", "schematic"):
@@ -449,10 +449,11 @@ def _review_pages(root: Path, run: Path, folder: Path, html: str) -> None:
     from socrtl.services import ecr_service as ECR   # here: ecr_service imports this module
 
     chapter = html.partition('id="sec-ecr"')[2].partition("</section>")[0]
+    log = ECR._log(root)   # once: a Git history on a share is slow to read
     for name in dict.fromkeys(re.findall(r"<tr><td>(?:<a [^>]*>)?([A-Z][A-Z0-9_-]*\d)<", chapter)):
         try:
             page = folder / f"{name}_review.html"
-            page.write_text(ECR.render_ecr(root, name, root / "changes"), encoding="utf-8")
+            page.write_text(ECR.render_ecr(root, name, root / "changes", log), encoding="utf-8")
         except (ECR.EcrError, OSError):
             continue
         OUT.record(run, "spec", page, name)

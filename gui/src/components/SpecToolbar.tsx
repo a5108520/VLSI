@@ -30,7 +30,7 @@ const cellsOf = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|")
 function tableAt(text: string, at: number): Grid {
   const lines = text.split("\n");
   let line = text.slice(0, at).split("\n").length - 1;
-  if (/^Table:/.test(lines[line] ?? "")) line += 1;
+  while (/^Table:/.test(lines[line] ?? "") || (lines[line] ?? "").trim() === "{merge}") line += 1;
   const isRow = (n: number) => (lines[n] ?? "").trim().startsWith("|");
   if (!isRow(line)) return { from: at, to: at, title: "", anchor: "", cells: [["", ""], ["", ""]], align: [], head: 1, merge: false };
   let first = line, last = line;
@@ -118,7 +118,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, sav
     box.addEventListener("keydown", key);
     box.addEventListener("paste", paste);
     return () => { box.removeEventListener("keydown", key); box.removeEventListener("paste", paste); };
-  });
+  }, [draft, ip]);
   const prefixLines = (mark: (n: number) => string) => {
     const [a, b] = range();
     const start = draft.lastIndexOf("\n", a - 1) + 1;
@@ -190,6 +190,18 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, sav
     const [y, x] = down ? [r + 1, c] : [r, c + 1];
     if (y >= grid.cells.length || x >= columns) return;
     setGrid({ ...grid, merge: true, cells: grid.cells.map((row, i) => row.map((v, j) => (i === y && j === x ? (down ? "^" : ">") : v))) });
+  };
+  const split = () => {   // this cell's mark, or (on the first cell of a merge) the marks joined to it
+    if (!grid) return;
+    const cells = grid.cells.map((row) => [...row]);
+    const mark = (v: string) => v === ">" || v === "^";
+    if (mark(cells[r][c])) cells[r][c] = "";
+    else {
+      let right = c + 1;
+      while (cells[r][right] === ">") cells[r][right++] = "";
+      for (let y = r + 1; y < cells.length && cells[y][c] === "^"; y++) for (let x = c; x < right; x++) if (mark(cells[y][x])) cells[y][x] = "";
+    }
+    setGrid({ ...grid, cells });
   };
   const pasteCells = (e: React.ClipboardEvent, y: number, x: number) => {   // tab-separated cells, as copied from Excel
     const text = e.clipboardData.getData("text/plain").replace(/\r/g, "").replace(/\n+$/, "");
@@ -295,7 +307,7 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, sav
             <button title="Delete this column" disabled={columns < 2} onClick={() => setGrid({ ...grid, cells: grid.cells.map((x) => x.filter((_v, j) => j !== c)), align: grid.align.filter((_v, j) => j !== c) })}>Delete col</button>
             <button title="Move this row up" onClick={() => moveRow(-1)}>Up</button><button title="Move this row down" onClick={() => moveRow(1)}>Down</button>
             <button title="Join with the cell on the right" onClick={() => merge(false)}>Merge right</button><button title="Join with the cell below" onClick={() => merge(true)}>Merge down</button>
-            <button title="Undo a merge of this cell" onClick={() => setCell(r, c, "")}>Split</button>
+            <button title="Undo a merge of this cell" onClick={split}>Split</button>
             <select title="Alignment of this column" aria-label="Column alignment" value={grid.align[c] ?? ""} onChange={(e) => setGrid({ ...grid, align: Array.from({ length: columns }, (_x, i) => (i === c ? e.target.value : grid.align[i] ?? "")) })}>
               <option value="">align...</option><option value="left">left</option><option value="center">centre</option><option value="right">right</option></select>
             <select title="Shade this cell" aria-label="Cell colour" value={/^\{bg:(\w+)\}/.exec(grid.cells[r]?.[c] ?? "")?.[1] ?? ""} onChange={(e) => setCell(r, c, (e.target.value ? `{bg:${e.target.value}} ` : "") + (grid.cells[r]?.[c] ?? "").replace(/^\{bg:\w+\}\s*/, ""))}>

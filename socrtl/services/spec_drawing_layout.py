@@ -234,6 +234,8 @@ def draw(source: str) -> str:
     boxes: dict[str, tuple[float, float, float, float]] = {}
     frames: dict[str, tuple[float, float, float, float]] = {}
     top = 40 if any(w["side"] == "top" for w in d["wires"]) else 20
+    if top == 40 and containers:
+        top = 64
 
     def band(owner: str | None, y: float) -> float:
         """Place what is directly in ``owner``; returns the bottom of the band."""
@@ -260,9 +262,10 @@ def draw(source: str) -> str:
         fx, fy, fw, fh = frames[name]
         colour, dash, title = (d["groups"][name][:3] if name in d["groups"]
                                else (shapes[name][1], shapes[name][3], shapes[name][2]))
-        frame_svg += (f'<rect x="{fx:.0f}" y="{fy:.0f}" width="{fw:.0f}" height="{fh:.0f}" rx="8" fill="{COLOURS.get(colour, "#ffffff")}" '
+        hover = "".join(f"<title>{html.escape(t)}</title>" for n, t in d["notes"] if n == name)
+        frame_svg += (hover and f"<g>{hover}") + (f'<rect x="{fx:.0f}" y="{fy:.0f}" width="{fw:.0f}" height="{fh:.0f}" rx="8" fill="{COLOURS.get(colour, "#ffffff")}" '
                       f'fill-opacity="0.35" stroke="{_LINE}"{_DASH[dash]}/>'
-                      + _text(fx + 8, fy + 15, title.replace("\\n", " "), 12, "start"))
+                      + _text(fx + 8, fy + 15, title.replace("\\n", " "), 12, "start")) + ("</g>" if hover else "")
     lines = ""
     low = max(b[1] + b[3] for b in boxes.values()) + 20
     loops = 0
@@ -274,6 +277,8 @@ def draw(source: str) -> str:
         if w["side"]:
             cx, y2 = bx + bw / 2, by if w["side"] == "top" else by + bh
             turn = by - 14 if w["side"] == "top" else by + bh + 14
+            if w["side"] == "top":
+                turn = min([turn] + [frames[f][1] - 6 for f in frames if _within(parent, b, f)])
             points = [(x1, y1), (x1 + 16, y1), (x1 + 16, turn), (cx, turn), (cx, y2)]
             tx, ty = cx, turn - 4
         else:

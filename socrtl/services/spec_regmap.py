@@ -100,7 +100,7 @@ def from_systemrdl(text: str) -> list[list[str]]:
             elif f[4] is None:   # [width]
                 lsb, msb = next_bit, next_bit + int(f[3]) - 1
             else:
-                msb, lsb = int(f[3]), int(f[4])
+                msb, lsb = max(int(f[3]), int(f[4])), min(int(f[3]), int(f[4]))
             next_bit = msb + 1
             sw, onwrite = props.get("sw", "rw"), props.get("onwrite", "")
             mode = "W1C" if onwrite == "woclr" or "woclr" in f[1].split() else {"rw": "RW", "r": "RO", "w": "WO"}.get(sw, sw)
@@ -131,15 +131,21 @@ def registers(markdown_text: str) -> dict[tuple[str, str], list[tuple[int, int, 
     """{(offset, name): [(msb, lsb, field, access)]} of the register tables in ``markdown_text``."""
     regs: dict[tuple[str, str], list[tuple[int, int, str, str]]] = {}
     columns: list[str] = []
-    for line in markdown_text.splitlines():
+    above = ("", "")   # offset and name of the row above: a blank or "^" cell continues it
+    for line in re.sub(r"(?ms)^[ \t]*(`{3,}).*?^[ \t]*\1`*[ \t]*$", "", markdown_text).splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
         if not cells:
-            columns = []
+            columns, above = [], ("", "")
             continue
         if {"Offset", "Name", "Bits"} <= set(cells):
             columns = cells
             continue
         row = dict(zip(columns, cells))
+        if columns and row.get("Bits"):
+            for key, was in zip(("Offset", "Name"), above):
+                if row.get(key, "") in ("", "^"):
+                    row[key] = was
+            above = (row.get("Offset", ""), row.get("Name", ""))
         bits = re.fullmatch(r"\[?\s*(\d+)\s*(?::\s*(\d+))?\s*\]?", row.get("Bits", ""))
         if bits and row.get("Name"):
             msb, lsb = int(bits[1]), int(bits[2] if bits[2] is not None else bits[1])

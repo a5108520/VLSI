@@ -87,3 +87,7 @@ Keep this file current: add every new request, and change a status only after it
 - Is HTML enough, or is Word needed?
 - Where does register data come from (IP-XACT, sheet, RTL only)?
 - Which IP is the pilot?
+
+## ECR Studio and editor additions (2027-01)
+
+Built, unit-tested; new diagram and table controls not yet tried by the user: ECR screen, tick list on apply, ECR history in exports, clone / delete, reuse across specs and ECRs, code and diff blocks, register import and bit-field pictures, strict check, richer drawings / waveforms / state machines, `bits` figures, rich tables, undo / crash recovery / screenshot paste. Waiting for 2-3 real ECRs: delta diagrams, Promote / Update from ECRs, `ecr check`. Open: CDC and interrupt sections, tabbed side-by-side screen, DOCX / PDF, `blocks.parent` in draft tables.

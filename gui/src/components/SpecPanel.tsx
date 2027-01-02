@@ -43,7 +43,7 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   const [strict, setStrict] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {   // Ctrl+S saves the open section
-    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveButton.current?.click(); } };
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!document.activeElement?.closest("[data-testid=ecr-panel]")) saveButton.current?.click(); } };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, []);

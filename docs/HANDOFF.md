@@ -5,6 +5,24 @@ This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open i
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
 
+**RICA, after that review:** the high and medium items below are fixed (tests in `test_ecr.py`). Before it: full unit suite on `9873de1` 1335 passed, 2 skipped; Edge `ecr.spec.ts` passed. Since then `a1d471d..9873de1` added Part 4 gaps, register import, strict check and Part 5 A/B/C; not yet looked at by eye. Not built: `blocks.parent` in draft tables, table numbers in cross-document links.
+
+### Review of commits `a1d471d..9873de1` (Gemini, 2027-01-02)
+- **Status:** Reviewed all 14 commits (`a1d471d` .. `9873de1`, rebuilt GUI). Part 5 Batches A/B/C, CSV/IP-XACT/SystemRDL register import + bitfield SVGs, strict spec check, ECR overlaps, Git commit listing, and bundled ECR review pages are implemented cleanly (no source files edited by Gemini).
+- **High priority fixes before pilot:**
+  1. **`Ctrl+S` capture listener order** (`gui/src/components/SpecPanel.tsx` L45-L49 vs `gui/src/components/EcrPanel.tsx` L40-L44): `SpecPanel` binds `window` capture first, so `Ctrl+S` inside ECR Studio also fires Spec's Save; skip in `SpecPanel` when `document.activeElement?.closest("[data-testid=ecr-panel]")` matches.
+  2. **`{merge}` table bugs:** `tableAt()` in `gui/src/components/SpecToolbar.tsx` (L29-L39) fails to reopen captioned `{merge}` tables because `{merge}` sits between `Table:` and `| ... |`; `Split` button (L297) clears focused cell text instead of clearing adjacent `>`/`^` markers when on an origin cell; `socrtl/services/spec_table.py` (L46-L56) lets `^` on row `i == head` span from `<thead>` into `<tbody>` (and L-shaped merges emit extra shifted cells).
+  3. **`fsm()` crash** (`socrtl/services/spec_figures.py` L67): `next(iter(moves))[0]` raises unhandled `StopIteration` when a ```` ```fsm ```` block has `state` lines without `->` transitions yet.
+  4. **Export `git log --all` storm** (`socrtl/services/spec_export.py` L365-L374 + `socrtl/services/ecr_service.py` L140, L231-L236): `_review_pages()` calls `render_ecr()` per listed ECR, running N sequential `git log --all` (20s timeout each) over SMB; batch into one query or pass cached commits.
+- **Medium / polish items:**
+  - `socrtl/services/spec_regmap.py`: handle SystemRDL ascending `[lsb:msb]` (L91 via `max`/`min`), skip fenced code blocks in `registers()` (L121-L135), handle blank/`^` continuation rows for multi-field registers (L133); run `bitfields()` on expanded `registers.md` (`socrtl/services/spec_export.py` L287-L288) so `{{include: ...}}` register tables get bitfield SVGs too.
+  - `socrtl/services/spec_service.py` `_strict()` (L286-L296): match 4+ backtick fences (L292) and include generated section IDs (`sec-interfaces`, `sec-history`, `sec-ecr`) and included anchors to avoid false-positive dead-reference warnings.
+  - `socrtl/services/spec_drawing_layout.py`: add bottom padding gap between nested parent/group frames (L202-L207), prevent `top` wire turns/labels from colliding with parent/group frame titles (L220-L224), and add `<title>` hover notes on parent frames.
+  - `socrtl/services/spec_figures.py`: per-color arrowheads on colored FSM transitions and timing arrows (L100-L103, L226), and clamp/extend `timing()` `viewBox` when an `arrow` cycle exceeds `cycles` (L223).
+  - `gui/src/components/SpecToolbar.tsx` (L100-L116): add dependency array to `keydown`/`paste` `useEffect`; `gui/src/components/useDraftHistory.ts` (L19): clear `recover` and stale `localStorage` entry when `saved` updates.
+  - `socrtl/services/ecr_service.py`: build the `Applied in RTL: diff` link on the Scope cell directly instead of `table.replace("Applied in RTL", ..., 1)` (L114-L115), resolve spec/module aliases in `overlaps()` (L214), and include `_SAVE_JS` (SVG/PNG/copy CSV) on exported ECR review pages (L142-L154).
+- **Handoff & verification:** Please update `docs/HANDOFF.md` and `docs/SPEC_STUDIO_REQUIREMENTS.md` with test results for `a1d471d..9873de1` + these fixes; after one visual pass on `rgx` / `ECR0001`, ready to package for the 2-3 real ECR pilot.
+
 ### Diagram, waveform, FSM & editor additions + `a143c64` cleanups (2027-01-02)
 Full details added as **Part 5** of **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (read-only; no source files edited by Gemini).
 - **`a143c64` cleanups:** 4-backtick code fences in `spec_export.markdown()`, reuse `ecrs` + include unfiled `applied` ECRs in `_only_ecrs`, reserve `"ecr"` in `new_spec()`/`copy_in()`, `needs_root=False` + Windows case-insensitive check in `GET /api/spec/ecr/external`, skip fenced blocks in `spec_reuse.expand()`, `Code:` / `Listing` caption numbering, and `try/finally` reset for `SPEC_DIR`.

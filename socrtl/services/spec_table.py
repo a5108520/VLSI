@@ -43,6 +43,7 @@ def table(lines: list[str], merge: bool = False) -> str:
     body = [r for n, r in enumerate(rows) if n != at and not (at is None and all(_SEPARATOR.fullmatch(c) for c in r))]
     spans: dict[tuple[int, int], list[int]] = {(i, j): [1, 1] for i, r in enumerate(body) for j in range(len(r))}
     if merge:
+        headings = min(head, len(body))
         owner: dict[tuple[int, int], tuple[int, int]] = {}
         for i, r in enumerate(body):
             for j, c in enumerate(r):
@@ -50,9 +51,25 @@ def table(lines: list[str], merge: bool = False) -> str:
                 if source not in spans and source not in owner:
                     continue
                 first = owner.get(source, source)
-                owner[(i, j)] = first
-                spans.pop((i, j))
-                spans[first] = [max(spans[first][0], j - first[1] + 1), max(spans[first][1], i - first[0] + 1)]
+                if (first[0] < headings) != (i < headings):   # never from the heading into the body
+                    continue
+                cols, high = spans[first]
+                # only a merge that stays a rectangle: one step wider on the first row, or one step lower under its width
+                if i == first[0] and j == first[1] + cols and high == 1:
+                    cols += 1
+                elif first[1] <= j < first[1] + cols and i in (first[0] + high - 1, first[0] + high):
+                    if i == first[0] + high:
+                        if not all(x < len(body[i]) and body[i][x] in (">", "^") for x in range(first[1], first[1] + cols)):
+                            continue
+                        high += 1
+                else:
+                    continue
+                spans[first] = [cols, high]
+                for y in range(first[0], first[0] + high):
+                    for x in range(first[1], first[1] + cols):
+                        if (y, x) != first and y <= i:
+                            owner[(y, x)] = first
+                            spans.pop((y, x), None)
 
     def row(i: int, tag: str) -> str:
         return "<tr>" + "".join(_cell(tag, c, align[j] if j < len(align) else "", *spans[(i, j)])

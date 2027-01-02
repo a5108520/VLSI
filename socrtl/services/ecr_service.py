@@ -18,7 +18,7 @@ from socrtl.services import outputs as OUT
 from socrtl.services import spec_format as F
 from socrtl.services import trace_service as T
 from socrtl.services.export_service import dossier as D
-from socrtl.services.spec_export import _DOC_CSS, SPEC_DIR, _table, markdown
+from socrtl.services.spec_export import _DOC_CSS, _SAVE_JS, SPEC_DIR, _table, markdown
 
 ID = re.compile(r"[A-Z][A-Z0-9_-]*\d")
 COLLATERALS = ("Target Spec", "RTL", "IO / Pinout", "Registers", "Clocks / CDC", "UPF / Power", "SDC / Timing", "DFT",
@@ -106,15 +106,17 @@ def records_table(records: list[dict[str, Any]]) -> str:
                ("why", "Why"), ("impact", "Impact")]
     columns = [c for c in columns if c[0] != "scope" or any(r.get("scope") for r in records)]
     keys = [k for k, _t in columns]
-    table = _linked([t for _k, t in columns], [[r.get(k, "") for k in keys] for r in records], keys.index("redmine"),
-                    [r["link"] for r in records])
-    for r in records:
-        if "Applied in RTL" in str(r.get("scope", "")):
-            table = table.replace("Applied in RTL", f'<a href="#sec-chg" onclick="return dxEcr(\'{D._esc(r["id"])}\')">Applied in RTL: diff</a>', 1)
+    rows = []
+    for n, r in enumerate(records):
+        rows.append([f"\x00{n}\x00" if k == "scope" and "Applied in RTL" in str(r.get(k, "")) else r.get(k, "") for k in keys])
+    table = _linked([t for _k, t in columns], rows, keys.index("redmine"), [r["link"] for r in records])
+    for n, r in enumerate(records):
+        link = f'<a href="#sec-chg" onclick="return dxEcr(\'{D._esc(r["id"])}\')">Applied in RTL: diff</a>'
+        table = table.replace(f"\x00{n}\x00", D._esc(str(r.get("scope", ""))).replace("Applied in RTL", link))
     return table
 
 
-def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
+def render_ecr(root: Path, ecr: str, changes_root: Path | None = None, log: list[list[str]] | None = None) -> str:
     folder = folder_of(root, ecr)
     data, st = _load(folder), _trace(root)
     ips = data.get("ips") or []
@@ -132,10 +134,10 @@ def render_ecr(root: Path, ecr: str, changes_root: Path | None = None) -> str:
         SPEC_DIR.reset(before)
     changes = [[r["change_set"], r["state"], r["applied_at"], r["by"], r["summary"], ", ".join(r["files"])]
                for r in T.change_record(changes_root, st, ref=folder.name)["rows"]]
-    others, commits = overlaps(root, folder.name), commits_of(root, folder.name)
+    others, commits = overlaps(root, folder.name), commits_of(root, folder.name, log=log)
     title = f"{folder.name} \u00b7 change review"
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style></head><body><div class="wrap">'
+            f'<style>{D._PRO_CSS}{_DOC_CSS}{F.CSS}</style>{_SAVE_JS}</head><body><div class="wrap">'
             f'<header class="cover"><h1>{D._esc(folder.name)}</h1><div class="kind">Change Review</div></header>'
             + _linked(["Item", "Value"], info, 1, [st.link(redmine) if k == "Redmine" and redmine else None for k, _v in info])
             + "<h2>Rationale</h2>" + rationale
@@ -227,16 +229,27 @@ def overlaps(root: Path, ecr: str) -> list[dict[str, Any]]:
     """The other open ECRs that name an IP this one names: their owners should talk."""
     rows = list_ecrs(root)
     name = folder_of(root, ecr).name
-    mine = next(({x.lower() for x in r["ips"]} for r in rows if r["id"] == name), set())
+    mine = next(({x.lower() for x in r["names"]} for r in rows if r["id"] == name), set())
     out = []
     for r in rows:
-        shared = [x for x in r["ips"] if x.lower() in mine]
+        shared = [x for x in r["ips"] if {n.lower() for n in _names(root, [x])} & mine]
         if r["id"] != name and shared and r["status"] in OPEN:
             out.append({"id": r["id"], "title": r["title"], "status": r["status"], "owner": r["owner"], "ips": shared})
     return out
 
 
-def commits_of(root: Path, ecr: str, limit: int = 50) -> list[list[str]]:
+def _log(root: Path) -> list[list[str]]:
+    """[commit, date, author, subject, whole message] of the project's Git history (newest first); empty outside Git."""
+    args = ["git", "-C", str(root), "log", "--all", "-n5000", "--date=short", "--format=%h%x09%ad%x09%an%x09%s%x09%B%x00"]
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = (x.strip("\n").split("\t", 4) for x in done.stdout.split("\0")) if done.returncode == 0 else ()
+    return [r for r in rows if len(r) == 5]
+
+
+def commits_of(root: Path, ecr: str, limit: int = 50, log: list[list[str]] | None = None) -> list[list[str]]:
     """[commit, date, author, subject] of the Git commits whose message has this ECR number (or its Redmine number).
     Nothing when the project is not in Git."""
     folder = folder_of(root, ecr)
@@ -245,13 +258,8 @@ def commits_of(root: Path, ecr: str, limit: int = 50) -> list[list[str]]:
     except EcrError:
         redmine = ""
     words = [folder.name] + ([redmine] if re.fullmatch(r"[A-Za-z]+\d+", redmine) else [])
-    args = ["git", "-C", str(root), "log", "--all", "-i", "-E", f"-n{limit}", "--date=short", "--format=%h%x09%ad%x09%an%x09%s"]
-    args += [f"--grep=(^|[^A-Za-z0-9]){w}([^0-9]|$)" for w in words]
-    try:
-        done = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return [line.split("\t", 3) for line in done.stdout.splitlines() if line.count("\t") >= 3] if done.returncode == 0 else []
+    found = re.compile(rf"(?i)(?<![A-Za-z0-9])(?:{'|'.join(map(re.escape, words))})(?![0-9])")
+    return [r[:4] for r in (_log(root) if log is None else log) if found.search(r[4])][:limit]
 
 
 def _version(folder: Path) -> str:
