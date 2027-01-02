@@ -289,3 +289,17 @@ def test_registers_are_imported_and_drawn(tmp_path):
             R.import_rows(name, text)
     picture = R.bitfields(R.table(rows))
     assert picture.count("<svg") == 1 and "[3:1] RO" in picture and R.bitfields("| A |\n|---|\n") == ""
+
+
+def test_strict_spec_check(tmp_path):
+    from socrtl.services.spec_service import check_spec, new_spec
+
+    new_spec(None, tmp_path, "ip")
+    s = tmp_path / "spec" / "ip" / "sections"
+    (s / "registers.md").write_text("| Offset | Name | Bits |\n|---|---|---|\n| 0x0 | A | 3:0 |\n| 0x0 | A | 2 |\n| 0x0 | B | 0 |\n| 0x6 | C | 0 |\n")
+    (s / "overview.md").write_text("[@tbl-none] ![x](images/none.png)\n")
+    loose = check_spec(None, tmp_path, "ip")
+    found = check_spec(None, tmp_path, "ip", strict=True)
+    extra = "\n".join(found[len(loose):])
+    for text in ("bits [2:2] are used twice", "A and B: same offset", "0x6 is not a multiple of 4", "[@tbl-none] has no target", "images/none.png is missing"):
+        assert text in extra

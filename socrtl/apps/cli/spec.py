@@ -150,13 +150,14 @@ def check(
     db: DbOpt = None,
     snapshot: SnapOpt = None,
     project: ProjOpt = None,
+    strict: Annotated[bool, typer.Option("--strict", help="Also register collisions, dead references, missing pictures and ports with no description.")] = False,
 ) -> None:
     """Differences from the RTL, blocks to review and required sections not written (exit 1 if any). A draft is checked
     for consistency only."""
     root = Path(project).resolve().parent if project else Path.cwd()
     model = None if is_draft(root, ip) else _ctx(db, snapshot, project)[0]
     try:
-        problems = check_spec(model, root, ip)
+        problems = check_spec(model, root, ip, strict)
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     for p in problems:

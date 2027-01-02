@@ -301,7 +301,7 @@ export const api = {
   specCopyIn: (path: string, ip: string) => post<{ folder: string }>("spec/copy-in", { path, ip }),
   specFindInterfaces: (lists: { blocks: unknown[]; interfaces: unknown[]; connections: unknown[] }) => post<{ interfaces: { block: string; row: { name: string; protocol: string; role: string } & Record<string, unknown> }[]; connections: { from: string; to: string; protocol: string; replaces: [string, string][] }[] }>("spec/find-interfaces", lists),
   specShells: (ip: string, vhdl: boolean) => post<{ written: string }>("spec/shells", { ip, vhdl }),
-  specCheck: (ip: string) => post<{ problems: string[] }>("spec/check", { ip }),
+  specCheck: (ip: string, strict = false) => post<{ problems: string[] }>("spec/check", { ip, strict }),
   specRefresh: (ip: string) => post<{ changes: string[] }>("spec/refresh", { ip }),
   specSections: (ip: string) => get<{ sections: { id: string; title: string; type: string; text: string; version: string }[] }>("spec/sections", { ip }),
   specSave: (ip: string, id: string, text: string, version: string) => post<{ version: string }>("spec/section", { ip, id, text, version }),

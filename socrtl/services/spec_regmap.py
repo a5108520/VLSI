@@ -127,8 +127,8 @@ def table(rows: list[list[str]]) -> str:
                      + ["| " + " | ".join(cell(c) for c in r) + " |" for r in rows])
 
 
-def bitfields(markdown_text: str) -> str:
-    """One 32-bit (or wider) picture per register of the register tables in ``markdown_text``."""
+def registers(markdown_text: str) -> dict[tuple[str, str], list[tuple[int, int, str, str]]]:
+    """{(offset, name): [(msb, lsb, field, access)]} of the register tables in ``markdown_text``."""
     regs: dict[tuple[str, str], list[tuple[int, int, str, str]]] = {}
     columns: list[str] = []
     for line in markdown_text.splitlines():
@@ -147,6 +147,34 @@ def bitfields(markdown_text: str) -> str:
                 label = row.get("Description", "").split(":")[0]
                 label = label if re.fullmatch(r"[A-Za-z_]\w*", label) else ""
                 regs.setdefault((row.get("Offset", ""), row["Name"]), []).append((msb, lsb, label, row.get("Access", "")))
+    return regs
+
+
+def problems(markdown_text: str) -> list[str]:
+    """Registers sharing an address, fields sharing bits, and offsets that are not a multiple of 4."""
+    out, at = [], {}
+    for (offset, name), fields in registers(markdown_text).items():
+        address = _number(offset)
+        if address is None:
+            out.append(f"register {name}: offset '{offset}' is not a number")
+            continue
+        if address % 4:
+            out.append(f"register {name}: offset {offset} is not a multiple of 4")
+        if address in at and at[address] != name:
+            out.append(f"registers {at[address]} and {name}: same offset {offset}")
+        at.setdefault(address, name)
+        used = 0
+        for msb, lsb, _label, _mode in fields:
+            bits = ((1 << (msb - lsb + 1)) - 1) << lsb
+            if used & bits:
+                out.append(f"register {name}: bits [{msb}:{lsb}] are used twice")
+            used |= bits
+    return out
+
+
+def bitfields(markdown_text: str) -> str:
+    """One 32-bit (or wider) picture per register of the register tables in ``markdown_text``."""
+    regs = registers(markdown_text)
     out = []
     for (offset, name), fields in regs.items():
         width = 32 if max(f[0] for f in fields) < 32 else 64 if max(f[0] for f in fields) < 64 else 128

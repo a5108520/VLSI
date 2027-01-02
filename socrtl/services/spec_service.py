@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from socrtl.services.spec_regmap import problems as register_problems
 from socrtl.services.query_service.schematic import model_index
 from socrtl.services.spec_ip import ip_spec_notes
 from socrtl.model.schema import DesignModel
@@ -259,7 +260,7 @@ def _compare(model: DesignModel, data: dict[str, Any]) -> list[tuple[str, str, s
     return diffs
 
 
-def check_spec(model: DesignModel | None, root: Path, ip: str) -> list[str]:
+def check_spec(model: DesignModel | None, root: Path, ip: str, strict: bool = False) -> list[str]:
     """Problems of spec/<ip>/: differences from the RTL, blocks to review, required sections not written."""
     folder, data = _load(root, ip)
     if model is None:
@@ -279,6 +280,24 @@ def check_spec(model: DesignModel | None, root: Path, ip: str) -> list[str]:
             out.append(f"section {s['id']}: {todo} TODO left")
         elif not body:
             out.append(f"section {s['id']}: not written")
+    return out + (_strict(folder, data) if strict else [])
+
+
+def _strict(folder: Path, data: dict[str, Any]) -> list[str]:
+    """For a sign-off: registers that collide, references and pictures that lead nowhere, ports with no description."""
+    out = []
+    path = folder / "sections" / "registers.md"
+    if path.is_file():
+        out += register_problems(path.read_text(encoding="utf-8-sig"))
+    texts = {f.stem: f.read_text(encoding="utf-8-sig") for f in sorted((folder / "sections").glob("*.md"))}
+    anchors = {a for t in texts.values() for a in re.findall(r"\{#([\w-]+)\}", t)} | {f"sec-{x}" for x in texts}
+    for name, text in texts.items():
+        text = re.sub(r"(?ms)^[ \t]*```.*?^[ \t]*```", "", text)
+        out += [f"section {name}: reference [@{a}] has no target" for a in re.findall(r"\[@([\w-]+)\]", text) if a not in anchors]
+        out += [f"section {name}: picture {p} is missing" for p in re.findall(r"\]\((images/[^)\s]+)\)", text) if not (folder / p).is_file()]
+    bare = [str(p.get("name")) for p in data.get("ports") or [] if not str(p.get("description") or "").strip()]
+    if bare:
+        out.append(f"{len(bare)} port(s) with no description: {', '.join(bare[:8])}{' ...' if len(bare) > 8 else ''}")
     return out
 
 

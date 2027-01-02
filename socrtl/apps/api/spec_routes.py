@@ -39,6 +39,7 @@ class SpecIn(BaseModel):
     instance: str | None = None                  # spec new: the instance to describe (None = the top)
     schematic: dict[str, Any] | None = None      # spec export: the laid-out schematic the GUI is showing
     draft: bool = False                          # spec new: a new design with no RTL
+    strict: bool = False                         # spec check: the sign-off checks too
 
 
 class CopyIn(BaseModel):
@@ -583,7 +584,7 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:
-        return run(lambda m, root: {"problems": check_spec(None if is_draft(root, b.ip) else m, root, b.ip)})
+        return run(lambda m, root: {"problems": check_spec(None if is_draft(root, b.ip) else m, root, b.ip, b.strict)})
 
     @app.post("/api/spec/refresh", tags=["spec"])
     def spec_refresh(b: SpecIn) -> dict[str, Any]:

@@ -40,6 +40,13 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
   const [ecrStart, setEcrStart] = useState("");
   const [linked, setLinked] = useState<{ id: string; title: string }[]>([]);
   const [cloneName, setCloneName] = useState("");
+  const [strict, setStrict] = useState(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {   // Ctrl+S saves the open section
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveButton.current?.click(); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
   const discard = () => (!dirty && !tablesDirty && !ecrDirty) || window.confirm("Discard the unsaved changes?");
   const close = () => { setOpen(null); setDraft(""); };
   const load = () => api.specList().then((r) => { setFolder(r.folder); setSpecs(r.specs); setDetails(r.details); setDrafts(r.drafts); }).catch((e) => setLines([String(e)]));
@@ -229,7 +236,8 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
                       onClick={() => { if (!tables) setTables(true); else if (!tablesDirty || window.confirm("Discard the unsaved tables?")) setTables(false); }}>{tables ? "Close ports, blocks, wiring" : "Edit ports, blocks, wiring"}</button>
             )}
             <button title="Show the document without writing a file" disabled={busy} onClick={show} data-testid="spec-preview-button">Preview</button>
-            <button title="List what is missing or inconsistent" disabled={busy} onClick={() => run(async () => { const r = await api.specCheck(ip); return r.problems.length ? r.problems : ["No problems."]; })}>Check for problems</button>
+            <button title="List what is missing or inconsistent" disabled={busy} onClick={() => run(async () => { const r = await api.specCheck(ip, strict); return r.problems.length ? r.problems : ["No problems."]; })}>Check for problems</button>
+            <label title="Also register collisions, dead references, missing pictures and ports with no description"><input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} /> Strict</label>
             {!drafts.includes(ip) && <button title="Refresh ports and sub-blocks from the design; your text is kept" disabled={busy} onClick={() => run(async () => { const r = await api.specRefresh(ip); await loadSections(); return r.changes.length ? r.changes : ["Already up to date."]; })}>Update from RTL</button>}
             <button title="Write the HTML document into a new folder under out/" disabled={busy} onClick={() => run(async () => { const r = await api.specExport(ip, schematic); return [`Wrote ${r.written}`]; })}>Export HTML</button>
             {drafts.includes(ip) && ["SystemVerilog", "VHDL"].map((lang) => (
@@ -325,7 +333,7 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
               <textarea title="Text of this section" ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={24} spellCheck
                         style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
               {open.type === "generated" && <p style={{ fontSize: 12 }}>Extra notes: the facts of this section come from the RTL.</p>}
-              <button title="Save the text of this section" disabled={busy || !dirty}
+              <button ref={saveButton} title="Save the text of this section (Ctrl+S)" disabled={busy || !dirty}
                       onClick={() => run(async () => {
                         const r = await api.specSave(ip, open.id, draft, open.version);
                         setOpen({ ...open, text: draft, version: r.version });
