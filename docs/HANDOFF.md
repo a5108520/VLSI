@@ -1,9 +1,17 @@
-# Handoff (last updated 2027-01-01, release 2026.12.35)
+# Handoff (last updated 2027-01-02, release 2026.12.35)
 
 This is the only handoff file. It replaces `HANDOFF_2026-12-21.md`, whose open items are merged into "Outstanding" below. Update this file at the end of each session instead of adding a dated copy.
 
 ## Start here (end of session, 2026-12-29)
 This section is current. Where older sections below disagree (for example "uncommitted" edits, "not implemented", calendar-date versions), this one wins.
+
+### Diagram, waveform, FSM & editor additions + `a143c64` cleanups (2027-01-02)
+Full details added as **Part 5** of **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (read-only; no source files edited by Gemini).
+- **`a143c64` cleanups:** 4-backtick code fences in `spec_export.markdown()`, reuse `ecrs` + include unfiled `applied` ECRs in `_only_ecrs`, reserve `"ecr"` in `new_spec()`/`copy_in()`, `needs_root=False` + Windows case-insensitive check in `GET /api/spec/ecr/external`, skip fenced blocks in `spec_reuse.expand()`, `Code:` / `Listing` caption numbering, and `try/finally` reset for `SPEC_DIR`.
+- **Diagrams, waveforms & FSMs:** dashed/dotted/colored wires & shapes, `both` arrows, `group` containers, parent/child nested blocks (`in <parent>` + draft `blocks.parent`), block & wire notes (`note` callouts + `①`/`②` wire badges with notes legend + `connections.note`), `\n` multi-line labels + legend, `same` rank + `top`/`bottom` wire ports in ` ```drawing `; causal `arrow`, high-Z `z`, `gap` breaks, `span` brackets, `mark` lines, numbered `note`, and divided/inverted clocks in ` ```timing `; state colors/dashed borders/outputs, `[red dashed]` transitions, and reset entry arrow in ` ```fsm `; plus ` ```bits ` register bitfield SVG diagram.
+- **Shared editor convenience:** 30-step Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), `Ctrl+S` save, `localStorage` crash recovery, `Ctrl+V` clipboard screenshot paste, `Note:`/`Warning:`/`Important:` callouts, and `.svg`/`.png` diagram export buttons (hidden in print).
+- **Rich tables & typography (§5.6–5.7):** plain-text table merge/split (`>`/`^`), separator alignment (`:---:`), `{bg:...}` shading, `\\` multi-line cells, multi-row headers, full grid controls + Excel/TSV paste + `copy CSV`; `Heading...` dropdown (`H2–H4`), semantic `Small`/`Normal`/`Large` sizes + doc scale, `~~strike~~`, inline code, numbered list, `~sub~`/`^sup^`, `!sig!` active-low overbar, and `---` divider.
+- **Recommended rollout (§5.8):** ship Part 5 in 3 batches — **A** (§5.1 cleanups + everyday editor/formatting), **B** (diagrams/waveforms/FSM/`bits` + SVG/PNG export), **C** (rich tables).
 
 ### Live-trial feedback & additions for RICA (2027-01-01, post-`3564194`)
 Full details added as **Part 4** of **`docs/SPEC_ECR_STUDIO_PROPOSAL.md`** (no source files edited by Gemini).

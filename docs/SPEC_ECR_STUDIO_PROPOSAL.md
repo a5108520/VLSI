@@ -346,3 +346,121 @@ When exporting a scope `S` (e.g., `soc_top.u_dma`):
    - **`ECR history` chapter:** columns `ECR | Title | Status | Scope (This block / Sub-block u_fifo / Applied in RTL / Planned) | Redmine | Why | Impact`, linking each applied ECR to its diff in Appendix B.
    - **`Appendix B: Changes and review`:** default the ECR filter chips to **In-Scope ECRs** (with a `"Show all project ECRs"` toggle) so reviewers see only relevant ECR records, RTL diffs, and equivalence checks.
    - *(Optional)* Bundle/link each in-scope `ECRxxxx_review.html` inside `out/out_<scope>_<date>/` so offline reviewers can click straight into the full ECR page.
+
+---
+
+## Part 5 — Diagram, Waveform, FSM & Editor Enhancements + `a143c64` Cleanups (2027-01-02)
+
+### 5.1 Small edge-case cleanups from commits `aef69c1`–`a143c64`
+
+1. **4-backtick code fences (` ```` `) in `socrtl/services/spec_export.py` `markdown()` (L59–69):**
+   - `SpecToolbar.tsx` outputs ```` ````tcl ```` when code contains ```` ``` ````, but `markdown()` checks `startswith("```")` and `line.strip()[3:]`, misreading the language as ``"`tcl"`` and closing early on inner triple backticks. Match opening/closing fence length via `re.match(r"\s*(`{3,})(.*)", line)` (as `spec_reuse.py` already does).
+2. **`_only_ecrs` & redundant recompute in `socrtl/services/spec_export.py` (L291–300):**
+   - Reuse `ecrs` from line 294 instead of calling `scoped_records(..., _scope_names(...), _applied_in(...))` a second time, and pass `sorted({r["id"] for r in ecrs} | applied)` so RTL-applied ECRs without a `spec/ecr/` folder aren't hidden in Appendix B.
+3. **Reserve `"ecr"` in `socrtl/services/spec_service.py` (`new_spec`, L193–197) & `spec_external.py` (`copy_in`):**
+   - `delete_spec()` already rejects `ip.lower() == "ecr"`, but `new_spec()` and `copy_in()` still allow creating a spec named `ecr`, colliding with `spec/ecr/<ID>/`.
+4. **`GET /api/spec/ecr/external` in `socrtl/apps/api/spec_routes.py` (L450–458):**
+   - Pass `needs_root=False` to `read_files` so it never triggers full `model_of()`, and compare `ecr` / `spec` / `ecr.yaml` names case-insensitively on Windows.
+5. **Minor hygiene:**
+   - Skip fenced code blocks in `spec_reuse.expand()` (L109) so literal documentation examples stay untouched.
+   - Number captioned code blocks as `Code` / `Listing` instead of `Table` (e.g., support `Code:` caption in `spec_format.py` + `spec_reuse.py`).
+   - Reset `SPEC_DIR` `ContextVar` in a `try/finally` block inside `render_spec`, `preview_section`, and `render_ecr`.
+
+### 5.2 Block & flow diagrams (` ```drawing ` — `spec_drawing.py` + `SpecDrawingEditor.tsx`)
+
+- **Wire stroke styles, color & bidirectional arrows:**
+  - e.g., `wire a b arrow dashed red "async req"`, `wire a b both bus green "AXI4"`, supporting `solid | dashed | dotted`, color palette, and `arrow | both | line | bus`.
+- **Shape border styles:**
+  - e.g., `shape u_icg box green dashed "icg_dma (planned)"` (`solid | dashed | dotted`) for planned, optional, power-gated, or ECR-added blocks.
+- **Domain / subsystem grouping containers:**
+  - e.g., `group pd_gpu blue dashed "PD_GPU (0.75V)" : u_core u_l2` — tinted dashed frame for Power Domains (UPF), Clock Domains (CDC), or subsystems.
+- **Parent / child (nested) blocks:**
+  - In ` ```drawing ` (`spec_drawing.py` + `SpecDrawingEditor.tsx`): optional `Parent` column (`shape u_fifo box blue "FIFO" in u_dma`). The parent automatically expands as a labeled container around its children (supporting multi-level nesting), with wires routing between sibling children, from outside blocks into a child, or to the parent boundary.
+  - In draft Architecture (`SpecTables.tsx` + `spec_draft.py`): optional `parent` column on the `blocks` table so engineers can sketch 2-level hierarchy right inside a draft spec without creating separate specs for tiny sub-blocks.
+- **Notes / comments on both blocks and wires:**
+  - **Block notes:** yellow callout box with a dashed leader line (`note u_icg "Added in ECR0001: gates clk when idle"`), or floating `note "..."`, plus compact subtitle / SVG `<title>` hover text.
+  - **Wire notes:** optional `Note` column on wire rows (`wire a b arrow dashed red "qreqn" note "2-FF sync (CDC)"`, and `note` column on `SpecTables` `connections`). Long notes render as numbered badges (`①`, `②`) on the wire (with hover tooltip) and list full note text in a clean Notes legend below the SVG so wires stay uncluttered.
+- **Multi-line labels (`\n`), auto box width & legend:**
+  - Allow `\n` inside `"..."`, size boxes to fit long IP/block names cleanly, and support optional `legend` lines (e.g., `dashed = planned / control`).
+- **Minimal layout hints (without drag-and-drop):**
+  - `same u_cpu u_dma` — keep two blocks aligned in the same column/row.
+  - Optional wire port side `top` / `bottom` so `clk`, `rst_n`, and power lines enter from the top or bottom while data buses flow left → right.
+- Expose all new options in `SpecDrawingEditor.tsx` with hover tooltips and document them in `socrtl/guides/GUI_SPEC.md`.
+
+### 5.3 Timing waveforms (` ```timing ` — `spec_figures.py` + `SpecFigureEditor.tsx`)
+
+- **Causal / latency arrows between signal edges:**
+  - e.g., `arrow qreqn@2 -> qacceptn@4 dashed red "T_resp <= 2 cyc"`.
+- **High-Z (`z` / `Z`) & time-gap breaks:**
+  - Render `z` / `Z` as a mid-level dashed line (instead of a bus value `"z"`).
+  - Add `gap 4 "N cycles"` to draw a vertical zigzag break across all signals.
+- **Phase brackets, vertical event lines & numbered notes:**
+  - `span 1..3 blue "Write burst"` — bracket above cycle numbers.
+  - `mark 2 red dashed "T0: req"` — vertical colored dashed/solid reference line across all rows.
+  - `note 2 "Master drives qreqn=0"` — renders `①`, `②` badges on the timeline with a clean notes list below (no overlap with waves).
+- **Multi-clock / divider & inverted clock support:**
+  - e.g., `clock 8 /2`, `clock_inv` for CDC diagrams showing fast/divided or inverted clocks together.
+- Expose controls in `SpecFigureEditor.tsx` with hover tooltips and update `socrtl/guides/GUI_SPEC.md`.
+
+### 5.4 State machines (` ```fsm ` — `spec_figures.py` + `SpecFigureEditor.tsx`)
+
+- **State colors, dashed borders & outputs:**
+  - e.g., `state QUIESCE yellow dashed "drain=1"` (highlight error states red, low-power green, planned/ECR-added dashed).
+- **Transition stroke styles & colors:**
+  - e.g., `RUN -> ERR : timeout [red dashed]` for error, reset, or ECR-added paths.
+- **Explicit reset entry arrow:**
+  - Short incoming `rst_n` arrow pointing into the reset state.
+- **Register bitfield diagram (` ```bits ` — `spec_figures.py`):**
+  - Pure-SVG 32-bit / 64-bit datasheet bitfield box diagram (e.g., `31:16 Reserved RO 0`, `15:8 BURST RW 0`, `0 EN RW 0`) showing bit indices across the top, colored field boxes inside, and access/reset values underneath (with optional auto-generation straight from a Register table row).
+
+### 5.5 Shared editor convenience (`SpecToolbar.tsx` + `spec_export.py`)
+
+- **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`), `Ctrl+S` save & crash recovery:**
+  - Lightweight 30-step undo/redo stack in `SpecToolbar.tsx` (because programmatic `setDraft(...)` updates wipe the browser textarea's native undo history), plus `Ctrl+S` save shortcut and `localStorage` crash-recovery draft cleared on Save.
+- **`Ctrl+V` clipboard screenshot paste** directly into Spec and ECR textareas (auto-uploads via `POST /api/spec/image` and inserts `![screenshot](images/...)`).
+- **Callout / admonition boxes** (`Note:`, `Warning:`, `Important:`) rendered as tinted left-border reference-manual boxes, with a toolbar insert button.
+- **Download / Copy diagram as `.svg` / `.png`** button on rendered diagrams, waveforms, and FSMs (hidden in `@media print`).
+
+### 5.6 Rich tables: format, merge, split & Excel paste (`spec_export.py` + `SpecToolbar.tsx`)
+
+- **Plain-text, Git/SVN-diffable Markdown conventions (no raw HTML):**
+  - **Horizontal merge (`colspan`):** `>` merges the cell with the cell to its left.
+  - **Vertical merge (`rowspan`):** `^` merges the cell with the cell above it.
+  - **Column alignment:** honor standard separator-row alignment (`:---` left, `:---:` center, `---:` right) in `spec_export.py` instead of discarding it.
+  - **Cell / row shading:** optional `{bg:green|red|yellow|blue|gray}` prefix reusing the diagram/waveform soft palette (ideal for ECR `+ Added` / `~ Modified` / `- Removed` rows and grouped headers).
+  - **Multi-line cells:** `\\` renders as `<br>` inside the cell without breaking the Markdown table row.
+  - **Multi-row headers:** allow 2+ header rows above the `|---|` separator (e.g., grouped `Before` spanning `Width | Domain` and `After` spanning `Width | Domain`).
+  ```markdown
+  | Signal  | Before | >      | After          | >      |
+  | ^       | Width  | Domain | Width          | Domain |
+  |---------|:------:|:------:|:--------------:|:------:|
+  | dma_cfg | 8      | clk_a  | {bg:yellow} 16 | clk_a  |
+  | qreqn   | -      | -      | {bg:green} 1   | clk_a  |
+  ```
+- **Visual Table Grid controls in `SpecToolbar.tsx`:**
+  - **Merge & Split:** `Merge →` (`colspan`), `Merge ↓` (`rowspan`), and `Split` (unmerges back to normal cells), with live `colSpan`/`rowSpan` preview inside the grid.
+  - **Row & column editing anywhere:** `+ Row above / below`, `+ Col left / right`, `Delete row / col`, and `Move row ↑ / ↓` (replacing append-only / delete-last-column limits).
+  - **Formatting:** per-column `Align (L / C / R)`, per-cell `Fill colour` (`none | green | yellow | red | blue | gray`), `Header rows` toggle (1 or 2+), and `Shift+Enter` for cell line breaks (`\\`).
+  - **Paste from Excel / TSV:** paste tab-separated spreadsheet cells directly into the grid to populate rows and columns in one step.
+  - **`copy CSV` button on rendered HTML tables** (like `copy` on code blocks, hidden in `@media print`).
+
+### 5.7 Headings, font size & text formatting (`spec_format.py` + `SpecToolbar.tsx`)
+
+- **`Heading...` dropdown on `SpecToolbar` (shared by Spec Studio & ECR Studio):**
+  - `Paragraph`, `Heading 2 (##)`, `Heading 3 (###)`, `Heading 4 (####)` with optional `{#sec-name}` anchor (auto-numbered in Spec HTML and reusable via `Insert from Spec / ECR...`).
+- **Semantic font sizes (avoiding messy arbitrary pixel overrides):**
+  - `Size...` dropdown: `Small` (`{small:...}` for footnotes/annotations), `Normal`, and `Large` (`{large:...}` for callout titles).
+  - Optional document-wide print/export scale (`Compact 12px` / `Standard 14px` / `Large 16px`) via `spec_template.yaml` or preview bar.
+- **Missing hardware-spec formatting buttons:**
+  - **Strikethrough** (`~~removed~~` — great for ECR inline removals).
+  - **Inline code** (`` `sig_name` `` — already rendered in `spec_format.py`, just needs a toolbar button).
+  - **Numbered list** (`1. ` — for reset/programming sequences).
+  - **Subscript / Superscript** (`~sub~`, `^sup^` — for `V_DD`, `t_su`, `t_hold`, `2^32`).
+  - **Active-low signal overbar** (`!rst_n!` → `rst_n` with CSS overbar).
+  - **Horizontal divider** (`---`) to separate sections or Before/After blocks.
+
+### 5.8 Recommended 3-batch execution order for Part 5
+
+1. **Batch A (Stability & Everyday Editor):** §5.1 `a143c64` cleanups + Undo/Redo, `Ctrl+S`, crash recovery, `Ctrl+V` screenshot paste, callouts, `Heading`/`Size`/formatting/overbar (§5.5, §5.7).
+2. **Batch B (Visual Diagrams, Waveforms & Register Bits):** ` ```drawing ` (dashed/colors/groups/parent-child/notes/`same`/top-bottom), ` ```timing ` (arrows/z/gap/span/mark/notes/multi-clk), ` ```fsm ` styles, ` ```bits ` register bitfield diagram, and `.svg`/`.png` export (§5.2–5.4).
+3. **Batch C (Rich Tables):** `>`/`^` merge/split, alignment, `{bg:...}` shading, multi-line, multi-row headers, full grid controls, Excel/TSV paste, and `copy CSV` (§5.6).
