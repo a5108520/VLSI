@@ -2,10 +2,10 @@
 // Skill dashboard frontend (phase 1, read-only). No framework, no CDN.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, editGoals: false, adminEditField: 'goal', adminApproveOnSave: false, goalDraft: new Map(), formAdminAll: false, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
+const S = { year: null, as: localStorage.getItem('sd_as') || '', authMode: 'password', exp: new Set(), skExp: new Set(), showGoal: true, showProg: true, heatMode: 'level', heatSpot: null, editGoals: false, adminEditField: 'goal', adminApproveOnSave: false, goalDraft: new Map(), formAdminAll: false, sort: { k: 'avg', dir: 1 }, flt: { section: 'All', department: 'All', manager: 'All', status: 'All', goal: 'All', lte: '', expMin: '', q: '' } };
 let M = null;
 const qAs = new URLSearchParams(location.search).get('as'); if (qAs) S.as = qAs;
-const LC = { 1: '#f4a6a0', 2: '#fbd4d0', 3: '#fff0c2', 4: '#c4ebd0', 5: '#8ccb9f' };
+const LC = { 1: '#fecdd3', 2: '#fed7aa', 3: '#fef08a', 4: '#bbf7d0', 5: '#34d399' };
 const STAT = { Draft: 'Not started', GoalsReview: 'Goals in review', GoalsSet: 'Goals confirmed', SelfEvaluated: 'Self-eval.', Reviewed: 'Reviewed', Approved: 'Approved' };
 const SCOL = { Draft: '#94a3b8', GoalsReview: '#f59e0b', GoalsSet: '#14b8a6', SelfEvaluated: '#38bdf8', Reviewed: '#7c3aed', Approved: '#059669' };
 const ORDER = ['Draft', 'SelfEvaluated', 'Reviewed', 'Approved'];
@@ -17,8 +17,8 @@ const dueNote = e => ((e.overdue || e.dueSoon) && e.due ? '<div class="duen ' + 
 
 const fmt = v => (v == null ? '-' : (Math.round(v * 10) / 10).toFixed(1));
 const lvCls = v => (v == null ? 'nv' : 'l' + Math.min(5, Math.max(1, Math.round(v))));
-const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + v + '</td>');
-const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
+const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c"><span class="htile ' + lvCls(v) + '">' + v + '</span></td>');
+const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c"><span class="htile ' + lvCls(v) + '">' + fmt(v) + '</span></td>');
 const STATTIP = { Draft: 'Waiting for the engineer: personal goals and L&D plan', GoalsReview: 'Personal goals submitted: waiting for the reviewer to confirm', GoalsSet: 'Personal goals confirmed: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final approval', Approved: 'Approved: the final levels are official' };
 const pill = (s, e) => '<span class="badge st-' + esc(s) + '" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
 const AV_COLS = ['#2563eb', '#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48'];
@@ -575,7 +575,7 @@ let engExportCtx = null;
 const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="xlsx">Excel</button><button class="btn" data-exp="print">PDF / Print</button>';
 function cleanCellText(el) {
   const c = el.cloneNode(true);
-  c.querySelectorAll('.fl, .cx, .gmk, .tg, .ptag, .eng-av').forEach(x => x.remove());
+  c.querySelectorAll('.fl, .cx, .gmk, .tg, .ptag, .eng-av, .htgt, .yd').forEach(x => x.remove());
   let s = (c.textContent || '').replace(/\s+/g, ' ').trim();
   if (el.tagName === 'TH') s = s.replace(/\s*[\u25B8\u25BE\u2191\u2193]+$/, '').trim();
   return s;
@@ -1254,13 +1254,45 @@ async function pageEngineers(mode, focus) {
   const opt = (id, arr, cur) => '<select id="' + id + '"><option>All</option>' + arr.map(a => '<option ' + (a === cur ? 'selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>';
   const arrow = k => (S.esort.k === k ? (S.esort.dir > 0 ? ' &uarr;' : ' &darr;') : '');
   const th = (label, k, cls) => '<th class="' + (cls || '') + '" data-esort="' + esc(k) + '">' + label + arrow(k) + '</th>';
-  const hcell = c => '<th class="' + (c.sub ? 'subh' : (S.colExp.has(c.code) && (sm[c.code] || []).length ? 'skx' : '')) + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.code + ' > ' + c.label) + '"' : '') + '>' + (c.sub ? '<small class="hsk">' + esc(c.code) + ' &rsaquo;</small>' + esc(c.label.slice(0, 16)) : esc(c.label)) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + '</th>';
-  const avgCells = o => cols.map(c => sbc(acell(c.sub ? (o.subs || {})[c.id] : o.skills[c.code]), c)).join('');
+  const heatTile = (v, numTxt, tgt, pv) => {
+    const mode = S.heatMode || 'level';
+    if (mode === 'target' && tgt != null) {
+      const diff = Math.round((v - tgt) * 10) / 10;
+      const cls = diff <= -1 ? 'ht-bad' : diff < 0 ? 'ht-warn' : diff === 0 ? 'ht-met' : 'ht-above';
+      const hl = diff <= -1 ? 'bad' : diff < 0 ? 'warn' : diff === 0 ? 'met' : 'above';
+      return { cls, hl, inner: numTxt, tipExtra: 'Target: ' + tgt + ' (' + (diff >= 0 ? '+' : '') + fmt(diff) + ')' };
+    }
+    if (mode === 'yoy') {
+      if (pv == null) return { cls: 'ht-new', hl: 'new', inner: numTxt, tipExtra: 'No approved ' + (d.prevYear || (S.year - 1)) + ' score' };
+      const dv = Math.round((v - pv) * 10) / 10;
+      const cls = dv > 0 ? 'ht-up' : dv < 0 ? 'ht-down' : 'ht-flat';
+      const hl = dv > 0 ? 'up' : dv < 0 ? 'down' : 'flat';
+      const dvTxt = dv === 0 ? '' : ((dv > 0 ? '+' : '') + (Number.isInteger(dv) ? dv : fmt(dv)));
+      return { cls, hl, inner: numTxt + (dvTxt ? '<sup class="yd">' + dvTxt + '</sup>' : ''), tipExtra: 'vs ' + (d.prevYear || (S.year - 1)) + ': ' + fmt(pv) + ' (' + (dv >= 0 ? '+' : '') + fmt(dv) + ')' };
+    }
+    const lv = Math.min(5, Math.max(1, Math.round(v)));
+    return { cls: 'l' + lv, hl: String(lv), inner: numTxt, tipExtra: '' };
+  };
+  const hcell = c => {
+    const tgt = !c.sub && d.targets && d.targets[c.code] != null ? d.targets[c.code] : null;
+    const tgtSub = tgt != null ? '<small class="htgt">T ' + esc(tgt) + '</small>' : '';
+    return '<th class="' + (c.sub ? 'subh' : (S.colExp.has(c.code) && (sm[c.code] || []).length ? 'skx' : '')) + '" data-esort="' + esc(c.k) + '"' + (c.sub ? ' title="' + esc(c.code + ' > ' + c.label) + '"' : '') + '>' + (c.sub ? '<small class="hsk">' + esc(c.code) + ' &rsaquo;</small>' + esc(c.label.slice(0, 16)) : esc(c.label)) + arrow(c.k) + (c.sub ? '' : cxBtn(c.code, sm)) + tgtSub + '</th>';
+  };
+  const avgCells = o => cols.map(c => {
+    const v = c.sub ? (o.subs || {})[c.id] : (o.skills || {})[c.code];
+    if (v == null) return '<td class="nv' + (c.sub ? ' sbc' : '') + '">-</td>';
+    const tgt = (o.skillTargets && o.skillTargets[c.code] != null) ? o.skillTargets[c.code] : (d.targets && d.targets[c.code]);
+    const pv = c.sub ? (o.prevSubs || {})[c.id] : (o.prevSkills || {})[c.code];
+    const ht = heatTile(v, fmt(v), tgt, pv);
+    const tip = (c.sub ? c.code + ' \u203a ' + c.label : c.code) + '|Avg: ' + fmt(v) + (ht.tipExtra ? '|' + ht.tipExtra : '');
+    const spotCls = S.heatSpot != null && S.heatSpot === ht.hl ? ' spot-on' : '';
+    return '<td class="c' + (c.sub ? ' sbc' : '') + '" data-tip="' + esc(tip) + '"><span class="htile ' + ht.cls + spotCls + '" data-hl="' + ht.hl + '">' + ht.inner + '</span></td>';
+  }).join('');
   const isAdm = !!M && (M.me.roles || [M.me.role]).includes('Admin');
   const cyObj = M && M.years ? M.years.find(y => String(y.year) === String(S.year)) : null;
   const canEditGoals = isAdm && (!cyObj || cyObj.state !== 'Planned');
   const isEditing = () => canEditGoals && !!S.editGoals;
-  const bcell = (v, c, e) => {
+  const bcell = (v, c, e, secTargets) => {
     const fld = e && (c.sub ? 'final_sub:' + c.id : !(sm[c.code] || []).length ? 'final_level:' + c.code : null);   // a skill with sub-skills is calculated, so only sub-skills and skills without sub-skills are editable
     const lab = e ? e.name + ' / ' + c.code + (c.sub ? ' / ' + c.label : '') : '';
     const prov = v == null && e && S.showProg && e.provisional;
@@ -1323,10 +1355,18 @@ async function pageEngineers(mode, focus) {
       const inner = S.showGoal && g != null ? '<span class="gonly">G' + g + '</span>' : '-';
       return '<td class="nv' + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + '>' + inner + '</td>';
     }
-    return '<td class="c ' + lvCls(valShown) + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + valShown + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</td>';
+    const tgt = (secTargets && secTargets[c.code] != null) ? secTargets[c.code] : (d.targets && d.targets[c.code]);
+    const pv = e ? (c.sub ? (e.prevSubLevels || {})[c.id] : (e.prevLevels || {})[c.code]) : null;
+    const ht = heatTile(valShown, String(valShown), tgt, pv);
+    const tipFinal = ht.tipExtra && !tipParts.some(p => p.startsWith('Target:') || p.startsWith('vs ')) ? tipParts.concat([ht.tipExtra]).join('|') : tip;
+    const attrFinal = fld ? ceAttr(e.code, fld, lab, v == null ? '' : v, tipFinal) : ' data-tip="' + esc(tipFinal) + '"';
+    const spotCls = S.heatSpot != null && S.heatSpot === ht.hl ? ' spot-on' : '';
+    const tileHtml = '<span class="htile ' + ht.cls + spotCls + '" data-hl="' + ht.hl + '">' + ht.inner + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</span>';
+    return '<td class="c' + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attrFinal + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + tileHtml + '</td>';
   };
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + expBadge(e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
-    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
+  const secTgtMap = Object.fromEntries(d.sections.map(s => [s.section, s.skillTargets || d.targets]));
+  const engRow = (e, grp, secTargets) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + expBadge(e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
+    cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e, secTargets || secTgtMap[e.section] || d.targets)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
   const draw = () => {
     const editingGoals = isEditing();
     goalMemo = new Map();
@@ -1343,7 +1383,7 @@ async function pageEngineers(mode, focus) {
         if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dengs = ds.flatMap(x => x.engineers); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l">' + secAv(s.department, 'dept') + '<b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(dengs) + '</td><td class="l chipcell">' + chips(dengs) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(dengs) + avgCells(dx) + '<td></td><td></td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
         body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>' + secAv(s.name || s.section, 'sec') + 'Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.engineers) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
-        if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
+        if (open) { list.forEach(e => { body += engRow(e, true, s.skillTargets); }); shown += list.length; }
       });
     }
     const dp = d.department;
@@ -1363,9 +1403,19 @@ async function pageEngineers(mode, focus) {
       '<label class="togpill"><input type="checkbox" id="tShowGoal"' + (S.showGoal ? ' checked' : '') + '> vs Personal goal</label>' +
       '<label class="togpill"><input type="checkbox" id="tShowProg"' + (S.showProg ? ' checked' : '') + '> Include Self / Rev.</label>' +
       (canEditGoals ? '<button type="button" class="btn' + (editingGoals ? ' pri' : '') + '" id="btnEditGoals" title="Edit Personal goal, Self-eval, Reviewer, or Final inline in this table (Admin)">&#9998; ' + (editingGoals ? 'Editing (Admin)' : 'Admin edit') + '</button>' : '') +
-      '<span class="sp"></span><a class="btn blue" href="#requests">Request edit</a></div>' +
+      '<span class="sp"></span>' +
+      '<span class="sg hmode" title="Heatmap cell color mode"><button type="button" class="' + ((S.heatMode || 'level') === 'level' ? 'on' : '') + '" data-hmode="level">Level</button><button type="button" class="' + (S.heatMode === 'target' ? 'on' : '') + '" data-hmode="target">vs Target</button><button type="button" class="' + (S.heatMode === 'yoy' ? 'on' : '') + '" data-hmode="yoy">YoY &Delta;</button></span>' +
+      '<a class="btn blue" href="#requests">Request edit</a></div>' +
       (editingGoals ? '<div id="goalSaveBar" class="gedit-bar"></div>' : '') +
-      '<div class="tblw"><table><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + th('vs Goal', 'goal') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + levelLegend() + goalLeg;
+      '<div class="tblw"><table class="' + (S.heatSpot != null ? 'has-spot' : '') + '"><thead><tr>' + th('Name', 'name', 'l') + th('Sec.', 'sec') + th('Manager', 'mgr', 'l') + th('Exp', 'exp') + '<th class="l">Email</th>' + th('Avg', 'avg') + th('Status', 'status') + th('vs Goal', 'goal') + cols.map(hcell).join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' + body + '</tbody></table></div>' + (() => {
+        const hm = S.heatMode || 'level';
+        let items;
+        if (hm === 'target') items = [['above', '#34d399', 'Above target'], ['met', '#bbf7d0', 'Met target'], ['warn', '#fed7aa', 'Slightly below'], ['bad', '#fecdd3', 'Gap \u2265 1']];
+        else if (hm === 'yoy') items = [['up', '#bbf7d0', 'Improved (+)'], ['flat', '#e2e8f0', 'Unchanged (0)'], ['down', '#fecdd3', 'Decreased (-)'], ['new', '#e0f2fe', 'New / no prev']];
+        else items = [5, 4, 3, 2, 1].map(l => { const sc = (M.scale || []).find(x => x.level === l) || {}; return [String(l), LC[l], l + ' ' + (sc.name || '')]; });
+        return '<div class="legend hleg">' + items.map(([k, bg, lbl]) => '<button type="button" class="hleg-item' + (S.heatSpot === k ? ' on' : '') + '" data-hspot="' + esc(k) + '" title="Click to spotlight matching cells"><i style="background:' + bg + '"></i>' + esc(lbl) + '</button>').join('') +
+          (S.heatSpot != null ? '<button type="button" class="linkbtn" data-hspot-clear="1">Reset highlight</button>' : '<small class="nv" style="margin-left:4px">Click a legend pill to spotlight</small>') + '</div>';
+      })() + goalLeg;
     const bind = (id, key) => { const el = $(id); if (el) el.addEventListener('change', ev => { f[key] = ev.target.value.trim(); draw(); }); };
     bind('#eDept', 'department'); bind('#eSec', 'section'); bind('#eMgr', 'manager'); bind('#eSt', 'status'); bind('#eGoal', 'goal'); bind('#eLte', 'lte'); bind('#eExp', 'expMin');
     if ($('#tShowGoal')) $('#tShowGoal').addEventListener('change', ev => { S.showGoal = ev.target.checked; draw(); });
@@ -1457,6 +1507,31 @@ async function pageEngineers(mode, focus) {
       }));
     }
     if ($('#qClear')) $('#qClear').onclick = () => { f.q = ''; draw(); };
+    document.querySelectorAll('[data-hmode]').forEach(el => el.addEventListener('click', () => { S.heatMode = el.dataset.hmode; S.heatSpot = null; draw(); }));
+    document.querySelectorAll('[data-hspot]').forEach(el => el.addEventListener('click', () => {
+      const k = el.dataset.hspot;
+      S.heatSpot = S.heatSpot === k ? null : k;
+      draw();
+    }));
+    const clrSpot = document.querySelector('[data-hspot-clear]');
+    if (clrSpot) clrSpot.onclick = () => { S.heatSpot = null; draw(); };
+    // Row + column crosshair hover highlight
+    const hTbl = document.querySelector('#view .tblw table');
+    if (hTbl) {
+      let curCol = -1;
+      const clearCol = () => { if (curCol >= 0) { hTbl.querySelectorAll('.col-hl').forEach(x => x.classList.remove('col-hl')); curCol = -1; } };
+      hTbl.addEventListener('mouseover', ev => {
+        const td = ev.target.closest('td.c, td.nv');
+        if (!td || !hTbl.contains(td)) { clearCol(); return; }
+        const ci = td.cellIndex;
+        if (ci === curCol) return;
+        clearCol(); curCol = ci;
+        const ths = hTbl.querySelectorAll('thead tr:first-child th');
+        if (ths[ci]) ths[ci].classList.add('col-hl');
+        hTbl.querySelectorAll('tbody tr').forEach(tr => { if (tr.children[ci]) tr.children[ci].classList.add('col-hl'); });
+      });
+      hTbl.addEventListener('mouseleave', clearCol);
+    }
     document.querySelectorAll('[data-emode]').forEach(el => el.addEventListener('click', () => { S.emode = el.dataset.emode; draw(); }));
     document.querySelectorAll('[data-tog]').forEach(el => el.addEventListener('click', () => { const s = el.dataset.tog, opening = !S.exp.has(s), out = opening ? null : sectionRows(el); S.exp.has(s) ? S.exp.delete(s) : S.exp.add(s); smoothDraw(draw, out, '[data-tog="' + s + '"]'); }));
     document.querySelectorAll('th[data-esort]').forEach(el => el.addEventListener('click', ev => { if (ev.target.closest('.cx') || ev.target.closest('.fl')) return; const k = el.dataset.esort; S.esort = { k, dir: S.esort.k === k ? -S.esort.dir : 1 }; draw(); }));

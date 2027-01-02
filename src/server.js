@@ -592,25 +592,50 @@ function heatmap(year, me) {
   const cy = cycleOf(year);
   const codes = skillsOf(year).map(k => k.code);
   const rows = loadRows(year, me, { cy });
+  const prevRows = loadRows(year - 1, me);
+  const prevById = new Map(prevRows.filter(r => r.approved).map(r => [r.id, r]));
   const SBM = subsBySkill(year);
+  const tRes = makeTargetResolver([year]);
+  const targetsFor = sc => Object.fromEntries(codes.map(c => [c, tRes(year, sc, c)]));
   const mgrMap = me.role !== 'Guest' ? sectionManagersMap(year, cy) : null;
   const avgBy = rs => {
     const ap = rs.filter(r => r.approved);
-    const sk = {}; codes.forEach(c => { sk[c] = r1(mean(ap.map(r => r.finals[c]).filter(x => x != null))); });
-    const sb = {}; Object.values(SBM).flat().forEach(b => { sb[b.id] = r1(mean(ap.map(r => r.subFinals[b.id]).filter(x => x != null))); });
-    return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk, subs: sb };
+    const pr = rs.map(r => prevById.get(r.id)).filter(Boolean);
+    const sk = {}, psk = {};
+    codes.forEach(c => {
+      sk[c] = r1(mean(ap.map(r => r.finals[c]).filter(x => x != null)));
+      psk[c] = r1(mean(pr.map(r => r.finals[c]).filter(x => x != null)));
+    });
+    const sb = {}, psb = {};
+    Object.values(SBM).flat().forEach(b => {
+      sb[b.id] = r1(mean(ap.map(r => r.subFinals[b.id]).filter(x => x != null)));
+      psb[b.id] = r1(mean(pr.map(r => r.subFinals[b.id]).filter(x => x != null)));
+    });
+    return { total: rs.length, approved: ap.length, avg: r1(mean(ap.map(r => r.avg))), skills: sk, subs: sb, prevSkills: psk, prevSubs: psb };
   };
   const order = r => (r.approved ? 0 : 1) * 10 + (4 - STATUSES.indexOf(r.status)); // approved first, then by status
   const multi = multiDept(rows);
+  const deptNames = [...new Set(rows.map(r => r.department || 'Default'))].sort();
+  const dsc = deptNames.length === 1 && deptNames[0] !== 'Default' ? 'Dept:' + deptNames[0] : 'Department';
   const secs = [...new Set(rows.map(r => secLabel(r, multi)))].sort();
+  const withPrev = r => {
+    const er = engineerRow(year, r, codes, me, cy);
+    const pr = prevById.get(r.id);
+    if (pr) { er.prevLevels = pr.finals; er.prevSubLevels = pr.subFinals; }
+    return er;
+  };
   return {
-    year, skills: codes, subs: subsMeta(year),
-    department: avgBy(rows),
-    departments: [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => ({ department: dn, ...avgBy(rows.filter(r => (r.department || 'Default') === dn)) })),
+    year, prevYear: year - 1, skills: codes, subs: subsMeta(year), targets: targetsFor(dsc),
+    department: { ...avgBy(rows), skillTargets: targetsFor(dsc) },
+    departments: deptNames.map(dn => {
+      const sc = dn === 'Default' ? 'Department' : 'Dept:' + dn;
+      return { department: dn, ...avgBy(rows.filter(r => (r.department || 'Default') === dn)), skillTargets: targetsFor(sc) };
+    }),
     sections: secs.map(s => {
       const rs = rows.filter(r => secLabel(r, multi) === s);
-      return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionMgrFromMap(mgrMap, rs[0].section, rs) : null, ...avgBy(rs),
-        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(r => engineerRow(year, r, codes, me, cy)) };
+      const sc = secScope(rs[0]);
+      return { section: s, name: rs[0].section, department: rs[0].department || 'Default', manager: me.role !== 'Guest' ? sectionMgrFromMap(mgrMap, rs[0].section, rs) : null, ...avgBy(rs), skillTargets: targetsFor(sc),
+        engineers: [...rs].sort((a, b) => order(a) - order(b) || a.code.localeCompare(b.code)).map(withPrev) };
     }),
   };
 }
