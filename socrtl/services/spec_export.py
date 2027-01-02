@@ -116,6 +116,7 @@ def markdown(text: str) -> str:
 
 # reference-manual look, applied over the dossier's base style
 _DOC_CSS = CODE.CSS + """
+.savebtn{font-size:11px;margin:0 4px 2px 0;color:#555}@media print{.savebtn{display:none}}
 body{background:#fff;color:#1a1a1a;font:14px/1.6 "Segoe UI",Arial,sans-serif}
 .wrap{max-width:980px;padding:32px 40px 60px}
 .cover{border-top:8px solid #0b2a4a;padding:28px 0 18px;margin-bottom:28px}
@@ -277,6 +278,17 @@ def _resets_spec_dir(render):
     return run
 
 
+_SAVE_JS = """<script>addEventListener('DOMContentLoaded',function(){
+function add(before,label,run){var b=document.createElement('button');b.type='button';b.className='savebtn';b.textContent=label;b.onclick=run;before.parentNode.insertBefore(b,before);}
+function save(name,url){var a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();}
+document.querySelectorAll('section.ch1 svg[role=img]').forEach(function(s,i){
+var text=function(){var c=s.cloneNode(true);c.setAttribute('xmlns','http://www.w3.org/2000/svg');return new XMLSerializer().serializeToString(c);};
+var box=s.viewBox.baseVal,w=box.width||s.clientWidth,h=box.height||s.clientHeight;
+add(s,'SVG',function(){save('figure'+(i+1)+'.svg','data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text()));});
+add(s,'PNG',function(){var img=new Image();img.onload=function(){var c=document.createElement('canvas');c.width=w*2;c.height=h*2;var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);save('figure'+(i+1)+'.png',c.toDataURL('image/png'));};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text());});});
+document.querySelectorAll('section.ch1 table.grid').forEach(function(t,i){add(t.parentNode,'copy CSV',function(){
+navigator.clipboard.writeText(Array.prototype.map.call(t.rows,function(r){return Array.prototype.map.call(r.cells,function(c){return '"'+c.textContent.replace(/"/g,'""')+'"';}).join(',');}).join('\\n'));});});});</script>"""
+
 _DIFF_LINK_JS = """<script>function dxEcr(k){var f=document.querySelector('iframe.report');if(!f)return true;
 var d=f.contentDocument;if(d){var all=d.getElementById('chip-all');if(all)all.click();
 var c=d.querySelector('.chip[data-f="'+k+'"]');if(c)c.click();}f.scrollIntoView();return false;}</script>"""
@@ -383,7 +395,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             + "".join(f"<tr><td>{D._esc(k)}</td><td>{D._esc(v)}</td></tr>" for k, v in info)
             + f'</table></header><nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>')
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{D._esc(title)}</title>'
-            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{F.CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script>{_DIFF_LINK_JS if dossier is not None else ""}</head>'
+            f'<style>{D._PRO_CSS}{D.CHART_CSS if dossier is not None else ""}{_DOC_CSS}{F.CSS}{LAYOUT_CSS}</style><script>{D._PRO_JS if dossier is not None else ""}{LAYOUT_JS}</script>{_DIFF_LINK_JS if dossier is not None else ""}{_SAVE_JS}</head>'
             f'<body><div class="wrap">{head}{note}{"".join(body)}</div></body></html>')
     return F.finish(page, refs, folder)
 

@@ -15,7 +15,7 @@ export function figureAt(text: string, cursor: number, kind: FigureKind): Figure
 }
 
 interface Move { from: string; to: string; when: string }
-interface Wave { name: string; clock: boolean; cycles: string[]; freq: string; colour: string; marks: string[] }
+interface Wave { name: string; inverted?: boolean; clock: boolean; cycles: string[]; freq: string; colour: string; marks: string[] }
 const COLOURS = ["red", "green", "blue", "orange", "purple", "yellow", "gray"];
 
 const lines = (body: string) => body.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -25,7 +25,10 @@ export function SpecFigureEditor({ ip, figure, draft, setDraft, onClose }: {
 }) {
   const fsm = figure.kind === "fsm";
   const comments = lines(figure.body).filter((l) => l.startsWith("#"));
-  const rows = lines(figure.body).filter((l) => !l.startsWith("#"));
+  const all = lines(figure.body).filter((l) => !l.startsWith("#"));
+  const isExtra = (l: string) => (fsm ? /^state\s/.test(l) : /^(arrow|gap|span|mark|note)\s+(?!(\[\w+\])?\s*:)/.test(l));
+  const rows = all.filter((l) => !isExtra(l));
+  const [extra, setExtra] = useState(all.filter(isExtra).join("\n"));   // lines the grid has no field for
   const [moves, setMoves] = useState<Move[]>(() => {
     const found = rows.map((l) => /^(\w+)\s*->\s*(\w+)\s*(?::\s*(.*))?$/.exec(l)).filter(Boolean)
       .map((m) => ({ from: m![1], to: m![2], when: m![3] ?? "" }));
@@ -36,10 +39,10 @@ export function SpecFigureEditor({ ip, figure, draft, setDraft, onClose }: {
       const cut = l.indexOf(":");
       const head = /^(.*?)\s*(?:\[(\w+)\])?$/.exec(l.slice(0, cut).trim())!;
       const rest = l.slice(cut + 1).trim();
-      const clock = /^clock\s+(\d+)\s*(.*)$/.exec(rest);
-      const marked = clock ? [...clock[2].matchAll(/(\d+)@(\w+)/g)] : [];
-      const pairs = clock ? Array.from({ length: Number(clock[1]) }, (_x, i) => `@${marked.find((m) => Number(m[1]) === i)?.[2] ?? ""}`) : rest.split(/\s+/);
-      return { name: head[1], colour: head[2] ?? "", clock: !!clock, freq: clock ? clock[2].replace(/\s*\d+@\w+/g, "").trim() : "",
+      const clock = /^clock(_inv)?\s+(\d+)\s*(.*)$/.exec(rest);
+      const marked = clock ? [...clock[3].matchAll(/(\d+)@(\w+)/g)] : [];
+      const pairs = clock ? Array.from({ length: Number(clock[2]) }, (_x, i) => `@${marked.find((m) => Number(m[1]) === i)?.[2] ?? ""}`) : rest.split(/\s+/);
+      return { name: head[1], colour: head[2] ?? "", clock: !!clock, inverted: !!clock?.[1], freq: clock ? clock[3].replace(/\s*\d+@\w+/g, "").trim() : "",
                cycles: pairs.map((w: string) => w.split("@")[0]), marks: pairs.map((w: string) => w.split("@")[1] ?? "") };
     });
     return found.length ? found : [{ name: "clk", clock: true, cycles: Array(6).fill(""), freq: "100 MHz", colour: "", marks: [] }];
@@ -56,12 +59,13 @@ export function SpecFigureEditor({ ip, figure, draft, setDraft, onClose }: {
       : waves.map((w) => {
         const mark = (i: number) => (w.marks[i] ? `@${w.marks[i]}` : "");
         const marked = w.marks.some(Boolean);
-        const values = w.clock && !marked ? `clock ${length}${w.freq.trim() ? ` ${w.freq.trim()}` : ""}`
-          : w.clock ? `clock ${length}${w.freq.trim() ? ` ${w.freq.trim()}` : ""} ${Array.from({ length }, (_x, i) => (w.marks[i] ? `${i}@${w.marks[i]}` : "")).filter(Boolean).join(" ")}`
+        const kind = w.inverted ? "clock_inv" : "clock";
+        const values = w.clock && !marked ? `${kind} ${length}${w.freq.trim() ? ` ${w.freq.trim()}` : ""}`
+          : w.clock ? `${kind} ${length}${w.freq.trim() ? ` ${w.freq.trim()}` : ""} ${Array.from({ length }, (_x, i) => (w.marks[i] ? `${i}@${w.marks[i]}` : "")).filter(Boolean).join(" ")}`
           : Array.from({ length }, (_x, i) => `${w.cycles[i]?.trim() || "."}${mark(i)}`).join(" ");
         return `${w.name.trim()}${w.colour ? ` [${w.colour}]` : ""} : ${values}`;
       });
-    const text = "```" + figure.kind + "\n" + [...comments, ...body].join("\n") + "\n```";
+    const text = "```" + figure.kind + "\n" + [...comments, ...body, ...lines(extra)].join("\n") + "\n```";
     const before = draft.slice(0, figure.from), after = draft.slice(figure.to);
     setDraft(figure.from === figure.to ? `${before.replace(/\n*$/, "")}\n\n${text}\n` : `${before}${text}${after}`);
     onClose();
@@ -117,6 +121,9 @@ export function SpecFigureEditor({ ip, figure, draft, setDraft, onClose }: {
           <button title="Remove the last cycle" disabled={length < 2} onClick={() => setWaves(waves.map((w) => ({ ...w, cycles: w.cycles.slice(0, length - 1) })))}>- Cycle</button>
         </>
       )}
+      <div style={{ marginTop: 6 }}>More lines: {fsm ? <code>state ERR red dashed "irq=1"</code> : <code>arrow req@2 -&gt; ack@4 "2 cycles", span 1..3 "burst", mark 2 "T0", note 2 "text", gap 4</code>}
+        {fsm ? <span> ; end a condition with <code>[red dashed]</code></span> : <span> ; a value <code>z</code> is not driven, <code>clock 8 /2</code> is divided</span>}</div>
+      <textarea aria-label="More figure lines" rows={3} value={extra} onChange={(e) => setExtra(e.target.value)} style={{ width: "100%", fontFamily: "Consolas, monospace" }} />
       <div style={{ marginTop: 6 }}>
         <button onClick={put} disabled={!!bad} title="Write the figure into the section text">Put into text</button>
         <button onClick={onClose} title="Close without changing the text">Close</button>

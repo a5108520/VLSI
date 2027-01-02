@@ -335,3 +335,17 @@ def test_drawing_styles_groups_parents_and_notes():
     for bad in ('shape a box blue "A" in a', 'shape a box blue "A"\ngroup g red "G" : z', 'direction down\nshape a box blue "A"\nsame a a'):
         with pytest.raises(ValueError):
             drawing(bad)
+
+
+def test_waveform_state_machine_and_bits_additions():
+    from socrtl.services.spec_figures import figure
+
+    wave = figure("timing", 'clk : clock 8 /2\nnclk : clock_inv 8\nreq : 0 1 z x . . . .\ngap : 0 1\narrow req@1 -> nclk@3 red dashed "2 cyc"\n'
+                            'span 1..3 "burst"\nmark 2 "T0"\nnote 2 "driven low"\ngap 5 "later"')
+    for piece in ("2 cyc", "burst", "T0", "driven low", "later", 'stroke-dasharray="5 3"', "\u2460"):
+        assert piece in wave, piece
+    fsm = figure("fsm", 'state ERR red dashed "irq=1"\nIDLE -> RUN : go\nRUN -> ERR : bad [red dashed]')
+    assert "irq=1" in fsm and "#c62828" in fsm and ">reset<" in fsm and "[red" not in fsm
+    assert "BURST" in figure("bits", "31:16 RSVD RO 0\n15:8 BURST RW 0\n0 EN RW 0")
+    for kind, bad in (("timing", "arrow a@1 -> b@2\na : 0"), ("timing", "a : 0\nspan 9999999..1"), ("bits", "0:5 X")):
+        assert "not drawn" in figure(kind, bad)

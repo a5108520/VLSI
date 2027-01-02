@@ -38,16 +38,35 @@ def _svg(width: float, height: float, label: str, body: str) -> str:
 def fsm(source: str) -> str:
     states: dict[str, None] = {}
     moves: dict[tuple[str, str], list[str]] = {}
+    looks: dict[str, tuple[str, str, str]] = {}   # state -> colour, dash, outputs
+    styles: dict[tuple[str, str], tuple[str, str]] = {}
     for line in _lines(source):
+        if s := re.fullmatch(r'state\s+(\w+)((?:\s+[a-z]+)*)(?:\s+"([^"]*)")?', line):
+            words = s[2].split()
+            if any(w not in _WAVE and w != "dashed" for w in words):
+                raise FigureError(f"not 'state NAME [colour] [dashed] \"outputs\"': {line}")
+            looks[s[1]] = (next((w for w in words if w in _WAVE), ""), "dashed" if "dashed" in words else "", s[3] or "")
+            states[s[1]] = None
+            continue
+        style = re.search(r"\s*\[([a-z ]+)\]\s*$", line)
+        if style and all(w in _WAVE or w in ("dashed", "dotted") for w in style[1].split()):
+            line = line[:style.start()]
+        else:
+            style = None
         m = re.fullmatch(r"(\w+)\s*->\s*(\w+)\s*(?::\s*(.*))?", line)
         if not m:
             raise FigureError(f"not 'FROM -> TO : condition': {line}")
         a, b, cond = m.group(1), m.group(2), (m.group(3) or "").strip()
         states.update({a: None, b: None})
+        if style:
+            words = style[1].split()
+            styles[(a, b)] = (next((w for w in words if w in _WAVE), ""), next((w for w in words if w in ("dashed", "dotted")), ""))
         moves.setdefault((a, b), []).append(cond)
     if not states:
         raise FigureError("no transitions")
     names = list(states)
+    first = next(iter(moves))[0]   # the reset state: From of the first transition
+    names = [first] + [x for x in names if x != first]
     radius = 34
     ring = max(120, len(names) * 34)
     cx, cy = ring + 130, ring + 90
@@ -78,14 +97,22 @@ def fsm(source: str) -> str:
             (sx, sy), (tx, ty) = edge(x1, y1), edge(x2, y2)
             d = f"M{sx:.0f} {sy:.0f}Q{mx:.0f} {my:.0f} {tx:.0f} {ty:.0f}"
             lx, ly = (x1 + x2) / 2 + nx * (bend / 2 + 9), (y1 + y2) / 2 + ny * (bend / 2 + 9)
-        out.append(f'<path d="{d}" fill="none" stroke="{_LINE}" stroke-width="1.2" marker-end="url(#fa)"/>')
+        colour, dash = styles.get((a, b), ("", ""))
+        dashes = {"dashed": ' stroke-dasharray="7 4"', "dotted": ' stroke-dasharray="2 3"', "": ""}[dash]
+        out.append(f'<path d="{d}" fill="none" stroke="{_WAVE[colour][0] if colour else _LINE}" stroke-width="1.2"{dashes} marker-end="url(#fa)"/>')
         if cond:
             labels.append(f'<g style="paint-order:stroke" stroke="#fff" stroke-width="3">{_text(lx, ly + 4, cond, size=11)}</g>')
     for i, s in enumerate(names):
         x, y = at[s]
-        out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{radius}" fill="{_FILL}" stroke="#334155" stroke-width="1.2"/>')
+        colour, dash, outputs = looks.get(s, ("", "", ""))
+        dashes = ' stroke-dasharray="7 4"' if dash else ""
+        out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{radius}" fill="{_WAVE[colour][1] if colour else _FILL}" stroke="#334155" stroke-width="1.2"{dashes}/>')
+        if outputs:
+            out.append(_text(x, y + radius + 12, outputs, size=10, fill=_LINE))
         if i == 0:   # reset state
             out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{radius - 4}" fill="none" stroke="#334155"/>')
+            out.append(f'<path d="M{x - radius - 46:.0f} {y:.0f}H{x - radius:.0f}" stroke="{_LINE}" stroke-width="1.2" marker-end="url(#fa)"/>'
+                       + _text(x - radius - 26, y - 5, "reset", size=10, fill=_LINE))
         out.append(_text(x, y + 4, s, size=12))
     return _svg(2 * cx, 2 * cy, "state machine", "".join(out + labels))
 
@@ -96,9 +123,32 @@ _WAVE = {"red": ("#c62828", "#fbdcdc"), "green": ("#2e7d32", "#dcefd9"), "blue":
          "yellow": ("#a16207", "#fff3b0")}
 
 
+_MARKS = re.compile(r'(arrow|gap|span|mark|note)\s+(.*)')
+_BADGES = [chr(0x2460 + i) for i in range(20)]
+
+
+def _extra(kind: str, rest: str, line: str) -> tuple:
+    """(kind, cycle or ends, colour, dash, text) of an arrow / gap / span / mark / note line."""
+    quoted = re.search(r'"([^"]*)"', rest)
+    words = (rest[:quoted.start()] if quoted else rest).split()
+    colour = next((w for w in words if w in _WAVE), "")
+    dash = next((w for w in words if w in ("dashed", "dotted")), "")
+    words = [w for w in words if w != colour and w != dash]
+    shape = {"arrow": r"(\w[\w.]*)@(\d+) -> (\w[\w.]*)@(\d+)", "span": r"(\d+)\.\.(\d+)"}.get(kind, r"(\d+)")
+    m = re.fullmatch(shape, " ".join(words))
+    if not m or any(int(x) > 400 for x in m.groups() if x.isdigit()):
+        raise FigureError(f"not read: {line}")
+    return kind, m.groups(), colour, dash, quoted[1] if quoted else ""
+
+
 def timing(source: str) -> str:
     rows: list[tuple[str, str, str, list[str], list[str]]] = []   # name, frequency, colour, values, cycle colours
+    extras: list[tuple] = []
     for line in _lines(source):
+        if found := _MARKS.fullmatch(line):
+            if not re.match(r"\s*(\[\w+\])?\s*:", found[2]):   # a signal may be called gap, mark, ...
+                extras.append(_extra(found[1], found[2], line))
+                continue
         name, sep, rest = line.partition(":")
         words = rest.split()
         if not sep or not words:
@@ -106,12 +156,14 @@ def timing(source: str) -> str:
         colour, frequency = "", ""
         if m := re.fullmatch(r"(.*?)\s*\[(\w+)\]\s*", name):
             name, colour = m[1], m[2]
-        if words[0] == "clock":
+        if words[0] in ("clock", "clock_inv"):
             if len(words) < 2 or not words[1].isdigit() or not 0 < int(words[1]) <= 200:
-                raise FigureError(f"not 'name : clock CYCLES [frequency]': {line}")
+                raise FigureError(f"not 'name : clock CYCLES [/DIVIDE] [frequency]': {line}")
             shaded = dict(w.split("@", 1) for w in words[2:] if re.fullmatch(r"\d+@\w+", w))
-            frequency = " ".join(w for w in words[2:] if not re.fullmatch(r"\d+@\w+", w))
-            words = [f"clock@{shaded[str(k)]}" if str(k) in shaded else "clock" for k in range(int(words[1]))]
+            divide = next((int(w[1:]) for w in words[2:] if re.fullmatch(r"/[1-9]\d?", w)), 1)
+            frequency = " ".join(w for w in words[2:] if not re.fullmatch(r"\d+@\w+|/[1-9]\d?", w))
+            kind = f"{words[0]}/{divide}"
+            words = [f"{kind}@{shaded[str(k)]}" if str(k) in shaded else kind for k in range(int(words[1]))]
         pairs = [w.partition("@") for w in words]
         rows.append((name.strip(), frequency, colour, [v or "." for v, _a, _c in pairs], [c for _v, _a, c in pairs]))
     if not rows:
@@ -122,13 +174,16 @@ def timing(source: str) -> str:
             raise FigureError(f"{name}: unknown colour {unknown_colours[0]} (use {', '.join(_WAVE)})")
     left, cycle, step = (170 if any(r[1] for r in rows) else 130), 44, 34
     cycles = max(len(r[3]) for r in rows)
-    width, height = left + cycles * cycle + 20, 30 + len(rows) * step
-    out = [f'<path d="M{left + i * cycle} 14V{height - 8}" stroke="#d5dbe3" stroke-dasharray="2 3"/>'
+    head = 16 if any(e[0] == "span" for e in extras) else 0
+    width, height = left + cycles * cycle + 20, 30 + head + len(rows) * step
+    out = [f'<path d="M{left + i * cycle} {14 + head}V{height - 8}" stroke="#d5dbe3" stroke-dasharray="2 3"/>'
            for i in range(cycles + 1)]
-    out += [_text(left + i * cycle + cycle / 2, 11, str(i), size=9, fill=_LINE) for i in range(cycles)]
+    out += [_text(left + i * cycle + cycle / 2, 11 + head, str(i), size=9, fill=_LINE) for i in range(cycles)]
+    middle: dict[str, float] = {}
     for n, (name, frequency, colour, words, marks) in enumerate(rows):
-        top, bot = 22 + n * step, 22 + n * step + 20
+        top, bot = 22 + head + n * step, 22 + head + n * step + 20
         mid = (top + bot) / 2
+        middle[name] = mid
         ink = _WAVE[colour][0] if colour else _INK
         pen = f'fill="none" stroke="{ink}" stroke-width="1.3"'
         for k, mark in enumerate(marks):   # shade the chosen cycles behind the wave
@@ -142,17 +197,29 @@ def timing(source: str) -> str:
         level = None
         while i < len(values):
             v, j = values[i], i + 1
-            while j < len(values) and values[j] == v and v != "clock":
+            while j < len(values) and values[j] == v:
                 j += 1
             x1, x2 = left + i * cycle, left + j * cycle
-            if v == "clock":
-                out.append(f'<path d="M{x1} {bot}V{top}H{x1 + cycle / 2:.0f}V{bot}H{x2}" {pen}/>')
+            if v.startswith("clock"):
+                kind, _s, divide = v.partition("/")
+                half = int(divide or 1) * cycle / 2
+                high, low = (bot, top) if kind == "clock_inv" else (top, bot)
+                d, x, first = f"M{x1} {low}", x1, True
+                while x < x2:
+                    y = high if first else low
+                    x = min(x2, x + half)
+                    d += f"V{y}H{x:.0f}"
+                    first = not first
+                out.append(f'<path d="{d}" {pen}/>')
                 level = None
             elif v in ("0", "1"):
                 y = top if v == "1" else bot
                 edge = f"M{x1} {level}V{y}" if level is not None and level != y else f"M{x1} {y}"
                 out.append(f'<path d="{edge}H{x2}" {pen}/>')
                 level = y
+            elif v in ("z", "Z"):   # not driven
+                out.append(f'<path d="M{x1} {mid}H{x2}" {pen} stroke-dasharray="5 3"/>')
+                level = None
             else:
                 unknown = v in ("x", "X")
                 out.append(f'<path d="M{x1} {mid}L{x1 + 4} {top}H{x2 - 4}L{x2} {mid}L{x2 - 4} {bot}H{x1 + 4}Z" '
@@ -161,7 +228,67 @@ def timing(source: str) -> str:
                     out.append(_text((x1 + x2) / 2, mid + 4, v, size=10))
                 level = None
             i = j
-    return _svg(width, height, "timing diagram", "".join(out))
+    notes: list[str] = []
+    for kind, at, colour, dash, text in extras:
+        ink = _WAVE[colour][0] if colour else _LINE
+        dashes = {"dashed": ' stroke-dasharray="7 4"', "dotted": ' stroke-dasharray="2 3"', "": ""}[dash]
+        if kind == "arrow":
+            a, i, b, j = at
+            if a not in middle or b not in middle:
+                raise FigureError(f"arrow: no signal named {a if a not in middle else b}")
+            x1, y1, x2, y2 = left + int(i) * cycle, middle[a], left + int(j) * cycle, middle[b]
+            out.append(f'<path d="M{x1} {y1}C{x1 + 22} {y1} {x2 - 22} {y2} {x2} {y2}" fill="none" stroke="{ink}" stroke-width="1.4"{dashes} marker-end="url(#fa)"/>')
+            if text:
+                out.append(f'<g style="paint-order:stroke" stroke="#fff" stroke-width="3">{_text((x1 + x2) / 2, (y1 + y2) / 2 - 3, text, size=10, fill=ink)}</g>')
+        elif kind == "span":
+            x1, x2 = left + int(at[0]) * cycle, left + (int(at[1]) + 1) * cycle
+            out.append(f'<path d="M{x1 + 2} 18V13H{x2 - 2}V18" fill="none" stroke="{ink}"/>' + _text((x1 + x2) / 2, 10, text, size=10, fill=ink))
+        elif kind == "gap":
+            x = left + int(at[0]) * cycle
+            zig = "".join(f"L{x + (5 if k % 2 else -5)} {y}" for k, y in enumerate(range(18 + head, height - 6, 10)))
+            out.append(f'<path d="M{x} {14 + head}{zig}" fill="none" stroke="#fff" stroke-width="7"/><path d="M{x} {14 + head}{zig}" fill="none" stroke="{ink}"/>')
+            if text:
+                out.append(_text(x, height - 1, text, size=9, fill=ink))
+        else:
+            x = left + int(at[0]) * cycle
+            if kind == "mark":
+                out.append(f'<path d="M{x} {14 + head}V{height - 8}" stroke="{ink}" stroke-width="1.5"{dashes}/>')
+                if text:
+                    out.append(_text(x + 3, height - 1, text, size=9, anchor="start", fill=ink))
+            else:
+                out.append(_text(x + 8, 20 + head, _BADGES[len(notes) % 20], size=13, fill="#a16207"))
+                notes.append(text)
+    listed = "".join(f'<div style="font-size:12px">{_BADGES[n % 20]} {html.escape(t)}</div>' for n, t in enumerate(notes))
+    return _svg(width, height + 8 if extras else height, "timing diagram", "".join(out)) + listed
+
+
+def bits(source: str) -> str:
+    """Register picture: one field per line, ``15:8 NAME RW 0`` ; ``# title`` lines are comments."""
+    fields = []
+    for line in _lines(source):
+        m = re.fullmatch(r"(\d{1,3})(?::(\d{1,3}))?\s+(\w+)(?:\s+(\w+))?(?:\s+([\w']+))?", line)
+        if not m or not 0 <= int(m[2] or m[1]) <= int(m[1]) < 128:
+            raise FigureError(f"not 'MSB:LSB NAME ACCESS RESET': {line}")
+        fields.append((int(m[1]), int(m[2] or m[1]), m[3], m[4] or "", m[5] or ""))
+    if not fields:
+        raise FigureError("no fields")
+    top = max(f[0] for f in fields)
+    size = 32 if top < 32 else 64 if top < 64 else 128
+    step = 640 / size
+    out = [f'<rect x="1" y="16" width="640" height="30" fill="#f1f5f9" stroke="{_LINE}"/>']
+    for msb, lsb, name, access, reset in fields:
+        x, w = 1 + (size - 1 - msb) * step, (msb - lsb + 1) * step
+        out.append(f'<rect x="{x:.1f}" y="16" width="{w:.1f}" height="30" fill="{_FILL}" stroke="{_LINE}"><title>'
+                   f"{html.escape(f'{name} [{msb}:{lsb}] {access} {reset}')}</title></rect>")
+        if len(name) * 6 <= w:
+            out.append(_text(x + w / 2, 35, name, size=10))
+        out.append(_text(x + 1, 12, str(msb), "start", size=9))
+        if msb != lsb:
+            out.append(_text(x + w - 1, 12, str(lsb), "end", size=9))
+        below = " ".join(t for t in (access, reset) if t)
+        if len(below) * 5 <= w:
+            out.append(_text(x + w / 2, 58, below, size=9, fill=_LINE))
+    return _svg(642, 64, "register bits", "".join(out))
 
 
 def _drawing(source: str) -> str:
@@ -171,7 +298,7 @@ def _drawing(source: str) -> str:
         raise FigureError(str(exc)) from exc
 
 
-KINDS = {"fsm": fsm, "timing": timing, "drawing": _drawing}
+KINDS = {"fsm": fsm, "timing": timing, "drawing": _drawing, "bits": bits}
 
 
 def figure(kind: str, source: str) -> str:
