@@ -929,6 +929,29 @@
           }).join('') +
         '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       '</div>' +
+      (() => {
+        const iconSvg = (cls, label) => '<svg class="pl-picto-ico ' + cls + '" width="18" height="22" viewBox="0 0 24 28" data-tip="' + esc(label) + '"><circle cx="12" cy="6" r="4.2"/><path d="M5 24v-6a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v6"/></svg>';
+        const capIcons = 14;
+        const pRows = d.skills.map(k => {
+          const tc = d.total.skills[k.code];
+          if (!tc) return '';
+          const total = tc.l45 + tc.l3 + tc.l12;
+          const items = [];
+          for (let i = 0; i < tc.l45; i++) items.push(iconSvg('p-l', k.code + '|Lead (L4–L5)'));
+          for (let i = 0; i < tc.l3; i++) items.push(iconSvg('p-r', k.code + '|Ready (L3)'));
+          for (let i = 0; i < tc.l12; i++) items.push(iconSvg('p-j', k.code + '|Junior (L1–L2)'));
+          const shown = items.slice(0, capIcons).join('');
+          const extra = items.length > capIcons ? '<span class="pl-picto-more">+' + (items.length - capIcons) + '</span>' : '';
+          const rCls = tc.busRisk === 'red' ? 'red' : tc.busRisk === 'amber' ? 'amb' : 'ok';
+          const tip = k.name + '|Leads (L4–L5): ' + tc.l45 + '|Ready (L3): ' + tc.l3 + '|Junior (L1–L2): ' + tc.l12 + '|Click to open Talent Finder';
+          return '<div class="pl-picto-row" data-tf-scope="Total" data-tf-skill="' + esc(k.code) + '" data-tip="' + esc(tip) + '">' +
+            '<div class="pl-picto-sk"><b>' + esc(k.code) + '</b><small>' + total + ' eng</small></div>' +
+            '<div class="pl-picto-icons">' + (shown || '<span class="nv">Unstaffed</span>') + extra + '</div>' +
+            '<span class="pl-bf ' + rCls + '">' + tc.l45 + 'L &middot; ' + tc.l3 + 'R &middot; ' + tc.l12 + 'J</span>' +
+          '</div>';
+        }).join('');
+        return pRows ? '<div class="card pl-picto-card"><h3>Talent Depth Pictogram <span>Visual bus-factor view &middot; click any skill for Talent Finder</span></h3><div class="pl-picto-grid">' + pRows + '</div><div class="pl-picto-leg"><span><i class="p-l"></i>Lead (L4&ndash;L5)</span><span><i class="p-r"></i>Ready (L3)</span><span><i class="p-j"></i>Junior (L1&ndash;L2)</span></div></div>' : '';
+      })() +
       subHtml +
       helpHtml;
 

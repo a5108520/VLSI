@@ -320,7 +320,13 @@ function home(year, me, q) {
   const trend = years.map(y => {
     const f = finalsByYear.get(y) || new Map();
     const a = [...f.entries()].filter(([id]) => ids.has(id)).map(([, v]) => engAvg(v));
-    return { year: y, avg: r1(mean(a)), n: a.length, target: tRes(y, dsc, 'AVG') };
+    return {
+      year: y,
+      avg: r1(mean(a)),
+      n: a.length,
+      target: tRes(y, dsc, 'AVG'),
+      levels: [1, 2, 3, 4, 5].map(l => a.filter(v => v != null && Math.round(v) === l).length),
+    };
   });
   const skList = skillsOf(year);
   const skillTargetsFor = sc => Object.fromEntries(skList.map(k => [k.code, tRes(year, sc, k.code)]));

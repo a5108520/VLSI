@@ -30,7 +30,7 @@ async function api(p) {
   if (S.authMode === 'email' && S.as) u.searchParams.set('as', S.as);
   const r = await fetch(u);
   if (!r.ok) {
-    let m = r.status; try { m = (await r.json()).error || m; } catch (e) {}
+    let m = r.status; try { m = (await r.json()).error || m; } catch (e) { }
     if (r.status === 401 && M && M.me && M.me.role !== 'Guest' && S.authMode === 'password') { M = null; showLogin(typeof m === 'string' ? m : 'Your session expired. Please sign in again.'); }
     const er = new Error(m); er.status = r.status; throw er;
   }
@@ -63,27 +63,39 @@ function themeChartColors() {
   const t = curTheme();
   if (t === 'navy') return {
     target: '#06b6d4', finalStart: '#2563eb', finalEnd: '#16256b',
+    stack: ['#67e8f9', '#06b6d4', '#3b82f6', '#1d4ed8', '#16256b'],
+    skillCols: ['#06b6d4', '#0284c7', '#2563eb', '#1d4ed8', '#16256b', '#0891b2'],
+    statusCols: { Draft: '#94a3b8', GoalsReview: '#f59e0b', GoalsSet: '#06b6d4', SelfEvaluated: '#3b82f6', Reviewed: '#1d4ed8', Approved: '#059669' },
     grid: '#e3eaf4', axis: '#5c6d8e', text: '#0f1c4d',
     radarFillA: '#06b6d4', radarFillB: '#16256b', radarStroke: '#1d4ed8', radarTarget: '#d97706',
     sparkLine: '#67e8f9', sparkAreaTop: 'rgba(103,232,249,.34)', sparkAreaBot: 'rgba(103,232,249,.02)', modern: true,
   };
   if (t === 'dark') return {
     target: '#2dd4bf', finalStart: '#38bdf8', finalEnd: '#818cf8',
+    stack: ['#5eead4', '#2dd4bf', '#38bdf8', '#60a5fa', '#a78bfa'],
+    skillCols: ['#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#5eead4'],
+    statusCols: { Draft: '#475569', GoalsReview: '#a78bfa', GoalsSet: '#5eead4', SelfEvaluated: '#38bdf8', Reviewed: '#60a5fa', Approved: '#2dd4bf' },
     grid: '#253452', axis: '#93a4c0', text: '#e6edf7',
     radarFillA: '#2dd4bf', radarFillB: '#a78bfa', radarStroke: '#38bdf8', radarTarget: '#fb923c',
     sparkLine: '#5eead4', sparkAreaTop: 'rgba(94,234,212,.32)', sparkAreaBot: 'rgba(94,234,212,.02)', modern: true,
   };
   if (t === 'classic') return {
     target: '#7cc4f5', finalStart: '#16256b', finalEnd: '#16256b',
+    stack: ['#f4a6a0', '#fbd4d0', '#fff0c2', '#c4ebd0', '#8ccb9f'],
+    skillCols: null,
+    statusCols: null,
     grid: '#dbe3f1', axis: '#7b88a6', text: '#16256b',
     radarFillA: '#3d7bea', radarFillB: '#26b5cf', radarStroke: '#16256b', radarTarget: '#d97706',
     sparkLine: '#7dd3fc', sparkAreaTop: null, sparkAreaBot: null, modern: false,
   };
   return {
-    target: '#14b8a6', finalStart: '#0ea5e9', finalEnd: '#6366f1',
-    grid: '#e5edf5', axis: '#5f718a', text: '#0f172a',
-    radarFillA: '#14b8a6', radarFillB: '#7c3aed', radarStroke: '#2563eb', radarTarget: '#7c3aed',
-    sparkLine: '#5eead4', sparkAreaTop: 'rgba(94,234,212,.38)', sparkAreaBot: 'rgba(94,234,212,.02)', modern: true,
+    target: '#22b8cf', finalStart: '#2563eb', finalEnd: '#7c3aed',
+    stack: ['#64e8de', '#22b8cf', '#0ea5e9', '#1d4ed8', '#7c3aed'],
+    skillCols: ['#00b4c6', '#0ea5e9', '#2563eb', '#6366f1', '#7c3aed', '#22b8cf'],
+    statusCols: { Draft: '#cbd5e1', GoalsReview: '#ff6b1a', GoalsSet: '#64e8de', SelfEvaluated: '#2563eb', Reviewed: '#7c3aed', Approved: '#00b4c6' },
+    grid: '#e6eff6', axis: '#64748b', text: '#0f172a',
+    radarFillA: '#00c4cc', radarFillB: '#7c3aed', radarStroke: '#2563eb', radarTarget: '#ff6b1a',
+    sparkLine: '#00c4cc', sparkAreaTop: 'rgba(0,196,204,.35)', sparkAreaBot: 'rgba(124,58,237,.02)', modern: true,
   };
 }
 
@@ -91,17 +103,28 @@ function themeChartColors() {
 function donut(parts, center, sub) {
   const tc = themeChartColors();
   const nonZero = parts.filter(p => p.v > 0);
-  const gap = tc.modern && nonZero.length > 1 ? 1.5 : 0;
-  const sw = tc.modern ? 18 : 16;
-  const R = 40, C = 2 * Math.PI * R, tot = parts.reduce((a, p) => a + p.v, 0) || 1;
+  const tot = parts.reduce((a, p) => a + p.v, 0) || 1;
+  if (!tc.modern) {
+    const R = 40, C = 2 * Math.PI * R;
+    let off = 0;
+    const arcs = nonZero.map(p => {
+      const len = C * p.v / tot;
+      const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="16" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
+      off += len; return s;
+    }).join('');
+    return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
+  }
+  const R = 48, C = 2 * Math.PI * R, gap = nonZero.length > 1 ? 2.2 : 0;
   let off = 0;
+  const track = '<circle cx="70" cy="70" r="' + R + '" fill="none" stroke="' + tc.grid + '" stroke-width="20"/>';
   const arcs = nonZero.map(p => {
     const len = C * p.v / tot;
     const drawLen = Math.max(0.5, len - gap);
-    const s = '<circle class="sl" cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="' + sw + '" stroke-dasharray="' + drawLen + ' ' + (C - drawLen) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)" data-tip="' + esc(p.l + '|' + p.v + ' engineers') + '"/>';
+    const pct = Math.round(100 * p.v / tot);
+    const s = '<circle class="sl" cx="70" cy="70" r="' + R + '" fill="none" stroke="' + p.c + '" stroke-width="20" stroke-dasharray="' + drawLen + ' ' + (C - drawLen) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 70 70)" data-tip="' + esc(p.l + '|' + p.v + ' engineers (' + pct + '%)') + '"/>';
     off += len; return s;
   }).join('');
-  return '<svg width="150" height="150" viewBox="0 0 120 120">' + arcs + '<text class="dn" x="60" y="62" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="60" y="74" text-anchor="middle">' + esc(sub) + '</text></svg>';
+  return '<svg width="148" height="148" viewBox="0 0 140 140">' + track + arcs + '<text class="dn" x="70" y="68" text-anchor="middle">' + esc(center) + '</text><text class="dn2" x="70" y="85" text-anchor="middle">' + esc(sub) + '</text></svg>';
 }
 function barChart(pts, target, scopeLabel) {
   const tc = themeChartColors();
@@ -129,6 +152,54 @@ function barChart(pts, target, scopeLabel) {
   const legFinalBg = tc.modern ? ('linear-gradient(135deg,' + tc.finalStart + ',' + tc.finalEnd + ')') : tc.finalEnd;
   return s + '</svg><div class="legend"><span><i style="background:' + tc.target + '"></i>Target</span><span><i style="background:' + legFinalBg + '"></i>Final (average of approved engineers)</span></div>';
 }
+function stackedLevelBarChart(pts) {
+  const tc = themeChartColors();
+  const lvNames = ['L1 Novice', 'L2 Basic', 'L3 Ready', 'L4 Lead', 'L5 Expert'];
+  const W = 760, H = 215, pl = 34, pr = 12, pt = 22, pb = 26, n = Math.max(1, pts.length);
+  const totals = pts.map(p => (p.levels || []).reduce((a, b) => a + b, 0));
+  const rawMax = Math.max(4, ...totals);
+  const maxTot = Math.ceil(rawMax / 4) * 4;
+  const band = (W - pl - pr) / n, bw = Math.min(54, band * 0.62);
+  const baseY = H - pb, chH = baseY - pt;
+  const roundedTop = (x, yTop, h, fill, tip) => {
+    const rr = Math.max(0, Math.min(7, bw / 2, h / 2));
+    return '<path class="yb" d="M' + x + ',' + (yTop + h) + ' V' + (yTop + rr) + ' Q' + x + ',' + yTop + ' ' + (x + rr) + ',' + yTop + ' H' + (x + bw - rr) + ' Q' + (x + bw) + ',' + yTop + ' ' + (x + bw) + ',' + (yTop + rr) + ' V' + (yTop + h) + ' Z" fill="' + fill + '" data-tip="' + esc(tip) + '"/>';
+  };
+  let s = '<svg class="bchart" viewBox="0 0 ' + W + ' ' + H + '" width="100%">';
+  for (let i = 0; i <= 4; i++) {
+    const v = Math.round((maxTot * i) / 4);
+    const yy = baseY - (v / maxTot) * chH;
+    s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="' + tc.grid + '"/>' +
+      '<text x="' + (pl - 6) + '" y="' + (yy + 4) + '" text-anchor="end" font-size="10" fill="' + tc.axis + '">' + v + '</text>';
+  }
+  pts.forEach((p, idx) => {
+    const lvs = Array.isArray(p.levels) ? p.levels : [0, 0, 0, 0, 0];
+    const tot = totals[idx];
+    const x = pl + band * idx + (band - bw) / 2;
+    const last = idx === pts.length - 1;
+    let topIdx = -1;
+    for (let k = 4; k >= 0; k--) { if (lvs[k] > 0) { topIdx = k; break; } }
+    if (tot === 0 || topIdx < 0) {
+      s += '<text x="' + (x + bw / 2) + '" y="' + (baseY - 4) + '" text-anchor="middle" font-size="10" fill="' + tc.axis + '" data-tip="' + esc(p.year + '|No approved final levels yet') + '">-</text>';
+    } else {
+      let curY = baseY;
+      for (let k = 0; k < 5; k++) {
+        const val = lvs[k] || 0;
+        if (!val) continue;
+        const h = (val / maxTot) * chH;
+        const yTop = curY - h;
+        const pct = Math.round((100 * val) / tot);
+        const tip = p.year + ' \u00b7 ' + lvNames[k] + '|' + val + ' engineers (' + pct + '%)|Total approved: ' + tot;
+        if (k === topIdx) s += roundedTop(x, yTop, h, tc.stack[k], tip);
+        else s += '<rect class="yb" x="' + x + '" y="' + yTop + '" width="' + bw + '" height="' + Math.max(0.5, h - 0.8) + '" fill="' + tc.stack[k] + '" data-tip="' + esc(tip) + '"/>';
+        curY = yTop;
+      }
+      s += '<text x="' + (x + bw / 2) + '" y="' + (curY - 5) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + tc.text + '">' + tot + '</text>';
+    }
+    s += '<text x="' + (x + bw / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10" fill="' + tc.axis + '" font-weight="' + (last ? 700 : 500) + '">' + p.year + '</text>';
+  });
+  return s + '</svg><div class="legend">' + lvNames.map((lb, k) => '<span><i style="background:' + tc.stack[k] + '"></i>' + lb + '</span>').join('') + '</div>';
+}
 function lineChart(pts, target) {
   const tc = themeChartColors();
   const W = 460, H = 190, pl = 34, pr = 16, pt = 16, pb = 28, n = pts.length;
@@ -152,44 +223,77 @@ function lineChart(pts, target) {
   });
   return s + '</svg>';
 }
-function skillRadarChart(skills, shortScope) {
+function skillRadarChart(skills, shortScope, showSubs, focusSkill) {
   const list = Array.isArray(skills) ? skills : [];
-  if (list.length < 3) return '<p class="none" style="padding:20px 6px;text-align:center">Radar chart needs at least 3 skills; switch to <b>Bars</b>.</p>';
   const tc = themeChartColors();
-  const cx = 170, cy = 128, R = 90, n = list.length;
+  const clip = (s, n) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n - 1) + '\u2026' : s; };
+  const withSubs = list.filter(sk => sk.subs && sk.subs.length > 0);
+  const validFocus = focusSkill && focusSkill !== 'All' && list.some(sk => sk.code === focusSkill) ? focusSkill : 'All';
+  let fltHtml = '';
+  let axes = [];
+  if (!showSubs) {
+    axes = list.map(sk => ({ label: sk.code, full: sk.name, avg: sk.avg, target: sk.target || 0, sub: false }));
+  } else {
+    if (withSubs.length >= 2) {
+      fltHtml = '<div class="skradar-flt">' +
+        '<button type="button" class="' + (validFocus === 'All' ? 'on' : '') + '" data-hrsk="All">All sub-skills</button>' +
+        withSubs.map(sk => '<button type="button" class="' + (validFocus === sk.code ? 'on' : '') + '" data-hrsk="' + esc(sk.code) + '">' + esc(sk.code) + ' (' + sk.subs.length + ')</button>').join('') +
+        '</div>';
+    }
+    const src = validFocus === 'All' ? list : list.filter(sk => sk.code === validFocus);
+    const totalCount = src.reduce((acc, sk) => acc + ((sk.subs && sk.subs.length) ? sk.subs.length : 1), 0);
+    for (const sk of src) {
+      if (sk.subs && sk.subs.length) {
+        for (const b of sk.subs) {
+          const lbl = validFocus !== 'All' ? clip(b.name, 16) : (totalCount <= 12 ? (sk.code + ':' + clip(b.name, 8)) : clip(b.name, 9));
+          axes.push({ label: lbl, full: sk.name + ' \u203a ' + b.name, avg: b.avg, target: sk.target || 0, sub: true });
+        }
+      } else {
+        axes.push({ label: sk.code, full: sk.name, avg: sk.avg, target: sk.target || 0, sub: false });
+      }
+    }
+  }
+  if (axes.length < 3) {
+    return fltHtml + '<p class="none" style="padding:20px 6px;text-align:center">Radar chart needs at least 3 axes; pick <b>All sub-skills</b> or switch to <b>Bars</b>.</p>';
+  }
+  const cx = 190, cy = 140, R = axes.length > 10 ? 84 : 92, n = axes.length;
   const pt = (idx, val) => {
     const ang = -Math.PI / 2 + (idx * 2 * Math.PI / n);
     const rr = Math.max(0, Math.min(5, val || 0)) / 5 * R;
     return [cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr];
   };
   const poly = vals => vals.map((v, i) => pt(i, v).map(c => c.toFixed(1)).join(',')).join(' ');
-  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(list.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
-  const spokes = list.map((sk, i) => {
+  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(axes.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
+  const lblFs = n > 12 ? 8.5 : n > 8 ? 9.5 : 11;
+  const lblRad = n > 10 ? 6.15 : 6.0;
+  const spokes = axes.map((ax, i) => {
     const [x2, y2] = pt(i, 5);
-    const [lx, ly] = pt(i, 5.95);
+    const [lx, ly] = pt(i, lblRad);
+    const anchor = Math.abs(lx - cx) < 12 ? 'middle' : (lx > cx ? 'start' : 'end');
+    const tip = ax.full + '|Actual: ' + fmt(ax.avg) + ' / 5|Target: ' + ax.target;
     return '<line x1="' + cx + '" y1="' + cy + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + tc.grid + '"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(sk.name + '|Avg: ' + fmt(sk.avg) + ' / 5|Target: ' + sk.target) + '">' + esc(sk.code) + '</text>';
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.5).toFixed(1) + '" text-anchor="' + anchor + '" font-size="' + lblFs + '" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(tip) + '">' + esc(ax.label) + '</text>';
   }).join('');
-  const tgtPoly = '<polygon points="' + poly(list.map(sk => sk.target || 0)) + '" fill="none" stroke="' + tc.radarTarget + '" stroke-width="2" stroke-dasharray="5 4"/>';
-  const actPoly = '<polygon points="' + poly(list.map(sk => sk.avg || 0)) + '" fill="url(#skRadarFill)" stroke="' + tc.radarStroke + '" stroke-width="2.4"/>';
-  const dots = list.map((sk, i) => {
-    const [x, y] = pt(i, sk.avg || 0);
-    const diff = sk.avg == null ? null : Math.round((sk.avg - (sk.target || 0)) * 10) / 10;
+  const tgtPoly = '<polygon points="' + poly(axes.map(ax => ax.target || 0)) + '" fill="none" stroke="' + tc.radarTarget + '" stroke-width="2" stroke-dasharray="5 4"/>';
+  const actPoly = '<polygon points="' + poly(axes.map(ax => ax.avg || 0)) + '" fill="url(#skRadarFill)" stroke="' + tc.radarStroke + '" stroke-width="2.4"/>';
+  const dots = axes.map((ax, i) => {
+    const [x, y] = pt(i, ax.avg || 0);
+    const diff = ax.avg == null ? null : Math.round((ax.avg - (ax.target || 0)) * 10) / 10;
     const gapTxt = diff == null ? 'No approved ratings yet' : ('Gap: ' + (diff >= 0 ? '+' : '') + fmt(diff));
-    const tip = sk.name + '|Actual: ' + fmt(sk.avg) + ' / 5|Target: ' + sk.target + '|' + gapTxt + '|Click to open By skill';
-    return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.8" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.6" style="cursor:pointer" data-go="#sections/skill" data-tip="' + esc(tip) + '"/>';
+    const tip = ax.full + '|Actual: ' + fmt(ax.avg) + ' / 5|Target: ' + ax.target + '|' + gapTxt + '|Click to open By skill';
+    return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (n > 12 ? 3.8 : 4.8) + '" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-go="#sections/skill" data-tip="' + esc(tip) + '"/>';
   }).join('');
-  return '<div class="skradar">' +
-    '<svg viewBox="0 0 340 260" width="100%">' +
-      '<defs><linearGradient id="skRadarFill" x1="0" y1="0" x2="1" y2="1">' +
-        '<stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.36"/>' +
-        '<stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.28"/>' +
-      '</linearGradient></defs>' +
-      webs + spokes + tgtPoly + actPoly + dots +
+  return fltHtml + '<div class="skradar">' +
+    '<svg viewBox="0 0 380 280" width="100%">' +
+    '<defs><linearGradient id="skRadarFill" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.38"/>' +
+    '<stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.28"/>' +
+    '</linearGradient></defs>' +
+    webs + spokes + tgtPoly + actPoly + dots +
     '</svg>' +
     '<div class="legend" style="justify-content:center;margin-top:4px">' +
-      '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(shortScope || 'Scope') + ')</span>' +
-      '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
+    '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(shortScope || 'Scope') + (showSubs ? ' \u00b7 ' + n + ' sub-skills' : '') + ')</span>' +
+    '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
     '</div></div>';
 }
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
@@ -436,8 +540,12 @@ document.addEventListener('click', async e => {
 const SKC = { RTL: '#2563eb', SYN: '#7c3aed', VER: '#0891b2', AI: '#f59e0b', SCR: '#64748b', COL: '#059669' };
 const skc = (c, i) => SKC[c] || ['#e11d48', '#14b8a6', '#a855f7', '#84cc16'][i % 4];
 S.homeView = new URLSearchParams(location.search).get('hview') || 'skill';
-S.homeSkillChart = 'bars';
+S.homeSkillChart = null;
+S.homeTrendChart = null;
+S.homeRadarSkill = 'All';
 S.homeDept = 'All';
+const effSkillChart = () => S.homeSkillChart || (curTheme() === 'classic' ? 'bars' : 'radar');
+const effTrendChart = () => S.homeTrendChart || (curTheme() === 'classic' ? 'compare' : 'stack');
 S.secExp = new Set();
 let homeCache = null;
 const homeCacheValid = () => homeCache && homeCache.year === S.year && homeCache.dept === (S.homeDept || 'All');
@@ -451,6 +559,8 @@ const redrawHomeLocal = listScroll => {
 document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; homeCache = null; route(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hskchart]'); if (b) { S.homeSkillChart = b.dataset.hskchart; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-htrend]'); if (b) { S.homeTrendChart = b.dataset.htrend; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hrsk]'); if (b) { S.homeRadarSkill = b.dataset.hrsk; redrawHomeLocal(); } });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp]');
   if (!b || e.target.closest('[data-go]')) return;
@@ -476,18 +586,38 @@ function heroTrend(h) {
   const fmtP = p => (p > 0 ? '&#9650; +' : p < 0 ? '&#9660; ' : '') + p;
   let s = '';
   if (sp.length > 1) {
-    const W = 220, H = 50, hasP = sp.some(x => x.pp != null);
-    const mx = Math.max(1, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
-    const X = i => 4 + i * (W - 8) / (sp.length - 1), Y = v => H - 6 - v / mx * (H - 14);
-    const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
-    const line = (key, stroke, dash) => '<polyline points="' + ptsStr(key) + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="5 4"' : '') + ' vector-effect="non-scaling-stroke"/>';
-    let defs = '', area = '';
-    if (tc.modern && tc.sparkAreaTop) {
-      defs = '<defs><linearGradient id="spAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.sparkAreaTop + '"/><stop offset="100%" stop-color="' + tc.sparkAreaBot + '"/></linearGradient></defs>';
-      area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - 6) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - 6) + '" fill="url(#spAreaGrad)"/>';
+    const hasP = sp.some(x => x.pp != null);
+    if (tc.modern) {
+      const W = 340, H = 120, pl = 28, pr = 8, pt = 10, pb = 14;
+      const mx = Math.max(10, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
+      const X = i => pl + i * (W - pl - pr) / (sp.length - 1);
+      const Y = v => H - pb - (v / mx) * (H - pt - pb);
+      const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
+      const grid = [0, 0.5, 1].map(f => {
+        const gv = Math.round(mx * f), gy = Y(gv);
+        return '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + tc.grid + '" stroke-dasharray="3 3"/>' +
+          '<text x="' + (pl - 5) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + tc.axis + '">' + gv + '%</text>';
+      }).join('');
+      const defs = '<defs>' +
+        '<linearGradient id="spLineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="' + tc.radarFillA + '"/><stop offset="100%" stop-color="' + tc.radarFillB + '"/></linearGradient>' +
+        '<linearGradient id="spAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + tc.radarFillB + '" stop-opacity="0.26"/><stop offset="100%" stop-color="' + tc.radarFillA + '" stop-opacity="0.02"/></linearGradient>' +
+        '</defs>';
+      const area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - pb) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - pb) + '" fill="url(#spAreaGrad)"/>';
+      const prev = hasP ? '<polyline points="' + ptsStr('pp') + '" fill="none" stroke="' + tc.axis + '" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="4 3"/>' : '';
+      const cur = '<polyline points="' + ptsStr('pct') + '" fill="none" stroke="url(#spLineGrad)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>';
+      s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="120">' + defs + grid + area + prev + cur + '</svg>' +
+        '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
+    } else {
+      const W = 220, H = 50;
+      const mx = Math.max(1, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
+      const X = i => 4 + i * (W - 8) / (sp.length - 1), Y = v => H - 6 - v / mx * (H - 14);
+      const ptsStr = key => sp.map((x, i) => X(i).toFixed(1) + ',' + Y(x[key] || 0).toFixed(1)).join(' ');
+      const line = (key, stroke, dash) => '<polyline points="' + ptsStr(key) + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="5 4"' : '') + ' vector-effect="non-scaling-stroke"/>';
+      s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', tc.sparkLine, false) + '</svg>' +
+        '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
     }
-    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" width="100%" height="50">' + defs + area + (hasP ? line('pp', 'rgba(255,255,255,.55)', true) : '') + line('pct', tc.sparkLine, false) + '</svg>' +
-      '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
+  } else if (tc.modern) {
+    s = '<div class="herot-s" style="margin-top:8px">Daily cumulative approval curve will appear once multiple daily snapshots exist.</div>';
   }
   const main = py != null ? '<span class="pts ' + (py > 0 ? 'pu' : py < 0 ? 'pd' : '') + '">' + fmtP(py) + ' pts vs same day ' + esc(pyr) + '</span>' : '';
   const wk = pw == null ? '' : '<span class="pts2 ' + (pw > 0 ? 'pu' : pw < 0 ? 'pd' : '') + '">' + fmtP(pw) + ' pts vs 7 days ago</span>';
@@ -520,6 +650,70 @@ function workflowGraph(h) {
       : 'Current main stage: ' + STAT[activeStage] + ' (' + cntOf(activeStage) + ')';
   const mySt = h.myStage ? h.myStage.status : null;
   const crCount = h.pendingCR || 0;
+  const tc = themeChartColors();
+  const stCol = st => (tc.statusCols && tc.statusCols[st]) || SCOL[st];
+
+  if (tc.modern) {
+    const sbTips = {
+      GoalsReview: 'Can be sent back or reopened to Not started',
+      SelfEvaluated: 'Can be sent back to Goals confirmed',
+      Reviewed: 'Can be sent back to Self-eval.',
+    };
+    const railSegs = DORDER.map(st => {
+      const m = smAll[st] || { count: cntOf(st) };
+      if (!m.count || !tot) return '';
+      const pct = (100 * m.count / tot).toFixed(1);
+      return '<i style="width:' + pct + '%;background:' + stCol(st) + '" data-tip="' + esc(STAT[st] + '|' + m.count + ' of ' + tot + ' engineers (' + Math.round(100 * m.count / tot) + '%)') + '"></i>';
+    }).join('');
+    const stepTiles = DORDER.map((st, i) => {
+      const m = smAll[st] || { count: cntOf(st), overdue: 0, dueSoon: 0, due: null };
+      const pct = tot ? Math.round(100 * m.count / tot) : 0;
+      const active = st === activeStage, isMine = st === mySt;
+      const badge = (active ? '<span class="wfpill ' + (st === 'Approved' ? 'done' : 'head') + '">' + (st === 'Approved' ? 'DONE' : 'NOW') + '</span>' : '') +
+        (isMine ? '<span class="wfpill you">YOU</span>' : '');
+      let dueHtml = '<span class="wfdue">-</span>';
+      if (m.overdue > 0) dueHtml = '<span class="wfdue od">' + m.overdue + ' overdue' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
+      else if (m.dueSoon > 0) dueHtml = '<span class="wfdue ds">' + m.dueSoon + ' due &le;3d' + (m.due ? ' &middot; ' + esc(m.due) : '') + '</span>';
+      else if (m.due) dueHtml = '<span class="wfdue">due ' + esc(m.due) + '</span>';
+      else if (st === 'Approved') dueHtml = '<span class="wfdue ok">' + (cyState === 'Closed' ? 'Closed' : 'Published') + '</span>';
+      else if ((st === 'GoalsReview' || st === 'GoalsSet') && cy && !cy.goalDue) dueHtml = '<span class="wfdue">no goal due</span>';
+      const tipParts = [STAT[st], STATTIP[st] || '', m.count + ' of ' + tot + ' engineers (' + pct + '%)'];
+      if (sbTips[st]) tipParts.push(sbTips[st]);
+      if (m.due) tipParts.push('Deadline: ' + m.due + (m.overdue ? ' (' + m.overdue + ' overdue)' : m.dueSoon ? ' (' + m.dueSoon + ' due within 3 days)' : ''));
+      if (isMine) tipParts.push('Your current stage in this cycle');
+      if (!isGuest) tipParts.push('Click to list engineers in this stage');
+      const cls = 'wfm-step' + (active ? ' is-active' : '') + (isMine ? ' is-you' : '') + (m.count === 0 ? ' is-empty' : '') + (isGuest ? '' : ' clk');
+      const attrs = isGuest
+        ? ' data-tip="' + esc(tipParts.join('|')) + '"'
+        : ' data-go="#sections/flat" data-st="' + esc(st) + '"' + (selDept ? ' data-dept="' + esc(selDept) + '"' : '') + ' data-tip="' + esc(tipParts.join('|')) + '"';
+      return '<div class="' + cls + '"' + attrs + '>' +
+        '<div class="wfm-top">' +
+        '<span class="wfm-lbl"><i class="wfm-dot" style="background:' + stCol(st) + '">' + (i + 1) + '</i><span>' + esc(STAT[st]) + '</span></span>' +
+        (sbTips[st] ? '<span class="wfm-sb" data-tip="' + esc('Send-back available|' + sbTips[st]) + '">&#8617;</span>' : '') +
+        '</div>' +
+        '<div class="wfm-mid"><b class="wfm-num">' + m.count + '</b><span class="wfm-pct">' + pct + '%</span>' + badge + '</div>' +
+        dueHtml +
+        '</div>';
+    }).join('');
+    const crEl = isGuest
+      ? '<span class="wfm-cr' + (crCount ? ' has' : '') + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + '</span>'
+      : '<a class="wfm-cr' + (crCount ? ' has' : '') + '" href="#requests" data-tip="' + esc('Change requests (post-approval)|' + (crCount ? crCount + ' pending change request(s) in this scope.' : 'Approved records are locked — post-approval edits go through Requests (audited).') + '|Click to open Requests') + '">change-req' + (crCount ? ' <b>' + crCount + '</b>' : '') + ' &rarr;</a>';
+    return '<div class="card wfcard wfm">' +
+      '<div class="wfm-head">' +
+      '<div class="wfhead-l"><h3>Workflow pipeline</h3>' +
+      '<span class="wfpill ' + cyCls + '">Cycle ' + esc(h.year) + ' &middot; ' + esc(cyState) + '</span>' +
+      '<span class="wfpill sum">' + esc(summaryTxt) + '</span>' +
+      (mySt ? '<span class="wfpill you">Your stage: ' + esc(STAT[mySt]) + '</span>' : '') +
+      '</div>' +
+      '<div class="wfm-actions">' +
+      '<span class="wfm-help" data-tip="Workflow rules &amp; send-back|Send-back / Reopen: Reviewer or Approver can return Goals in review, Self-eval., or Reviewed to the previous stage with feedback.|After Approved (locked): Click any cell on Engineers -&gt; Propose changes (reason &amp; evidence) -&gt; Approver decides on Requests (audited).">? Rules &amp; &#8617;</span>' +
+      crEl +
+      '</div>' +
+      '</div>' +
+      '<div class="wfm-rail">' + (railSegs || '<i style="width:100%;background:var(--ui-border)"></i>') + '</div>' +
+      '<div class="wfm-steps">' + stepTiles + '</div>' +
+      '</div>';
+  }
 
   const xs = DORDER.map((_, i) => (i + 0.5) * 160); // 80, 240, 400, 560, 720, 880
   const yMain = 64, yBack = 20, yCr = 98;
@@ -595,26 +789,26 @@ function workflowGraph(h) {
 
   return '<div class="card wfcard">' +
     '<div class="wfhead">' +
-      '<div class="wfhead-l"><h3>Workflow pipeline</h3>' +
-        '<span class="wfpill ' + cyCls + '">Cycle ' + esc(h.year) + ' &middot; ' + esc(cyState) + '</span>' +
-        '<span class="wfpill sum">' + esc(summaryTxt) + '</span>' +
-        (mySt ? '<span class="wfpill you">Your stage: ' + esc(STAT[mySt]) + '</span>' : '') +
-      '</div>' +
-      '<div class="wfmeta">' +
-        '<span><i class="wfsw main"></i>main</span>' +
-        '<span><i class="wfsw back"></i>send-back</span>' +
-        '<span' + (isGuest ? '' : ' class="clk" data-go="#requests" data-tip="Change requests|Click to view post-approval change requests"') + '><i class="wfsw cr"></i>change-req' + (crCount ? ' (' + crCount + ')' : '') + '</span>' +
-      '</div>' +
+    '<div class="wfhead-l"><h3>Workflow pipeline</h3>' +
+    '<span class="wfpill ' + cyCls + '">Cycle ' + esc(h.year) + ' &middot; ' + esc(cyState) + '</span>' +
+    '<span class="wfpill sum">' + esc(summaryTxt) + '</span>' +
+    (mySt ? '<span class="wfpill you">Your stage: ' + esc(STAT[mySt]) + '</span>' : '') +
+    '</div>' +
+    '<div class="wfmeta">' +
+    '<span><i class="wfsw main"></i>main</span>' +
+    '<span><i class="wfsw back"></i>send-back</span>' +
+    '<span' + (isGuest ? '' : ' class="clk" data-go="#requests" data-tip="Change requests|Click to view post-approval change requests"') + '><i class="wfsw cr"></i>change-req' + (crCount ? ' (' + crCount + ')' : '') + '</span>' +
+    '</div>' +
     '</div>' +
     '<div class="wfscroll"><div class="wfinner">' + svg + '<div class="wfnodes">' + nodes + '</div></div></div>' +
     '<div class="wffoot">' +
-      '<div class="wffoot-t">' +
-        '<span class="wfpill cr">change-req</span>' +
-        '<span><b>After Approved (locked):</b> Official levels, experience, and L&amp;D cannot be edited in the form. Click any cell on <b>Engineers</b> &rarr; <b>Propose changes</b> (reason &amp; evidence) &rarr; <b>Approver</b> approves or rejects on <b>Requests</b> (audited; rejected batches can be revised &amp; resent).</span>' +
-      '</div>' +
-      (isGuest ? '' : '<a class="wffoot-btn" href="#requests">' + (crCount ? crCount + ' pending &rarr;' : 'Open Requests &rarr;') + '</a>') +
+    '<div class="wffoot-t">' +
+    '<span class="wfpill cr">change-req</span>' +
+    '<span><b>After Approved (locked):</b> Official levels, experience, and L&amp;D cannot be edited in the form. Click any cell on <b>Engineers</b> &rarr; <b>Propose changes</b> (reason &amp; evidence) &rarr; <b>Approver</b> approves or rejects on <b>Requests</b> (audited; rejected batches can be revised &amp; resent).</span>' +
     '</div>' +
-  '</div>';
+    (isGuest ? '' : '<a class="wffoot-btn" href="#requests">' + (crCount ? crCount + ' pending &rarr;' : 'Open Requests &rarr;') + '</a>') +
+    '</div>' +
+    '</div>';
 }
 
 async function pageHome() {
@@ -643,14 +837,16 @@ function renderHome(h) {
     : (oneDept ? oneDept : 'All departments');
   const targetScopeLabel = !fullOrg ? shortScope : (oneDept ? 'Department ' + oneDept : 'All departments');
   const secWord = n => n === 1 ? 'section' : 'sections';
+  const tc = themeChartColors();
+  const stCol = st => (tc.statusCols && tc.statusCols[st]) || SCOL[st];
   const KIC = { Engineers: '&#128101;', 'Avg final level': '&#9733;', 'Self-eval done': '&#9998;', 'Review done': '&#10003;', 'Approved (final)': '&#10004;', Overdue: '&#9888;' };
-  const kp = (l, big, sub, cls, go, q, tip) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
+  const kp = (l, big, sub, cls, go, q, tip, tag) => '<div class="kpi ' + (cls || '') + (go && M.me.role !== 'Guest' ? ' clk' : '') + '"' + (go && M.me.role !== 'Guest' ? ' data-go="' + go + '"' + (q ? ' data-q="' + q + '"' : '') + ' data-tip="' + esc(l + '|' + tip) + '"' : '') + '><div><small>' + l + '</small><b>' + big + (tag ? '<span class="ktag">' + esc(tag) + '</span>' : '') + '</b><em>' + sub + '</em></div><span class="kic">' + (KIC[l] || '&#9679;') + '</span></div>';
   const pc = (a, b) => (b ? Math.round(100 * a / b) : 0);
   const dl = k.delta == null ? 'no previous year' : (k.delta >= 0 ? '+' : '') + fmt(k.delta) + ' vs ' + (h.year - 1);
-  const parts = DORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: SCOL[s] }));
+  const parts = DORDER.map(s => ({ l: STAT[s], v: h.statusCounts[s], c: stCol(s) }));
   const K = h.skills.length || 1, idx = {};
   h.skills.forEach((s, i) => { idx[s.code] = i; });
-  const col = c => skc(c, idx[c] || 0);
+  const col = c => (tc.skillCols ? tc.skillCols[(idx[c] || 0) % tc.skillCols.length] : skc(c, idx[c] || 0));
   const stk = (segs, tgt) => '<div class="stw"><div class="stack">' + segs + '</div>' + (tgt == null ? '' : '<u class="tk" data-tip="' + esc('Target|Target ' + tgt + ' (set in Admin > Targets). A bar that reaches this line meets the target.') + '" style="left:' + tgt / 5 * 100 + '%"></u>') + '</div>';
   const rowTitle = s => s.allDepts ? 'All departments' : s.dept ? 'Department ' + s.dname : 'Section ' + (s.name || s.section);
   const rowDest = s => s.dept || M.me.role === 'Guest' ? '#sections/section' : '#heatmap/' + esc(s.section);
@@ -661,12 +857,13 @@ function renderHome(h) {
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
-    sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + SCOL[o] + '" data-tip="' + esc(rowTitle(s) + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
-    leg = statusLegend();
+    sec = secs.map(s => row(s, stk(DORDER.map(o => (s.status[o] ? '<i style="width:' + s.status[o] / s.total * 100 + '%;background:' + stCol(o) + '" data-tip="' + esc(rowTitle(s) + '|' + STAT[o] + ': ' + s.status[o]) + '"></i>' : '')).join('')), s.approved + ' / ' + s.total)).join('');
+    leg = '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + stCol(s) + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
   } else if (S.homeView === 'level') {
+    const lvCol = i => (tc.modern ? tc.stack[i] : LC[i + 1]);
     cap = 'Approved engineers by final level &middot; label = avg / target';
-    sec = secs.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + LC[i + 1] + '" data-tip="' + esc(rowTitle(s) + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
-    leg = levelLegend();
+    sec = secs.map(s => { const n = s.levels.reduce((x, y) => x + y, 0); return row(s, stk(s.levels.map((c, i) => (c && n ? '<i style="width:' + c / n * 100 + '%;background:' + lvCol(i) + '" data-tip="' + esc(rowTitle(s) + '|Level ' + (i + 1) + ': ' + c + ' engineers') + '"></i>' : '')).join('')), fmt(s.avg) + ' / ' + s.target); }).join('');
+    leg = tc.modern ? '<div class="legend">' + [1, 2, 3, 4, 5].map((l, i) => '<span><i style="background:' + lvCol(i) + '"></i>L' + l + '</span>').join('') + '</div>' : levelLegend();
   } else {
     const allKeys = secs.map(s => s.key);
     const allOpen = allKeys.length > 0 && allKeys.every(ky => S.secExp.has(ky));
@@ -703,6 +900,32 @@ function renderHome(h) {
   const scopeBar = availDepts.length > 1
     ? '<div class="scopebar"><span class="scopelbl">Overview scope</span><span class="sg"><button class="' + ((S.homeDept || 'All') === 'All' ? 'on' : '') + '" data-hdept="All">All departments (' + availDepts.length + ')</button>' + availDepts.map(dn => '<button class="' + ((S.homeDept || 'All') === dn ? 'on' : '') + '" data-hdept="' + esc(dn) + '">' + esc(dn) + '</button>').join('') + '</span><span class="scopesub">' + esc(scopeSub) + '</span></div>'
     : '<div class="scopebar"><span class="scopelbl">Overview scope</span><span class="scopepill">' + esc(scopeTitle) + '</span><span class="scopesub">' + esc(scopeSub) + '</span></div>';
+  const statusChips = '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 3 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div>';
+  const skillCard = '<div class="card"><h3>Final level by skill <span class="skctl"><span class="sg"><button class="' + (effSkillChart() !== 'radar' ? 'on' : '') + '" data-hskchart="bars">Bars</button><button class="' + (effSkillChart() === 'radar' ? 'on' : '') + '" data-hskchart="radar">Radar</button></span><button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button></span></h3>' +
+    (effSkillChart() === 'radar'
+      ? '<p class="cap">' + esc(shortScope) + (S.homeSubs ? ' sub-skill' : ' skill') + ' avg vs. target (hover a point for details)</p>' + skillRadarChart(h.skills, shortScope, S.homeSubs, S.homeRadarSkill)
+      : '<p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div>') + '</div>';
+  const secCard = '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><div class="cap">' + cap + '</div><div class="seclist">' + sec + '</div>' + leg + '</div>';
+  const homeGrid = curTheme() === 'classic'
+    ? '<div class="hg">' +
+    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers' + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' across ' + k.departments + ' departments' : '') + ', ' + k.sections + ' ' + secWord(k.sections) + ', ' + h.skills.length + ' skills</div></div>' +
+    donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
+    heroTrend(h) + statusChips + '</div>' +
+    '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
+    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
+    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
+    skillCard + secCard +
+    '</div>'
+    : '<div class="hg">' +
+    '<div class="card span2"><h3>' + (effTrendChart() === 'stack' ? 'Skill maturity distribution (L1&ndash;L5)' : 'Average final level by year (approved)') +
+    ' <span class="skctl"><span class="sg"><button class="' + (effTrendChart() === 'stack' ? 'on' : '') + '" data-htrend="stack">Stacked L1&ndash;L5</button><button class="' + (effTrendChart() === 'compare' ? 'on' : '') + '" data-htrend="compare">Target vs Final</button></span><span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></span></h3>' +
+    (effTrendChart() === 'stack' ? stackedLevelBarChart(h.trend, targetScopeLabel) : barChart(h.trend, k.target, targetScopeLabel)) + '</div>' +
+    skillCard +
+    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
+    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div>' + statusChips + '</div>' +
+    '<div class="card pacecard"><h3>Cycle completion pace</h3><div class="pace-sum"><span class="pace-big">' + k.approved + ' / ' + k.engineers + '</span><span class="pace-sub">' + pc(k.approved, k.engineers) + '% approved' + (oneDept ? ' in ' + esc(oneDept) : '') + '</span></div>' + heroTrend(h) + '</div>' +
+    secCard +
+    '</div>';
   v.innerHTML =
     scopeBar + '<div class="kpis">' +
     kp('Engineers', k.engineers, 'across ' + k.sections + ' ' + secWord(k.sections) + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +
@@ -710,21 +933,9 @@ function renderHome(h) {
     kp('Self-eval done', k.selfDone + ' / ' + k.engineers, pc(k.selfDone, k.engineers) + '% submitted', '', '#sections/flat', 'selfDone', 'Click to list the ' + k.selfDone + ' engineers who submitted') +
     kp('Review done', k.reviewDone + ' / ' + k.engineers, pc(k.reviewDone, k.engineers) + '% reviewed', '', '#sections/flat', 'reviewDone', 'Click to list the ' + k.reviewDone + ' engineers whose review is done') +
     kp('Approved (final)', k.approved + ' / ' + k.engineers, pc(k.approved, k.engineers) + '% final level set', 'ok', '#sections/flat', 'approved', 'Click to list the ' + k.approved + ' approved engineers') +
-    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 3 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed') + '</div>' +
+    kp('Overdue', k.overdue, 'past cycle deadline &middot; ' + k.dueSoon + ' due in 3 days', k.overdue ? 'bad' : 'ok', '#sections/flat', 'overdue', 'Click to see which engineers are overdue, and the deadline they missed', k.overdue > 0 ? 'Overdue' : (k.dueSoon > 0 ? 'Due soon' : '')) + '</div>' +
     workflowGraph(h) +
-    '<div class="hg">' +
-    '<div class="card hero"><h3>Final levels approved</h3><div class="appr"><div><div class="big">' + k.approved + '</div><div class="subt">of ' + k.engineers + ' engineers' + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' across ' + k.departments + ' departments' : '') + ', ' + k.sections + ' ' + secWord(k.sections) + ', ' + h.skills.length + ' skills</div></div>' +
-    donut([{ l: 'Approved', v: k.approved, c: '#059669' }, { l: 'Not yet approved', v: k.engineers - k.approved, c: '#e2e8f0' }], pc(k.approved, k.engineers) + '%', 'approved') + '</div>' +
-    heroTrend(h) + '<div class="chips2">' + [['', k.approved + ' approved', 'approved'], ['warn', k.dueSoon + ' due in 3 days', 'dueSoon'], ['bad', k.overdue + ' overdue', 'overdue']].map(c => M.me.role === 'Guest' ? '<span class="' + c[0] + '">' + c[1] + '</span>' : '<span class="clk ' + c[0] + '" data-go="#sections/flat" data-q="' + c[2] + '" data-tip="' + esc(c[1] + '|Click to list these engineers') + '">' + c[1] + '</span>').join('') + '</div></div>' +
-    '<div class="card span2"><h3>Average final level by year (approved) <span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></h3>' + barChart(h.trend, k.target, targetScopeLabel) + '</div>' +
-    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
-    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div></div>' +
-    '<div class="card"><h3>Final level by skill <span class="skctl"><span class="sg"><button class="' + (S.homeSkillChart !== 'radar' ? 'on' : '') + '" data-hskchart="bars">Bars</button><button class="' + (S.homeSkillChart === 'radar' ? 'on' : '') + '" data-hskchart="radar">Radar</button></span>' + (S.homeSkillChart === 'radar' ? '' : '<button class="btn" data-hsub="1">' + (S.homeSubs ? 'Hide' : 'Show') + ' sub-skills</button>') + '</span></h3>' +
-    (S.homeSkillChart === 'radar'
-      ? '<p class="cap">' + esc(shortScope) + ' avg vs. target across all skills (hover a point for details)</p>' + skillRadarChart(h.skills, shortScope)
-      : '<p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div>') + '</div>' +
-    '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + '</span></h3><div class="cap">' + cap + '</div><div class="seclist">' + sec + '</div>' + leg + '</div>' +
-    '</div>';
+    homeGrid;
 }
 
 function tabs(cur) {
@@ -743,8 +954,8 @@ async function pageSections(tab) {
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
     s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
-  
-const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
+
+  const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
@@ -976,12 +1187,12 @@ async function pageEngineers(mode, focus) {
       const curDbVal = af === 'goal' ? g : af === 'self' ? selfV : af === 'reviewer' ? revV : finV;
       const refBadge = af === 'goal' ? (valShown != null ? (isProv ? srcTag : 'F') + valShown : '')
         : af === 'self' ? (g != null ? 'G' + g : '')
-        : af === 'reviewer' ? (selfV != null ? 'S' + selfV : (g != null ? 'G' + g : ''))
-        : (revV != null ? 'R' + revV : (selfV != null ? 'S' + selfV : (g != null ? 'G' + g : '')));
+          : af === 'reviewer' ? (selfV != null ? 'S' + selfV : (g != null ? 'G' + g : ''))
+            : (revV != null ? 'R' + revV : (selfV != null ? 'S' + selfV : (g != null ? 'G' + g : '')));
       const refTitle = af === 'goal' ? (valShown != null ? 'Current ' + srcLabel : '')
         : af === 'self' ? 'Personal goal'
-        : af === 'reviewer' ? (selfV != null ? 'Self-eval' : 'Personal goal')
-        : (revV != null ? 'Reviewer' : (selfV != null ? 'Self-eval' : 'Personal goal'));
+          : af === 'reviewer' ? (selfV != null ? 'Self-eval' : 'Personal goal')
+            : (revV != null ? 'Reviewer' : (selfV != null ? 'Self-eval' : 'Personal goal'));
       const hasSub = !c.sub && (sm[c.code] || []).length > 0;
       if (hasSub) {
         return '<td class="c gedit-calc' + (curDbVal != null ? ' ' + lvCls(curDbVal) : ' nv') + '" data-tip="' + esc(lab + '|' + afLabel + ': ' + (curDbVal == null ? '-' : curDbVal) + ' (calculated from sub-skills)|Click the arrow on ' + c.code + ' column header to expand and edit sub-skills') + '">' + (curDbVal == null ? '-' : curDbVal) + '<small class="gref">calc</small></td>';
@@ -1244,7 +1455,7 @@ function drHistLd(h) {
   }).join('');
   const opts = '<option value="all"' + (sel === 'all' ? ' selected' : '') + '>All years</option>' + h.years.slice().reverse().map(y => '<option value="' + y + '"' + (String(y) === sel ? ' selected' : '') + '>' + y + '</option>').join('');
   return '<h3 class="dr-h3">Learning &amp; development <select class="hyear" data-hyear="1" title="Show the L&amp;D of one year, or of all years">' + opts + '</select></h3>' + (rows || '<p class="lead">No L&amp;D recorded for ' + (sel === 'all' ? 'these years' : sel) + '.</p>');
-}function drHistBody(h) {
+} function drHistBody(h) {
   let body = '';
   h.skills.forEach(s => {
     const subs = s.subs || [], open = S.dExp.has(s.code) && subs.length > 0;
@@ -1557,16 +1768,18 @@ if ($('#selTheme')) {
   $('#selTheme').addEventListener('change', e => {
     const v = VALID_THEMES.includes(e.target.value) ? e.target.value : 'canva';
     document.documentElement.dataset.theme = v;
-    try { localStorage.setItem('sd_theme', v); } catch (_) {}
+    S.homeSkillChart = null;
+    S.homeTrendChart = null;
+    try { localStorage.setItem('sd_theme', v); } catch (_) { }
     const h = (location.hash || '#home').slice(1);
     if ((h === '' || h === 'home') && homeCacheValid()) redrawHomeLocal();
-    else if (h.startsWith('engineer/') || h.startsWith('history/')) route();
+    else if (h.startsWith('engineer/') || h.startsWith('history/') || h.startsWith('planning')) route();
   });
 }
 let loginStep = 'email', loginEmailVal = '';
 async function authPost(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-  let j = {}; try { j = await r.json(); } catch (e) {}
+  let j = {}; try { j = await r.json(); } catch (e) { }
   if (!r.ok) { const er = new Error(j.error || r.status); er.status = r.status; throw er; }
   return j;
 }
@@ -1619,7 +1832,7 @@ function openForceChangePw() {
   const errEl = $('#fp_err'), showErr = m => { errEl.textContent = m; errEl.hidden = !m; };
   $('#fp_out').onclick = async () => {
     ov.remove();
-    try { await authPost('/api/auth/logout', {}); } catch (e) {}
+    try { await authPost('/api/auth/logout', {}); } catch (e) { }
     M = null; homeCache = null; sessionStorage.removeItem('sd_guest'); S.exp.clear(); location.hash = '#home'; showLogin('');
   };
   $('#forcePwForm').onsubmit = async ev => {
@@ -1659,7 +1872,7 @@ if ($('#btnPw')) $('#btnPw').addEventListener('click', () => {
 });
 $('#btnLogout').addEventListener('click', async () => {
   if (M && M.me && M.me.role === 'Guest') { showLogin(''); return; }
-  if (S.authMode === 'password') { try { await authPost('/api/auth/logout', {}); } catch (e) {} }
+  if (S.authMode === 'password') { try { await authPost('/api/auth/logout', {}); } catch (e) { } }
   M = null; S.as = ''; homeCache = null; localStorage.removeItem('sd_as'); sessionStorage.removeItem('sd_guest'); S.exp.clear(); location.hash = '#home'; showLogin('');
 });
 window.addEventListener('hashchange', route);
@@ -1719,7 +1932,7 @@ $('#loginForm').addEventListener('submit', async ev => {
 $('#btnGuest').addEventListener('click', async () => {
   if (S.authMode === 'email') { enter('guest').catch(err => showLogin('Cannot reach the API: ' + err.message)); return; }
   try {
-    try { await authPost('/api/auth/logout', {}); } catch (e) {}
+    try { await authPost('/api/auth/logout', {}); } catch (e) { }
     sessionStorage.setItem('sd_guest', '1'); S.as = ''; localStorage.removeItem('sd_as');
     await loadMeta(); $('#login').hidden = true; await route();
   } catch (err) { showLogin('Cannot reach the API: ' + err.message); }
@@ -1762,7 +1975,7 @@ document.addEventListener('DOMContentLoaded', boot);
     if (!/\/api\/version/.test(u) && (m !== 'GET' || /\/api\/form\//.test(u))) p.then(r => {
       if (m !== 'GET' && r && r.ok) { homeCache = null; window.dispatchEvent(new Event('sd:mutated')); }
       setTimeout(rebase, 300);
-    }, () => {});
+    }, () => { });
     return p;
   };
   const editing = () => { const e = document.activeElement; return !!document.querySelector('.fpop') || !!(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && e.closest && e.closest('#view')); };
