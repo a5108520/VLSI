@@ -10,6 +10,12 @@ This section is current. Where older sections below disagree (for example "uncom
 ### NEW SESSION: start here (RICA, 2027-01-02)
 This section wins over everything below.
 
+**Wave 2 done by RICA (2027-01-02, not committed; Gemini will not do it). This replaces "In progress (Gemini)" below.**
+- `/api/findings/summary` and `/api/findings/page` (`services/findings_page.py`); GUI loads counts and pages; hierarchy tree draws only rows in view above 150; `/api/stale` poll pauses when hidden, 15 s above 2000 instances. GUI rebuilt. `persistence/` untouched.
+- Passed: 24 unit tests (findings page / routes, level load, wave2 api, text edit), `test_readme.py` 135, vitest 55, Edge `problems` + `acceptance` 12 (run after the last GUI change), `engineer` 7 of 8, a temporary 400-instance tree test.
+- `engineer.spec.ts` quick open fails: `CommandPalette` searches the server by substring, so `ugpu` finds no `u_gpu` (from reading the code; not run on an older commit). Not fixed.
+- Not done: full unit suite, browser test of bulk waive over more than one page and of the poll backoff, timing on a large design.
+
 **State:** branch `HDL_BOX`, code pushed at `29deb94`. Nothing since `2026.12.35` is in an installer (next: `2026.12.36`, not requested). Untracked, never commit: `.appdata/`, `.rica/`, `spec_studio_*`.
 **Tests on `29deb94`:** full unit suite 1337 passed, 2 skipped (42 min). Edge `gui/e2e/ecr.spec.ts` passed.
 

@@ -101,6 +101,14 @@ class LightView:
         finally:
             store.close()
 
+    def usable(self) -> bool:
+        """Whether this view can still answer (no waiver file has appeared, for one)."""
+        got = self._open()
+        if got is None:
+            return False
+        got[0].close()
+        return True
+
     def findings(self) -> list[Any] | None:
         got = self._open()
         if got is None:

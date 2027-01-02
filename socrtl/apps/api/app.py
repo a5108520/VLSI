@@ -1521,6 +1521,59 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
             rows = compile_error_rows(q.model) + rows
         return rows
 
+    # Problems pages: the finding rows are made once per snapshot (and again when a waiver file changes)
+    light_rows: dict[str, dict[str, Any]] = {}
+
+    def finding_rows(snapshot: str | None) -> dict[str, Any]:
+        """{rows, summary} of every finding, waived ones included, in display order."""
+        from socrtl.services.findings_page import display_order, summarize
+        from socrtl.services.waiver_service import finding_row
+
+        def pack(rows: list[dict[str, Any]]) -> dict[str, Any]:
+            ordered = display_order(rows)
+            return {"rows": ordered, "summary": summarize(ordered)}
+
+        lv = light(snapshot)
+        if lv and lv.usable():
+            hit = light_rows.get(lv.sid)
+            if hit is None:
+                everything = lv.findings()
+                if everything is not None:
+                    hit = pack([finding_row(f, None) for f in everything])
+                    light_rows.clear()
+                    light_rows[lv.sid] = hit
+            if hit is not None:
+                return hit
+        q = svc(snapshot)
+        wv = waiver_view(q)
+        if "pages" not in wv:
+            by_id = {f.id: w for f, w in wv["applied"].rows}
+            wv["pages"] = pack(compile_error_rows(q.model)
+                               + [finding_row(f, by_id.get(f.id)) for f in q.model.check_findings])
+        return wv["pages"]
+
+    @app.get("/api/findings/summary", tags=["checks"])
+    def findings_summary(snapshot: Snap = None) -> dict[str, Any]:
+        """Counts of the findings: totals, per check, and per instance (with everything below it)."""
+        return finding_rows(snapshot)["summary"]
+
+    @app.get("/api/findings/page", tags=["checks"])
+    def findings_page(offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=2000)] = 200,
+                      severity: str | None = None, instance: str | None = None, scope: str | None = None,
+                      check: str | None = None, category: str | None = None, q: str = "", waived: bool = False,
+                      group: str | None = None, fid: Annotated[str | None, Query(alias="id")] = None,
+                      snapshot: Snap = None) -> dict[str, Any]:
+        """One filtered page of findings (see ``services/findings_page.py``)."""
+        from socrtl.services.findings_page import page
+        from socrtl.services.pattern import PatternError
+
+        try:
+            return page(finding_rows(snapshot)["rows"], offset=offset, limit=limit, severity=severity,
+                        instance=instance, scope=scope, check=check, category=category, q=q, waived=waived, group=group,
+                        fid=fid)
+        except PatternError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.get("/api/checks", tags=["checks"])
     def checks() -> list[dict[str, str]]:
         """Every check: id, title, category, what it detects, why it matters, how to fix."""

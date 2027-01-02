@@ -113,6 +113,7 @@ test("path finder over patterns: glob destination = every matching pair, shortes
 
 test("filters take glob and regex: problems, hierarchy and the schematic pin filter", async ({ page }) => {
   await page.getByTestId("pb-filter").fill("re:^CONN00[0-9]");
+  await expect(page.locator("[data-testid=issues-list] .issue").first()).toBeVisible();
   const n = await page.locator("[data-testid=issues-list] .issue").count();
   expect(n).toBeGreaterThan(0);
   await page.getByTestId("pb-filter").fill("re:(");                             // invalid: flagged, matches nothing
@@ -125,11 +126,13 @@ test("filters take glob and regex: problems, hierarchy and the schematic pin fil
 
 test("problems triage: severity toggles, text filter, grouping", async ({ page }) => {
   const rows = page.locator("[data-testid=issues-list] .issue");
+  await expect(rows.first()).toBeVisible();
   const all = await rows.count();
   expect(all).toBeGreaterThan(2);
   await page.getByTestId("pb-sev-note").click();                           // hide notes
-  expect(await rows.count()).toBeLessThan(all);
+  await expect.poll(() => rows.count()).toBeLessThan(all);
   await page.getByTestId("pb-sev-note").click();
+  await expect(rows).toHaveCount(all);
   await page.getByTestId("pb-group").selectOption("check");
   await expect(page.locator(".pb-group").first()).toContainText("CONN");
   await page.getByTestId("pb-filter").fill("accel_orphan");

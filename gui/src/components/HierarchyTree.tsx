@@ -144,9 +144,7 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
           return changed ? next : prev;
         });
       }
-      requestAnimationFrame(() => {
-        if (!cancel) rowRefs.current.get(selectedPath)?.scrollIntoView({ block: "nearest" });
-      });
+      setPending(selectedPath);
     })();
     return () => { cancel = true; };
   }, [selectedPath, loaded, query, loadChildren]);
@@ -182,16 +180,44 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
   const q = query.trim();
   const shown = q ? (searchRes?.tree ?? null) : root;
 
+  const depths = useRef(new Map<string, number>());
   const visibleNodes = useMemo(() => {
     const out: TreeNode[] = [];
-    const walk = (n: TreeNode) => {
+    const walk = (n: TreeNode, depth = 0) => {
       out.push(n);
+      depths.current.set(n.path, depth);
       const isOpen = q ? true : open.has(n.path);
-      if (isOpen && n.children) n.children.forEach(walk);
+      if (isOpen && n.children) n.children.forEach((c) => walk(c, depth + 1));
     };
     if (shown) walk(shown);
     return out;
   }, [shown, q, open]);
+
+  // a long list draws only the rows in view (all rows have one height)
+  const body = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 600 });
+  const [rowHeight, setRowHeight] = useState(22);
+  const virtual = visibleNodes.length > 150;
+  useEffect(() => {
+    const el = body.current;
+    const [a, b] = Array.from(el?.querySelectorAll<HTMLElement>(".tree-row") ?? []).slice(-2);   // the top row is taller
+    const pitch = a && b ? b.getBoundingClientRect().top - a.getBoundingClientRect().top : 0;   // with any space between rows
+    if (pitch > 0 && Math.abs(pitch - rowHeight) > 0.01) setRowHeight(pitch);
+    if (el && el.clientHeight && el.clientHeight !== view.height) setView((v) => ({ ...v, height: el.clientHeight }));
+  });
+  const reveal = useCallback((path: string) => {
+    const drawn = rowRefs.current.get(path);
+    if (drawn) { drawn.scrollIntoView({ block: "nearest" }); return true; }
+    const i = visibleNodes.findIndex((x) => x.path === path);
+    const el = body.current;
+    if (i < 0 || !el) return false;
+    el.scrollTop = Math.max(0, i * rowHeight - el.clientHeight / 2);
+    return true;
+  }, [visibleNodes, rowHeight]);
+  const [pending, setPending] = useState<string | null>(null);   // to scroll to once its row is listed
+  useEffect(() => { if (pending && reveal(pending)) setPending(null); }, [pending, reveal]);
+  const start = virtual ? Math.max(0, Math.min(visibleNodes.length - 1, Math.floor(view.top / rowHeight) - 20)) : 0;
+  const end = virtual ? Math.min(visibleNodes.length, start + Math.ceil(view.height / rowHeight) + 40) : visibleNodes.length;
 
   const collapseAll = () => {
     setOpen(root ? new Set([root.path]) : new Set());
@@ -222,12 +248,12 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
       e.preventDefault();
       const next = visibleNodes[Math.min(visibleNodes.length - 1, idx + 1)];
       setFocusedPath(next.path);
-      rowRefs.current.get(next.path)?.scrollIntoView({ block: "nearest" });
+      reveal(next.path);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       const prev = visibleNodes[Math.max(0, idx - 1)];
       setFocusedPath(prev.path);
-      rowRefs.current.get(prev.path)?.scrollIntoView({ block: "nearest" });
+      reveal(prev.path);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
       if (cur.childCount > 0) {
@@ -235,7 +261,7 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
         else if (cur.children && cur.children.length > 0) {
           const child = cur.children[0];
           setFocusedPath(child.path);
-          rowRefs.current.get(child.path)?.scrollIntoView({ block: "nearest" });
+          reveal(child.path);
         }
       }
     } else if (e.key === "ArrowLeft") {
@@ -245,7 +271,7 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
         const par = parentPath(cur.path);
         if (par && visibleNodes.some((x) => x.path === par)) {
           setFocusedPath(par);
-          rowRefs.current.get(par)?.scrollIntoView({ block: "nearest" });
+          reveal(par);
         }
       }
     } else if (e.key === "Enter") {
@@ -260,8 +286,8 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
     const isSel = selectedPath === n.path;
     const isFocused = focusedPath === n.path && !isSel;
     return (
-      <div key={n.path}>
         <div
+          key={n.path}
           ref={(el) => { if (el) rowRefs.current.set(n.path, el); else rowRefs.current.delete(n.path); }}
           className={`tree-row ${isSel ? "sel" : ""}`}
           style={{ paddingLeft: 8 + depth * 14, ...(isFocused ? { outline: "1px solid var(--focus, #4d8dff)", outlineOffset: -1 } : undefined) }}
@@ -277,8 +303,6 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
           <span className="tree-def">{n.definition}</span>
           {sev && <span className={`dot ${sev}`} title={`worst issue: ${sev}`} />}
         </div>
-        {isOpen && n.children?.map((c) => row(c, depth + 1))}
-      </div>
     );
   };
 
@@ -290,10 +314,15 @@ export function HierarchyTree({ selectedPath, issuesByPath, onSelect, onOpenRtl,
         <button className="small" data-testid="tree-collapse-all" title="Collapse all to top level" disabled={!root || !!q}
                 onClick={collapseAll}>⊟</button>
       </div>
-      <div className="tree-body" tabIndex={0} onKeyDown={onKeyDown}>
+      <div className="tree-body" tabIndex={0} onKeyDown={onKeyDown} ref={body}
+           onScroll={(e) => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); }}>
         {err && <div className="err">{err}</div>}
         {q && searchRes?.truncated && <div className="muted small tree-note" data-testid="tree-truncated">first {searchRes.matches} matches shown: type more to narrow it</div>}
-        {shown ? row(shown, 0) : <div className="empty" data-testid="tree-empty">{q ? (searching ? "searching..." : "no match") : loaded
+        {shown ? <>
+          {start > 0 && <div style={{ height: start * rowHeight }} />}
+          {visibleNodes.slice(start, end).map((n) => row(n, depths.current.get(n.path) ?? 0))}
+          {end < visibleNodes.length && <div style={{ height: (visibleNodes.length - end) * rowHeight }} />}
+        </> : <div className="empty" data-testid="tree-empty">{q ? (searching ? "searching..." : "no match") : loaded
           ? "No design: the last build elaborated nothing (the compile failed). See the errors in Problems / the compile log." : "loading..."}</div>}
       </div>
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}

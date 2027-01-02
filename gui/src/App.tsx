@@ -30,8 +30,8 @@ import { LogicView } from "./components/LogicView";
 import { Schematic } from "./components/Schematic";
 import { ContextMenu, EditPanel, SelectionBar, edgeMenu, fanOutSpec, findPin, groupSpec, moveIntoSpec, moveOutSpec, multiPinMenu, nodeMenu,
          paneMenu, pinMenu, ungroupSpec, type Ctx, type EditSpec, type MenuState, buildMenu, toolActions } from "./components/SchematicEdit";
-import { breadcrumbs, findingsFor, mergeTrace, parentPath, scopeFor, totalIssues } from "./model";
-import type { DrawnWire, Finding, SchEdge, SchGraph, Selection, SourceRef, Summary, TraceResult } from "./types";
+import { breadcrumbs, mergeTrace, parentPath, scopeFor, totalIssues } from "./model";
+import type { DrawnWire, Finding, FindingsSummary, SchEdge, SchGraph, Selection, SourceRef, Summary, TraceResult } from "./types";
 import logoUrl from "./assets/logo.svg";
 
 const SourceView = lazy(() => import("./components/SourceView"));   // Monaco is loaded when the first RTL tab opens
@@ -77,7 +77,7 @@ function drag(onMove: (dx: number, dy: number) => void) {
 
 export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [findings, setFindings] = useState<Finding[]>([]);
+  const [findings, setFindings] = useState<FindingsSummary | null>(null);   // counts only: Problems reads pages
   const [scope, setScope] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -174,7 +174,7 @@ export default function App() {
   const [remoteDlg, setRemoteDlg] = useState(false);
   useEffect(() => { api.appState().then(setAppState).catch(() => setAppState(null)); }, []);
   useEffect(() => {
-    Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
+    Promise.all([api.summary(), api.findingsSummary()]).then(([s, f]) => {
       setSummary(s); setFindings(f); setScope(s.top); setScopeHist({ stack: [s.top], idx: 0 });
       logOut(`Loaded ${s.project}: top ${s.top}, snapshot ${s.snapshot_id}, ${s.compile_pass ? "compile PASS" : "compile FAIL"}.`);
       // what project.yaml pulls in (waiver files, IP catalogs, listed recipes) is loaded now, not at first use
@@ -192,18 +192,7 @@ export default function App() {
   }, [logOut]);
 
   // waived findings (waivers.yaml) were reviewed: only the Problems list shows them (on request); badges and counts do not
-  const activeFindings = useMemo(() => findings.filter((f) => !f.waived), [findings]);
-  const issuesByPath = useMemo(() => {
-    const out: Record<string, Record<string, number>> = {};
-    for (const f of activeFindings) {
-      let p: string | null = f.instance_path;
-      while (p) {
-        (out[p] ??= {})[f.severity] = (out[p][f.severity] ?? 0) + 1;
-        p = parentPath(p);
-      }
-    }
-    return out;
-  }, [activeFindings]);
+  const issuesByPath = useMemo(() => findings?.inst_issues ?? {}, [findings]);
 
   const selectedInstance = selection?.type === "instance" ? selection.path : null;
 
@@ -399,11 +388,19 @@ export default function App() {
 
   useEffect(() => {   // files changed outside the GUI: the next poll only after the last one answered (never piled up)
     let stop = false, timer = 0;
-    const poll = () => api.stale().then((r) => { if (!stop) setStale(r.changed.map((c) => c.rel_path)); }).catch(() => undefined)
-      .finally(() => { if (!stop) timer = window.setTimeout(poll, 4000); });
+    const every = (summary?.counts?.instances ?? 0) > 2000 ? 15000 : 4000;   // a big design is asked less often
+    let busy = false;
+    const poll = () => {
+      window.clearTimeout(timer);
+      if (stop || busy || document.hidden) return;   // a hidden window does not poll: it asks again when shown
+      busy = true;
+      api.stale().then((r) => { if (!stop) setStale(r.changed.map((c) => c.rel_path)); }).catch(() => undefined)
+        .finally(() => { busy = false; if (!stop) timer = window.setTimeout(poll, every); });
+    };
+    document.addEventListener("visibilitychange", poll);
     poll();
-    return () => { stop = true; window.clearTimeout(timer); };
-  }, [epoch]);
+    return () => { stop = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", poll); };
+  }, [epoch, summary?.counts?.instances]);
 
   const latestId = snaps.length ? snaps[snaps.length - 1].snapshot_id : null;
   // snapshots are named by date / time; Build & Check makes checkpoints, an apply an auto snapshot (auto snapshot on) or the one working snapshot
@@ -415,7 +412,7 @@ export default function App() {
     const target = id === latest ? null : id;
     setViewSnapshot(target ?? undefined);
     setViewSnap(target);
-    Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
+    Promise.all([api.summary(), api.findingsSummary()]).then(([s, f]) => {
       setSummary(s); setFindings(f); setTrace(null); setEdge(null); setExpanded([]);
       setTabs((cur) => cur.filter((x) => x.kind !== "rtl")); setA1("schematic"); setA2(null); setEpoch((n) => n + 1);
       logOut(`Viewing snapshot ${s.snapshot_id}${target ? " (read-only)" : " (latest)"}.`);
@@ -427,17 +424,17 @@ export default function App() {
     if (!keepRedo) setRedoStack([]);
     setViewSnapshot(undefined); setViewSnap(null);
     api.snapshots().then(setSnaps).catch(() => undefined);
-    Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
+    Promise.all([api.summary(), api.findingsSummary()]).then(([s, f]) => {
       setSummary(s); setFindings(f); setTrace(null); setEdge(null); setExpanded([]); setEpoch((n) => n + 1);
-      logOut(`Design recompiled: snapshot ${s.snapshot_id}, ${f.length} finding(s).`);
+      logOut(`Design recompiled: snapshot ${s.snapshot_id}, ${f.total} finding(s).`);
     }).catch((e) => setFatal(e.message));
   }, [logOut]);
 
   // a waiver was added: findings, counts and schematic colours change, the snapshot does not
   const reloadFindings = useCallback(() => {
-    Promise.all([api.summary(), api.findings()]).then(([s, f]) => {
+    Promise.all([api.summary(), api.findingsSummary()]).then(([s, f]) => {
       setSummary(s); setFindings(f); setEpoch((n) => n + 1);
-      logOut(`Waivers updated: ${f.filter((x) => !x.waived).length} active finding(s), ${f.filter((x) => x.waived).length} waived.`);
+      logOut(`Waivers updated: ${f.active} active finding(s), ${f.waived} waived.`);
     }).catch((e) => setToast(e.message));
   }, [logOut]);
 
@@ -540,11 +537,8 @@ export default function App() {
   // the issue badges of a schematic node / the inspector: list that instance's findings and go to the first one
   const onIssues = useCallback((path: string) => {
     setProblemFilter(path); setBottomTab("problems"); setBottomOpen(true);
-    const mine = activeFindings.filter((f) => f.instance_path === path || (f.instance_path ?? f.endpoint_path ?? "").startsWith(path + "."));
-    const rank = (f: Finding) => (f.severity === "fatal" || f.severity === "error" ? 0 : f.severity === "warning" ? 1 : 2);
-    const first = [...mine].sort((a, b) => rank(a) - rank(b))[0];
-    if (first) onOpenFinding(first);
-  }, [activeFindings, onOpenFinding]);
+    api.findingsPage({ scope: path, limit: 1 }).then((p) => { if (p.items[0]) onOpenFinding(p.items[0]); }).catch((e) => setToast(e.message));
+  }, [onOpenFinding]);
 
   const [redoStack, setRedoStack] = useState<{ plan_id: string; refs: string; reason: string; override_reason?: string }[]>([]);
   const redoTop = redoStack.length ? redoStack[redoStack.length - 1] : null;
@@ -767,7 +761,6 @@ export default function App() {
   if (!summary || !scope) return <div className="fatal">Loading…</div>;
 
   const issues = totalIssues(summary.issues);
-  const allFindings = findingsFor(activeFindings, null);
   const commands: PaletteCommand[] = [
     { id: "c-overview", label: "View: Design overview", run: openOverview },
     { id: "c-diff", label: "View: Compare snapshots", run: openDiff },
@@ -812,7 +805,7 @@ export default function App() {
     if (t.kind === "trace") return <div className="tab-body"><Trace trace={trace} error={traceError} onSelectEndpoint={onSelectEndpoint} actions={traceActions} busy={traceBusy}
       onOpenInstance={jumpToInstance} onOpenSource={onOpenSource} onPathFrom={openPathFinder} traceParams={traceParams}
       onRerun={(p) => { if (trace) onTrace(trace.root, p.direction, p.collapse, p.resolved, { bits: p.bits, stop_at_ff: p.stop_at_ff, ignore_clk_rst: p.ignore_clk_rst, depth: p.depth }); }} /></div>;
-    if (t.kind === "overview") return <div className="tab-body"><OverviewView summary={summary} findings={allFindings}
+    if (t.kind === "overview") return <div className="tab-body"><OverviewView summary={summary} findings={findings}
         onSelectInstance={jumpToInstance}
         onOpenFile={(rel, line) => openRtl({ object: "", rel_path: rel, start_line: line, start_col: 1, end_line: line, end_col: 1, origin: "direct", text: "", stale: false })}
         onFilterProblems={filterProblems} onShowSeverity={problemsOfSeverity} /></div>;
@@ -1121,14 +1114,14 @@ export default function App() {
           <div className="splith" title="Drag to resize" onMouseDown={(e) => { const h0 = bh; drag((_dx, dy) => setBh(Math.max(90, Math.min(560, h0 - dy))))(e); }} />
           <section className="dock bdock" data-testid="bottom" style={{ height: bottomOpen ? bh : 30 }}>
             <div className="tabs bd-tabs">
-              <button className={bottomOpen && bottomTab === "problems" ? "on" : ""} data-testid="tab-issues" onClick={() => { setBottomTab("problems"); setBottomOpen(true); }}>Problems ({allFindings.length})</button>
+              <button className={bottomOpen && bottomTab === "problems" ? "on" : ""} data-testid="tab-issues" onClick={() => { setBottomTab("problems"); setBottomOpen(true); }}>Problems ({findings?.active ?? 0})</button>
               <button className={bottomOpen && bottomTab === "output" ? "on" : ""} data-testid="tab-output" onClick={() => { setBottomTab("output"); setBottomOpen(true); }}>Output</button>
               <button className={bottomOpen && bottomTab === "connections" ? "on" : ""} data-testid="tab-connections" onClick={() => { setBottomTab("connections"); setBottomOpen(true); }}>Connections</button>
               <button className="etab-act right" data-testid="bottom-toggle" title="Minimise / restore" onClick={() => setBottomOpen(!bottomOpen)}>{bottomOpen ? "▾" : "▴"}</button>
             </div>
             {bottomOpen && (
               <div className="tab-body">
-                {bottomTab === "problems" && <ProblemsView findings={findings} onOpenFinding={onOpenFinding} filter={problemFilter} only={problemSev}
+                {bottomTab === "problems" && <ProblemsView summary={findings} onOpenFinding={onOpenFinding} filter={problemFilter} only={problemSev}
                   scope={scope} project={summary.project} snapshotId={summary.snapshot_id}
                   onTrace={(ep) => onTrace(ep, "both", true, false)} onChanged={reloadFindings} readOnly={viewingOld} />}
                 {bottomTab === "output" && <OutputPanel lines={log} />}

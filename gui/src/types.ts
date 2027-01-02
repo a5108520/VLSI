@@ -214,6 +214,19 @@ export interface Finding {
 
 export interface Waiver { check: string; reason: string; where?: string; fingerprint?: string; by?: string; until?: string; file?: string }
 export interface WaiverEntry extends Omit<Waiver, "file"> { index: number; covers: number; expired: boolean; file?: string | null; file_index?: number | null }
+export interface FindingsSummary {
+  total: number; active: number; waived: number; issues: Record<string, number>;
+  by_check: { check_id: string; title: string; severity: Finding["severity"]; category: string; active: number; waived: number }[];
+  inst_issues: Record<string, Record<string, number>>;
+}
+export interface FindingsQuery {
+  offset?: number; limit?: number; severity?: string; instance?: string; scope?: string; check?: string;
+  category?: string; q?: string; waived?: boolean; group?: string; id?: string;
+}
+export interface FindingsPage {
+  total: number; filtered: number; active_total: number; waived_total: number; offset: number; limit: number;
+  items: Finding[]; waivable: number; waivable_checks: string[]; groups: Record<string, number>;
+}
 export interface WaiversInfo { file: string | null; files?: string[]; error: string | null; waivers: WaiverEntry[]; waived: number; stale: number[]; expired: number[]; covered?: number; added?: string; already_listed?: boolean }
 export interface CheckHelp { check: string; title: string; category: string; what: string; why: string; fix: string }
 

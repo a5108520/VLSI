@@ -1,7 +1,7 @@
 import type { LogicResp } from "./logicTypes";
 import type {
   CandidateList, ConnectOp, DrawProposal, FsBrowseResult, IpDetail, IpSummary, PlanResult,
-  EndpointInfo, FileText, Finding, HierarchyRow, InstanceDetail, InterfaceLink, SchGraph, SourceRef,
+  EndpointInfo, FileText, FindingsPage, FindingsQuery, FindingsSummary, HierarchyRow, InstanceDetail, InterfaceLink, SchGraph, SourceRef,
   Summary, TraceResult, CheckHelp, Waiver, WaiversInfo,
 } from "./types";
 
@@ -229,7 +229,8 @@ export const api = {
   source: (object: string) => get<SourceRef>("source", { object }),
   file: (rel_path: string) => get<FileText>("file", { rel_path }),
   files: () => get<{ rel_path: string; language: string; origin: string; writable: boolean; size_bytes: number }[]>("files"),
-  findings: () => get<Finding[]>("findings"),
+  findingsSummary: () => get<FindingsSummary>("findings/summary"),
+  findingsPage: (opts: FindingsQuery) => get<FindingsPage>("findings/page", { ...opts }),
   checks: () => get<CheckHelp[]>("checks"),
   appState: () => get<AppState>("app/state"),
   appBrowse: (path?: string) => get<AppBrowse>("app/browse", { path }),

@@ -5,8 +5,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, localTime, reportUrl, type EcrRecord, type PathsResult } from "../api";
 import { refLabel } from "./Ecr";
 import { ChangeReports } from "./ReviewReport";
-import { sortFindings } from "../model";
 import type { CheckHelp, Finding, HierarchyRow, InstanceConnRow, InstanceConnectivity, InstanceDetail, PortInfo, Summary, TraceResult, Waiver, WaiversInfo } from "../types";
+import type { FindingsPage, FindingsQuery, FindingsSummary } from "../types";
 import { Icon } from "./Icons";
 import { PathBrowser, relOrFullPath } from "./PathBrowser";
 
@@ -142,7 +142,7 @@ export function CommandPalette({ mode, onClose, commands, onOpenInstance, onOpen
 interface DefRow { name: string; kind: string; language: string; elaborated: boolean; instances: number; ports: number; issues: number; representative: string | null; file: string | null; line: number | null }
 
 export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, onFilterProblems, onShowSeverity }: {
-  summary: Summary; findings: Finding[]; onSelectInstance: (path: string) => void;
+  summary: Summary; findings: FindingsSummary | null; onSelectInstance: (path: string) => void;
   onOpenFile: (rel: string, line: number) => void; onFilterProblems: (text: string) => void;
   onShowSeverity?: (sev: "error" | "warning") => void;
 }) {
@@ -158,7 +158,7 @@ export function OverviewView({ summary, findings, onSelectInstance, onOpenFile, 
   const { sorted, th } = useSort<DefRow>(shown, "instances", true);
   const byCheck = useMemo(() => {
     const m: Record<string, { title: string; sev: string; n: number }> = {};
-    for (const f of findings) (m[f.check_id] ??= { title: f.title, sev: f.severity, n: 0 }).n++;
+    for (const c of findings?.by_check ?? []) if (c.active) m[c.check_id] = { title: c.title, sev: c.severity, n: c.active };
     return Object.entries(m).sort((a, b) => b[1].n - a[1].n);
   }, [findings]);
   const langs = useMemo(() => {
@@ -908,6 +908,17 @@ export function SnapshotDiffView({ snaps, current, onSelectInstance, onSelectEnd
 
 // ------------------------------------------------------------------------------------------------ problems
 const PAGE = 200;
+/** The first ``n`` findings that match, asked for in the server's largest pages. */
+async function fetchFindings(query: FindingsQuery, n: number): Promise<FindingsPage> {
+  const first = await api.findingsPage({ ...query, offset: 0, limit: Math.min(n, 2000) });
+  while (first.items.length < Math.min(n, first.filtered)) {
+    const next = await api.findingsPage({ ...query, offset: first.items.length, limit: Math.min(n - first.items.length, 2000) });
+    if (!next.items.length) break;
+    first.items.push(...next.items);
+    Object.assign(first.groups, next.groups);
+  }
+  return first;
+}
 let CHECK_HELP: Promise<Record<string, CheckHelp>> | null = null;
 function checkHelp(): Promise<Record<string, CheckHelp>> {
   CHECK_HELP ??= api.checks().then((cs) => Object.fromEntries(cs.map((c) => [c.check, c]))).catch(() => { CHECK_HELP = null; return {}; });
@@ -915,13 +926,13 @@ function checkHelp(): Promise<Record<string, CheckHelp>> {
 }
 
 type ProblemsProps = {
-  findings: Finding[]; onOpenFinding: (f: Finding) => void; filter?: string;
+  summary: FindingsSummary | null; onOpenFinding: (f: Finding) => void; filter?: string;
   only?: { sev: string; n: number };   // show only this severity (Overview Errors / Warnings tile); n re-applies it
   scope?: string | null; project?: string; snapshotId?: string;
   onTrace?: (endpoint: string) => void; onChanged?: () => void; readOnly?: boolean;
 };
 
-export function ProblemsView({ findings, onOpenFinding, filter, only, scope, project, snapshotId, onTrace, onChanged, readOnly }: ProblemsProps) {
+export function ProblemsView({ summary, onOpenFinding, filter, only, scope, project, snapshotId, onTrace, onChanged, readOnly }: ProblemsProps) {
   const [sev, setSev] = useState<Record<string, boolean>>({ error: true, warning: true, note: true });
   const [q, setQ] = useState(filter ?? "");
   const [checkFilter, setCheckFilter] = useState("all");
@@ -963,58 +974,59 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
   useEffect(() => { if (filter !== undefined) setQ(filter); }, [filter]);
   useEffect(() => { if (only) setSev(only.sev === "all" ? { error: true, warning: true, note: true } : { error: only.sev === "error", warning: only.sev === "warning", note: false }); }, [only?.n]);
   useEffect(() => { checkHelp().then(setHelp); }, []);
-  useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [findings]);
-  const active = useMemo(() => findings.filter((f) => !f.waived), [findings]);
-  const nWaived = findings.length - active.length;
-  const checkIds = useMemo(() => Array.from(new Set(findings.map((f) => f.check_id).filter(Boolean))).sort(), [findings]);
-  const categories = useMemo(() => Array.from(new Set(findings.map((f) => f.category).filter(Boolean))).sort(), [findings]);
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { error: 0, warning: 0, note: 0 };
-    for (const f of active) c[f.severity === "fatal" ? "error" : f.severity]++;
-    return c;
-  }, [active]);
-  const sorted = useMemo(() => sortFindings(showWaived ? findings : active), [findings, active, showWaived]);
-  const qDeferred = useDeferredValue(q);                 // typing stays responsive; the list follows
-  const rows = useMemo(() => {
-    const fm = anyMatcher(qDeferred);
-    const inScope = (f: Finding) => {
-      if (!scopeOnly || !scope) return true;
-      const p = scope + ".";
-      return f.instance_path === scope || !!f.instance_path?.startsWith(p)
-        || f.endpoint_path === scope || !!f.endpoint_path?.startsWith(p);
-    };
-    return sorted.filter((f) => sev[f.severity === "fatal" ? "error" : f.severity]
-      && (checkFilter === "all" || f.check_id === checkFilter)
-      && (catFilter === "all" || f.category === catFilter)
-      && inScope(f)
-      && fm([f.check_id, f.category, f.title, f.message, f.instance_path, f.endpoint_path, f.file]));
-  }, [sorted, sev, qDeferred, checkFilter, catFilter, scopeOnly, scope]);
-  const waiveableRows = useMemo(() => rows.filter((f) => !f.waived && f.check_id !== "COMPILE"), [rows]);
-  const bulkChecks = useMemo(() => Array.from(new Set(waiveableRows.map((f) => f.check_id))).sort(), [waiveableRows]);
-  const isFiltered = !sev.error || !sev.warning || !sev.note || qDeferred.trim() !== "" || checkFilter !== "all" || catFilter !== "all" || scopeOnly || showWaived;
-  const groups = useMemo<[string, Finding[]][]>(() => group === "none" ? [["", rows]] : Object.entries(rows.reduce((m: Record<string, Finding[]>, f) => {
-    const k = group === "check" ? `${f.check_id} · ${f.title}` : (f.instance_path ?? "(design)");
+  useEffect(() => { api.waivers().then(setWinfo).catch(() => setWinfo(null)); }, [summary]);
+  const nWaived = summary?.waived ?? 0;
+  const checkIds = useMemo(() => (summary?.by_check ?? []).map((c) => c.check_id).sort(), [summary]);
+  const categories = useMemo(() => Array.from(new Set((summary?.by_check ?? []).map((c) => c.category).filter(Boolean))).sort(), [summary]);
+  const counts: Record<string, number> = summary?.issues ?? {};
+  const [qLive, setQLive] = useState(q);                 // the filter text is sent when typing pauses
+  useEffect(() => { const t = setTimeout(() => setQLive(q), 150); return () => clearTimeout(t); }, [q]);
+  const query = useMemo<FindingsQuery>(() => ({
+    severity: (["error", "warning", "note"] as const).filter((s) => sev[s]).join(",") || "none", q: qLive, waived: showWaived,
+    check: checkFilter === "all" ? undefined : checkFilter, category: catFilter === "all" ? undefined : catFilter,
+    scope: scopeOnly && scope ? scope : undefined, group: group === "none" ? undefined : group,
+  }), [sev, qLive, showWaived, checkFilter, catFilter, scopeOnly, scope, group]);
+  useEffect(() => setLimit(PAGE), [query]);
+  const [data, setData] = useState<FindingsPage | null>(null);
+  const seq = useRef(0);
+  useEffect(() => {
+    const n = ++seq.current;                             // only the answer to the latest request is shown
+    fetchFindings(query, limit).then((p) => { if (n === seq.current) setData(p); }).catch(() => undefined);   // a bad pattern keeps the list
+  }, [query, limit, summary]);
+  const rows = data?.items ?? [];
+  const filtered = data?.filtered ?? 0;
+  const nWaivable = data?.waivable ?? 0;
+  const bulkChecks = data?.waivable_checks ?? [];
+  const isFiltered = !sev.error || !sev.warning || !sev.note || q.trim() !== "" || checkFilter !== "all" || catFilter !== "all" || scopeOnly || showWaived;
+  const groups = useMemo<[string, Finding[]][]>(() => !data || !Object.keys(data.groups).length ? [["", data?.items ?? []]] : Object.entries(data.items.reduce((m: Record<string, Finding[]>, f) => {
+    const k = query.group === "check" ? `${f.check_id} \u00b7 ${f.title}` : (f.instance_path ?? "(design)");
     (m[k] ??= []).push(f); return m;
-  }, {})), [rows, group]);
-  useEffect(() => setLimit(PAGE), [rows, group]);
-  const current = useMemo(() => findings.find((f) => f.id === sel) ?? null, [findings, sel]);
-  if (!findings.length) return <div className="empty" data-testid="no-issues">No findings.</div>;
+  }, {})), [data]);
+  const [current, setCurrent] = useState<Finding | null>(null);   // stays in the details pane when the filter hides it
+  useEffect(() => {
+    if (!sel) { setCurrent(null); return; }
+    let stop = false;
+    api.findingsPage({ id: sel, waived: true, limit: 1 }).then((p) => { if (!stop) setCurrent(p.items[0] ?? null); }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [sel, summary]);
+  if (!summary?.total) return <div className="empty" data-testid="no-issues">No findings.</div>;
   const stale = winfo?.stale.length ?? 0;
   const staleText = winfo ? winfo.waivers.filter((w) => winfo.stale.includes(w.index)).map((w) => w.check + (w.where ? " @ " + w.where : "")).join("; ") : "";
   const waiverFiles = winfo?.files?.length ? winfo.files : (winfo?.file ? [winfo.file] : []);
   const runBulkWaive = async () => {
-    if (!bulkReason.trim() || bulkBusy || !!cannotWaive || !waiveableRows.length) return;
+    if (!bulkReason.trim() || bulkBusy || !!cannotWaive || !nWaivable) return;
     setBulkBusy(true); setBulkErr(null);
     const reason = bulkReason.trim();
     const by = bulkBy.trim() || undefined;
     const until = bulkUntil.trim() || undefined;
     const file = (bulkFile || winfo?.file || waiverFiles[0] || "").trim() || undefined;
-    const payloads: Waiver[] = bulkMode === "by-check"
-      ? bulkChecks.map((check) => ({ check, reason, where: bulkWhere.trim() || undefined, by, until, file }))
-      : waiveableRows.map((f) => ({ check: f.check_id, fingerprint: f.fingerprint, reason, by, until, file }));
     let ok = 0, skipped = 0;
     let lastFile = file ?? "waivers/waivers.yaml";
     try {
+      const payloads: Waiver[] = bulkMode === "by-check"
+        ? bulkChecks.map((check) => ({ check, reason, where: bulkWhere.trim() || undefined, by, until, file }))
+        : (await fetchFindings(query, filtered)).items.filter((f) => !f.waived && f.check_id !== "COMPILE")
+          .map((f) => ({ check: f.check_id, fingerprint: f.fingerprint, reason, by, until, file }));
       for (const w of payloads) {
         try {
           const r = await api.addWaiver(w);
@@ -1036,12 +1048,13 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
       setBulkBusy(false);
     }
   };
-  const exportFilteredCsv = () => {
+  const exportFilteredCsv = async () => {
+    const all = (await fetchFindings(query, filtered)).items;
     const proj = (project || "design").replace(/[^A-Za-z0-9_.-]/g, "_");
     const snap = (snapshotId || "filtered").slice(0, 12);
     downloadCsv(`findings-${proj}-${snap}-filtered.csv`, [
       ["severity", "check_id", "category", "title", "message", "instance_path", "endpoint_path", "file", "line", "column", "waived", "waiver_reason", "fingerprint"],
-      ...rows.map((f) => [f.severity, f.check_id, f.category, f.title, f.message, f.instance_path ?? "", f.endpoint_path ?? "", f.file ?? "", f.line, f.column, f.waived ? "yes" : "no", f.waiver?.reason ?? "", f.fingerprint]),
+      ...all.map((f) => [f.severity, f.check_id, f.category, f.title, f.message, f.instance_path ?? "", f.endpoint_path ?? "", f.file ?? "", f.line, f.column, f.waived ? "yes" : "no", f.waiver?.reason ?? "", f.fingerprint]),
     ]);
   };
   const attachWaiverFile = (rawPath: string, idempotent = false): Promise<WaiversInfo | null> => {
@@ -1111,23 +1124,23 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
           <option value="none">no grouping</option><option value="check">group by check</option><option value="instance">group by instance</option></select>
         <label className="small pb-wchk" title="Waived findings were reviewed and accepted (waivers/waivers.yaml); they do not fail the check">
           <input type="checkbox" data-testid="pb-show-waived" checked={showWaived} onChange={(e) => setShowWaived(e.target.checked)} /> show waived ({nWaived})</label>
-        <span className="muted small">{rows.length} of {findings.length}</span>
+        <span className="muted small">{filtered} of {summary.total}</span>
         <button
           className={`small pb-waivers-btn${bulkOpen ? " on" : ""}`}
           data-testid="pb-bulk-waive"
-          disabled={!!cannotWaive || waiveableRows.length === 0}
-          title={cannotWaive ?? (waiveableRows.length ? `Waive ${waiveableRows.length} filtered finding(s)` : "No waiveable findings match the active filter")}
+          disabled={!!cannotWaive || nWaivable === 0}
+          title={cannotWaive ?? (nWaivable ? `Waive ${nWaivable} filtered finding(s)` : "No waiveable findings match the active filter")}
           onClick={() => {
             setBulkOpen((v) => !v);
             setBulkErr(null);
             if (!bulkOpen) {
-              setBulkMode(waiveableRows.length > 50 ? "by-check" : "fingerprints");
+              setBulkMode(nWaivable > 50 ? "by-check" : "fingerprints");
               setBulkWhere(scopeOnly && scope ? scope : "");
               setBulkFile(winfo?.file ?? waiverFiles[0] ?? "");
             }
           }}
         >
-          Bulk waive ({waiveableRows.length})…
+          Bulk waive ({nWaivable})…
         </button>
         <button
           className={`pb-waivers-btn${showWaivers ? " on" : ""}`}
@@ -1140,20 +1153,20 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
         <span className="pb-export">
           <a data-testid="pb-report-html" href={reportUrl("html")} download title="Self-contained HTML report: summary by check with explanations, every finding with its RTL lines, waivers">Report</a>
           <a data-testid="pb-report-csv" href={reportUrl("csv")} download
-             title={isFiltered ? `Export the ${rows.length} filtered finding(s) as CSV` : "CSV for spreadsheets (all findings)"}
-             onClick={isFiltered ? (e) => { e.preventDefault(); exportFilteredCsv(); } : undefined}>
-            {isFiltered ? `CSV (${rows.length})` : "CSV"}
+             title={isFiltered ? `Export the ${filtered} filtered finding(s) as CSV` : "CSV for spreadsheets (all findings)"}
+             onClick={isFiltered ? (e) => { e.preventDefault(); void exportFilteredCsv(); } : undefined}>
+            {isFiltered ? `CSV (${filtered})` : "CSV"}
           </a>
         </span>
       </div>
       {bulkOpen && (
         <div className="pb-waivers pb-bulk-waive" data-testid="pb-bulk-waive-form">
           <div className="pb-waivers-head">
-            <span><b>Bulk waive filtered</b> · {waiveableRows.length} finding{waiveableRows.length === 1 ? "" : "s"} ({bulkChecks.join(", ")})</span>
+            <span><b>Bulk waive filtered</b> · {nWaivable} finding{nWaivable === 1 ? "" : "s"} ({bulkChecks.join(", ")})</span>
             <button className="pbd-x" title="Close" onClick={() => setBulkOpen(false)}>×</button>
           </div>
           <div className="xrow small" style={{ flexWrap: "wrap", gap: 8 }}>
-            <label><input type="radio" checked={bulkMode === "fingerprints"} onChange={() => setBulkMode("fingerprints")} /> Individual findings ({waiveableRows.length})</label>
+            <label><input type="radio" checked={bulkMode === "fingerprints"} onChange={() => setBulkMode("fingerprints")} /> Individual findings ({nWaivable})</label>
             <label><input type="radio" checked={bulkMode === "by-check"} onChange={() => setBulkMode("by-check")} /> One rule per check ({bulkChecks.length})</label>
             {bulkMode === "by-check" && (
               <input data-testid="pb-bulk-where" style={{ width: 220 }} placeholder="Where scope/glob (empty = whole design)"
@@ -1171,8 +1184,8 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
                 {waiverFiles.map((wf) => <option key={wf} value={wf}>{wf}</option>)}
               </select>
             )}
-            <button className="primary" data-testid="pb-bulk-ok" disabled={!bulkReason.trim() || bulkBusy || !waiveableRows.length} onClick={runBulkWaive}>
-              {bulkBusy ? "Waiving…" : `Waive ${waiveableRows.length}`}
+            <button className="primary" data-testid="pb-bulk-ok" disabled={!bulkReason.trim() || bulkBusy || !nWaivable} onClick={runBulkWaive}>
+              {bulkBusy ? "Waiving…" : `Waive ${nWaivable}`}
             </button>
           </div>
           {bulkErr && <div className="error small" data-testid="pb-bulk-err">{bulkErr}</div>}
@@ -1288,7 +1301,7 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
         <div className="issues" data-testid="issues-list">
           {groups.map(([g, fs]) => (
             <div key={g || "all"}>
-              {g && <div className="pb-group" onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>{closed[g] ? "▸" : "▾"} {g} <span className="muted">({fs.length})</span></div>}
+              {g && <div className="pb-group" onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>{closed[g] ? "▸" : "▾"} {g} <span className="muted">({data?.groups[g] ?? fs.length})</span></div>}
               {!closed[g] && fs.slice(0, Math.max(0, limit - idx)).map((f) => {
                 const i = idx++;
                 return (
@@ -1306,19 +1319,19 @@ export function ProblemsView({ findings, onOpenFinding, filter, only, scope, pro
                   </div>);
               })}
             </div>))}
-          {idx < rows.length && idx >= limit && (
+          {rows.length < filtered && (
             <div className="pb-more tbl-pager" data-testid="pb-more">
-              <span>Showing {idx} of {rows.length} findings</span>
+              <span>Showing {rows.length} of {filtered} findings</span>
               <button data-testid="pb-show-more" onClick={() => setLimit((n) => n + PAGE)}>
-                Show +{Math.min(PAGE, rows.length - idx)}
+                Show +{Math.min(PAGE, filtered - rows.length)}
               </button>
-              <button data-testid="pb-show-all" onClick={() => setLimit(rows.length)}>
-                Show all ({rows.length})
+              <button data-testid="pb-show-all" onClick={() => setLimit(filtered)}>
+                Show all ({filtered})
               </button>
               <span className="muted"> · narrow with filter, group by check, or use CSV / Report for all</span>
             </div>
           )}
-          {!rows.length && <div className="empty">No finding matches the filter.</div>}
+          {data && !filtered && <div className="empty">No finding matches the filter.</div>}
         </div>
         {current && <FindingDetail f={current} help={help[current.check_id]} onClose={() => setSel(null)} onOpen={() => onOpenFinding(current)}
           onTrace={onTrace} cannotWaive={noWaive(current)} waiveNow={waiveNow}
