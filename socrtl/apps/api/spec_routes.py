@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from socrtl.services import ecr_service as ECR
+from socrtl.services import spec_regmap as REGMAP
 from socrtl.services import spec_reuse as REUSE
 from socrtl.services.spec_draft import dump, is_draft
 from socrtl.services.trace_service import author
@@ -88,6 +89,11 @@ class CopyItemIn(BaseModel):
     name: str
     id: str
     to: str = Field(pattern=OWNER)
+
+
+class RegImportIn(BaseModel):
+    name: str
+    text: str = Field(max_length=5_000_000)
 
 
 class ShellsIn(BaseModel):
@@ -565,6 +571,15 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
     def spec_reuse_copy(b: CopyItemIn) -> dict[str, Any]:
         to_kind, to_name = ("ecr", b.to[4:]) if b.to.startswith("ecr/") else ("spec", b.to)
         return reuse_run(lambda d: {"text": REUSE.copy_item(d, b.kind, b.name, b.id, to_kind, to_name)}, write=True)
+
+    @app.post("/api/spec/registers/import", tags=["spec"])
+    def spec_register_import(b: RegImportIn) -> dict[str, Any]:
+        """A register table (Markdown) from the text of a CSV, IP-XACT or SystemRDL file; nothing is written."""
+        try:
+            rows = REGMAP.import_rows(b.name, b.text)
+        except REGMAP.RegError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"table": REGMAP.table(rows), "count": len(rows)}
 
     @app.post("/api/spec/check", tags=["spec"])
     def spec_check(b: SpecIn) -> dict[str, Any]:

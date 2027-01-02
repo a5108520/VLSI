@@ -273,3 +273,19 @@ def test_register_suggestions_read_only_the_tables_they_need(tmp_path):
     app = FastAPI()
     register(app, never, RLock(), None, lambda: tmp_path, None, lambda attrs: SimpleNamespace(instances=(), files=()))
     assert TestClient(app).get("/api/spec/registers", params={"ip": "ip"}).json() == {"registers": []}
+
+
+def test_registers_are_imported_and_drawn(tmp_path):
+    from socrtl.services import spec_regmap as R
+
+    rows = R.import_rows("a.csv", "Offset,Name,Bits,Access\n0x00,CTRL,0,RW\n0x00,CTRL,3:1,RO\n")
+    xml = ('<m:c xmlns:m="x"><m:register><m:name>CTRL</m:name><m:addressOffset>\'h4</m:addressOffset><m:size>32</m:size>'
+           '<m:field><m:name>EN</m:name><m:bitOffset>0</m:bitOffset><m:bitWidth>1</m:bitWidth><m:access>read-write</m:access></m:field></m:register></m:c>')
+    assert R.import_rows("a.xml", xml) == [["0x04", "CTRL", "0", "RW", "", "EN"]]
+    rdl = 'addrmap a { reg { field { sw=rw; desc="go"; } EN[1] = 0; field { sw=r; } ST[3:1]; } CTRL @ 0x8; };'
+    assert R.import_rows("a.rdl", rdl) == [["0x08", "CTRL", "0", "RW", "0", "EN: go"], ["0x08", "CTRL", "3:1", "RO", "", "ST"]]
+    for name, text in (("a.rdl", "reg t { field {} f; }; t r @ 0;"), ("a.xml", "<!DOCTYPE a><a/>"), ("a.txt", "x"), ("a.csv", "x,y\n")):
+        with pytest.raises(R.RegError):
+            R.import_rows(name, text)
+    picture = R.bitfields(R.table(rows))
+    assert picture.count("<svg") == 1 and "[3:1] RO" in picture and R.bitfields("| A |\n|---|\n") == ""

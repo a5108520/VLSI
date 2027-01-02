@@ -21,6 +21,7 @@ from socrtl.services.export_service.dossier_io import io_section
 from socrtl.services.export_service.doc_layout import LAYOUT_CSS, LAYOUT_JS
 from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
+from socrtl.services.spec_regmap import bitfields
 from socrtl.services.spec_reuse import expand
 from socrtl.services.spec_context import context_diagram
 from socrtl.services.spec_figures import KINDS, figure
@@ -292,6 +293,9 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
         text = ""
         if written.is_file():
             text = markdown(re.sub(r"\A\s*# .*\n", "", written.read_text(encoding="utf-8-sig")))   # the title is the section's
+        registers = ""
+        if sid == "registers" and written.is_file():   # a picture of the bit fields under the tables
+            registers = bitfields(written.read_text(encoding="utf-8-sig"))
         if s["type"] == "generated":
             html = _generated(str(s.get("source", "")), model, data, schematic, detailed) + text
             if s.get("source") in ("diagram", "architecture", "schematic"):
@@ -317,6 +321,7 @@ def render_spec(model: DesignModel | None, root: Path, ip: str, schematic: dict[
             html = module_details(model, scope, _block_notes(written))
         else:
             html = text
+        html += registers
         if sid == "overview":
             html += charts
         if s.get("source") == "schematic":

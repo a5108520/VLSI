@@ -116,6 +116,12 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
       : `${d.replace(/\n*$/, "")}\n\n| Offset | Name | Bits | Access | Reset | Description |\n|---|---|---|---|---|---|\n${rows}\n`));
     return [`Added ${add.length} of ${registers.length} register(s) found. Check them, then Save.`];
   });
+  const regFile = useRef<HTMLInputElement>(null);
+  const importRegisters = (file: File) => run(async () => {
+    const r = await api.specImportRegisters(file.name, await file.text());
+    insert(r.table);
+    return [`Added ${r.count} row(s) from ${file.name}. Check them, then Save.`];
+  });
   const insert = (text: string) => setDraft((d) => `${d.replace(/\n*$/, "")}\n\n${text}\n`);
   const add = () => {
     const title = window.prompt("Section title");
@@ -278,6 +284,8 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
                 <button title="Build a drawing from a table of shapes and a table of connections" onClick={() => setPicture(drawingAt(draft, area.current?.selectionStart ?? draft.length))}>Diagram from tables (shapes, gates)</button>
                 {open.id === "registers" && <button disabled={busy} data-testid="spec-suggest-registers" onClick={suggestRegisters}
                   title="Add the registers found in the address decode of the RTL; check them, then Save">Find registers in RTL</button>}
+                {open.id === "registers" && <><button disabled={busy} title="Add the registers of a CSV, IP-XACT (.xml) or SystemRDL (.rdl) file" onClick={() => regFile.current?.click()}>Import registers</button>
+                  <input ref={regFile} type="file" accept=".csv,.xml,.rdl" aria-label="Register file" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) importRegisters(f); e.target.value = ""; }} /></>}
                 {open.id === "registers" && <button data-testid="spec-map-button" title="Every register of every block, with your base addresses" onClick={() => setMapping(true)}>Full address map</button>}
                 {open.id === "registers" && <button title="Add a filled-in register table that shows how to write one" onClick={() => insert("| Offset | Name | Bits | Access | Reset | Description |\n|---|---|---|---|---|---|\n| 0x00 | CTRL | 0 | RW | 0 | Example: 1 starts a transfer |\n| 0x00 | CTRL | 3:1 | RW | 0 | Example: burst size |\n| 0x04 | STATUS | 0 | RO | 0 | Example: 1 while busy |\n| 0x08 | IRQ_CLEAR | 0 | W1C | 0 | Example: write 1 to clear the interrupt |")}>Insert example table</button>}
                 <button title="Remove this section from the spec; its text file is kept" disabled={busy} onClick={remove}>Remove section</button>
