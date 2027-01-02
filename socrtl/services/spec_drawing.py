@@ -1,20 +1,16 @@
 """The ```drawing figure: shapes and connections listed in tables; the layout is made here, left to right.
 
-    shape <id> <kind> <colour> "label"
-    wire <id> <id> [arrow|line|bus] [pin N] "label"       (N: which input of the target, counted from the top)
-    direction down                                        (workflow: top to bottom instead of left to right)
+
+The lines of the figure and their layout: spec_drawing_layout.
 """
 
 from __future__ import annotations
 
 import html
-import re
 
 _INK, _LINE = "#1a1a1a", "#475569"
 COLOURS = {"white": "#ffffff", "blue": "#d8e8fb", "green": "#dcefd9", "orange": "#fde9d9", "purple": "#e7dcf5",
            "red": "#fbdcdc", "yellow": "#fff3b0", "gray": "#e5e7eb"}
-_SHAPE = re.compile(r'shape\s+(\w+)\s+([a-z0-9]+)\s+(\w+)\s+"(.*)"')
-_WIRE = re.compile(r'wire\s+(\w+)\s+(\w+)(?:\s+(arrow|line|bus))?(?:\s+pin\s+([1-9]\d?))?(?:\s+"(.*)")?')
 GATES = ("and", "nand", "or", "nor", "xor", "xnor", "not", "buffer")
 
 
@@ -134,128 +130,6 @@ def _layers(ids: list[str], wires: list[tuple]) -> tuple[dict[str, int], set[int
 
 
 def drawing(source: str) -> str:
-    kinds: dict[str, tuple[str, str, str]] = {}
-    wires: list[tuple[str, str, str, int, str]] = []
-    down = False
-    for line in (x.strip() for x in source.splitlines()):
-        if not line or line.startswith("#"):
-            continue
-        if line == "direction down":
-            down = True
-        elif m := _SHAPE.fullmatch(line):
-            if m[1] in kinds:
-                raise ValueError(f"two shapes are named {m[1]}")
-            kinds[m[1]] = (m[2], m[3], m[4])
-        elif m := _WIRE.fullmatch(line):
-            wires.append((m[1], m[2], m[3] or "arrow", int(m[4] or 0), m[5] or ""))
-        else:
-            raise ValueError(f"not a shape or wire line: {line}")
-    if not kinds:
-        raise ValueError("no shapes")
-    for a, b, *_rest in wires:
-        if a not in kinds or b not in kinds:
-            raise ValueError(f"wire {a} {b}: no shape with that name")
-    ids = list(kinds)
-    layer, back = _layers(ids, wires)
-    # input slots of every shape: the typed pin number, else the free ones in order
-    slot: dict[int, int] = {}
-    count: dict[str, int] = {}
-    for sid in ids:
-        into = [n for n, w in enumerate(wires) if w[1] == sid]
-        taken = {wires[n][3] for n in into if wires[n][3]}
-        free = (k for k in range(1, 200) if k not in taken)
-        for n in into:
-            slot[n] = wires[n][3] or next(free)
-        count[sid] = max([slot[n] for n in into], default=0)
-    boxes: dict[str, tuple[float, float, int, int]] = {}
-    x = 20
-    for column in range(max(layer.values()) + 1):
-        members = [i for i in ids if layer[i] == column]
-        y = 20
-        for sid in members:
-            w, h = _size(kinds[sid][0], count[sid])
-            boxes[sid] = (x, y, w, h)
-            y += h + 40
-        x += max((boxes[i][2] for i in members), default=0) + 90
-    if down:
-        return _down(kinds, wires, layer, back)
-    shapes = []
-    for sid, (kind, colour, label) in kinds.items():
-        bx, by, w, h = boxes[sid]
-        body = _shape(kind, bx, by, w, h, COLOURS.get(colour, "#ffffff"))
-        under = kind in GATES
-        text = (f'<text x="{bx + w / 2}" y="{by + h + 14 if under else by + h / 2 + 4}" font-size="12" '
-                f'text-anchor="middle" fill="{_INK}">{html.escape(label)}</text>') if label else ""
-        shapes.append(f"<g>{body}{text}</g>")
-    lines = []
-    bottom = max(by + h for _x, by, _w, h in boxes.values()) + 20
-    loops = 0
-    for n, (a, b, style, _pin, label) in enumerate(wires):
-        ax, ay, aw, ah = boxes[a]
-        bx, by, _bw, bh = boxes[b]
-        x1, y1, x2, y2 = ax + aw, ay + ah / 2, bx, by + bh * slot[n] / (count[b] + 1)
-        if n in back or layer[b] <= layer[a]:   # feedback runs under the drawing
-            low = bottom + loops * 12
-            loops += 1
-            points = [(x1, y1), (x1 + 20, y1), (x1 + 20, low), (x2 - 20, low), (x2 - 20, y2), (x2, y2)]
-            tx, ty = (x1 + x2) / 2, low - 4
-        else:
-            mid = x2 - 30 - (slot[n] % 5) * 8
-            points = [(x1, y1), (mid, y1), (mid, y2), (x2, y2)]
-            tx, ty = (mid + x2) / 2, y2 - 4
-        d = "M" + "L".join(f"{px:.0f} {py:.0f}" for px, py in points)
-        end = ' marker-end="url(#da)"' if style != "line" else ""
-        lines.append(f'<path d="{d}" fill="none" stroke="{_LINE}" stroke-width="{3.5 if style == "bus" else 1.5}"{end}/>')
-        if label:
-            lines.append(f'<text x="{tx:.0f}" y="{ty:.0f}" font-size="11" text-anchor="middle" fill="{_INK}">{html.escape(label)}</text>')
-    width = max(bx + w for bx, _y, w, _h in boxes.values()) + 30
-    height = bottom + loops * 12 + 10
-    marker = ('<defs><marker id="da" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" '
-              f'markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="{_LINE}"/></marker></defs>')
-    return (f'<div style="overflow-x:auto"><svg viewBox="0 0 {width} {height}" width="{width}" style="max-width:100%;height:auto" '
-            f'role="img" aria-label="drawing">{marker}{"".join(lines)}{"".join(shapes)}</svg></div>')
+    from socrtl.services.spec_drawing_layout import draw   # it imports the shapes from here
 
-
-def _down(kinds: dict, wires: list, layer: dict[str, int], back: set[int]) -> str:
-    """Workflow: one row per step, top to bottom; a loop back runs up the right side."""
-    rows = [[i for i in kinds if layer[i] == n] for n in range(max(layer.values()) + 1)]
-    size = {i: ((150, 70) if kinds[i][0] == "diamond" else (150, 46)) for i in kinds}
-    span = max(sum(size[i][0] + 60 for i in row) for row in rows)
-    boxes: dict[str, tuple[float, float, int, int]] = {}
-    y = 20
-    for row in rows:
-        x = 20 + (span - sum(size[i][0] + 60 for i in row)) / 2
-        for i in row:
-            w, h = size[i]
-            boxes[i] = (x, y, w, h)
-            x += w + 60
-        y += max(size[i][1] for i in row) + 50
-    out = []
-    loops = 0
-    for n, (a, b, style, _pin, label) in enumerate(wires):
-        ax, ay, aw, ah = boxes[a]
-        bx, by, bw, bh = boxes[b]
-        if n in back or layer[b] <= layer[a]:
-            side = span + 40 + loops * 14
-            loops += 1
-            points = [(ax + aw, ay + ah / 2), (side, ay + ah / 2), (side, by + bh / 2), (bx + bw, by + bh / 2)]
-            tx, ty = side - 4, (ay + by) / 2
-        else:
-            x1, y1, x2 = ax + aw / 2, ay + ah, bx + bw / 2
-            mid = by - 25
-            points = [(x1, y1), (x1, mid), (x2, mid), (x2, by)]
-            tx, ty = x2 + 6, by - 8
-        d = "M" + "L".join(f"{px:.0f} {py:.0f}" for px, py in points)
-        end = ' marker-end="url(#da)"' if style != "line" else ""
-        out.append(f'<path d="{d}" fill="none" stroke="{_LINE}" stroke-width="{3.5 if style == "bus" else 1.5}"{end}/>')
-        if label:
-            out.append(f'<text x="{tx:.0f}" y="{ty:.0f}" font-size="11" fill="{_INK}">{html.escape(label)}</text>')
-    for sid, (kind, colour, label) in kinds.items():
-        x, y_, w, h = boxes[sid]
-        text = f'<text x="{x + w / 2:.0f}" y="{y_ + h / 2 + 4:.0f}" font-size="12" text-anchor="middle" fill="{_INK}">{html.escape(label)}</text>' if label else ""
-        out.append(f"<g>{_shape(kind, x, y_, w, h, COLOURS.get(colour, '#ffffff'))}{text}</g>")
-    width, height = span + 60 + loops * 14, max(y_ + h for _x, y_, _w, h in boxes.values()) + 20
-    marker = ('<defs><marker id="da" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" '
-              f'markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="{_LINE}"/></marker></defs>')
-    return (f'<div style="overflow-x:auto"><svg viewBox="0 0 {width:.0f} {height:.0f}" width="{width:.0f}" style="max-width:100%;height:auto" '
-            f'role="img" aria-label="drawing">{marker}{"".join(out)}</svg></div>')
+    return draw(source)

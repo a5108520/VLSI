@@ -318,3 +318,20 @@ def test_text_marks_leave_rtl_expressions_alone():
     page = markdown("1. reset\n2. start\n\nWarning: hot\nsurface\n\n---\n\nNote: n")
     assert '<ol start="1"><li>reset</li><li>start</li></ol>' in page and "<hr>" in page
     assert '<div class="callout warning"><b>Warning:</b> hot surface</div>' in page and 'callout note' in page
+
+
+def test_drawing_styles_groups_parents_and_notes():
+    from socrtl.services.spec_drawing import drawing
+
+    plain = drawing('shape a box blue "A"\nshape b box blue "B"\nwire a b bus "x"')
+    assert 'stroke-width="3.5"' in plain and plain.count("<svg") == 1
+    page = drawing("\n".join([
+        'shape p box gray "Parent"', 'shape a box blue dashed "A\\nsecond" in p', 'shape b box blue "B" in p', 'shape c box green "C"',
+        'shape clk box white "clk"', 'wire a b both dashed red "req" note "2-FF sync"', 'wire b c arrow', 'wire clk c top "clk"',
+        'group g blue dotted "PD" : c', 'note a "added"', 'legend "dashed = planned"', 'same a c']))
+    for piece in ("Parent", "PD", "2-FF sync", "dashed = planned", "marker-start", "da-red", 'stroke-dasharray="7 4"', "<tspan", "added"):
+        assert piece in page, piece
+    assert "Parent" in drawing('shape p box gray "Parent"\nshape a box blue "A" in p\nshape x box blue "X"\nwire x p')
+    for bad in ('shape a box blue "A" in a', 'shape a box blue "A"\ngroup g red "G" : z', 'direction down\nshape a box blue "A"\nsame a a'):
+        with pytest.raises(ValueError):
+            drawing(bad)
