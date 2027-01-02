@@ -21,6 +21,13 @@ const cell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls
 const acell = v => (v == null ? '<td class="nv">-</td>' : '<td class="c ' + lvCls(v) + '">' + fmt(v) + '</td>');
 const STATTIP = { Draft: 'Waiting for the engineer: personal goals and L&D plan', GoalsReview: 'Personal goals submitted: waiting for the reviewer to confirm', GoalsSet: 'Personal goals confirmed: waiting for the self-evaluation of the engineer', SelfEvaluated: 'Waiting for the reviewer', Reviewed: 'Waiting for the approver: final approval', Approved: 'Approved: the final levels are official' };
 const pill = (s, e) => '<span class="badge st-' + esc(s) + '" style="background:' + SCOL[s] + '" title="' + esc(s === 'Draft' && e && e.goalStage ? 'Waiting for the engineer: personal goals' : STATTIP[s] || '') + '">' + STAT[s] + '</span>';
+const AV_COLS = ['#2563eb', '#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48'];
+const engAv = nm => {
+  const s = String(nm || '?').trim();
+  const ini = s.split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return '<span class="eng-av" style="background:' + AV_COLS[Math.abs(h) % AV_COLS.length] + '">' + esc(ini) + '</span>';
+};
 const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
 const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
 
@@ -286,12 +293,13 @@ function skillRadarChart(skills, shortScope, showSubs, focusSkill) {
     '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
     '</div></div>';
 }
-function sectionRadarChart(secs, skills, focusKey) {
+function sectionRadarChart(secs, skills, focusKey, showSubs, focusSkill) {
   const skList = Array.isArray(skills) ? skills : [];
   if (skList.length < 3) {
     return '<p class="none" style="padding:20px 6px;text-align:center">Radar view needs at least 3 skills.</p>';
   }
   const tc = themeChartColors();
+  const clip = (s, n) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n - 1) + '\u2026' : s; };
   const palette = tc.skillCols || ['#2563eb', '#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48'];
   const allRows = Array.isArray(secs) ? secs : [];
   const secOnly = allRows.filter(s => !s.dept);
@@ -300,7 +308,9 @@ function sectionRadarChart(secs, skills, focusKey) {
   const labelOf = s => s.allDepts ? 'All depts' : s.dept ? s.dname : (s.name || s.section);
   const titleOf = s => s.allDepts ? 'All departments' : s.dept ? 'Department ' + s.dname : 'Section ' + (s.name || s.section);
   const destOf = s => s.dept || M.me.role === 'Guest' ? '#sections/section' : '#heatmap/' + esc(s.section);
-  const tgtOf = (s, sk) => (s.skillTargets && s.skillTargets[sk.code] != null ? s.skillTargets[sk.code] : (sk.target != null ? sk.target : s.target)) || 0;
+  const tgtOfAx = (s, ax) => (s.skillTargets && s.skillTargets[ax.code] != null ? s.skillTargets[ax.code] : (ax.target != null ? ax.target : s.target)) || 0;
+  const valOfAx = (s, ax) => ax.isSub ? (s.subSkills || {})[ax.id] : (s.skills || {})[ax.code];
+
   let validFocus;
   if (items.length === 1) validFocus = items[0].key;
   else if (focusKey === 'All') validFocus = 'All';
@@ -314,36 +324,67 @@ function sectionRadarChart(secs, skills, focusKey) {
       '</div>'
     : '';
 
-  const cx = 190, cy = 132, R = 86, n = skList.length;
+  let subFltHtml = '';
+  let axes = [];
+  if (!showSubs) {
+    axes = skList.map(sk => ({ code: sk.code, label: sk.code, full: sk.name, target: sk.target || 0, isSub: false }));
+  } else {
+    const withSubs = skList.filter(sk => sk.subs && sk.subs.length > 0);
+    const validSk = focusSkill && focusSkill !== 'All' && skList.some(sk => sk.code === focusSkill) ? focusSkill : 'All';
+    if (withSubs.length >= 2) {
+      subFltHtml = '<div class="skradar-flt">' +
+        '<button type="button" class="' + (validSk === 'All' ? 'on' : '') + '" data-hsecrsk="All">All sub-skills</button>' +
+        withSubs.map(sk => '<button type="button" class="' + (validSk === sk.code ? 'on' : '') + '" data-hsecrsk="' + esc(sk.code) + '">' + esc(sk.code) + ' (' + sk.subs.length + ')</button>').join('') +
+        '</div>';
+    }
+    const src = validSk === 'All' ? skList : skList.filter(sk => sk.code === validSk);
+    const totalCount = src.reduce((acc, sk) => acc + ((sk.subs && sk.subs.length) ? sk.subs.length : 1), 0);
+    for (const sk of src) {
+      if (sk.subs && sk.subs.length) {
+        for (const b of sk.subs) {
+          const lbl = validSk !== 'All' ? clip(b.name, 16) : (totalCount <= 12 ? (sk.code + ':' + clip(b.name, 8)) : clip(b.name, 9));
+          axes.push({ id: b.id, code: sk.code, label: lbl, full: sk.name + ' \u203a ' + b.name, target: sk.target || 0, isSub: true });
+        }
+      } else {
+        axes.push({ code: sk.code, label: sk.code, full: sk.name, target: sk.target || 0, isSub: false });
+      }
+    }
+  }
+  if (axes.length < 3) {
+    return fltHtml + subFltHtml + '<p class="none" style="padding:20px 6px;text-align:center">Radar view needs at least 3 axes; pick <b>All sub-skills</b> or switch to <b>By skill</b>.</p>';
+  }
+
+  const cx = 190, cy = 132, R = axes.length > 10 ? 80 : 86, n = axes.length;
   const pt = (idx, val) => {
     const ang = -Math.PI / 2 + (idx * 2 * Math.PI / n);
     const rr = Math.max(0, Math.min(5, val || 0)) / 5 * R;
     return [cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr];
   };
   const poly = vals => vals.map((v, i) => pt(i, v).map(c => c.toFixed(1)).join(',')).join(' ');
-  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(skList.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
-  const lblFs = n > 10 ? 9 : 11;
-  const spokes = skList.map((sk, i) => {
+  const webs = [1, 2, 3, 4, 5].map(lv => '<polygon points="' + poly(axes.map(() => lv)) + '" fill="none" stroke="' + tc.grid + '" stroke-width="' + (lv === 5 ? 1.4 : 1) + '"/>').join('');
+  const lblFs = n > 12 ? 8.5 : n > 8 ? 9.5 : 11;
+  const lblRad = n > 10 ? 6.15 : 6.0;
+  const spokes = axes.map((ax, i) => {
     const [x2, y2] = pt(i, 5);
-    const [lx, ly] = pt(i, 6.0);
+    const [lx, ly] = pt(i, lblRad);
     const anchor = Math.abs(lx - cx) < 12 ? 'middle' : (lx > cx ? 'start' : 'end');
-    const tip = sk.name + '|Target: ' + (sk.target || 0) + ' / 5';
+    const tip = ax.full + '|Target: ' + (ax.target || 0) + ' / 5';
     return '<line x1="' + cx + '" y1="' + cy + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + tc.grid + '"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.5).toFixed(1) + '" text-anchor="' + anchor + '" font-size="' + lblFs + '" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(tip) + '">' + esc(sk.code) + '</text>';
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.5).toFixed(1) + '" text-anchor="' + anchor + '" font-size="' + lblFs + '" font-weight="700" fill="' + tc.text + '" data-tip="' + esc(tip) + '">' + esc(ax.label) + '</text>';
   }).join('');
 
   let defs = '', shapes = '', leg = '';
   if (validFocus === 'All') {
     shapes = items.map((s, si) => {
       const col = palette[si % palette.length];
-      const vals = skList.map(sk => (s.skills || {})[sk.code] || 0);
+      const vals = axes.map(ax => valOfAx(s, ax) || 0);
       const pg = '<polygon points="' + poly(vals) + '" fill="' + col + '" fill-opacity="0.08" stroke="' + col + '" stroke-width="2"/>';
-      const dots = skList.map((sk, i) => {
-        const v = (s.skills || {})[sk.code];
-        const t = tgtOf(s, sk);
+      const dots = axes.map((ax, i) => {
+        const v = valOfAx(s, ax);
+        const t = tgtOfAx(s, ax);
         const [x, y] = pt(i, v || 0);
-        const tip = titleOf(s) + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + (M.me.role === 'Guest' ? '' : '|Click to open');
-        return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.6" fill="' + col + '" stroke="#fff" stroke-width="1.2" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
+        const tip = titleOf(s) + ' \u00b7 ' + ax.full + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + (M.me.role === 'Guest' ? '' : '|Click to open');
+        return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (n > 12 ? 3.0 : 3.6) + '" fill="' + col + '" stroke="#fff" stroke-width="1.2" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
       }).join('');
       return pg + dots;
     }).join('');
@@ -352,30 +393,30 @@ function sectionRadarChart(secs, skills, focusKey) {
       '</div>';
   } else {
     const s = items.find(x => x.key === validFocus) || items[0];
-    const tVals = skList.map(sk => tgtOf(s, sk));
-    const aVals = skList.map(sk => (s.skills || {})[sk.code] || 0);
+    const tVals = axes.map(ax => tgtOfAx(s, ax));
+    const aVals = axes.map(ax => valOfAx(s, ax) || 0);
     defs = '<defs><linearGradient id="secRadarFill" x1="0" y1="0" x2="1" y2="1">' +
       '<stop offset="0%" stop-color="' + tc.radarFillA + '" stop-opacity="0.34"/>' +
       '<stop offset="100%" stop-color="' + tc.radarFillB + '" stop-opacity="0.24"/>' +
       '</linearGradient></defs>';
     const tgtPoly = '<polygon points="' + poly(tVals) + '" fill="none" stroke="' + tc.radarTarget + '" stroke-width="2" stroke-dasharray="5 4"/>';
     const actPoly = '<polygon points="' + poly(aVals) + '" fill="url(#secRadarFill)" stroke="' + tc.radarStroke + '" stroke-width="2.2"/>';
-    const dots = skList.map((sk, i) => {
-      const v = (s.skills || {})[sk.code];
+    const dots = axes.map((ax, i) => {
+      const v = valOfAx(s, ax);
       const t = tVals[i];
       const diff = v == null ? null : Math.round((v - t) * 10) / 10;
       const gapTxt = diff == null ? 'No approved ratings yet' : ('Gap: ' + (diff >= 0 ? '+' : '') + fmt(diff));
       const [x, y] = pt(i, v || 0);
-      const tip = titleOf(s) + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + '|' + gapTxt + (M.me.role === 'Guest' ? '' : '|Click to open');
-      return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
+      const tip = titleOf(s) + ' \u00b7 ' + ax.full + '|Avg: ' + fmt(v) + ' / 5|Target: ' + t + '|' + gapTxt + (M.me.role === 'Guest' ? '' : '|Click to open');
+      return '<circle class="sl" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (n > 12 ? 3.6 : 4.5) + '" fill="' + tc.radarStroke + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-go="' + destOf(s) + '" data-tip="' + esc(tip) + '"/>';
     }).join('');
     shapes = tgtPoly + actPoly + dots;
     leg = '<div class="legend" style="justify-content:center;margin-top:4px">' +
-      '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(labelOf(s)) + ')</span>' +
+      '<span><i style="background:' + tc.radarStroke + '"></i>Actual (' + esc(labelOf(s)) + (showSubs ? ' \u00b7 ' + n + ' sub-skills' : '') + ')</span>' +
       '<span><i style="background:' + tc.radarTarget + '"></i>Target</span>' +
       '</div>';
   }
-  return fltHtml + '<div class="skradar"><svg viewBox="0 0 380 268" width="100%">' + defs + webs + spokes + shapes + '</svg>' + leg + '</div>';
+  return fltHtml + subFltHtml + '<div class="skradar"><svg viewBox="0 0 380 268" width="100%">' + defs + webs + spokes + shapes + '</svg>' + leg + '</div>';
 }
 const statusLegend = () => '<div class="legend">' + DORDER.map(s => '<span><i style="background:' + SCOL[s] + '"></i>' + STAT[s] + '</span>').join('') + '</div>';
 function levelDefSummary(skillCode, subId, lv) {
@@ -514,7 +555,7 @@ let engExportCtx = null;
 const exportBar = () => '<span class="sp"></span><button class="btn" data-exp="copy">Copy</button><button class="btn" data-exp="csv">CSV</button><button class="btn" data-exp="xlsx">Excel</button><button class="btn" data-exp="print">PDF / Print</button>';
 function cleanCellText(el) {
   const c = el.cloneNode(true);
-  c.querySelectorAll('.fl, .cx, .gmk, .tg, .ptag').forEach(x => x.remove());
+  c.querySelectorAll('.fl, .cx, .gmk, .tg, .ptag, .eng-av').forEach(x => x.remove());
   let s = (c.textContent || '').replace(/\s+/g, ' ').trim();
   if (el.tagName === 'TH') s = s.replace(/\s*[\u25B8\u25BE\u2191\u2193]+$/, '').trim();
   return s;
@@ -625,6 +666,8 @@ S.homeSkillChart = null;
 S.homeTrendChart = null;
 S.homeRadarSkill = 'All';
 S.homeSecRadar = null;
+S.homeSecSubs = false;
+S.homeSecRadarSkill = 'All';
 S.homeDept = 'All';
 const effSkillChart = () => S.homeSkillChart || 'radar';
 const effTrendChart = () => S.homeTrendChart || 'stack';
@@ -644,6 +687,21 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-hskc
 document.addEventListener('click', e => { const b = e.target.closest('[data-htrend]'); if (b) { S.homeTrendChart = b.dataset.htrend; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hrsk]'); if (b) { S.homeRadarSkill = b.dataset.hrsk; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hsecr]'); if (b) { S.homeSecRadar = b.dataset.hsecr; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hsecrsk]'); if (b) { S.homeSecRadarSkill = b.dataset.hsecrsk; redrawHomeLocal(); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-hsecsub]');
+  if (!b) return;
+  S.homeSecSubs = !S.homeSecSubs;
+  if (S.homeSecSubs && S.homeView === 'skill' && S.secExp.size === 0 && homeCacheValid()) {
+    const hd = homeCache.data;
+    const keys = (hd.departments || []).length > 1
+      ? hd.departments.map(dp => 'dept:' + dp.department).concat(hd.sections.map(s => 'sec:' + s.department + '/' + s.name))
+      : hd.sections.map(s => 'sec:' + s.department + '/' + s.name);
+    if (keys.length <= 4) keys.forEach(k => S.secExp.add(k));
+    else if (keys.length) S.secExp.add(keys[0]);
+  }
+  redrawHomeLocal();
+});
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-secexp]');
   if (!b || e.target.closest('[data-go]')) return;
@@ -860,8 +918,8 @@ function renderHome(h) {
   const secs = h.department && multiD ? base.concat([Object.assign({ dept: true, allDepts: true, dname: 'All departments', section: 'All', key: 'all' }, h.department)]) : base;
   let sec = '', cap = '', leg = '';
   if (S.homeView === 'radar') {
-    cap = 'Avg final level across skills &middot; click a section pill to isolate vs. target';
-    sec = sectionRadarChart(secs, h.skills, S.homeSecRadar);
+    cap = 'Avg final level across ' + (S.homeSecSubs ? 'sub-skills' : 'skills') + ' &middot; click a section pill to isolate vs. target';
+    sec = sectionRadarChart(secs, h.skills, S.homeSecRadar, S.homeSecSubs, S.homeSecRadarSkill);
     leg = '';
   } else if (S.homeView === 'status') {
     cap = 'Engineers by status &middot; (n) = engineers in section';
@@ -889,10 +947,22 @@ function renderHome(h) {
         const diff = avg == null ? null : Math.round((avg - tgt) * 10) / 10;
         const diffTxt = diff == null ? 'No approved ratings yet' : (diff >= 0 ? '+' + fmt(diff) + ' (meets target)' : fmt(diff) + ' vs target');
         const met = avg != null && avg >= tgt;
-        return '<div class="ssrow"><span class="ssname" title="' + esc(sk.name) + '"><i class="sdot" style="background:' + col(sk.code) + '"></i><span class="sslabel">' + esc(sk.name) + '</span></span>' +
+        const parentRow = '<div class="ssrow"><span class="ssname" title="' + esc(sk.name) + '"><i class="sdot" style="background:' + col(sk.code) + '"></i><span class="sslabel">' + esc(sk.name) + '</span></span>' +
           '<div class="t"><i style="width:' + (avg == null ? 0 : avg / 5 * 100) + '%;background:' + col(sk.code) + '" data-tip="' + esc(title + ' \u00b7 ' + sk.name + '|Avg: ' + fmt(avg) + ' / 5 \u00b7 Target: ' + tgt + '|' + diffTxt) + '"></i>' +
           '<u class="tk" style="left:' + tgt / 5 * 100 + '%" data-tip="' + esc('Target|Target ' + tgt + ' for ' + sk.name + ' in ' + title + ' (set in Admin > Targets / Team targets).') + '"></u></div>' +
           '<span class="ssv' + (met ? ' met' : '') + '">' + fmt(avg) + ' / ' + tgt + '</span></div>';
+        if (!S.homeSecSubs || !(sk.subs && sk.subs.length)) return parentRow;
+        const subRows = sk.subs.map(b => {
+          const ba = (s.subSkills || {})[b.id];
+          const bDiff = ba == null ? null : Math.round((ba - tgt) * 10) / 10;
+          const bDiffTxt = bDiff == null ? 'No approved ratings yet' : (bDiff >= 0 ? '+' + fmt(bDiff) + ' (meets target)' : fmt(bDiff) + ' vs target');
+          const bMet = ba != null && ba >= tgt;
+          return '<div class="ssrow is-sub"><span class="ssname" title="' + esc(sk.name + ' \u203a ' + b.name) + '"><i class="sdot" style="background:' + col(sk.code) + '"></i><span class="sslabel">' + esc(b.name) + '</span></span>' +
+            '<div class="t"><i style="width:' + (ba == null ? 0 : ba / 5 * 100) + '%;background:' + col(sk.code) + '" data-tip="' + esc(title + ' \u00b7 ' + sk.name + ' \u203a ' + b.name + '|Avg: ' + fmt(ba) + ' / 5 \u00b7 Target: ' + tgt + '|' + bDiffTxt) + '"></i>' +
+            '<u class="tk" style="left:' + tgt / 5 * 100 + '%"></u></div>' +
+            '<span class="ssv' + (bMet ? ' met' : '') + '">' + fmt(ba) + ' / ' + tgt + '</span></div>';
+        }).join('');
+        return parentRow + subRows;
       }).join('');
       return head + '<div class="ssub">' + details + '</div>';
     }).join('');
@@ -914,7 +984,8 @@ function renderHome(h) {
       ? '<p class="cap">' + esc(shortScope) + (S.homeSubs ? ' sub-skill' : ' skill') + ' avg vs. target (hover a point for details)</p>' + skillRadarChart(h.skills, shortScope, S.homeSubs, S.homeRadarSkill)
       : '<p class="cap">' + esc(shortScope) + ' avg / 5, red line = target (hover it for details)</p><div class="sklist">' + skillRows + '</div>') + '</div>';
   const secBody = S.homeView === 'radar' ? '<div class="secradar">' + sec + '</div>' : '<div class="seclist">' + sec + '</div>';
-  const secCard = '<div class="card"><h3>Section <span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + view('radar', 'Radar') + '</span></h3><div class="cap">' + cap + '</div>' + secBody + leg + '</div>';
+  const secSubBtn = (S.homeView === 'skill' || S.homeView === 'radar') ? '<button class="btn" data-hsecsub="1">' + (S.homeSecSubs ? 'Hide' : 'Show') + ' sub-skills</button>' : '';
+  const secCard = '<div class="card"><h3>Section <span class="skctl"><span class="sg">' + view('skill', 'By skill') + view('status', 'By status') + view('level', 'By level') + view('radar', 'Radar') + '</span>' + secSubBtn + '</span></h3><div class="cap">' + cap + '</div>' + secBody + leg + '</div>';
   const homeGrid = '<div class="hg">' +
     '<div class="card span2"><h3>' + (effTrendChart() === 'stack' ? 'Skill maturity distribution (L1&ndash;L5)' : 'Average final level by year (approved)') +
     ' <span class="skctl"><span class="sg"><button class="' + (effTrendChart() === 'stack' ? 'on' : '') + '" data-htrend="stack">Stacked L1&ndash;L5</button><button class="' + (effTrendChart() === 'compare' ? 'on' : '') + '" data-htrend="compare">Target vs Final</button></span><span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></span></h3>' +
@@ -952,7 +1023,7 @@ async function pageSections(tab) {
   const gm = d.sections.length > 0;
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
-    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
+    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
 
   const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
@@ -1231,7 +1302,7 @@ async function pageEngineers(mode, focus) {
     }
     return '<td class="c ' + lvCls(valShown) + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + valShown + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</td>';
   };
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
   const draw = () => {
     const editingGoals = isEditing();
@@ -1257,12 +1328,15 @@ async function pageEngineers(mode, focus) {
     body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(allEngineers) + '</td><td class="l chipcell">' + chips(allEngineers) + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(allEngineers) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup> / 3<sup>F</sup></span> Provisional Self / Reviewer / Draft Final (dashed, not yet approved)</span></div>';
+    const skWithSubs = sk.filter(c => (sm[c] || []).length > 0);
+    const allSubExp = skWithSubs.length > 0 && skWithSubs.every(c => S.colExp.has(c));
     $('#view').innerHTML = '<h2 class="pg">Engineers - skill levels</h2><p class="lead">One list of all engineers: group it by section (click a section to expand it on this page) or show it flat. Click an engineer to open the detail panel, a column to sort, and the arrow on a skill column to expand it into sub-skills. Hover any skill cell for its level definition and personal goal comparison. Showing ' + (flat ? shown + ' of ' + total + ' engineers' : shown + ' expanded engineers (' + total + ' in total)') + '.</p>' +
       tabs(flat ? 'flat' : 'section') + (f.q && QL[f.q] ? '<div class="qchip">Showing: <b>' + esc(QL[f.q]) + '</b> <button class="linkbtn" id="qClear">Clear</button></div>' : '') +
       '<div class="flt">' + (M.departments && M.departments.length > 1 ? '<label>Department ' + opt('eDept', M.departments, f.department) + '</label>' : '') + '<label>Section ' + opt('eSec', M.sections, f.section) + '</label><label>Manager ' + opt('eMgr', M.managers, f.manager) + '</label><label>Status <select id="eSt"><option value="All">All</option>' + DORDER.map(s => '<option value="' + s + '" ' + (f.status === s ? 'selected' : '') + '>' + STAT[s] + '</option>').join('') + '</select></label>' +
       '<label>vs Goal <select id="eGoal"><option value="All"' + (!f.goal || f.goal === 'All' ? ' selected' : '') + '>All</option><option value="below"' + (f.goal === 'below' ? ' selected' : '') + '>Any below goal</option><option value="met"' + (f.goal === 'met' ? ' selected' : '') + '>All met / above</option><option value="none"' + (f.goal === 'none' ? ' selected' : '') + '>No goal / not rated</option></select></label>' +
       '<label>Skill level &le; <input id="eLte" value="' + esc(f.lte) + '"></label><label>Experience &ge; <input id="eExp" value="' + esc(f.expMin) + '"></label></div>' +
       '<div class="tabs">' + (flat ? '' : '<button class="btn" id="coAll">Collapse all</button><button class="btn" id="exAll">Expand all</button>') +
+      (skWithSubs.length ? '<button type="button" class="btn" id="btnToggleSubs">' + (allSubExp ? 'Hide' : 'Show') + ' sub-skills</button>' : '') +
       '<label class="togpill"><input type="checkbox" id="tShowGoal"' + (S.showGoal ? ' checked' : '') + '> vs Personal goal</label>' +
       '<label class="togpill"><input type="checkbox" id="tShowProg"' + (S.showProg ? ' checked' : '') + '> Include Self / Rev.</label>' +
       (canEditGoals ? '<button type="button" class="btn' + (editingGoals ? ' pri' : '') + '" id="btnEditGoals" title="Edit Personal goal, Self-eval, Reviewer, or Final inline in this table (Admin)">&#9998; ' + (editingGoals ? 'Editing (Admin)' : 'Admin edit') + '</button>' : '') +
@@ -1329,6 +1403,11 @@ async function pageEngineers(mode, focus) {
           note(err.message, false);
         }
       };
+    };
+    if ($('#btnToggleSubs')) $('#btnToggleSubs').onclick = () => {
+      if (allSubExp) skWithSubs.forEach(c => S.colExp.delete(c));
+      else skWithSubs.forEach(c => S.colExp.add(c));
+      pageEngineers(mode, focus);
     };
     if ($('#btnEditGoals')) $('#btnEditGoals').onclick = async () => {
       if (S.editGoals && S.goalDraft.size && !(await mConfirm('Discard unsaved edits?', 'You have ' + S.goalDraft.size + ' unsaved change(s). Discard them and exit edit mode?', 'Discard'))) return;

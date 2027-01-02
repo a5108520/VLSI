@@ -771,11 +771,11 @@
       const expAttr = isTot ? '' : (' data-cap-exp="' + esc(label) + '"');
       return '<td class="l' + (isTot ? '' : ' pl-scexp') + '"' + expAttr + ' data-tip="' + esc(scTip) + '">' +
         '<div class="pl-sctop">' +
-          (isTot ? '<b>' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><span class="secpill">' + esc(label) + '</span>') +
+          (isTot ? '<b class="pl-scname">' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b class="pl-scname">' + esc(label) + '</b>') +
           '<span class="pl-bf ' + tsCls + '">' + tsTxt + '</span></div>' +
         '<div class="pl-scsub">' + count + ' HC &middot; <span class="pl-frtxt">' + r1(freeFte) + ' free (' + pct + '%)</span></div>' +
         '<div class="pl-scem">~' + r1(freeEmScaled) + ' free ' + uQtr + ' &middot; ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' ready &middot; ' + (g.leads ? (g.leads + 'L') : '<span class="pl-warn-txt">0 leads</span>') + '</div>' +
-        '<div class="pl-bar" style="height:5px;margin-top:4px;max-width:140px"><i class="' + bCls + '" style="width:' + Math.min(100, pct) + '%"></i></div></td>';
+        '<div class="pl-bar" style="height:4px;margin-top:5px;max-width:140px"><i class="' + bCls + '" style="width:' + Math.min(100, pct) + '%"></i></div></td>';
     };
 
     const multInfoByLv = Object.fromEntries(d.multipliers.map(m => [m.level, m]));
@@ -848,15 +848,16 @@
       if (c.l45 === 0) return { code: k.code, rank: 3, cls: 'amb', reason: 'No L4+ lead \u00b7 ' + c.l3 + 'R', rdyVal };
       return null;
     }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.rdyVal - b.rdyVal);
-    const riskStripHtml = bottleneckItems.length
-      ? '<div class="pl-rstrip"><span class="pl-rlbl">&#9888; Skill bottlenecks (' + bottleneckItems.length + ')</span>' +
+    const riskInlineHtml = bottleneckItems.length
+      ? '<div class="pl-mwarn"><span class="pl-rlbl">&#9888; Bottlenecks (' + bottleneckItems.length + ')</span>' +
           bottleneckItems.map(it =>
             '<button type="button" class="pl-rchip ' + it.cls + '" data-tf-scope="All" data-tf-skill="' + esc(it.code) + '" title="Click to open Talent Finder for ' + esc(it.code) + '">' +
               '<b>' + esc(it.code) + '</b> <span>' + esc(it.reason) + '</span> <small>L3+ ' + r1(it.rdyVal) + ' ' + uLbl + '</small>' +
             '</button>'
           ).join('') +
         '</div>'
-      : '<div class="pl-rstrip ok">&#10004; <b>All skills covered</b> &mdash; every skill has &ge;2 L3+ engineers and &ge;1 L4+ lead.</div>';
+      : '';
+    const allOkBadge = !bottleneckItems.length ? '<span class="pl-bf ok">&#10004; All covered</span>' : '';
 
     const subBySk = new Map();
     d.subRisk.forEach(s => { if (!subBySk.has(s.skill)) subBySk.set(s.skill, []); subBySk.get(s.skill).push(s); });
@@ -884,6 +885,7 @@
     const totEmTot = (sum.estEmQtr != null ? sum.estEmQtr : 0) * uMult;
     const demandNote = sum.plannedDemandEm > 0 ? ('|Planned demand (' + d.period + '): ' + r1(sum.plannedDemandEm * uMult) + ' ' + uQtr) : '';
     const freeKpiTip = 'Sum of (free % / 100) across all engineers in ' + d.period + '.|Actual booked: ' + r1(sum.actualBookedFte || 0) + ' FTE | Saved plans (auto-synced): ' + r1(sum.planBookedFte || 0) + ' FTE (' + (sum.planBookedCount || 0) + ' eng)|Free: ' + r1(sum.freeFte) + ' FTE (Actual-only free: ' + r1(sum.actualFreeFte != null ? sum.actualFreeFte : sum.freeFte) + ' FTE)|Team Est. capacity (avg mult, no double-count): ~' + r1(totEmTot) + ' total / ~' + r1(freeEmTot) + ' free ' + uQtr + demandNote;
+    const hasNonDefOpt = plState.includeUnapproved || (plState.planMode && plState.planMode !== 'active_draft');
     $('#view').innerHTML =
       '<h2 class="pg">Resource planning &mdash; Capacity &amp; Risk</h2>' +
       '<p class="lead">Skill-weighted quarterly capacity (<b>' + uQtr + '</b>), free resource, and team readiness for <b>' + esc(d.period) + '</b>.</p>' +
@@ -898,11 +900,16 @@
             '<button type="button" data-cunit="EW" class="' + (capUnit === 'EW' ? 'on' : '') + '">Est. EW</button>' +
             '<button type="button" data-cunit="HC" class="' + (capUnit === 'HC' ? 'on' : '') + '">Eff. HC</button>' +
           '</span>' +
-          unappSegHtml() +
-          planModeSegHtml() +
           '<span class="pl-seg soft"><button type="button" data-pfree="0" class="' + (!plState.showFree ? 'on' : '') + '">Total + Free</button><button type="button" data-pfree="1" class="' + (plState.showFree ? 'on' : '') + '">Free only</button></span>' +
+          '<details class="pl-optpop">' +
+            '<summary class="btn">Options' + (hasNonDefOpt ? '<i class="pl-optdot"></i>' : '') + ' &#9662;</summary>' +
+            '<div class="pl-optbox">' +
+              '<div class="pl-optrow"><small>Skill data</small>' + unappSegHtml() + '</div>' +
+              '<div class="pl-optrow"><small>Workload source</small>' + planModeSegHtml() + '</div>' +
+              (d.canEditMult ? '<div class="pl-optrow pl-optfoot"><a class="linkbtn" href="#admin/planning">Configure L1&ndash;L5 multipliers (Admin) &rarr;</a></div>' : '') +
+            '</div>' +
+          '</details>' +
           '<button class="btn" id="plCapXlsx">Excel</button>' +
-          (d.canEditMult ? '<a class="btn" href="#admin/planning" title="Configure L1-L5 multipliers in Admin console">Multipliers (Admin)</a>' : '') +
         '</div>' +
       '</div>' +
       provisionalBannerHtml(d) +
@@ -913,14 +920,14 @@
         '<div class="kpi ' + (sum.criticalSkills ? 'bad' : 'ok') + '" data-tip="Skills with 0 engineers rated L3 or higher.|Watch = skills with only 1 engineer at L3+."><div><span>Critical skills</span><b>' + sum.criticalSkills + '</b><small>0 engineers L3+ (' + sum.warnSkills + ' watch)</small></div><div class="kic">&#9888;</div></div>' +
         '<div class="kpi ok" data-tip="Count of engineers who hold L4 or L5 in at least one skill."><div><span>Ready leads</span><b>' + sum.readyLeads + '</b><small>with any skill L4/L5</small></div><div class="kic">&#9733;</div></div>' +
       '</div>' +
-      riskStripHtml +
       '<div class="card pl-mcard">' +
-        '<div class="pl-mhead"><h3>Skill Capacity Matrix &mdash; ' + esc(d.period) + ' <span>' + (capUnit === 'HC' ? 'Monthly Eff. HC (EM/mo)' : 'Quarterly Est. ' + uLbl + ' (3 mo)') + ' &middot; Click section to expand engineers, or cell/skill for Talent Finder</span></h3>' +
+        '<div class="pl-mhead"><h3>Skill Capacity Matrix &mdash; ' + esc(d.period) + ' ' + allOkBadge + '</h3>' +
         '<div class="pl-bgrp">' +
+          '<div class="pl-mleg"><span><i class="m-l"></i>Lead (L4&ndash;5)</span><span><i class="m-r"></i>Ready (L3)</span><span><i class="m-j"></i>Junior (L1&ndash;2)</span></div>' +
           '<span class="pl-seg soft"><button type="button" data-ccomp="0" class="' + (!plState.capCompact ? 'on' : '') + '">Detailed</button><button type="button" data-ccomp="1" class="' + (plState.capCompact ? 'on' : '') + '">Compact</button></span>' +
           '<button type="button" class="btn" id="plCapExpAll" style="padding:4px 10px;font-size:.74rem">' + (allCapExp ? 'Collapse engineers' : 'Expand engineers') + '</button>' +
-          '<div class="pl-mleg"><span><i class="m-l"></i>L4–5 Leads</span><span><i class="m-r"></i>L3 Ready</span><span><i class="m-j"></i>L1–2 Junior</span></div>' +
         '</div></div>' +
+        riskInlineHtml +
         '<div class="tblw"><table class="pl-tbl' + (plState.capCompact ? ' compact' : '') + '"><thead><tr><th class="l">Scope</th>' +
           d.skills.map(k => {
             const tc = d.total.skills[k.code];
@@ -930,24 +937,27 @@
         '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       '</div>' +
       (() => {
+        const iconSvg = (cls, label) => '<svg class="pl-picto-ico ' + cls + '" width="16" height="20" viewBox="0 0 24 28" data-tip="' + esc(label) + '"><circle cx="12" cy="6" r="4.2"/><path d="M5 24v-6a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v6"/></svg>';
+        const capIcons = 12;
         const pRows = d.skills.map(k => {
           const tc = d.total.skills[k.code];
           if (!tc) return '';
           const total = tc.l45 + tc.l3 + tc.l12;
-          const segs = total > 0
-            ? (tc.l45 ? '<i class="p-l" style="width:' + (100 * tc.l45 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Lead (L4–L5): ' + tc.l45 + ' eng') + '"></i>' : '') +
-              (tc.l3 ? '<i class="p-r" style="width:' + (100 * tc.l3 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Ready (L3): ' + tc.l3 + ' eng') + '"></i>' : '') +
-              (tc.l12 ? '<i class="p-j" style="width:' + (100 * tc.l12 / total).toFixed(1) + '%" data-tip="' + esc(k.code + '|Junior (L1–L2): ' + tc.l12 + ' eng') + '"></i>' : '')
-            : '';
+          const items = [];
+          for (let i = 0; i < tc.l45; i++) items.push(iconSvg('p-l', k.code + '|Lead (L4–L5)'));
+          for (let i = 0; i < tc.l3; i++) items.push(iconSvg('p-r', k.code + '|Ready (L3)'));
+          for (let i = 0; i < tc.l12; i++) items.push(iconSvg('p-j', k.code + '|Junior (L1–L2)'));
+          const shown = items.slice(0, capIcons).join('');
+          const extra = items.length > capIcons ? '<span class="pl-picto-more">+' + (items.length - capIcons) + '</span>' : '';
           const rCls = tc.busRisk === 'red' ? 'red' : tc.busRisk === 'amber' ? 'amb' : 'ok';
           const tip = k.name + '|Leads (L4–L5): ' + tc.l45 + '|Ready (L3): ' + tc.l3 + '|Junior (L1–L2): ' + tc.l12 + '|Click to open Talent Finder';
           return '<div class="pl-picto-row" data-tf-scope="All" data-tf-skill="' + esc(k.code) + '" data-tip="' + esc(tip) + '">' +
             '<div class="pl-picto-sk"><b>' + esc(k.code) + '</b><small>' + total + ' eng</small></div>' +
-            '<div class="pl-picto-bar">' + (segs || '<span class="nv" style="padding:0 6px;font-size:.66rem">Unstaffed</span>') + '</div>' +
+            '<div class="pl-picto-icons">' + (shown || '<span class="nv">Unstaffed</span>') + extra + '</div>' +
             '<span class="pl-bf ' + rCls + '">' + tc.l45 + 'L &middot; ' + tc.l3 + 'R &middot; ' + tc.l12 + 'J</span>' +
           '</div>';
         }).join('');
-        return pRows ? '<div class="card pl-picto-card"><h3>Talent pool by skill <span>Click any skill to view engineers</span></h3><div class="pl-picto-grid">' + pRows + '</div><div class="pl-picto-leg"><span><i class="p-l"></i>Lead (L4&ndash;L5)</span><span><i class="p-r"></i>Ready (L3)</span><span><i class="p-j"></i>Junior (L1&ndash;L2)</span></div></div>' : '';
+        return pRows ? '<div class="card pl-picto-card"><h3>Talent Depth Pictogram <span>Click any skill to open Talent Finder</span></h3><div class="pl-picto-grid">' + pRows + '</div><div class="pl-picto-leg"><span><i class="p-l"></i>Lead (L4&ndash;L5)</span><span><i class="p-r"></i>Ready (L3)</span><span><i class="p-j"></i>Junior (L1&ndash;L2)</span></div></div>' : '';
       })() +
       subHtml +
       helpHtml;
@@ -2278,7 +2288,7 @@
           (row.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(startLabel(p.period, p.startMonth, p.startPart)) + (row.outDir === 'after' ? ' &rarr;' : '') + '</button>';
       } else {
         if (row.tWidthPct > 0) {
-          trackInner += '<div class="pl-rmbar ' + (priv ? 'priv' : (rCls + (isDraft ? ' draft' : ''))) + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') +
+          trackInner += '<div class="pl-rmbar ' + (priv ? 'priv' : (rCls + (isDraft ? ' draft' : ''))) + (row.clippedLeft ? ' cl' : '') + (row.clippedRight && !row.hasSlip ? ' cr' : '') + (row.hasSlip && row.sWidthPct > 0 ? ' has-slip' : '') +
             '" style="left:' + row.tLeftPct + '%;width:' + Math.max(2, row.tWidthPct) + '%" data-tip="' + esc(tip) + '">' +
             (oNm ? '<span class="pl-rmown">' + esc(oNm) + '</span>' : '') +
             '<span class="pl-rmbtxt">' + esc(barTxt) + '</span></div>';
@@ -2333,7 +2343,7 @@
           (g.outDir === 'before' ? '&larr; ' : '') + 'Starts ' + esc(g.startPeriod) + (g.outDir === 'after' ? ' &rarr;' : '') + '</button>';
       } else {
         if (g.tWidthPct > 0) {
-          gTrack += '<div class="pl-rmpbar' + (g.clippedLeft ? ' cl' : '') + (g.clippedRight && !g.hasSlip ? ' cr' : '') +
+          gTrack += '<div class="pl-rmpbar' + (g.clippedLeft ? ' cl' : '') + (g.clippedRight && !g.hasSlip ? ' cr' : '') + (g.hasSlip && g.sWidthPct > 0 ? ' has-slip' : '') +
             '" style="left:' + g.tLeftPct + '%;width:' + Math.max(2, g.tWidthPct) + '%" data-tip="' + esc(gTip) + '">' +
             (gOwnLbl ? '<span class="pl-rmown">' + esc(gOwnLbl) + '</span>' : '') +
             '<span class="pl-rmbtxt">' + esc(g.parentName + ' · ' + gEff + ' ' + uLabel + ' · ' + g.uniqueHc + ' HC') + '</span></div>';

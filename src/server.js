@@ -331,6 +331,8 @@ function home(year, me, q) {
   const skList = skillsOf(year);
   const skillTargetsFor = sc => Object.fromEntries(skList.map(k => [k.code, tRes(year, sc, k.code)]));
   const SBh = subsBySkill(year);
+  const allSubs = Object.values(SBh).flat();
+  const subSkillsFor = ap => Object.fromEntries(allSubs.map(b => [b.id, r1(mean(ap.map(r => r.subFinals[b.id]).filter(x => x != null)))]));
   const skills = skList.map(k => {
     const v = approved.map(r => r.finals[k.code]).filter(x => x != null);
     return { code: k.code, name: k.name, avg: r1(mean(v)), n: v.length, target: tRes(year, dsc, k.code),
@@ -344,11 +346,13 @@ function home(year, me, q) {
     return { section: sec, name: rs[0].section, department: rs[0].department || 'Default', total: rs.length, status: statusCounts(rs), avg: r1(mean(ap.map(r => r.avg))), approved: ap.length, target: tRes(year, sc, 'AVG'),
       skillTargets: skillTargetsFor(sc),
       skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
+      subSkills: subSkillsFor(ap),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
   const department = { total: rows.length, status: statusCounts(rows), avg: r1(mean(approved.map(r => r.avg))), approved: approved.length, target: tRes(year, dsc, 'AVG'),
     skillTargets: skillTargetsFor(dsc),
     skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(approved.map(r => r.finals[k.code]).filter(x => x != null)))])),
+    subSkills: subSkillsFor(approved),
     levels: [1, 2, 3, 4, 5].map(l => approved.filter(r => Math.round(r.avg) === l).length) };
   const depts = [...new Set(rows.map(r => r.department || 'Default'))].sort().map(dn => {
     const rs = rows.filter(r => (r.department || 'Default') === dn), ap = rs.filter(r => r.approved);
@@ -357,6 +361,7 @@ function home(year, me, q) {
       skillTargets: skillTargetsFor(sc),
       sections: new Set(rs.map(r => r.section)).size,
       skills: Object.fromEntries(skList.map(k => [k.code, r1(mean(ap.map(r => r.finals[k.code]).filter(x => x != null)))])),
+      subSkills: subSkillsFor(ap),
       levels: [1, 2, 3, 4, 5].map(l => ap.filter(r => Math.round(r.avg) === l).length) };
   });
   const sc = statusCounts(rows);
