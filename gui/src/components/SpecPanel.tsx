@@ -329,7 +329,7 @@ export function SpecPanel({ onClose, instance, schematic, onHelp }: {
               {mapping && open.id === "registers" && <SpecAddressMap ip={ip} draft={draft} setDraft={setDraft} onMessage={setLines} onClose={() => setMapping(false)} />}
               {picture && <SpecDrawingEditor key={`${ip}/${open.id}/${picture.from}`} ip={ip} section={open.id} figure={picture} draft={draft} setDraft={setDraft} onClose={() => setPicture(null)} />}
               {figure && <SpecFigureEditor key={`${ip}/${open.id}/${figure.kind}/${figure.from}`} ip={ip} figure={figure} draft={draft} setDraft={setDraft} onClose={() => setFigure(null)} />}
-              <SpecToolbar key={`${ip}/${open.id}`} ip={ip} section={open.id} draft={draft} setDraft={setDraft} area={area} onMessage={setLines} />
+              <SpecToolbar key={`${ip}/${open.id}`} ip={ip} section={open.id} draft={draft} setDraft={setDraft} saved={open.text} area={area} onMessage={setLines} />
               <textarea title="Text of this section" ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={24} spellCheck
                         style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
               {open.type === "generated" && <p style={{ fontSize: 12 }}>Extra notes: the facts of this section come from the RTL.</p>}

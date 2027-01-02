@@ -303,3 +303,18 @@ def test_strict_spec_check(tmp_path):
     extra = "\n".join(found[len(loose):])
     for text in ("bits [2:2] are used twice", "A and B: same offset", "0x6 is not a multiple of 4", "[@tbl-none] has no target", "images/none.png is missing"):
         assert text in extra
+
+
+def test_text_marks_leave_rtl_expressions_alone():
+    from socrtl.services import spec_format as F
+    from socrtl.services.spec_export import markdown
+
+    for text in ("!a && !b", "a ^ b ^ c", "~req & ~ack", "x != y!", "~/dir~", "`!rst! t~su~`"):
+        out = F.inline(text)
+        assert not any(t in out for t in ("nbar", "<sub>", "<sup>", "<s>")), (text, out)
+    out = F.inline("!rst_n! t~su~ 2^32^ ~~old~~ {small:x}")
+    for tag in ('class="nbar">rst_n<', "<sub>su</sub>", "<sup>32</sup>", "<s>old</s>", 'class="sz-small"'):
+        assert tag in out, tag
+    page = markdown("1. reset\n2. start\n\nWarning: hot\nsurface\n\n---\n\nNote: n")
+    assert '<ol start="1"><li>reset</li><li>start</li></ol>' in page and "<hr>" in page
+    assert '<div class="callout warning"><b>Warning:</b> hot surface</div>' in page and 'callout note' in page

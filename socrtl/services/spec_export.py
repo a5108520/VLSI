@@ -53,6 +53,13 @@ def markdown(text: str) -> str:
             out.append(f'<div class="tw"><table class="grid"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
         elif kind == "list":
             out.append("<ul>" + "".join(f"<li>{F.inline(x.lstrip()[2:])}</li>" for x in block) + "</ul>")
+        elif kind == "numbers":
+            start = int(re.match(r"\s*(\d+)", block[0])[1])
+            out.append(f'<ol start="{start}">' + "".join(f"<li>{F.inline(re.sub(r'^\s*\d+[.)]\s+', '', x))}</li>" for x in block) + "</ol>")
+        elif kind == "note":
+            label, rest = block[0].split(":", 1)
+            body = " ".join(x.strip() for x in [rest, *block[1:]]).strip()
+            out.append(f'<div class="callout {label.strip().lower()}"><b>{label.strip()}:</b> {F.inline(body)}</div>')
         elif kind == "p":
             out.append(f"<p>{F.inline(' '.join(x.strip() for x in block))}</p>")
         block.clear()
@@ -85,8 +92,19 @@ def markdown(text: str) -> str:
             flush()
             out.append(cap)
             continue
-        now = "table" if line.lstrip().startswith("|") else "list" if line.lstrip().startswith(("- ", "* ")) else "p"
-        if kind and now != kind:
+        if re.fullmatch(r"\s*---+\s*", line):
+            flush()
+            out.append("<hr>")
+            continue
+        now = ("table" if line.lstrip().startswith("|") else "list" if line.lstrip().startswith(("- ", "* "))
+               else "numbers" if re.match(r"\s*\d+[.)]\s", line) else "note" if re.match(r"(Note|Warning|Important):\s", line) else "p")
+        if now == "p" and kind in ("note", "numbers"):   # a following line continues it
+            if kind == "numbers":
+                block[-1] += " " + line.strip()
+            else:
+                block.append(line)
+            continue
+        if kind and (now != kind or now == "note"):
             flush()
         kind = now
         block.append(line)

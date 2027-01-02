@@ -39,6 +39,12 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
   const [figure, setFigure] = useState<FigureAt | null>(null);
   const [picture, setPicture] = useState<DrawingAt | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);   // the panel's Ctrl+S clicks the first Save it finds: this one
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && saveButton.current?.closest("[data-testid=ecr-panel]")?.contains(document.activeElement)) { e.preventDefault(); e.stopImmediatePropagation(); saveButton.current.click(); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
   const prefixes = Object.keys(useEcrSettings()?.links ?? {});
   const ticket = prefixes.length ? `${prefixes[0]}12345 or http://...` : "http://... (no ticket prefix in project.yaml trace.links)";
   const ipList = () => ips.split(",").map((x) => x.trim()).filter(Boolean);
@@ -188,11 +194,11 @@ export function EcrPanel({ onDirty, onMessage, specs, onOpenSpec, start }: {
               }}>Edit {m[1] === "fsm" ? "state machine" : m[1]} {n + 1}</button>)}
             </div>
           )}
-          <SpecToolbar key={opened.id} ip={`ecr/${opened.id}`} section="rationale" draft={draft} setDraft={setDraft} area={area} onMessage={onMessage} />
+          <SpecToolbar key={opened.id} ip={`ecr/${opened.id}`} section="rationale" draft={draft} setDraft={setDraft} saved={opened.rationale} area={area} onMessage={onMessage} />
           <textarea title="Why the change is needed and how it is done" aria-label="Rationale text" ref={area} value={draft} onChange={(e) => setDraft(e.target.value)} rows={16} spellCheck
                     style={{ width: "100%", marginTop: 6, fontFamily: "Consolas, monospace", fontSize: 12 }} />
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button title="Write ecr.yaml and rationale.md" disabled={!dirty} onClick={save}>Save</button>
+            <button ref={saveButton} title="Write ecr.yaml and rationale.md (Ctrl+S)" disabled={!dirty} onClick={save}>Save</button>
             <button title="Show the review page of the saved files" disabled={dirty} onClick={() => api.ecrPreview(opened.id).then((r) => setPage(r.html)).catch(say)}>Preview</button>
             <button title="Write the review page into a new folder under out/" disabled={dirty} onClick={() => api.ecrExport(opened.id).then((r) => onMessage([`Wrote ${r.written}`])).catch(say)}>Export HTML</button>
             {dirty && <span>not saved (save before preview or export)</span>}

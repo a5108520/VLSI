@@ -2,6 +2,7 @@ import { SpecSymbols } from "./SpecSymbols";
 /** Formatting buttons, a table grid and a live preview for one section of a spec. The file stays plain Markdown. */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api";
+import { useDraftHistory } from "./useDraftHistory";
 
 type Grid = { from: number; to: number; title: string; anchor: string; cells: string[][] };
 
@@ -40,12 +41,13 @@ function tableAt(text: string, at: number): Grid {
   return { from: offset(start), to: Math.min(offset(last + 1) - 1, text.length), title: caption?.[1] ?? "", anchor: caption?.[2] ?? "", cells };
 }
 
-export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
-  ip: string; section: string; draft: string; setDraft: (text: string) => void;
+export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, saved }: {
+  ip: string; section: string; draft: string; setDraft: (text: string) => void; saved: string;   // saved: the text on disk
   area: RefObject<HTMLTextAreaElement | null>; onMessage: (lines: string[]) => void;
 }) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [live, setLive] = useState(true);
+  const history = useDraftHistory(`${ip}/${section}`, draft, saved, setDraft);
   const [reuse, setReuse] = useState<{ at: number; sources: string[]; source: string; items: { id: string; kind: string; title: string }[] } | null>(null);
   const openReuse = async () => {
     const at = range()[0];
@@ -91,6 +93,30 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
     return () => { current = false; window.clearTimeout(timer); };
   }, [ip, section, draft, live]);
 
+  useEffect(() => {   // Ctrl+Z / Ctrl+Y and pasted screenshots, in the text box
+    const box = area.current;
+    if (!box) return;
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); history.undo(); }
+      else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); history.redo(); }
+    };
+    const paste = (e: ClipboardEvent) => {
+      const file = [...(e.clipboardData?.items ?? [])].find((x) => x.type.startsWith("image/"))?.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      picture(new File([file], `pasted-${Date.now()}.${file.type.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}`, { type: file.type }));
+    };
+    box.addEventListener("keydown", key);
+    box.addEventListener("paste", paste);
+    return () => { box.removeEventListener("keydown", key); box.removeEventListener("paste", paste); };
+  });
+  const prefixLines = (mark: (n: number) => string) => {
+    const [a, b] = range();
+    const start = draft.lastIndexOf("\n", a - 1) + 1;
+    setDraft(draft.slice(0, start) + draft.slice(start, b).split("\n").map((l, n) => mark(n) + l.replace(/^(#{1,4}\s+|\d+[.)]\s+)/, "")).join("\n") + draft.slice(b));
+  };
   const range = (): [number, number] => [area.current?.selectionStart ?? draft.length, area.current?.selectionEnd ?? draft.length];
   const wrap = (before: string, after: string, sample: string) => {
     const [a, b] = range();
@@ -153,6 +179,23 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
           {["red", "green", "blue", "orange", "purple", "gray"].map((c) => <option key={c}>{c}</option>)}
         </select>
         <button onClick={bullets} title="Bulleted list">List</button>
+        <button onClick={() => prefixLines((n) => `${n + 1}. `)} title="Numbered list">1.</button>
+        <select title="Make the line a heading" aria-label="Heading" value="" onChange={(e) => { const level = Number(e.target.value); if (e.target.value !== "") prefixLines(() => (level ? `${"#".repeat(level)} ` : "")); }}>
+          <option value="">Heading...</option><option value="0">Paragraph</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option>
+        </select>
+        <select title="Size of the selected text" aria-label="Text size" value="" onChange={(e) => { if (e.target.value) wrap(`{${e.target.value}:`, "}", "text"); }}>
+          <option value="">Size...</option><option value="small">Small</option><option value="large">Large</option>
+        </select>
+        <button onClick={() => wrap("~~", "~~", "removed")} title="Strikethrough"><s>S</s></button>
+        <button onClick={() => wrap("`", "`", "name")} title="Signal or code name">{"<>"}</button>
+        <button onClick={() => wrap("~", "~", "su")} title="Subscript: attach it to a word, e.g. t~su~">x&#8322;</button>
+        <button onClick={() => wrap("^", "^", "32")} title="Superscript: e.g. 2^32^">x&#178;</button>
+        <button onClick={() => wrap("!", "!", "rst_n")} title="Overbar for an active-low signal: !rst_n!" style={{ textDecoration: "overline" }}>sig</button>
+        <select title="Insert a note, warning or divider" aria-label="Insert block" value="" onChange={(e) => { const v = e.target.value; if (v) { const [a] = range(); block(v === "---" ? v : `${v}: text`, a, a); } }}>
+          <option value="">Callout...</option><option value="Note">Note</option><option value="Warning">Warning</option><option value="Important">Important</option><option value="---">Divider</option>
+        </select>
+        <button onClick={history.undo} title="Undo (Ctrl+Z)">Undo</button>
+        <button onClick={history.redo} title="Redo (Ctrl+Y)">Redo</button>
         <SpecSymbols text={draft} setText={setDraft} area={area} />
         <button onClick={() => setGrid(tableAt(draft, range()[0]))} title="New table, or edit the table at the cursor">Table</button>
         <button onClick={() => setCode({ at: range()[0], lang: "tcl", title: "", diff: false, text: "", before: "" })} title="Insert a script, constraint or RTL snippet, or a before / after difference">Code / Diff</button>
@@ -164,6 +207,10 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage }: {
         <button onClick={reference} title="Refer to a table, figure or subsection; its number follows by itself">Reference</button>
         <label style={{ marginLeft: "auto" }}><input title="Show the finished section while you type" type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live preview</label>
       </div>
+      {history.recover !== null && (
+        <div data-testid="spec-recover" style={{ color: "#b45309", margin: "4px 0" }}>Unsaved text from an earlier session was found.{" "}
+          <button onClick={history.restore}>Restore it</button> <button onClick={history.forget}>Discard it</button></div>
+      )}
       <div style={{ color: "#64748b" }}>Select text, then click a button. Tables and figures are numbered by themselves; give one a caption to refer to it.</div>
       {code && (
         <div data-testid="spec-code" style={{ border: "1px solid #cbd5e1", padding: 8, marginTop: 6 }}>

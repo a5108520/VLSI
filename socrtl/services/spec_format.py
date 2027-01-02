@@ -23,6 +23,9 @@ CSS = """
 mark{background:#fff3a3;padding:0 2px}.cap{font-weight:600;color:#0b2a4a;margin:12px 0 4px;font-size:13px}
 figure{margin:14px 0;text-align:center}figure img{max-width:100%;height:auto}figcaption{font-weight:600;color:#0b2a4a;font-size:13px}
 a.xref{color:#1d4ed8;text-decoration:none}.badref{color:#b42318}
+.nbar{text-decoration:overline}.sz-small{font-size:.85em}.sz-large{font-size:1.25em}hr{border:0;border-top:1px solid #cbd5e1;margin:16px 0}
+.callout{border-left:4px solid #1d4ed8;background:#eff6ff;padding:8px 12px;margin:10px 0;border-radius:0 4px 4px 0}
+.callout.warning{border-color:#b45309;background:#fff7ed}.callout.important{border-color:#b42318;background:#fef2f2}
 """
 
 
@@ -43,6 +46,12 @@ def inline(text: str) -> str:
     s = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
     s = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<i>\1</i>", s)
     s = re.sub(r"==([^=]+)==", r"<mark>\1</mark>", s)
+    # stricter than plain Markdown, so RTL expressions (!a && !b, a ^ b, ~req) stay as typed
+    s = re.sub(r"(?<![\w~])~~(?=\S)([^~]+?)(?<=\S)~~(?![\w~])", r"<s>\1</s>", s)
+    s = re.sub(r"(?<![\w!])!([A-Za-z_]\w*)!(?![\w!=])", r'<span class="nbar">\1</span>', s)
+    s = re.sub(r"(?<=\w)~([\w+-]{1,12})~(?![\w~])", r"<sub>\1</sub>", s)
+    s = re.sub(r"(?<=\w)\^([\w+-]{1,12})\^(?![\w^])", r"<sup>\1</sup>", s)
+    s = re.sub(r"\{(small|large):([^{}]+)\}", r'<span class="sz-\1">\2</span>', s)
     s = re.sub(r"\{(" + "|".join(COLORS) + r"):([^{}]+)\}",
                lambda m: f'<span style="color:{COLORS[m.group(1)]}">{m.group(2)}</span>', s)
     return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], s)
