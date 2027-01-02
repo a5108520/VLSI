@@ -1065,8 +1065,8 @@ function homePlanningSection(hp, homeSkills, colFn) {
           return '<div class="hplan-skrow" data-go="#planning/capacity" data-tip="' + esc(tip) + '">' +
             '<span class="hplan-sname" title="' + esc(s.name) + '"><i class="sdot" style="background:' + colFn(s.code) + '"></i><span class="sslabel">' + esc(s.code) + '</span></span>' +
             '<div class="hplan-bars">' +
-              '<div class="hplan-trk"><i style="width:' + supW.toFixed(1) + '%;background:' + pal.actual + '"></i></div>' +
-              '<div class="hplan-trk"><i style="width:' + demW.toFixed(1) + '%;background:' + dCol + '"></i></div>' +
+              '<div class="hplan-trk">' + (supW > 0 ? '<i style="width:' + supW.toFixed(1) + '%;background:' + pal.actual + '"></i>' : '') + '</div>' +
+              '<div class="hplan-trk">' + (demW > 0 ? '<i style="width:' + demW.toFixed(1) + '%;background:' + dCol + '"></i>' : '') + '</div>' +
             '</div>' +
             '<span class="hplan-val">' + s.demandEm + ' / ' + s.supplyEm + ' EM</span>' +
             '<span class="hplan-upill ' + uCls + '">' + (s.utilPct || 0) + '%</span>' +

@@ -7682,7 +7682,7 @@ main#view:has(> .kpis) > .hg { flex: 0 0 auto; margin-bottom: 16px; }
 .hplan-svg .hpbar:hover:not(.is-sel) .hpbar-hit { fill: rgba(100, 116, 139, .06); }
 .hplan-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--ui-border, #eef2f6); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hplan-foot .legend { margin: 0; }
-.hplan-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; max-height: 224px; overflow-y: auto; padding-right: 2px; }
+.hplan-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
 .hplan-skrow, .hplan-secrow { display: grid; grid-template-columns: minmax(96px, 128px) minmax(80px, 1fr) auto 58px; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: pointer; transition: background .14s ease; }
 .hplan-secrow { grid-template-columns: minmax(112px, 148px) minmax(80px, 1fr) auto 68px; }
 .hplan-skrow:hover, .hplan-secrow:hover { background: var(--ui-hover, #f4f7fb); }
@@ -7690,10 +7690,10 @@ main#view:has(> .kpis) > .hg { flex: 0 0 auto; margin-bottom: 16px; }
 .hplan-sname small { font-weight: 500; color: var(--th-mut, var(--ui-mut, #64748b)); }
 .hplan-sname .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .hplan-sname .eng-av.sec-av { width: 22px; height: 22px; font-size: .64rem; margin-right: 0; flex: none; }
-.hplan-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.hplan-trk { height: 6px; border-radius: 999px; background: var(--ui-surface2, #edf2f7); overflow: hidden; }
-.hplan-trk > i { display: block; height: 100%; border-radius: 999px; }
-.hplan-stbar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--ui-surface2, #edf2f7); width: 100%; }
+.hplan-bars { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.hplan-trk { height: 10px; border-radius: 999px; background: var(--ui-surface2, #edf2f7); overflow: hidden; }
+.hplan-trk > i { display: block; height: 100%; min-width: 10px; border-radius: 999px; }
+.hplan-stbar { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--ui-surface2, #edf2f7); width: 100%; }
 .hplan-stbar > i { display: block; height: 100%; flex: none; }
 .hplan-val { font-size: .74rem; color: var(--th-mut, var(--ui-mut, #64748b)); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .hplan-upill { display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-radius: 999px; font-size: .71rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
