@@ -23,12 +23,16 @@ from socrtl.services.spec_diagram import architecture, diagrams, module_details
 from socrtl.services.spec_draft import draft_diagram
 from socrtl.services.spec_regmap import bitfields
 from socrtl.services.spec_reuse import expand
+from socrtl.services.spec_table import table
 from socrtl.services.spec_context import context_diagram
 from socrtl.services.spec_figures import KINDS, figure
 from socrtl.services.spec_service import TEMPLATE_FILE, SpecError, new_spec, spec_sections
 
 
 SPEC_DIR: ContextVar[Path | None] = ContextVar("spec_dir", default=None)   # where {{include: ...}} looks
+
+
+MERGE = "<!--merge-->"   # the next table merges ">" and "^" cells
 
 
 def markdown(text: str) -> str:
@@ -46,11 +50,7 @@ def markdown(text: str) -> str:
     def flush() -> None:
         nonlocal kind
         if kind == "table":
-            rows = [[c.strip() for c in x.strip().strip("|").split("|")] for x in block]
-            rows = [r for r in rows if not all(re.fullmatch(r":?-+:?", c) for c in r)]
-            head = "".join(f"<th>{F.inline(c)}</th>" for c in rows[0]) if rows else ""
-            body = "".join("<tr>" + "".join(f"<td>{F.inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
-            out.append(f'<div class="tw"><table class="grid"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
+            out.append(table(block, merge=bool(out) and out[-1] == MERGE))
         elif kind == "list":
             out.append("<ul>" + "".join(f"<li>{F.inline(x.lstrip()[2:])}</li>" for x in block) + "</ul>")
         elif kind == "numbers":
@@ -92,6 +92,10 @@ def markdown(text: str) -> str:
             flush()
             out.append(cap)
             continue
+        if line.strip() == "{merge}":
+            flush()
+            out.append(MERGE)
+            continue
         if re.fullmatch(r"\s*---+\s*", line):
             flush()
             out.append("<hr>")
@@ -111,7 +115,7 @@ def markdown(text: str) -> str:
     flush()
     if code is not None:
         out.append(CODE.block(lang, chr(10).join(code)))
-    return "".join(out)
+    return "".join(x for x in out if x != MERGE)
 
 
 # reference-manual look, applied over the dossier's base style

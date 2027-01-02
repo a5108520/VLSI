@@ -349,3 +349,13 @@ def test_waveform_state_machine_and_bits_additions():
     assert "BURST" in figure("bits", "31:16 RSVD RO 0\n15:8 BURST RW 0\n0 EN RW 0")
     for kind, bad in (("timing", "arrow a@1 -> b@2\na : 0"), ("timing", "a : 0\nspan 9999999..1"), ("bits", "0:5 X")):
         assert "not drawn" in figure(kind, bad)
+
+
+def test_rich_tables():
+    from socrtl.services.spec_export import markdown
+
+    page = markdown("{merge}\n| Signal | Before | > |\n| ^ | Width | Clock |\n|:---|:---:|---:|\n| cfg | {bg:yellow} 16 | a\\\\b |\n")
+    assert '<th rowspan="2" style="text-align:left">Signal</th>' in page and 'colspan="2"' in page
+    assert "background:#fff3b0" in page and "a<br>b" in page and "merge" not in page
+    plain = markdown("| op | note |\n|---|---|\n| ^ | > |\n")
+    assert "<td>^</td><td>&gt;</td>" in plain and "colspan" not in plain

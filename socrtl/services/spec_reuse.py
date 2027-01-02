@@ -74,7 +74,7 @@ def _items(text: str) -> dict[str, tuple[str, str, str]]:
                 stop, kind = end_of_fence(start), "Code / diagram"
             else:
                 kind = "Table"
-                while stop < len(lines) and lines[stop].lstrip().startswith("|"):
+                while stop < len(lines) and (lines[stop].lstrip().startswith("|") or lines[stop].strip() == "{merge}"):
                     stop += 1
             out[cap[2]] = (kind, cap[1], "\n".join(lines[n:stop]).rstrip())
         elif fig:

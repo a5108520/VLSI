@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api";
 import { useDraftHistory } from "./useDraftHistory";
 
-type Grid = { from: number; to: number; title: string; anchor: string; cells: string[][] };
+type Grid = { from: number; to: number; title: string; anchor: string; cells: string[][]; align: string[]; head: number; merge: boolean };
 
 /** Unified-style difference of two texts, by longest common lines. */
 function lineDiff(before: string, after: string): string {
@@ -21,6 +21,8 @@ function lineDiff(before: string, after: string): string {
   return out.join("\n");
 }
 
+const FILLS = ["green", "yellow", "red", "blue", "gray"];
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const cellsOf = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
@@ -30,15 +32,20 @@ function tableAt(text: string, at: number): Grid {
   let line = text.slice(0, at).split("\n").length - 1;
   if (/^Table:/.test(lines[line] ?? "")) line += 1;
   const isRow = (n: number) => (lines[n] ?? "").trim().startsWith("|");
-  if (!isRow(line)) return { from: at, to: at, title: "", anchor: "", cells: [["", ""], ["", ""]] };
+  if (!isRow(line)) return { from: at, to: at, title: "", anchor: "", cells: [["", ""], ["", ""]], align: [], head: 1, merge: false };
   let first = line, last = line;
   while (isRow(first - 1)) first -= 1;
   while (isRow(last + 1)) last += 1;
-  const caption = /^Table:\s*(.*?)\s*(?:\{#([\w-]+)\})?$/.exec(lines[first - 1] ?? "");
-  const start = caption ? first - 1 : first;
+  const merge = (lines[first - 1] ?? "").trim() === "{merge}";
+  const above = first - (merge ? 2 : 1);
+  const caption = /^Table:\s*(.*?)\s*(?:\{#([\w-]+)\})?$/.exec(lines[above] ?? "");
+  const start = caption ? above : merge ? first - 1 : first;
   const offset = (n: number) => lines.slice(0, n).reduce((sum, l) => sum + l.length + 1, 0);
-  const cells = lines.slice(first, last + 1).map(cellsOf).filter((r) => !r.every((c) => /^:?-+:?$/.test(c)));
-  return { from: offset(start), to: Math.min(offset(last + 1) - 1, text.length), title: caption?.[1] ?? "", anchor: caption?.[2] ?? "", cells };
+  const rows = lines.slice(first, last + 1).map(cellsOf);
+  const rule = rows.findIndex((r, n) => n > 0 && r.every((c) => /^:?-+:?$/.test(c)));
+  const align = rule < 0 ? [] : rows[rule].map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : ""));
+  const cells = rows.filter((_r, n) => n !== rule);
+  return { from: offset(start), to: Math.min(offset(last + 1) - 1, text.length), title: caption?.[1] ?? "", anchor: caption?.[2] ?? "", cells, align, head: rule < 0 ? 1 : rule, merge };
 }
 
 export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, saved }: {
@@ -160,13 +167,38 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, sav
   const apply = () => {
     if (!grid) return;
     const row = (cells: string[]) => `| ${cells.map((c) => c.replace(/\|/g, "/").replace(/\n/g, " ")).join(" | ")} |`;
-    const [head, ...rest] = grid.cells;
+    const width = grid.cells[0].length, head = Math.min(grid.head, grid.cells.length);
+    const rule = `|${Array.from({ length: width }, (_x, i) => ({ left: ":---", center: ":---:", right: "---:" } as Record<string, string>)[grid.align[i]] ?? "---").join("|")}|`;
     const anchor = grid.anchor || (grid.title ? `tbl-${slug(grid.title)}` : "");
     const caption = grid.title ? `Table: ${grid.title}${anchor ? ` {#${anchor}}` : ""}\n` : "";
-    block(caption + [row(head), `|${head.map(() => "---").join("|")}|`, ...rest.map(row)].join("\n"), grid.from, grid.to);
+    block(caption + (grid.merge ? "{merge}\n" : "") + [...grid.cells.slice(0, head).map(row), rule, ...grid.cells.slice(head).map(row)].join("\n"), grid.from, grid.to);
     setGrid(null);
   };
   const columns = grid?.cells[0]?.length ?? 0;
+  const [cell, setCellAt] = useState<[number, number]>([0, 0]);   // the cell the grid buttons act on
+  const [r, c] = grid ? [Math.min(cell[0], grid.cells.length - 1), Math.min(cell[1], columns - 1)] : [0, 0];
+  const insertRow = (at: number) => grid && setGrid({ ...grid, cells: [...grid.cells.slice(0, at), Array(columns).fill(""), ...grid.cells.slice(at)] });
+  const insertColumn = (at: number) => grid && setGrid({ ...grid, cells: grid.cells.map((x) => [...x.slice(0, at), "", ...x.slice(at)]), align: [...grid.align.slice(0, at), "", ...grid.align.slice(at)] });
+  const moveRow = (by: number) => {
+    if (!grid || r + by < 0 || r + by >= grid.cells.length) return;
+    const cells = [...grid.cells];
+    [cells[r], cells[r + by]] = [cells[r + by], cells[r]];
+    setGrid({ ...grid, cells }); setCellAt([r + by, c]);
+  };
+  const merge = (down: boolean) => {
+    if (!grid) return;
+    const [y, x] = down ? [r + 1, c] : [r, c + 1];
+    if (y >= grid.cells.length || x >= columns) return;
+    setGrid({ ...grid, merge: true, cells: grid.cells.map((row, i) => row.map((v, j) => (i === y && j === x ? (down ? "^" : ">") : v))) });
+  };
+  const pasteCells = (e: React.ClipboardEvent, y: number, x: number) => {   // tab-separated cells, as copied from Excel
+    const text = e.clipboardData.getData("text/plain").replace(/\r/g, "").replace(/\n+$/, "");
+    if (!grid || !text.includes("\t")) return;
+    e.preventDefault();
+    const rows = text.split("\n").map((l) => l.split("\t"));
+    const height = Math.max(grid.cells.length, y + rows.length), width = Math.max(columns, x + Math.max(...rows.map((l) => l.length)));
+    setGrid({ ...grid, cells: Array.from({ length: height }, (_a, i) => Array.from({ length: width }, (_b, j) => rows[i - y]?.[j - x] ?? grid.cells[i]?.[j] ?? "")) });
+  };
 
   return (
     <div data-testid="spec-toolbar" style={{ fontSize: 12, marginTop: 6 }}>
@@ -251,11 +283,26 @@ export function SpecToolbar({ ip, section, draft, setDraft, area, onMessage, sav
           <table style={{ marginTop: 6 }}>
             <tbody>
               {grid.cells.map((row, r) => (
-                <tr key={r}>{row.map((c, i) => <td key={i}><input title="Content of this cell; the first row is the heading" aria-label={`Cell ${r + 1},${i + 1}`} value={c} onChange={(e) => setCell(r, i, e.target.value)} style={{ fontWeight: r === 0 ? 700 : 400 }} /></td>)}
+                <tr key={r}>{row.map((c, i) => <td key={i}><input title="Content of this cell; the first row is the heading" aria-label={`Cell ${r + 1},${i + 1}`} value={c} onChange={(e) => setCell(r, i, e.target.value)} onFocus={() => setCellAt([r, i])} onPaste={(e) => pasteCells(e, r, i)} style={{ fontWeight: r < grid.head ? 700 : 400, textAlign: (grid.align[i] || "left") as "left" }} /></td>)}
                   <td>{r > 0 && <button title="Delete row" onClick={() => setGrid({ ...grid, cells: grid.cells.filter((_x, i) => i !== r) })}>{"\u00d7"}</button>}</td></tr>
               ))}
             </tbody>
           </table>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", margin: "4px 0", alignItems: "center" }}>
+            <span>Cell {r + 1},{c + 1}:</span>
+            <button title="Insert a row above" onClick={() => insertRow(r)}>Row above</button><button title="Insert a row below" onClick={() => insertRow(r + 1)}>Row below</button>
+            <button title="Insert a column on the left" onClick={() => insertColumn(c)}>Col left</button><button title="Insert a column on the right" onClick={() => insertColumn(c + 1)}>Col right</button>
+            <button title="Delete this column" disabled={columns < 2} onClick={() => setGrid({ ...grid, cells: grid.cells.map((x) => x.filter((_v, j) => j !== c)), align: grid.align.filter((_v, j) => j !== c) })}>Delete col</button>
+            <button title="Move this row up" onClick={() => moveRow(-1)}>Up</button><button title="Move this row down" onClick={() => moveRow(1)}>Down</button>
+            <button title="Join with the cell on the right" onClick={() => merge(false)}>Merge right</button><button title="Join with the cell below" onClick={() => merge(true)}>Merge down</button>
+            <button title="Undo a merge of this cell" onClick={() => setCell(r, c, "")}>Split</button>
+            <select title="Alignment of this column" aria-label="Column alignment" value={grid.align[c] ?? ""} onChange={(e) => setGrid({ ...grid, align: Array.from({ length: columns }, (_x, i) => (i === c ? e.target.value : grid.align[i] ?? "")) })}>
+              <option value="">align...</option><option value="left">left</option><option value="center">centre</option><option value="right">right</option></select>
+            <select title="Shade this cell" aria-label="Cell colour" value={/^\{bg:(\w+)\}/.exec(grid.cells[r]?.[c] ?? "")?.[1] ?? ""} onChange={(e) => setCell(r, c, (e.target.value ? `{bg:${e.target.value}} ` : "") + (grid.cells[r]?.[c] ?? "").replace(/^\{bg:\w+\}\s*/, ""))}>
+              <option value="">no fill</option>{FILLS.map((x) => <option key={x}>{x}</option>)}</select>
+            <label title="How many rows form the heading">Heading rows <input type="number" min={1} max={Math.max(1, grid.cells.length)} value={grid.head} onChange={(e) => setGrid({ ...grid, head: Math.max(1, Number(e.target.value) || 1) })} style={{ width: 48 }} /></label>
+          </div>
+          <div style={{ color: "#64748b" }}>Paste cells copied from Excel into a box. Two lines in one cell: type \\ between them.</div>
           <button title="Add a row" onClick={() => setGrid({ ...grid, cells: [...grid.cells, Array(columns).fill("")] })}>+ Row</button>
           <button title="Add a column" onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => [...row, ""]) })}>+ Column</button>
           <button title="Remove the last column" disabled={columns < 2} onClick={() => setGrid({ ...grid, cells: grid.cells.map((row) => row.slice(0, -1)) })}>- Column</button>

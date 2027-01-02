@@ -153,3 +153,12 @@ When you apply a change, tick the ECRs it implements under the ECR field (severa
 - **Insert from Spec / ECR...**: tables, figures, code and subsections that have a label such as `{#tbl-prio}` can be used elsewhere. **Link** names it, **Include** shows it and follows the source, **Copy** puts its text here to edit.
 - **Clone spec** / **Clone ECR** start a new one from an existing one. **Delete spec** / **Delete ECR** remove the folder after asking; the change history in `changes/` is kept.
 - An exported spec or dossier lists the ECRs of the block and of what is inside it.
+
+## Text, diagrams and tables
+
+- **Text**: headings, numbered lists, `~~removed~~`, `t~su~`, `2^32^`, `!rst_n!` (overbar), `{small:...}`, `Note:` / `Warning:` / `Important:`, `---`. Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, a pasted screenshot becomes a figure.
+- **Drawings**: dashed and coloured wires, both-way arrows, `group`, blocks inside blocks, `note`, `legend`, `same`, wires entering from the `top` or `bottom`.
+- **Waveforms**: `arrow a@1 -> b@3 "text"`, `span 1..3 "burst"`, `mark 2 "T0"`, `note 2 "text"`, `gap 4`, value `z`, `clock 8 /2`, `clock_inv`.
+- **State machines**: `state ERR red dashed "irq=1"`, `A -> B : x [red dashed]`.
+- **Register picture**: a `bits` block, one field per line: `15:8 BURST RW 0`.
+- **Tables**: alignment, cell fill `{bg:green}`, two lines with `\\`, several heading rows, merged cells (`{merge}` above the table), paste from Excel. Exported pages offer SVG, PNG and CSV.
