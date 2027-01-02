@@ -7514,12 +7514,59 @@ tr.dhead td {
   color: #fff; font-size: .64rem; font-weight: 800;
   margin-right: 8px; vertical-align: middle; flex: none;
 }
+.eng-av.sec-av { font-size: .6rem; letter-spacing: -.01em; }
+.exp-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 34px; padding: 2px 9px; border-radius: 999px;
+  font-size: .74rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.35;
+}
+.exp-pill.exp-jr { background: #e0f2fe; color: #0369a1; }
+.exp-pill.exp-mid { background: #dcfce7; color: #047857; }
+.exp-pill.exp-sr { background: #e0e7ff; color: #3730a3; }
+.exp-pill.exp-vet { background: #ede9fe; color: #6d28d9; }
+
+/* Colorful filter bar & toolbar buttons (ALL light themes) */
+.flt select,
+.flt input {
+  background: #f0f6ff;
+  border: 1px solid #c8dbf4;
+  color: #1e3a5f;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.flt select:hover,
+.flt input:hover,
+.flt select:focus,
+.flt input:focus {
+  border-color: #2563eb;
+  background: #e6f0ff;
+  outline: none;
+}
+.tblw .fsel {
+  background: #eef5ff;
+  border-color: #cfe0f5;
+  color: #1e3a5f;
+}
+.tblw .fsel:hover { background: #dbeafe; border-color: #93c5fd; }
+.tblw .fsel.on { background: #dbeafe; border-color: #60a5fa; color: #1d4ed8; font-weight: 700; }
+.togpill:has(input:checked) {
+  background: #e8f1ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+#coAll, #exAll { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+#coAll:hover, #exAll:hover { background: #dbeafe; }
+#btnToggleSubs { background: #eef2ff; border-color: #c7d2fe; color: #4338ca; }
+#btnToggleSubs:hover { background: #e0e7ff; }
+#btnEditGoals:not(.pri) { background: #fef3c7; border-color: #fcd34d; color: #92400e; }
+#btnEditGoals:not(.pri):hover { background: #fde68a; }
+
 .ssrow.is-sub { padding-left: 14px; font-size: .74rem; opacity: .92; }
 .ssrow.is-sub .t { height: 7px; }
 .ssrow.is-sub .sdot { width: 6px; height: 6px; opacity: .75; }
 
 /* ---- Unified Home layout: Donut, Cycle Pace, Section Radar, Aligned Workflow Flow & Clean Progress Bars (ALL themes) ---- */
-.prg { display: inline-flex; align-items: center; gap: 8px; min-width: 112px; }
+.prg { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
 .prg .pctn {
   position: static; min-width: 34px; text-align: right;
   font-size: .78rem; font-weight: 700; line-height: 1.2;
@@ -7529,7 +7576,7 @@ tr.dhead td {
 .prg.mid .pctn { color: #d97706; }
 .prg.lo .pctn { color: #e11d48; }
 .prg .pb {
-  position: relative; flex: 1; min-width: 58px; height: 7px;
+  position: relative; width: 54px; flex: none; min-width: 54px; height: 10px;
   border-radius: 999px; overflow: hidden;
   background: #e6ecf5; box-shadow: none; border: 0;
 }
@@ -7826,11 +7873,10 @@ html[data-theme]:not([data-theme="classic"]) .bellbtn {
 }
 html[data-theme]:not([data-theme="classic"]) .top .ctl select,
 html[data-theme]:not([data-theme="classic"]) .top .ctl .btn,
-html[data-theme]:not([data-theme="classic"]) .top .who,
-html[data-theme]:not([data-theme="classic"]) .top .bellbtn { height: 32px; box-sizing: border-box; }
-html[data-theme]:not([data-theme="classic"]) .top .bellbtn { width: 32px; padding: 0; }
+html[data-theme]:not([data-theme="classic"]) .top .who { height: 32px; box-sizing: border-box; }
+html[data-theme]:not([data-theme="classic"]) .top .bellbtn { width: 40px; height: 40px; border-radius: 50%; padding: 0; box-sizing: border-box; }
 html[data-theme]:not([data-theme="classic"]) .top .who b#avatar { width: 24px; height: 24px; font-size: .7rem; }
-html[data-theme]:not([data-theme="classic"]) .top .bbadge { top: -5px; right: -5px; box-shadow: none; }
+html[data-theme]:not([data-theme="classic"]) .top .bbadge { top: -3px; right: -3px; box-shadow: none; }
 
 html[data-theme]:not([data-theme="classic"]) .card,
 html[data-theme]:not([data-theme="classic"]) .kpi,
@@ -7976,10 +8022,11 @@ html[data-theme]:not([data-theme="classic"]) .skradar-flt button {
 }
 html[data-theme]:not([data-theme="classic"]) .flt select,
 html[data-theme]:not([data-theme="classic"]) .flt input {
-  background: var(--ui-card);
-  color: var(--ui-ink);
-  border: 1px solid var(--ui-border2);
-  border-radius: 9px;
+  background: #f0f6ff;
+  color: #1e3a5f;
+  border: 1px solid #c8dbf4;
+  border-radius: 8px;
+  font-weight: 600;
   box-shadow: none;
 }
 
@@ -8012,12 +8059,14 @@ html[data-theme]:not([data-theme="classic"]) .tblw tr.fltrow th:first-child {
   border-bottom: 1px solid var(--ui-border);
 }
 html[data-theme]:not([data-theme="classic"]) .tblw .fsel {
-  background: var(--ui-surface2);
-  color: var(--ui-ink);
-  border: 1px solid var(--ui-border);
+  background: #eef5ff;
+  color: #1e3a5f;
+  border: 1px solid #cfe0f5;
   border-radius: 7px;
   box-shadow: none;
 }
+html[data-theme]:not([data-theme="classic"]) .tblw .fsel:hover { background: #dbeafe; border-color: #93c5fd; }
+html[data-theme]:not([data-theme="classic"]) .tblw .fsel.on { background: #dbeafe; border-color: #60a5fa; color: #1d4ed8; font-weight: 700; }
 html[data-theme]:not([data-theme="classic"]) tr.dhead td {
   background: var(--ui-group);
   color: var(--ui-ink);
@@ -8435,6 +8484,23 @@ html[data-theme="dark"] .pl-bf.blu { background: rgba(59, 130, 246, .20); color:
 html[data-theme="dark"] .pl-bf.amb { background: rgba(245, 158, 11, .20); color: #fde68a; }
 html[data-theme="dark"] .pl-bf.red { background: rgba(244, 63, 94, .22); color: #fda4af; }
 html[data-theme="dark"] .pl-bf.gry { background: var(--ui-surface2); color: #cbd5e1; }
+html[data-theme="dark"] .exp-pill.exp-jr { background: rgba(14, 165, 233, .20); color: #7dd3fc; }
+html[data-theme="dark"] .exp-pill.exp-mid { background: rgba(16, 185, 129, .20); color: #6ee7b7; }
+html[data-theme="dark"] .exp-pill.exp-sr { background: rgba(99, 102, 241, .22); color: #a5b4fc; }
+html[data-theme="dark"] .exp-pill.exp-vet { background: rgba(139, 92, 246, .22); color: #c4b5fd; }
+html[data-theme="dark"] .flt select,
+html[data-theme="dark"] .flt input { background: var(--ui-surface2); border-color: var(--ui-border2); color: var(--ui-ink); }
+html[data-theme="dark"] .flt select:hover,
+html[data-theme="dark"] .flt input:hover,
+html[data-theme="dark"] .flt select:focus,
+html[data-theme="dark"] .flt input:focus { border-color: var(--ui-c3); background: var(--ui-hover); }
+html[data-theme="dark"] .tblw .fsel { background: var(--ui-surface2); border-color: var(--ui-border2); color: var(--ui-ink); }
+html[data-theme="dark"] .tblw .fsel.on { background: rgba(59, 130, 246, .24); border-color: #60a5fa; color: #bfdbfe; }
+html[data-theme="dark"] .togpill:has(input:checked) { background: rgba(59, 130, 246, .22); border-color: #60a5fa; color: #bfdbfe; }
+html[data-theme="dark"] #coAll,
+html[data-theme="dark"] #exAll { background: rgba(59, 130, 246, .18); border-color: rgba(96, 165, 250, .4); color: #93c5fd; }
+html[data-theme="dark"] #btnToggleSubs { background: rgba(99, 102, 241, .20); border-color: rgba(129, 140, 248, .4); color: #a5b4fc; }
+html[data-theme="dark"] #btnEditGoals:not(.pri) { background: rgba(245, 158, 11, .18); border-color: rgba(251, 191, 36, .4); color: #fde68a; }
 html[data-theme="dark"] .mdlg .tblw { background: var(--ui-card); border-color: var(--ui-border); box-shadow: none; }
 
 @media print {

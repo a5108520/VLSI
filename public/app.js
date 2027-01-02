@@ -28,6 +28,26 @@ const engAv = nm => {
   let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return '<span class="eng-av" style="background:' + AV_COLS[Math.abs(h) % AV_COLS.length] + '">' + esc(ini) + '</span>';
 };
+const secAv = (label, kind) => {
+  const s = String(label || '?').trim();
+  if (kind === 'tot') return '<span class="eng-av sec-av" style="background:linear-gradient(135deg,#2563eb,#7c3aed)">ALL</span>';
+  if (kind === 'dept') {
+    const dm = s.match(/\d{1,2}$/);
+    const ini = dm ? (s.charAt(0) + dm[0].slice(-1)).toUpperCase() : s.slice(0, 2).toUpperCase();
+    return '<span class="eng-av sec-av" style="background:linear-gradient(135deg,#00b4c6,#2563eb)">' + esc(ini) + '</span>';
+  }
+  const m2 = s.match(/(\d{2})$/);
+  const m1 = s.match(/(\d)$/);
+  const ini = m2 ? m2[1] : m1 ? (s.charAt(0) + m1[1]).toUpperCase() : s.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return '<span class="eng-av sec-av" style="background:' + AV_COLS[Math.abs(h) % AV_COLS.length] + '">' + esc(ini) + '</span>';
+};
+const expBadge = (val, tip) => {
+  if (val == null || val === '') return '-';
+  const n = Number(val);
+  const cls = n < 3 ? 'exp-jr' : n < 7 ? 'exp-mid' : n < 12 ? 'exp-sr' : 'exp-vet';
+  return '<span class="exp-pill ' + cls + '"' + (tip ? ' data-tip="' + esc(tip) + '"' : '') + '>' + esc(val) + '</span>';
+};
 const delta = v => (v == null ? '-' : '<span class="' + (v > 0 ? 'up' : v < 0 ? 'down' : '') + '">' + (v > 0 ? '+' : '') + fmt(v) + '</span>');
 const pctCls = p => (p >= 60 ? 'hi' : p >= 35 ? 'mid' : 'lo');
 
@@ -1023,13 +1043,13 @@ async function pageSections(tab) {
   const gm = d.sections.length > 0;
   const np = (v, cls) => '<td><span class="np ' + cls + '">' + v + '</span></td>';
   const mini = s => '<tr class="subrow"><td class="subcell" colspan="' + (10 + hh.skills.length) + '"><table class="mini"><thead><tr><th class="l">Engineer</th><th class="l">Manager</th><th>Exp</th><th class="l">Email</th><th>Avg</th><th>Status</th>' + hm.skills.map(c => '<th>' + esc(c) + '</th>').join('') + '<th class="l">L&amp;D plan</th><th class="l">L&amp;D actual</th></tr></thead><tbody>' +
-    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
+    s.engineers.map(e => '<tr class="go" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td class="l">' + esc(e.manager) + '</td><td>' + expBadge(e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + '</td>' + hm.skills.map(c => cell(e.levels[c])).join('') + '<td class="wrap">' + esc(e.ldPlan || '-') + '</td><td class="wrap">' + esc(e.ldActual || '-') + '</td></tr>').join('') + '</tbody></table></td></tr>';
 
   const lvCells = (r, tot) => { const src = tot ? null : hh.sections.find(x => x.section === r.section); return progCell(tot ? hh.kpi.avgFinal : (src ? src.avg : null)) + hh.skills.map(k => acell(tot ? k.avg : (src ? src.skills[k.code] : null))).join(''); };
   const row = (r, tot) => {
     const p = Math.round(r.progress * 100), open = !tot && !guest && S.exp.has(r.section);
     return '<tr class="' + (tot ? 'tot' : guest ? '' : 'go') + '"' + (tot || guest ? '' : ' data-sx="' + esc(r.section) + '"') + '><td class="l">' +
-      (tot ? '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
+      (tot ? secAv('ALL', 'tot') + '<b>ALL SECTIONS</b>' : '<span class="secpill">' + (guest ? '' : (open ? '&#9662; ' : '&#9656; ')) + secAv(r.section, 'sec') + 'Section ' + esc(r.section) + '</span>' + (r.manager ? '<div class="mgr">' + esc(r.manager) + '</div>' : '')) + '</td>' +
       '<td><div class="prg ' + (p >= 80 ? 'hi' : p >= 40 ? 'mid' : 'lo') + '"><b class="pctn">' + p + '%</b><div class="pb"><i style="width:' + p + '%"></i></div></div></td><td><b>' + r.total + '</b></td>' +
       np(r.approved, 'g') + np(r.inReview, 'a') + np(r.draft, 'gr') + np(r.overdue, r.overdue ? 'r' : 'w') + np(r.gaps, 'w') +
       lvCells(r, tot) + '</tr>' + (open && hs[r.section] ? mini(hs[r.section]) : '');
@@ -1151,7 +1171,7 @@ S.emode = 'group'; S.emodeHash = null; S.esort = { k: null, dir: 1 };
 async function pageEngineers(mode, focus) {
   S.emode = mode;
   const d = await api('/api/heatmap'); const sk = d.skills, sm = d.subs || {}, cols = colList(sk, sm), f = S.flt;
-  const expAvg = list => { const v = list.map(e => e.exp).filter(x => x != null); return v.length ? '<span data-tip="Average experience (years)">' + (Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10) + '</span>' : '-'; };
+  const expAvg = list => { const v = list.map(e => e.exp).filter(x => x != null); return v.length ? expBadge(Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10, 'Average experience (years)') : '-'; };
   const chips = list => {
     let inReview = 0, draft = 0, overdue = 0, gaps = 0;
     for (let i = 0; i < list.length; i++) {
@@ -1302,7 +1322,7 @@ async function pageEngineers(mode, focus) {
     }
     return '<td class="c ' + lvCls(valShown) + (isProv ? ' prov' : '') + (c.sub ? ' sbc' : '') + (fld ? ' ce' : '') + '"' + attr + (!c.sub && f.lte !== '' && valShown <= Number(f.lte) ? ' style="outline:2px solid #e11d48;outline-offset:-2px"' : '') + '>' + valShown + (srcTag ? '<sup class="ptag">' + srcTag + '</sup>' : '') + gMark + '</td>';
   };
-  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + (e.exp == null ? '-' : e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
+  const engRow = (e, grp) => '<tr class="go' + (grp ? ' sub' : '') + '" data-eng="' + esc(e.code) + '"><td class="l">' + engAv(e.name) + esc(e.name) + '</td><td>' + esc(e.section) + '</td><td class="l">' + esc(e.manager) + '</td><td class="ce"' + ceAttr(e.code, 'exp_years', e.name + ' / Experience (years)', e.exp == null ? '' : e.exp) + '>' + expBadge(e.exp) + '</td><td class="l">' + esc(e.email) + '</td>' + progCell(e.avg) + '<td>' + pill(e.dstatus || e.status, e) + dueNote(e) + '</td>' + goalSummaryTd(e) +
     cols.map(c => bcell(c.sub ? (e.subLevels || {})[c.id] : e.levels[c.code], c, e)).join('') + ldTd(e, 'plan', sk, sm) + ldTd(e, 'actual', sk, sm) + '</tr>';
   const draw = () => {
     const editingGoals = isEditing();
@@ -1317,15 +1337,15 @@ async function pageEngineers(mode, focus) {
       body = list.map(e => engRow(e, false)).join('');
     } else {
       d.sections.forEach(s => {
-        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dengs = ds.flatMap(x => x.engineers); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l"><b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(dengs) + '</td><td class="l chipcell">' + chips(dengs) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(dengs) + avgCells(dx) + '<td></td><td></td></tr>'; }
+        if (s.department !== lastDept) { lastDept = s.department; const ds = d.sections.filter(x => x.department === s.department); const dengs = ds.flatMap(x => x.engineers); const dx = (d.departments || []).find(z => z.department === s.department) || { total: 0, approved: 0, avg: null, skills: {}, subs: {} }; body += '<tr class="dhead"><td class="l">' + secAv(s.department, 'dept') + '<b>Department ' + esc(s.department) + '</b></td><td>' + ds.length + ' sec.</td><td></td><td>' + expAvg(dengs) + '</td><td class="l chipcell">' + chips(dengs) + '</td>' + progCell(dx.avg) + apprCell(dx.approved, dx.total) + groupGoalTd(dengs) + avgCells(dx) + '<td></td><td></td></tr>'; }
         const open = S.exp.has(s.section), list = (S.esort.k ? s.engineers.slice().sort(sorter(S.esort.k, S.esort.dir)) : s.engineers).filter(pass);
-        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.engineers) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
+        body += '<tr class="sec" data-tog="' + esc(s.section) + '" style="cursor:pointer"><td class="l"><span class="tg">' + (open ? '&#9662;' : '&#9656;') + '</span>' + secAv(s.name || s.section, 'sec') + 'Section ' + esc(s.section) + '</td><td>' + esc(s.section) + '</td><td class="l">' + esc(s.manager) + '</td><td>' + expAvg(s.engineers) + '</td><td class="l chipcell">' + chips(s.engineers) + '</td>' + progCell(s.avg) + apprCell(s.approved, s.total) + groupGoalTd(s.engineers) + avgCells(s) + '<td></td><td></td></tr>';
         if (open) { list.forEach(e => { body += engRow(e, true); }); shown += list.length; }
       });
     }
     const dp = d.department;
     engExportCtx = { d, pass, engGoalStats, sk, sm };
-    body += '<tr class="tot"><td class="l">DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(allEngineers) + '</td><td class="l chipcell">' + chips(allEngineers) + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(allEngineers) + avgCells(dp) + '<td></td><td></td></tr>';
+    body += '<tr class="tot"><td class="l">' + secAv('ALL', 'tot') + 'DEPARTMENT</td><td>All</td><td></td><td>' + expAvg(allEngineers) + '</td><td class="l chipcell">' + chips(allEngineers) + '</td>' + progCell(dp.avg) + apprCell(dp.approved, dp.total) + groupGoalTd(allEngineers) + avgCells(dp) + '<td></td><td></td></tr>';
     const mode2 = (id, l) => '<button class="' + (S.emode === id ? 'on' : '') + '" data-emode="' + id + '">' + l + '</button>';
     const goalLeg = '<div class="legend gleg"><span><b class="gmk gb">\u25BC</b> Below personal goal</span><span><b class="gmk gm">\u2713</b> Met goal</span><span><b class="gmk ga">\u25B2</b> Above goal</span><span><span class="gonly">G3</span> Goal set (not yet rated)</span><span><span class="provtag-leg">3<sup>S</sup> / 3<sup>R</sup> / 3<sup>F</sup></span> Provisional Self / Reviewer / Draft Final (dashed, not yet approved)</span></div>';
     const skWithSubs = sk.filter(c => (sm[c] || []).length > 0);
