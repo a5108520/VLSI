@@ -748,7 +748,7 @@ function heroTrend(h) {
   let s = '';
   if (sp.length > 1) {
     const hasP = sp.some(x => x.pp != null);
-    const W = 340, H = 120, pl = 28, pr = 8, pt = 10, pb = 14;
+    const W = 340, H = 84, pl = 28, pr = 8, pt = 8, pb = 10;
     const mx = Math.max(10, ...sp.map(x => x.pct), ...(hasP ? sp.map(x => x.pp || 0) : [0]));
     const X = i => pl + i * (W - pl - pr) / (sp.length - 1);
     const Y = v => H - pb - (v / mx) * (H - pt - pb);
@@ -765,7 +765,7 @@ function heroTrend(h) {
     const area = '<polygon points="' + X(0).toFixed(1) + ',' + (H - pb) + ' ' + ptsStr('pct') + ' ' + X(sp.length - 1).toFixed(1) + ',' + (H - pb) + '" fill="url(#spAreaGrad)"/>';
     const prev = hasP ? '<polyline points="' + ptsStr('pp') + '" fill="none" stroke="' + tc.axis + '" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="4 3"/>' : '';
     const cur = '<polyline points="' + ptsStr('pct') + '" fill="none" stroke="url(#spLineGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
-    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="120">' + defs + grid + area + prev + cur + '</svg>' +
+    s = '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="84">' + defs + grid + area + prev + cur + '</svg>' +
       '<div class="herot-s">' + esc(sp[0].d.slice(5)) + ' to ' + esc(sp[sp.length - 1].d.slice(5)) + ' &middot; % of engineers approved' + (hasP ? ' &middot; solid = this year, dashed = ' + esc(pyr) : '') + '</div>';
   } else {
     s = '<div class="herot-s" style="margin-top:8px">Daily cumulative approval curve will appear once multiple daily snapshots exist.</div>';
@@ -1010,12 +1010,15 @@ function renderHome(h) {
     '<div class="card span2"><h3>' + (effTrendChart() === 'stack' ? 'Skill maturity distribution (L1&ndash;L5)' : 'Average final level by year (approved)') +
     ' <span class="skctl"><span class="sg"><button class="' + (effTrendChart() === 'stack' ? 'on' : '') + '" data-htrend="stack">Stacked L1&ndash;L5</button><button class="' + (effTrendChart() === 'compare' ? 'on' : '') + '" data-htrend="compare">Target vs Final</button></span><span>' + esc(scopeTitle) + ' &middot; ' + t0 + '-' + h.year + '</span></span></h3>' +
     (effTrendChart() === 'stack' ? stackedLevelBarChart(h.trend, targetScopeLabel) : barChart(h.trend, k.target, targetScopeLabel)) + '</div>' +
-    skillCard +
-    '<div class="card"><h3>Assessments by status</h3><div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
-    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div>' + statusChips + '</div>' +
-    '<div class="card pacecard"><h3>Cycle completion pace</h3><div class="pace-sum"><span class="pace-big">' + k.approved + ' / ' + k.engineers + '</span><span class="pace-sub">' + pc(k.approved, k.engineers) + '% approved' + (oneDept ? ' in ' + esc(oneDept) : '') + '</span></div>' + heroTrend(h) + '</div>' +
-    secCard +
-    '</div>';
+    '<div class="card pacecard statuspace"><h3>Assessments &amp; completion pace</h3>' +
+    '<div class="donut">' + donut(parts, pc(k.approved, k.engineers) + '%', 'approved') +
+    '<div class="leg">' + parts.map(p => '<div><i class="dot" style="background:' + p.c + '"></i>' + p.l + '<b>' + p.v + '</b></div>').join('') + '</div></div>' +
+    statusChips +
+    '<div class="pace-div"></div>' +
+    '<div class="pace-hdr"><span class="pace-hdr-t">Cycle completion pace</span><span class="pace-sum-inline"><span class="pace-big">' + k.approved + ' / ' + k.engineers + '</span> <span class="pace-sub">' + pc(k.approved, k.engineers) + '% approved' + (oneDept ? ' in ' + esc(oneDept) : '') + '</span></span></div>' +
+    heroTrend(h) + '</div>' +
+    '</div>' +
+    '<div class="hg2">' + skillCard + secCard + '</div>';
   v.innerHTML =
     scopeBar + '<div class="kpis">' +
     kp('Engineers', k.engineers, 'across ' + k.sections + ' ' + secWord(k.sections) + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +
